@@ -111,6 +111,7 @@
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
@@ -201,6 +202,10 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/scheduled_restart_manager.h"
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/theme/theme_picker_feature.h"
+#endif
 
 using base::UserMetricsAction;
 using content::WebContents;
@@ -2192,19 +2197,38 @@ void AppMenuModel::Build() {
   AddSeparator(ui::NORMAL_SEPARATOR);
 
 #if !BUILDFLAG(IS_CHROMEOS)
-  sub_menus_.push_back(std::make_unique<ProfileSubMenuModel>(
-      this, browser()->GetProfile(),
-      BrowserWindow::FromBrowser(browser())->GetColorProvider()));
-  auto* const profile_submenu_model =
-      static_cast<ProfileSubMenuModel*>(sub_menus_.back().get());
-  AddSubMenu(kProfileMenuPlaceholder, profile_submenu_model->profile_name(),
-             profile_submenu_model);
-  SetIconForCommandId(kProfileMenuPlaceholder,
-                      profile_submenu_model->avatar_image_model());
-  SetElementIdentifierAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
-                         kProfileMenuItem);
-  SetAccessibleNameAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
-                      profile_submenu_model->accessible_name());
+  bool show_workspace_menu = false;
+#if BUILDFLAG(IS_MAC)
+  const auto* profile = browser_->GetProfile();
+  show_workspace_menu =
+      base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+      !profile->IsEnterpriseIsolatedModeProfile();
+#endif
+  if (show_workspace_menu) {
+    AddItemWithStringId(IDC_SHOW_AVATAR_MENU, IDS_MAGICAN_WORKSPACES_MENU);
+    if (profiles::IsGuestModeEnabled(*browser_->GetProfile())) {
+      AddItemWithStringId(IDC_OPEN_GUEST_PROFILE, IDS_OPEN_GUEST_PROFILE);
+      SetElementIdentifierAt(
+          GetIndexOfCommandId(IDC_OPEN_GUEST_PROFILE).value(),
+          kProfileOpenGuestItem);
+    }
+  } else {
+    sub_menus_.push_back(std::make_unique<ProfileSubMenuModel>(
+        this, browser()->GetProfile(),
+        BrowserWindow::FromBrowser(browser())->GetColorProvider()));
+    auto* const profile_submenu_model =
+        static_cast<ProfileSubMenuModel*>(sub_menus_.back().get());
+    AddSubMenu(kProfileMenuPlaceholder, profile_submenu_model->profile_name(),
+               profile_submenu_model);
+    SetIconForCommandId(kProfileMenuPlaceholder,
+                        profile_submenu_model->avatar_image_model());
+    SetElementIdentifierAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+                           kProfileMenuItem);
+    SetAccessibleNameAt(GetIndexOfCommandId(kProfileMenuPlaceholder).value(),
+                        profile_submenu_model->accessible_name());
+  }
   AddSeparator(ui::SPACING_SEPARATOR);
 #endif
 
@@ -2502,6 +2526,15 @@ void AppMenuModel::Build() {
       !browser_->GetProfile()->IsOffTheRecord()) {
     AddItemWithStringId(IDC_MAGICAN_ABILITIES, IDS_MAGICAN_ABILITIES);
     AddItemWithStringId(IDC_MAGICAN_ROUTINES, IDS_MAGICAN_ROUTINES);
+#if BUILDFLAG(IS_LINUX)
+    // Linux has no Mac View menu in most desktops, so the browser menu carries
+    // the Theme entry. It runs the shared command, which toggles the same
+    // toolbar picker as the palette button and the accelerator.
+    if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+        magican::theme::IsThemePickerFeatureEnabled()) {
+      AddItemWithStringId(IDC_MAGICAN_THEME_PICKER, IDS_MAGICAN_THEME_PICKER);
+    }
+#endif
   }
 
   if (browser_defaults::kShowExitMenuItem) {

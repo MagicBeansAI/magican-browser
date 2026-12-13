@@ -466,12 +466,14 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   service.Configure(config);
   first_connected.Run();
   EXPECT_EQ(service.EffectiveEngineBaseUrl(), first_server.GetURL("/"));
+  EXPECT_TRUE(service.HasLivePairedIrohRoute());
 
   config.pipe_lease.reset();
   service.Configure(config);
   service.ReportIrohRouteUnavailable();
   EXPECT_TRUE(service.GetStatus().iroh_selected);
   EXPECT_FALSE(service.EffectiveEngineBaseUrl());
+  EXPECT_FALSE(service.HasLivePairedIrohRoute());
   refresh_started.Run();
 
   auto reach = EdgeReachForTarget(fresh_target);

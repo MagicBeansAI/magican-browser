@@ -58,7 +58,7 @@ std::optional<AppDestination> ResolveAppPath(std::string_view path);
 // `item_id` is not empty (Desktop's attention_deep_link_path).
 GURL AttentionWindowUrl(std::string_view item_id);
 
-// The existing notch drawer route with a selected run or work item.
+// The notch drawer route with an optional exact work item ID.
 GURL LiveWorkWindowUrl(std::string_view item_id);
 
 // True for the drawer on the selected UI origin, with both native flags.

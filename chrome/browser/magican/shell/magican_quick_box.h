@@ -205,7 +205,10 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnComposerRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
   void ResetComposerGeometry();
   void UpdateComposerPointer();
-  void PublishComposerVoice(bool dictate, bool active, bool speaking);
+  void PublishComposerVoice(bool dictate,
+                            bool active,
+                            bool speaking,
+                            mojom::ComposerPanelFace resting_face);
   void AnimateComposer(bool opening);
   void ApplyBounds();
   void FinishFileChooser(uint64_t generation);
@@ -265,6 +268,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool composer_kept_open_on_blur_ = false;
   bool composer_dictate_ = false;
   bool composer_voice_active_ = false;
+  mojom::ComposerPanelFace composer_ear_face_;
   int composer_height_ = 0;
   int composer_above_ = 0;
   struct ComposerDrag {

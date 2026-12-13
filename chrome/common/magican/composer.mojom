@@ -28,6 +28,12 @@ enum ComposerMotion {
   kStill,
 };
 
+enum ComposerPanelFace {
+  kChat,
+  kGlobe,
+  kTutor,
+};
+
 enum ComposerFocusReason {
   kAddress,
   kCommand,
@@ -231,6 +237,10 @@ interface ComposerHost {
   // and deliver the first keyboard focus request.
   SetClient(pending_remote<ComposerClient> client);
   GetState() => (ComposerTabState? state);
+  // An exhausted current floor can obtain a one-use restart ticket. No
+  // recovery reply conveys session, page, or queue authority.
+  ReadRecovery() => (string recovery_json);
+  RetryRecovery(string ticket) => (bool accepted);
   Navigate(string text);
   NewTab();
   Back();
@@ -271,7 +281,8 @@ interface ComposerHost {
   // Panel only. Dragging follows native pointer coordinates until release.
   AdjustPanelPosition(bool reset);
   // Panel only. Projection for the signed helper ear.
-  ReportPanelVoice(bool dictate, bool active, bool speaking);
+  ReportPanelVoice(bool dictate, bool active, bool speaking,
+                   ComposerPanelFace resting_face);
   ClaimCapturedAsk(string request_id) => (ComposerCapturedAskPreview? preview);
   ReadCapturedAsk(string request_id) => (ComposerThreadBinding? binding);
   ReportCapturedAsk(string request_id, string session_id, bool live);

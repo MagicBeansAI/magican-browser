@@ -364,12 +364,24 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
       origin, origin.Resolve("/thread/"), /*allow_offline_ui=*/true));
   EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-      origin, thread, /*allow_offline_ui=*/false,
-      /*allow_captured_thread=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, GURL("chrome-untrusted://other/thread"),
-      /*allow_offline_ui=*/false, /*allow_captured_thread=*/true));
+      /*allow_offline_ui=*/false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor;
+  floor.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  for (const auto* path : {"/search", "/search/", "/search?query=notes"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  }
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {

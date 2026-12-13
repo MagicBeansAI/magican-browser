@@ -19,6 +19,8 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -108,6 +110,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
@@ -153,7 +156,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(uint32_t, uint32_t, bool)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
   base::RepeatingCallback<void(bool)> adjust_panel_position;
-  base::RepeatingCallback<void(bool, bool, bool)> panel_voice;
+  base::RepeatingCallback<void(bool, bool, bool, mojom::ComposerPanelFace)>
+      panel_voice;
   base::RepeatingCallback<void(mojom::ComposerPanelRoomPtr)> publish_panel_room;
   base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
       panel_mode;
@@ -480,6 +484,28 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   return std::nullopt;
 }
 
+#if BUILDFLAG(IS_MAC)
+// The floating panel is signed in with its profile's grant. That grant's
+// verified scope is the panel's own identity, whatever window is in front.
+struct PanelGrant {
+  std::string authority;
+  startup::Scope scope;
+
+  bool operator==(const PanelGrant&) const = default;
+};
+
+std::optional<PanelGrant> LivePanelGrant(Profile& profile) {
+  const auto key = reinterpret_cast<uintptr_t>(&profile);
+  auto authority = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (!authority || !scope) {
+    return std::nullopt;
+  }
+  return PanelGrant{.authority = std::move(*authority),
+                    .scope = std::move(*scope)};
+}
+#endif
+
 class FloorConversationSourceObserver : public content::WebContentsObserver {
  public:
   explicit FloorConversationSourceObserver(base::RepeatingClosure cancel)
@@ -528,6 +554,14 @@ class ComposerDocument final
   ~ComposerDocument() override;
 
   ComposerSession* CurrentSession();
+#if BUILDFLAG(IS_MAC)
+  bool IsCurrentRecoveryFloor();
+  void RevokeRecoveryTicket();
+  void OnRecoveryStatus(uint64_t document_generation,
+                        uint64_t recovery_epoch,
+                        ReadRecoveryCallback reply,
+                        std::string status);
+#endif
   content::WebContents* ActiveTab();
   std::optional<FeedAuthority> PanelContextAuthority();
   bool MatchesPanelContextAuthority(
@@ -627,6 +661,9 @@ class ComposerDocument final
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
+  void ReadRecovery(ReadRecoveryCallback reply) override;
+  void RetryRecovery(const std::string& ticket,
+                     RetryRecoveryCallback reply) override;
   void Navigate(const std::string& text) override;
   void NewTab() override;
   void Back() override;
@@ -681,7 +718,10 @@ class ComposerDocument final
                            bool quick_chat_open) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
   void AdjustPanelPosition(bool reset) override;
-  void ReportPanelVoice(bool dictate, bool active, bool speaking) override;
+  void ReportPanelVoice(bool dictate,
+                        bool active,
+                        bool speaking,
+                        mojom::ComposerPanelFace resting_face) override;
   void SendPanelRoom(mojom::ComposerPanelRoomPtr room);
 
   void FinishSuggestions();
@@ -719,6 +759,14 @@ class ComposerDocument final
   std::optional<int64_t> pending_mode_navigation_;
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
+#if BUILDFLAG(IS_MAC)
+  struct RecoveryTicket {
+    std::string supervisor_generation;
+    std::string token;
+  };
+  uint64_t recovery_epoch_ = 0;
+  std::optional<RecoveryTicket> recovery_ticket_;
+#endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   // Cancels a running "+ Context" capture when the tab or context changes.
@@ -813,6 +861,101 @@ void ComposerDocument::Probe(ProbeCallback reply) {
   std::move(reply).Run(session != nullptr, session && session->IsPanel());
 }
 
+#if BUILDFLAG(IS_MAC)
+bool ComposerDocument::IsCurrentRecoveryFloor() {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->browser ||
+      !session->IsInteractive() || session->browser->IsDeleteScheduled() ||
+      startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+  const auto owner = FloorOwners().find(session->browser->GetSessionID().id());
+  auto* contents =
+      content::WebContents::FromRenderFrameHost(&render_frame_host());
+  return owner != FloorOwners().end() && owner->second == session && contents &&
+         !contents->GetController().GetPendingEntry();
+}
+
+void ComposerDocument::RevokeRecoveryTicket() {
+  ++recovery_epoch_;
+  recovery_ticket_.reset();
+}
+
+void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
+                                        uint64_t recovery_epoch,
+                                        ReadRecoveryCallback reply,
+                                        std::string status) {
+  if (generation_ != document_generation || recovery_epoch_ != recovery_epoch ||
+      !IsCurrentRecoveryFloor()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  auto parsed = base::JSONReader::ReadDict(status, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto* state = parsed->FindString("state");
+  const auto* supervisor_generation = parsed->FindString("generation");
+  if (state && *state == "exhausted" && supervisor_generation) {
+    if (!recovery_ticket_ ||
+        recovery_ticket_->supervisor_generation != *supervisor_generation) {
+      recovery_ticket_ = RecoveryTicket{
+          *supervisor_generation, base::UnguessableToken::Create().ToString()};
+    }
+    parsed->Set("retryTicket", recovery_ticket_->token);
+  } else {
+    RevokeRecoveryTicket();
+  }
+  std::move(reply).Run(base::WriteJson(*parsed).value_or(std::string()));
+}
+#endif
+
+void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (IsCurrentRecoveryFloor()) {
+    runtime::RuntimeLifecycleService::GetInstance().ReadFeedRecovery(
+        base::BindOnce(&ComposerDocument::OnRecoveryStatus,
+                       weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
+                       std::move(reply)));
+    return;
+  }
+  RevokeRecoveryTicket();
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::RetryRecovery(const std::string& ticket,
+                                     RetryRecoveryCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (!IsCurrentRecoveryFloor()) {
+    RevokeRecoveryTicket();
+  } else if (recovery_ticket_ && recovery_ticket_->token == ticket &&
+             render_frame_host().ConsumeTransientUserActivation()) {
+    // Consume before dispatch. This call conveys only one restart, with the
+    // supervisor making the final exhausted-and-generation check.
+    auto supervisor_generation =
+        std::move(recovery_ticket_->supervisor_generation);
+    RevokeRecoveryTicket();
+    runtime::RuntimeLifecycleService::GetInstance().RetryFeedRecovery(
+        std::move(supervisor_generation),
+        base::BindOnce(
+            [](base::WeakPtr<ComposerDocument> self,
+               uint64_t document_generation, uint64_t recovery_epoch,
+               RetryRecoveryCallback reply, bool accepted) {
+              std::move(reply).Run(accepted && self &&
+                                   self->generation_ == document_generation &&
+                                   self->recovery_epoch_ == recovery_epoch &&
+                                   self->IsCurrentRecoveryFloor());
+            },
+            weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
+            std::move(reply)));
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
+}
+
 void ComposerDocument::SetClient(
     mojo::PendingRemote<mojom::ComposerClient> client) {
   auto* session = AdmittedSession(render_frame_host());
@@ -883,6 +1026,9 @@ void ComposerDocument::SetClient(
 }
 
 void ComposerDocument::DisconnectClient() {
+#if BUILDFLAG(IS_MAC)
+  RevokeRecoveryTicket();
+#endif
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
   auto* contents =
@@ -1494,6 +1640,9 @@ void ComposerDocument::OnBrowserActivated(BrowserWindowInterface* browser) {
 void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
   if (auto* session = CurrentSession();
       session && session->browser.get() == browser) {
+#if BUILDFLAG(IS_MAC)
+    RevokeRecoveryTicket();
+#endif
     ResolveFeedConversation(false);
   }
   RefreshPanelTarget();
@@ -1895,11 +2044,30 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
   auto* session = CurrentSession();
-  auto* window = session ? session->browser.get() : nullptr;
-  auto* tab = ActiveTab();
+  const bool panel = session && session->IsPanel();
+  // The Mac panel has no tab of its own. Its scope is its profile grant's
+  // verified principal and workspace, bound here before any window is
+  // ranked. The studio owner is a window of exactly that scope: the one
+  // already holding the project, else the front one, else a minimized one,
+  // which the handoff shows and activates again. With no window of that
+  // scope open this fails; it never borrows another workspace's window.
+  std::optional<PanelGrant> panel_grant;
+  if (panel) {
+    panel_grant = LivePanelGrant(*GetProfile());
+  }
+  auto* window =
+      !session ? nullptr
+      : !panel ? session->browser.get()
+      : panel_grant
+          ? FindVibeDevStudioWindow(*GetProfile(), panel_grant->scope, project)
+          : nullptr;
+  auto* tab = panel ? nullptr : ActiveTab();
   auto workspace = window ? startup::WorkspaceSessionForWindow(*window)
                           : nullptr;
-  if (!workspace || !tab || tab->GetController().GetPendingEntry() ||
+  if (!workspace ||
+      (panel && (!panel_grant ||
+                 !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) ||
+      (!panel && (!tab || tab->GetController().GetPendingEntry())) ||
       mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
       !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
       !HasUserAction() || !render_frame_host().ConsumeTransientUserActivation()) {
@@ -1924,6 +2092,7 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
               [](base::WeakPtr<ComposerDocument> document,
                  base::WeakPtr<BrowserWindowInterface> owner,
                  scoped_refptr<startup::WorkspaceWindowSession> workspace,
+                 std::optional<PanelGrant> panel_grant,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  const std::string& project,
                  const std::string& task_id, OpenDevStudioCallback reply,
@@ -1937,14 +2106,26 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                 auto* session = document->CurrentSession();
                 auto* window = owner.get();
                 auto* tab = document->ActiveTab();
+                // The panel's owner need not be the front browser, and
+                // the front tab is not the panel's identity.
+                const bool panel = session && session->IsPanel();
                 if (!verified || !window || !session ||
-                    session->browser.get() != window ||
-                    !session->IsInteractive() || !tab ||
-                    tab->GetController().GetPendingEntry() ||
-                    document->tab_revision_ != revision ||
+                    !session->IsInteractive() ||
+                    (!panel && (session->browser.get() != window || !tab ||
+                                tab->GetController().GetPendingEntry() ||
+                                document->tab_revision_ != revision)) ||
                     document->dev_studio_mode_revision_ != mode_revision ||
                     document->mode_ != mojom::ComposerMode::kDev ||
-                    startup::WorkspaceSessionForWindow(*window) != workspace) {
+                    startup::WorkspaceSessionForWindow(*window) != workspace ||
+                    panel != panel_grant.has_value()) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                // Re-verify the panel's scope immediately before opening:
+                // the same live grant, and the verified owner still in it.
+                if (panel &&
+                    (LivePanelGrant(*document->GetProfile()) != panel_grant ||
+                     !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) {
                   std::move(reply).Run(false);
                   return;
                 }
@@ -1957,8 +2138,8 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                 std::move(reply).Run(opened);
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
-              tab_revision_, dev_studio_mode_revision_, project, task_id,
-              std::move(replies.first)))) {
+              panel_grant, tab_revision_, dev_studio_mode_revision_, project,
+              task_id, std::move(replies.first)))) {
     return;
   }
   opening_dev_studio_ = false;
@@ -2387,10 +2568,12 @@ void ComposerDocument::AdjustPanelPosition(bool reset) {
 
 void ComposerDocument::ReportPanelVoice(bool dictate,
                                         bool active,
-                                        bool speaking) {
+                                        bool speaking,
+                                        mojom::ComposerPanelFace resting_face) {
   if (auto* session = CurrentSession(); session && session->panel_voice) {
     session->panel_voice.Run(dictate, active && session->panel_visible,
-                             speaking && active && session->panel_visible);
+                             speaking && active && session->panel_visible,
+                             resting_face);
   }
 }
 
@@ -3002,7 +3185,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(uint32_t, uint32_t, bool)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
-    base::RepeatingCallback<void(bool, bool, bool)> voice,
+    base::RepeatingCallback<void(bool, bool, bool, mojom::ComposerPanelFace)>
+        voice,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>

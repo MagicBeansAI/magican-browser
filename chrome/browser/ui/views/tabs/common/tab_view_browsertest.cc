@@ -869,6 +869,31 @@ IN_PROC_BROWSER_TEST_F(TabViewTest,
   EXPECT_EQ(nullptr, hover_card_controller()->target_tab());
 }
 
+IN_PROC_BROWSER_TEST_F(TabViewTest, MagicanPinnedAndOrdinaryRowsMatchHeight) {
+  ASSERT_TRUE(
+      base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom));
+  AppendTab();
+  AppendPinnedTab();
+
+  auto* pinned = GetTabView(0);
+  auto* ordinary = GetTabView(tab_strip_model()->IndexOfFirstNonPinnedTab());
+  ASSERT_TRUE(pinned);
+  ASSERT_TRUE(ordinary);
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+
+  controller->RequestCollapse(false);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return !controller->IsCollapsed() &&
+           pinned->height() == 36 && ordinary->height() == 36;
+  }));
+  controller->RequestCollapse(true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return controller->IsCollapsed() &&
+           pinned->height() == 36 && ordinary->height() == 36;
+  }));
+}
+
 IN_PROC_BROWSER_TEST_F(TabViewTest, OpenHoverCardTracksWheelDriver) {
   auto* tab_view = GetTabView(0);
   ASSERT_TRUE(tab_view);

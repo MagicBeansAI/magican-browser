@@ -90,21 +90,22 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
 
     // When we are in collapsed state, only one child should be shown per row.
     // During collapse animation and other cases, fit as many as possible.
+    const int row_capacity = std::max(
+        1, (available_width + PinnedTabContainerView::kTabPadding) /
+               (child_width + PinnedTabContainerView::kTabPadding));
     children_on_row =
         collapse_state == tabs::VerticalTabStripCollapseState::kCollapsed
             ? 1
-            : std::min(children_on_row,
-                       static_cast<int>(
-                           std::floor((available_width - child_width) /
-                                      (child_width +
-                                       PinnedTabContainerView::kTabPadding)) +
-                           1));
+            : std::min(children_on_row, row_capacity);
 
     // Allocate extra space to the tabs.
     available_width -=
         (children_on_row * child_width) +
         (PinnedTabContainerView::kTabPadding * (children_on_row - 1));
-    child_width += std::floor(available_width / children_on_row);
+    child_width = std::max(
+        1, child_width +
+               static_cast<int>(std::floor(
+                   static_cast<double>(available_width) / children_on_row)));
   }
 
   int row_index = 0;

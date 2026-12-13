@@ -24,6 +24,8 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
@@ -38,6 +40,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
@@ -253,6 +256,22 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
                     c == '-' || c == '.';
            });
   }
+  if (operation == "verifySecondaryProviderKey") {
+    const auto* key = args.FindString("key");
+    return args.size() == 5 &&
+           IsSetupIdentifier(args.Find("engine_id")) &&
+           args.Find("setup_id") &&
+           (args.Find("setup_id")->is_none() ||
+            IsSetupIdentifier(args.Find("setup_id"))) &&
+           IsSequence(args.Find("expected_revision")) &&
+           IsOneOf(args.Find("provider"),
+                   {"openai", "anthropic", "google", "openrouter", "xai",
+                    "deepseek"}) &&
+           key && key->size() >= 8 && key->size() <= 1024 &&
+           std::ranges::all_of(*key, [](unsigned char c) {
+             return c > 0x20 && c < 0x7f;
+           });
+  }
   if (operation == "speechAttach" || operation == "speechDetach" ||
       operation == "speechStart") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
@@ -261,7 +280,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
            IsSpeechId(args.FindString("captureId"));
   }
-  if (operation == "getAppearance") {
+  if (operation == "getAppearance" || operation == "findJoinEngine") {
     return args.empty();
   }
   if (operation == "setAppearance") {
@@ -451,6 +470,8 @@ base::DictValue FetchSetup(std::string operation,
     path += "/remote-access";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+  } else if (operation == "verifySecondaryProviderKey") {
+    path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
     path += "/plans";
   } else if (operation == "command") {
@@ -509,6 +530,25 @@ base::DictValue FetchSetup(std::string operation,
     }
     return SetupError("registrar_zone_unavailable",
                       "Couldn’t read this domain from Cloudflare.");
+  }
+  if (operation == "verifySecondaryProviderKey") {
+    if (status == 200 && payload &&
+        payload->FindBool("credential_verified") == true &&
+        payload->FindString("provider") &&
+        *payload->FindString("provider") == *args.FindString("provider")) {
+      return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
+    }
+    const auto* code = payload ? payload->Find("error") : nullptr;
+    if (IsOneOf(code, {"invalid_api_key", "provider_request_refused",
+                       "provider_access_denied", "insufficient_quota",
+                       "provider_rate_limited", "provider_probe_busy",
+                       "provider_unreachable", "stale_revision",
+                       "setup_unavailable", "unauthorized", "invalid_request"})) {
+      return SetupError(code->GetString(),
+                        "Couldn’t verify the secondary provider key.");
+    }
+    return SetupError("provider_unreachable",
+                      "Couldn’t verify the secondary provider key.");
   }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
@@ -664,6 +704,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "findJoinEngine") {
+      if (url != GURL(kWelcomeUrl) ||
+          contents->GetController().GetPendingEntry()) {
+        ReplyError(values[0], "wrong_surface",
+                   "Open Welcome to check this Mac’s pairing.");
+        return;
+      }
+      auto* edge_service = edge::GetEdgeSettingsService(*profile);
+      const bool already_linked =
+          edge_service && edge_service->HasLivePairedIrohRoute();
+      auto value = base::DictValue().Set("found", already_linked);
+      if (already_linked) {
+        value.Set("alreadyLinked", true);
+      }
+      ResolveJavascriptCallback(
+          values[0],
+          base::DictValue().Set("ok", true).Set("value", std::move(value)));
+      return;
+    }
     if (operation == "openPermissionSettings") {
       if (!frame->ConsumeTransientUserActivation()) {
         ReplyError(values[0], "interaction_required",

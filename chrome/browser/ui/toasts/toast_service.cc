@@ -167,6 +167,14 @@ void ToastService::RegisterToasts() {
           .AddCloseButton()
           .Build());
   toast_registry_->RegisterToast(
+      ToastId::kMagicanAskUnavailable,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? vector_icons::kErrorIcon
+                                      : vector_icons::kErrorOldIcon,
+                                  IDS_MAGICAN_ASK_UNAVAILABLE)
+          .AddCloseButton()
+          .Build());
+  toast_registry_->RegisterToast(
       ToastId::kLinkCopied,
       ToastSpecification::Builder(features::IsRoundedIconsEnabled()
                                       ? vector_icons::kLinkIcon

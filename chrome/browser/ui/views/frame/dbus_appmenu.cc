@@ -24,6 +24,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/feedback/report_unsafe_site_dialog.h"
 #include "chrome/browser/history/top_sites_factory.h"
+#include "chrome/browser/magican/theme/theme_picker_feature.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_metrics.h"
@@ -184,6 +185,19 @@ std::vector<DbusAppmenuCommand> BuildHelpMenu(Profile& profile) {
   return help_menu;
 }
 
+std::vector<DbusAppmenuCommand> BuildViewMenu(
+    const BrowserWindowInterface& browser) {
+  std::vector<DbusAppmenuCommand> view_menu;
+  // Theme leads the View menu, as it does on Mac. It runs the shared command,
+  // which toggles this window's toolbar picker.
+  if (browser.GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+      magican::theme::IsThemePickerFeatureEnabled()) {
+    view_menu.push_back({IDC_MAGICAN_THEME_PICKER, IDS_MAGICAN_THEME_PICKER});
+  }
+  view_menu.insert(view_menu.end(), kViewMenu.begin(), kViewMenu.end());
+  return view_menu;
+}
+
 }  // namespace
 
 struct DbusAppmenu::HistoryItem {
@@ -254,7 +268,7 @@ void DbusAppmenu::Initialize(DbusMenu::InitializedCallback callback) {
 
   BuildStaticMenu(IDS_FILE_MENU_LINUX, kFileMenu);
   BuildStaticMenu(IDS_EDIT_MENU_LINUX, kEditMenu);
-  BuildStaticMenu(IDS_VIEW_MENU_LINUX, kViewMenu);
+  BuildStaticMenu(IDS_VIEW_MENU_LINUX, BuildViewMenu(*browser_));
   history_menu_ = BuildStaticMenu(IDS_HISTORY_MENU_LINUX, kHistoryMenu);
   BuildStaticMenu(IDS_TOOLS_MENU_LINUX, kToolsMenu);
   profiles_menu_ = BuildStaticMenu(IDS_PROFILES_MENU_NAME, kProfilesMenu);

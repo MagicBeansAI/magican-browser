@@ -316,7 +316,8 @@ IN_PROC_BROWSER_TEST_F(ThemePickerComposerBrowserTest,
       content::WebContents::Create(content::WebContents::CreateParams(profile));
   composer::RegisterPanelComposerContents(
       *panel, base::DoNothing(), base::DoNothing(), {}, {}, {}, {}, {}, {},
-      base::BindRepeating([] { return true; }), base::DoNothing(), {});
+      /*mode=*/{}, base::BindRepeating([] { return true; }), base::DoNothing(),
+      {});
 
   for (auto* contents : {dock, panel.get()}) {
     ASSERT_TRUE(content::NavigateToURL(contents, GURL(composer::kComposerUrl)));
@@ -418,7 +419,8 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, SnapshotFadesPublishOnce) {
       base::test::RunUntil([&] { return !published.samples().empty(); }));
   const auto* snapshot = FindFrameSnapshot(*widget);
   ASSERT_TRUE(snapshot);
-  EXPECT_FLOAT_EQ(0.0f, snapshot->GetTargetOpacity());
+  // A circular reveal clips the old snapshot rather than fading its layer.
+  EXPECT_FLOAT_EQ(1.0f, snapshot->GetTargetOpacity());
   const auto* contents = browser_view()->contents_container();
   ASSERT_TRUE(contents);
   EXPECT_LE(snapshot->bounds().bottom(),
@@ -578,6 +580,25 @@ IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, HydrationKeepsPickerOpen) {
     return session() && session()->palette() &&
            session()->palette()->id == "sorbet-dark";
   }));
+}
+
+IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, CommitKeepsActivePickerReveal) {
+  auto render_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
+      gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  auto reduced_motion =
+      gfx::AnimationTestApi::SetPrefersReducedMotionForTesting(false);
+  gfx::ScopedAnimationDurationScaleMode duration(
+      gfx::ScopedAnimationDurationScaleMode::SLOW_DURATION);
+  ASSERT_NO_FATAL_FAILURE(OpenPicker());
+  auto* picker = session()->picker_for_testing();
+  auto* widget = browser_view()->GetWidget();
+  ASSERT_TRUE(content::ExecJs(
+      picker, "window.magican.theme.previewTheme('sorbet-dark');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return FindFrameSnapshot(*widget); }));
+  ASSERT_EQ(true, content::EvalJs(
+                      picker, "window.magican.theme.applyPickerTheme('sorbet-dark', '');"));
+  // Applying the exact preview must not discard the still-running reveal.
+  EXPECT_TRUE(FindFrameSnapshot(*widget));
 }
 
 IN_PROC_BROWSER_TEST_F(ThemePickerBrowserTest, NavigationClearsPreview) {

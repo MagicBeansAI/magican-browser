@@ -23,6 +23,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/logging.h"
 #include "base/notreached.h"
@@ -257,6 +258,51 @@ std::optional<NativeTrayTarget> OwnedNativeSupervisor(
     return std::nullopt;
   }
   return NativeTrayTarget{executable, runtime_root, pid_arg, *owner};
+}
+
+// Runs only on a blocking worker. The installed client verifies the socket's
+// peer PID and binary; a stale or unrecognised response is unknown, not Ready.
+std::string FeedRecoveryNow(std::optional<std::string> generation) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const RuntimeFacts facts = ReadRuntimeFacts();
+  if (!facts.config_loads || IsRemoteEngine(facts.config) ||
+      facts.placement() != Placement::kNative) {
+    return {};
+  }
+  const auto target = OwnedNativeSupervisor(facts);
+  if (!target) {
+    return {};
+  }
+  std::vector<std::string> args = {"client",
+                                   generation ? "feed-retry" : "feed-status",
+                                   target->runtime_root.value(), target->pid};
+  if (generation) {
+    args.push_back(*generation);
+  }
+  const auto result = RunTool(target->executable, args, base::Seconds(8));
+  if (!result.success()) {
+    return {};
+  }
+  auto parsed = base::JSONReader::ReadDict(result.out, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    return {};
+  }
+  if (generation) {
+    return parsed->FindBool("accepted") == true ? "true" : "";
+  }
+  const auto* state = parsed->FindString("state");
+  const auto* current = parsed->FindString("generation");
+  if (parsed->FindInt("version") != 1 || !state || !current ||
+      current->empty() || current->size() > 128 ||
+      (*state != "unknown" && *state != "starting" && *state != "alive" &&
+       *state != "recovering" && *state != "exhausted" &&
+       *state != "stopped")) {
+    return {};
+  }
+  base::DictValue safe;
+  safe.Set("state", *state);
+  safe.Set("generation", *current);
+  return base::WriteJson(safe).value_or(std::string());
 }
 
 bool IsTrayContainerName(std::string_view name) {
@@ -1320,6 +1366,54 @@ void RuntimeLifecycleService::ReadTrayStatus(
       FROM_HERE, kBlockingTraits,
       base::BindOnce(&ReadStatusFacts, /*include_tray=*/true),
       base::BindOnce(&OnStatusFacts, std::move(factory), std::move(callback)));
+}
+
+void RuntimeLifecycleService::ReadFeedRecovery(
+    base::OnceCallback<void(std::string)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (feed_status_busy_ || feed_retry_busy_) {
+    std::move(callback).Run(std::string());
+    return;
+  }
+  feed_status_busy_ = true;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, kBlockingTraits,
+      base::BindOnce(&FeedRecoveryNow, std::optional<std::string>()),
+      base::BindOnce(
+          [](base::WeakPtr<RuntimeLifecycleService> self,
+             base::OnceCallback<void(std::string)> reply, std::string result) {
+            if (!self) {
+              return;
+            }
+            self->feed_status_busy_ = false;
+            std::move(reply).Run(std::move(result));
+          },
+          weak_factory_.GetWeakPtr(), std::move(callback)));
+}
+
+void RuntimeLifecycleService::RetryFeedRecovery(
+    std::string generation,
+    base::OnceCallback<void(bool)> callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (feed_retry_busy_ || generation.empty() || generation.size() > 128 ||
+      generation.find('\0') != std::string::npos) {
+    std::move(callback).Run(false);
+    return;
+  }
+  feed_retry_busy_ = true;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, kBlockingTraits,
+      base::BindOnce(&FeedRecoveryNow, std::optional<std::string>(generation)),
+      base::BindOnce(
+          [](base::WeakPtr<RuntimeLifecycleService> self,
+             base::OnceCallback<void(bool)> reply, std::string result) {
+            if (!self) {
+              return;
+            }
+            self->feed_retry_busy_ = false;
+            std::move(reply).Run(result == "true");
+          },
+          weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 void RuntimeLifecycleService::RunBackendService(BackendServiceAction action,

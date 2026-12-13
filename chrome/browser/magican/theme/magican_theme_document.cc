@@ -108,6 +108,16 @@ bool IsComposerThemeFrame(content::RenderFrameHost& frame) {
          IsComposerThemeDocument(*contents, frame.GetLastCommittedURL());
 }
 
+bool IsLookWriter(content::RenderFrameHost& frame) {
+  // Settings keeps its existing paths. The picker page saves only from the
+  // picker popover, so a regular tab at that path cannot write the look.
+  const std::string path = frame.GetLastCommittedURL().path();
+  if (path == "/settings" || path == "/settings/") {
+    return true;
+  }
+  return IsThemePickerUrl(frame.GetLastCommittedURL()) && OwnedPicker(frame);
+}
+
 bool IsAdmittedLegacyThemeWriter(content::RenderFrameHost& frame) {
   if (!IsAdmittedThemeDocument(frame) || IsComposerThemeFrame(frame)) {
     return false;
@@ -277,9 +287,7 @@ class ThemeDocument final
 
   void SetLook(const std::string& look, SetLookCallback reply) override {
     auto& frame = render_frame_host();
-    const auto path = frame.GetLastCommittedURL().path();
-    if (!IsAdmittedThemeDocument(frame) ||
-        (path != "/settings" && path != "/settings/") ||
+    if (!IsAdmittedThemeDocument(frame) || !IsLookWriter(frame) ||
         (look != kStandardLook && look != kTerminalLook) || !limiter_.Allow() ||
         !frame.ConsumeTransientUserActivation()) {
       std::move(reply).Run(false);

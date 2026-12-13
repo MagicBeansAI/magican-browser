@@ -171,8 +171,9 @@ TEST(MagicanAppPathTest, LiveWorkOpensTheNotchPanelAndSelectedWorkItem) {
   const std::string base =
       "magican://notch-runs?native_attention=1&notch_attention=1";
   EXPECT_EQ(LiveWorkWindowUrl("").spec(), base);
-  EXPECT_EQ(LiveWorkWindowUrl("legacy_run").spec(), base + "&run=legacy_run");
-  EXPECT_EQ(LiveWorkWindowUrl("run:task_a&b").spec(), base + "&run=task_a%26b");
+  EXPECT_EQ(LiveWorkWindowUrl("work-17").spec(), base + "&item=work-17");
+  EXPECT_EQ(LiveWorkWindowUrl("run:task_a&b").spec(),
+            base + "&item=run%3Atask_a%26b");
   EXPECT_EQ(LiveWorkWindowUrl("task:task_9").spec(),
             base + "&item=task%3Atask_9");
   EXPECT_EQ(LiveWorkWindowUrl("crew:team_4").spec(),
