@@ -210,6 +210,12 @@ class NotifiersDocument
                          sheet_backdrop);
   }
 
+  void SetRunsAttention(uint32_t revision, bool active) override {
+    if (view_) {
+      view_->SetRunsAttention(render_frame_host(), revision, active);
+    }
+  }
+
   void OpenReader(uint32_t revision) override {
     if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
       view_->OpenReader(revision);
@@ -790,6 +796,23 @@ bool MagicanNotifiersView::CanBind(
          frame.GetLastCommittedURL().GetWithoutRef() == GURL(kNotifiersUrl);
 }
 
+void MagicanNotifiersView::SetRunsAttentionCallback(
+    base::RepeatingCallback<void(bool)> callback) {
+  runs_attention_ = std::move(callback);
+}
+
+bool MagicanNotifiersView::SetRunsAttention(
+    const content::RenderFrameHost& frame,
+    uint32_t revision,
+    bool active) {
+  if (!runs_attention_ || revision != revision_ || !CanBind(frame) ||
+      !profile_publishers_allowed() || presentation_ || bounds().IsEmpty()) {
+    return false;
+  }
+  runs_attention_.Run(active);
+  return true;
+}
+
 bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
                                          uint32_t revision,
                                          base::span<const gfx::Rect> regions,
@@ -887,6 +910,9 @@ void MagicanNotifiersView::ResetHitRegions() {
   hit_regions_.clear();
   sheet_backdrop_ = false;
   SetVisible(false);
+  if (runs_attention_) {
+    runs_attention_.Run(false);
+  }
   geometry_observers_.Notify();
 }
 

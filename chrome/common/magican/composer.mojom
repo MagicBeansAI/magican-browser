@@ -142,6 +142,7 @@ struct ComposerTabState {
   bool drop_mic_recording;
   // The scoped project proven for a direct, committed localhost document.
   string? verified_preview_project;
+  bool runs_attention = false;
 };
 
 struct ComposerThreadBinding {
