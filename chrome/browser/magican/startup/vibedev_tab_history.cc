@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
+#include "chrome/browser/magican/startup/vibedev_reduced_fade.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
@@ -77,6 +78,7 @@ class VibeDevTabHistory
         IsVibeDevProjectUrl(entry->GetURL(), project_) &&
         navigation.IsInPrimaryMainFrame() && !navigation.IsSameDocument()) {
       go_navigation_ = navigation.GetNavigationId();
+      MaybeStartVibeDevReducedFade(navigation, session);
     }
   }
 
