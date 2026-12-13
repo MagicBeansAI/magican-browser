@@ -131,6 +131,18 @@ bool LeftLoomCoordinator::CanOpenLoom(int available_width,
   return LoomPinWidthShortfall(available_width, folded_tabs_width) == 0;
 }
 
+int LeftLoomCoordinator::TabsPinWidthShortfall(int available_width,
+                                               int folded_tabs_width,
+                                               int maximum_tabs_width) const {
+  if (!loom_available_ || !tabs_enabled_ || available_width <= 0) {
+    return 0;
+  }
+  const int required_width =
+      PageBudgetForFoldedRails(folded_tabs_width) + maximum_tabs_width -
+      folded_tabs_width + (IsLoomDocked() ? kMaxOpenWidth - kFoldedWidth : 0);
+  return std::max(0, required_width - available_width);
+}
+
 void LeftLoomCoordinator::UpdatePageBudget(int available_width,
                                            int folded_tabs_width,
                                            int maximum_tabs_width) {

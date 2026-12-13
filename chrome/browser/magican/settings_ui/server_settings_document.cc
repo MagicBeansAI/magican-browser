@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -78,6 +79,20 @@ class AdmittedSettingsDocument final
 
 DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 
+#if BUILDFLAG(IS_MAC)
+// The standalone /loom page (not the rail document, which carries
+// `left-loom=1`) in a normal window. Checked after the workspace surfaces, so a
+// workspace window keeps its own admission.
+bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
+         url.query() != "left-loom=1" && !url.has_username() &&
+         !url.has_password() &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
+#endif
+
 std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
@@ -95,7 +110,16 @@ std::optional<SettingsSurface> GetDocumentSurface(
   if (composer::IsLoomConversationHost(frame)) {
     return SettingsSurface::kLoomConversation;
   }
-  return GetSettingsSurface(frame);
+  if (composer::IsPanelSearchConversationHost(frame)) {
+    return SettingsSurface::kPanelSearchConversation;
+  }
+  if (const auto surface = GetSettingsSurface(frame)) {
+    return surface;
+  }
+  if (IsLoomHandoffPage(frame)) {
+    return SettingsSurface::kLoomHandoff;
+  }
+  return std::nullopt;
 #else
   // Packaged Home can follow login or setup in the same document. Only
   // the drop-only object is admitted here. Its commands still recheck
@@ -269,33 +293,42 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
-    if (command == "openSetupWindow") {
-      const bool opened = args->empty() &&
-                          ResumeWelcomeFromSetupSurface(render_frame_host());
-      std::move(finish).Run(base::DictValue().Set("ok", opened));
-      return;
-    }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWelcomeResume) {
+    const auto source = GetDocumentSurface(render_frame_host());
+    if (source == SettingsSurface::kLoomHandoff &&
+        command != "openLoomRoom") {
       std::move(finish).Run(base::DictValue().Set("ok", false));
       return;
     }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kLoomConversation) {
+    if (source == SettingsSurface::kLoomConversation ||
+        source == SettingsSurface::kPanelSearchConversation) {
+      const std::string_view allowed_command =
+          source == SettingsSurface::kLoomConversation
+              ? "loomSelectConversation"
+              : "searchSelectConversation";
       const auto* kind = args->FindString("kind");
       const auto* id = args->FindString("id");
-      if (command != "loomSelectConversation" || !kind || !id ||
+      if (command != allowed_command || !kind || !id ||
           args->size() != 2) {
         std::move(finish).Run(base::DictValue().Set("ok", false));
         return;
       }
-      composer::SelectLoomConversation(
+      composer::SelectHostedConversation(
           render_frame_host(), *kind, *id,
           base::BindOnce(
               [](SettingsReply reply, bool accepted) {
                 std::move(reply).Run(base::DictValue().Set("ok", accepted));
               },
               std::move(finish)));
+      return;
+    }
+    if (command == "openSetupWindow") {
+      const bool opened = args->empty() &&
+                          ResumeWelcomeFromSetupSurface(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (source == SettingsSurface::kWelcomeResume) {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
       return;
     }
     if (command == "openLoomRoom") {

@@ -34,9 +34,13 @@ enum class SettingsSurface {
   kHud,
   kDropLite,
   kLoomConversation,
+  kPanelSearchConversation,
   kWorkspace,
   kWorkspaceMenu,
   kVibeDevTerminal,
+  // A packaged /loom page in a window with no workspace session. It may only
+  // ask the window to open its native Loom rail (`openLoomRoom`).
+  kLoomHandoff,
 };
 
 std::optional<SettingsSurface> GetSettingsSurface(
