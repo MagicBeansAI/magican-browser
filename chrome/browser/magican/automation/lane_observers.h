@@ -117,6 +117,8 @@ struct LaneCommand {
   // apart.
   int generation = 0;
   uint64_t trace_epoch = 0;
+  std::string work_receipt_epoch;
+  std::string_view work_action;
   // Set for a command on one of the tab's OOPIF child sessions.
   std::optional<std::string> child_session;
   // Unique in the browser; pairs OnLaneCommandWillDispatch with

@@ -277,6 +277,8 @@ interface ComposerHost {
   // The floating panel reports whether its composer is expanded.
   ReportPanelExpanded(bool expanded);
   ReportAddressAnchor(ComposerDockRegion? anchor);
+  // Dock-local mode pill bounds for the current committed Studio tab.
+  ReportStudioModeAnchor(string tab_revision, ComposerDockRegion? anchor);
   // Panel only. The bounding box may extend above the anchored capsule.
   // quick_chat_open marks Quick/Tall, which fold before the panel dismisses.
   ReportPanelEnvelope(uint32 height, uint32 above, bool quick_chat_open);
@@ -317,7 +319,16 @@ interface ComposerHost {
   SetPageTextOptIn(bool enabled) => (bool enabled_now);
   // The front tab's visible plain text, at most 64 KiB, for the engine's
   // page-key fingerprint. Empty unless the opt-in is on, the revision is
-  // current, and the tab is shareable (http(s), not a no-AI tab, regular
-  // profile). It is returned to this composer page only and never stored here.
-  ReadPageText(string tab_revision) => (string text);
+  // current, the tab is shareable (http(s), not a no-AI tab, regular
+  // profile), AND the engine Settings selected is on this device (the literal
+  // loopback address) and is the same origin as `engine_origin`, the composer
+  // page's own origin, which is where its ordinary request goes. The browser
+  // remembers that route for this document. It is returned to this composer
+  // page only and never stored here.
+  ReadPageText(string tab_revision, string engine_origin) => (string text);
+  // Whether the route the last non-empty ReadPageText was admitted under still
+  // holds: the selected engine is unchanged (same route revision) and still on
+  // this device at `engine_origin`. The composer page asks right before it
+  // sends the text, and drops the text on false.
+  ConfirmPageTextRoute(string engine_origin) => (bool current);
 };

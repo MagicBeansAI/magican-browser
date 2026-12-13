@@ -348,14 +348,15 @@ TEST(MagicanMenusTest, PageTextIsEmptyWithoutAnAnswerOrText) {
 TEST(MagicanMenusTest, PageTextScriptReadsNoFormValuesOrPrivateRegions) {
   const std::string script = base::UTF16ToUTF8(
       BuildContextualAssistScript(AssistScript::kPageText));
-  // It walks text nodes, so no field's value property is read.
-  EXPECT_NE(script.find("NodeFilter.SHOW_TEXT"), std::string::npos);
-  EXPECT_NE(script.find("nodeValue"), std::string::npos);
+  // It reads text nodes only, so no field's value property is read.
+  EXPECT_NE(script.find("Node.TEXT_NODE"), std::string::npos);
+  EXPECT_NE(script.find("substringData"), std::string::npos);
   // Whole subtrees are refused for fields, editable regions, hidden nodes
   // and the extension's private-container selector.
   for (const char* guard : {"'TEXTAREA'", "'INPUT'", "isContentEditable",
                             "aria-hidden", "SENSITIVE_CONTAINER_SELECTOR",
-                            "FILTER_REJECT", "MAX_PAGE_TEXT_CHARS"}) {
+                            "descend = !skipsSubtree(node)",
+                            "MAX_PAGE_TEXT_CHARS"}) {
     EXPECT_NE(script.find(guard), std::string::npos) << guard;
   }
   // The frame answer is kept only with `ok: true`, for both page scripts.
@@ -364,6 +365,42 @@ TEST(MagicanMenusTest, PageTextScriptReadsNoFormValuesOrPrivateRegions) {
                 BuildContextualAssistScript(AssistScript::kPageMetadata))
                 .find("ok: true"),
             std::string::npos);
+}
+
+TEST(MagicanMenusTest, PageTextScriptBoundsEveryNodeVisitAndEveryTextRead) {
+  const std::string script = base::UTF16ToUTF8(
+      BuildContextualAssistScript(AssistScript::kPageText));
+  // The walker has no filter, so every node it returns, kept or skipped, is
+  // counted by the one loop guard before anything is read or styled.
+  EXPECT_NE(script.find("NodeFilter.SHOW_ALL)"), std::string::npos);
+  EXPECT_EQ(script.find("acceptNode"), std::string::npos);
+  const size_t guard = script.find("++visits <= MAX_PAGE_TEXT_VISITS");
+  const size_t styled = script.find("skipsSubtree(node)");
+  ASSERT_NE(guard, std::string::npos);
+  ASSERT_NE(styled, std::string::npos);
+  EXPECT_LT(guard, styled);
+  // A text node is cut before it is normalised, and the output is bounded.
+  const size_t start = script.find("MAX_PAGE_TEXT_CHARS = 40000");
+  ASSERT_NE(start, std::string::npos);
+  const size_t cut = script.find("substringData(", start);
+  const size_t normalise = script.find("replace(/", start);
+  ASSERT_NE(cut, std::string::npos);
+  ASSERT_NE(normalise, std::string::npos);
+  EXPECT_LT(cut, normalise);
+  EXPECT_NE(script.find("MAX_PAGE_TEXT_NODE_CHARS"), std::string::npos);
+  EXPECT_NE(script.find("used < MAX_PAGE_TEXT_CHARS"), std::string::npos);
+  EXPECT_NE(script.find(".slice(0, MAX_PAGE_TEXT_CHARS)"), std::string::npos);
+}
+
+TEST(MagicanMenusTest, PageTextScriptComposesWithTheOtherPageScripts) {
+  // Every page script is its own case, so none of them shadows another.
+  const std::u16string page_text =
+      BuildContextualAssistScript(AssistScript::kPageText);
+  for (AssistScript other :
+       {AssistScript::kPageMetadata, AssistScript::kGlanceRouteEvidence,
+        AssistScript::kArticleReadingTime}) {
+    EXPECT_NE(BuildContextualAssistScript(other), page_text);
+  }
 }
 
 TEST(MagicanMenusTest, HostTokenPathIsTheGatewayRunFile) {

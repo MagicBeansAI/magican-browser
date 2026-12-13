@@ -8,6 +8,7 @@
 #include <string>
 #include <string_view>
 
+#include "chrome/browser/magican_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/window_open_disposition.h"
@@ -362,6 +363,33 @@ TEST(MagicanAppPathTest, DecideAttentionPopupCheck) {
   // abusive-popup blocker decides.
   EXPECT_EQ(DecideAttentionPopupCheck(false, false, true, false),
             kAskAbusiveBlocker);
+}
+
+TEST(MagicanAppPathTest, KeptDropConversationIdIsADropRowNotASession) {
+  // The engine lists a kept Drop's Loom row as "drop:" plus the Drop id.
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("drop:today:delivered:d1"),
+            "today:delivered:d1");
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("drop:d1"), "d1");
+  // A chat session id, an empty Drop id and other prefixes are not Drop rows.
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("chat-1"), "");
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("drop:"), "");
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("Drop:d1"), "");
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId("xdrop:d1"), "");
+  EXPECT_EQ(chrome::KeptDropIdFromConversationId(""), "");
+}
+
+TEST(MagicanAppPathTest, KeptDropOpensTheFeedDeepLink) {
+  // The same route as the web Back to the Drop link:
+  // /home?view=drops&feed_item=<Drop id>, as the public Feed alias.
+  const GURL url = chrome::MagicanFeedDropUrl("today:delivered:d1");
+  EXPECT_EQ(url.spec(),
+            "magican://feed?view=drops&feed_item=today%3Adelivered%3Ad1");
+  EXPECT_TRUE(chrome::IsMagicanFeedTabUrl(url));
+  EXPECT_EQ(chrome::MagicanAppPathForAlias(url), "/feed");
+  // Reserved characters in a Drop id cannot add or end query members.
+  EXPECT_EQ(chrome::MagicanFeedDropUrl("a&b=c#d").query(),
+            "view=drops&feed_item=a%26b%3Dc%23d");
+  EXPECT_FALSE(chrome::MagicanFeedDropUrl("").is_valid());
 }
 
 }  // namespace

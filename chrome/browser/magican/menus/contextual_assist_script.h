@@ -25,6 +25,8 @@ enum class AssistScript {
   // capped at 40 000 characters. Only the composer host runs it, and only
   // behind the device-local opt-in.
   kPageText,
+  // Only the stop count from an explicit, bounded itinerary.
+  kGlanceRouteEvidence,
   // Bounded local article reading estimate. Returns a number only.
   kArticleReadingTime,
 };

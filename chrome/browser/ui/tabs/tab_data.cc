@@ -29,6 +29,7 @@
 #include "content/public/browser/web_contents.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #endif
 
@@ -42,6 +43,32 @@ std::optional<magican::wheel::TabPurposeLabel> PurposeLabelFor(
   return magican::purposes::PurposeLabelForTab(tab);
 #else
   return std::nullopt;
+#endif
+}
+
+// Whether the Ear is listening on this tab. A tab with no helper, on a profile
+// the Ear does not serve, is never listening.
+bool EarIsListening(tabs::TabInterface& tab) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  auto* features = tab.GetTabFeatures();
+  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
+  return helper && helper->IsListening();
+#else
+  return false;
+#endif
+}
+
+// Runs `cb` whenever the Ear starts, pauses, resumes or stops on this tab. A
+// tab with no helper is never observed.
+base::CallbackListSubscription ObserveEar(tabs::TabInterface& tab,
+                                          base::RepeatingClosure cb) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  auto* features = tab.GetTabFeatures();
+  auto* helper = features ? features->magican_em_tab_helper() : nullptr;
+  return helper ? helper->ObserveListening(std::move(cb))
+                : base::CallbackListSubscription();
+#else
+  return base::CallbackListSubscription();
 #endif
 }
 
@@ -84,6 +111,7 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
     tab_data.has_foreign_devtools = state && state->attached();
   }
   tab_data.live_media_capture = tab_alert_controller->HasLiveMediaCapture();
+  tab_data.ear_listening = EarIsListening(*tab_interface);
   tab_data.purpose_label = PurposeLabelFor(*tab_interface);
   tab_data.pinned = tab_interface->IsPinned();
   tab_data.blocked = tab_interface->IsBlocked();
@@ -134,6 +162,7 @@ bool TabData::operator==(const TabData& other) const {
          purpose_label == other.purpose_label &&
          has_foreign_devtools == other.has_foreign_devtools &&
          live_media_capture == other.live_media_capture &&
+         ear_listening == other.ear_listening &&
          pinned == other.pinned && blocked == other.blocked &&
          thumbnail == other.thumbnail &&
          tab_resource_usage == other.tab_resource_usage;
@@ -181,6 +210,10 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   live_media_capture_subscription_ =
       tab_alert_controller->ObserveLiveMediaCapture(base::BindRepeating(
           &TabDataObserver::OnLiveMediaCaptureChanged, base::Unretained(this)));
+  ear_listening_subscription_ = ObserveEar(
+      *tab_interface,
+      base::BindRepeating(&TabDataObserver::OnEarListeningChanged,
+                          base::Unretained(this)));
   group_changed_subscription_ =
       tab_interface_->RegisterGroupChanged(base::BindRepeating(
           &TabDataObserver::OnGroupChanged, base::Unretained(this)));
@@ -211,7 +244,9 @@ void TabDataObserver::OnTabUIChange() {
                 tab_data_.purpose_label == updated_tab_data.purpose_label &&
                 tab_data_.has_foreign_devtools ==
                     updated_tab_data.has_foreign_devtools &&
-                tab_data_.live_media_capture == updated_tab_data.live_media_capture
+                tab_data_.live_media_capture ==
+                    updated_tab_data.live_media_capture &&
+                tab_data_.ear_listening == updated_tab_data.ear_listening
             ? TabChangeType::kAttentionOnly
             : TabChangeType::kAll;
     tab_data_ = updated_tab_data;
@@ -253,6 +288,14 @@ void TabDataObserver::OnForeignDevToolsChanged(
 void TabDataObserver::OnLiveMediaCaptureChanged(bool live) {
   if (tab_data_.live_media_capture != live) {
     tab_data_.live_media_capture = live;
+    NotifyTabDataChanged(TabChangeType::kAll);
+  }
+}
+
+void TabDataObserver::OnEarListeningChanged() {
+  const bool listening = EarIsListening(*tab_interface_);
+  if (tab_data_.ear_listening != listening) {
+    tab_data_.ear_listening = listening;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -333,6 +376,7 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     wheel_observation_.reset();
     foreign_devtools_subscription_ = {};
     live_media_capture_subscription_ = {};
+    ear_listening_subscription_ = {};
     group_changed_subscription_ = {};
     ownership_changed_subscription_ = {};
     weak_factory_.InvalidateWeakPtrs();

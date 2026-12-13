@@ -455,7 +455,11 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
     case AssistScript::kPageText:
       call = R"JS(
         const MAX_PAGE_TEXT_CHARS = 40000;
-        const MAX_PAGE_TEXT_NODES = 20000;
+        // Every node the walker returns counts, kept or skipped, so a sparse
+        // tree cannot make one call walk (or style) without bound.
+        const MAX_PAGE_TEXT_VISITS = 20000;
+        // One text node is read at most this far before it is normalised.
+        const MAX_PAGE_TEXT_NODE_CHARS = 4096;
         const SKIPPED_TAGS = new Set([
             'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT',
             'SELECT', 'OPTION', 'BUTTON', 'IFRAME', 'OBJECT', 'EMBED',
@@ -476,29 +480,81 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
         }
         const pieces = [];
         let used = 0;
-        let visited = 0;
-        const walker = document.createTreeWalker(
-            root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-                acceptNode(node) {
-                    if (node.nodeType === Node.ELEMENT_NODE) {
-                        return skipsSubtree(node)
-                            ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
-                    }
-                    return NodeFilter.FILTER_ACCEPT;
-                }
-            });
-        while (walker.nextNode() && used < MAX_PAGE_TEXT_CHARS
-               && ++visited < MAX_PAGE_TEXT_NODES) {
-            const text = (walker.currentNode.nodeValue || '').replace(/\s+/g, ' ').trim();
-            if (text) {
-                pieces.push(text);
-                used += text.length + 1;
+        let visits = 0;
+        // No filter: nextSibling() and parentNode() would otherwise skip
+        // rejected nodes without counting them.
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+        function advance(descend) {
+            if (descend) {
+                const child = walker.firstChild();
+                if (child) return child;
             }
+            for (;;) {
+                const sibling = walker.nextSibling();
+                if (sibling) return sibling;
+                if (!walker.parentNode()) return null;
+            }
+        }
+        let node = advance(true);
+        while (node && used < MAX_PAGE_TEXT_CHARS
+               && ++visits <= MAX_PAGE_TEXT_VISITS) {
+            let descend = false;
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                descend = !skipsSubtree(node);
+            } else if (node.nodeType === Node.TEXT_NODE) {
+                const head = node.substringData(
+                    0, Math.min(node.length, MAX_PAGE_TEXT_NODE_CHARS));
+                const text = head.replace(/\s+/g, ' ').trim();
+                if (text) {
+                    pieces.push(text);
+                    used += text.length + 1;
+                }
+            }
+            node = advance(descend);
         }
         return {
             ok: true,
             pageText: pieces.join(' ').slice(0, MAX_PAGE_TEXT_CHARS)
         };
+      )JS";
+      break;
+    case AssistScript::kGlanceRouteEvidence:
+      call = R"JS(
+        const hasType = (value, type) => {
+          const raw = value?.['@type'];
+          const types = Array.isArray(raw) ? raw : [raw];
+          return types.length <= 8 && types.some(value => value === type ||
+            value === 'https://schema.org/' + type);
+        };
+        const stop = row => {
+          const place = hasType(row, 'ListItem') ? row.item || row : row;
+          return place && typeof place === 'object' && !Array.isArray(place) &&
+            typeof place.name === 'string' && place.name.trim().length > 0;
+        };
+        let routeStops;
+        const blocks = document.head?.querySelectorAll(
+          'script[type="application/ld+json"]') || [];
+        for (let i = 0; i < Math.min(blocks.length, 8); ++i) {
+          const node = blocks[i].firstChild;
+          if (!node || node.nodeType !== Node.TEXT_NODE || node.nextSibling ||
+              node.length > 32768) continue;
+          let value;
+          try { value = JSON.parse(node.data); } catch { continue; }
+          const objects = Array.isArray(value) ? value :
+            Array.isArray(value?.['@graph']) ? value['@graph'] : [value];
+          for (let j = 0; j < Math.min(objects.length, 32); ++j) {
+            const route = objects[j];
+            if (!hasType(route, 'TouristTrip') && !hasType(route, 'Trip')) continue;
+            const itinerary = route.itinerary;
+            const rows = Array.isArray(itinerary) ? itinerary :
+              hasType(itinerary, 'ItemList') ? itinerary.itemListElement : null;
+            if (!Array.isArray(rows) || rows.length < 2 || rows.length > 100 ||
+                !rows.every(stop)) continue;
+            if (routeStops !== undefined) return {ok: true};
+            routeStops = rows.length;
+          }
+        }
+        return routeStops === undefined ? {ok: true} : {ok: true, routeStops};
       )JS";
       break;
   }

@@ -19,6 +19,7 @@ source_set("composer") {
     "//chrome/browser/autocomplete",
     "//chrome/browser/history",
     "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",

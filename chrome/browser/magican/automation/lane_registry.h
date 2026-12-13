@@ -154,6 +154,18 @@ class LaneRegistry {
   // clients of the first grant keep working. A grant after revoke mints a
   // new token and moves the generation. Clears an earlier revocation.
   std::string GrantLane(const std::string& lane);
+  // The signed control connection that granted this run owns its receipt
+  // stream. A live token can refresh the same execution's sink, but another
+  // execution needs a new token so earlier clients cannot inherit its owner.
+  std::string BindWorkActionReceipts(
+      const std::string& lane,
+      const std::string& execution_id,
+      bool fresh_grant,
+      base::RepeatingCallback<void(const base::DictValue&)> send);
+  void ClearWorkActionReceipts(const std::string& lane);
+  std::string WorkActionReceiptEpoch(const std::string& lane) const;
+  void SendWorkActionReceipt(const LaneCommand& command);
+
   // Drops the lane's token and moves the grant generation. Until the lane
   // is granted again, no hello for it is admitted. A fill or viewer of this
   // grant never regains authority. Returns whether the lane had a token. A
@@ -287,6 +299,12 @@ class LaneRegistry {
   // Kept apart from lanes_: a grant outlives the lane's tabs and
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
+  struct WorkActionReceiptSink {
+    std::string execution_id;
+    std::string epoch;
+    base::RepeatingCallback<void(const base::DictValue&)> send;
+  };
+  std::map<std::string, WorkActionReceiptSink> work_action_receipt_sinks_;
   // Beside the token. CloseLane erases an empty lane and must not reset
   // this, or a later grant could revive a fill of the previous one.
   std::map<std::string, uint64_t> grant_generation_;

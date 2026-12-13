@@ -213,6 +213,49 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
+std::optional<int> ReadGlancePageNoteCount(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view url,
+    std::string_view canonical_url,
+    std::string_view og_url) {
+  constexpr char kPath[] = "/api/magician/v2/notes/page";
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("url", url)
+                                  .Set("canonicalUrl", canonical_url)
+                                  .Set("ogUrl", og_url)
+                                  .Set("countOnly", true));
+  if (!body || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request("POST", kPath, std::move(*body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto login = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+    if (!login.has_value() ||
+        VerifyCustodySession(*login, *transport) != roster.login_scope ||
+        !IsWorkspaceRosterCurrent(roster)) {
+      return std::nullopt;
+    }
+    reply = Send(*login, "POST", roster.engine.Resolve(kPath), std::move(*body));
+  }
+  if (!reply || reply->status != 200 || reply->body.size() > 128 ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto response = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto count = response && response->size() == 1
+                         ? response->FindInt("noteCount")
+                         : std::nullopt;
+  return count && *count >= 0 ? count : std::nullopt;
+}
+
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session) {

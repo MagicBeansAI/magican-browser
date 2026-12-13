@@ -133,8 +133,11 @@ constexpr char kInstall[] = R"js(
       setPageTextOptIn(enabled) {
         return new Promise(resolve => invoke('setPageTextOptIn', !!enabled, resolve));
       },
-      readPageText(tabRevision) {
-        return new Promise(resolve => invoke('readPageText', String(tabRevision), resolve));
+      readPageText(tabRevision, engineOrigin) {
+        return new Promise(resolve => invoke('readPageText', String(tabRevision), String(engineOrigin), resolve));
+      },
+      confirmPageTextRoute(engineOrigin) {
+        return new Promise(resolve => invoke('confirmPageTextRoute', String(engineOrigin), resolve));
       },
       ...(!panel ? {
         readTapeExecution(tabRevision) {
@@ -195,6 +198,10 @@ constexpr char kInstall[] = R"js(
         if (Number.isFinite(width) && width > 0 && width < 32768) {
           invoke('reportDockWidth', Math.ceil(width));
         }
+      },
+      reportStudioModeAnchor(tabRevision, rect) {
+        invoke('reportStudioModeAnchor', tabRevision,
+               rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
       reportAddressAnchor(rect) {
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
@@ -531,14 +538,29 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     }
   } else if (method == "readPageText") {
     std::string revision;
+    std::string engine_origin;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+    if (args->GetNext(&revision) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
       host_->ReadPageText(
-          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                        base::BindOnce(&ComposerBindings::ResolveString,
-                                       weak_factory_.GetWeakPtr(),
-                                       v8::Global<v8::Function>(isolate, callback)),
-                        std::string()));
+          revision, engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "confirmPageTextRoute") {
+    std::string engine_origin;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&engine_origin) && args->GetNext(&callback)) {
+      host_->ConfirmPageTextRoute(
+          engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "readTapeExecution") {
     std::string revision;
@@ -782,6 +804,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
         host_->ReportAddressAnchor(nullptr);
       } else if (rect.size() == 4) {
         host_->ReportAddressAnchor(
+            mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
+      }
+    }
+  } else if (method == "reportStudioModeAnchor") {
+    std::string revision;
+    std::vector<uint32_t> rect;
+    if (args->GetNext(&revision) && args->GetNext(&rect)) {
+      if (rect.empty()) {
+        host_->ReportStudioModeAnchor(revision, nullptr);
+      } else if (rect.size() == 4) {
+        host_->ReportStudioModeAnchor(
+            revision,
             mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
       }
     }
