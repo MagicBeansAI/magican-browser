@@ -1078,7 +1078,7 @@ void LocationBarView::SetComposerTopRow(
     label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
                                    gfx::Font::Weight::BOLD));
     const auto chips = std::to_array<std::u16string_view>(
-        {u"Page title", u"Key details", u"Next step",
+        {u"Summarize this page", u"Key details", u"Next step",
          u"Ask about this page →"});
     for (uint32_t index = 0; index < chips.size(); ++index) {
       auto* chip = row->AddChildView(std::make_unique<views::LabelButton>(
@@ -1109,9 +1109,6 @@ void LocationBarView::SetComposerTopRow(
         chip->SetBackground(views::CreateRoundedRectBackground(
             kColorLocationBarBackgroundHovered, 14));
         row->SetFlexForView(chip, 1);
-      }
-      if (index == 0) {
-        composer_glance_title_ = chip;
       }
     }
     composer_glance_ = row;
@@ -1677,12 +1674,6 @@ void LocationBarView::Layout(PassKey) {
         frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
     composer_glance_url_ =
         frame ? frame->GetLastCommittedURL().spec() : std::string();
-    const std::u16string title =
-        contents ? base::CollapseWhitespace(contents->GetTitle(), false)
-                       .substr(0, 100)
-                 : std::u16string();
-    composer_glance_title_->SetText(title.empty() ? u"Summarize this page"
-                                                  : title);
     composer_glance_->SetBoundsRect(
         layout_capsule(composer_glance_->GetPreferredSize().width() + 18, 0));
   } else if (composer_page_title_ && composer_page_title_->GetVisible()) {
