@@ -58,9 +58,9 @@ struct FrameToolbarColors {
   SkColor divider;
 };
 
-// Across all appearances, neutralize interactive accent/ink within 18° of
-// a driver hue at 0.2 or higher HSL saturation. Native text, borders and
-// surfaces retain their baked values. The page appearance stays separate.
+// Across all appearances, neutralize native frame roles within 18° of a
+// driver hue at 0.2 or higher HSL saturation. Baked page colors and the
+// separately supplied driver/status colors retain their values.
 FramePalette GetNativeFramePalette(const FramePalette& palette);
 
 FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette);

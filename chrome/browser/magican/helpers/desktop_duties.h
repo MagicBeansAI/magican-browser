@@ -105,6 +105,7 @@ struct OrbTrayStatus {
   std::string lease;
   std::string status;
   bool visible = false;
+  bool visibility_locked = false;
   bool paused = false;
   bool armed = false;
   bool can_talk = false;

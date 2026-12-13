@@ -4,11 +4,13 @@
 
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 
+#include <algorithm>
 #include <string>
 
 #include "base/json/json_reader.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -88,6 +90,13 @@ bool SharesProjectScope(BrowserWindowInterface& candidate,
 }
 
 }  // namespace
+
+bool IsVibeDevSelector(std::string_view value) {
+  return !value.empty() && value.size() <= 128 &&
+         std::ranges::all_of(value, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
 
 bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,

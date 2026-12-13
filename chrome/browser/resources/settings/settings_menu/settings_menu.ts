@@ -17,7 +17,9 @@ import '../internal/icons.html.js';
 // </if>
 
 import type {CrMenuSelectorElement} from 'chrome://resources/cr_elements/cr_menu_selector/cr_menu_selector.js';
+import {WebUiListenerMixinLit} from 'chrome://resources/cr_elements/web_ui_listener_mixin_lit.js';
 import {assert} from 'chrome://resources/js/assert.js';
+import {sendWithPromise} from 'chrome://resources/js/cr.js';
 import {CrLitElement} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 
 import {loadTimeData} from '../i18n_setup.js';
@@ -57,7 +59,8 @@ const pathToActionMap: Map<string, string> = new Map([
   ['/help', 'SettingsMenu_AboutClicked'],
 ]);
 
-const SettingsMenuElementBase = RouteObserverMixinLit(CrLitElement);
+const SettingsMenuElementBase =
+    RouteObserverMixinLit(WebUiListenerMixinLit(CrLitElement));
 
 export class SettingsMenuElement extends SettingsMenuElementBase {
   static get is() {
@@ -85,14 +88,50 @@ export class SettingsMenuElement extends SettingsMenuElementBase {
       pageVisibility_: {type: Object},
 
       showAiPage_: {type: Boolean},
+      workspaceSettingsReady_: {type: Boolean},
     };
   }
 
   accessor collapsed: boolean = false;
   protected readonly magicanSettingsUrl_ =
       loadTimeData.getString('magicanSettingsUrl');
+  protected accessor workspaceSettingsReady_: boolean = false;
   protected accessor pageVisibility_: PageVisibility|undefined = pageVisibility;
   private accessor showAiPage_: boolean = loadTimeData.getBoolean('showAiPage');
+
+  private workspaceSettingsRequest_ = 0;
+
+  override connectedCallback() {
+    super.connectedCallback();
+    if (!loadTimeData.valueExists('magicanWorkspaceSettingsRoutes') ||
+        !loadTimeData.getBoolean('magicanWorkspaceSettingsRoutes')) {
+      return;
+    }
+    this.addWebUiListener(
+        'magican-workspace-settings-invalidated',
+        (refresh: boolean) => this.refreshWorkspaceSettings_(refresh));
+    this.refreshWorkspaceSettings_(true);
+  }
+
+  override disconnectedCallback() {
+    this.refreshWorkspaceSettings_(false);
+    super.disconnectedCallback();
+  }
+
+  private refreshWorkspaceSettings_(refresh: boolean) {
+    const request = ++this.workspaceSettingsRequest_;
+    this.workspaceSettingsReady_ = false;
+    if (refresh) {
+      void sendWithPromise<boolean>('getMagicanWorkspaceSettingsReady')
+          .then(ready => {
+            if (this.isConnected && request === this.workspaceSettingsRequest_) {
+              this.workspaceSettingsReady_ = ready === true;
+            }
+          }, () => {
+            // A refused or unavailable native request keeps the stock entry.
+          });
+    }
+  }
 
   private metricsBrowserProxy_: MetricsBrowserProxy =
       MetricsBrowserProxyImpl.getInstance();
