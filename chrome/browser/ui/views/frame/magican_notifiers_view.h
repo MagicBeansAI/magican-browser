@@ -103,7 +103,8 @@ class MagicanNotifiersView : public views::WebView,
       const std::optional<gfx::Rect>& selection_screen_bounds);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
-                     base::span<const gfx::Rect> regions);
+                     base::span<const gfx::Rect> regions,
+                     bool sheet_backdrop = false);
 
  private:
   friend class MagicanNotifiersViewTestApi;
@@ -137,6 +138,7 @@ class MagicanNotifiersView : public views::WebView,
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
+  bool sheet_backdrop_ = false;
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;
