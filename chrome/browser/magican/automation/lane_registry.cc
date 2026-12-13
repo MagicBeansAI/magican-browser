@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "base/check_op.h"
 #include "base/containers/span.h"
@@ -364,7 +365,58 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
   return it->second;
 }
 
+std::string LaneRegistry::BindWorkActionReceipts(
+    const std::string& lane,
+    const std::string& execution_id,
+    bool fresh_grant,
+    base::RepeatingCallback<void(const base::DictValue&)> send) {
+  const auto current = work_action_receipt_sinks_.find(lane);
+  if (!fresh_grant &&
+      (current == work_action_receipt_sinks_.end() ||
+       current->second.execution_id != execution_id)) {
+    // The existing capability may be returned to this caller for an
+    // ordinary lane refresh. With two claimed executions, it proves
+    // neither receipt owner until the lane receives a new token.
+    ClearWorkActionReceipts(lane);
+    return {};
+  }
+
+  std::string epoch = MintToken();
+  work_action_receipt_sinks_.insert_or_assign(
+      lane, WorkActionReceiptSink{execution_id, epoch, std::move(send)});
+  return epoch;
+}
+
+void LaneRegistry::ClearWorkActionReceipts(const std::string& lane) {
+  work_action_receipt_sinks_.erase(lane);
+}
+
+std::string LaneRegistry::WorkActionReceiptEpoch(const std::string& lane) const {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  return binding == work_action_receipt_sinks_.end()
+             ? std::string()
+             : binding->second.epoch;
+}
+
+void LaneRegistry::SendWorkActionReceipt(const LaneCommand& command) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return;
+  }
+
+  base::DictValue params;
+  params.Set("lane", command.lane);
+  params.Set("executionId", binding->second.execution_id);
+  params.Set("epoch", binding->second.epoch);
+  params.Set("receiptId", base::NumberToString(command.command_id));
+  params.Set("action", command.work_action);
+  auto send = binding->second.send;
+  send.Run(params);
+}
+
 bool LaneRegistry::RevokeLane(const std::string& lane) {
+  ClearWorkActionReceipts(lane);
   revoked_lanes_.insert(lane);
   ended_runs_.erase(lane);
   if (lane_tokens_.erase(lane) == 0) {
@@ -388,6 +440,7 @@ void LaneRegistry::AdvanceGrantGeneration(const std::string& lane) {
 }
 
 void LaneRegistry::EndRun(const std::string& lane, bool keep_tabs) {
+  ClearWorkActionReceipts(lane);
   if (ended_runs_.try_emplace(lane, keep_tabs).second) {
     observers_.NotifyLaneRunEnded(lane);
   }

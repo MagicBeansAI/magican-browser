@@ -2361,6 +2361,104 @@ class OtherConnection {
   AutomationSession session_;
 };
 
+TEST_F(MagicanAutomationSessionTest,
+       WorkActionReceiptsUseTheGrantOwnerAndSuccessfulReply) {
+  host_.AddTab(1, "https://a.example/");
+  host_.registry().Own("thread-1", 1);
+  OtherConnection owner(&host_, PeerIdentity::Verified("com.magicbeans.magician"));
+  OtherConnection other(&host_, PeerIdentity::Verified("com.magicbeans.magician"));
+  constexpr char kHello[] =
+      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,"client":"magician","lane":null}})";
+  owner.Send(kHello);
+  other.Send(kHello);
+  owner.Send(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_a"}})");
+  ASSERT_EQ(2u, owner.received.size());
+  const auto* token = owner.received.back().FindStringByDottedPath("result.token");
+  const auto* epoch =
+      owner.received.back().FindStringByDottedPath("result.workActionEpoch");
+  ASSERT_TRUE(token);
+  ASSERT_TRUE(epoch);
+  const std::string initial_epoch = *epoch;
+  Send(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", *token,
+       R"("}})"}));
+  const std::string session_id = AttachTo("T1");
+  ASSERT_FALSE(session_id.empty());
+  ChannelRecord& record = *host_.channels[0];
+  owner.received.clear();
+  other.received.clear();
+
+  const auto navigate = [&](int command_id) {
+    Send(base::StrCat({R"({"id":)", base::NumberToString(command_id),
+                       R"(,"sessionId":")", session_id,
+                       R"(","method":"Page.navigate","params":{"url":"https://a.example/private"}})"}));
+  };
+  navigate(31);
+  EXPECT_TRUE(owner.received.empty());
+  record.client->OnTabMessage(
+      record.channel, R"({"id":31,"result":{"frameId":"private-frame"}})");
+  ASSERT_EQ(1u, owner.received.size());
+  const auto& event = owner.received.front();
+  ASSERT_TRUE(event.FindString("method"));
+  EXPECT_EQ("Magican.workActionReceipt", *event.FindString("method"));
+  const auto* params = event.FindDict("params");
+  ASSERT_TRUE(params);
+  EXPECT_EQ(5u, params->size());
+  EXPECT_EQ("thread-1", *params->FindString("lane"));
+  EXPECT_EQ("exec_a", *params->FindString("executionId"));
+  EXPECT_EQ(initial_epoch, *params->FindString("epoch"));
+  EXPECT_TRUE(params->FindString("receiptId"));
+  EXPECT_EQ("navigate", *params->FindString("action"));
+  EXPECT_TRUE(other.received.empty());
+
+  navigate(32);
+  record.client->OnTabMessage(
+      record.channel, R"({"id":32,"result":{"errorText":"net::ERR_ABORTED"}})");
+  record.client->OnTabMessage(record.channel, R"({"id":31,"result":{}})");
+  EXPECT_EQ(1u, owner.received.size());
+
+  // A pending command cannot complete into a same-execution refresh epoch.
+  navigate(33);
+  owner.Send(
+      R"({"id":2,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_a"}})");
+  ASSERT_EQ(2u, owner.received.size());
+  const auto* refreshed_epoch =
+      owner.received.back().FindStringByDottedPath("result.workActionEpoch");
+  ASSERT_TRUE(refreshed_epoch);
+  EXPECT_NE(initial_epoch, *refreshed_epoch);
+  record.client->OnTabMessage(record.channel, R"({"id":33,"result":{}})");
+  EXPECT_EQ(2u, owner.received.size());
+
+  // Two executions claiming the same live token suppress its receipts, so
+  // neither side can inherit an action from the other on that capability.
+  other.Send(
+      R"({"id":3,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_b"}})");
+  ASSERT_EQ(1u, other.received.size());
+  EXPECT_FALSE(other.received.back().FindStringByDottedPath(
+      "result.workActionEpoch"));
+  navigate(34);
+  record.client->OnTabMessage(record.channel, R"({"id":34,"result":{}})");
+  EXPECT_EQ(2u, owner.received.size());
+  EXPECT_EQ(1u, other.received.size());
+
+  // The same capability cannot opt back into attribution.
+  owner.Send(
+      R"({"id":4,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_a"}})");
+  ASSERT_EQ(3u, owner.received.size());
+  EXPECT_FALSE(owner.received.back().FindStringByDottedPath(
+      "result.workActionEpoch"));
+}
+
+TEST_F(MagicanAutomationSessionTest, WorkActionReceiptsRequireVerifiedControl) {
+  Hello("magician", "null");
+  const auto reply = Call(
+      R"({"id":1,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_a"}})");
+  EXPECT_NE(0, ErrorCode(reply));
+  EXPECT_FALSE(host_.registry().IsGranted("thread-1"));
+}
+
 TEST_F(MagicanAutomationSessionTest, TabManagementIsUnavailableOnObserver) {
   host_.tab_management_available = true;
   const std::string token = host_.registry().GrantLane("thread-1");

@@ -77,6 +77,52 @@ constexpr int kErrorInvalidParams = -32602;
 constexpr char kClientAgentBrowser[] = "agent-browser";
 constexpr char kClientMagicVault[] = "magicvault";
 constexpr char kClientMagician[] = "magician";
+constexpr char kWorkActionReceiptEvent[] = "Magican.workActionReceipt";
+
+bool ValidWorkActionExecutionId(std::string_view execution) {
+  return !execution.empty() && execution.size() <= 256 &&
+         std::ranges::all_of(execution, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ||
+                  c == '.' || c == ':';
+         });
+}
+
+// Only known commands that do something on this lane. Report the action
+// connotation without retaining the command body's target, data or values.
+std::string_view WorkActionName(std::string_view method,
+                                const base::DictValue& params) {
+  if (method == "Page.navigate" || method == "Page.navigateToHistoryEntry" ||
+      method == "Page.reload") {
+    return "navigate";
+  }
+  if (method == "Input.insertText") {
+    return "type";
+  }
+  if (method == "Page.captureScreenshot") {
+    return "capture";
+  }
+  const std::string* type = params.FindString("type");
+  if (!type) {
+    return {};
+  }
+  if (method == "Input.dispatchMouseEvent") {
+    if (*type == "mouseReleased") {
+      return "pointer_release";
+    }
+    if (*type == "mouseWheel") {
+      return "scroll";
+    }
+  }
+  if (method == "Input.dispatchKeyEvent" &&
+      (*type == "keyDown" || *type == "rawKeyDown")) {
+    return "key";
+  }
+  if (method == "Input.dispatchTouchEvent" && *type == "touchEnd") {
+    return "touch";
+  }
+  return {};
+}
+
 
 // T1: agent-browser picks its download path on this exact product
 // (agent-browser actions.rs:8214-8221), so the parity answer stays.
@@ -1955,6 +2001,15 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     SendError(id, kErrorInvalidParams, "lane is required");
     return;
   }
+  const base::Value* work_execution =
+      FindOptional(params, "workActionExecutionId");
+  if (work_execution &&
+      (!peer_.verified || edge_control_ || lane->size() > 256 ||
+       !work_execution->is_string() ||
+       !ValidWorkActionExecutionId(work_execution->GetString()))) {
+    SendError(id, kErrorInvalidParams, "work action receipts are unavailable");
+    return;
+  }
   // Contract v1 §4.1: how the lane's task surface looks.
   const base::Value* label = FindOptional(params, "label");
   const base::Value* surface = FindOptional(params, "surface");
@@ -2075,8 +2130,28 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
   if (focus) {
     presentation.focus = focus->GetBool();
   }
+  LaneRegistry& registry = host_->registry();
+  const bool fresh_grant = !registry.IsGranted(*lane);
   base::DictValue result;
-  result.Set("token", host_->registry().GrantLane(*lane));
+  result.Set("token", registry.GrantLane(*lane));
+  if (work_execution) {
+    auto send = base::BindRepeating(
+        [](base::WeakPtr<AutomationSession> owner,
+           const base::DictValue& receipt) {
+          if (owner && owner->has_verified_peer()) {
+            owner->SendControlEvent(kWorkActionReceiptEvent, receipt);
+          }
+        },
+        weak_factory_.GetWeakPtr());
+    std::string epoch = registry.BindWorkActionReceipts(
+        *lane, work_execution->GetString(), fresh_grant, std::move(send));
+    if (!epoch.empty()) {
+      result.Set("workActionEpoch", std::move(epoch));
+    }
+  } else {
+    registry.ClearWorkActionReceipts(*lane);
+  }
+
   host_->SetLanePresentation(*lane, presentation);
   SendResult(id, std::move(result));
 }
@@ -3453,13 +3528,25 @@ void AutomationSession::ReportCommand(Attachment& attachment,
                                       int wire_id,
                                       const std::string& method,
                                       const base::DictValue& params) {
-  LaneObservers& observers = host_->registry().observers();
-  if (!lane_ ||
-      (!observers.HasCommandObservers() && !observers.IsObserved(*lane_))) {
+  if (!lane_) {
+    return;
+  }
+  LaneRegistry& registry = host_->registry();
+  LaneObservers& observers = registry.observers();
+  const bool observe =
+      observers.HasCommandObservers() || observers.IsObserved(*lane_);
+  const std::string_view work_action =
+      fill_ || viewer_root_ ? std::string_view() : WorkActionName(method, params);
+  std::string work_epoch = work_action.empty()
+                               ? std::string()
+                               : registry.WorkActionReceiptEpoch(*lane_);
+  if (!observe && work_epoch.empty()) {
     return;
   }
   LaneCommand command;
   command.lane = *lane_;
+  command.work_receipt_epoch = std::move(work_epoch);
+  command.work_action = work_action;
   command.tab = attachment.target.tab;
   command.generation = attachment.generation;
   if (session_id != attachment.main_session_id) {
@@ -3468,7 +3555,9 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   command.command_id = observers.NextCommandId();
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
-  FillCommandDetails(params, command);
+  if (observe) {
+    FillCommandDetails(params, command);
+  }
 
   constexpr size_t kMaxObservedCommands = 512;
   if (attachment.observed_commands.size() >= kMaxObservedCommands) {
@@ -3513,6 +3602,15 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
       trace_error = "exception";
     }
   }
+  if (!command.work_receipt_epoch.empty() && !error) {
+    const base::DictValue* result = reply.FindDict("result");
+    const std::string* navigation_error =
+        result ? result->FindString("errorText") : nullptr;
+    if (result && (!navigation_error || navigation_error->empty())) {
+      host_->registry().SendWorkActionReceipt(command);
+    }
+  }
+
   host_->registry().observers().NotifyCommandCompleted(command, error);
   if (command.lane.empty() || command.trace_epoch == 0 ||
       !host_->registry().observers().IsObserved(command.lane)) {
@@ -3548,12 +3646,13 @@ void AutomationSession::ClearTraceState(const std::string& lane) {
     Attachment& attachment = *entry.second;
     attachment.trace_requests.clear();
     attachment.trace_bodies.clear();
-    if (observe_commands) {
-      for (auto& command : attachment.observed_commands) {
-        command.second.trace_epoch = 0;
-      }
-    } else {
-      attachment.observed_commands.clear();
+    std::erase_if(attachment.observed_commands,
+                  [observe_commands](const auto& entry) {
+                    return !observe_commands &&
+                           entry.second.work_receipt_epoch.empty();
+                  });
+    for (auto& command : attachment.observed_commands) {
+      command.second.trace_epoch = 0;
     }
   }
 }
