@@ -94,6 +94,50 @@ IN_PROC_BROWSER_TEST_F(BrowserNativeWidgetMacInteractiveTest,
   observer.Wait();
 }
 
+// tabs-two-kinds.html ("Horizontal"): with Magican's upper deck the traffic
+// lights stay in the deck's row, so the titlebar the frame reports is the
+// deck's height rather than both tab rows. It returns with one row.
+IN_PROC_BROWSER_TEST_F(BrowserNativeWidgetMacInteractiveTest,
+                       TrafficLightsStayInUpperDeckRow) {
+  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  TabStripModel* model = browser()->GetTabStripModel();
+  auto* native_widget = static_cast<BrowserNativeWidgetMac*>(
+      browser_view->browser_widget()->browser_native_widget());
+  const int top_inset =
+      browser_view->browser_widget()->GetFrameView()->GetTopInset(true);
+  auto titlebar_height = [&] {
+    bool override_height = false;
+    float height = 0;
+    native_widget->GetWindowFrameTitlebarHeight(&override_height, &height);
+    EXPECT_TRUE(override_height);
+    return height;
+  };
+  auto deck_height = [&] {
+    browser_view->GetWidget()->LayoutRootViewIfNecessary();
+    return browser_view->GetFrameElementInfo().magican_upper_deck_height;
+  };
+  ASSERT_EQ(deck_height(), 0);
+  const float one_row = titlebar_height();
+
+  // Two Magican tabs and too many tabs for one row at 120px each.
+  for (int i = 0; i < 24; ++i) {
+    chrome::AddTabAt(browser(), GURL(url::kAboutBlankURL), -1, false);
+  }
+  model->SetMagicanTabOwnership(*model->GetTabAtIndex(1), true);
+  model->SetMagicanTabOwnership(*model->GetTabAtIndex(2), true);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return deck_height() == TabStripModel::kMagicanUpperDeckHeight;
+  }));
+  EXPECT_EQ(titlebar_height(),
+            TabStripModel::kMagicanUpperDeckHeight + top_inset);
+  EXPECT_LT(titlebar_height(), one_row);
+
+  // Quiet folds the deck away and the lights return to the single row.
+  model->SetMagicanTabsQuiet(true);
+  ASSERT_TRUE(base::test::RunUntil([&] { return deck_height() == 0; }));
+  EXPECT_EQ(titlebar_height(), one_row);
+}
+
 // Child widgets (WebUI omnibox popup) use DefaultCommandDispatcherDelegate,
 // which forwards reserved equivalents to the parent before the firstResponder.
 // A composing firstResponder must not consume Cmd+T; others still reach it.
@@ -199,6 +243,7 @@ int GetExpectedTopChromeGlassHeight(BrowserView* browser_view) {
   }
   const auto top_element_info = browser_view->GetFrameElementInfo();
   height += top_element_info.top_area_height();
+  height += top_element_info.magican_upper_deck_height;
   height += top_element_info.toolbar_preferred_height;
   return height;
 }

@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 
+#include <stdint.h>
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -420,6 +422,9 @@ class LocationBarView
   std::vector<magican::LinkViewControl> ComposerLinkViewWidths(
       const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
           controls) const;
+  // The page's centre line in this view's logical coordinates, or nullopt
+  // until BrowserView supplies it.
+  std::optional<int> ComposerPageAxisInView() const;
 
   // The LocationBarView bounds, without the ends which have a border radius.
   // E.g., if the LocationBarView was 50dip long, and the border radius was 2,
@@ -503,6 +508,8 @@ class LocationBarView
   void SaveStateToContents(content::WebContents* contents) override;
   LocationBarTesting* GetLocationBarForTesting() override;
   void OnChanged() override;
+  void UpdateComposerGlanceReadingTime();
+  bool CanReadComposerGlance(content::WebContents* contents);
   void AnnounceAlert(const std::u16string& announcement) override;
 
   // LocationBarTesting:
@@ -745,7 +752,12 @@ class LocationBarView
   uint64_t glance_note_generation_ = 0;
   base::RepeatingTimer glance_note_watch_;
 #endif
+  raw_ptr<views::Label> composer_glance_read_time_ = nullptr;
+  content::WeakDocumentPtr composer_glance_read_target_;
+  std::string composer_glance_read_url_;
+  uint64_t composer_glance_read_generation_ = 0;
   raw_ptr<views::Label> composer_page_title_ = nullptr;
+  // The page's centre line, in the root view's coordinates.
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;
   // x of each 1px rule between the Link view's groups.

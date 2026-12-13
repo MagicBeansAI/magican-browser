@@ -1874,6 +1874,10 @@ ClientFrameElementInfo BrowserView::GetFrameElementInfo() const {
                 ->GetPreferredSize()
                 .height()
           : 0;
+  if (info.tabstrip_preferred_height) {
+    info.magican_upper_deck_height =
+        horizontal_tab_strip_region_view_->magican_deck_target();
+  }
   if (toolbar_ && ShouldDrawVerticalTabStrip()) {
     info.toolbar_minimum_height = toolbar_->GetMinimumSize().height();
   } else if (web_app_frame_toolbar_ && ShouldDrawWebAppFrameToolbar()) {
@@ -3855,6 +3859,22 @@ void BrowserView::PlaceComposerInFocusedPane() {
         composer_split_source_, bounds);
   }
   composer_bar_->SetBoundsRect(bounds);
+  // The Link view follows the Composer, including while it slides between
+  // split panes.
+  UpdateComposerPageAxis();
+}
+
+void BrowserView::UpdateComposerPageAxis() {
+  auto* location = toolbar_ ? toolbar_->location_bar_view() : nullptr;
+  if (!location) {
+    return;
+  }
+  std::optional<int> axis;
+  if (composer_bar_ && composer_bar_->GetVisible() &&
+      !composer_bar_->bounds().IsEmpty()) {
+    axis = composer_bar_->GetBoundsInScreen().CenterPoint().x();
+  }
+  location->SetComposerPageAxis(axis);
 }
 
 void BrowserView::UpdateComposerDock() {
@@ -6760,16 +6780,7 @@ void BrowserView::Layout(PassKey) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   LayoutComposerSplit();
   UpdateNotifiersLayout();
-  if (auto* location = toolbar_ ? toolbar_->location_bar_view() : nullptr) {
-    std::optional<int> axis;
-    if (composer_bar_ && composer_bar_->GetVisible() &&
-        !composer_split_destination_.IsEmpty()) {
-      gfx::Rect destination = composer_split_destination_;
-      views::View::ConvertRectToScreen(this, &destination);
-      axis = destination.CenterPoint().x();
-    }
-    location->SetComposerPageAxis(axis);
-  }
+  UpdateComposerPageAxis();
   if (!composer_address_start_.IsEmpty()) {
     StartComposerAddressTravel();
   }

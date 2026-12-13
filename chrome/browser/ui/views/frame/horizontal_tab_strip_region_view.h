@@ -70,6 +70,11 @@ class HorizontalTabStripRegionViewOld : public TabStripRegionView {
   Profile* profile();
   int MagicanUpperDeckHeight(int available_width) override;
 
+ protected:
+  // TabStripRegionView:
+  void OnMagicanDeckToggled() override;
+
+ public:
   TabStrip* tab_strip() { return tab_strip_; }
   TabStripComboButton* combo_button() { return combo_button_; }
 
@@ -165,6 +170,12 @@ class HorizontalTabStripRegionViewNew : public BaseTabStripRegionView {
 
   bool HasLeadingButtons() const;
   int MagicanUpperDeckHeight(int available_width) override;
+
+ protected:
+  // TabStripRegionView:
+  void OnMagicanDeckToggled() override;
+
+ public:
   TabStripComboButton* combo_button() { return combo_button_; }
 
   // TabStripRegionView:

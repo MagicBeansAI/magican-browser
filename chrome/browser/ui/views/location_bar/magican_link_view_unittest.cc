@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/rect.h"
 
 namespace magican {
 namespace {
@@ -136,6 +137,27 @@ TEST(MagicanLinkView, HostWidthNeverExceedsTheAddress) {
   EXPECT_EQ(LinkViewHostWidth(200, 100), 100);
   EXPECT_EQ(LinkViewHostWidth(60, 100), 60);
   EXPECT_EQ(LinkViewHostWidth(-4, 100), 0);
+}
+
+TEST(MagicanLinkView, PaintMatchesTheDesignCapsule) {
+  // tabs-two-kinds.html rule 7: 32% edge, 6% halo, 30% glow, 4px halo.
+  EXPECT_FLOAT_EQ(kLinkViewEdgeAccent, 0.32f);
+  EXPECT_EQ(kLinkViewHaloWidth, 4);
+  EXPECT_NEAR(kLinkViewHaloAlpha / 255.0, 0.06, 0.005);
+  EXPECT_NEAR(kLinkViewGlowAlpha / 255.0, 0.30, 0.005);
+}
+
+TEST(MagicanLinkView, GlowBlursAShapeShrunkByTheNegativeSpread) {
+  const gfx::Rect capsule(100, 3, 400, 34);
+  EXPECT_EQ(LinkViewGlowShape(capsule), gfx::Rect(110, 13, 380, 14));
+  EXPECT_EQ(LinkViewGlowRadius(17), 7);
+  // Smaller than the spread: an empty shape, never a negative one.
+  EXPECT_TRUE(LinkViewGlowShape(gfx::Rect(0, 0, 12, 12)).IsEmpty());
+  EXPECT_EQ(LinkViewGlowRadius(6), 0);
+  // The shape stays under the capsule even after the glow's offset.
+  gfx::Rect offset = LinkViewGlowShape(capsule);
+  offset.Offset(0, kLinkViewGlowOffsetY);
+  EXPECT_TRUE(capsule.Contains(offset));
 }
 
 }  // namespace

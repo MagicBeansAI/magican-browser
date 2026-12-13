@@ -22,6 +22,8 @@ enum class AssistScript {
   kPageMetadata,
   // Only the stop count from an explicit, bounded itinerary.
   kGlanceRouteEvidence,
+  // Bounded local article reading estimate. Returns a number only.
+  kArticleReadingTime,
 };
 
 // The page side of the extension's contextual assist
