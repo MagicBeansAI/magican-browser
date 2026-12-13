@@ -57,6 +57,8 @@ struct WheelStripDecision {
   bool action_enabled = false;
   std::string disabled_reason;
   std::string message;
+  // The second line under the title. Empty when this state has one line.
+  std::string detail;
 };
 
 // Phase 3 enables the strip. Foreign control is an independent notice.

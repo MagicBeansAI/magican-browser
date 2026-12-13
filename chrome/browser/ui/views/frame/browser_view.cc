@@ -3906,7 +3906,7 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_scope = u"This tab’s page activity only";
+      capture_scope = u"this tab's audio only";
       break;
     }
     case magican::em::TabCaptureState::kPaused:

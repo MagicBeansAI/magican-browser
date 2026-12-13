@@ -94,6 +94,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   raw_ptr<PositionView> position_ = nullptr;
   std::optional<WheelDriver> outgoing_driver_;
   raw_ptr<views::Label> message_ = nullptr;
+  raw_ptr<views::Label> detail_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
   gfx::LinearAnimation handover_;
   gfx::LinearAnimation settle_;

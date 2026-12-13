@@ -9,7 +9,9 @@ namespace {
 
 constexpr char kGuardMessage[] =
     "Submission guard · Agent stopped at Submit";
-constexpr char kYouMessage[] = "You have control";
+constexpr char kYouMessage[] = "You hold the wheel.";
+constexpr char kYouDetail[] = "What you type stays out of the tape.";
+constexpr char kNobodyHolds[] = "Nobody holds the wheel.";
 constexpr char kMagicanMessage[] = "Magican has the wheel";
 constexpr char kNeedsYouMessage[] = "Needs you";
 constexpr char kWindowInactive[] = "The window is not active";
@@ -77,6 +79,7 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       break;
     case WheelDriver::kYou:
       decision.message = kYouMessage;
+      decision.detail = kYouDetail;
       if (input.user_hold) {
         decision.action = WheelStripAction::kHandBack;
       } else {
@@ -85,6 +88,7 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       decision.disabled_reason = InactiveReason(input);
       if (input.resume_pending && input.control_connected) {
         decision.message = kHandingBack;
+        decision.detail.clear();
       }
       if (decision.disabled_reason.empty()) {
         if (!input.control_connected) {
@@ -99,6 +103,9 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       break;
     case WheelDriver::kNeedsYou:
       decision.message = input.sign_in_handoff ? kSignIn : kNeedsYouMessage;
+      if (input.sign_in_handoff) {
+        decision.detail = kNobodyHolds;
+      }
       if (!input.sign_in_handoff) {
         decision.action = WheelStripAction::kTakeOver;
         decision.disabled_reason = kWaiting;
