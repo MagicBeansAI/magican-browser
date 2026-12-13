@@ -8,6 +8,7 @@
 #include <string_view>
 
 class BrowserWindowInterface;
+class GURL;
 
 namespace magican::startup {
 class WorkspaceWindowSession;
@@ -22,6 +23,11 @@ bool IsVibeDevSelector(std::string_view value);
 bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id);
+
+// Blocking. Returns an empty URL unless the engine reports a ready local
+// preview for this project under the original workspace session.
+GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
+                            std::string_view project_id);
 
 // UI sequence. Call only after membership verification, with the original
 // workspace session still attached to the invoking window.

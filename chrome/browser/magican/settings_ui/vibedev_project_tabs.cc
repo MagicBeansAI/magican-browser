@@ -119,6 +119,34 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
          (task_id.empty() || (verified_task && *verified_task == task_id));
 }
 
+GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
+                            std::string_view project_id) {
+  if (!IsVibeDevSelector(project_id)) {
+    return GURL();
+  }
+  auto reply = session.Request(
+      "GET", base::StrCat({"/api/magician/v2/vibedev/projects/", project_id,
+                          "/preview"}),
+      {});
+  if (!reply || reply->status != 200) {
+    return GURL();
+  }
+  const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* local_url = body ? body->FindString("local_url") : nullptr;
+  const auto port = body ? body->FindInt("port") : std::nullopt;
+  const GURL preview(local_url ? *local_url : "");
+  if (!body || !body->FindBool("ready").value_or(false) || !port ||
+      !preview.is_valid() || !preview.SchemeIs("http") ||
+      preview.host() != "127.0.0.1" || *port < 1 || *port > 65535 ||
+      preview.EffectiveIntPort() != *port ||
+      *port == session.roster().engine.EffectiveIntPort() ||
+      preview.path() != "/" || preview.has_query() || preview.has_ref() ||
+      preview.has_username() || preview.has_password()) {
+    return GURL();
+  }
+  return preview;
+}
+
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
