@@ -155,6 +155,7 @@ source_set("settings_ui") {
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/profiles",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:magican_features",
     "//chrome/common:constants",

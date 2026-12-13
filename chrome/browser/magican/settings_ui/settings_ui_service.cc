@@ -16,6 +16,7 @@
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -84,6 +85,7 @@
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
@@ -2556,6 +2558,33 @@ std::optional<SettingsSurface> GetSettingsSurface(
              : std::nullopt;
 }
 
+bool CanRecoverChromiumProfile(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+      !frame.GetWebUI() || frame.IsErrorDocument() ||
+      frame.GetParentOrOuterDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
+      (url.path() != "/settings" && url.path() != "/settings/")) {
+    return false;
+  }
+  auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      profile->IsEnterpriseIsolatedModeProfile() || profile->ShutdownStarted()) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window = collection && contents
+                     ? collection->FindBrowserWithTab(contents)
+                     : nullptr;
+  return window && !window->IsDeleteScheduled() &&
+         window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+         window->GetProfile() == profile && window->GetTabStripModel() &&
+         window->GetTabStripModel()->GetActiveWebContents() == contents &&
+         window->GetWindow() && window->GetWindow()->IsActive() &&
+         !contents->GetController().GetPendingEntry();
+}
+
 base::DictValue SettingsUiError(std::string_view error) {
   return base::DictValue().Set("ok", false).Set("error", error);
 }
@@ -2603,6 +2632,26 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
   const auto surface = GetSettingsSurface(frame);
   if (!surface) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  if (name == "profileRecoveryAvailable" || name == "openProfileRecovery") {
+    if (!args.empty()) {
+      std::move(reply).Run(SettingsUiError(kBadArguments));
+      return;
+    }
+    const bool available = CanRecoverChromiumProfile(frame);
+    if (name == "profileRecoveryAvailable") {
+      std::move(reply).Run(
+          base::DictValue().Set("ok", true).Set("available", available));
+      return;
+    }
+    if (!available || !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError("Profile recovery is unavailable"));
+      return;
+    }
+    ProfilePicker::Show(ProfilePicker::Params::FromEntryPoint(
+        ProfilePicker::EntryPoint::kProfileMenuManageProfiles));
+    std::move(reply).Run(base::DictValue().Set("ok", true));
     return;
   }
   if (name == "readVibeDevLocalPreview") {
