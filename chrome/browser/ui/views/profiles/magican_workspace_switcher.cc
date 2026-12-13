@@ -16,8 +16,8 @@
 #include "base/callback_list.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_writer.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
@@ -40,6 +40,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
@@ -510,7 +511,8 @@ void CreateWorkspaceWindow(
     Profile& profile,
     std::string workspace_hint,
     scoped_refptr<startup::WorkspaceWindowSession> session,
-    base::ScopedClosureRunner finish) {
+    base::ScopedClosureRunner finish,
+    bool new_sign_in_set = false) {
   BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
   params.should_trigger_session_restore = false;
   params.magican_workspace_restore_hint = std::move(workspace_hint);
@@ -533,7 +535,7 @@ void CreateWorkspaceWindow(
       base::BindOnce(
           [](base::WeakPtr<BrowserWindowInterface> source,
              base::UnguessableToken key, base::ScopedClosureRunner finish,
-             BrowserWindowInterface* browser) {
+             bool new_sign_in_set, BrowserWindowInterface* browser) {
             const bool has_session = !key.is_empty();
             auto issued = has_session && browser
                               ? startup::WorkspaceSessionForWindow(*browser)
@@ -562,14 +564,21 @@ void CreateWorkspaceWindow(
             }
             browser->GetWindow()->Show();
             browser->GetWindow()->Activate();
+            if (new_sign_in_set && issued && issued->current()) {
+              if (auto* toasts = ToastController::From(browser)) {
+                toasts->MaybeShowToast(
+                    ToastParams(ToastId::kMagicanFreshWorkspaceSignIns));
+              }
+            }
           },
-          source.GetWeakPtr(), key, std::move(finish)));
+          source.GetWeakPtr(), key, std::move(finish), new_sign_in_set));
 }
 
 void FinishWorkspaceLaunch(
     base::WeakPtr<BrowserWindowInterface> source,
     base::FilePath target_path,
     base::ScopedClosureRunner finish,
+    bool new_sign_in_set,
     scoped_refptr<startup::WorkspaceWindowSession> session) {
   if (!source || source->IsDeleteScheduled() || !session ||
       !session->current() || !g_browser_process ||
@@ -584,7 +593,7 @@ void FinishWorkspaceLaunch(
     return;
   }
   CreateWorkspaceWindow(*source, *profile, std::string(), std::move(session),
-                        std::move(finish));
+                        std::move(finish), new_sign_in_set);
 }
 
 void FinishNewWorkspaceWindow(
@@ -614,6 +623,7 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
                     std::string workspace_id,
                     base::FilePath expected_path,
                     base::ScopedClosureRunner finish,
+                    bool new_sign_in_set,
                     Profile* profile) {
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
@@ -634,7 +644,7 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
           },
           std::move(roster), std::move(workspace_id)),
       base::BindOnce(&FinishWorkspaceLaunch, source, std::move(expected_path),
-                     std::move(finish)));
+                     std::move(finish), new_sign_in_set));
 }
 
 void NotifySignInProfileReady(const std::string& key, Profile* profile) {
@@ -710,7 +720,8 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
            Profile* profile) {
           if (profile) {
             OnProfileReady(source, std::move(roster), std::move(workspace_id),
-                           profile->GetPath(), std::move(finish), profile);
+                           profile->GetPath(), std::move(finish),
+                           /*new_sign_in_set=*/true, profile);
           }
         },
         source.GetWeakPtr(), std::move(roster), target.id, std::move(finish)));
@@ -755,7 +766,7 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
   const auto source_window = source.GetWeakPtr();
   auto callback =
       base::BindOnce(&OnProfileReady, source_window, std::move(roster),
-                     target.id, path, std::move(finish));
+                     target.id, path, std::move(finish), creating);
   if (creating) {
     PendingSignInProfiles()[key].push_back(std::move(callback));
     manager->CreateProfileAsync(
