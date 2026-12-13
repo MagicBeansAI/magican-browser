@@ -922,6 +922,12 @@ void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.completion_badge = std::move(publish);
+  if (!registration.completion_badge) {
+    registration.badge_owner = nullptr;
+    registration.badge_retired_at = base::TimeTicks();
+    ++registration.badge_revision;
+    ++registration.badge_intent_revision;
+  }
 }
 
 void RetireNotchCompletionBadge() {

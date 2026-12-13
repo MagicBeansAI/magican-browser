@@ -854,7 +854,8 @@ TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
 }
 
 TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeardown) {
-  content::BrowserTaskEnvironment tasks;
+  content::BrowserTaskEnvironment tasks(base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  tasks.AdvanceClock(base::Seconds(1));
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
       base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
   std::vector<bool> values;
@@ -880,7 +881,10 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
         return base::BindLambdaForTesting([&, admitted] { return admitted == generation; });
       }));
   const auto request = base::DictValue()
-      .Set("lease", queue->ShellLease(/*notify=*/false)).Set("visible", true);
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", true)
+      .Set("startedTicksUs", static_cast<double>(
+          base::TimeTicks::Now().since_origin().InMicroseconds()));
   DispatchNotchCompletionBadge(request);
   ++generation;
   tasks.RunUntilIdle();
@@ -890,11 +894,19 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   RetireNotchCompletionBadge();
   tasks.RunUntilIdle();
   EXPECT_TRUE(values.empty());
+  // A badge emitted by the helper only after the click is still the old
+  // presentation and must not relight the menu-bar item.
+  DispatchNotchCompletionBadge(request);
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(values.empty());
+  tasks.AdvanceClock(base::Milliseconds(1));
+  const auto next = request.Clone().Set("startedTicksUs", static_cast<double>(
+      base::TimeTicks::Now().since_origin().InMicroseconds()));
 
   // A same-scope periodic check may be in flight when the signal arrives.
   // The pinned authority survives that check without crossing a scope change.
   queue->SetNotchScopeSettled(false);
-  DispatchNotchCompletionBadge(request);
+  DispatchNotchCompletionBadge(next);
   queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 1u);
