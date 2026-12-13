@@ -398,6 +398,9 @@ class LocationBarView
   std::vector<magican::LinkViewControl> ComposerLinkViewWidths(
       const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
           controls) const;
+  // The page's centre line in this view's logical coordinates, or nullopt
+  // until BrowserView supplies it.
+  std::optional<int> ComposerPageAxisInView() const;
 
   // The LocationBarView bounds, without the ends which have a border radius.
   // E.g., if the LocationBarView was 50dip long, and the border radius was 2,
@@ -710,6 +713,7 @@ class LocationBarView
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
   raw_ptr<views::Label> composer_page_title_ = nullptr;
+  // The page's centre line, in the root view's coordinates.
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;
   // x of each 1px rule between the Link view's groups.
