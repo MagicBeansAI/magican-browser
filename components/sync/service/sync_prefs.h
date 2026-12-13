@@ -193,6 +193,7 @@ class SyncPrefs {
 
   // Gets the local sync backend enabled state.
   bool IsLocalSyncEnabled() const;
+  bool IsMagicanHistoryEnabled() const;
 
   // The user's passphrase type, determined the first time the engine is
   // successfully initialized.

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "build/build_config.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -141,6 +142,10 @@ void OpenFeedDraft(content::RenderFrameHost& source,
                    base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
+#if BUILDFLAG(IS_MAC)
+void BindStudioReply(content::RenderFrameHost* frame,
+                     mojo::PendingReceiver<mojom::StudioReplyHost> receiver);
+#endif
 void BindComposer(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::ComposerHost> receiver);
 

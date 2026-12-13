@@ -293,6 +293,17 @@ class FakeHost : public AutomationHost {
     result.Set("eligible", false);
     std::move(reply).Run(std::move(result));
   }
+  void CaptureTapeFrame(const std::string& lane,
+                        const std::string& execution_id,
+                        const std::optional<std::string>& target_id,
+                        std::optional<int64_t> tape_receipt_id,
+                        ControlReply reply) override {
+    tape_capture_targets.push_back(target_id);
+    AutomationHost::CaptureTapeFrame(lane, execution_id, target_id,
+                                     tape_receipt_id, std::move(reply));
+  }
+  std::vector<std::optional<std::string>> tape_capture_targets;
+
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply) override {
@@ -1782,6 +1793,31 @@ TEST_F(MagicanAutomationSessionTest, TapeCaptureRequiresVerifiedControl) {
   EXPECT_EQ(kErrorGeneric, ErrorCode(Call(kRequest)));
 }
 
+TEST_F(MagicanAutomationSessionTest, TapeCapturePassesOnlyValidExactTarget) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      -32602,
+      ErrorCode(Call(
+          R"({"id":1,"method":"Magican.captureTapeFrame",)"
+          R"("params":{"lane":"t1","executionId":"execution","targetId":null}})")));
+  EXPECT_EQ(
+      -32602,
+      ErrorCode(Call(
+          R"({"id":2,"method":"Magican.captureTapeFrame",)"
+          R"("params":{"lane":"t1","executionId":"execution","targetId":""}})")));
+  EXPECT_TRUE(host_.tape_capture_targets.empty());
+  Call(
+      R"({"id":3,"method":"Magican.captureTapeFrame",)"
+      R"("params":{"lane":"t1","executionId":"execution","targetId":"exact-tab"}})");
+  Call(R"({"id":4,"method":"Magican.captureTapeFrame",)"
+       R"("params":{"lane":"t1","executionId":"execution"}})");
+  ASSERT_EQ(host_.tape_capture_targets.size(), 2u);
+  EXPECT_EQ(host_.tape_capture_targets[0],
+            std::optional<std::string>("exact-tab"));
+  EXPECT_FALSE(host_.tape_capture_targets[1].has_value());
+}
+
 TEST_F(MagicanAutomationSessionTest, PromoteTargetIsVerifiedControlOnly) {
   host_.tabless_available = true;
   TabTarget promoted;
@@ -2479,6 +2515,45 @@ TEST_F(MagicanAutomationSessionTest,
   ASSERT_EQ(3u, owner.received.size());
   EXPECT_FALSE(owner.received.back().FindStringByDottedPath(
       "result.workActionEpoch"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TapeWorkReceiptPinsOnlyTheCompletedTarget) {
+  auto& registry = host_.registry();
+  const std::string lane = "thread-1";
+  registry.GrantLane(lane);
+  registry.Own(lane, 1);
+  std::vector<base::DictValue> received;
+  LaneCommand command;
+  command.lane = lane;
+  command.tab = 1;
+  command.command_id = 19;
+  command.work_action = "scroll";
+  command.work_receipt_epoch = registry.BindWorkActionReceipts(
+      lane, "exec_a", /*fresh_grant=*/true, /*tape_enabled=*/true,
+      base::BindRepeating(
+          [](std::vector<base::DictValue>* out, const base::DictValue& value) {
+            out->push_back(value.Clone());
+          },
+          base::Unretained(&received)));
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, "T1"));
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 1, "T1", 19));
+  registry.SendWorkActionReceipt(command);
+  ASSERT_EQ(1u, received.size());
+  const auto* target = received.front().FindString("tapeTargetId");
+  ASSERT_TRUE(target);
+  EXPECT_EQ("T1", *target);
+  EXPECT_TRUE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 1, "T1", 19));
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 2, "T2", 19));
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 1, "T2", 19));
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 1, "T1", 18));
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_b", 1, "T1", 19));
+
+  registry.InvalidateTapeWorkAction(lane);
+  EXPECT_FALSE(registry.IsTapeWorkActionCurrent(lane, "exec_a", 1, "T1", 19));
+  registry.SendWorkActionReceipt(command);
+  ASSERT_EQ(2u, received.size());
+  EXPECT_FALSE(received.back().FindString("tapeTargetId"));
+  registry.ClearWorkActionReceipts(lane);
 }
 
 TEST_F(MagicanAutomationSessionTest, WorkActionReceiptsRequireVerifiedControl) {

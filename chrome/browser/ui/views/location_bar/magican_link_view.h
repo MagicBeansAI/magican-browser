@@ -142,9 +142,9 @@ struct LinkViewRow {
 
 // Lays the Link view row out. The address gets what the other controls leave:
 // the path elides first, then the host (from its head). The other controls
-// keep their preferred width. Below the minimum, the gaps shrink first,
-// then the host, and only then can the last controls clip. A caller that can
-// show a compact host may reserve less space than the full host needs.
+// keep their preferred width. The gaps shrink to preserve the full host when
+// it fits between the controls. Otherwise the gaps shrink to preserve the
+// caller's compact address reservation before the last controls can clip.
 inline LinkViewRow PlanLinkViewRow(int space_x,
                                    int space_width,
                                    int axis,
@@ -171,14 +171,15 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
   const int gap_count =
       controls.empty() ? 0 : static_cast<int>(controls.size()) - 1;
   const int control_width = adornments - gap_count * kLinkViewGap;
+  const int address_room = std::max(0, content_width - control_width);
+  const int address_reservation =
+      address_room >= host_width ? host_width : host_floor;
   const int gap = gap_count == 0
                       ? 0
                       : std::clamp(
-                            (content_width - control_width - host_floor) /
-                                gap_count,
+                            (address_room - address_reservation) / gap_count,
                             0, kLinkViewGap);
-  const int address_width =
-      std::max(0, content_width - control_width - gap_count * gap);
+  const int address_width = address_room - gap_count * gap;
   row.host_width = LinkViewHostWidth(address_width, host_width);
   row.path_width = std::min(path_width, address_width - row.host_width);
 

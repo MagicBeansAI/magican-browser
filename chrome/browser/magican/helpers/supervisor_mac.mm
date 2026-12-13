@@ -248,6 +248,10 @@ void DispatchEvent(const Message& message,
     DispatchDesktopShellRequest(message.payload);
     return;
   }
+  if (message.name == "desktop.notch.badge") {
+    DispatchNotchCompletionBadge(message.payload);
+    return;
+  }
   if (message.name == "desktop.notch.read") {
     DispatchNotchEngineRead(message.payload);
     return;

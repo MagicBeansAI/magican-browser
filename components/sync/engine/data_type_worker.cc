@@ -546,6 +546,14 @@ void DataTypeWorker::ProcessGetUpdatesResponse(
       }
     }
 
+    // The Magican hub cannot supply a live History record in plaintext.
+    // Stock History workers do not enable encryption.
+    if (encryption_enabled_ && kMagicanEncryptedHistoryTypes.Has(type_) &&
+        !update_entity->deleted() &&
+        !update_entity->specifics().has_encrypted()) {
+      continue;
+    }
+
     // Negative versions are disallowed in the protocol.
     if (update_entity->version() < 0) {
       DLOG(ERROR) << "Received update with negative version from server";
