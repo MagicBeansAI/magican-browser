@@ -16,6 +16,7 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/wheel/wheel_strip_model.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "ui/views/view_tracker.h"
 
 class BrowserWindowInterface;
@@ -71,6 +72,8 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;
+  std::optional<WheelStripTarget> revealed_review_;
+  content::WeakDocumentPtr review_document_;
   WheelStripDecision decision_;
   std::unique_ptr<WheelStateObservation> wheel_watch_;
   base::CallbackListSubscription control_connection_;
