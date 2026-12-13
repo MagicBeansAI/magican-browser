@@ -314,3 +314,14 @@ interface ComposerHost {
   // Empty when this floor has no live Tape source. This grants no access to it.
   ReadTapeExecution(string tab_revision) => (string execution_id);
 };
+
+// Browser-owned relay for the current isolated app document. The renderer
+// supplies only operation arguments. The browser owns the engine route and
+// compiled session envelope.
+interface InstalledAppScriptedHost {
+  Open() => (string? entry_url);
+  Relay(string method, uint32 sequence, string request_id, string? target,
+        string payload_json) => (int32 status, string response_json);
+  NoteReload() => (bool live);
+  Close();
+};
