@@ -909,11 +909,13 @@ void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
                                         const std::string& tab_revision,
                                         const std::string& principal,
                                         const std::string& workspace,
-                                        int64_t expires_at_ms) {
+                                        int64_t expires_at_ms,
+                                        bool blank) {
   Call(listener_, "feedQuickStart",
        base::Value(base::DictValue()
                        .Set("requestId", request_id)
                        .Set("mode", ModeName(mode))
+                       .Set("blank", blank)
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()
                                          .Set("principal", principal)

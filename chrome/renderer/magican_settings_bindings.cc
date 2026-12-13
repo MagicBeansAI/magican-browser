@@ -65,6 +65,8 @@ constexpr char kCreateBridge[] = R"js(
       if (welcomeCandidate) {
         host.feedQuickStart = mode =>
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
+        host.feedComposeRequest = () =>
+          invoke('feedComposeRequest', {}).then(reply => reply.ok === true);
       }
       if (welcomeCandidate || workspaceCandidate) {
         host.feedReplyConversation = sessionId =>

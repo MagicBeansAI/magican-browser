@@ -29,6 +29,7 @@ source_set("composer") {
     "//components/tabs:public",
     "//chrome/browser/ssl",
     "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",

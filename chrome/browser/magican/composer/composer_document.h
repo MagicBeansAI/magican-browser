@@ -123,6 +123,7 @@ void ReplyToFeedConversation(content::RenderFrameHost& source,
                              base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
+                        bool blank,
                         base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);

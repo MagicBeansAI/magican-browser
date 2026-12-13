@@ -300,6 +300,20 @@ class ServerSettingsDocument final
               std::move(finish)));
       return;
     }
+    if (command == "feedComposeRequest") {
+      if (!args->empty()) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::OpenFeedQuickStart(
+          render_frame_host(), "do", /*blank=*/true,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
     if (command == "feedReplyConversation" || command == "feedQuickStart") {
       const bool starter = command == "feedQuickStart";
       const auto* value = args->FindString(starter ? "mode" : "sessionId");
@@ -314,7 +328,7 @@ class ServerSettingsDocument final
           std::move(finish));
       if (starter) {
         composer::OpenFeedQuickStart(render_frame_host(), *value,
-                                     std::move(complete));
+                                     /*blank=*/false, std::move(complete));
       } else {
         composer::ReplyToFeedConversation(render_frame_host(), *value,
                                           std::move(complete));
