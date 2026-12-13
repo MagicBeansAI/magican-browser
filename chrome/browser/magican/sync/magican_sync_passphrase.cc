@@ -19,7 +19,9 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
 #include "components/sync/base/passphrase_enums.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_service_observer.h"
@@ -31,9 +33,11 @@ namespace {
 
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
-// The types the user left on. Passwords, history and PRIORITY_PREFERENCES are
-// not represented here and cannot be selected (design §6, C1's fork rule).
-syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
+// The types the user left on. History also needs explicit opt-in and both
+// encrypted types in the active Nigori policy.
+syncer::UserSelectableTypeSet EnabledUserTypes(
+    const PrefService& prefs,
+    const syncer::SyncUserSettings& settings) {
   syncer::UserSelectableTypeSet types;
   if (prefs.GetBoolean(kSyncBookmarksPref)) {
     types.Put(syncer::UserSelectableType::kBookmarks);
@@ -43,6 +47,11 @@ syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
   }
   if (prefs.GetBoolean(kSyncPreferencesPref)) {
     types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+      settings.GetAllEncryptedDataTypes().HasAll(
+          syncer::kMagicanEncryptedHistoryTypes)) {
+    types.Put(syncer::UserSelectableType::kHistory);
   }
   return types;
 }
@@ -67,6 +76,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     pref_registrar_.Add(kSyncPreferencesPref,
                         base::BindRepeating(&PassphraseGlue::Apply,
                                             base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncHistory,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
   PassphraseGlue(const PassphraseGlue&) = delete;
@@ -102,7 +114,7 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     const bool decrypted =
         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
         !settings->IsPassphraseRequired();
-    SelectTypes(decrypted ? EnabledUserTypes(*profile_->GetPrefs())
+    SelectTypes(decrypted ? EnabledUserTypes(*profile_->GetPrefs(), *settings)
                           : syncer::UserSelectableTypeSet());
 
     if (!key_) {

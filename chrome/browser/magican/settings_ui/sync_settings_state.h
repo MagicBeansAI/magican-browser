@@ -10,6 +10,7 @@
 
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
+#include "components/sync/base/data_type.h"
 
 class PrefService;
 
@@ -20,6 +21,22 @@ class FilePath;
 namespace magican::settings_ui {
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state);
+
+struct WorkspaceSyncHistoryState {
+  bool supported;
+  bool enabled;
+  bool can_enable;
+};
+
+inline WorkspaceSyncHistoryState GetWorkspaceSyncHistoryState(
+    syncer::DataTypeSet encrypted_types,
+    bool unlocked,
+    bool opted_in) {
+  const bool supported =
+      encrypted_types.HasAll(syncer::kMagicanEncryptedHistoryTypes);
+  const bool can_enable = supported && unlocked;
+  return {supported, can_enable && opted_in, can_enable};
+}
 
 // The browser keeps the notice by originating profile for the current run,
 // including while that profile has no open windows.

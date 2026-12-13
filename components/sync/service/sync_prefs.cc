@@ -217,6 +217,7 @@ void SyncPrefs::RegisterProfilePrefs(PrefRegistrySimple* registry) {
   registry->RegisterIntegerPref(
       prefs::internal::kSyncPassphrasePromptMutedProductVersion, 0);
   registry->RegisterBooleanPref(prefs::kEnableLocalSyncBackend, false);
+  registry->RegisterBooleanPref(prefs::kMagicanSyncHistory, false);
   registry->RegisterFilePathPref(prefs::kLocalSyncBackendDir, base::FilePath());
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   registry->RegisterBooleanPref(kAutofillPerAccountPrefMigrationDone, false);
@@ -797,6 +798,10 @@ void SyncPrefs::RegisterTypeSelectedPref(PrefRegistrySimple* registry,
   const char* pref_name = GetPrefNameForType(type);
   DCHECK(pref_name);
   registry->RegisterBooleanPref(pref_name, false);
+}
+
+bool SyncPrefs::IsMagicanHistoryEnabled() const {
+  return pref_service_->GetBoolean(prefs::kMagicanSyncHistory);
 }
 
 bool SyncPrefs::IsLocalSyncEnabled() const {

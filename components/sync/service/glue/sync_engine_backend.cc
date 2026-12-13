@@ -299,7 +299,8 @@ void SyncEngineBackend::DoInitialize(
       std::move(nigori_processor),
       std::make_unique<NigoriStorageImpl>(
           sync_data_folder_.Append(kNigoriStorageFilename),
-          std::move(params.encryptor)));
+          std::move(params.encryptor)),
+      params.encrypt_magican_history);
 
   sync_manager_ = params.sync_manager_factory->CreateSyncManager(name_);
   sync_manager_->AddObserver(this);
