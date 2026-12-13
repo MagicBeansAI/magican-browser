@@ -139,6 +139,24 @@ TEST(MagicanLinkView, ToolbarMinimumMatchesTheCapsuleReservation) {
   EXPECT_EQ(row.rules.size(), 2u);
 }
 
+TEST(MagicanLinkView, NarrowGapsKeepLongHostCentredWithPageActions) {
+  const auto controls = DesignRow();
+  const int space = LinkViewMinimumWidth(controls);
+  const int page_axis = space / 2;
+  constexpr int kFullHost = kLinkViewHostFloor + 6 * 2;
+  const LinkViewRow row =
+      PlanLinkViewRow(0, space, page_axis, controls, kFullHost,
+                      /*path_width=*/300, kLinkViewHostFloor);
+  EXPECT_EQ(row.capsule.x + row.capsule.width / 2, page_axis);
+  EXPECT_EQ(row.host_width, kFullHost);
+  EXPECT_EQ(row.path_width, 0);
+  ASSERT_EQ(row.controls.size(), 7u);
+  EXPECT_EQ(row.controls[4].width, kFullHost);
+  EXPECT_EQ(row.controls[5].x - row.controls[4].right(), 2);
+  EXPECT_EQ(row.controls[6].width, kIcon);
+  EXPECT_EQ(row.controls[6].right(), row.capsule.right() - kLinkViewInset);
+}
+
 TEST(MagicanLinkView, ShortfallUsesGapsBeforeLosingHostOrActions) {
   const auto controls = DesignRow();
   const int shortfall = 6 * kLinkViewGap;
