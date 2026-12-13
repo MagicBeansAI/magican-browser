@@ -279,6 +279,7 @@ struct PageDropMotionOrigin {
   base::WeakPtr<BrowserWindowInterface> window;
   scoped_refptr<startup::WorkspaceWindowSession> session;
   gfx::Rect screen_bounds;
+  gfx::Rect window_bounds;
   base::TimeTicks expires;
 };
 
@@ -302,7 +303,8 @@ std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
   auto& origins = PageDropOrigins();
   for (auto it = origins.begin(); it != origins.end(); ++it) {
     if (it->capture_id == capture_id && it->window.get() == &window &&
-        startup::WorkspaceSessionForWindow(window) == it->session) {
+        startup::WorkspaceSessionForWindow(window) == it->session &&
+        window.GetWindow() && window.GetWindow()->GetBounds() == it->window_bounds) {
       gfx::Rect bounds = it->screen_bounds;
       origins.erase(it);
       return bounds;
@@ -427,12 +429,14 @@ struct MagicanMenuObserver::PageDrop {
                 LOG(WARNING) << "Magican did not confirm the page Drop";
                 return;
               }
-              if (bounds.IsEmpty() || !attempt->IsCurrent()) return;
+              if (bounds.IsEmpty() || !attempt->IsCurrent() ||
+                  !attempt->window->GetWindow()) return;
               PrunePageDropOrigins();
               auto& origins = PageDropOrigins();
               if (origins.size() >= 32) origins.erase(origins.begin());
               origins.push_back({attempt->capture_id, attempt->window,
                                  attempt->session, bounds,
+                                 attempt->window->GetWindow()->GetBounds(),
                                  base::TimeTicks::Now() + base::Seconds(30)});
             }, attempt, source_bounds));
   }
