@@ -632,10 +632,13 @@ class ComposerDocument final
                     ArmSelectionCallback reply) override;
   void SubmitGoSplit(const std::string& text,
                      SubmitGoSplitCallback reply) override;
-  void FinishTabView(CaptureTabViewCallback reply,
-                     std::string revision,
-                     std::optional<FeedAuthority> authority,
-                     base::expected<menus::VisibleTabJpeg, std::string> jpeg);
+  void FinishTabView(
+      CaptureTabViewCallback reply,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<menus::VisibleTabCaptureCancellation> cancellation,
+      std::string revision,
+      std::optional<FeedAuthority> authority,
+      base::expected<menus::VisibleTabJpeg, std::string> jpeg);
   void SamplePageMetadata(ReadPageContextCallback reply,
                           std::string revision,
                           std::optional<FeedAuthority> authority,
@@ -1962,7 +1965,13 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
              base::WeakPtr<content::WebContents> tab,
              const std::string& revision,
              const std::optional<FeedAuthority>& authority) {
-            return self && tab && self->ActiveTab() == tab.get() &&
+            if (!self || !tab) {
+              return false;
+            }
+            // A window can hide or minimize while the capture encodes,
+            // without the floating panel itself losing focus.
+            self->RefreshPanelTarget();
+            return self->ActiveTab() == tab.get() &&
                    revision == self->tab_revision_.ToString() &&
                    self->MatchesPanelContextAuthority(authority) &&
                    CanSharePageContext(*tab);
@@ -1971,21 +1980,25 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
           authority),
       tab_view_cancellation_,
       base::BindOnce(&ComposerDocument::FinishTabView,
-                     weak_factory_.GetWeakPtr(), std::move(reply), tab_revision,
+                     weak_factory_.GetWeakPtr(), std::move(reply),
+                     source->GetWeakPtr(), tab_view_cancellation_, tab_revision,
                      authority));
 }
 
 void ComposerDocument::FinishTabView(
     CaptureTabViewCallback reply,
+    base::WeakPtr<content::WebContents> source,
+    scoped_refptr<menus::VisibleTabCaptureCancellation> cancellation,
     std::string revision,
     std::optional<FeedAuthority> authority,
     base::expected<menus::VisibleTabJpeg, std::string> jpeg) {
+  RefreshPanelTarget();
   auto* session = CurrentSession();
-  auto* active = ActiveTab();
-  if (!jpeg.has_value() || !session || !session->IsInteractive() || !active ||
-      revision != tab_revision_.ToString() ||
+  if (!jpeg.has_value() || !session || !session->IsInteractive() || !source ||
+      source.get() != ActiveTab() || cancellation != tab_view_cancellation_ ||
+      cancellation->data.IsSet() || revision != tab_revision_.ToString() ||
       !MatchesPanelContextAuthority(authority) ||
-      !CanSharePageContext(*active)) {
+      !CanSharePageContext(*source)) {
     std::move(reply).Run(nullptr);
     return;
   }
