@@ -23,6 +23,8 @@
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ai_overlay_dialog/ai_overlay_dialog_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
@@ -43,6 +45,7 @@
 #include "chrome/browser/ui/views/new_tab_footer/footer_web_view.h"
 #include "chrome/common/chrome_features.h"
 #include "components/search/ntp_features.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "chrome/grit/generated_resources.h"
@@ -61,6 +64,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/font_list.h"
+#include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -90,7 +94,7 @@ constexpr int kNewTabFooterHeight = 56;
 class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
  public:
   MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
-      : page_(page), prefs_(prefs), glide_(this) {
+      : page_(page), prefs_(prefs), glide_(this), handoff_(this) {
     SetCanProcessEventsWithinSubtree(false);
     GetViewAccessibility().SetIsIgnored(true);
     SetPaintToLayer();
@@ -98,20 +102,69 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     layer()->SetMasksToBounds(true);
     marks_ = magican::ObserveAutomationPageMarks(base::BindRepeating(
         &MagicanPageMarksView::OnMark, base::Unretained(this)));
-    detach_ = page_->AddWebContentsDetachedCallback(base::BindRepeating(
-        [](MagicanPageMarksView* view, views::WebView*) { view->Clear(); },
+    attach_ = page_->AddWebContentsAttachedCallback(base::BindRepeating(
+        [](MagicanPageMarksView* view, views::WebView*) { view->BindWheel(); },
         base::Unretained(this)));
+    detach_ = page_->AddWebContentsDetachedCallback(base::BindRepeating(
+        [](MagicanPageMarksView* view, views::WebView*) {
+          view->wheel_watch_.reset();
+          view->wheel_initialized_ = false;
+          view->wheel_driver_.reset();
+          view->handoff_.Stop();
+          view->Clear();
+        }, base::Unretained(this)));
+    BindWheel();
   }
 
   ~MagicanPageMarksView() override = default;
 
  private:
+  void BindWheel() {
+    wheel_watch_.reset();
+    wheel_initialized_ = false;
+    wheel_driver_.reset();
+    handoff_.Stop();
+    Clear();
+    auto* contents = page_->web_contents();
+    auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!tab || tab->GetContents() != contents) return;
+    wheel_watch_ = std::make_unique<magican::wheel::WheelStateObservation>(
+        tab->GetHandle().raw_value(),
+        base::BindRepeating(&MagicanPageMarksView::OnWheel, base::Unretained(this)));
+  }
+
+  void OnWheel(magican::wheel::WheelSnapshot snapshot) {
+    if (!wheel_initialized_) {
+      wheel_initialized_ = true;
+      wheel_driver_ = snapshot.driver;
+      return;
+    }
+    if (wheel_driver_ == snapshot.driver) return;
+    const auto previous = wheel_driver_;
+    wheel_driver_ = snapshot.driver;
+    handoff_.Stop();
+    // An old agent pointer must never be shown as the human's cursor.
+    if (snapshot.driver != magican::wheel::WheelDriver::kMagican) {
+      Clear();
+      return;
+    }
+    if (!previous) return;
+    const auto duration = magican::motion::DurationFor(
+        magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
+    if (!duration.is_zero()) {
+      handoff_.SetDuration(duration);
+      magican::wheel::UseWheelHandoffClock(handoff_);
+      handoff_.Start();
+    }
+  }
+
   void OnMark(content::WebContents* source,
               const magican::AutomationPageMark* mark) {
     if (!source || source != page_->web_contents()) {
       return;
     }
-    if (!mark || !mark->rect || !IsDrawn() ||
+    if ((wheel_driver_ && *wheel_driver_ != magican::wheel::WheelDriver::kMagican) ||
+        !mark || !mark->rect || !IsDrawn() ||
         source->GetVisibility() != content::Visibility::VISIBLE) {
       Clear();
       return;
@@ -204,6 +257,28 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
       canvas->DrawRoundRect(spotlight_, 6.f, paint);
     }
 
+    const std::u16string label =
+        l10n_util::GetStringUTF16(IDS_MAGICAN_OVERLAY_CURSOR_TAG);
+    const gfx::FontList font;
+    gfx::Rect badge(gfx::ToRoundedPoint(point).x() + 14,
+                    gfx::ToRoundedPoint(point).y() + 17,
+                    gfx::Canvas::GetStringWidth(label, font) + 12,
+                    font.GetHeight() + 6);
+    badge.AdjustToFit(GetLocalBounds());
+    // The real agent pointer is revealed on the same 350 ms clock as the
+    // Wheel chip; it is never relabelled as the person's physical cursor.
+    gfx::ScopedCanvas cursor_canvas(canvas);
+    if (handoff_.is_animating()) {
+      const float left = std::min(point.x(), static_cast<float>(badge.x())) - 2;
+      const float top = std::min(point.y(), static_cast<float>(badge.y())) - 2;
+      const float right = std::max(point.x() + 18.f, static_cast<float>(badge.right())) + 2;
+      const float bottom = std::max(point.y() + 18.f, static_cast<float>(badge.bottom())) + 2;
+      const float progress = static_cast<float>(magican::motion::EaseSettle(handoff_.GetCurrentValue()));
+      const float span = (right - left) * progress;
+      canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? right - span : left,
+                                  top, span, bottom - top));
+    }
+
     SkPathBuilder pointer;
     pointer.moveTo(point.x(), point.y())
         .lineTo(point.x() + 5.f, point.y() + 16.f)
@@ -219,14 +294,6 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     paint.setColor(SK_ColorWHITE);
     canvas->DrawPath(arrow, paint);
 
-    const std::u16string label =
-        l10n_util::GetStringUTF16(IDS_MAGICAN_OVERLAY_CURSOR_TAG);
-    const gfx::FontList font;
-    gfx::Rect badge(gfx::ToRoundedPoint(point).x() + 14,
-                    gfx::ToRoundedPoint(point).y() + 17,
-                    gfx::Canvas::GetStringWidth(label, font) + 12,
-                    font.GetHeight() + 6);
-    badge.AdjustToFit(GetLocalBounds());
     paint.setColor(actor);
     paint.setStyle(cc::PaintFlags::kFill_Style);
     canvas->DrawRoundRect(badge, 6, paint);
@@ -244,8 +311,13 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
       magican::mojom::OverlayEffectPhase::kPreview;
   bool click_ring_ = false;
   gfx::LinearAnimation glide_;
+  gfx::LinearAnimation handoff_;
+  bool wheel_initialized_ = false;
+  std::optional<magican::wheel::WheelDriver> wheel_driver_;
+  std::unique_ptr<magican::wheel::WheelStateObservation> wheel_watch_;
   base::OneShotTimer hide_;
   base::CallbackListSubscription marks_;
+  base::CallbackListSubscription attach_;
   base::CallbackListSubscription detach_;
 };
 
