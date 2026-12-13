@@ -103,6 +103,24 @@ GURL NotifierDestination(std::string_view path) {
              .is_valid()) {
       return GURL();
     }
+  } else if (route == "/lessons") {
+    constexpr std::string_view kPlayLesson = "/lessons?play=";
+    constexpr size_t kMaxLessonIdChars = 120;
+    if (!path.starts_with(kPlayLesson)) {
+      return GURL();
+    }
+    // The scoped Stage package key is the only admitted argument. The engine's
+    // form encoder escapes the colon allowed in a package key.
+    std::string lesson(path.substr(kPlayLesson.size()));
+    base::ReplaceSubstringsAfterOffset(&lesson, 0, "%3A", ":");
+    if (lesson.empty() || lesson.size() > kMaxLessonIdChars ||
+        lesson == "." || lesson == ".." ||
+        !std::ranges::all_of(lesson, [](char c) {
+          return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-' ||
+                 c == '.' || c == ':';
+        })) {
+      return GURL();
+    }
   } else if (path != kLeftLoomRunsPath &&
              !std::ranges::contains(kDestinations, route)) {
     return GURL();
