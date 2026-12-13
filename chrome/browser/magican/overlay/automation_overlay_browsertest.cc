@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "base/test/scoped_feature_list.h"
+#include "base/test/bind.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
@@ -17,7 +18,6 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
-#include "mojo/public/cpp/bindings/associated_receiver.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "url/gurl.h"
 
@@ -52,40 +52,15 @@ bool WaitForOverlay(content::WebContents* contents, bool expected) {
       .ExtractBool();
 }
 
-class RecordingOverlayAgent : public mojom::AutomationOverlayAgent {
- public:
-  void Update(mojom::OverlayState, bool) override {}
-  void Clear() override {}
-  void ShowEffect(mojom::OverlayAction,
-                  mojom::OverlayEffectPhase phase,
-                  mojom::OverlayRectPtr) override {
-    phases_.push_back(phase);
-  }
-
-  const auto& phases() const { return phases_; }
-
- private:
-  std::vector<mojom::OverlayEffectPhase> phases_;
-};
-
 }  // namespace
 
 class AutomationOverlayBrowserTest : public InProcessBrowserTest {
  protected:
-  mojo::PendingAssociatedReceiver<mojom::AutomationOverlayAgent> ReplaceAgent(
-      AutomationOverlayController& controller) {
-    controller.agent_.reset();
-    return controller.agent_.BindNewEndpointAndPassDedicatedReceiver();
-  }
-
   void FlushPendingMove(AutomationOverlayController& controller) {
     ASSERT_TRUE(controller.move_timer_.IsRunning());
     controller.move_timer_.FireNow();
   }
 
-  void FlushEffects(AutomationOverlayController& controller) {
-    controller.agent_.FlushForTesting();
-  }
 };
 
 namespace {
@@ -181,9 +156,14 @@ IN_PROC_BROWSER_TEST_F(WheelOverlayEffectsBrowserTest,
 
   auto* controller = AutomationOverlayController::FromWebContents(contents);
   ASSERT_TRUE(controller);
-  RecordingOverlayAgent agent;
-  mojo::AssociatedReceiver<mojom::AutomationOverlayAgent> receiver(
-      &agent, ReplaceAgent(*controller));
+  std::vector<mojom::OverlayEffectPhase> phases;
+  auto mark_subscription =
+      ObserveAutomationPageMarks(base::BindLambdaForTesting(
+          [&](content::WebContents*, const AutomationPageMark* mark) {
+            if (mark) {
+              phases.push_back(mark->phase);
+            }
+          }));
 
   automation::LaneCommand cmd;
   cmd.lane = status.lane;
@@ -193,37 +173,32 @@ IN_PROC_BROWSER_TEST_F(WheelOverlayEffectsBrowserTest,
   cmd.command_id = 1;
   registry.observers().NotifyCommandWillDispatch(cmd);
   ASSERT_NO_FATAL_FAILURE(FlushPendingMove(*controller));
-  FlushEffects(*controller);
-  ASSERT_EQ(agent.phases(), (std::vector{mojom::OverlayEffectPhase::kPreview}));
+  ASSERT_EQ(phases, (std::vector{mojom::OverlayEffectPhase::kPreview}));
 
   cmd.command_id++;
   registry.observers().NotifyCommandWillDispatch(cmd);
   provider_.SetSnapshot(key, wheel::WheelDriver::kYou);
   ASSERT_NO_FATAL_FAILURE(FlushPendingMove(*controller));
-  FlushEffects(*controller);
-  EXPECT_EQ(agent.phases().size(), 1u);
+  EXPECT_EQ(phases.size(), 1u);
 
   provider_.Publish(key, wheel::WheelDriver::kMagican);
   cmd.command_id++;
   cmd.pointer_event = automation::LanePointerEvent::kRelease;
   registry.observers().NotifyCommandWillDispatch(cmd);
-  FlushEffects(*controller);
-  ASSERT_EQ(agent.phases().size(), 2u);
+  ASSERT_EQ(phases.size(), 2u);
 
   // Same driver before delivery, but a different authority revision.
   provider_.SetSnapshot(key, std::nullopt);
   provider_.SetSnapshot(key, wheel::WheelDriver::kMagican);
   registry.observers().NotifyCommandCompleted(cmd, std::nullopt);
-  FlushEffects(*controller);
-  EXPECT_EQ(agent.phases().size(), 2u);
+  EXPECT_EQ(phases.size(), 2u);
 
   provider_.Notify(key);
   cmd.command_id++;
   registry.observers().NotifyCommandWillDispatch(cmd);
   registry.observers().NotifyCommandCompleted(cmd, std::nullopt);
-  FlushEffects(*controller);
-  ASSERT_EQ(agent.phases().size(), 4u);
-  EXPECT_EQ(agent.phases().back(), mojom::OverlayEffectPhase::kComplete);
+  ASSERT_EQ(phases.size(), 4u);
+  EXPECT_EQ(phases.back(), mojom::OverlayEffectPhase::kComplete);
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsLane) {
