@@ -643,13 +643,15 @@ void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
   }
   arguments->Return(resolver->GetPromise());
   std::string text;
+  std::string context_json;
   if (!arguments->GetNext(&text) || text.size() > 16384 ||
-      !EnsureStudioReplyRemote()) {
+      (arguments->Length() > 1 && !arguments->GetNext(&context_json)) ||
+      context_json.size() > 256 * 1024 || !EnsureStudioReplyRemote()) {
     (void)resolver->Resolve(context, v8::False(isolate));
     return;
   }
   studio_reply_->TransferDraft(
-      text,
+      text, context_json,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                          weak_factory_.GetWeakPtr(),

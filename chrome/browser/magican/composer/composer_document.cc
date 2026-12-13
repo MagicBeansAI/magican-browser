@@ -202,6 +202,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_studio_reply;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                const std::string&,
+                               const std::string&,
                                base::OnceCallback<void(bool)>)>
       offer_studio_draft;
 #endif
@@ -760,6 +761,7 @@ class ComposerDocument final
   bool FocusStudioReply(content::RenderFrameHost& source);
   void BeginStudioDraft(content::RenderFrameHost& source,
                         const std::string& text,
+                        const std::string& context_json,
                         base::OnceCallback<void(bool)> reply);
 #endif
   void BeginModeRequest(content::RenderFrameHost& source,
@@ -1206,12 +1208,14 @@ void ComposerDocument::SetClient(
     session->offer_studio_draft = base::BindRepeating(
         [](base::WeakPtr<ComposerDocument> document,
            content::RenderFrameHost& source, const std::string& text,
+           const std::string& context_json,
            base::OnceCallback<void(bool)> reply) {
           if (!document) {
             std::move(reply).Run(false);
             return;
           }
-          document->BeginStudioDraft(source, text, std::move(reply));
+          document->BeginStudioDraft(source, text, context_json,
+                                     std::move(reply));
         },
         weak_factory_.GetWeakPtr());
 #endif
@@ -2439,6 +2443,65 @@ bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
 }
 
 #if BUILDFLAG(IS_MAC)
+namespace {
+
+bool BoundedStudioDraftText(const std::string* text, size_t max_bytes) {
+  return text && !text->empty() && text->size() <= max_bytes &&
+         text->find('\0') == std::string::npos;
+}
+
+bool ValidStudioDraftAttachment(const base::Value& attachment) {
+  const auto* item = attachment.GetIfDict();
+  if (!item) {
+    return false;
+  }
+  const int size = item->FindInt("size").value_or(-1);
+  const bool has_label = item->contains("label");
+  return item->size() == (has_label ? 5u : 4u) && size >= 0 &&
+         BoundedStudioDraftText(item->FindString("attachment_id"), 512) &&
+         BoundedStudioDraftText(item->FindString("filename"), 1024) &&
+         BoundedStudioDraftText(item->FindString("mime_type"), 256) &&
+         (!has_label ||
+          BoundedStudioDraftText(item->FindString("label"), 1024));
+}
+
+bool ValidStudioDraftContext(const std::string& json) {
+  if (json.size() > 256 * 1024) {
+    return false;
+  }
+  auto context = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!context || context->empty()) {
+    return false;
+  }
+  size_t known_fields = 0;
+  if (context->contains("seedContent")) {
+    if (!BoundedStudioDraftText(context->FindString("seedContent"),
+                                100 * 1024)) {
+      return false;
+    }
+    ++known_fields;
+    if (context->contains("seedLabel")) {
+      if (!BoundedStudioDraftText(context->FindString("seedLabel"), 1024)) {
+        return false;
+      }
+      ++known_fields;
+    }
+  }
+  if (context->contains("attachments")) {
+    const auto* items = context->FindList("attachments");
+    if (!items || items->empty() || items->size() > 32 ||
+        !BoundedStudioDraftText(context->FindString("attachmentSessionId"),
+                                512) ||
+        !std::ranges::all_of(*items, ValidStudioDraftAttachment)) {
+      return false;
+    }
+    known_fields += 2;
+  }
+  return known_fields == context->size();
+}
+
+}  // namespace
+
 bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
@@ -2477,11 +2540,14 @@ bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
 
 void ComposerDocument::BeginStudioDraft(content::RenderFrameHost& source,
                                         const std::string& text,
+                                        const std::string& context_json,
                                         base::OnceCallback<void(bool)> reply) {
   if (pending_feed_ || !client_.is_bound() || !StudioReplyReady(source) ||
       text.size() > kMaxInputBytes || text.find('\0') != std::string::npos ||
       !base::IsStringUTF8(text) ||
-      base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()) {
+      (context_json.empty()
+           ? base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()
+           : !ValidStudioDraftContext(context_json))) {
     std::move(reply).Run(false);
     return;
   }
@@ -2510,12 +2576,12 @@ void ComposerDocument::BeginStudioDraft(content::RenderFrameHost& source,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
   const auto& pending = *pending_feed_;
-  client_->OnStudioDraft(pending.id.ToString(), text,
-                         chrome::PublicMagicanAppUrl(studio_url).spec(),
-                         pending.tab_revision.ToString(),
-                         pending.authority.principal,
-                         pending.authority.workspace,
-                         pending.deadline.InMillisecondsSinceUnixEpoch());
+  client_->OnStudioDraft(
+      pending.id.ToString(), text,
+      chrome::PublicMagicanAppUrl(studio_url).spec(),
+      pending.tab_revision.ToString(), pending.authority.principal,
+      pending.authority.workspace,
+      pending.deadline.InMillisecondsSinceUnixEpoch(), context_json);
 }
 #endif
 
@@ -4629,6 +4695,7 @@ class StudioReplyDocument final
   }
 
   void TransferDraft(const std::string& text,
+                     const std::string& context_json,
                      TransferDraftCallback reply) override {
     auto& source = render_frame_host();
     auto* owner = StudioReplyOwner(source);
@@ -4637,7 +4704,7 @@ class StudioReplyDocument final
       return;
     }
     auto offer = owner->offer_studio_draft;
-    offer.Run(source, text, std::move(reply));
+    offer.Run(source, text, context_json, std::move(reply));
   }
 };
 

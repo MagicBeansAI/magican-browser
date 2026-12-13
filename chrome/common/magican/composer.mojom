@@ -239,7 +239,7 @@ interface ComposerClient {
   // start a run. FinishStudioDraft acknowledges custody.
   OnStudioDraft(string request_id, string text, string studio_url,
                 string tab_revision, string principal, string workspace,
-                int64 expires_at_ms);
+                int64 expires_at_ms, string context_json);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -365,7 +365,8 @@ interface ComposerHost {
 interface StudioReplyHost {
   [Sync] Read() => (bool available);
   Focus() => (bool accepted);
-  TransferDraft(string text) => (bool accepted);
+  // Context contains only the displayed seed and staged upload references.
+  TransferDraft(string text, string context_json) => (bool accepted);
 };
 
 // Browser-owned relay for the current isolated app document. The renderer
