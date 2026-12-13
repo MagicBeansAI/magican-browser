@@ -12,6 +12,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
@@ -102,6 +104,13 @@
 namespace magican {
 namespace {
 
+// A CSS colour the page can use wherever a colour stands (`color`,
+// `color-mix`). Not the bare "r,g,b" channel list of SkColorToRgbString.
+std::string CssRgb(SkColor color) {
+  return base::StringPrintf("rgb(%d, %d, %d)", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
+
 constexpr char kLoomUrl[] = "chrome-untrusted://magican-app/loom?left-loom=1";
 
 bool IsLoomDocument(const GURL& url) {
@@ -167,6 +176,10 @@ class LeftLoomWebView : public views::WebView,
   }
   void OnPaint(gfx::Canvas* canvas) override;
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+  void OnThemeChanged() override {
+    views::WebView::OnThemeChanged();
+    PublishPresentation();
+  }
 
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -282,7 +295,18 @@ class LeftLoomWebView : public views::WebView,
 
  private:
   void PublishPresentation() {
-    const std::pair presentation(open_width_, reveal_labels_);
+    // The frame's guarded accent, as the browser resolved it (a driver hue in the
+    // theme accent has already given way to neutral). The page reads these two
+    // variables and does no colour maths of its own. Zero when there is no
+    // colour provider yet; the page then keeps its own token.
+    const auto* colors = GetColorProvider();
+    const SkColor accent =
+        colors ? colors->GetColor(kColorMagicanComposerAccent) : SK_ColorTRANSPARENT;
+    const SkColor accent_ink =
+        colors ? colors->GetColor(kColorMagicanComposerAccentInk)
+               : SK_ColorTRANSPARENT;
+    const std::tuple presentation(open_width_, reveal_labels_, accent,
+                                  accent_ink);
     auto* frame =
         web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
     if (published_presentation_ == presentation || !frame ||
@@ -297,7 +321,16 @@ class LeftLoomWebView : public views::WebView,
             base::NumberToString16(open_width_) +
             u"px');document.documentElement?.setAttribute("
             u"'data-magican-loom-labels','" +
-            (reveal_labels_ ? u"open" : u"folded") + u"')",
+            (reveal_labels_ ? u"open" : u"folded") + u"')" +
+            (SkColorGetA(accent) == SK_AlphaOPAQUE
+                 ? u";document.documentElement?.style.setProperty("
+                   u"'--mg-native-frame-accent','" +
+                       base::ASCIIToUTF16(CssRgb(accent)) +
+                       u"');document.documentElement?.style.setProperty("
+                       u"'--mg-native-frame-accent-ink','" +
+                       base::ASCIIToUTF16(CssRgb(accent_ink)) +
+                       u"')"
+                 : std::u16string()),
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
@@ -629,7 +662,7 @@ class LeftLoomWebView : public views::WebView,
   int open_width_ =
       LeftLoomCoordinator::kDefaultWidth - 2 * views::Separator::kThickness;
   bool reveal_labels_ = false;
-  std::optional<std::pair<int, bool>> published_presentation_;
+  std::optional<std::tuple<int, bool, SkColor, SkColor>> published_presentation_;
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;

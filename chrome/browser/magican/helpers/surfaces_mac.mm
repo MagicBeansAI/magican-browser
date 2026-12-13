@@ -2936,12 +2936,15 @@ void NoteAssistMenuOpen(bool open);
       selection.Set(to, base::SysNSStringToUTF8(value));
     }
   }
+  auto payload = base::DictValue()
+                     .Set("operation", "save_selection")
+                     .Set("selection", std::move(selection));
+  if (_assistPresentation) {
+    payload.Set("presentation", base::SysNSStringToUTF8(_assistPresentation));
+  }
   __weak MagicanDesktopSurface* weak = self;
-  [self
-      requestAssistData:base::DictValue()
-                            .Set("operation", "save_selection")
-                            .Set("selection", std::move(selection))
-                  reply:^(id data, NSString* error) {
+  [self requestAssistData:std::move(payload)
+                    reply:^(id data, NSString* error) {
                     MagicanDesktopSurface* surface = weak;
                     if (surface && data &&
                         [surface->_assistCaptureId isEqualToString:capture_id]) {

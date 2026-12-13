@@ -497,7 +497,22 @@ std::optional<base::DictValue> SaveAssistSelection(
   if (!path || path->empty() || path->size() > kMaxAssistMetadataBytes) {
     return std::nullopt;
   }
-  return base::DictValue().Set("path", *path);
+  auto result = base::DictValue().Set("path", *path);
+  const auto* confirmed_id = response->FindString("capture_id");
+  const auto* excerpt_id = response->FindString("drop_id");
+  if (confirmed_id && *confirmed_id == *capture_id && excerpt_id &&
+      *excerpt_id == "excerpt:" + *capture_id) {
+    result.Set("drop_id", *excerpt_id);
+  }
+  return result;
+}
+
+void NotifyBrowserAssistExcerptSaved(const base::DictValue& probe,
+                                     const std::string& excerpt_id) {
+  if (auto target = CaptureTarget(probe)) {
+    menus::NotifyContextualAssistExcerptSaved(
+        ProfileManager::GetLastUsedProfileIfLoaded(), *target, excerpt_id);
+  }
 }
 
 void RunBrowserAssistGenerate(base::DictValue probe,
