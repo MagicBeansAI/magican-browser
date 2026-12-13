@@ -130,6 +130,7 @@ enum class Command {
   kGetSelectedEngineState,
   kOpenSharedSettings,
   kOpenThisMacSettings,
+  kOpenSkillsEnvironment,
   kGetEdgeClientStatus,
   kEnrollEdgeClient,
   kRevokeEdgeClient,
@@ -178,6 +179,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"getSelectedEngineState", Command::kGetSelectedEngineState},
       {"openSharedSettings", Command::kOpenSharedSettings},
       {"openThisMacSettings", Command::kOpenThisMacSettings},
+      {"openSkillsEnvironment", Command::kOpenSkillsEnvironment},
       {"getEdgeClientStatus", Command::kGetEdgeClientStatus},
       {"enrollEdgeClient", Command::kEnrollEdgeClient},
       {"revokeEdgeClient", Command::kRevokeEdgeClient},
@@ -286,7 +288,8 @@ bool IsCuaDriverSetup(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
-  if (IsSetupTokenChange(command) || IsCuaDriverSetup(command)) {
+  if (IsSetupTokenChange(command) || IsCuaDriverSetup(command) ||
+      command == Command::kOpenSkillsEnvironment) {
     return surface == SettingsSurface::kThisMac;
   }
   if (command == Command::kAndroidAuthorityStatus ||
@@ -1291,18 +1294,25 @@ base::DictValue RunBlocking(Command command,
       return ReadEngineState(selected, browser_edge_origin, connected_caller,
                              profile_path, custody_ticket);
     }
-    if (command == Command::kOpenSharedSettings) {
+    if (command == Command::kOpenSharedSettings ||
+        command == Command::kOpenSkillsEnvironment) {
       if (!selected ||
           (!connected_caller &&
            !EngineConnected(
                *selected, *HealthTransport(*selected, browser_edge_origin)))) {
         return SettingsUiError(kEngineUnavailable);
       }
-      // The stored value is the page to open, not the engine origin. A
-      // loopback engine does not serve /settings.
+      // Resolve the UI separately from the engine port used for health.
+      GURL page = SharedSettingsPageUrl(*selected);
+      if (command == Command::kOpenSkillsEnvironment) {
+        GURL::Replacements destination;
+        destination.SetPathStr("/skills");
+        destination.SetQueryStr("tab=environment");
+        page = page.ReplaceComponents(destination);
+      }
       return base::DictValue()
           .Set("ok", true)
-          .Set("origin", SharedSettingsPageUrl(*selected).spec());
+          .Set("origin", page.spec());
     }
     if (!selected) {
       return SettingsUiError(kEngineUnavailable);
@@ -2434,7 +2444,25 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
         "Select an Edge action in Settings while the browser owns Edge"));
     return;
   }
-  if (*command == Command::kOpenThisMacSettings ||
+  if (*command == Command::kOpenSkillsEnvironment) {
+    if (frame.GetLastCommittedURL().path() != "/" ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError(kUnavailable));
+      return;
+    }
+    reply = base::BindOnce(
+        [](content::WeakDocumentPtr document, uint64_t route_revision,
+           SettingsReply reply, base::DictValue result) {
+          if (settings::EngineRouteRevision() != route_revision) {
+            std::move(reply).Run(SettingsUiError(kUnavailable));
+            return;
+          }
+          OpenSettingsIfCurrent(std::move(document), {}, std::move(reply),
+                                std::move(result));
+        },
+        frame.GetWeakDocumentPtr(), settings::EngineRouteRevision(),
+        std::move(reply));
+  } else if (*command == Command::kOpenThisMacSettings ||
       *command == Command::kOpenSharedSettings) {
     const auto* section = args.FindString("section");
     reply =
