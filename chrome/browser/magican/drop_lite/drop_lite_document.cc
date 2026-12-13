@@ -318,7 +318,9 @@ void DropLiteDocument::Invoke(std::string_view method,
         .Set("x", source->x() - feed.x())
         .Set("y", source->y() - feed.y())
         .Set("width", source->width())
-        .Set("height", source->height());
+        .Set("height", source->height())
+        .Set("viewportWidth", feed.width())
+        .Set("viewportHeight", feed.height());
     std::move(reply).Run(Accepted().Set("origin", std::move(origin)));
     return;
   }
