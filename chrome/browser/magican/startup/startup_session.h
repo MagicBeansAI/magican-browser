@@ -210,7 +210,8 @@ class StartupSession {
                              std::string_view kind,
                              std::string_view text,
                              std::string_view authority,
-                             std::optional<Scope> scope);
+                             std::optional<Scope> scope,
+                             std::string_view dev_project_id = {});
   std::optional<std::string> InspectStartupRequest(
       const StartupDocument& document,
       bool allow_dev,
@@ -251,6 +252,9 @@ class StartupSession {
   // retiredNavigationId stays unset.
   void DiscardUnsentQueueClaim(uintptr_t profile_key, std::string_view id);
   // Moves a sending row to checking. Does not record retiredNavigationId.
+  // A Dev draft whose source ended before its first claim needs a fresh
+  // source. The request and project identities survive this transition.
+  void RetireQueuedDevSource(uintptr_t profile_key, int64_t navigation_id);
   void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
 
   // Empty when the document may not see the session. Otherwise a

@@ -777,8 +777,17 @@ void FeedFirstBindings::QueueEnqueue(gin::Arguments* arguments) {
           (scope->IsObject() &&
            ReadScopeFields(context, scope.As<v8::Object>(), &principal,
                            &workspace))) {
-        remote_->QueueEnqueue(kind, text, authority, present, principal,
-                              workspace, &accepted);
+        if (kind == "dev") {
+          std::string project;
+          if (present &&
+              ReadString(context, input, "devProjectId", &project, 256)) {
+            remote_->QueueEnqueueDev(text, project, authority, principal,
+                                     workspace, &accepted);
+          }
+        } else {
+          remote_->QueueEnqueue(kind, text, authority, present, principal,
+                                workspace, &accepted);
+        }
       }
     }
   }
