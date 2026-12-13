@@ -1393,6 +1393,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                      view->browser());
         },
         weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetPageContextSourceCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) -> content::WebContents* {
+          if (!view || !view->GetWidget() || !view->GetWidget()->IsActive() ||
+              view->browser()->IsDeleteScheduled()) {
+            return nullptr;
+          }
+          return view->GetActiveWebContents();
+        },
+        weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenAppPathCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view, const GURL& destination) {
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive() ||
