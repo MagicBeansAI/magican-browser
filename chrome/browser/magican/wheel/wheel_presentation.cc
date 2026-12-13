@@ -69,9 +69,10 @@ const gfx::FontList& ChipFont() {
   return *font;
 }
 
-int ChipWidthFor(WheelDriver driver) {
-  const int label = gfx::GetStringWidth(
-      l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont());
+constexpr char16_t kRecordingLabel[] = u"REC";
+
+int ChipWidthFor(const std::u16string& text) {
+  const int label = gfx::GetStringWidth(text, ChipFont());
   return static_cast<int>(kDotLeft + 2 * kDotRadius + kDotGap + kLabelRight) +
          label;
 }
@@ -339,7 +340,10 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   const std::optional<WheelDriver> old = driver_;
   const int old_width = chip_width_;
   driver_ = driver;
-  chip_width_ = driver_ ? ChipWidthFor(*driver_) : 0;
+  chip_width_ =
+      driver_
+          ? ChipWidthFor(l10n_util::GetStringUTF16(DriverChipLabelId(*driver_)))
+          : 0;
   handover_.Stop();
   previous_driver_.reset();
   // A cleared chip leaves at once; the host reclaims its space. Otherwise the
@@ -384,7 +388,8 @@ std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
     int host_height,
     int title_left,
     int& title_right) const {
-  if (!driver_ || host_width < kMinTabWidth || host_height < kChipHeight) {
+  if ((!driver_ && !recording_) || host_width < kMinTabWidth ||
+      host_height < kChipHeight) {
     return std::nullopt;
   }
   // During a hand-off the view holds the wider of the two chips, so the
@@ -443,6 +448,9 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
 
 void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   if (!driver_) {
+    if (recording_) {
+      PaintChip(*canvas, std::nullopt, ChipRect(ReservedChipWidth()), 1.0f);
+    }
     return;
   }
   const gfx::RectF chip = ChipRect(GetChipWidth());
@@ -551,6 +559,10 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 int WheelChipView::ReservedChipWidth() const {
+  if (!driver_ && recording_) {
+    static const int recording_width = ChipWidthFor(kRecordingLabel);
+    return recording_width;
+  }
   return previous_driver_ ? std::max(chip_width_, previous_chip_width_)
                           : chip_width_;
 }
@@ -575,7 +587,7 @@ float WheelChipView::HandoverProgress() const {
 }
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
-                              WheelDriver driver,
+                              std::optional<WheelDriver> driver,
                               const gfx::RectF& chip,
                               float opacity) const {
   const ui::ColorProvider* colors = GetColorProvider();
@@ -584,12 +596,15 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setColor(
-      WithOpacity(colors->GetColor(DriverBackgroundColorId(driver)), opacity));
+  const auto background = driver ? DriverBackgroundColorId(*driver)
+                                 : kColorMagicanDriverRecBackground;
+  flags.setColor(WithOpacity(colors->GetColor(background), opacity));
   canvas.DrawRoundRect(chip, chip.height() / 2, flags);
 
+  const auto foreground = driver ? DriverForegroundColorId(*driver)
+                                 : kColorMagicanDriverRecForeground;
   const SkColor label_color =
-      WithOpacity(colors->GetColor(DriverForegroundColorId(driver)), opacity);
+      WithOpacity(colors->GetColor(foreground), opacity);
   flags.setColor(label_color);
   // The dot leads the label: on the left, or on the right in RTL.
   const bool rtl = base::i18n::IsRTL();
@@ -603,12 +618,13 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   const float label_right =
       rtl ? chip.right() - kDotLeft - 2 * kDotRadius - kDotGap
           : chip.right() - kLabelRight;
+  const std::u16string label =
+      driver ? l10n_util::GetStringUTF16(DriverChipLabelId(*driver))
+             : kRecordingLabel;
   canvas.DrawStringRectWithFlags(
-      l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont(),
-      label_color,
+      label, ChipFont(), label_color,
       gfx::ToEnclosingRect(gfx::RectF(label_left, chip.y(),
-                                      label_right - label_left,
-                                      chip.height())),
+                                      label_right - label_left, chip.height())),
       gfx::Canvas::NO_SUBPIXEL_RENDERING);
 }
 
