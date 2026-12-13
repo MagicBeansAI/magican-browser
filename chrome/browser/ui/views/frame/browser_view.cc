@@ -2539,6 +2539,12 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     controller->SetCompanionRailCollapsed(
         (!IsFullscreen() || IsToolbarVisible()) &&
         left_loom_coordinator_->ShouldFoldTabs());
+    controller->SetCompanionRailPinWidthShortfall(
+        (!IsFullscreen() || IsToolbarVisible())
+            ? left_loom_coordinator_->TabsPinWidthShortfall(
+                  page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
+                  tabs::kVerticalTabStripUncollapsedMaxWidth)
+            : 0);
   }
 }
 
