@@ -346,6 +346,11 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
     magican.notifiers.openAppPath(appPathRevision + 1, '/feed');
     magican.notifiers.openAppPath(appPathRevision, '/settings');
     magican.notifiers.openAppPath(appPathRevision, '/live-work/other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=..');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg-one&here=pkg-other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg-one#other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%2Fother');
     magican.notifiers.openAppPath(appPathRevision, '/live-work?selected=run-1');
   )js"));
   ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
@@ -393,6 +398,18 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ(4u, destinations.size());
   EXPECT_EQ(GURL("chrome-untrusted://magican-app/chat?"
                  "excerpt_draft=6f4f930e-3fd1-451b-b2eb-1f39545d8150"),
+            destinations.back());
+
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%3Aone')",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%3Aone')"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 5; }));
+  EXPECT_EQ(5u, destinations.size());
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/lessons?play=pkg%3Aone"),
             destinations.back());
 }
 
