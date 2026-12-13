@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
@@ -239,6 +240,7 @@ class VerticalTabStripRegionView final
   raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
   raw_ptr<views::Separator> top_button_separator_ = nullptr;
   raw_ptr<views::LabelButton> magican_tab_overview_button_ = nullptr;
+  bool magican_tab_overview_requested_ = true;
   raw_ptr<magican::PurposeChipRow> purpose_chips_ = nullptr;
   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
   raw_ptr<views::View> gemini_button_ = nullptr;
@@ -302,6 +304,8 @@ class VerticalTabStripRegionView final
   base::OneShotTimer mouse_exit_timer_;
 
   base::CallbackListSubscription paint_as_active_subscription_;
+
+  base::WeakPtrFactory<VerticalTabStripRegionView> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_VERTICAL_TAB_STRIP_REGION_VIEW_H_
