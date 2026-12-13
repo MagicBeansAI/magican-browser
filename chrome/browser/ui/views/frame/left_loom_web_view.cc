@@ -93,6 +93,8 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -422,8 +424,13 @@ class LeftLoomWebView : public views::WebView,
     }
     std::u16string script = u"(()=>{const next=";
     script += base::UTF8ToUTF16(*quoted);
+    script += u";const root=document.documentElement;if(!root)return;";
+#if BUILDFLAG(IS_MAC)
+    script += magican::startup::WorkspaceSessionForWindow(*browser_)
+                  ? u"root.dataset.magicanIsolatedApps='true';"
+                  : u"delete root.dataset.magicanIsolatedApps;";
+#endif
     script +=
-        u";const root=document.documentElement;if(!root)return;"
         u"if((root.dataset.magicanActiveApp??'')===next)return;"
         u"if(next)root.dataset.magicanActiveApp=next;"
         u"else delete root.dataset.magicanActiveApp;"
@@ -450,6 +457,19 @@ class LeftLoomWebView : public views::WebView,
       return;
     }
     const bool installed_app = IsInstalledAppSurfaceUrl(url);
+#if BUILDFLAG(IS_MAC)
+    if (installed_app && url.query() == "open=isolated" && !url.has_ref()) {
+      const auto path = url.path().substr(std::string_view("/apps/").size());
+      const auto slash = path.find('/');
+      const auto route = slash == std::string_view::npos
+                             ? std::string_view("/")
+                             : path.substr(slash);
+      magican::OpenIsolatedInstalledApp(*browser_, document,
+                                       std::string(path.substr(0, slash)),
+                                       std::string(route));
+      return;
+    }
+#endif
     const GURL public_url = chrome::PublicMagicanAppUrl(url);
     if (installed_app) {
       // Reuse only in the window that owns this Loom. Another window can
