@@ -176,6 +176,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingClosure panel_visibility_changed;
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
+  base::RepeatingCallback<void(const std::string&)> publish_displayed_run;
   base::RepeatingCallback<bool(uint32_t)> glance;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                const std::string&,
@@ -622,6 +623,8 @@ class ComposerDocument final
   void OnLaneRunEnded(const std::string& lane) override;
   void OnLaneRevoked(const std::string& lane) override;
 #endif
+  void ReportDisplayedRun(const std::string& tab_revision,
+                          const std::string& run_id) override;
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -968,6 +971,7 @@ class ComposerDocument final
   base::CallbackListSubscription tape_control_subscription_;
   base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
   base::CallbackListSubscription drop_mic_subscription_;
+  uint64_t displayed_run_scope_listener_ = 0;
 #endif
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
@@ -1182,6 +1186,16 @@ void ComposerDocument::SetClient(
       &ComposerDocument::OnNoAiChanged, weak_factory_.GetWeakPtr()));
 #if BUILDFLAG(IS_MAC)
   if (!session->IsPanel()) {
+    displayed_run_scope_listener_ = startup::GetStartupSession().AddListener(
+        base::BindRepeating(
+            [](base::WeakPtr<ComposerDocument> doc, uintptr_t profile_key,
+               bool auth_lost) {
+              if (doc && auth_lost &&
+                  profile_key == reinterpret_cast<uintptr_t>(doc->GetProfile())) {
+                doc->ReportDisplayedRun(doc->tab_revision_.ToString(), {});
+              }
+            },
+            weak_factory_.GetWeakPtr()));
     drop_mic_subscription_ = drop_lite::DropLiteDocument::Observe(
         base::BindRepeating(
             [](base::WeakPtr<ComposerDocument> doc,
@@ -1208,6 +1222,10 @@ void ComposerDocument::SetClient(
 void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
   drop_mic_subscription_ = {};
+  if (displayed_run_scope_listener_) {
+    startup::GetStartupSession().RemoveListener(
+        std::exchange(displayed_run_scope_listener_, 0));
+  }
   ReleaseDropMic();
   RevokeRecoveryTicket();
 #endif
@@ -1231,6 +1249,9 @@ void ComposerDocument::DisconnectClient() {
   suggestions_.Reset();
   autocomplete_.reset();
   if (active) {
+    if (session->publish_displayed_run) {
+      session->publish_displayed_run.Run({});
+    }
     if (session->go_chrome) {
       session->go_chrome->SetTarget(nullptr, nullptr, true, {});
     }
@@ -1601,6 +1622,30 @@ void ComposerDocument::ReleaseDropMic() {
   }
 }
 #endif
+
+void ComposerDocument::ReportDisplayedRun(const std::string& tab_revision,
+                                          const std::string& run_id) {
+#if BUILDFLAG(IS_MAC)
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->publish_displayed_run ||
+      tab_revision != tab_revision_.ToString()) {
+    return;
+  }
+  if (run_id.empty()) {
+    session->publish_displayed_run.Run({});
+    return;
+  }
+  if (mode_ == mojom::ComposerMode::kDev && run_id.size() <= 128 &&
+      base::ContainsOnlyChars(
+          run_id,
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:") &&
+      session->browser && ActiveTab() &&
+      !startup::RequiresWorkspaceWindowSession(*session->browser) &&
+      LiveFeedAuthority(*session->browser)) {
+    session->publish_displayed_run.Run(run_id);
+  }
+#endif
+}
 
 void ComposerDocument::ReportDropMicMounted(const std::string& tab_revision,
                                             bool mounted) {
@@ -2261,6 +2306,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 void ComposerDocument::InvalidateContext() {
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
+  ReportDisplayedRun(tab_revision_.ToString(), {});
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
@@ -3056,6 +3102,9 @@ void ComposerDocument::SetMode(
   }
   const bool changed_mode = mode_ != mode;
   if (changed_mode) {
+    if (mode_ == mojom::ComposerMode::kDev) {
+      ReportDisplayedRun(tab_revision_.ToString(), {});
+    }
     EndGoEdit();
     mode_ = mode;
 #if BUILDFLAG(IS_MAC)
@@ -4178,6 +4227,15 @@ void SetComposerToolbarCallbacks(
   if (auto* session = ComposerSession::FromWebContents(&contents)) {
     session->toolbar_mode = std::move(mode);
     session->address_anchor = std::move(address_anchor);
+  }
+}
+
+void SetComposerDisplayedRunPublisher(
+    content::WebContents& contents,
+    base::RepeatingCallback<void(const std::string&)> publish) {
+  if (auto* session = ComposerSession::FromWebContents(&contents);
+      session && !session->IsPanel()) {
+    session->publish_displayed_run = std::move(publish);
   }
 }
 

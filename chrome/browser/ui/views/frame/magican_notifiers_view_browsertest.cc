@@ -111,6 +111,30 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_FALSE(workspace.GetGeometry()->profile_publishers_allowed);
 }
 
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
+                       PublishedRunIdRespectsOverlayAdmission) {
+  magican::MagicanNotifiersView overlay(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/true);
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/false);
+  const auto revision = overlay.revision();
+  overlay.SetDisplayedRunId("run-123");
+  EXPECT_EQ(overlay.GetGeometry()->current_run_id, "run-123");
+  EXPECT_EQ(overlay.revision(), revision);
+  overlay.SetStartupPublishersSuspended(true);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetStartupPublishersSuspended(false);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetDisplayedRunId("run-123");
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/true);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/false);
+  overlay.SetDisplayedRunId("");
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+}
+
 #if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
 namespace magican {
 

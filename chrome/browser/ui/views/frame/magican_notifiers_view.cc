@@ -627,6 +627,9 @@ void MagicanNotifiersView::InvalidatePage() {
 void MagicanNotifiersView::SetStartupPublishersSuspended(bool suspended) {
   const bool was_allowed = profile_publishers_allowed();
   startup_publishers_suspended_ = suspended;
+  if (suspended) {
+    displayed_run_id_.clear();
+  }
   if (was_allowed == profile_publishers_allowed()) {
     return;
   }
@@ -641,6 +644,13 @@ void MagicanNotifiersView::SetStartupPeerExpected(bool expected) {
   startup_peer_expected_ = expected;
   DismissWithoutRestoringFocus();
   ResetHitRegions();
+}
+
+void MagicanNotifiersView::SetDisplayedRunId(const std::string& id) {
+  if (displayed_run_id_ != id) {
+    displayed_run_id_ = id;
+    geometry_observers_.Notify();
+  }
 }
 
 void MagicanNotifiersView::SetEarListening(
@@ -692,11 +702,15 @@ void MagicanNotifiersView::PauseEar(content::RenderFrameHost& frame,
 }
 
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
-  return mojom::NotifiersGeometry::New(revision_, width(), height(),
-                                       max_dropdown_height_, presentation_,
-                                       ear_listening_, ear_loudness_,
-                                       profile_publishers_allowed(),
-                                       capture_state_, startup_peer_expected_);
+  std::optional<std::string> current_run_id;
+  if (profile_publishers_allowed() && !presentation_ &&
+      !displayed_run_id_.empty()) {
+    current_run_id = displayed_run_id_;
+  }
+  return mojom::NotifiersGeometry::New(
+      revision_, width(), height(), max_dropdown_height_, presentation_,
+      ear_listening_, ear_loudness_, profile_publishers_allowed(),
+      capture_state_, startup_peer_expected_, std::move(current_run_id));
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

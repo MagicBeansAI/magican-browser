@@ -98,6 +98,9 @@ void SetComposerToolbarCallbacks(
     content::WebContents& contents,
     ToolbarModeCallback mode,
     base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor);
+void SetComposerDisplayedRunPublisher(
+    content::WebContents& contents,
+    base::RepeatingCallback<void(const std::string&)> publish);
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);

@@ -32,6 +32,8 @@ struct NotifiersGeometry {
   NotifiersCaptureState capture_state = kStopped;
   // A managed startup Feed must answer for the current scope before publishing.
   bool startup_peer_expected = false;
+  // The exact run displayed by the current same-window Composer, if known.
+  string? current_run_id;
 };
 
 enum NotifiersCommand {

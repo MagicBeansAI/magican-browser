@@ -63,6 +63,7 @@ class MagicanNotifiersView : public views::WebView,
   void InvalidatePage();
   void SetStartupPublishersSuspended(bool suspended);
   void SetStartupPeerExpected(bool expected);
+  void SetDisplayedRunId(const std::string& id);
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
@@ -133,6 +134,7 @@ class MagicanNotifiersView : public views::WebView,
   const bool profile_publishers_allowed_;
   bool startup_publishers_suspended_ = false;
   bool startup_peer_expected_ = false;
+  std::string displayed_run_id_;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;

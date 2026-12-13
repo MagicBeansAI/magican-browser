@@ -125,6 +125,13 @@ bool ComposerBarView::SendGlance(uint32_t idea) {
   return true;
 }
 
+void ComposerBarView::SetDisplayedRunPublisher(
+    base::RepeatingCallback<void(const std::string&)> publish) {
+  if (auto* contents = web_contents()) {
+    composer::SetComposerDisplayedRunPublisher(*contents, std::move(publish));
+  }
+}
+
 void ComposerBarView::SetToolbarMode(mojom::ComposerMode mode,
                                      mojom::ComposerMotion motion,
                                      bool can_glance) {
