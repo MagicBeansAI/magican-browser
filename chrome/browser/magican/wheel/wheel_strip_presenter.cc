@@ -18,24 +18,16 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
-#include "ui/gfx/geometry/rect.h"
 #include "ui/views/view.h"
-#include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
 
 WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
-                                         views::View* anchor)
-    : browser_(browser), anchor_(anchor) {
-  // A framed window would paint a title bar over this strip, and Show()
-  // would take activation. Take over stays disabled while the browser window
-  // is inactive, so the strip stays inactive until the button is clicked.
-  SetCanResize(false);
-  SetCanMaximize(false);
-  SetCanMinimize(false);
-  SetShowCloseButton(false);
-  SetShowTitle(false);
-  SetTitle(u"Wheel");
+                                         views::View* parent)
+    : browser_(browser) {
+  strip_.SetView(parent->AddChildView(std::make_unique<WheelStripView>(
+      base::BindRepeating(&WheelStripPresenter::OnStripCall,
+                          weak_factory_.GetWeakPtr()))));
   if (browser_) {
     // The strip can change even when the toolbar's bounds are unchanged.
     auto refresh = base::BindRepeating(
@@ -63,16 +55,6 @@ WheelStripPresenter::~WheelStripPresenter() {
     }
     observing_status_ = false;
   }
-  // The widget owns the contents view. Clear the pointer before that view
-  // is freed, or the raw_ptr is dangling when this object finishes.
-  strip_ = nullptr;
-  widget_.reset();
-}
-
-bool WheelStripPresenter::CanActivate() const {
-  // A click must leave the browser window key. Take over checks that
-  // window after the click, and an activatable strip would be key first.
-  return false;
 }
 
 void WheelStripPresenter::OnToolbarLaidOut() {
@@ -145,42 +127,12 @@ void WheelStripPresenter::OnWheelChanged() {
   Refresh();
 }
 
-gfx::Rect WheelStripPresenter::StripBounds() const {
-  if (!anchor_) {
-    return gfx::Rect();
-  }
-  const gfx::Rect toolbar = anchor_->GetBoundsInScreen();
-  if (toolbar.IsEmpty()) {
-    return gfx::Rect();
-  }
-  const int rows =
-      decision_.foreign_control && !decision_.message.empty() ? 2 : 1;
-  return gfx::Rect(toolbar.x(), toolbar.bottom(), toolbar.width(),
-                   rows * kWheelStripRowHeight);
-}
-
-void WheelStripPresenter::EnsureWidget() {
-  if (widget_ || !anchor_ || !anchor_->GetWidget()) {
+void WheelStripPresenter::SetCaptureStatus(std::u16string status) {
+  if (capture_status_ == status) {
     return;
   }
-  auto strip = std::make_unique<WheelStripView>(base::BindRepeating(
-      &WheelStripPresenter::OnStripCall, base::Unretained(this)));
-  strip_ = SetContentsView(std::move(strip));
-
-  widget_ = std::make_unique<views::Widget>();
-  views::Widget::InitParams params(
-      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
-      views::Widget::InitParams::TYPE_POPUP);
-  params.delegate = this;
-  params.child = true;
-  params.activatable = views::Widget::InitParams::Activatable::kNo;
-  params.shadow_type = views::Widget::InitParams::ShadowType::kNone;
-  params.name = "WheelStrip";
-  params.parent = anchor_->GetWidget()->GetNativeView();
-  params.bounds = StripBounds();
-  widget_->Init(std::move(params));
-  widget_->MakeCloseSynchronous(
-      base::BindOnce([](views::Widget::ClosedReason) {}));
+  capture_status_ = std::move(status);
+  Refresh();
 }
 
 void WheelStripPresenter::Refresh() {
@@ -237,24 +189,11 @@ void WheelStripPresenter::Refresh() {
   }
 
   decision_ = DecideWheelStrip(input);
-  if (!StripBounds().IsEmpty()) {
-    EnsureWidget();
-  }
-  if (widget_ && strip_) {
+  if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
-    strip_->SetMotionLevel(
+    strip->SetMotionLevel(
         motion::MotionLevelFor(profile ? profile->GetPrefs() : nullptr));
-    strip_->SetDecision(decision_);
-    const gfx::Rect bounds = StripBounds();
-    if (!bounds.IsEmpty()) {
-      widget_->SetBounds(bounds);
-    }
-    const bool show = decision_.visible && !bounds.IsEmpty();
-    if (show && !widget_->IsVisible()) {
-      widget_->ShowInactive();
-    } else if (!show && widget_->IsVisible()) {
-      widget_->Hide();
-    }
+    strip->SetBands(decision_, capture_status_);
   }
   refreshing_ = false;
 }

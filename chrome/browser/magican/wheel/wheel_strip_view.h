@@ -25,7 +25,7 @@ class LabelButton;
 namespace magican::wheel {
 
 inline constexpr int kWheelStripViewId = 90413015;
-inline constexpr int kWheelStripRowHeight = 36;
+inline constexpr int kWheelStripRowHeight = 42;
 
 // The one status.wheel strip. The chip stays the chip. This view paints the
 // decision from DecideWheelStrip and invokes the enabled action only.
@@ -40,7 +40,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   WheelStripView& operator=(const WheelStripView&) = delete;
   ~WheelStripView() override;
 
-  void SetDecision(const WheelStripDecision& decision);
+  void SetBands(const WheelStripDecision& decision,
+                const std::u16string& capture_status);
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
@@ -49,13 +50,16 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   // gfx::AnimationDelegate:
   void AnimationProgressed(const gfx::Animation* animation) override;
+  void AnimationEnded(const gfx::Animation* animation) override;
 
   // views::View:
   void OnThemeChanged() override;
 
  private:
+  void SetDecision(const WheelStripDecision& decision);
   void OnAction();
   void ApplyColors();
+  void SetSettleOffset(float y);
   std::u16string ActionLabel() const;
   base::TimeDelta HandoffDuration() const;
 
@@ -63,11 +67,15 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   // Empty until the presenter pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   ActionCallback action_;
+  raw_ptr<views::View> bands_ = nullptr;
+  raw_ptr<views::Label> capture_ = nullptr;
+  int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<views::View> wheel_row_ = nullptr;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
   gfx::LinearAnimation handover_;
+  gfx::LinearAnimation settle_;
 };
 
 }  // namespace magican::wheel

@@ -131,6 +131,9 @@ class ToolbarView : public views::AccessiblePaneView,
   // Create the contents of the Browser Toolbar.
   void Init();
   void RefreshTerminalLook();
+  void InitWheelStrip(views::View* parent);
+  views::View* wheel_strip_view() const;
+  void SetWheelCaptureStatus(std::u16string status);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button_for_testing() {
