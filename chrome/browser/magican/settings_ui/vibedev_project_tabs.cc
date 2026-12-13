@@ -258,12 +258,14 @@ GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
 }
 
 std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
-    const startup::WorkspaceWindowSession& session,
+    const startup::WorkspaceRoster& roster,
+    const startup::WorkspaceWindowSession* session,
     const GURL& origin,
     base::Time navigation_start) {
-  const auto& engine = session.roster().engine;
-  if (!session.current() || navigation_start.is_null() ||
-      !origin.SchemeIsHTTPOrHTTPS() || origin.host() != "localhost" ||
+  const auto& engine = roster.engine;
+  if ((session && (&session->roster() != &roster || !session->current())) ||
+      navigation_start.is_null() || !origin.SchemeIsHTTPOrHTTPS() ||
+      origin.host() != "localhost" ||
       origin.EffectiveIntPort() == engine.EffectiveIntPort()) {
     return std::nullopt;
   }
@@ -274,9 +276,13 @@ std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
   const GURL url = net::AppendQueryParameter(
       engine.Resolve("/api/magician/v2/vibedev/preview/listener"),
       "origin", origin.spec());
-  const auto reply = session.Request("GET", url.PathForRequest(), {});
+  const auto reply = session
+                         ? session->Request("GET", url.PathForRequest(), {})
+                         : startup::ReadPersonalPreviewListener(roster, url);
   if (!reply || reply->status != 200 || reply->body.size() > 8192 ||
-      NativeEngineListener(engine) != process || !session.current()) {
+      NativeEngineListener(engine) != process ||
+      (session ? !session->current()
+               : !startup::IsWorkspaceRosterCurrent(roster))) {
     return std::nullopt;
   }
   const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
