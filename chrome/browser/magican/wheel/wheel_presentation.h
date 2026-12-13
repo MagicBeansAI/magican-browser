@@ -62,12 +62,6 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver);
 void PaintTabTray(gfx::Canvas& canvas,
                   const gfx::Rect& bounds,
                   const ui::ColorProvider& colors);
-void PaintTabOwnership(gfx::Canvas& canvas,
-                       const tabs::TabInterface& tab,
-                       std::optional<WheelDriver> driver,
-                       const gfx::Rect& tab_bounds,
-                       const gfx::Rect& favicon_bounds,
-                       const ui::ColorProvider& colors);
 void PaintTabCaptureMark(gfx::Canvas& canvas,
                          const gfx::Rect& favicon_bounds,
                          const ui::ColorProvider& colors);
@@ -171,6 +165,13 @@ class WheelChipView : public views::View,
                                            int host_height,
                                            int title_left,
                                            int& title_right) const;
+
+  // Paints the tab outline and favicon ring using the chip's handoff phase.
+  void PaintTabOwnership(gfx::Canvas& canvas,
+                         const tabs::TabInterface& tab,
+                         const gfx::Rect& tab_bounds,
+                         const gfx::Rect& favicon_bounds,
+                         const ui::ColorProvider& colors) const;
 
   // Paints the narrow-tab form on the host's top edge: the driver dot when
   // this view is hidden, and the external-debugger marker in `foreground`.
