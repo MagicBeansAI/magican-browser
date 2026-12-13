@@ -18,6 +18,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
@@ -30,6 +31,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/command_updater.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/page_info/merchant_trust_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -742,6 +744,7 @@ void LocationBarView::Init() {
             [](LocationBarView* view,
                base::WeakPtr<content::WebContents> contents) {
               if (contents && contents.get() == view->GetWebContents()) {
+                view->UpdateComposerGlanceReadingTime();
                 view->InvalidateLayout();
                 view->SchedulePaint();
               }
@@ -919,6 +922,9 @@ void LocationBarView::SetComposerActive(bool active) {
     return;
   }
   composer_active_ = active;
+  if (!active) {
+    UpdateComposerGlanceReadingTime();
+  }
   if (active) {
     Revert();
   }
@@ -1077,6 +1083,11 @@ void LocationBarView::SetComposerTopRow(
     const gfx::FontList font = label->font_list();
     label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
                                    gfx::Font::Weight::BOLD));
+    composer_glance_read_time_ =
+        row->AddChildView(std::make_unique<views::Label>());
+    composer_glance_read_time_->SetSubpixelRenderingEnabled(false);
+    composer_glance_read_time_->SetEnabledColor(kColorOmniboxTextDimmed);
+    composer_glance_read_time_->SetVisible(false);
     const auto chips = std::to_array<std::u16string_view>(
         {u"Summarize this page", u"Key details", u"Next step",
          u"Ask about this page →"});
@@ -1138,7 +1149,72 @@ void LocationBarView::SetComposerTopRow(
   }
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
+    UpdateComposerGlanceReadingTime();
   }
+}
+
+bool LocationBarView::CanReadComposerGlance(content::WebContents* contents) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return composer_glance_ && composer_glance_->GetVisible() &&
+         composer_active_ && profile_->IsRegularProfile() &&
+         !profile_->IsOffTheRecord() && frame && frame->IsActive() &&
+         !frame->IsErrorDocument() && !contents->IsLoading() &&
+         !contents->GetController().GetPendingEntry() &&
+         !magican::NoAiTab(contents) &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         contents->GetVisibleURL() == frame->GetLastCommittedURL();
+}
+
+void LocationBarView::UpdateComposerGlanceReadingTime() {
+  if (!composer_glance_read_time_) {
+    return;
+  }
+  auto* contents = GetWebContents();
+  auto* frame =
+      CanReadComposerGlance(contents) ? contents->GetPrimaryMainFrame() : nullptr;
+  const std::string url =
+      frame ? frame->GetLastCommittedURL().spec() : std::string();
+  if (composer_glance_read_target_.AsRenderFrameHostIfValid() == frame &&
+      composer_glance_read_url_ == url) {
+    return;
+  }
+  composer_glance_read_time_->SetVisible(false);
+  composer_glance_read_time_->SetText(std::u16string());
+  composer_glance_read_target_ =
+      frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  composer_glance_read_url_ = url;
+  const uint64_t generation = ++composer_glance_read_generation_;
+  if (!frame) {
+    return;
+  }
+  magican::menus::RunAssistScriptInFrame(
+      frame, magican::menus::AssistScript::kArticleReadingTime,
+      magican::menus::kFrameAnswerTimeout,
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar, uint64_t generation,
+             std::optional<base::DictValue> result) {
+            if (!bar || !result ||
+                bar->composer_glance_read_generation_ != generation) {
+              return;
+            }
+            auto* contents = bar->GetWebContents();
+            auto* target =
+                bar->composer_glance_read_target_.AsRenderFrameHostIfValid();
+            if (!bar->CanReadComposerGlance(contents) ||
+                contents->GetPrimaryMainFrame() != target ||
+                contents->GetLastCommittedURL().spec() !=
+                    bar->composer_glance_read_url_) {
+              return;
+            }
+            const int minutes = result->FindInt("minutes").value_or(0);
+            if (minutes > 0 && minutes <= 100) {
+              bar->composer_glance_read_time_->SetText(
+                  base::NumberToString16(minutes) + u" min read");
+              bar->composer_glance_read_time_->SetVisible(true);
+              bar->InvalidateLayout();
+            }
+          },
+          weak_factory_.GetWeakPtr(), generation));
 }
 
 void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
@@ -1667,6 +1743,7 @@ void LocationBarView::Layout(PassKey) {
       x += row_width + kGap;
     }
   }
+  UpdateComposerGlanceReadingTime();
   if (composer_glance_ && composer_glance_->GetVisible()) {
     auto* contents = GetWebContents();
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
