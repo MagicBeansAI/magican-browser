@@ -3556,7 +3556,9 @@ void BrowserView::UpdateComposerTopRow() {
   toolbar_->SetComposerLinkNavigation(identity);
   const bool glance =
       floor && composer_bar_->is_go() && composer_bar_->can_glance();
-  const bool title = floor && composer_bar_->is_go() && !glance;
+  // Go keeps Glance, or an empty top row when this page cannot be shared.
+  // The page title is a design-page comparison, not the resting row.
+  const bool title = false;
   if (composer_identity_at_top_ != identity) {
     CancelComposerAddressTravel();
     if (floor &&

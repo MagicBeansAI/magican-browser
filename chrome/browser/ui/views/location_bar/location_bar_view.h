@@ -699,7 +699,6 @@ class LocationBarView
   raw_ptr<views::View> composer_forward_ = nullptr;
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
-  raw_ptr<views::LabelButton> composer_glance_title_ = nullptr;
   raw_ptr<views::Label> composer_page_title_ = nullptr;
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;

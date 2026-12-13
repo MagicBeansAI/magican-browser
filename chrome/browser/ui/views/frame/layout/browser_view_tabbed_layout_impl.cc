@@ -1995,6 +1995,16 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
       vertical_tabs_outline.leading = true;
       vertical_tabs_outline.bottom = true;
     }
+    // Alignment can place the strip below the toolbar while the corner
+    // animation still says it is flush with the window. Draw the Loom's
+    // border on every side, unless an organizer blend is using the strip.
+    if (views().vertical_tab_strip_region_view->bounds().y() >
+            params.visual_client_area.y() &&
+        !layout_data_->organizer_panel_animation.blend_with_vertical_tabs) {
+      vertical_tabs_outline.top = true;
+      vertical_tabs_outline.leading = true;
+      vertical_tabs_outline.bottom = true;
+    }
     vertical_tabs_background->SetOutline(vertical_tabs_outline);
 
     // Cut the vertical tab strip out of the top container.
