@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -34,6 +35,18 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
+#endif
+
+#if BUILDFLAG(IS_MAC)
+#include "base/functional/bind.h"
+#include "base/json/json_writer.h"
+#include "base/logging.h"
+#include "base/task/thread_pool.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "content/public/browser/navigation_controller.h"
 #endif
 
 namespace magican::menus {
@@ -75,6 +88,8 @@ int StringIdFor(ContextMenuRow row) {
       return IDS_CONTENT_CONTEXT_MAGICAN_SHORTEN;
     case ContextMenuRow::kClarify:
       return IDS_CONTENT_CONTEXT_MAGICAN_CLARIFY;
+    case ContextMenuRow::kSavePageDrop:
+      return IDS_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP;
     case ContextMenuRow::kSaveToNotes:
       return IDS_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES;
     case ContextMenuRow::kAskPage:
@@ -102,6 +117,8 @@ int CommandIdFor(ContextMenuRow row) {
       return IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN;
     case ContextMenuRow::kClarify:
       return IDC_CONTENT_CONTEXT_MAGICAN_CLARIFY;
+    case ContextMenuRow::kSavePageDrop:
+      return IDC_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP;
     case ContextMenuRow::kSaveToNotes:
       return IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES;
     case ContextMenuRow::kAskPage:
@@ -135,6 +152,7 @@ ui::ImageModel ActionIconFor(ContextMenuRow row) {
     case ContextMenuRow::kClarify:
       icon = &vector_icons::kHelpIcon;
       break;
+    case ContextMenuRow::kSavePageDrop:
     case ContextMenuRow::kSaveToNotes:
       icon = &vector_icons::kStickyNote2Icon;
       break;
@@ -246,6 +264,91 @@ void ToggleEverydayMagicFromMenu(content::BrowserContext* context) {
 #endif
 }
 
+#if BUILDFLAG(IS_MAC)
+struct MagicanMenuObserver::PageDrop {
+  static BrowserWindowInterface* SourceWindow(
+      content::RenderFrameHost* frame,
+      const GURL& url) {
+    if (!frame || !frame->IsActive() || !frame->IsInPrimaryMainFrame() ||
+        frame->IsErrorDocument() || frame->GetLastCommittedURL() != url ||
+        !url.SchemeIsHTTPOrHTTPS() || IsWebstorePage(url)) {
+      return nullptr;
+    }
+    auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    if (!contents || contents->GetVisibleURL() != url || NoAiTab(contents) ||
+        contents->GetController().GetPendingEntry()) {
+      return nullptr;
+    }
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+    auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    return window && window->IsActive() && tab->IsActivated() ? window : nullptr;
+  }
+
+  static std::unique_ptr<PageDrop> Create(
+      content::RenderFrameHost* frame,
+      const content::ContextMenuParams& params) {
+    if (!ShowsAskPageItem(params) || params.page_url != params.frame_url) {
+      return nullptr;
+    }
+    auto* window = SourceWindow(frame, params.frame_url);
+    auto session = window ? startup::WorkspaceSessionForWindow(*window)
+                          : nullptr;
+    if (!session || !session->current()) {
+      return nullptr;
+    }
+    auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    const auto payload = BuildPageDropPayload(
+        params.frame_url, contents->GetTitle(),
+        base::Uuid::GenerateRandomV4().AsLowercaseString());
+    auto body = payload ? base::WriteJson(*payload) : std::nullopt;
+    if (!body) {
+      return nullptr;
+    }
+    return std::make_unique<PageDrop>(PageDrop{
+        .document = frame->GetWeakDocumentPtr(),
+        .navigation_id = frame->GetNavigationId(),
+        .url = params.frame_url,
+        .window = window->GetWeakPtr(),
+        .session = std::move(session),
+        .body = std::move(*body),
+    });
+  }
+
+  void Save() {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* source_window = SourceWindow(frame, url);
+    if (!source_window || source_window != window.get() ||
+        frame->GetNavigationId() != navigation_id ||
+        startup::WorkspaceSessionForWindow(*source_window) != session ||
+        !session->current() || body.empty()) {
+      return;
+    }
+    base::ThreadPool::PostTask(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(
+            [](scoped_refptr<startup::WorkspaceWindowSession> session,
+               std::string body) {
+              auto reply = session->Request(
+                  "POST", "/api/magician/v2/notes/capture-selection",
+                  std::move(body));
+              if (!reply || reply->status != 200) {
+                LOG(WARNING) << "Magican did not confirm the page Drop";
+              }
+            },
+            session, std::exchange(body, std::string())));
+  }
+
+  content::WeakDocumentPtr document;
+  int64_t navigation_id;
+  GURL url;
+  base::WeakPtr<BrowserWindowInterface> window;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::string body;
+};
+#endif
+
 MagicanMenuObserver::MagicanMenuObserver(
     RenderViewContextMenuProxy* proxy,
     ui::SimpleMenuModel::Delegate* delegate)
@@ -265,14 +368,20 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
   top_level_ask_ = false;
   actions_enabled_ = false;
 
-  const ContextMenuLayout layout =
-      LayoutContextMenu(params, EverydayMagicRowVisible(proxy_->GetBrowserContext()));
+  bool show_page_drop = false;
+#if BUILDFLAG(IS_MAC)
+  page_drop_ = PageDrop::Create(proxy_->GetRenderFrameHost(), params);
+  show_page_drop = page_drop_ != nullptr;
+#endif
+  const ContextMenuLayout layout = LayoutContextMenu(
+      params, EverydayMagicRowVisible(proxy_->GetBrowserContext()),
+      show_page_drop);
   if (!layout.top_level_ask && layout.submenu.empty()) {
     return;
   }
-  // No live probe. A missing credential is not evidence the engine is down,
-  // and a bearer is never sent from this menu. Rows start enabled so the
-  // native menu does not snapshot them grey. A click reports a missing engine.
+  // No live engine probe. Rows start enabled so the native menu does not
+  // snapshot them grey. The page Drop uses native session custody and never
+  // exposes credentials to the tab.
   if (NeedsEngine(layout)) {
     actions_enabled_ = true;
   }
@@ -317,6 +426,9 @@ bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK:
     case IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE:
     case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_TO_NOTES:
+#if BUILDFLAG(IS_MAC)
+    case IDC_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP:
+#endif
     case IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE:
     case IDC_CONTENT_CONTEXT_MAGICAN_REWRITE:
     case IDC_CONTENT_CONTEXT_MAGICAN_SHORTEN:
@@ -384,6 +496,14 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
     ToggleEverydayMagicFromMenu(proxy_->GetBrowserContext());
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP) {
+    if (page_drop_) {
+      page_drop_->Save();
+    }
+    return;
+  }
+#endif
   if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_ASK &&
       ShowsAskPageItem(*params_)) {
     command_id = IDC_CONTENT_CONTEXT_MAGICAN_ASK_PAGE;

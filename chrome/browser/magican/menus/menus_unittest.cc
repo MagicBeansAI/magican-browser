@@ -385,6 +385,30 @@ TEST(MagicanMenusTest, HybridPageHasTopLevelAsk) {
                 ContextMenuRow::kSeparator, ContextMenuRow::kMore});
 }
 
+TEST(MagicanMenusTest, SavePageDropNeedsAnEligiblePageAndHost) {
+  auto params = PageParams("https://example.com/report");
+  ExpectLayout(LayoutContextMenu(params, false, true), true,
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSavePageDrop, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore});
+  params = PageParams("file:///tmp/report.html");
+  ExpectLayout(LayoutContextMenu(params, false, true), true,
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kMore});
+}
+
+TEST(MagicanMenusTest, PageDropOnlySavesTitleAndCleanLink) {
+  auto payload = BuildPageDropPayload(
+      GURL("https://user:password@example.com/report?token=test#fragment"),
+      u" Report  title ", "capture-1");
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*payload->FindString("text"), "Report title");
+  EXPECT_EQ(*payload->FindString("source_url"), "https://example.com/report");
+  EXPECT_EQ(*payload->FindString("capture_id"), "capture-1");
+  EXPECT_FALSE(BuildPageDropPayload(GURL("file:///tmp/report"), u"Report",
+                                    "capture-1"));
+}
+
 TEST(MagicanMenusTest, HybridLinkOrImageIsEverydayMagicOrHidden) {
   content::ContextMenuParams link = PageParams("https://example.com/");
   link.link_url = GURL("https://example.com/b");

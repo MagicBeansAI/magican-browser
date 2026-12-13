@@ -924,6 +924,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_MAGICAN" desc="Magican: the submenu that holds the per-context Magican actions. Magican is a product name and is not translated.">
           Magican
         </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP" desc="Save the current web page to the Magican Drops feed. Drop is the name of a saved item in Magican.">
+          Save as a Drop
+        </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE" desc="Magican: the context menu item that summarizes the selected text.">
           Summarize
         </message>
