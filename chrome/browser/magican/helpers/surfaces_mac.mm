@@ -1300,7 +1300,7 @@ void NoteAssistMenuOpen(bool open);
   }
   NSString* face = @"orb";
   if (resting_face && (*resting_face == "chat" || *resting_face == "globe" ||
-                       *resting_face == "tutor")) {
+                       *resting_face == "tutor" || *resting_face == "orb")) {
     face = base::SysUTF8ToNSString(*resting_face);
   }
   NSDictionary* state = @{
