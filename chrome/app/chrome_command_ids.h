@@ -575,11 +575,13 @@
 #define IDC_ASK_GOOGLE_ABOUT_THIS_PAGE 54035
 
 #define IDC_MAGICAN_TOGGLE_NO_AI 54036
+#define IDC_MAGICAN_NOTCH_RUNS 54040
 
 // Opens magican://settings. Distinct from IDC_OPTIONS, which stays on
 // Chrome settings.
 #define IDC_MAGICAN_SETTINGS 54037
 #define IDC_MAGICAN_THEME_PICKER 54038
+#define IDC_MAGICAN_ABILITIES 54039
 
 
 // NOTE: The last valid command value is 57343 (0xDFFF)

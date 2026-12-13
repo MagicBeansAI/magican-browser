@@ -135,12 +135,16 @@ void ThreadBindingCapture::FinishSelection(
     int64_t frame_navigation_id,
     GURL frame_url,
     bool require_selection,
+    bool keep_on_tab_switch,
     ThreadBindingCallback callback,
     std::optional<base::DictValue> result) {
   capture->pending_deactivation_ = {};
   capture->pending_detach_ = {};
   auto* frame = document.AsRenderFrameHostIfValid();
-  if (!capture->IsActive() || !frame || !frame->IsActive() ||
+  const bool source_current = keep_on_tab_switch
+                                  ? capture->SourceIfCurrent() != nullptr
+                                  : capture->IsActive();
+  if (!source_current || !frame || !frame->IsActive() ||
       frame->GetNavigationId() != frame_navigation_id ||
       frame->GetLastCommittedURL() != frame_url) {
     std::move(callback).Run(nullptr);
@@ -235,12 +239,14 @@ void CaptureBindingForAction(content::WebContents& source,
                              ThreadBindingCallback callback) {
   auto* frame = source.GetFocusedFrame();
   CaptureThreadBinding(source, frame ? frame : source.GetPrimaryMainFrame(),
-                       false, std::move(callback));
+                       /*require_selection=*/false, /*keep_on_tab_switch=*/false,
+                       std::move(callback));
 }
 
 void CaptureThreadBinding(content::WebContents& source,
                           content::RenderFrameHost* selection_frame,
                           bool require_selection,
+                          bool keep_on_tab_switch,
                           ThreadBindingCallback callback) {
   auto* tab = tabs::TabInterface::MaybeGetFromContents(&source);
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
@@ -286,8 +292,10 @@ void CaptureThreadBinding(content::WebContents& source,
   }
   auto invalidate = base::BindRepeating(&ThreadBindingCapture::Invalidate,
                                        base::Unretained(capture.get()));
-  capture->pending_deactivation_ = tab->RegisterWillDeactivate(
-      base::IgnoreArgs<tabs::TabInterface*>(invalidate));
+  if (!keep_on_tab_switch) {
+    capture->pending_deactivation_ = tab->RegisterWillDeactivate(
+        base::IgnoreArgs<tabs::TabInterface*>(invalidate));
+  }
   capture->pending_detach_ = tab->RegisterWillDetach(
       base::IgnoreArgs<tabs::TabInterface*, tabs::TabInterface::DetachReason>(
           std::move(invalidate)));
@@ -298,7 +306,7 @@ void CaptureThreadBinding(content::WebContents& source,
                      selection_frame->GetWeakDocumentPtr(),
                      selection_frame->GetNavigationId(),
                      selection_frame->GetLastCommittedURL(), require_selection,
-                     std::move(callback)));
+                     keep_on_tab_switch, std::move(callback)));
 }
 
 }  // namespace magican

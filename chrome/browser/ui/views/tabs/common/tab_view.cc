@@ -29,6 +29,7 @@
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
+#include "chrome/browser/ui/tabs/split_tab_util.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_style.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
@@ -672,6 +673,21 @@ bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
   return false;
 }
 
+const tabs::TabInterface* TabView::TabForPlainClick() const {
+  const auto* tab = GetTabInterface();
+  if (!tab || orientation_ != TabStripOrientation::kVertical) {
+    return tab;
+  }
+  auto* window = tab->GetBrowserWindowInterface();
+  const auto split = tab->GetSplit();
+  auto* model = window ? window->GetTabStripModel() : nullptr;
+  if (!split || !model || !model->GetSplitData(*split)) {
+    return tab;
+  }
+  const int index = split_tabs::GetIndexOfLastActiveTab(model, *split);
+  return index == TabStripModel::kNoTab ? tab : model->GetTabAtIndex(index);
+}
+
 bool TabView::OnMousePressed(const ui::MouseEvent& event) {
   CHECK(collection_node_);
 
@@ -709,7 +725,9 @@ bool TabView::OnMousePressed(const ui::MouseEvent& event) {
         return false;
       }
     } else if (!selected_) {
-      controller->SelectTab(GetTabInterface(), GetGestureDetail(event));
+      controller->SelectTab(
+          event.IsOnlyLeftMouseButton() ? TabForPlainClick() : GetTabInterface(),
+          GetGestureDetail(event));
       base::RecordAction(base::UserMetricsAction("SwitchTab_Click"));
     }
     ui::MouseEvent cloned_event(event_in_root, root_view,
@@ -735,7 +753,7 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
   } else if (event.IsOnlyLeftMouseButton() &&
              !(event.IsShiftDown() || shift_pressed_on_mouse_down_) &&
              !IsSelectionModifierDown(event)) {
-    controller->SelectTab(GetTabInterface(), GetGestureDetail(event));
+    controller->SelectTab(TabForPlainClick(), GetGestureDetail(event));
   }
   // Cancel the initialized drag (noop if not started). This is considered
   // a cancel because the drag handler assumes mouse capture when the drag
@@ -819,7 +837,7 @@ void TabView::OnGestureEvent(ui::GestureEvent* event) {
       // ensuring touch/pen taps on ChromeOS that exceed touch slop still select
       // the tab). We don't call InitializeDrag here to allow scrolling.
       if (!selected_) {
-        controller->SelectTab(GetTabInterface(), GetGestureDetail(*event));
+        controller->SelectTab(TabForPlainClick(), GetGestureDetail(*event));
         base::RecordAction(base::UserMetricsAction("SwitchTab_Click"));
       }
       event->SetHandled();
@@ -829,7 +847,7 @@ void TabView::OnGestureEvent(ui::GestureEvent* event) {
     case ui::EventType::kGestureTap: {
       // Short press release. Activate/select the tab (matching OnMouseReleased
       // for multi-selected or split tabs).
-      controller->SelectTab(GetTabInterface(), GetGestureDetail(*event));
+      controller->SelectTab(TabForPlainClick(), GetGestureDetail(*event));
       event->SetHandled();
       break;
     }

@@ -2498,6 +2498,10 @@ void AppMenuModel::Build() {
   AddItemWithStringIdAndVectorIcon(
       this, IDC_MAGICAN_SETTINGS, IDS_MAGICAN_SETTINGS,
       features::IsRoundedIconsEnabled() ? kSettingsIcon : kSettingsMenuOldIcon);
+  if (browser_->GetProfile()->IsRegularProfile() &&
+      !browser_->GetProfile()->IsOffTheRecord()) {
+    AddItemWithStringId(IDC_MAGICAN_ABILITIES, IDS_MAGICAN_ABILITIES);
+  }
 
   if (browser_defaults::kShowExitMenuItem) {
     AddItemWithStringIdAndVectorIcon(

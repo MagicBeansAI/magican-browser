@@ -1090,6 +1090,17 @@ void NoteAssistMenuOpen(bool open);
     _orbPressY.reset();
     if (event.window == _panel && _browserPresented && _panel.visible) {
       const NSPoint press = [_panel convertPointToScreen:event.locationInWindow];
+      if (_composerEnabled && !_attentionOnly) {
+        // The live-work stack can make this panel taller. Its rows belong to
+        // live work. Only a press in the visible voice ear can move the dock.
+        const NSRect frame = _panel.frame;
+        const NSRect ear = NSMakeRect(NSMaxX(frame) - kOrbWidth,
+                                      NSMaxY(frame) - kComposerEarHeight,
+                                      kOrbWidth, kComposerEarHeight);
+        if (!NSPointInRect(press, ear)) {
+          return;
+        }
+      }
       _orbPressY = press.y;
     }
     return;

@@ -311,7 +311,7 @@ void EmTabHelper::RetireForeground() {
 
 void EmTabHelper::Recheck() {
   WatchFrame();
-  if (IsListeningPaused()) {
+  if (IsListeningPaused() || IsListeningStopped()) {
     Disarm();
     return;
   }
@@ -672,6 +672,29 @@ void EmTabHelper::PauseListening() {
   RetireForeground();
 }
 
+void EmTabHelper::ResumeListening() {
+  if (InActivePane() && IsListeningPaused() && service_ &&
+      service_->CaptureEnabled()) {
+    paused_document_ = {};
+    Recheck();
+    listening_observers_.Notify();
+  }
+}
+
+void EmTabHelper::StopListening() {
+  if (!InActivePane() || (!IsListening() && !IsListeningPaused())) {
+    return;
+  }
+  stopped_document_ =
+      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  paused_document_ = {};
+  RetireForeground();
+  // The user excluded this document. Reject delayed results and drop work
+  // for this document without disabling capture on other tabs.
+  Revoke("excluded");
+  listening_observers_.Notify();
+}
+
 TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
   return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
 }
@@ -682,13 +705,20 @@ bool EmTabHelper::IsListeningPaused() const {
          paused == web_contents()->GetPrimaryMainFrame();
 }
 
+bool EmTabHelper::IsListeningStopped() const {
+  auto* stopped = stopped_document_.AsRenderFrameHostIfValid();
+  return stopped && web_contents() &&
+         stopped == web_contents()->GetPrimaryMainFrame();
+}
+
 base::CallbackListSubscription EmTabHelper::ObserveListening(
     base::RepeatingClosure cb) {
   return listening_observers_.Add(std::move(cb));
 }
 
 bool EmTabHelper::AcceptingReports() const {
-  if (IsListeningPaused() || !armed_ || !has_identity_ || !service_ ||
+  if (IsListeningPaused() || IsListeningStopped() || !armed_ ||
+      !has_identity_ || !service_ ||
       !service_->CaptureEnabled() || !InActivePane()) {
     return false;
   }

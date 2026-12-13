@@ -89,6 +89,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
   bool OpenLiveWork(std::string_view item_id);
+  bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
@@ -379,6 +380,9 @@ class MagicanShellController : public ProfileManagerObserver,
 bool OpenAppPath(std::string_view path);
 // Signed Orb requests only. Opens the existing notch drawer in its own window.
 bool OpenLiveWork(std::string_view item_id);
+// The browser menu can address only the running shell's own regular profile.
+bool CanOpenNotchRuns(const Profile* launch_profile);
+bool OpenNotchRuns(const Profile* launch_profile);
 void AddComposerShortcutMapping(base::DictValue& mapping);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's

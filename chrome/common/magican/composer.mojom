@@ -179,6 +179,11 @@ struct ComposerGoSuggestions {
   bool is_address;
 };
 
+struct ComposerCapturedAskPreview {
+  string? selection_preview;
+  uint32 selection_length;
+};
+
 // This connection represents the native window that owns the receiving
 // Composer document. A missing state means the window has no active tab.
 interface ComposerClient {
@@ -201,6 +206,8 @@ interface ComposerClient {
   OnFeedConversation(string request_id, string session_id, string tab_revision,
                      string principal, string workspace, int64 expires_at_ms);
   OnFeedConversationCancelled(string request_id);
+  OnCapturedAsk(string request_id, string tab_revision, string principal,
+                string workspace, int64 expires_at_ms);
   OnLoomConversation(string request_id, string kind, string id,
                      string tab_revision, string principal, string workspace,
                      int64 expires_at_ms);
@@ -257,6 +264,9 @@ interface ComposerHost {
   AdjustPanelPosition(bool reset);
   // Panel only. Projection for the signed helper ear.
   ReportPanelVoice(bool dictate, bool active, bool speaking);
+  ClaimCapturedAsk(string request_id) => (ComposerCapturedAskPreview? preview);
+  ReadCapturedAsk(string request_id) => (ComposerThreadBinding? binding);
+  ReportCapturedAsk(string request_id, string session_id, bool live);
   CaptureThreadTab(bool follow) => (ComposerThreadBinding? binding);
   ReadThreadTab(string id, bool for_send) => (ComposerThreadBinding? binding);
   SetThreadTabFollow(string id, bool follow) => (bool applied);

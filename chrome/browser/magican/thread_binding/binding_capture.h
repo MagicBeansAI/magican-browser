@@ -33,7 +33,8 @@ using ThreadBindingCallback =
     base::OnceCallback<void(std::unique_ptr<ThreadBindingCapture>)>;
 
 // The source identity stays in the browser. Only the snapshot may be
-// published. Native callers recheck IsActive() before using it at submit.
+// published. Native callers recheck the captured document, and require
+// IsActive() for actions bound to the foreground tab.
 class ThreadBindingCapture : public content::WebContentsObserver {
  public:
   ThreadBindingCapture(const ThreadBindingCapture&) = delete;
@@ -54,6 +55,7 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   friend void CaptureThreadBinding(content::WebContents& source,
                                    content::RenderFrameHost* selection_frame,
                                    bool require_selection,
+                                   bool keep_on_tab_switch,
                                    ThreadBindingCallback callback);
 
   ThreadBindingCapture(content::RenderFrameHost& main_frame,
@@ -64,6 +66,7 @@ class ThreadBindingCapture : public content::WebContentsObserver {
                               int64_t frame_navigation_id,
                               GURL frame_url,
                               bool require_selection,
+                              bool keep_on_tab_switch,
                               ThreadBindingCallback callback,
                               std::optional<base::DictValue> result);
 
@@ -81,8 +84,7 @@ class ThreadBindingCapture : public content::WebContentsObserver {
   content::WeakDocumentPtr selection_document_;
   int64_t selection_navigation_id_ = 0;
   GURL selection_url_;
-  // A selection probe belongs to an uninterrupted activation of its source.
-  // Successful captures drop these subscriptions so Thread can cache them.
+  // Ordinary probes end on deactivation. All probes end on detach.
   base::CallbackListSubscription pending_deactivation_;
   base::CallbackListSubscription pending_detach_;
   base::CallbackListSubscription no_ai_tab_subscription_;
@@ -110,10 +112,12 @@ void CaptureBindingForAction(content::WebContents& source,
                              ThreadBindingCallback callback);
 
 // The Ask action optionally names the clicked frame. A null frame and a
-// false require_selection mean an explicit page-context capture.
+// false require_selection mean an explicit page-context capture. Only an
+// explicit Ask can finish probing its original document after a tab switch.
 void CaptureThreadBinding(content::WebContents& source,
                           content::RenderFrameHost* selection_frame,
                           bool require_selection,
+                          bool keep_on_tab_switch,
                           ThreadBindingCallback callback);
 
 }  // namespace magican

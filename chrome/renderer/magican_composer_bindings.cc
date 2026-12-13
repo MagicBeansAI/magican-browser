@@ -48,6 +48,15 @@ constexpr char kInstall[] = R"js(
       getState() {
         return new Promise(resolve => invoke('getState', resolve));
       },
+      claimCapturedAsk(id) {
+        return new Promise(resolve => invoke('claimCapturedAsk', id, resolve));
+      },
+      readCapturedAsk(id) {
+        return new Promise(resolve => invoke('readCapturedAsk', id, resolve));
+      },
+      reportCapturedAsk(id, sessionId, live) {
+        invoke('reportCapturedAsk', id, sessionId, !!live);
+      },
       captureThreadTab(follow) {
         return new Promise(resolve => invoke('captureThreadTab', !!follow, resolve));
       },
@@ -475,6 +484,36 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
     }
+  } else if (method == "claimCapturedAsk" || method == "readCapturedAsk") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (!args->GetNext(&id) || id.size() != 32 || !args->GetNext(&callback)) {
+      return;
+    }
+    if (method == "claimCapturedAsk") {
+      host_->ClaimCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveCapturedAsk,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerCapturedAskPreviewPtr()));
+    } else {
+      host_->ReadCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveThreadTab,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerThreadBindingPtr()));
+    }
+  } else if (method == "reportCapturedAsk") {
+    std::string id;
+    std::string session_id;
+    bool live;
+    if (args->GetNext(&id) && id.size() == 32 &&
+        args->GetNext(&session_id) && session_id.size() <= 256 &&
+        args->GetNext(&live)) {
+      host_->ReportCapturedAsk(id, session_id, live);
+    }
   } else if (method == "captureThreadTab") {
     bool follow;
     v8::Local<v8::Function> callback;
@@ -774,6 +813,21 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
                                             count, values.data());
 }
 
+void ComposerBindings::ResolveCapturedAsk(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerCapturedAskPreviewPtr preview) {
+  if (!preview) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  if (preview->selection_preview) {
+    value.Set("selection", std::move(*preview->selection_preview));
+  }
+  value.Set("selectionLength", static_cast<int>(preview->selection_length));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
 void ComposerBindings::ResolveThreadTab(
     v8::Global<v8::Function> reply,
     mojom::ComposerThreadBindingPtr binding) {
@@ -924,6 +978,22 @@ void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
+}
+
+void ComposerBindings::OnCapturedAsk(
+    const std::string& request_id,
+    const std::string& tab_revision,
+    const std::string& principal,
+    const std::string& workspace,
+    int64_t expires_at_ms) {
+  Call(listener_, "capturedAsk",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
 void ComposerBindings::OnLoomConversation(
