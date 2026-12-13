@@ -88,6 +88,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_service.h"
+#include "components/qr_code_generator/qr_code_generator.h"
 #include "components/sync/base/passphrase_enums.h"
 #include "components/sync/base/pref_names.h"
 #include "components/sync/service/sync_service.h"
@@ -1942,8 +1943,28 @@ void FinishWorkspaceSyncCode(
            SettingsUiError("This sign-in set's sync profile changed."));
     return;
   }
-  Finish(false, std::move(reply),
-         base::DictValue().Set("ok", true).Set("code", std::move(code)));
+  auto result = base::DictValue().Set("ok", true);
+  auto qr = qr_code_generator::GenerateCode(base::as_byte_span(code));
+  if (qr.has_value()) {
+    // The browser-owned display adds two empty modules of SVG padding.
+    // Include two more in the payload to give scanners a four-module margin.
+    constexpr int kPadding = 2;
+    base::ListValue rows;
+    for (int y = -kPadding; y < qr->qr_size + kPadding; ++y) {
+      base::ListValue row;
+      for (int x = -kPadding; x < qr->qr_size + kPadding; ++x) {
+        const bool dark = x >= 0 && x < qr->qr_size && y >= 0 &&
+                          y < qr->qr_size &&
+                          (qr->data[y * qr->qr_size + x] & 1u) != 0;
+        row.Append(dark);
+      }
+      rows.Append(std::move(row));
+    }
+    std::ranges::fill(qr->data, 0);
+    result.Set("qrModules", std::move(rows));
+  }
+  result.Set("code", std::move(code));
+  Finish(false, std::move(reply), std::move(result));
 }
 
 void AuthorizeWorkspaceSyncCode(

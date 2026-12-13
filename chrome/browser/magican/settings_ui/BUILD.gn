@@ -159,6 +159,7 @@ source_set("settings_ui") {
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/prefs",
+    "//components/qr_code_generator",
     "//components/sync/base",
     "//components/sync/service",
     "//components/sync_device_info",

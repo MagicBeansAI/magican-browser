@@ -30,6 +30,6 @@ interface MagicanTheme {
   ApplyPickerTheme(string theme_id, string auto_family) => (bool saved);
   ClosePicker();
   ReportPickerHeight(int32 height);
-  // Only an admitted Settings document with transient activation can save.
+  // Settings or the theme picker popover can save, with transient activation.
   SetLook(string look) => (bool saved);
 };
