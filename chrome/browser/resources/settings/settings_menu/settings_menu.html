@@ -24,7 +24,7 @@
           <span class="menu-label">$i18n{autofillPageTitle}</span>
           <cr-ripple></cr-ripple>
         </a>
-        ${this.magicanSettingsUrl_ ? html`
+        ${this.workspaceSettingsReady_ || this.magicanSettingsUrl_ ? html`
           <a role="menuitem" id="magicanSettingsLink"
               class="cr-nav-menu-item direct-link"
               href="${this.workspaceSettingsReady_ ?
