@@ -877,9 +877,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (operation == "findJoinEngine" || operation == "checkJoinApproval") {
-      HandleJoinApproval(values[0], operation == "findJoinEngine", *profile,
-                         *frame, *contents);
+    if (operation == "findJoinEngine") {
+      HandleJoinApproval(values[0], /*begin=*/true, *profile, *frame, *contents);
+      return;
+    }
+    if (operation == "checkJoinApproval") {
+      HandleJoinApproval(values[0], /*begin=*/false, *profile, *frame, *contents);
       return;
     }
     if (operation == "openPermissionSettings") {
