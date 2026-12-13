@@ -58,9 +58,16 @@ constexpr char kCreateBridge[] = R"js(
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
-    if (terminalOnly) return Object.freeze({vibeTerminalFocus});
+    const readVibeDevLocalPreview =
+        project => invoke('readVibeDevLocalPreview', {project});
+    if (terminalOnly) {
+      return Object.freeze({vibeTerminalFocus, readVibeDevLocalPreview});
+    }
     function withStartup(host) {
-      if (terminalHost) host.vibeTerminalFocus = vibeTerminalFocus;
+      if (terminalHost) {
+        host.vibeTerminalFocus = vibeTerminalFocus;
+        host.readVibeDevLocalPreview = readVibeDevLocalPreview;
+      }
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
