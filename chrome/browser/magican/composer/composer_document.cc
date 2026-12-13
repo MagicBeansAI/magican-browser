@@ -606,7 +606,8 @@ class ComposerDocument final
   void ReadPageText(const std::string& tab_revision,
                     const std::string& engine_origin,
                     ReadPageTextCallback reply) override;
-  void ConfirmPageTextRoute(const std::string& engine_origin,
+  void ConfirmPageTextRoute(const std::string& permit,
+                            const std::string& engine_origin,
                             ConfirmPageTextRouteCallback reply) override;
 #if BUILDFLAG(IS_MAC)
   void ObserveTapeRuns(automation::BrowserAutomationHost& host);
@@ -653,7 +654,9 @@ class ComposerDocument final
                             const base::WeakPtr<content::WebContents>& tab);
   // Step 2: the selected engine route was read off the UI thread. The route
   // must be on this device and the composer page's own origin (see
-  // menus::PageTextRouteFence) before the script may run.
+  // menus::PageTextRouteFence) before the script may run. Admitting it issues
+  // this read's own permit, and the same permit is carried to Step 4 and
+  // returned with the text.
   void ReadPageTextOnRoute(ReadPageTextCallback reply,
                            std::string revision,
                            std::string engine_origin,
@@ -662,14 +665,17 @@ class ComposerDocument final
                            std::optional<edge::SelectedEngineRoute> route);
   // Step 3: the script answered. The route is read again before release.
   void FinishPageText(ReadPageTextCallback reply,
+                      std::string permit,
                       std::string revision,
                       std::string engine_origin,
                       std::optional<FeedAuthority> authority,
                       base::WeakPtr<content::WebContents> tab,
                       std::optional<base::DictValue> answer);
-  // Step 4: the text leaves only if the route is still the admitted one.
+  // Step 4: the text leaves only if the route is still the one this read's
+  // permit was admitted under.
   void ReleasePageText(ReadPageTextCallback reply,
                        std::string text,
+                       std::string permit,
                        std::string revision,
                        std::string engine_origin,
                        std::optional<FeedAuthority> authority,
@@ -677,10 +683,24 @@ class ComposerDocument final
                        std::optional<edge::SelectedEngineRoute> route);
   void FinishConfirmPageTextRoute(
       ConfirmPageTextRouteCallback reply,
+      std::string permit,
       std::string engine_origin,
       std::optional<edge::SelectedEngineRoute> route);
-  // The one route a page-text read was admitted under, for this document.
+  // The routes page-text reads were admitted under, one permit per read, for
+  // this document. A route switch, a failed admit and teardown retire them.
   menus::PageTextRouteFence page_text_route_;
+  // What each live permit was also admitted under: the tab revision and the
+  // panel authority of its read. Kept in step with `page_text_route_`.
+  struct PageTextPin {
+    std::string tab_revision;
+    std::optional<FeedAuthority> authority;
+  };
+  std::map<std::string, PageTextPin> page_text_pins_;
+  void ClearPageTextPermits();
+  // Whether `permit` is held and still pinned to the current tab revision and
+  // panel authority, with the opt-in and privacy state intact.
+  bool PageTextPermitCurrent(const std::string& permit,
+                             const base::WeakPtr<content::WebContents>& tab);
   struct OfferedContextTab {
     std::string token;
     content::WeakDocumentPtr document;
@@ -935,6 +955,7 @@ ComposerDocument::~ComposerDocument() {
     }
   }
 #endif
+  ClearPageTextPermits();
   DisconnectClient();
 }
 
@@ -1637,8 +1658,8 @@ void ComposerDocument::ReadPageText(const std::string& tab_revision,
       tab_revision != tab_revision_.ToString() ||
       !MatchesPanelContextAuthority(authority) || !PageTextAdmitted(*source) ||
       engine_origin.empty() || engine_origin.size() > 2048) {
-    page_text_route_.Clear();
-    std::move(reply).Run(std::string());
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
     return;
   }
   ReadSelectedEngineRoute(base::BindOnce(
@@ -1656,17 +1677,30 @@ void ComposerDocument::ReadPageTextOnRoute(
     std::optional<edge::SelectedEngineRoute> route) {
   // The destination fence: raw page text is read only when the selected
   // engine is on this device and is the origin the composer page sends to.
-  if (!route || !PageTextStillCurrent(revision, authority, tab) ||
-      !page_text_route_.Admit(route->url, route->revision, engine_origin)) {
-    std::move(reply).Run(std::string());
+  if (!route || !PageTextStillCurrent(revision, authority, tab)) {
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
     return;
   }
+  std::string permit =
+      page_text_route_.Admit(route->url, route->revision, engine_origin);
+  if (permit.empty()) {
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  // The fence retired the permits of any other route; keep the pins in step
+  // and pin this read's tab revision and panel authority.
+  std::erase_if(page_text_pins_, [&](const auto& pin) {
+    return !page_text_route_.Knows(pin.first);
+  });
+  page_text_pins_[permit] = PageTextPin{revision, authority};
   menus::RunAssistScriptInFrame(
       tab->GetPrimaryMainFrame(), menus::AssistScript::kPageText,
       menus::kPageTextTimeout,
       base::BindOnce(&ComposerDocument::FinishPageText,
-                     weak_factory_.GetWeakPtr(), std::move(reply), revision,
-                     engine_origin, authority, tab),
+                     weak_factory_.GetWeakPtr(), std::move(reply), permit,
+                     revision, engine_origin, authority, tab),
       base::BindRepeating(
           [](base::WeakPtr<ComposerDocument> self,
              base::WeakPtr<content::WebContents> tab,
@@ -1678,6 +1712,7 @@ void ComposerDocument::ReadPageTextOnRoute(
 }
 
 void ComposerDocument::FinishPageText(ReadPageTextCallback reply,
+                                      std::string permit,
                                       std::string revision,
                                       std::string engine_origin,
                                       std::optional<FeedAuthority> authority,
@@ -1686,61 +1721,88 @@ void ComposerDocument::FinishPageText(ReadPageTextCallback reply,
   // Check again after the script ran: the tab, the revision, the opt-in and
   // the privacy state must all still hold before any text is released.
   if (!answer || !PageTextStillCurrent(revision, authority, tab)) {
-    std::move(reply).Run(std::string());
+    std::move(reply).Run(std::string(), std::string());
     return;
   }
   std::string text = menus::BoundedPageText(answer);
   if (text.empty()) {
-    std::move(reply).Run(std::string());
+    std::move(reply).Run(std::string(), std::string());
     return;
   }
   ReadSelectedEngineRoute(base::BindOnce(
       &ComposerDocument::ReleasePageText, weak_factory_.GetWeakPtr(),
-      std::move(reply), std::move(text), std::move(revision),
+      std::move(reply), std::move(text), std::move(permit), std::move(revision),
       std::move(engine_origin), std::move(authority), std::move(tab)));
 }
 
 void ComposerDocument::ReleasePageText(
     ReadPageTextCallback reply,
     std::string text,
+    std::string permit,
     std::string revision,
     std::string engine_origin,
     std::optional<FeedAuthority> authority,
     base::WeakPtr<content::WebContents> tab,
     std::optional<edge::SelectedEngineRoute> route) {
-  // A route switch while the script ran drops the text: the selected engine
-  // must still be the admitted, on-device one, at the same route revision.
+  // A route switch while the script ran drops the text: this read's own
+  // permit must still be held, the selected engine must still be the
+  // on-device one it saw, at the same route revision, and the tab revision
+  // and panel authority must be the ones it was admitted under. A newer read
+  // on a newer route does not revive it.
   if (!route || !PageTextStillCurrent(revision, authority, tab) ||
-      !page_text_route_.Confirm(route->url, route->revision, engine_origin)) {
-    std::move(reply).Run(std::string());
+      !PageTextPermitCurrent(permit, tab) ||
+      !page_text_route_.Confirm(permit, route->url, route->revision,
+                                engine_origin)) {
+    std::move(reply).Run(std::string(), std::string());
     return;
   }
-  std::move(reply).Run(std::move(text));
+  std::move(reply).Run(std::move(text), std::move(permit));
+}
+
+void ComposerDocument::ClearPageTextPermits() {
+  page_text_route_.Clear();
+  page_text_pins_.clear();
+}
+
+bool ComposerDocument::PageTextPermitCurrent(
+    const std::string& permit,
+    const base::WeakPtr<content::WebContents>& tab) {
+  auto pin = page_text_pins_.find(permit);
+  return pin != page_text_pins_.end() && page_text_route_.Knows(permit) &&
+         PageTextStillCurrent(pin->second.tab_revision, pin->second.authority,
+                              tab);
 }
 
 void ComposerDocument::ConfirmPageTextRoute(
+    const std::string& permit,
     const std::string& engine_origin,
     ConfirmPageTextRouteCallback reply) {
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (!session || !session->IsInteractive() || !source ||
-      !PageTextAdmitted(*source) || engine_origin.empty() ||
-      engine_origin.size() > 2048) {
+      !PageTextAdmitted(*source) || permit.empty() || permit.size() > 32 ||
+      engine_origin.empty() || engine_origin.size() > 2048 ||
+      !PageTextPermitCurrent(permit, source->GetWeakPtr())) {
     std::move(reply).Run(false);
     return;
   }
   ReadSelectedEngineRoute(base::BindOnce(
       &ComposerDocument::FinishConfirmPageTextRoute,
-      weak_factory_.GetWeakPtr(), std::move(reply), engine_origin));
+      weak_factory_.GetWeakPtr(), std::move(reply), permit, engine_origin));
 }
 
 void ComposerDocument::FinishConfirmPageTextRoute(
     ConfirmPageTextRouteCallback reply,
+    std::string permit,
     std::string engine_origin,
     std::optional<edge::SelectedEngineRoute> route) {
-  std::move(reply).Run(route && page_text_route_.Confirm(route->url,
-                                                          route->revision,
-                                                          engine_origin));
+  // The route was re-read off the thread, so the permit is checked again: a
+  // route switch or a newer read can have retired it meanwhile.
+  auto* source = ActiveTab();
+  std::move(reply).Run(
+      route && source && PageTextPermitCurrent(permit, source->GetWeakPtr()) &&
+      page_text_route_.Confirm(permit, route->url, route->revision,
+                               engine_origin));
 }
 
 void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,

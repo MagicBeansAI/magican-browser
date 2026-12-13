@@ -5,9 +5,12 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_PAGE_TEXT_ROUTE_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_PAGE_TEXT_ROUTE_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
+#include <map>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -22,26 +25,39 @@ namespace magican::menus {
 // so its ordinary request goes there and nowhere else. Pure: the caller reads
 // the selected engine URL and its route revision off the UI thread.
 //
-// Remembers the one route a read was admitted under, so the composer page can
-// confirm it right before it sends (ConfirmPageTextRoute in composer.mojom)
-// and drop the text if the selected engine changed or is no longer local.
+// Every read is admitted under its own PERMIT: an opaque id plus the on-device
+// origin and route revision that read saw. The composer page carries the permit
+// with the text and presents exactly that permit right before it sends (see
+// ConfirmPageTextRoute in composer.mojom), so a read is never judged against a
+// later read's route. A route switch retires every permit issued under the old
+// route; a stale or unknown permit confirms nothing.
 class PageTextRouteFence {
  public:
+  // Permits kept at once; the oldest is retired first.
+  static constexpr size_t kMaxPermits = 8;
+
   PageTextRouteFence();
   ~PageTextRouteFence();
 
   // Whether `selected` is an on-device engine and `page_engine_origin` (the
-  // composer page's own origin) is that same origin. When true, records the
-  // route and its revision; when false, forgets any earlier admission.
-  bool Admit(const GURL& selected,
-             uint64_t revision,
-             std::string_view page_engine_origin);
+  // composer page's own origin) is that same origin. When true, returns a new
+  // permit that records the route and its revision, and retires the permits
+  // issued under any other route or revision. When false, returns the empty
+  // string and forgets every earlier permit.
+  std::string Admit(const GURL& selected,
+                    uint64_t revision,
+                    std::string_view page_engine_origin);
 
-  // True only for the route Admit() recorded, unchanged: the same on-device
-  // origin and the same route revision. Never records anything.
-  bool Confirm(const GURL& selected,
+  // True only for a permit Admit() issued and still holds, with the route
+  // unchanged: the same on-device origin and the same route revision as that
+  // permit saw. Never records anything.
+  bool Confirm(std::string_view permit,
+               const GURL& selected,
                uint64_t revision,
                std::string_view page_engine_origin) const;
+
+  // Whether `permit` is still held (not retired, evicted or cleared).
+  bool Knows(std::string_view permit) const;
 
   void Clear();
 
@@ -57,7 +73,8 @@ class PageTextRouteFence {
       const GURL& selected,
       std::string_view page_engine_origin);
 
-  std::optional<Admitted> admitted_;
+  uint64_t next_id_ = 1;
+  std::map<uint64_t, Admitted> admitted_;
 };
 
 }  // namespace magican::menus

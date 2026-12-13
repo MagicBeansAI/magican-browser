@@ -136,8 +136,8 @@ constexpr char kInstall[] = R"js(
       readPageText(tabRevision, engineOrigin) {
         return new Promise(resolve => invoke('readPageText', String(tabRevision), String(engineOrigin), resolve));
       },
-      confirmPageTextRoute(engineOrigin) {
-        return new Promise(resolve => invoke('confirmPageTextRoute', String(engineOrigin), resolve));
+      confirmPageTextRoute(permit, engineOrigin) {
+        return new Promise(resolve => invoke('confirmPageTextRoute', String(permit), String(engineOrigin), resolve));
       },
       ...(!panel ? {
         readTapeExecution(tabRevision) {
@@ -545,17 +545,19 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       host_->ReadPageText(
           revision, engine_origin,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-              base::BindOnce(&ComposerBindings::ResolveString,
+              base::BindOnce(&ComposerBindings::ResolvePageText,
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
-              std::string()));
+              std::string(), std::string()));
     }
   } else if (method == "confirmPageTextRoute") {
+    std::string permit;
     std::string engine_origin;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&engine_origin) && args->GetNext(&callback)) {
+    if (args->GetNext(&permit) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
       host_->ConfirmPageTextRoute(
-          engine_origin,
+          permit, engine_origin,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveAccept,
                              weak_factory_.GetWeakPtr(),
@@ -1068,6 +1070,15 @@ void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
 void ComposerBindings::ResolveString(v8::Global<v8::Function> reply,
                                      const std::string& value) {
   Call(reply, {}, base::Value(value));
+}
+
+void ComposerBindings::ResolvePageText(v8::Global<v8::Function> reply,
+                                       const std::string& text,
+                                       const std::string& permit) {
+  base::DictValue value;
+  value.Set("text", text);
+  value.Set("permit", permit);
+  Call(reply, {}, base::Value(std::move(value)));
 }
 
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
