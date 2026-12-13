@@ -449,6 +449,14 @@ class FloorConversationSourceObserver : public content::WebContentsObserver {
     }
   }
 
+  void DidFinishNavigation(content::NavigationHandle* handle) override {
+    // The Loom keeps the same document across hash and history changes.
+    if (handle->IsInPrimaryMainFrame() && handle->IsSameDocument() &&
+        handle->HasCommitted()) {
+      cancel_.Run();
+    }
+  }
+
   void OnVisibilityChanged(content::Visibility visibility) override {
     if (visibility != content::Visibility::VISIBLE) {
       cancel_.Run();
