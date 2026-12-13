@@ -71,6 +71,9 @@ def bake(tokens_path):
       return opaque_color(parse_color(tokens['--mg-theme-' + role]),
                           background)
 
+    def token_color(name, background=None):
+      return opaque_color(parse_color(tokens[name]), background)
+
     frame = color('frame-base')
     panel = color('frame-panel', frame)
     colors = (
@@ -82,6 +85,7 @@ def bake(tokens_path):
         ('control', color('frame-control', panel)),
         ('tab', color('card', frame)),
         ('accent', color('frame-accent')),
+        ('secondary', token_color('--accent-secondary')),
         ('accent_ink', color('frame-accent-ink')),
         ('border', color('frame-border', panel)),
     )

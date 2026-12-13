@@ -48,6 +48,8 @@ struct FramePalette {
   SkColor control;
   SkColor tab;
   SkColor accent;
+  // Paper secondary. The toolbar palette mark uses it as the middle wedge.
+  SkColor secondary;
   SkColor accent_ink;
   SkColor border;
 };
