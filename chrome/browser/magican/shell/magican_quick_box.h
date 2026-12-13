@@ -172,6 +172,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void OnWidgetDestroying(views::Widget* widget) override;
 
  private:
+  FRIEND_TEST_ALL_PREFIXES(ComposerPanelKeyTest, EscapeRepeatStaysNative);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, CentersAndClampsComposer);
