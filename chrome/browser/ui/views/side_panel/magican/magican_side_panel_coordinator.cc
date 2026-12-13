@@ -498,6 +498,7 @@ struct MagicanSidePanelCoordinator::DeliveredThreadAction {
   scoped_refptr<RetainedThreadCapture> capture;
   std::optional<tab_groups::TabGroupPurpose> purpose;
   base::ScopedClosureRunner live_work;
+  bool floor = false;
 };
 #endif
 
@@ -599,8 +600,13 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     const TabStripSelectionChange& selection) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled()) {
+    bool ask_source_removed = false;
     if (change.type() == TabStripModelChange::kRemoved) {
       for (const auto& removed : change.GetRemove()->contents) {
+        if (pending_ask_capture_) {
+          auto* source = pending_ask_capture_->data->SourceIfCurrent();
+          ask_source_removed |= !source || source == removed.contents;
+        }
         std::erase_if(delivered_thread_actions_, [&removed](const auto& entry) {
           auto* source = entry.second->capture->data->SourceIfCurrent();
           return !source || source == removed.contents;
@@ -610,6 +616,11 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
       }
     }
     if (change.type() == TabStripModelChange::kReplaced) {
+      if (pending_ask_capture_) {
+        auto* source = pending_ask_capture_->data->SourceIfCurrent();
+        ask_source_removed =
+            !source || source == change.GetReplace()->old_contents;
+      }
       std::erase_if(delivered_thread_actions_, [&change](const auto& entry) {
         auto* source = entry.second->capture->data->SourceIfCurrent();
         return !source || source == change.GetReplace()->old_contents;
@@ -618,9 +629,21 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
                                   change.GetReplace()->old_contents)
                                   .id());
     }
+    if (ask_source_removed) {
+      ClearPendingCapturedAsk();
+    }
     if (selection.active_tab_changed()) {
       ++thread_capture_request_;
-      pending_ask_capture_.reset();
+      // An explicit Ask keeps its original document across activation changes.
+      // An offered floor lease, however, cannot follow the newly active tab.
+      if (offered_floor_ask_) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(
+                &MagicanSidePanelCoordinator::ShowCapturedAskFallback,
+                weak_factory_.GetWeakPtr(), *offered_floor_ask_,
+                /*accepted=*/false));
+      }
       CancelOmniboxThreadEdit();
       // Switching tabs drops the binding, including an in-flight sample,
       // while preserving the user's submitted prompt.
@@ -629,6 +652,8 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
         pending_thread_action_->state.SetSampling(false);
         MaybePresentThreadAction();
       }
+    }
+    if (selection.active_tab_changed() || ask_source_removed) {
       NotifyThreadBindingChanged();
     }
   }
@@ -717,8 +742,9 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (!navigation_handle->IsSameDocument() &&
       (!navigation_handle->HasCommitted() ||
-       navigation_handle->IsErrorPage())) {
-    pending_ask_capture_.reset();
+       navigation_handle->IsErrorPage()) &&
+      !offered_floor_ask_) {
+    ClearPendingCapturedAsk();
   }
   const bool committed_thread =
       navigation_handle->HasCommitted() && !navigation_handle->IsErrorPage() &&
@@ -878,19 +904,70 @@ GURL MagicanSidePanelCoordinator::LoomUrl() const {
   return GetUiOrigin().ReplaceComponents(replacements);
 }
 
-void MagicanSidePanelCoordinator::FocusLoom() {
+bool MagicanSidePanelCoordinator::FocusLoom() {
   if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
     if (!BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
       focus_loom_ = false;
-      return;
+      return true;
+    }
+  }
+  content::WebContents* contents = web_contents();
+  if (contents) {
+    const GURL& visible = contents->GetVisibleURL();
+    if (visible.is_valid() &&
+        (visible.path() != "/loom" ||
+         !IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
+      return false;
+    }
+  }
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel) {
+    return false;
+  }
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (auto* widget = view->GetWidget()) {
+      if (auto* focus = widget->GetFocusManager()) {
+        loom_fallback_focus_.SetView(focus->GetFocusedView());
+      }
     }
   }
   focus_loom_ = true;
   focus_search_ = false;
-  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
-    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  }
+  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   LoadLoom();
+  return true;
+}
+
+bool MagicanSidePanelCoordinator::CloseLoom() {
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel || !panel->IsSidePanelEntryShowing(
+                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  if (!contents) {
+    return false;
+  }
+  const GURL& visible = contents->GetVisibleURL();
+  if (visible.path() != "/loom" ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), visible)) {
+    return false;
+  }
+  panel->Close();
+  focus_loom_ = false;
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (auto* widget = view->GetWidget()) {
+      widget->Activate();
+    }
+    views::View* focused = loom_fallback_focus_.view();
+    if (focused && focused->IsDrawn()) {
+      focused->RequestFocus();
+    } else {
+      view->SetFocusToLocationBar(/*is_user_initiated=*/false);
+    }
+  }
+  loom_fallback_focus_.SetView(nullptr);
+  return true;
 }
 
 void MagicanSidePanelCoordinator::ShowConversationSearch() {
@@ -1574,7 +1651,7 @@ chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::TakeThreadAction(
     return nullptr;
   }
   if (claim_ask) {
-    return ClaimAskPurpose(panel_frame);
+    return offered_floor_ask_ ? nullptr : ClaimAskPurpose(panel_frame);
   }
   if (!HasAvailableThreadAction()) {
     return nullptr;
@@ -1595,30 +1672,89 @@ chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::TakeThreadAction(
 }
 
 chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::ClaimAskPurpose(
-    content::RenderFrameHost& panel_frame) {
-  auto capture = std::move(pending_ask_capture_);
-  if (!capture || !capture->data->IsActive()) {
+    content::RenderFrameHost& panel_frame,
+    bool floor) {
+  if (!pending_ask_capture_ || !pending_ask_capture_->data->SourceIfCurrent()) {
     return nullptr;
   }
+  // ClaimFloorAsk already requires the active tab and no pending navigation.
+  // Thread may claim the same capture after that tab goes into the background.
+  auto capture = std::move(pending_ask_capture_);
   const uint64_t generation = ++thread_action_;
   auto binding = capture->data->snapshot()->Clone();
   binding->purpose.reset();
   RememberDeliveredThreadAction(panel_frame, generation,
                                 chrome::mojom::ThreadActionKind::kThread,
-                                std::move(capture));
+                                std::move(capture), floor);
+  if (!floor) {
+    ClearPendingCapturedAsk();
+    NotifyThreadBindingChanged();
+  }
   return chrome::mojom::ThreadAction::New(
       base::NumberToString(generation),
       chrome::mojom::ThreadActionKind::kThread, std::string(),
       std::move(binding));
 }
 
+bool MagicanSidePanelCoordinator::MatchesFloorAskSource() const {
+  auto* source =
+      pending_ask_capture_ ? pending_ask_capture_->data->SourceIfCurrent()
+                           : nullptr;
+  return source && !source->GetController().GetPendingEntry() &&
+         source == browser_->GetTabStripModel()->GetActiveWebContents();
+}
+
+chrome::mojom::ThreadActionPtr MagicanSidePanelCoordinator::ClaimFloorAsk(
+    content::RenderFrameHost& frame,
+    uint64_t capture_request) {
+  if (offered_floor_ask_ != capture_request ||
+      pending_ask_request_ != capture_request || !MatchesFloorAskSource()) {
+    return nullptr;
+  }
+  return ClaimAskPurpose(frame, true);
+}
+
+chrome::mojom::ThreadBindingSnapshotPtr MagicanSidePanelCoordinator::ReadFloorAsk(
+    content::RenderFrameHost& frame,
+    const std::string& generation) {
+  uint64_t action = 0;
+  if (!base::StringToUint64(generation, &action)) {
+    return nullptr;
+  }
+  auto found = delivered_thread_actions_.find(action);
+  if (found == delivered_thread_actions_.end() || !found->second->floor ||
+      found->second->panel_document.AsRenderFrameHostIfValid() != &frame) {
+    return nullptr;
+  }
+  auto& capture = *found->second->capture->data;
+  auto* source = capture.SourceIfCurrent();
+  if (!source || source != browser_->GetTabStripModel()->GetActiveWebContents()) {
+    return nullptr;
+  }
+  auto snapshot = capture.snapshot()->Clone();
+  snapshot->purpose.reset();
+  return snapshot;
+}
+
+void MagicanSidePanelCoordinator::ReportFloorAskPurpose(
+    content::RenderFrameHost& frame,
+    const std::string& generation,
+    const std::string& purpose_id,
+    const std::string& principal,
+    const std::string& workspace,
+    bool live) {
+  ApplyThreadPurpose(frame, generation, purpose_id, principal, workspace, live);
+}
+
 void MagicanSidePanelCoordinator::RememberDeliveredThreadAction(
     content::RenderFrameHost& panel_frame,
     uint64_t generation,
     chrome::mojom::ThreadActionKind kind,
-    scoped_refptr<RetainedThreadCapture> capture) {
+    scoped_refptr<RetainedThreadCapture> capture,
+    bool floor) {
   auto delivered = std::make_unique<DeliveredThreadAction>();
   delivered->kind = kind;
+  delivered->floor = floor;
   delivered->panel_document = panel_frame.GetWeakDocumentPtr();
   capture->data->SetInvalidatedCallback(base::BindRepeating(
       [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
@@ -1649,10 +1785,23 @@ void MagicanSidePanelCoordinator::ReportThreadPurpose(
     const std::string& principal,
     const std::string& workspace,
     bool live) {
-  uint64_t action_generation = 0;
   if (!IsThreadDocument(panel_frame) || !IsThreadPanelShowing() ||
-      PanelHasSubframe() ||
-      !base::StringToUint64(generation, &action_generation)) {
+      PanelHasSubframe()) {
+    return;
+  }
+  ApplyThreadPurpose(panel_frame, generation, purpose_id, principal, workspace,
+                     live);
+}
+
+void MagicanSidePanelCoordinator::ApplyThreadPurpose(
+    content::RenderFrameHost& panel_frame,
+    const std::string& generation,
+    const std::string& purpose_id,
+    const std::string& principal,
+    const std::string& workspace,
+    bool live) {
+  uint64_t action_generation = 0;
+  if (!base::StringToUint64(generation, &action_generation)) {
     return;
   }
   const auto found = delivered_thread_actions_.find(action_generation);
@@ -1726,8 +1875,13 @@ MagicanSidePanelCoordinator::ReadThreadBinding(content::RenderFrameHost& frame,
                                                    false);
   }
   chrome::mojom::ThreadBindingSnapshotPtr snapshot;
-  auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
-  if (source) {
+  if (!offered_floor_ask_ && pending_ask_capture_ &&
+      pending_ask_capture_->data->SourceIfCurrent()) {
+    // Publish the one-shot capture until Thread claims it. The current tab's
+    // ordinary binding may belong to a different document.
+    snapshot = pending_ask_capture_->data->snapshot()->Clone();
+  } else if (auto* source =
+                 browser_->GetTabStripModel()->GetActiveWebContents()) {
     const int id = sessions::SessionTabHelper::IdForTab(source).id();
     const auto found = thread_bindings_.find(id);
     if (found != thread_bindings_.end() &&
@@ -1751,10 +1905,13 @@ void MagicanSidePanelCoordinator::NotifyThreadBindingChanged() {
 
 void MagicanSidePanelCoordinator::ClearThreadBindings() {
   ++thread_capture_request_;
+  if (!offered_floor_ask_) {
+    ClearPendingCapturedAsk();
+  }
   CancelOmniboxThreadEdit();
   pending_thread_action_.reset();
-  pending_ask_capture_.reset();
-  delivered_thread_actions_.clear();
+  std::erase_if(delivered_thread_actions_,
+                [](const auto& entry) { return !entry.second->floor; });
   thread_bindings_.clear();
   NotifyThreadBindingChanged();
 }
@@ -1803,12 +1960,14 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
     // A newer navigation supersedes a pending Ask. Fragment-only tab and
     // ticket updates are still part of the same recipient.
     ++thread_panel_navigation_;
-    if (thread_document_.AsRenderFrameHostIfValid() ||
-        navigation->GetURL().path() != kThreadPath ||
-        !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL())) {
-      pending_ask_capture_.reset();
+    if (!offered_floor_ask_ &&
+        (thread_document_.AsRenderFrameHostIfValid() ||
+         navigation->GetURL().path() != kThreadPath ||
+         !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL()))) {
+      ClearPendingCapturedAsk();
     }
-    delivered_thread_actions_.clear();
+    std::erase_if(delivered_thread_actions_,
+                  [](const auto& entry) { return !entry.second->floor; });
     const bool opening_thread =
         !navigation->IsSameDocument() &&
         navigation->GetURL().path() == kThreadPath &&
@@ -1855,7 +2014,6 @@ void MagicanSidePanelCoordinator::UpdateThreadDocument(
 }
 
 void MagicanSidePanelCoordinator::CaptureActiveThreadTab() {
-  pending_ask_capture_.reset();
   const uint64_t action = ++thread_capture_request_;
   auto* source = browser_->GetTabStripModel()->GetActiveWebContents();
   if (source) {
@@ -1880,10 +2038,12 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
       !magican::CanCaptureThreadBinding(source)) {
     return false;
   }
-  pending_ask_capture_.reset();
+  ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
+  pending_ask_request_ = action;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
+      /*keep_on_tab_switch=*/true,
       base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
                      weak_factory_.GetWeakPtr(), action,
                      /*ask_navigation=*/thread_panel_navigation_));
@@ -1894,9 +2054,17 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     uint64_t action,
     std::optional<uint64_t> ask_navigation,
     std::unique_ptr<magican::ThreadBindingCapture> capture) {
-  if (action != thread_capture_request_ ||
-      (ask_navigation && *ask_navigation != thread_panel_navigation_) ||
-      !capture || !capture->IsActive()) {
+  if (ask_navigation) {
+    if (pending_ask_request_ != action) {
+      return;
+    }
+    if (*ask_navigation != thread_panel_navigation_ || !capture ||
+        !capture->SourceIfCurrent()) {
+      ClearPendingCapturedAsk();
+      return;
+    }
+  } else if (action != thread_capture_request_ || !capture ||
+             !capture->IsActive()) {
     return;
   }
   capture->SetInvalidatedCallback(base::BindRepeating(
@@ -1905,24 +2073,60 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
   const int id = capture->snapshot()->tab_id;
   auto retained =
       base::MakeRefCounted<RetainedThreadCapture>(std::move(capture));
-  thread_bindings_.insert_or_assign(id, retained);
-
   if (ask_navigation) {
     pending_ask_capture_ = std::move(retained);
-    if (auto* panel = SidePanelUI::From(browser_)) {
-      // No user-open trigger. This Ask already supplied the capture.
-      panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+    offered_floor_ask_ = action;
+    if (!MatchesFloorAskSource()) {
+      ShowCapturedAskFallback(action, false);
+      return;
     }
-    if (auto* contents = web_contents();
-        contents && !contents->GetLastCommittedURL().is_empty() &&
-        !IsThreadDocument(*contents->GetPrimaryMainFrame())) {
-      content::NavigationController::LoadURLParams params(
-          BuildSidePanelUrl(CurrentTabFragment()));
-      params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-      params.force_no_https_upgrade = true;
-      contents->GetController().LoadURLWithParams(params);
-    }
+    auto* source = pending_ask_capture_->data->SourceIfCurrent();
+    magican::composer::OfferCapturedAsk(
+        *browser_, *source, action,
+        base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
+                       weak_factory_.GetWeakPtr(), action));
+  } else {
+    thread_bindings_.insert_or_assign(id, std::move(retained));
   }
   NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
+    uint64_t capture_request,
+    bool accepted) {
+  if (offered_floor_ask_ != capture_request ||
+      pending_ask_request_ != capture_request) {
+    return;
+  }
+  offered_floor_ask_.reset();
+  // Floor admission also requires the active tab and no provisional
+  // navigation. Thread can still open for a current committed capture.
+  if (accepted || !pending_ask_capture_ ||
+      !pending_ask_capture_->data->SourceIfCurrent()) {
+    ClearPendingCapturedAsk();
+    return;
+  }
+  thread_bindings_.insert_or_assign(
+      pending_ask_capture_->data->snapshot()->tab_id, pending_ask_capture_);
+  if (auto* panel = SidePanelUI::From(browser_)) {
+    // No user-open trigger. This Ask already supplied the capture.
+    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  }
+  if (auto* contents = web_contents();
+      contents && !contents->GetLastCommittedURL().is_empty() &&
+      !IsThreadDocument(*contents->GetPrimaryMainFrame())) {
+    content::NavigationController::LoadURLParams params(
+        BuildSidePanelUrl(CurrentTabFragment()));
+    params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+    params.force_no_https_upgrade = true;
+    contents->GetController().LoadURLWithParams(params);
+  }
+  NotifyThreadBindingChanged();
+}
+
+void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
+  pending_ask_capture_.reset();
+  pending_ask_request_.reset();
+  offered_floor_ask_.reset();
 }
 #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

@@ -341,7 +341,8 @@ ReadWorkspaceRosterForRestore(CustodyOwner login_owner,
                          route->url,
                          route->revision,
                          Scope{*principal, *workspace},
-                         {}};
+                         {},
+                         login->expiry()};
   for (const auto& entry : *rows) {
     const auto* dictionary = entry.GetIfDict();
     auto row = dictionary ? ReadRow(*dictionary) : std::nullopt;

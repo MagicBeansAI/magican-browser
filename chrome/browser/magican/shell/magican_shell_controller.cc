@@ -1509,12 +1509,16 @@ void MagicanShellController::RefreshTraySurfaceActions() {
                         : "Magican Desktop Helper is unavailable");
   changed |=
       tray_menu_.SetLabel(tray_orb_status_id_, base::UTF8ToUTF16(orb_status));
-  set_enabled(TrayAction::kOrbToggle, orb.has_value());
+  const bool visibility_locked = orb && orb->visibility_locked;
+  set_enabled(TrayAction::kOrbToggle, orb && !visibility_locked);
   set_enabled(TrayAction::kOrbTalk, orb && orb->can_talk);
   set_enabled(TrayAction::kOrbPause, orb && orb->can_pause);
   set_enabled(TrayAction::kOrbArm, orb && orb->can_arm);
-  set_label(TrayAction::kOrbToggle,
-            orb && orb->visible ? u"Hide Orb" : u"Show Orb");
+  const auto legacy_visibility_label =
+      orb && orb->visible ? u"Hide Orb" : u"Show Orb";
+  set_label(TrayAction::kOrbToggle, visibility_locked
+                                        ? u"Voice ear stays visible"
+                                        : legacy_visibility_label);
   set_label(TrayAction::kOrbPause,
             orb && orb->paused ? u"Resume Listening" : u"Pause for 1 Hour");
   set_label(TrayAction::kOrbArm,
@@ -1635,6 +1639,12 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
       return true;
   }
   NOTREACHED();
+}
+
+bool MagicanShellController::CanOpenNotchRuns(
+    const Profile* launch_profile) const {
+  return launch_profile && profile_.get() == launch_profile &&
+         profile_->IsRegularProfile() && !profile_->IsOffTheRecord();
 }
 
 bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
@@ -1771,6 +1781,17 @@ bool OpenAppPath(std::string_view path) {
 bool OpenLiveWork(std::string_view item_id) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenLiveWork(item_id);
+}
+
+bool CanOpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile);
+}
+
+bool OpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile) &&
+         controller->OpenLiveWork({});
 }
 
 bool SetPendingApprovalCount(uint32_t count) {

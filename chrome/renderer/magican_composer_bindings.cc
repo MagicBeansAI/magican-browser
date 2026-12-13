@@ -13,6 +13,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_thread_binding.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -34,7 +35,7 @@ namespace magican {
 namespace {
 
 constexpr char kInstall[] = R"js(
-  (invoke, panel) => {
+  (invoke, panel, verifiedStudio) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', { value: root });
@@ -47,6 +48,15 @@ constexpr char kInstall[] = R"js(
       },
       getState() {
         return new Promise(resolve => invoke('getState', resolve));
+      },
+      claimCapturedAsk(id) {
+        return new Promise(resolve => invoke('claimCapturedAsk', id, resolve));
+      },
+      readCapturedAsk(id) {
+        return new Promise(resolve => invoke('readCapturedAsk', id, resolve));
+      },
+      reportCapturedAsk(id, sessionId, live) {
+        invoke('reportCapturedAsk', id, sessionId, !!live);
       },
       captureThreadTab(follow) {
         return new Promise(resolve => invoke('captureThreadTab', !!follow, resolve));
@@ -120,6 +130,12 @@ constexpr char kInstall[] = R"js(
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
       },
+      ...(verifiedStudio ? {
+        openDevStudio(project, task) {
+          return new Promise(resolve =>
+            invoke('openDevStudio', project, task ?? '', resolve));
+        },
+      } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
       reportExpanded(expanded) {
@@ -394,10 +410,12 @@ void ComposerBindings::Install(bool admitted, bool panel) {
       !script->Run(context).ToLocal(&factory) || !factory->IsFunction()) {
     return;
   }
-  v8::Local<v8::Value> args[] = {native, v8::Boolean::New(isolate, panel)};
+  v8::Local<v8::Value> args[] = {
+      native, v8::Boolean::New(isolate, panel),
+      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC))};
   v8::Local<v8::Value> result;
   installed_ = factory.As<v8::Function>()
-                   ->Call(context, v8::Undefined(isolate), 2, args)
+                   ->Call(context, v8::Undefined(isolate), 3, args)
                    .ToLocal(&result) &&
                result->IsTrue();
 }
@@ -474,6 +492,36 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
+    }
+  } else if (method == "claimCapturedAsk" || method == "readCapturedAsk") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (!args->GetNext(&id) || id.size() != 32 || !args->GetNext(&callback)) {
+      return;
+    }
+    if (method == "claimCapturedAsk") {
+      host_->ClaimCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveCapturedAsk,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerCapturedAskPreviewPtr()));
+    } else {
+      host_->ReadCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveThreadTab,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerThreadBindingPtr()));
+    }
+  } else if (method == "reportCapturedAsk") {
+    std::string id;
+    std::string session_id;
+    bool live;
+    if (args->GetNext(&id) && id.size() == 32 &&
+        args->GetNext(&session_id) && session_id.size() <= 256 &&
+        args->GetNext(&live)) {
+      host_->ReportCapturedAsk(id, session_id, live);
     }
   } else if (method == "captureThreadTab") {
     bool follow;
@@ -574,6 +622,21 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
+    }
+  } else if (method == "openDevStudio") {
+    std::string project;
+    std::string task;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&project) && args->GetNext(&task) &&
+        args->GetNext(&callback)) {
+      host_->OpenDevStudio(
+          project, task.empty() ? std::nullopt
+                                : std::make_optional(std::move(task)),
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "setGoKeyword") {
     std::string keyword;
@@ -774,6 +837,21 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
                                             count, values.data());
 }
 
+void ComposerBindings::ResolveCapturedAsk(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerCapturedAskPreviewPtr preview) {
+  if (!preview) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  if (preview->selection_preview) {
+    value.Set("selection", std::move(*preview->selection_preview));
+  }
+  value.Set("selectionLength", static_cast<int>(preview->selection_length));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
 void ComposerBindings::ResolveThreadTab(
     v8::Global<v8::Function> reply,
     mojom::ComposerThreadBindingPtr binding) {
@@ -921,9 +999,44 @@ void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
+void ComposerBindings::OnFeedDraft(const std::string& request_id,
+                                   mojom::ComposerMode mode,
+                                   const std::string& text,
+                                   const std::string& tab_revision,
+                                   const std::string& principal,
+                                   const std::string& workspace,
+                                   int64_t expires_at_ms) {
+  Call(listener_, "feedDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
+}
+
+void ComposerBindings::OnCapturedAsk(
+    const std::string& request_id,
+    const std::string& tab_revision,
+    const std::string& principal,
+    const std::string& workspace,
+    int64_t expires_at_ms) {
+  Call(listener_, "capturedAsk",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
 void ComposerBindings::OnLoomConversation(

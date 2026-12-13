@@ -20,6 +20,7 @@ constexpr char kSignIn[] =
 constexpr char kDisconnected[] = "Waiting for Magician to reconnect";
 constexpr char kHandingBack[] = "Handing back to Magican…";
 constexpr char kUnavailable[] = "The run cannot be resumed here";
+constexpr char kReviewUnavailable[] = "This submission cannot be opened here";
 
 std::string InactiveReason(const WheelStripInput& input) {
   if (!input.window_active) {
@@ -57,6 +58,14 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
   if (guard) {
     decision.guard = true;
     decision.message = kGuardMessage;
+    decision.action = WheelStripAction::kReview;
+    decision.disabled_reason = InactiveReason(input);
+    if (decision.disabled_reason.empty() && !input.control_connected) {
+      decision.disabled_reason = kDisconnected;
+    } else if (decision.disabled_reason.empty() && !input.review_available) {
+      decision.disabled_reason = kReviewUnavailable;
+    }
+    decision.action_enabled = decision.disabled_reason.empty();
     return decision;
   }
   switch (*input.driver) {

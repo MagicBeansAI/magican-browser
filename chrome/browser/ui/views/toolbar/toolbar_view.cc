@@ -762,6 +762,15 @@ void ToolbarView::SetWheelCaptureStatus(std::u16string status) {
   }
 }
 
+void ToolbarView::SetWheelCaptureControls(bool paused,
+                                         base::RepeatingClosure toggle,
+                                         base::RepeatingClosure stop) {
+  if (wheel_strip_) {
+    wheel_strip_->SetCaptureControls(paused, std::move(toggle),
+                                    std::move(stop));
+  }
+}
+
 void ToolbarView::RefreshTerminalLook() {
   if (!initialized_ || display_mode_ != DisplayMode::kNormal) {
     return;

@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/callback_list.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
@@ -40,6 +41,9 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
 
   void OnToolbarLaidOut();
   void SetCaptureStatus(std::u16string status);
+  void SetCaptureControls(bool paused,
+                          base::RepeatingClosure toggle,
+                          base::RepeatingClosure stop);
   views::View* strip_view() { return strip_.view(); }
 
   // automation::LaneStatusObserver:

@@ -121,9 +121,18 @@ void RequestComposerMode(content::RenderFrameHost& source,
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+void OfferCapturedAsk(BrowserWindowInterface& window,
+                      content::WebContents& source,
+                      uint64_t capture_request,
+                      base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         base::OnceCallback<void(bool)> reply);
+// Hand an exact typed draft to the active Feed window's floor composer. This
+// only fills the draft, and shares the lease and consumed acknowledgement.
+void OpenFeedDraft(content::RenderFrameHost& source,
+                   const std::string& text,
+                   base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,

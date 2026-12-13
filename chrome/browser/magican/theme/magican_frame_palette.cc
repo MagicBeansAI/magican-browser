@@ -379,7 +379,7 @@ SkColor ReserveDriverHue(SkColor color) {
   }
 
   // Themes 3 reserves neighboring driver hues in the frame only. Match the
-  // original relative luminance so interactive ink keeps its contrast.
+  // original relative luminance so frame roles keep their contrast.
   const double linear = color_utils::GetRelativeLuminance(color);
   const double srgb = linear <= 0.0031308
                           ? linear * 12.92
@@ -392,8 +392,16 @@ SkColor ReserveDriverHue(SkColor color) {
 
 FramePalette GetNativeFramePalette(const FramePalette& palette) {
   FramePalette native = palette;
+  native.frame = ReserveDriverHue(palette.frame);
+  native.surface = ReserveDriverHue(palette.surface);
+  native.text = ReserveDriverHue(palette.text);
+  native.secondary_text = ReserveDriverHue(palette.secondary_text);
+  native.raised = ReserveDriverHue(palette.raised);
+  native.control = ReserveDriverHue(palette.control);
+  native.tab = ReserveDriverHue(palette.tab);
   native.accent = ReserveDriverHue(palette.accent);
   native.accent_ink = ReserveDriverHue(palette.accent_ink);
+  native.border = ReserveDriverHue(palette.border);
   return native;
 }
 

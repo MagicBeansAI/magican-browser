@@ -129,6 +129,8 @@ void OnAskContext(MenuClick click,
     return;
   }
   failure->Set("display", "menu");
+  failure->Set("retryAction", action_id);
+  failure->Set("retryEditable", click.editable);
   PostMenuOpen(std::move(*failure), *frame);
 }
 
