@@ -234,31 +234,6 @@ void OrbSession::SetReducedMotion(bool reduced) {
   reduced_motion_ = reduced;
 }
 
-void OrbSession::ToggleVoiceDrawer() {
-  if (mode_ == OrbMode::kSpotlight || mode_ == OrbMode::kSettling) {
-    return;
-  }
-  const bool open = !voice_drawer_open_;
-  voice_drawer_open_ = open;
-  voice_drawer_hold_closed_ = !open;
-  voice_drawer_manual_ = open;
-  idle_generation_ = SaturatingAdd(idle_generation_);
-  if (open) {
-    CloseInbox();
-  }
-  if (mode_ == OrbMode::kHidden && open) {
-    intro_open_ = false;
-    edge_open_ = false;
-    mode_ = OrbMode::kResting;
-    Bump();
-    Present(reduced_motion_ ? 0 : kOrbPresentMs);
-    return;
-  }
-  if (mode_ == OrbMode::kResting) {
-    Present(0);
-  }
-}
-
 uint64_t OrbSession::PlayIntro(std::vector<OrbHotkeyHint> hints) {
   if (intro_played_) {
     return 0;
@@ -336,9 +311,6 @@ bool OrbSession::RememberHome(OrbHome home) {
 
 void OrbSession::SetAttention(OrbAttention attention) {
   attention_ = attention;
-  if (attention_.inbox_open) {
-    CloseDrawer();
-  }
   if (!window_wanted_) {
     return;
   }
@@ -359,19 +331,12 @@ OrbTutorHandoff OrbSession::TutorHandoff() {
   return handoff;
 }
 
-void OrbSession::CloseDrawer() {
-  voice_drawer_open_ = false;
-  voice_drawer_hold_closed_ = false;
-  voice_drawer_manual_ = false;
-}
-
 void OrbSession::CloseInbox() {
   attention_.inbox_open = false;
 }
 
 void OrbSession::EnterSpotlight() {
   voice_visible_ = true;
-  CloseDrawer();
   CloseInbox();
   mode_ = OrbMode::kSpotlight;
   Bump();
@@ -383,7 +348,6 @@ void OrbSession::Settle() {
   // the side panel with Collapse.
   intro_open_ = false;
   edge_open_ = false;
-  CloseDrawer();
   CloseInbox();
   if (reduced_motion_) {
     mode_ = OrbMode::kResting;
@@ -441,7 +405,6 @@ OrbSurfacePresentation OrbSession::Current() const {
   presentation.inbox_open = attention_.inbox_open;
   presentation.attention_count = attention_.attention_count;
   presentation.voice_visible = voice_visible_;
-  presentation.voice_drawer_open = voice_drawer_open_;
   presentation.runs_panel_open = false;
   presentation.runs_panel_run.clear();
   presentation.visible = mode_ != OrbMode::kHidden;
