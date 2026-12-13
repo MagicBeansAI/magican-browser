@@ -4,10 +4,13 @@
 
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 
+#include <cmath>
+
 #include "base/strings/utf_string_conversions.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -18,16 +21,65 @@
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/point_f.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/gfx/geometry/transform.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
 #include "ui/views/border.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/fill_layout.h"
 
 namespace magican::wheel {
+namespace {
+
+WheelDriver StripDriver(const WheelStripDecision& decision) {
+  return decision.guard ? WheelDriver::kNeedsYou
+                        : decision.driver.value_or(WheelDriver::kMagican);
+}
+
+}  // namespace
+
+class WheelStripView::WheelRow : public views::View {
+ public:
+  void SetWipe(WheelDriver outgoing, WheelDriver incoming, double progress) {
+    outgoing_ = outgoing;
+    incoming_ = incoming;
+    progress_ = progress;
+    SchedulePaint();
+  }
+
+ protected:
+  void OnPaintBackground(gfx::Canvas* canvas) override {
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (!colors) {
+      return;
+    }
+    const int incoming_width =
+        static_cast<int>(std::round(width() * progress_));
+    // Paint disjoint regions. The translucent dark swatches must each
+    // composite once over the toolbar, without blending into each other.
+    if (incoming_width < width()) {
+      const gfx::Rect outgoing_rect(incoming_width, 0, width() - incoming_width,
+                                    height());
+      canvas->FillRect(GetMirroredRect(outgoing_rect),
+                       colors->GetColor(DriverBackgroundColorId(outgoing_)));
+    }
+    if (incoming_width > 0) {
+      const gfx::Rect incoming_rect(0, 0, incoming_width, height());
+      canvas->FillRect(GetMirroredRect(incoming_rect),
+                       colors->GetColor(DriverBackgroundColorId(incoming_)));
+    }
+  }
+
+ private:
+  WheelDriver outgoing_ = WheelDriver::kMagican;
+  WheelDriver incoming_ = WheelDriver::kMagican;
+  double progress_ = 1.0;
+};
 
 class WheelStripView::PositionView : public views::View,
                                      public gfx::AnimationDelegate {
@@ -133,12 +185,25 @@ BEGIN_METADATA(WheelStripView, PositionView)
 END_METADATA
 
 WheelStripView::WheelStripView(ActionCallback action)
-    : action_(std::move(action)), handover_(this) {
+    : action_(std::move(action)), handover_(this), settle_(this) {
   SetID(kWheelStripViewId);
   handover_.SetDuration(HandoffDuration());
-  auto* rows = SetLayoutManager(std::make_unique<views::BoxLayout>(
+  SetPaintToLayer();
+  layer()->SetFillsBoundsOpaquely(false);
+  layer()->SetMasksToBounds(true);
+  SetLayoutManager(std::make_unique<views::FillLayout>());
+  bands_ = AddChildView(std::make_unique<views::View>());
+  bands_->SetPaintToLayer();
+  bands_->layer()->SetFillsBoundsOpaquely(false);
+  bands_->SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kVertical));
-  foreign_notice_ = AddChildView(std::make_unique<views::Label>(
+  wheel_row_ = bands_->AddChildView(std::make_unique<WheelRow>());
+  wheel_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  auto* layout =
+      wheel_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 10),
+          8));
+  foreign_notice_ = wheel_row_->AddChildView(std::make_unique<views::Label>(
       l10n_util::GetStringUTF16(IDS_MAGICAN_FOREIGN_DEVTOOLS_ATTACHED)));
   constexpr SkColor kForeignBackground = SkColorSetRGB(29, 27, 31);
   foreign_notice_->SetBackground(
@@ -147,25 +212,26 @@ WheelStripView::WheelStripView(ActionCallback action)
   foreign_notice_->SetEnabledColor(SK_ColorWHITE);
   foreign_notice_->SetSubpixelRenderingEnabled(false);
   foreign_notice_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-  foreign_notice_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
-  foreign_notice_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  foreign_notice_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
   foreign_notice_->SetVisible(false);
-
-  wheel_row_ = AddChildView(std::make_unique<views::View>());
-  rows->SetFlexForView(wheel_row_, 1);
-  auto* layout = wheel_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
-      views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(6, 10), 8));
+  layout->SetFlexForView(foreign_notice_, 1);
+  wheel_row_->SetVisible(false);
   position_ = wheel_row_->AddChildView(std::make_unique<PositionView>());
   message_ = wheel_row_->AddChildView(std::make_unique<views::Label>());
   message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-  message_->SetPaintToLayer();
-  message_->layer()->SetFillsBoundsOpaquely(false);
   message_->SetSubpixelRenderingEnabled(false);
   layout->SetFlexForView(message_, 1);
   button_ = wheel_row_->AddChildView(std::make_unique<views::LabelButton>(
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),
       std::u16string()));
   button_->SetVisible(false);
+  capture_ = bands_->AddChildView(std::make_unique<views::Label>());
+  capture_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  capture_->SetSubpixelRenderingEnabled(false);
+  capture_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
+  capture_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  capture_->SetVisible(false);
+  SetPreferredSize(gfx::Size());
 }
 
 WheelStripView::~WheelStripView() = default;
@@ -183,11 +249,38 @@ std::u16string WheelStripView::ActionLabel() const {
   }
 }
 
+void WheelStripView::SetBands(const WheelStripDecision& decision,
+                              const std::u16string& capture_status) {
+  SetDecision(decision);
+  capture_->SetText(capture_status);
+  capture_->SetVisible(!capture_status.empty());
+  const int rows = static_cast<int>(wheel_row_->GetVisible()) +
+                   static_cast<int>(capture_->GetVisible());
+  if (rows == row_count_) {
+    return;
+  }
+  const bool showing_more = rows > row_count_;
+  row_count_ = rows;
+  SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+  settle_.Stop();
+  const base::TimeDelta duration = HandoffDuration();
+  if (showing_more && !duration.is_zero()) {
+    SetSettleOffset(-8.f);
+    settle_.SetDuration(duration);
+    settle_.Start();
+  } else {
+    SetSettleOffset(0.f);
+  }
+}
+
 void WheelStripView::SetDecision(const WheelStripDecision& decision) {
-  const std::u16string previous(message_->GetText());
+  const WheelDriver previous = StripDriver(decision_);
+  const bool was_showing = wheel_row_->GetVisible();
   decision_ = decision;
+  const WheelDriver current = StripDriver(decision_);
   foreign_notice_->SetVisible(decision_.foreign_control);
-  wheel_row_->SetVisible(!decision_.message.empty());
+  wheel_row_->SetVisible(decision_.foreign_control || !decision_.message.empty());
+  message_->SetVisible(!decision_.message.empty());
   const std::u16string next = base::UTF8ToUTF16(decision_.message);
   message_->SetText(next);
   const bool show_button = decision_.action != WheelStripAction::kNone;
@@ -201,13 +294,30 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
             : base::UTF8ToUTF16(decision_.disabled_reason));
   }
   const base::TimeDelta duration = HandoffDuration();
-  position_->SetDriver(decision_.guard ? std::nullopt : decision_.driver,
-                       duration);
-  if (previous != next && !duration.is_zero()) {
+  position_->SetDriver(
+      decision_.guard || decision_.foreign_control || !wheel_row_->GetVisible()
+          ? std::nullopt
+          : decision_.driver,
+      was_showing ? duration : base::TimeDelta());
+  if (!was_showing || !wheel_row_->GetVisible() || duration.is_zero()) {
+    FinishHandoff();
+    return;
+  }
+  if (previous != current) {
+    const WheelDriver visible_driver =
+        outgoing_driver_ &&
+                motion::EaseSettle(handover_.GetCurrentValue()) < 0.5
+            ? *outgoing_driver_
+            : previous;
+    handover_.Stop();
+    if (visible_driver == current) {
+      FinishHandoff();
+      return;
+    }
+    outgoing_driver_ = visible_driver;
+    wheel_row_->SetWipe(visible_driver, current, 0.0);
     handover_.SetDuration(duration);
     handover_.Start();
-  } else if (message_->layer()) {
-    message_->layer()->SetOpacity(1.f);
   }
   ApplyColors();
 }
@@ -217,8 +327,16 @@ void WheelStripView::SetMotionLevel(motion::Level level) {
     return;
   }
   motion_level_ = level;
-  position_->SetDriver(decision_.guard ? std::nullopt : decision_.driver,
-                       HandoffDuration());
+  if (HandoffDuration().is_zero()) {
+    position_->SetDriver(decision_.guard || decision_.foreign_control ||
+                                 !wheel_row_->GetVisible()
+                             ? std::nullopt
+                             : decision_.driver,
+                         base::TimeDelta());
+    settle_.Stop();
+    SetSettleOffset(0.f);
+    FinishHandoff();
+  }
 }
 
 base::TimeDelta WheelStripView::HandoffDuration() const {
@@ -240,15 +358,18 @@ void WheelStripView::ApplyColors() {
   if (!colors || !message_) {
     return;
   }
-  const WheelDriver hue =
-      decision_.guard ? WheelDriver::kNeedsYou
-                      : decision_.driver.value_or(WheelDriver::kMagican);
-  const SkColor background = colors->GetColor(DriverBackgroundColorId(hue));
-  const SkColor foreground = colors->GetColor(DriverForegroundColorId(hue));
-  wheel_row_->SetBackground(views::CreateSolidBackground(background));
+  const WheelDriver hue = StripDriver(decision_);
+  // The neutral native label ink stays readable on both hues during a wipe.
+  const SkColor foreground = colors->GetColor(
+      outgoing_driver_ ? ui::kColorLabelForeground
+                       : DriverForegroundColorId(hue));
   message_->SetEnabledColor(foreground);
-  message_->SetBackgroundColor(background);
   button_->SetEnabledTextColors(foreground);
+  const SkColor capture_background =
+      colors->GetColor(kColorMagicanDriverRecBackground);
+  capture_->SetBackground(views::CreateSolidBackground(capture_background));
+  capture_->SetBackgroundColor(capture_background);
+  capture_->SetEnabledColor(kColorMagicanDriverRecForeground);
 }
 
 void WheelStripView::OnThemeChanged() {
@@ -257,11 +378,35 @@ void WheelStripView::OnThemeChanged() {
 }
 
 void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
-  if (animation != &handover_ || !message_ || !message_->layer()) {
-    return;
+  if (animation == &settle_) {
+    SetSettleOffset(
+        -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
+  } else if (animation == &handover_ && outgoing_driver_) {
+    wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),
+                        motion::EaseSettle(animation->GetCurrentValue()));
   }
-  message_->layer()->SetOpacity(gfx::Tween::FloatValueBetween(
-      animation->GetCurrentValue(), 0.35f, 1.f));
+}
+
+void WheelStripView::AnimationEnded(const gfx::Animation* animation) {
+  if (animation == &settle_) {
+    SetSettleOffset(0.f);
+  } else if (animation == &handover_) {
+    FinishHandoff();
+  }
+}
+
+void WheelStripView::FinishHandoff() {
+  handover_.Stop();
+  outgoing_driver_.reset();
+  const WheelDriver current = StripDriver(decision_);
+  wheel_row_->SetWipe(current, current, 1.0);
+  ApplyColors();
+}
+
+void WheelStripView::SetSettleOffset(float y) {
+  gfx::Transform transform;
+  transform.Translate(0.f, y);
+  bands_->SetTransform(transform);
 }
 
 BEGIN_METADATA(WheelStripView)

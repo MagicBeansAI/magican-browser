@@ -8,10 +8,12 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/containers/circular_deque.h"
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
@@ -87,6 +89,9 @@ class MagicanNotifiersView : public views::WebView,
   base::CallbackListSubscription ObserveCommands(
       base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
   bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
+  base::CallbackListSubscription ObserveExcerptSaves(
+      base::RepeatingCallback<void(const std::string&, int32_t, uint32_t)> cb);
+  void NotifyExcerptSaved(const std::string& excerpt_id, int32_t source_tab);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions);
@@ -131,6 +136,9 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
       command_observers_;
+  base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t)>
+      excerpt_save_observers_;
+  base::circular_deque<std::string> recent_excerpt_saves_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};
 };
 

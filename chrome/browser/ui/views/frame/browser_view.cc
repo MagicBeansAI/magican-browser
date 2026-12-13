@@ -36,6 +36,7 @@
 #include "base/notreached.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
@@ -192,6 +193,7 @@
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
+#include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
@@ -409,6 +411,7 @@
 #include "ui/gfx/geometry/size.h"
 #include "ui/gfx/scoped_canvas.h"
 #include "ui/gfx/scrollbar_size.h"
+#include "ui/gfx/text_elider.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/accessibility/view_accessibility_utils.h"
 #include "ui/views/animation/animation_builder.h"
@@ -1327,6 +1330,17 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(
             GetProfile(), profile_publishers_allowed));
+    notifiers_excerpt_subscription_ =
+        magican::menus::ObserveContextualAssistExcerptSaves(
+            base::BindRepeating(
+                [](base::WeakPtr<BrowserView> view, content::WebContents* source,
+                   int32_t tab_id, const std::string& excerpt_id) {
+                  if (view && view->notifiers_ && source &&
+                      view->GetActiveWebContents() == source) {
+                    view->notifiers_->NotifyExcerptSaved(excerpt_id, tab_id);
+                  }
+                },
+                weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetEarControls(
         base::BindRepeating(
             [](base::WeakPtr<BrowserView> view,
@@ -1669,6 +1683,7 @@ BrowserView::~BrowserView() {
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   notifiers_capture_subscription_ = {};
+  notifiers_excerpt_subscription_ = {};
   notifiers_ = nullptr;
   composer_split_motion_.reset();
   composer_floor_slot_ = nullptr;
@@ -3726,20 +3741,38 @@ void BrowserView::UpdateNotifiersCapture() {
   // The helper is the active tab's, so a listening Ear is on the tab the person
   // is looking at. A scoped window has no helper here and reads as stopped.
   using Capture = magican::mojom::NotifiersCaptureState;
-  switch (helper ? helper->CaptureState(/*active_tab=*/true)
-                 : magican::em::TabCaptureState::kStopped) {
+  const auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
+                              : magican::em::TabCaptureState::kStopped;
+  std::u16string capture_status;
+  switch (capture) {
     case magican::em::TabCaptureState::kStopped:
       notifiers_->SetEarCaptureState(Capture::kStopped);
       break;
     case magican::em::TabCaptureState::kRecording:
       notifiers_->SetEarCaptureState(Capture::kRecording);
+      capture_status = u"Listening";
       break;
-    case magican::em::TabCaptureState::kOwnTab:
+    case magican::em::TabCaptureState::kOwnTab: {
       notifiers_->SetEarCaptureState(Capture::kOwnTab);
+      capture_status = u"Listening";
+      if (auto* contents = GetActiveWebContents()) {
+        std::u16string title = gfx::TruncateString(
+            base::CollapseWhitespace(contents->GetTitle(), false), 60,
+            gfx::CHARACTER_BREAK);
+        if (!title.empty()) {
+          base::i18n::SanitizeUserSuppliedString(&title);
+          capture_status += u" · " + title;
+        }
+      }
+      capture_status += u" · this tab’s audio only";
       break;
+    }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
       break;
+  }
+  if (toolbar_) {
+    toolbar_->SetWheelCaptureStatus(std::move(capture_status));
   }
   if (!service) {
     notifiers_->SetEarListening(false);
@@ -4470,6 +4503,11 @@ void BrowserView::OnWidgetWindowModalVisibilityChanged(views::Widget* widget,
 
 void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
   UpdateAccessibleNameForRootView();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && web_contents() == GetActiveWebContents()) {
+    UpdateNotifiersCapture();
+  }
+#endif
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -6674,6 +6712,9 @@ void BrowserView::AddedToWidget() {
 #endif
 
   toolbar_->Init();
+  if (GetIsNormalType() && !GetProfile()->IsOffTheRecord()) {
+    toolbar_->InitWheelStrip(top_container_);
+  }
 
   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
     // When the WebUI Omnibox is embedded directly in the `BrowserView` (instead
@@ -6763,6 +6804,7 @@ void BrowserView::AddedToWidget() {
   layout_views.vertical_tab_strip_top_corner = vertical_tab_strip_top_corner_;
   layout_views.organizer_tray = organizer_tray_;
   layout_views.toolbar = toolbar_;
+  layout_views.status_strips = toolbar_->wheel_strip_view();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   layout_views.composer = composer_floor_slot_;
   layout_views.composer_at_top =

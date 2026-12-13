@@ -202,6 +202,8 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool InstallAssistProbe(std::string_view presentation,
                           std::optional<base::DictValue> probe);
   bool IsAssistCurrent(std::string_view presentation);
+  std::optional<base::DictValue> CurrentAssistProbe(
+      std::string_view presentation);
   std::optional<base::DictValue> TakeAssistRequest(const Message& event);
   void FinishAssistRequest(std::string_view presentation);
   void DismissAssist(std::string_view presentation);

@@ -360,6 +360,16 @@ bool DesktopDutyQueue::IsAssistCurrent(std::string_view presentation) {
          assist_probe_.has_value();
 }
 
+std::optional<base::DictValue> DesktopDutyQueue::CurrentAssistProbe(
+    std::string_view presentation) {
+  base::AutoLock lock(lock_);
+  if (!connected_ || presentation.empty() ||
+      assist_presentation_ != presentation || !assist_probe_) {
+    return std::nullopt;
+  }
+  return assist_probe_->Clone();
+}
+
 std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
     const Message& event) {
   const auto& body = event.payload;
@@ -1272,7 +1282,8 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
     return;
   }
   const bool save = *operation == "save_selection";
-  if (save ? (!selection || payload.size() != 5)
+  const auto* presentation = payload.FindString("presentation");
+  if (save ? (!selection || payload.size() != (presentation ? 6u : 5u))
            : (*operation != "personalities" || payload.size() != 4)) {
     return;
   }
@@ -1286,8 +1297,9 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
        base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, std::string id,
-             std::string label, std::string lease,
+             std::string label, std::string lease, std::string presentation,
              std::optional<base::DictValue> selection) {
+            auto probe = queue->CurrentAssistProbe(presentation);
             auto scope = queue->PinNotchDelivery();
             auto current = base::BindRepeating(
                 [](scoped_refptr<DesktopDutyQueue> queue,
@@ -1308,6 +1320,23 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                              .Set("label", label)
                              .Set("lease", lease);
             if (data && current.Run()) {
+              const auto* excerpt_id = data->FindString("drop_id");
+              if (probe && excerpt_id) {
+                content::GetUIThreadTaskRunner({})->PostTask(
+                    FROM_HERE,
+                    base::BindOnce(
+                        [](scoped_refptr<DesktopDutyQueue> queue,
+                           std::string presentation, AssistValidity current,
+                           base::DictValue probe, std::string excerpt_id) {
+                          if (current.Run() &&
+                              queue->IsAssistCurrent(presentation)) {
+                            NotifyBrowserAssistExcerptSaved(probe, excerpt_id);
+                          }
+                        },
+                        queue, std::move(presentation), current,
+                        std::move(*probe), *excerpt_id));
+              }
+              data->Remove("drop_id");
               reply.Set("data", std::move(*data));
               if (!Encode({Message::Kind::kRequest, 1, kAssistDataResultEvent,
                            reply.Clone()})) {
@@ -1318,6 +1347,7 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                             std::move(scope));
           },
           std::move(queue), std::move(id), std::move(label), std::move(lease),
+          presentation ? *presentation : std::string(),
           selection ? std::optional<base::DictValue>(selection->Clone())
                     : std::nullopt));
 }

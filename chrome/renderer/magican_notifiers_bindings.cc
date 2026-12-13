@@ -265,6 +265,17 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   Emit(base::Value(std::move(state)));
 }
 
+void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
+                                       int32_t source_tab,
+                                       uint32_t revision) {
+  auto event = base::DictValue()
+                   .Set("type", "excerptSaved")
+                   .Set("excerptId", excerpt_id)
+                   .Set("sourceTab", source_tab)
+                   .Set("revision", static_cast<double>(revision));
+  Emit(base::Value(std::move(event)));
+}
+
 void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
                                   int32_t anchor_x) {
   base::DictValue event;

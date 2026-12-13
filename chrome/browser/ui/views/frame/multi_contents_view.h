@@ -140,6 +140,9 @@ class MultiContentsView
   // If in a split view, swaps the positions of the two active tabs.
   void OnSwap();
 
+  // Restores equal pane sizes without changing their order.
+  void OnResetResize();
+
   // If non-null, specifies an increase in target size so that web contents
   // maintain their maximum extents during browser animations to prevent
   // issues with reflow on some platforms.

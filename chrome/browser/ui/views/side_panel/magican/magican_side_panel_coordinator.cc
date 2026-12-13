@@ -894,6 +894,12 @@ void MagicanSidePanelCoordinator::FocusLoom() {
 }
 
 void MagicanSidePanelCoordinator::ShowConversationSearch() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && view->FocusComposerCommand()) {
+    return;
+  }
+#endif
   focus_search_ = true;
   focus_loom_ = false;
   if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
