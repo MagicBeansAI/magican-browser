@@ -140,6 +140,8 @@ struct ComposerTabState {
   ComposerModePolicy? mode_policy;
   bool drop_mic_available;
   bool drop_mic_recording;
+  // The scoped project proven for a direct, committed localhost document.
+  string? verified_preview_project;
 };
 
 struct ComposerThreadBinding {

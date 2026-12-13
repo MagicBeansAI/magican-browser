@@ -79,6 +79,7 @@ source_set("vibedev_project_tabs") {
   ]
   deps = [
     "//base",
+    "//chrome/browser/magican/runtime:core",
     "//chrome/browser/magican/startup",
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui/browser_window",

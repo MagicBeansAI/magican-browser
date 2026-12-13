@@ -300,6 +300,9 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
   value.Set("committedAppUrl", state->committed_app_url.value_or(""));
+  if (state->verified_preview_project) {
+    value.Set("verifiedPreviewProject", *state->verified_preview_project);
+  }
   value.Set("canBindThreadTab", state->can_bind_thread_tab);
   if (const auto& policy = state->mode_policy) {
     base::ListValue allowed;

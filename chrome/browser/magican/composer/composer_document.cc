@@ -96,6 +96,8 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/ip_endpoint.h"
+#include "net/base/proxy_chain.h"
 #include "services/network/public/cpp/resource_request_body.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -856,6 +858,13 @@ class ComposerDocument final
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
 #if BUILDFLAG(IS_MAC)
+  void ResolveCommittedPreview(content::NavigationHandle& navigation);
+  struct CommittedPreview {
+    content::WeakDocumentPtr document;
+    scoped_refptr<startup::WorkspaceWindowSession> workspace;
+    std::string project;
+  };
+  std::optional<CommittedPreview> committed_preview_;
   struct RecoveryTicket {
     std::string supervisor_generation;
     std::string token;
@@ -1344,6 +1353,18 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     drop_mic_recording = mic->capturing();
   }
 #endif
+  std::optional<std::string> preview_project;
+#if BUILDFLAG(IS_MAC)
+  if (!session->IsPanel() && session->browser && committed_preview_ &&
+      !pending_mode_navigation_ && CanSharePageContext(*tab) &&
+      committed_preview_->document.AsRenderFrameHostIfValid() ==
+          tab->GetPrimaryMainFrame() &&
+      startup::WorkspaceSessionForWindow(*session->browser) ==
+          committed_preview_->workspace &&
+      committed_preview_->workspace->current()) {
+    preview_project = committed_preview_->project;
+  }
+#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1370,7 +1391,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
           CanCaptureThreadBinding(*tab),
-      std::move(policy), drop_mic_available, drop_mic_recording);
+      std::move(policy), drop_mic_available, drop_mic_recording,
+      std::move(preview_project));
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -2197,6 +2219,7 @@ void ComposerDocument::InvalidateContext() {
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
   tape_run_.reset();
+  committed_preview_.reset();
 #endif
   selection_armed_revision_.clear();
   selection_authority_.reset();
@@ -3501,10 +3524,81 @@ void ComposerDocument::DidFinishNavigation(
     }
     if (navigation->HasCommitted()) {
       InvalidateContext();
+#if BUILDFLAG(IS_MAC)
+      ResolveCommittedPreview(*navigation);
+#endif
     }
     PublishState();
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void ComposerDocument::ResolveCommittedPreview(
+    content::NavigationHandle& navigation) {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->browser ||
+      navigation.IsSameDocument() || navigation.IsErrorPage() ||
+      navigation.WasResponseCached() || !navigation.NetworkAccessed() ||
+      pending_mode_navigation_) {
+    return;
+  }
+  const GURL& preview_url = navigation.GetURL();
+  if (!preview_url.SchemeIsHTTPOrHTTPS() || preview_url.host() != "localhost" ||
+      preview_url.has_username() || preview_url.has_password()) {
+    return;
+  }
+  const auto proxy = navigation.GetProxyChain();
+  const auto peer = navigation.GetSocketAddress();
+  if (!proxy.IsValid() || !proxy.is_direct() || !peer.address().IsLoopback() ||
+      peer.port() != preview_url.EffectiveIntPort()) {
+    return;
+  }
+  auto workspace = startup::WorkspaceSessionForWindow(*session->browser);
+  auto* frame = navigation.GetRenderFrameHost();
+  auto* tab = ActiveTab();
+  if (!workspace || !frame || !tab || frame != tab->GetPrimaryMainFrame() ||
+      !CanSharePageContext(*tab)) {
+    return;
+  }
+  const auto origin = url::Origin::Create(preview_url).GetURL();
+  const auto started =
+      base::Time::Now() - (base::TimeTicks::Now() - navigation.NavigationStart());
+  auto lookup = base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
+         GURL origin, base::Time started) {
+        return LookupCommittedVibeDevPreview(*workspace, origin, started);
+      },
+      workspace, origin, started);
+  auto apply = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> self,
+         scoped_refptr<startup::WorkspaceWindowSession> workspace,
+         content::WeakDocumentPtr document, base::UnguessableToken revision,
+         std::optional<std::string> project) {
+        if (!self || !project || self->tab_revision_ != revision ||
+            !workspace->current()) {
+          return;
+        }
+        auto* session = self->CurrentSession();
+        auto* frame = document.AsRenderFrameHostIfValid();
+        auto* tab = self->ActiveTab();
+        if (!session || !session->browser || !frame || !frame->IsActive() ||
+            !tab || tab->GetPrimaryMainFrame() != frame ||
+            !CanSharePageContext(*tab) ||
+            startup::WorkspaceSessionForWindow(*session->browser) != workspace) {
+          return;
+        }
+        self->committed_preview_ = CommittedPreview{
+            std::move(document), std::move(workspace), std::move(*project)};
+        self->PublishState();
+      },
+      weak_factory_.GetWeakPtr(), std::move(workspace),
+      frame->GetWeakDocumentPtr(), tab_revision_);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                  base::TaskPriority::USER_VISIBLE},
+      std::move(lookup), std::move(apply));
+}
+#endif
 
 void ComposerDocument::DidStartLoading() {
   PublishState();
