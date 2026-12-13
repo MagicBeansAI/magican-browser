@@ -114,9 +114,19 @@ bool ThreadBindingEnabled() {
 #endif
 }
 
-bool IsBindTicketPath(std::string_view path) {
+bool PackagedFloorOwnsChat(const GURL& ui_origin) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return chrome::IsPackagedMagicanUiUrl(ui_origin) &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar);
+#else
+  return false;
+#endif
+}
+
+bool IsBindTicketPath(const GURL& ui_origin, std::string_view path) {
   return path == kSidePanelPath || path == "/side-panel/" ||
-         (ThreadBindingEnabled() && path == kThreadPath);
+         (ThreadBindingEnabled() && !PackagedFloorOwnsChat(ui_origin) &&
+          path == kThreadPath);
 }
 
 class MagicanSidePanelTag
@@ -335,6 +345,10 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& ui_origin,
     const GURL& url,
     bool allow_offline_ui) {
+  if (PackagedFloorOwnsChat(ui_origin) &&
+      (url.path() == kThreadPath || url.path() == "/thread/")) {
+    return false;
+  }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
     return true;
   }
@@ -349,7 +363,7 @@ std::optional<GURL> MagicanSidePanelCoordinator::FragmentPushTarget(
     std::optional<std::string_view> pending_ref,
     std::string_view fragment) {
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      !IsBindTicketPath(committed.path()) ||
+      !IsBindTicketPath(ui_origin, committed.path()) ||
       pending_ref.value_or(committed.ref()) == fragment) {
     return std::nullopt;
   }
@@ -366,7 +380,7 @@ MagicanSidePanelCoordinator::ParseBindTicketRequest(const GURL& ui_origin,
   constexpr std::string_view kGeneration = "&gen=";
   constexpr std::string_view kNonce = "&nonce=";
   if (!IsAllowedNavigationUrl(ui_origin, committed) ||
-      !IsBindTicketPath(committed.path())) {
+      !IsBindTicketPath(ui_origin, committed.path())) {
     return std::nullopt;
   }
   const std::string_view ref = committed.ref();
@@ -896,6 +910,11 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() {
   return chrome::GetMagicanUiOrigin();
 }
 
+// static
+bool MagicanSidePanelCoordinator::UsesFloorChat() {
+  return PackagedFloorOwnsChat(GetUiOrigin());
+}
+
 GURL MagicanSidePanelCoordinator::LoomUrl() const {
   GURL::Replacements replacements;
   replacements.SetPathStr("/loom");
@@ -1109,14 +1128,11 @@ void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
     if (!panel_loom) {
       return;
     }
-    GURL::Replacements replacements;
-    replacements.SetPathStr(kThreadPath);
-    replacements.ClearRef();
-    const GURL thread = url.ReplaceComponents(replacements);
-    if (!IsAllowedNavigationUrl(GetUiOrigin(), thread) || thread == url) {
+    const GURL panel = BuildSidePanelUrl(CurrentTabFragment());
+    if (!IsAllowedNavigationUrl(GetUiOrigin(), panel) || panel == url) {
       return;
     }
-    content::NavigationController::LoadURLParams params(thread);
+    content::NavigationController::LoadURLParams params(panel);
     params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
     params.should_replace_current_entry = true;
     params.force_no_https_upgrade = true;
@@ -1173,7 +1189,8 @@ GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
     std::string_view fragment) const {
   GURL::Replacements replacements;
   replacements.SetPathStr(
-      magican::MagicanPanelDocumentPath(ThreadBindingEnabled()));
+      magican::MagicanPanelDocumentPath(ThreadBindingEnabled() &&
+                                        !UsesFloorChat()));
   replacements.SetRefStr(fragment);
   return GetUiOrigin().ReplaceComponents(replacements);
 }
@@ -1538,8 +1555,8 @@ bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
 bool MagicanSidePanelCoordinator::IsThreadDocument(
     content::RenderFrameHost& frame) const {
   const GURL& url = frame.GetLastCommittedURL();
-  return ThreadBindingEnabled() && IsSupported(browser_->GetProfile()) &&
-         frame.IsActive() &&
+  return ThreadBindingEnabled() && !UsesFloorChat() &&
+         IsSupported(browser_->GetProfile()) && frame.IsActive() &&
          frame.IsInPrimaryMainFrame() && !frame.GetParentOrOuterDocument() &&
          thread_document_.AsRenderFrameHostIfValid() == &frame &&
          web_contents() == content::WebContents::FromRenderFrameHost(&frame) &&
@@ -1551,7 +1568,8 @@ void MagicanSidePanelCoordinator::BeginOmniboxThreadAction(
     content::WebContents* source,
     chrome::mojom::ThreadActionKind kind) {
   CancelOmniboxThreadEdit();
-  if (!ThreadBindingEnabled() || !IsSupported(browser_->GetProfile())) {
+  if (UsesFloorChat() || !ThreadBindingEnabled() ||
+      !IsSupported(browser_->GetProfile())) {
     return;
   }
   auto draft = std::make_unique<PendingThreadAction>();
@@ -2099,9 +2117,9 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
-  // Floor admission also requires the active tab and no provisional
-  // navigation. Thread can still open for a current committed capture.
-  if (accepted || !pending_ask_capture_ ||
+  // A packaged floor refusal ends this offer. The older panel configuration
+  // can still take a current committed capture.
+  if (accepted || UsesFloorChat() || !pending_ask_capture_ ||
       !pending_ask_capture_->data->SourceIfCurrent()) {
     ClearPendingCapturedAsk();
     return;

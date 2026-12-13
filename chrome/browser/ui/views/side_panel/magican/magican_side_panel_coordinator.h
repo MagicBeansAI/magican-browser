@@ -105,6 +105,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // `--magican-ui-dev-url` wins, then the `--magican-ui-origin` alias.
   // Official builds ignore both switches.
   static GURL GetUiOrigin();
+  // The packaged Composer owns chat when its floor bar is enabled.
+  static bool UsesFloorChat();
 
   // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
   // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
