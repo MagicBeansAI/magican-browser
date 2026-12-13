@@ -1766,13 +1766,6 @@ class VibeDevOpenRequest
 
 DOCUMENT_USER_DATA_KEY_IMPL(VibeDevOpenRequest);
 
-bool IsVibeDevSelector(const std::string& value) {
-  return !value.empty() && value.size() <= 128 &&
-         std::ranges::all_of(value, [](char c) {
-           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
-         });
-}
-
 void VerifyAndOpenVibeDevProject(
     content::RenderFrameHost& frame,
     BrowserWindowInterface& window,

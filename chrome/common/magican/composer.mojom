@@ -244,6 +244,8 @@ interface ComposerHost {
   EndGoEdit();
   SubmitGo(string text, string keyword);
   SearchWeb(string text) => (bool opened);
+  // Opens a verified project in its pinned tab after a Dev drawer gesture.
+  OpenDevStudio(string project, string? task) => (bool opened);
   SetGoKeyword(string keyword);
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
