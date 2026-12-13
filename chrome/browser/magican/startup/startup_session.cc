@@ -655,6 +655,31 @@ void StartupSession::SetAcquisitionState(uintptr_t profile_key,
                           state == AcquisitionState::kSignInAgain);
 }
 
+bool StartupSession::NoteGrantClock(uintptr_t profile_key, base::Time now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || !profile->requires_native_custody || !profile->grant ||
+      profile->acquisition != AcquisitionState::kIdle ||
+      now < profile->grant->expiry) {
+    return false;
+  }
+  // Leave the stored grant in place. A later sign-in replaces it. Tabs and
+  // windows stay; listeners only republish the sign-in cue.
+  SetAcquisitionState(profile_key, AcquisitionState::kSignInAgain);
+  return profile->acquisition == AcquisitionState::kSignInAgain;
+}
+
+std::optional<base::Time> StartupSession::GrantExpiry(
+    uintptr_t profile_key) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const Profile* profile = Find(profile_key);
+  if (!profile || !profile->requires_native_custody || !profile->grant ||
+      profile->acquisition != AcquisitionState::kIdle) {
+    return std::nullopt;
+  }
+  return profile->grant->expiry;
+}
+
 void StartupSession::SetConnectionRetry(uintptr_t profile_key,
                                         uint64_t attempt_id,
                                         int number,

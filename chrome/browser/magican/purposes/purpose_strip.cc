@@ -31,6 +31,36 @@ std::string_view KindToken(tab_groups::TabGroupPurposeKind kind) {
   return "loose";
 }
 
+std::string_view ChipToken(PurposeChipKind kind) {
+  switch (kind) {
+    case PurposeChipKind::kThread:
+      return "thread";
+    case PurposeChipKind::kTask:
+      return "task";
+    case PurposeChipKind::kLesson:
+      return "lesson";
+    case PurposeChipKind::kLoose:
+      return "loose";
+    case PurposeChipKind::kResting:
+      return "resting";
+  }
+  return "loose";
+}
+
+PurposeChipKind ChipKindFor(tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return PurposeChipKind::kThread;
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return PurposeChipKind::kTask;
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return PurposeChipKind::kLesson;
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      return PurposeChipKind::kLoose;
+  }
+  return PurposeChipKind::kLoose;
+}
+
 int KindIndex(tab_groups::TabGroupPurposeKind kind) {
   switch (kind) {
     case tab_groups::TabGroupPurposeKind::kThread:
@@ -119,6 +149,24 @@ std::string SnapshotJson(base::span<const PurposeTab> tabs,
     list.Append(std::move(item));
   }
   root.Set("tabs", std::move(list));
+  // Named groups for the rail. No grant and no ticket: a group-wide Ask is
+  // not offered from this snapshot.
+  const PurposeStripLayout layout = LayoutPurposeStrip(tabs);
+  base::ListValue groups;
+  for (const PurposeGroup& group : layout.groups) {
+    base::DictValue item;
+    item.Set("id", group.id);
+    item.Set("label", group.label);
+    item.Set("kind", ChipToken(group.kind));
+    base::ListValue ids;
+    for (int32_t id : group.session_ids) {
+      ids.Append(static_cast<int>(id));
+    }
+    item.Set("tabIds", std::move(ids));
+    item.Set("current", group.current);
+    groups.Append(std::move(item));
+  }
+  root.Set("groups", std::move(groups));
   return base::WriteJson(root).value_or("{}");
 }
 
@@ -133,25 +181,89 @@ bool ParseSessionId(std::string_view text, int32_t* id) {
 
 }  // namespace
 
+bool PurposeStripLayout::IsExpanded(tab_groups::TabGroupPurposeKind kind,
+                                    std::string_view purpose_id) const {
+  return kind == expanded && purpose_id == expanded_purpose_id;
+}
+
 PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
   PurposeStripLayout layout;
   layout.expanded = ExpandedPurpose(tabs);
+  layout.expanded_purpose_id = ExpandedPurposeId(tabs);
+  // Resting follows the active tab's discarded flag. A saved id may be the
+  // same word and still names a live purpose.
+  bool active_discarded = false;
+  for (const PurposeTab& tab : tabs) {
+    if (tab.active && tab.session_id > 0) {
+      active_discarded = tab.discarded;
+      break;
+    }
+  }
+  layout.current_group_id =
+      active_discarded ? std::string("resting") : layout.expanded_purpose_id;
+  const bool resting_current = active_discarded;
   std::array<int, 4> folded = {};
   int resting = 0;
+  std::vector<PurposeGroup> live;
+  std::vector<int32_t> resting_ids;
   for (const PurposeTab& tab : tabs) {
     if (tab.session_id <= 0) {
       continue;
     }
     if (tab.discarded) {
       ++resting;
+      resting_ids.push_back(tab.session_id);
+      if (tab.pinned || resting_current) {
+        layout.visible_session_ids.push_back(tab.session_id);
+      }
       continue;
     }
-    if (tab.pinned || tab.purpose == layout.expanded) {
+    const std::string id = PurposeIdOf(tab);
+    const bool same_purpose = layout.IsExpanded(tab.purpose, id);
+    const bool in_working_set =
+        tab.pinned || (!resting_current && same_purpose);
+    if (in_working_set) {
       layout.visible_session_ids.push_back(tab.session_id);
     }
-    if (!tab.pinned) {
+    if (!tab.pinned && !in_working_set) {
       ++folded[KindIndex(tab.purpose)];
     }
+    const PurposeChipKind chip_kind = ChipKindFor(tab.purpose);
+    size_t index = live.size();
+    for (size_t i = 0; i < live.size(); ++i) {
+      if (live[i].id == id && live[i].kind == chip_kind) {
+        index = i;
+        break;
+      }
+    }
+    if (index == live.size()) {
+      PurposeGroup created;
+      created.id = id;
+      created.label = PurposeLabelOf(tab);
+      created.kind = chip_kind;
+      live.push_back(std::move(created));
+      index = live.size() - 1;
+    }
+    PurposeGroup& group = live[index];
+    if (group.label.empty()) {
+      group.label = PurposeLabelOf(tab);
+    }
+    if (!resting_current && same_purpose) {
+      group.current = true;
+    }
+    group.count += 1;
+    group.session_ids.push_back(tab.session_id);
+  }
+  layout.groups = std::move(live);
+  if (resting > 0) {
+    PurposeGroup discarded;
+    discarded.id = "resting";
+    discarded.label = "Resting";
+    discarded.kind = PurposeChipKind::kResting;
+    discarded.count = resting;
+    discarded.current = resting_current;
+    discarded.session_ids = std::move(resting_ids);
+    layout.groups.push_back(std::move(discarded));
   }
   const tab_groups::TabGroupPurposeKind kOrder[] = {
       tab_groups::TabGroupPurposeKind::kThread,
@@ -167,9 +279,6 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
       PurposeChipKind::kLoose,
   });
   for (tab_groups::TabGroupPurposeKind kind : kOrder) {
-    if (kind == layout.expanded) {
-      continue;
-    }
     const int count = folded[KindIndex(kind)];
     if (count <= 0) {
       continue;
@@ -197,6 +306,11 @@ bool MarkRested(PurposeTab& tab) {
 bool BackgroundGroupCollapsed(tab_groups::TabGroupPurposeKind expanded,
                               tab_groups::TabGroupPurposeKind group) {
   return group != expanded;
+}
+
+bool BackgroundPurposeCollapsed(std::string_view expanded_purpose_id,
+                                std::string_view group_purpose_id) {
+  return group_purpose_id != expanded_purpose_id;
 }
 
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,

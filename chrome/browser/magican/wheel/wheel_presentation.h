@@ -134,6 +134,11 @@ class WheelChipView : public views::View,
   void SetDriver(std::optional<WheelDriver> driver);
   const std::optional<WheelDriver>& driver() const { return driver_; }
 
+  void SetRecording(bool recording) { recording_ = recording; }
+  bool ShowsRecordingLabel() const {
+    return recording_ && !driver_ && GetVisible();
+  }
+
   // The saved Full, Calm, or Still from a parent that has a profile. Full
   // and Calm keep kDurHandoff. Still snaps it. The halo keep loop stays
   // kDurHalo. Without a call, the hand-off uses Dur().
@@ -144,8 +149,8 @@ class WheelChipView : public views::View,
 
   // Fits the chip after a title spanning [`title_left`, `title_right`) in a
   // host `host_width` x `host_height`. On success, moves `title_right` to
-  // leave room and returns this view's bounds. Returns nullopt when there is
-  // no driver or the tab is too narrow; the host then hides this view.
+  // leave room and returns this view's bounds. The REC label uses this slot
+  // when no driver label is present. Narrow tabs keep their compact marks.
   std::optional<gfx::Rect> PlaceAfterTitle(int host_width,
                                            int host_height,
                                            int title_left,
@@ -196,7 +201,7 @@ class WheelChipView : public views::View,
                        base::FunctionRef<void(WheelDriver, int)> paint) const;
 
   void PaintChip(gfx::Canvas& canvas,
-                 WheelDriver driver,
+                 std::optional<WheelDriver> driver,
                  const gfx::RectF& chip) const;
   void PaintDot(gfx::Canvas& canvas,
                 WheelDriver driver,
@@ -223,6 +228,7 @@ class WheelChipView : public views::View,
   void RepaintHost();
 
   std::optional<WheelDriver> driver_;
+  bool recording_ = false;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   // Measured once per driver change; layout asks for it often.

@@ -95,12 +95,16 @@ std::optional<ExecutionControlAction> ParseExecutionControlAction(
 base::DictValue ExecutionControlParams(std::string_view request_id,
                                        std::string_view lane,
                                        std::string_view execution_id,
-                                       ExecutionControlAction action) {
+                                       ExecutionControlAction action,
+                                       bool from_wheel) {
   base::DictValue params;
   params.Set("requestId", request_id);
   params.Set("lane", lane);
   params.Set("executionId", execution_id);
   params.Set("action", ExecutionControlActionName(action));
+  if (from_wheel && action == ExecutionControlAction::kResume) {
+    params.Set("humanWheelHandoff", true);
+  }
   return params;
 }
 

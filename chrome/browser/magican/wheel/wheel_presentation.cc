@@ -70,11 +70,16 @@ const gfx::FontList& ChipFont() {
   return *font;
 }
 
-int ChipWidthFor(WheelDriver driver) {
-  const int label = gfx::GetStringWidth(
-      l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont());
+constexpr char16_t kRecordingLabel[] = u"REC";
+
+int ChipWidthFor(const std::u16string& text) {
+  const int label = gfx::GetStringWidth(text, ChipFont());
   return static_cast<int>(kDotLeft + 2 * kDotRadius + kDotGap + kLabelRight) +
          label;
+}
+
+int ChipWidthFor(WheelDriver driver) {
+  return ChipWidthFor(l10n_util::GetStringUTF16(DriverChipLabelId(driver)));
 }
 
 SkColor WithOpacity(SkColor color, float opacity) {
@@ -407,7 +412,8 @@ std::optional<gfx::Rect> WheelChipView::PlaceAfterTitle(
     int host_height,
     int title_left,
     int& title_right) const {
-  if (!driver_ || host_width < kMinTabWidth || host_height < kChipHeight) {
+  if ((!driver_ && !recording_) || host_width < kMinTabWidth ||
+      host_height < kChipHeight) {
     return std::nullopt;
   }
   // Keep room for every chip still visible during the wipe.
@@ -466,6 +472,9 @@ void WheelChipView::PaintCompactBadge(gfx::Canvas& canvas,
 
 void WheelChipView::OnPaint(gfx::Canvas* canvas) {
   if (!driver_) {
+    if (recording_) {
+      PaintChip(*canvas, std::nullopt, ChipRect(ReservedChipWidth()));
+    }
     return;
   }
   PaintDriverWipe(*canvas, ChipRect(wipe_width_),
@@ -571,6 +580,10 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 int WheelChipView::ReservedChipWidth() const {
+  if (!driver_ && recording_) {
+    static const int recording_width = ChipWidthFor(kRecordingLabel);
+    return recording_width;
+  }
   int reserved = chip_width_;
   for (const auto& band : outgoing_bands_) {
     reserved = std::max(reserved, band.chip_width);
@@ -640,7 +653,7 @@ void WheelChipView::PaintDriverWipe(
 }
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
-                              WheelDriver driver,
+                              std::optional<WheelDriver> driver,
                               const gfx::RectF& chip) const {
   const ui::ColorProvider* colors = GetColorProvider();
   if (!colors) {
@@ -648,10 +661,14 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  flags.setColor(colors->GetColor(DriverBackgroundColorId(driver)));
+  const auto background = driver ? DriverBackgroundColorId(*driver)
+                                 : kColorMagicanDriverRecBackground;
+  flags.setColor(colors->GetColor(background));
   canvas.DrawRoundRect(chip, chip.height() / 2, flags);
 
-  const SkColor label_color = colors->GetColor(DriverForegroundColorId(driver));
+  const auto foreground = driver ? DriverForegroundColorId(*driver)
+                                 : kColorMagicanDriverRecForeground;
+  const SkColor label_color = colors->GetColor(foreground);
   flags.setColor(label_color);
   // The dot leads the label: on the left, or on the right in RTL.
   const bool rtl = base::i18n::IsRTL();
@@ -665,12 +682,13 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   const float label_right =
       rtl ? chip.right() - kDotLeft - 2 * kDotRadius - kDotGap
           : chip.right() - kLabelRight;
+  const std::u16string label =
+      driver ? l10n_util::GetStringUTF16(DriverChipLabelId(*driver))
+             : kRecordingLabel;
   canvas.DrawStringRectWithFlags(
-      l10n_util::GetStringUTF16(DriverChipLabelId(driver)), ChipFont(),
-      label_color,
+      label, ChipFont(), label_color,
       gfx::ToEnclosingRect(gfx::RectF(label_left, chip.y(),
-                                      label_right - label_left,
-                                      chip.height())),
+                                      label_right - label_left, chip.height())),
       gfx::Canvas::NO_SUBPIXEL_RENDERING);
 }
 

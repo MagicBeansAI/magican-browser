@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
@@ -527,6 +528,41 @@ void RunBrowserAssistGenerate(base::DictValue probe,
     return;
   }
   const auto* state = probe.FindString("state");
+  if (action_id == "open_hud") {
+    const auto target = CaptureTarget(probe);
+    if (!probe.empty() &&
+        (!state || *state == "secure" || *state == "admission-failed" ||
+         !target ||
+         !menus::HasCurrentContextualAssistProbe(profile, *target))) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    // This action only summons the signed Composer. It does not pass prompt,
+    // selection, page metadata or image data to the panel or to generation.
+    auto current = base::BindRepeating(
+        [](const AssistValidity& presentation, base::WeakPtr<Profile> owner,
+           const std::optional<ContextualAssistCaptureTarget>& target) {
+          return presentation.Run() && owner &&
+                 (!target ||
+                  menus::HasCurrentContextualAssistProbe(owner.get(), *target));
+        },
+        std::move(still_current), profile->GetWeakPtr(), target);
+    OpenAssistComposer(profile->GetPath(), std::move(current),
+                       base::BindOnce(
+                           [](AssistGenerateReply reply, bool opened) {
+                             if (!opened) {
+                               std::move(reply).Run(std::nullopt);
+                               return;
+                             }
+                             std::move(reply).Run(AssistOutcome{
+                                 base::DictValue()
+                                     .Set("status", "composer_opened")
+                                     .Set("message", "Composer opened."),
+                                 {}});
+                           },
+                           std::move(reply)));
+    return;
+  }
   if (action_id == kAssistRetryAction) {
     auto target = CaptureTarget(probe);
     auto editable = probe.FindBool("retryEditable");

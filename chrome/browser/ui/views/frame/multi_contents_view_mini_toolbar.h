@@ -26,10 +26,6 @@ namespace tabs {
 enum class TabAlert;
 }
 
-namespace ui {
-class DialogModelMenuModelAdapter;
-}  // namespace ui
-
 namespace views {
 class ImageButton;
 class ImageView;
@@ -84,7 +80,8 @@ class MultiContentsViewMiniToolbar : public views::View {
   base::CallbackListSubscription web_contents_detached_subscription_;
   std::optional<base::CallbackListSubscription> tab_alert_status_subscription_;
   std::optional<base::CallbackListSubscription> tab_ui_updated_subscription_;
-  std::unique_ptr<ui::DialogModelMenuModelAdapter> pane_menu_;
+  class PaneMenu;
+  std::unique_ptr<PaneMenu> pane_menu_;
   std::unique_ptr<views::MenuRunner> pane_menu_runner_;
   base::WeakPtrFactory<MultiContentsViewMiniToolbar> weak_factory_{this};
 };

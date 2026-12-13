@@ -17,9 +17,10 @@ namespace magican::menus {
 
 // "Magican": reads the clicked frame (contextual_assist_menu.js:195-208),
 // then opens Assist (:120-161). An explicit secure answer opens state
-// "secure" with no field text. Any other failure, while the frame is still
-// the same document, posts admission-failed with no field text. A gone
-// frame sends nothing. Ask does not open Thread.
+// "secure" with no field text, title, or page and frame location. Any
+// other failure, while the frame is still the same document, posts
+// admission-failed with no field text. A gone frame sends nothing. Ask
+// does not open Thread.
 void RunAskFromMenu(MenuClick click,
                     content::GlobalRenderFrameHostId frame,
                     bool open_menu = false);

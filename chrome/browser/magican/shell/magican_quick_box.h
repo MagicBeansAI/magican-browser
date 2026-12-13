@@ -85,6 +85,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // If the initial HUD load fails, runs the optional callback after hiding.
   bool Toggle(base::OnceClosure on_load_failure = {});
   bool Show();
+  void ShowForAssist(base::RepeatingCallback<bool()> current,
+                     base::OnceCallback<void(bool)> opened);
   void Hide();
   bool IsShowing() const;
   bool IsComposerAvailable() const { return composer_enabled_; }
@@ -215,6 +217,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool FoldComposerQuickChat();
   void ClearComposerPresentation(bool preserve_draft = false);
   void OnHudLoadFailure();
+  void CompleteAssistOpen(bool opened);
   void HideIfInactive();
   void OnComposerMenuClosed();
   // The chooser's own flag, or the session's, holds the panel up.
@@ -276,6 +279,8 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   std::optional<gfx::Point> next_composer_anchor_;
   base::OneShotTimer composer_ready_timeout_;
   base::OnceClosure on_load_failure_;
+  base::RepeatingCallback<bool()> assist_open_current_;
+  base::OnceCallback<void(bool)> on_assist_opened_;
   bool file_chooser_open_ = false;
   uint64_t file_chooser_generation_ = 0;
   raw_ptr<HudSession> hud_session_ = nullptr;

@@ -5,19 +5,28 @@
 #include "chrome/browser/ui/views/frame/contents_container_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
+#include "base/memory/raw_ref.h"
+#include "base/timer/timer.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
 #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
 #include "chrome/browser/enterprise/data_protection/data_protection_overlay_view.h"
 #include "chrome/browser/glic/browser_ui/context_sharing_border_view.h"
 #include "chrome/browser/glic/browser_ui/context_sharing_border_view_controller_impl.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
+#include "chrome/browser/magican/overlay/automation_overlay_controller.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/ai_overlay_dialog/ai_overlay_dialog_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/read_anything/read_anything_immersive_overlay_view.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/view_ids.h"
@@ -36,11 +45,29 @@
 #include "components/search/ntp_features.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/accessibility/accessibility_features.h"
+#include "chrome/grit/generated_resources.h"
+#include "content/public/browser/host_zoom_map.h"
+#include "content/public/browser/visibility.h"
+#include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "ui/color/color_id.h"
+#include "ui/color/color_provider.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/animation/linear_animation.h"
+#include "ui/gfx/animation/tween.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point_conversions.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
+#include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
 #include "ui/views/layout/delegating_layout_manager.h"
 #include "ui/views/layout/fill_layout.h"
@@ -59,6 +86,168 @@ constexpr int kSplitViewContentPadding = 4;
 constexpr int kNewTabFooterSeparatorHeight = 1;
 constexpr int kNewTabFooterHeight = 56;
 }  // namespace
+
+class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
+ public:
+  MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
+      : page_(page), prefs_(prefs), glide_(this) {
+    SetCanProcessEventsWithinSubtree(false);
+    GetViewAccessibility().SetIsIgnored(true);
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    layer()->SetMasksToBounds(true);
+    marks_ = magican::ObserveAutomationPageMarks(base::BindRepeating(
+        &MagicanPageMarksView::OnMark, base::Unretained(this)));
+    detach_ = page_->AddWebContentsDetachedCallback(base::BindRepeating(
+        [](MagicanPageMarksView* view, views::WebView*) { view->Clear(); },
+        base::Unretained(this)));
+  }
+
+  ~MagicanPageMarksView() override = default;
+
+ private:
+  void OnMark(content::WebContents* source,
+              const magican::AutomationPageMark* mark) {
+    if (!source || source != page_->web_contents()) {
+      return;
+    }
+    if (!mark || !mark->rect || !IsDrawn() ||
+        source->GetVisibility() != content::Visibility::VISIBLE) {
+      Clear();
+      return;
+    }
+    const auto& raw = *mark->rect;
+    if (!std::isfinite(raw.x) || !std::isfinite(raw.y) ||
+        !std::isfinite(raw.width) || !std::isfinite(raw.height) ||
+        raw.width < 0 || raw.height < 0) {
+      Clear();
+      return;
+    }
+
+    const double zoom = blink::ZoomLevelToZoomFactor(
+        content::HostZoomMap::GetZoomLevel(source));
+    gfx::RectF rect(raw.x, raw.y, raw.width, raw.height);
+    rect.Scale(static_cast<float>(zoom));
+    const gfx::PointF target = rect.CenterPoint();
+    if (!gfx::RectF(GetLocalBounds()).Contains(target)) {
+      Clear();
+      return;
+    }
+
+    const auto duration = magican::motion::DurationFor(
+        magican::motion::MotionLevelFor(prefs_), magican::motion::kDurQuick);
+    const gfx::PointF previous = CurrentPoint();
+    glide_.Stop();
+    const bool click = mark->action == magican::mojom::OverlayAction::kClick &&
+                       mark->phase ==
+                           magican::mojom::OverlayEffectPhase::kComplete;
+    from_ = target_ && !click ? previous : target;
+    target_ = target;
+    rect.Intersect(gfx::RectF(GetLocalBounds()));
+    spotlight_ = rect;
+    phase_ = mark->phase;
+    click_ring_ = click;
+    if (!duration.is_zero() && from_ != target) {
+      glide_.SetDuration(duration);
+      glide_.Start();
+    }
+    hide_.Start(FROM_HERE, base::Milliseconds(600), this,
+                &MagicanPageMarksView::Clear);
+    SchedulePaint();
+  }
+
+  gfx::PointF CurrentPoint() const {
+    if (!target_ || !glide_.is_animating()) {
+      return target_.value_or(gfx::PointF());
+    }
+    const double progress =
+        gfx::Tween::CalculateValue(gfx::Tween::EASE_IN_OUT,
+                                   glide_.GetCurrentValue());
+    return gfx::PointF(
+        gfx::Tween::FloatValueBetween(progress, from_.x(), target_->x()),
+        gfx::Tween::FloatValueBetween(progress, from_.y(), target_->y()));
+  }
+
+  void Clear() {
+    hide_.Stop();
+    glide_.Stop();
+    target_.reset();
+    SchedulePaint();
+  }
+
+  void AnimationProgressed(const gfx::Animation* animation) override {
+    SchedulePaint();
+  }
+
+  void AnimationEnded(const gfx::Animation* animation) override {
+    SchedulePaint();
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    const auto* colors = GetColorProvider();
+    if (!target_ || !colors) {
+      return;
+    }
+    const gfx::PointF point = CurrentPoint();
+    const SkColor actor = colors->GetColor(kColorMagicanDriverAgent);
+    cc::PaintFlags paint;
+    paint.setAntiAlias(true);
+    const SkColor mark = phase_ == magican::mojom::OverlayEffectPhase::kFailed
+                             ? colors->GetColor(ui::kColorSysError)
+                             : actor;
+    paint.setColor(mark);
+    paint.setStyle(cc::PaintFlags::kStroke_Style);
+    paint.setStrokeWidth(2);
+    if (click_ring_) {
+      canvas->DrawCircle(point, 12.f, paint);
+    } else if (!spotlight_.IsEmpty()) {
+      canvas->DrawRoundRect(spotlight_, 6.f, paint);
+    }
+
+    SkPathBuilder pointer;
+    pointer.moveTo(point.x(), point.y())
+        .lineTo(point.x() + 5.f, point.y() + 16.f)
+        .lineTo(point.x() + 9.f, point.y() + 10.f)
+        .lineTo(point.x() + 16.f, point.y() + 8.f)
+        .close();
+    const SkPath arrow = pointer.detach();
+    paint.setColor(actor);
+    paint.setStyle(cc::PaintFlags::kFill_Style);
+    canvas->DrawPath(arrow, paint);
+    paint.setStyle(cc::PaintFlags::kStroke_Style);
+    paint.setStrokeWidth(1);
+    paint.setColor(SK_ColorWHITE);
+    canvas->DrawPath(arrow, paint);
+
+    const std::u16string label =
+        l10n_util::GetStringUTF16(IDS_MAGICAN_OVERLAY_CURSOR_TAG);
+    const gfx::FontList font;
+    gfx::Rect badge(gfx::ToRoundedPoint(point).x() + 14,
+                    gfx::ToRoundedPoint(point).y() + 17,
+                    gfx::Canvas::GetStringWidth(label, font) + 12,
+                    font.GetHeight() + 6);
+    badge.AdjustToFit(GetLocalBounds());
+    paint.setColor(actor);
+    paint.setStyle(cc::PaintFlags::kFill_Style);
+    canvas->DrawRoundRect(badge, 6, paint);
+    canvas->DrawStringRectWithFlags(
+        label, font, color_utils::GetColorWithMaxContrast(actor), badge,
+        gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+
+  const raw_ref<ContentsWebView> page_;
+  const raw_ptr<const PrefService> prefs_;
+  std::optional<gfx::PointF> target_;
+  gfx::PointF from_;
+  gfx::RectF spotlight_;
+  magican::mojom::OverlayEffectPhase phase_ =
+      magican::mojom::OverlayEffectPhase::kPreview;
+  bool click_ring_ = false;
+  gfx::LinearAnimation glide_;
+  base::OneShotTimer hide_;
+  base::CallbackListSubscription marks_;
+  base::CallbackListSubscription detach_;
+};
 
 ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
     : browser_view_(browser_view),
@@ -86,6 +275,8 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
   contents_view_ = AddChildView(
       std::make_unique<ContentsWebView>(browser_view->GetProfile()));
   contents_view_->SetID(VIEW_ID_TAB_CONTAINER);
+  automation_marks_ = AddChildView(std::make_unique<MagicanPageMarksView>(
+      *contents_view_, browser_view_->GetProfile()->GetPrefs()));
 
   if (base::FeatureList::IsEnabled(ntp_features::kNtpFooter)) {
     new_tab_footer_view_separator_ =
@@ -170,6 +361,10 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
 }
 
 ContentsContainerView::~ContentsContainerView() {
+  if (automation_marks_) {
+    RemoveChildViewT(automation_marks_.get());
+    automation_marks_ = nullptr;
+  }
   indigo_overlay_view_ = nullptr;
   // read_anything_immersive_overlay_view_ holds a raw_ptr to
   // contents_view_. We need to make sure we destroy
@@ -539,6 +734,8 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
   const auto& contents_rect = GetMirroredRect(contents_view_bounds);
   layouts.child_layouts.emplace_back(
       contents_view_.get(), contents_view_->GetVisible(), contents_rect);
+  layouts.child_layouts.emplace_back(
+      automation_marks_.get(), contents_view_->GetVisible(), contents_rect);
 
   layouts.child_layouts.emplace_back(
       toast_anchor_view_.get(), toast_anchor_view_->GetVisible(),

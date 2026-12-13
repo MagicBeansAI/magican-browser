@@ -85,23 +85,22 @@ void OnAskContext(MenuClick click,
                 click.frame_url == frame->GetLastCommittedURL());
   const std::optional<bool> secure =
       context ? context->FindBool("secure") : std::nullopt;
-  // An explicit secure answer posts the refusal instead of staying silent.
-  // Field text stays out. Every other failure, while this frame remains,
-  // still posts admission-failed below.
-  if (secure.has_value() && *secure) {
-    if (MayReadMenuSource(frame) && same_document && same_navigation &&
-        url_still_matches) {
-      std::optional<base::DictValue> refusal =
-          BuildSecureRefusalPayload(click);
-      if (!refusal) {
-        return;
-      }
-      refusal->Set("display", "menu");
-      PostMenuOpen(std::move(*refusal), *frame);
+  // An explicit secure answer posts a quiet refusal. Field text, the title,
+  // and the page and frame locations stay out. A frame that no longer
+  // matches sends nothing. Every other failure still posts admission-failed.
+  if (secure == true) {
+    if (!MayReadMenuSource(frame) || !same_document || !same_navigation ||
+        !url_still_matches) {
       return;
     }
-    LOG(WARNING) << "magican menus: could not confirm the field is not "
-                    "secure, so Ask sent nothing";
+    std::optional<base::DictValue> refusal = BuildSecureRefusalPayload(click);
+    if (refusal) {
+      refusal->Set("display", "menu");
+      refusal->Remove("windowTitle");
+      refusal->Remove("url");
+      refusal->Remove("frameUrl");
+      PostMenuOpen(std::move(*refusal), *frame);
+    }
     return;
   }
   if (frame && context &&

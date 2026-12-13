@@ -290,7 +290,8 @@ class BrowserAutomationHost : public AutomationHost,
                               tabs::TabInterface* tab,
                               int index) override;
 
-  bool SendExecutionControl(std::string_view lane,
+  bool SendExecutionControl(bool from_wheel,
+                            std::string_view lane,
                             std::string_view execution_id,
                             ExecutionControlAction action,
                             std::string_view request_id);

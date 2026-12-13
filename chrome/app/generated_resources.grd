@@ -10897,6 +10897,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_MAGICAN_SPLIT_SEPARATE_TABS" desc="Menu action to leave the split with both tabs open.">
         Separate into two tabs
       </message>
+      <message name="IDS_MAGICAN_SPLIT_LAYOUT" desc="Submenu to choose the pane sizes in a split view.">
+        Layout
+      </message>
       <message name="IDS_MAGICAN_SPLIT_EQUAL_LAYOUT" desc="Menu action to set both sides of a split to the same size.">
         Half and half
       </message>

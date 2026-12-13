@@ -756,9 +756,10 @@ views::View* ToolbarView::wheel_strip_view() const {
   return wheel_strip_ ? wheel_strip_->strip_view() : nullptr;
 }
 
-void ToolbarView::SetWheelCaptureStatus(std::u16string status) {
+void ToolbarView::SetWheelCaptureStatus(std::u16string status,
+                                        std::u16string scope) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status));
+    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
   }
 }
 

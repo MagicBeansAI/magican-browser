@@ -187,6 +187,16 @@ TEST(MagicanLaneObserversTest, ExecutionControlParams) {
   EXPECT_EQ("e1", *params.FindString("executionId"));
   EXPECT_EQ("keep_trying", *params.FindString("action"));
   EXPECT_EQ(4u, params.size());
+  EXPECT_FALSE(ExecutionControlParams("r-2", "thread-1", "e1",
+                                     ExecutionControlAction::kResume)
+                   .contains("humanWheelHandoff"));
+  EXPECT_FALSE(ExecutionControlParams("r-3", "thread-1", "e1",
+                                     ExecutionControlAction::kPause, true)
+                   .contains("humanWheelHandoff"));
+  EXPECT_EQ(ExecutionControlParams("r-4", "thread-1", "e1",
+                                  ExecutionControlAction::kResume, true)
+                .FindBool("humanWheelHandoff"),
+            true);
   EXPECT_EQ("stop", ExecutionControlActionName(ExecutionControlAction::kStop));
   EXPECT_EQ("cancel",
             ExecutionControlActionName(ExecutionControlAction::kCancel));
