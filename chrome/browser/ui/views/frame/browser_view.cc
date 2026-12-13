@@ -61,6 +61,7 @@
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/magican/theme/magican_composer_motion.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
@@ -2431,10 +2432,29 @@ void BrowserView::OnVerticalTabsPeekOpened() {
 std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
     bool peek) const {
   using Motion = magican::LeftLoomCoordinator::Motion;
-  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
-    return std::nullopt;
+  Motion motion = Motion::kFull;
+  if (left_loom_coordinator_ && left_loom_coordinator_->loom_available()) {
+    motion = left_loom_coordinator_->motion();
+  } else {
+    const Profile* profile = GetProfile();
+    if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+        browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+      return std::nullopt;
+    }
+    // The tabs remain available when the Loom document is absent. Use the
+    // saved reduced-motion choice in that window too.
+    using magican::motion::Level;
+    switch (magican::motion::MotionLevelFor(profile->GetPrefs())) {
+      case Level::kFull:
+        return std::nullopt;
+      case Level::kCalm:
+        motion = Motion::kCalm;
+        break;
+      case Level::kStill:
+        motion = Motion::kStill;
+        break;
+    }
   }
-  const Motion motion = left_loom_coordinator_->motion();
   if (motion == Motion::kStill || gfx::Animation::PrefersReducedMotion() ||
       !gfx::Animation::ShouldRenderRichAnimation()) {
     return base::TimeDelta();
