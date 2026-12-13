@@ -911,6 +911,10 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
         *canvas, width(), foreign_compact_badge,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
+  if (tab_data_.ear_listening && icon_->GetVisible() && GetColorProvider()) {
+    magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
+                                        *GetColorProvider());
+  }
 }
 
 void TabView::AddedToWidget() {
@@ -1290,6 +1294,9 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
+  if (old_data.ear_listening != tab_data_.ear_listening) {
+    SchedulePaint();
+  }
   const bool status_changed =
       old_data.wheel_driver != tab_data_.wheel_driver ||
       old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
