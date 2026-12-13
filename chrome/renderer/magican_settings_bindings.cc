@@ -38,7 +38,11 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory) => {
+    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    if (voiceOnly) {
+      return Object.freeze({getWakeModelInventory});
+    }
     if (welcomeResumeOnly) {
       return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
     }
@@ -68,6 +72,7 @@ constexpr char kCreateBridge[] = R"js(
       });
     }
     function withStartup(host) {
+      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
@@ -267,8 +272,12 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool terminal_candidate =
       base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
       chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
+  const bool voice_inventory_candidate =
+      chrome::IsPackagedMagicanUiUrl(url) &&
+      (path == "/settings/voice" || path == "/settings/voice/");
   if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !terminal_candidate && !chrome::IsPackagedWelcomeResumeUrl(url) &&
+      !voice_inventory_candidate && !terminal_candidate &&
+      !chrome::IsPackagedWelcomeResumeUrl(url) &&
       !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
@@ -301,7 +310,7 @@ void SettingsBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
-      false));
+      false, false));
 }
 
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
@@ -318,8 +327,10 @@ void SettingsBindings::OnDestruct() {
   delete this;
 }
 
-void SettingsBindings::Install(bool admitted) {
-  if (!admitted || installed_ || context_.IsEmpty()) {
+void SettingsBindings::Install(bool settings_admitted,
+                               bool wake_inventory_admitted) {
+  if ((!settings_admitted && !wake_inventory_admitted) || installed_ ||
+      context_.IsEmpty()) {
     return;
   }
   v8::Isolate* isolate =
@@ -368,6 +379,10 @@ void SettingsBindings::Install(bool admitted) {
       chrome::IsPackagedMagicanUiUrl(url);
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
+  const bool has_voice_inventory =
+      wake_inventory_admitted || workspace_candidate ||
+      (chrome::IsPackagedMagicanUiUrl(url) &&
+       (url.path() == "/settings" || url.path() == "/settings/"));
 #else
   // The Linux Mojo endpoint only admits Drop. Moving through packaged
   // routes must never turn that admission into the Settings API.
@@ -378,8 +393,10 @@ void SettingsBindings::Install(bool admitted) {
   const bool welcome_resume_only = false;
   const bool terminal_host = false;
   const bool terminal_only = false;
+  const bool has_voice_inventory = false;
 #endif
-  std::array<v8::Local<v8::Value>, 10> args = {
+  const bool voice_only = !settings_admitted && wake_inventory_admitted;
+  std::array<v8::Local<v8::Value>, 12> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -389,7 +406,9 @@ void SettingsBindings::Install(bool admitted) {
       v8::Boolean::New(isolate, welcome_candidate),
       v8::Boolean::New(isolate, welcome_resume_only),
       v8::Boolean::New(isolate, terminal_host),
-      v8::Boolean::New(isolate, terminal_only)};
+      v8::Boolean::New(isolate, terminal_only),
+      v8::Boolean::New(isolate, voice_only),
+      v8::Boolean::New(isolate, has_voice_inventory)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

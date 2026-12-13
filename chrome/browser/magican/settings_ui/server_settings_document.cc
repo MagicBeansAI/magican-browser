@@ -137,7 +137,8 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
   const auto surface = GetDocumentSurface(frame);
   const auto* document =
       AdmittedSettingsDocument::GetForCurrentDocument(&frame);
-  if (!surface || !document || document->surface() != *surface) {
+  if (!surface || *surface == SettingsSurface::kVoiceSettings || !document ||
+      document->surface() != *surface) {
     return false;
   }
 #if BUILDFLAG(IS_MAC)
@@ -175,6 +176,44 @@ class SettingsNavigationObserver final
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
+
+#if BUILDFLAG(IS_MAC)
+// A packaged Settings document can reach Voice through the app router. Use
+// its commit-time stamp only for the wake inventory and recheck the live path.
+bool CanReadWakeInventory(content::RenderFrameHost& frame) {
+  if (!IsPackagedVoiceSettingsFrame(frame)) {
+    return false;
+  }
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  return document &&
+         (document->surface() == SettingsSurface::kServerSettings ||
+          document->surface() == SettingsSurface::kVoiceSettings ||
+          (document->surface() == SettingsSurface::kWorkspace &&
+           CanUseServerSettings(frame)));
+}
+#endif
+
+bool CanBindSettingsDocument(content::RenderFrameHost& frame) {
+#if BUILDFLAG(IS_MAC)
+  if (CanReadWakeInventory(frame)) {
+    return true;
+  }
+#endif
+  return CanUseServerSettings(frame);
+}
+
+bool CanInvokeSettingsCommand(content::RenderFrameHost& frame,
+                              bool wake_inventory) {
+  if (wake_inventory) {
+#if BUILDFLAG(IS_MAC)
+    return CanReadWakeInventory(frame);
+#else
+    return false;
+#endif
+  }
+  return CanUseServerSettings(frame);
+}
 
 #if BUILDFLAG(IS_MAC)
 bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
@@ -246,7 +285,7 @@ class ServerSettingsDocument final
 
   void Probe(ProbeCallback reply) override {
     if (!CanUseServerSettings(render_frame_host())) {
-      std::move(reply).Run(false);
+      FinishProbe(std::move(reply), false);
       return;
     }
 #if BUILDFLAG(IS_MAC)
@@ -268,15 +307,25 @@ class ServerSettingsDocument final
   }
 
   void FinishProbe(ProbeCallback reply, bool allowed) {
-    const bool current = allowed && CanUseServerSettings(render_frame_host());
-    admitted_ |= current;
-    std::move(reply).Run(current);
+    const bool settings = allowed && CanUseServerSettings(render_frame_host());
+#if BUILDFLAG(IS_MAC)
+    const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+#else
+    const bool wake_inventory = false;
+#endif
+    settings_admitted_ |= settings;
+    wake_inventory_admitted_ |= wake_inventory;
+    std::move(reply).Run(settings, wake_inventory);
   }
 
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
-    if (!admitted_ || !CanUseServerSettings(render_frame_host())) {
+    const bool wake_inventory = command == "getWakeModelInventory";
+    const bool admitted = settings_admitted_ ||
+                          (wake_inventory && wake_inventory_admitted_);
+    if (!admitted ||
+        !CanInvokeSettingsCommand(render_frame_host(), wake_inventory)) {
       std::move(reply).Run(kUnavailable);
       return;
     }
@@ -292,8 +341,14 @@ class ServerSettingsDocument final
       return;
     }
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
-                                 weak_factory_.GetWeakPtr(), std::move(reply));
+                                 weak_factory_.GetWeakPtr(), wake_inventory,
+                                 std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    if (wake_inventory) {
+      RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
+                           std::move(finish));
+      return;
+    }
     const auto source = GetDocumentSurface(render_frame_host());
     if (source == SettingsSurface::kLoomHandoff &&
         command != "openLoomRoom") {
@@ -451,15 +506,18 @@ class ServerSettingsDocument final
 #endif
   }
 
-  void Reply(InvokeCallback reply, base::DictValue result) {
-    if (!CanUseServerSettings(render_frame_host())) {
+  void Reply(bool wake_inventory,
+             InvokeCallback reply,
+             base::DictValue result) {
+    if (!CanInvokeSettingsCommand(render_frame_host(), wake_inventory)) {
       std::move(reply).Run(kUnavailable);
       return;
     }
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
 
-  bool admitted_ = false;
+  bool settings_admitted_ = false;
+  bool wake_inventory_admitted_ = false;
   base::WeakPtr<drop_lite::DropLiteDocument> drop_document_;
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };
@@ -476,7 +534,7 @@ void ObserveSettingsNavigation(content::WebContents* contents) {
 void BindServerSettings(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<chrome::mojom::MagicanSettings> receiver) {
-  if (frame && CanUseServerSettings(*frame)) {
+  if (frame && CanBindSettingsDocument(*frame)) {
     base::MakeSelfDeleting<ServerSettingsDocument>(*frame, std::move(receiver));
   }
 }
