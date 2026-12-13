@@ -386,8 +386,8 @@ class LocationBarView
   // A Go · Do · Teach segment was pressed: focuses the box if needed and
   // selects that verb through the omnibox's existing verb state.
   void OnMagicanVerbPressed(size_t verb_index);
-  // Shows the browser-owned Doors document. Does not change the side panel.
-  void OnDoorsPressed();
+  // Opens Lite Home in a new tab so its current destination links are available.
+  void OnHomePressed();
   void OnThisPagePressed();
 
   void SetRunOmniboxContextMenuForTesting(

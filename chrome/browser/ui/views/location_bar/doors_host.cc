@@ -121,7 +121,7 @@ DoorsHost::DoorsHost(BrowserView* browser_view)
 DoorsHost::~DoorsHost() = default;
 
 std::u16string DoorsHost::GetWindowTitle() const {
-  return u"Doors";
+  return u"Home";
 }
 
 views::View* DoorsHost::GetContentsView() {
@@ -147,7 +147,7 @@ void DoorsHost::Open() {
       views::Widget::InitParams::TYPE_WINDOW);
   params.delegate = this;
   params.parent = browser_view_->GetWidget()->GetNativeView();
-  params.name = "Doors";
+  params.name = "Home";
   params.bounds = DoorsBounds(browser_view_);
   widget_->Init(std::move(params));
   if (browser_view_->HasLeftLoomShortcut()) {
@@ -177,7 +177,8 @@ void DoorsHost::LoadDocument() {
   if (!browser_ || !web_view_ || closing_) {
     return;
   }
-  document_url_ = DoorsDocumentUrl();
+  document_url_ =
+      GURL(std::string(chrome::kPackagedMagicanUiOrigin) + "/home");
   last_fragment_.clear();
   if (!web_contents()) {
     Profile* profile = browser_->GetProfile();
