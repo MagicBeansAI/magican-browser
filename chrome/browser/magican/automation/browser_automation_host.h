@@ -182,6 +182,8 @@ class BrowserAutomationHost : public AutomationHost,
   void ProbeContextualAssist(ControlReply reply) override;
   void CaptureTapeFrame(const std::string& lane,
                         const std::string& execution_id,
+                        const std::optional<std::string>& target_id,
+                        std::optional<int64_t> tape_receipt_id,
                         ControlReply reply) override;
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
@@ -193,6 +195,7 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view token) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
+  void OnSelectionSaveReceipt(const std::string& capture_id) override;
   void NoteLaneEnd(const std::string& lane,
                    bool keep_tabs,
                    const std::vector<TabKey>& to_close) override;

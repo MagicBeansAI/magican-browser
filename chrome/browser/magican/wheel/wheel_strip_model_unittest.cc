@@ -147,6 +147,25 @@ TEST(WheelStripModelTest, NeedsYouDoesNotTakeTheWheelOrShowTheGuard) {
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
 
+TEST(WheelStripModelTest, NeedsYouOpensOnlyTheExactRunsItem) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kNeedsYou;
+  input.runs_item_available = true;
+  input.control_connected = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kOpenRuns);
+  EXPECT_EQ(decision.detail, "Nobody is driving this tab.");
+  input.window_active = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.window_active = true;
+  input.control_connected = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.control_connected = true;
+  input.submission_request_id = "guard-item";
+  input.review_available = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kReview);
+}
+
 TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   WheelStripInput input = Driving();
   input.submission_request_id = "req-1";
@@ -161,6 +180,12 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
   input.review_available = true;
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kReview);
+  input.review_revealed = true;
+  const auto revealed = DecideWheelStrip(input);
+  EXPECT_TRUE(revealed.guard);
+  EXPECT_EQ(CallFor(revealed), WheelStripCall::kOpenReview);
+  EXPECT_EQ(revealed.detail,
+            "The tab stays paused while you review in Attention.");
   input.window_active = false;
   EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
   input.window_active = true;

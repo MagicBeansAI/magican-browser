@@ -22,6 +22,7 @@
 #include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
@@ -30,9 +31,14 @@
 
 namespace magican::wheel {
 
-WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
-                                         views::View* parent)
-    : browser_(browser) {
+WheelStripPresenter::WheelStripPresenter(
+    BrowserWindowInterface* browser,
+    views::View* parent,
+    base::RepeatingCallback<bool()> runs_notifier_available,
+    base::RepeatingCallback<void(const std::string&)> open_runs_item)
+    : browser_(browser),
+      runs_notifier_available_(std::move(runs_notifier_available)),
+      open_runs_item_(std::move(open_runs_item)) {
   strip_.SetView(parent->AddChildView(std::make_unique<WheelStripView>(
       base::BindRepeating(&WheelStripPresenter::OnStripCall,
                           weak_factory_.GetWeakPtr()))));
@@ -211,7 +217,8 @@ void WheelStripPresenter::Refresh() {
       if (std::optional<std::string> lane = host->registry().LaneOf(key);
           lane && host->registry().RunIsOpen(*lane)) {
         target_ =
-            WheelStripTarget{key, snapshot.revision, *lane, {}, std::nullopt};
+            WheelStripTarget{key, snapshot.revision, *lane, {}, std::nullopt,
+                             std::nullopt};
         if (const automation::LaneStatus* status =
                 host->registry().observers().GetStatus(*lane)) {
           target_->execution_id = status->execution_id;
@@ -230,6 +237,13 @@ void WheelStripPresenter::Refresh() {
                 !contents->GetController().GetPendingEntry() && profile &&
                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
                 target_->submission_request_id->size() <= 512;
+          } else if (snapshot.driver == WheelDriver::kNeedsYou) {
+            target_->pending_item_id =
+                automation::LaneObservers::ShownPendingItem(status);
+            input.runs_item_available =
+                target_->pending_item_id.has_value() &&
+                !browser_->IsDeleteScheduled() &&
+                runs_notifier_available_.Run();
           }
         }
       }
@@ -240,6 +254,18 @@ void WheelStripPresenter::Refresh() {
     tab_key_.reset();
   }
 
+  auto* page = tab && tab->GetContents()
+                   ? tab->GetContents()->GetPrimaryMainFrame()
+                   : nullptr;
+  input.review_revealed = revealed_review_ && revealed_review_ == target_ &&
+                          page && page->IsActive() &&
+                          review_document_.AsRenderFrameHostIfValid() == page &&
+                          input.review_available && input.window_active &&
+                          input.tab_visible && input.control_connected;
+  if (!input.review_revealed) {
+    revealed_review_.reset();
+    review_document_ = {};
+  }
   decision_ = DecideWheelStrip(input);
   if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
@@ -267,7 +293,28 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
       CallFor(decision_) != requested) {
     return;
   }
+  if (requested == WheelStripCall::kOpenRuns) {
+    if (clicked_target->pending_item_id) {
+      open_runs_item_.Run(*clicked_target->pending_item_id);
+    }
+    return;
+  }
   if (requested == WheelStripCall::kReview) {
+    auto* tab = browser_->GetActiveTabInterface();
+    auto* page = tab && tab->GetContents()
+                     ? tab->GetContents()->GetPrimaryMainFrame()
+                     : nullptr;
+    if (page && page->IsActive()) {
+      revealed_review_ = clicked_target;
+      review_document_ = page->GetWeakDocumentPtr();
+      Refresh();
+    }
+    return;
+  }
+  if (requested == WheelStripCall::kOpenReview) {
+    revealed_review_.reset();
+    review_document_ = {};
+    Refresh();
     if (clicked_target->submission_request_id) {
       // Keep the review in the invoking workspace window, using the engine's
       // exact correlation ID. Only the existing Attention surface answers it.

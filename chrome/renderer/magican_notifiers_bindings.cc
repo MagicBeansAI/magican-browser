@@ -77,6 +77,7 @@ constexpr char kInstall[] = R"js(
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
       supportsSheetBackdrop: true,
+      supportsSavedExcerptDraft: true,
       setHitRegions(revision, rects, sheetBackdrop = false) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
@@ -313,9 +314,11 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
 void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
                                        int32_t source_tab,
                                        uint32_t revision,
-                                       mojom::NotifiersExcerptOriginPtr origin) {
+                                       mojom::NotifiersExcerptOriginPtr origin,
+                                       bool require_scoped_drop) {
   auto event = base::DictValue()
-                   .Set("type", "excerptSaved")
+                   .Set("type", require_scoped_drop ? "excerptSaveReceipt"
+                                                   : "excerptSaved")
                    .Set("excerptId", excerpt_id)
                    .Set("sourceTab", source_tab)
                    .Set("revision", static_cast<double>(revision));
@@ -326,7 +329,9 @@ void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
 }
 
 void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
-                                  int32_t anchor_x) {
+                                  int32_t anchor_x,
+                                  uint32_t revision,
+                                  const std::string& pending_item_id) {
   base::DictValue event;
   event.Set("type", "command");
   switch (command) {
@@ -338,6 +343,11 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
       break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");
+      break;
+    case mojom::NotifiersCommand::kOpenRunsItem:
+      event.Set("command", "openRunsItem");
+      event.Set("revision", static_cast<double>(revision));
+      event.Set("pendingItemId", pending_item_id);
       break;
   }
   event.Set("anchorX", anchor_x);

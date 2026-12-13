@@ -6,6 +6,8 @@ module magican.mojom;
 
 import "chrome/common/magican_thread_binding.mojom";
 
+const uint32 kMaxComposerFloorDockRegions = 3;
+
 enum ComposerSecurity {
   kNeutral,
   kSecure,
@@ -138,6 +140,8 @@ struct ComposerTabState {
   ComposerModePolicy? mode_policy;
   bool drop_mic_available;
   bool drop_mic_recording;
+  // The scoped project proven for a direct, committed localhost document.
+  string? verified_preview_project;
 };
 
 struct ComposerThreadBinding {
@@ -273,6 +277,8 @@ interface ComposerHost {
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
   ReportDockWidth(uint32 css_pixels);
+  // The floor reports up to three separate rectangles: capsule, its attached
+  // sheet, and the run Tape. The standalone panel still reports at most two.
   ReportDockRegions(array<ComposerDockRegion> regions);
   // The floating panel reports whether its composer is expanded.
   ReportPanelExpanded(bool expanded);
@@ -313,4 +319,41 @@ interface ComposerHost {
   // Live execution owned by this exact active tab and open browser lane.
   // Empty when this floor has no live Tape source. This grants no access to it.
   ReadTapeExecution(string tab_revision) => (string execution_id);
+  // The device-local page-text opt-in. Setting needs a user gesture in the
+  // composer, and the answer is the stored value afterwards.
+  ReadPageTextOptIn() => (bool enabled);
+  SetPageTextOptIn(bool enabled) => (bool enabled_now);
+  // The front tab's visible plain text, at most 64 KiB, for the engine's
+  // page-key fingerprint. Empty unless the opt-in is on, the revision is
+  // current, the tab is shareable (http(s), not a no-AI tab, regular
+  // profile), AND the engine Settings selected is on this device (the literal
+  // loopback address) and is the same origin as `engine_origin`, the composer
+  // page's own origin, which is where its ordinary request goes. Non-empty
+  // text comes with a `permit`: an opaque id for exactly this read, pinned to
+  // the route revision, the tab revision and the panel authority it was
+  // admitted under. The page keeps the permit with the text and presents it to
+  // ConfirmPageTextRoute. Both are empty when there is no text. They are
+  // returned to this composer page only and never stored here.
+  ReadPageText(string tab_revision, string engine_origin)
+      => (string text, string permit);
+  // Whether the read that issued `permit` is still admitted: the permit is
+  // held (a route switch or a newer route retires it), the selected engine is
+  // unchanged (same route revision) and still on this device at
+  // `engine_origin`, and the tab revision and panel authority are the ones the
+  // read was admitted under. The composer page asks right before it sends the
+  // text, with exactly the permit that came with it, and drops the text on
+  // false. A stale, unknown or another read's permit is false.
+  ConfirmPageTextRoute(string permit, string engine_origin)
+      => (bool current);
+};
+
+// Browser-owned relay for the current isolated app document. The renderer
+// supplies only operation arguments. The browser owns the engine route and
+// compiled session envelope.
+interface InstalledAppScriptedHost {
+  Open() => (string? entry_url);
+  Relay(string method, uint32 sequence, string request_id, string? target,
+        string payload_json) => (int32 status, string response_json);
+  NoteReload() => (bool live);
+  Close();
 };

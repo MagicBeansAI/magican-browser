@@ -747,9 +747,13 @@ void ToolbarView::Init() {
   }
 }
 
-void ToolbarView::InitWheelStrip(views::View* parent) {
-  wheel_strip_ =
-      std::make_unique<magican::wheel::WheelStripPresenter>(browser_, parent);
+void ToolbarView::InitWheelStrip(
+    views::View* parent,
+    base::RepeatingCallback<bool()> runs_notifier_available,
+    base::RepeatingCallback<void(const std::string&)> open_runs_item) {
+  wheel_strip_ = std::make_unique<magican::wheel::WheelStripPresenter>(
+      browser_, parent, std::move(runs_notifier_available),
+      std::move(open_runs_item));
 }
 
 views::View* ToolbarView::wheel_strip_view() const {

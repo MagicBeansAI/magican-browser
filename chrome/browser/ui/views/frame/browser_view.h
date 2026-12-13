@@ -999,6 +999,8 @@ class BrowserView : public BrowserWindow,
   void UpdateNotifiersCapture();
 #endif
 #endif
+  bool CanOpenRunsNotifier() const;
+  void OpenRunsNotifierItem(const std::string& pending_item_id);
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
 #if BUILDFLAG(IS_MAC)
   void OnMagicanStartupStateChanged(uintptr_t profile_key, bool auth_lost);

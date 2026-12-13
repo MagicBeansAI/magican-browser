@@ -714,7 +714,7 @@ void LocationBarView::Init() {
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
     this_page_button_ = AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&LocationBarView::OnThisPagePressed,
-                            base::Unretained(this)),
+                            base::Unretained(this), /*from_glance=*/false),
         u"¶"));
     this_page_button_->SetTooltipText(u"This page");
     this_page_button_->GetViewAccessibility().SetName(u"This page");
@@ -1166,13 +1166,28 @@ void LocationBarView::SetComposerTopRow(
     row->SetMainAxisAlignment(views::BoxLayout::MainAxisAlignment::kCenter);
     row->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     row->SetBetweenChildSpacing(6);
-    auto* label =
-        row->AddChildView(std::make_unique<views::Label>(u"On this page"));
-    label->SetSubpixelRenderingEnabled(false);
-    label->SetEnabledColor(kColorOmniboxTextDimmed);
-    const gfx::FontList font = label->font_list();
-    label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
-                                   gfx::Font::Weight::BOLD));
+    if (this_page_button_) {
+      composer_glance_page_ =
+          row->AddChildView(std::make_unique<views::LabelButton>(
+              base::BindRepeating(&LocationBarView::OnThisPagePressed,
+                                  base::Unretained(this),
+                                  /*from_glance=*/true),
+              u"On this page", CONTEXT_OMNIBOX_PRIMARY));
+      composer_glance_page_->SetTextSubpixelRenderingEnabled(false);
+      composer_glance_page_->SetLabelStyle(views::style::STYLE_CAPTION_BOLD);
+      composer_glance_page_->SetEnabledTextColors(kColorOmniboxText);
+      composer_glance_page_->SetBorder(
+          views::CreateEmptyBorder(gfx::Insets::VH(0, 4)));
+      composer_glance_page_->SetTooltipText(u"This page");
+    } else {
+      auto* label =
+          row->AddChildView(std::make_unique<views::Label>(u"On this page"));
+      label->SetSubpixelRenderingEnabled(false);
+      label->SetEnabledColor(kColorOmniboxTextDimmed);
+      const gfx::FontList font = label->font_list();
+      label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
+                                     gfx::Font::Weight::BOLD));
+    }
     composer_glance_read_time_ =
         row->AddChildView(std::make_unique<views::Label>());
     composer_glance_read_time_->SetSubpixelRenderingEnabled(false);
@@ -1507,6 +1522,11 @@ void LocationBarView::UpdateComposerGlanceReadingTime() {
   auto* contents = GetWebContents();
   auto* frame =
       CanReadComposerGlance(contents) ? contents->GetPrimaryMainFrame() : nullptr;
+  if (composer_glance_page_) {
+    auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+    composer_glance_page_->SetEnabled(
+        frame && browser_view && browser_view->HasNotifiersOverlay());
+  }
   const std::string url =
       frame ? frame->GetLastCommittedURL().spec() : std::string();
   if (composer_glance_read_target_.AsRenderFrameHostIfValid() == frame &&
@@ -2081,7 +2101,7 @@ void LocationBarView::Layout(PassKey) {
         capsule_space.x(), capsule_space.width(), page_axis,
         ComposerLinkViewWidths(controls), host_width,
         composer_identity_->GetPreferredSize().width() - host_width,
-        /*minimum_host_width=*/154);
+        magican::kLinkViewHostFloor);
     const gfx::Rect content = set_capsule(row.capsule);
     for (size_t i = 0; i < controls.size(); ++i) {
       controls[i].first->SetBounds(row.controls[i].x, content.y(),
@@ -3450,9 +3470,25 @@ void LocationBarView::OnHomePressed() {
   magican::DoorsHost::Show(browser_);
 }
 
-void LocationBarView::OnThisPagePressed() {
+void LocationBarView::OnThisPagePressed(bool from_glance) {
+  auto* anchor =
+      from_glance ? composer_glance_page_.get() : this_page_button_.get();
+  if (!anchor || !anchor->IsDrawn()) {
+    return;
+  }
+  if (from_glance) {
+    auto* contents = GetWebContents();
+    if (!CanReadComposerGlance(contents)) {
+      return;
+    }
+    auto* frame = contents->GetPrimaryMainFrame();
+    if (frame != composer_glance_target_.AsRenderFrameHostIfValid() ||
+        frame->GetLastCommittedURL().spec() != composer_glance_url_) {
+      return;
+    }
+  }
   if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    browser_view->OpenThisPageNotifiers(this_page_button_->GetBoundsInScreen());
+    browser_view->OpenThisPageNotifiers(anchor->GetBoundsInScreen());
   }
 }
 

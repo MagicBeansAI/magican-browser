@@ -41,7 +41,9 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
@@ -94,6 +96,8 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "net/base/ip_endpoint.h"
+#include "net/base/proxy_chain.h"
 #include "services/network/public/cpp/resource_request_body.h"
 #include "third_party/blink/public/common/chrome_debug_urls.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
@@ -550,6 +554,9 @@ class ComposerDocument final
       public content::WebContentsObserver,
       public TabStripModelObserver,
       public BrowserCollectionObserver,
+#if BUILDFLAG(IS_MAC)
+      public automation::LaneStatusObserver,
+#endif
       public AutocompleteController::Observer {
  public:
   ComposerDocument(content::RenderFrameHost& frame,
@@ -596,6 +603,21 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void ReadTapeExecution(const std::string& tab_revision,
                          ReadTapeExecutionCallback reply) override;
+  void ReadPageTextOptIn(ReadPageTextOptInCallback reply) override;
+  void SetPageTextOptIn(bool enabled, SetPageTextOptInCallback reply) override;
+  void ReadPageText(const std::string& tab_revision,
+                    const std::string& engine_origin,
+                    ReadPageTextCallback reply) override;
+  void ConfirmPageTextRoute(const std::string& permit,
+                            const std::string& engine_origin,
+                            ConfirmPageTextRouteCallback reply) override;
+#if BUILDFLAG(IS_MAC)
+  void ObserveTapeRuns(automation::BrowserAutomationHost& host);
+  void OnLaneStatusChanged(const automation::LaneStatus& status) override;
+  void OnLaneRunOpened(const std::string& lane) override;
+  void OnLaneRunEnded(const std::string& lane) override;
+  void OnLaneRevoked(const std::string& lane) override;
+#endif
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -623,6 +645,64 @@ class ComposerDocument final
                          std::optional<FeedAuthority> authority,
                          std::unique_ptr<ThreadBindingCapture> capture,
                          std::optional<base::DictValue> metadata);
+  // Whether `tab` may hand its visible text to the engine's fingerprint now:
+  // the opt-in is on, this is a regular profile (never private or guest), and
+  // the tab is shareable and not a no-AI tab.
+  bool PageTextAdmitted(content::WebContents& tab);
+  // The page-text checks that must hold at every step: the tab, the revision,
+  // the panel authority, the opt-in and the privacy state.
+  bool PageTextStillCurrent(const std::string& revision,
+                            const std::optional<FeedAuthority>& authority,
+                            const base::WeakPtr<content::WebContents>& tab);
+  // Step 2: the selected engine route was read off the UI thread. The route
+  // must be on this device and the composer page's own origin (see
+  // menus::PageTextRouteFence) before the script may run. Admitting it issues
+  // this read's own permit, and the same permit is carried to Step 4 and
+  // returned with the text.
+  void ReadPageTextOnRoute(ReadPageTextCallback reply,
+                           std::string revision,
+                           std::string engine_origin,
+                           std::optional<FeedAuthority> authority,
+                           base::WeakPtr<content::WebContents> tab,
+                           std::optional<edge::SelectedEngineRoute> route);
+  // Step 3: the script answered. The route is read again before release.
+  void FinishPageText(ReadPageTextCallback reply,
+                      std::string permit,
+                      std::string revision,
+                      std::string engine_origin,
+                      std::optional<FeedAuthority> authority,
+                      base::WeakPtr<content::WebContents> tab,
+                      std::optional<base::DictValue> answer);
+  // Step 4: the text leaves only if the route is still the one this read's
+  // permit was admitted under.
+  void ReleasePageText(ReadPageTextCallback reply,
+                       std::string text,
+                       std::string permit,
+                       std::string revision,
+                       std::string engine_origin,
+                       std::optional<FeedAuthority> authority,
+                       base::WeakPtr<content::WebContents> tab,
+                       std::optional<edge::SelectedEngineRoute> route);
+  void FinishConfirmPageTextRoute(
+      ConfirmPageTextRouteCallback reply,
+      std::string permit,
+      std::string engine_origin,
+      std::optional<edge::SelectedEngineRoute> route);
+  // The routes page-text reads were admitted under, one permit per read, for
+  // this document. A route switch, a failed admit and teardown retire them.
+  menus::PageTextRouteFence page_text_route_;
+  // What each live permit was also admitted under: the tab revision and the
+  // panel authority of its read. Kept in step with `page_text_route_`.
+  struct PageTextPin {
+    std::string tab_revision;
+    std::optional<FeedAuthority> authority;
+  };
+  std::map<std::string, PageTextPin> page_text_pins_;
+  void ClearPageTextPermits();
+  // Whether `permit` is held and still pinned to the current tab revision and
+  // panel authority, with the opt-in and privacy state intact.
+  bool PageTextPermitCurrent(const std::string& permit,
+                             const base::WeakPtr<content::WebContents>& tab);
   struct OfferedContextTab {
     std::string token;
     content::WeakDocumentPtr document;
@@ -778,6 +858,13 @@ class ComposerDocument final
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
 #if BUILDFLAG(IS_MAC)
+  void ResolveCommittedPreview(content::NavigationHandle& navigation);
+  struct CommittedPreview {
+    content::WeakDocumentPtr document;
+    scoped_refptr<startup::WorkspaceWindowSession> workspace;
+    std::string project;
+  };
+  std::optional<CommittedPreview> committed_preview_;
   struct RecoveryTicket {
     std::string supervisor_generation;
     std::string token;
@@ -845,6 +932,17 @@ class ComposerDocument final
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
 #if BUILDFLAG(IS_MAC)
+  struct TapeRun {
+    automation::TabKey tab;
+    base::UnguessableToken revision;
+    FeedAuthority authority;
+    std::string lane;
+    std::string execution_id;
+    bool ended = false;
+  };
+  std::optional<TapeRun> tape_run_;
+  bool observing_tape_runs_ = false;
+  base::CallbackListSubscription tape_control_subscription_;
   base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
   base::CallbackListSubscription drop_mic_subscription_;
 #endif
@@ -858,6 +956,15 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
+#if BUILDFLAG(IS_MAC)
+  tape_control_subscription_ = {};
+  if (observing_tape_runs_) {
+    if (auto* host = automation::GetBrowserAutomationHost()) {
+      host->registry().observers().RemoveStatusObserver(this);
+    }
+  }
+#endif
+  ClearPageTextPermits();
   DisconnectClient();
 }
 
@@ -1246,6 +1353,18 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     drop_mic_recording = mic->capturing();
   }
 #endif
+  std::optional<std::string> preview_project;
+#if BUILDFLAG(IS_MAC)
+  if (!session->IsPanel() && session->browser && committed_preview_ &&
+      !pending_mode_navigation_ && CanSharePageContext(*tab) &&
+      committed_preview_->document.AsRenderFrameHostIfValid() ==
+          tab->GetPrimaryMainFrame() &&
+      startup::WorkspaceSessionForWindow(*session->browser) ==
+          committed_preview_->workspace &&
+      committed_preview_->workspace->current()) {
+    preview_project = committed_preview_->project;
+  }
+#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1272,7 +1391,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       !session->IsPanel() && CanSharePageContext(*tab) &&
           CanCaptureThreadBinding(*tab),
-      std::move(policy), drop_mic_available, drop_mic_recording);
+      std::move(policy), drop_mic_available, drop_mic_recording,
+      std::move(preview_project));
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -1496,33 +1616,303 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
                               tab_revision_.ToString(), std::move(authority)));
 }
 
+bool ComposerDocument::PageTextAdmitted(content::WebContents& tab) {
+  auto* profile = GetProfile();
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+         profile->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn) &&
+         CanSharePageContext(tab) && CanCaptureThreadBinding(tab);
+}
+
+void ComposerDocument::ReadPageTextOptIn(ReadPageTextOptInCallback reply) {
+  auto* session = CurrentSession();
+  std::move(reply).Run(
+      session && session->IsInteractive() &&
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn));
+}
+
+void ComposerDocument::SetPageTextOptIn(bool enabled,
+                                        SetPageTextOptInCallback reply) {
+  auto* session = CurrentSession();
+  if (session && HasUserAction()) {
+    GetProfile()->GetPrefs()->SetBoolean(prefs::kMagicanPageTextOptIn, enabled);
+  }
+  std::move(reply).Run(
+      session && session->IsInteractive() &&
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kMagicanPageTextOptIn));
+}
+
+namespace {
+
+// Reads the engine Settings selected, and its route revision, off the UI
+// thread: it is a blocking file read under the settings lock.
+void ReadSelectedEngineRoute(
+    base::OnceCallback<void(std::optional<edge::SelectedEngineRoute>)> done) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&edge::ReadSelectedSettingsEngineRoute), std::move(done));
+}
+
+}  // namespace
+
+bool ComposerDocument::PageTextStillCurrent(
+    const std::string& revision,
+    const std::optional<FeedAuthority>& authority,
+    const base::WeakPtr<content::WebContents>& tab) {
+  auto* session = CurrentSession();
+  return session && session->IsInteractive() && tab && ActiveTab() == tab.get() &&
+         revision == tab_revision_.ToString() &&
+         MatchesPanelContextAuthority(authority) && PageTextAdmitted(*tab);
+}
+
+void ComposerDocument::ReadPageText(const std::string& tab_revision,
+                                    const std::string& engine_origin,
+                                    ReadPageTextCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  auto authority = PanelContextAuthority();
+  // An empty answer means "no text": the opt-in is off, the page is not
+  // shareable, the revision moved on, or the engine is not on this device.
+  // Nothing here tells the page which.
+  if (!session || !session->IsInteractive() || !source ||
+      tab_revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority) || !PageTextAdmitted(*source) ||
+      engine_origin.empty() || engine_origin.size() > 2048) {
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  ReadSelectedEngineRoute(base::BindOnce(
+      &ComposerDocument::ReadPageTextOnRoute, weak_factory_.GetWeakPtr(),
+      std::move(reply), tab_revision, engine_origin, std::move(authority),
+      source->GetWeakPtr()));
+}
+
+void ComposerDocument::ReadPageTextOnRoute(
+    ReadPageTextCallback reply,
+    std::string revision,
+    std::string engine_origin,
+    std::optional<FeedAuthority> authority,
+    base::WeakPtr<content::WebContents> tab,
+    std::optional<edge::SelectedEngineRoute> route) {
+  // The destination fence: raw page text is read only when the selected
+  // engine is on this device and is the origin the composer page sends to.
+  if (!route || !PageTextStillCurrent(revision, authority, tab)) {
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  std::string permit =
+      page_text_route_.Admit(route->url, route->revision, engine_origin);
+  if (permit.empty()) {
+    ClearPageTextPermits();
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  // The fence retired the permits of any other route; keep the pins in step
+  // and pin this read's tab revision and panel authority.
+  std::erase_if(page_text_pins_, [&](const auto& pin) {
+    return !page_text_route_.Knows(pin.first);
+  });
+  page_text_pins_[permit] = PageTextPin{revision, authority};
+  menus::RunAssistScriptInFrame(
+      tab->GetPrimaryMainFrame(), menus::AssistScript::kPageText,
+      menus::kPageTextTimeout,
+      base::BindOnce(&ComposerDocument::FinishPageText,
+                     weak_factory_.GetWeakPtr(), std::move(reply), permit,
+                     revision, engine_origin, authority, tab),
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> self,
+             base::WeakPtr<content::WebContents> tab,
+             const std::string& revision,
+             const std::optional<FeedAuthority>& authority) {
+            return self && self->PageTextStillCurrent(revision, authority, tab);
+          },
+          weak_factory_.GetWeakPtr(), tab, revision, authority));
+}
+
+void ComposerDocument::FinishPageText(ReadPageTextCallback reply,
+                                      std::string permit,
+                                      std::string revision,
+                                      std::string engine_origin,
+                                      std::optional<FeedAuthority> authority,
+                                      base::WeakPtr<content::WebContents> tab,
+                                      std::optional<base::DictValue> answer) {
+  // Check again after the script ran: the tab, the revision, the opt-in and
+  // the privacy state must all still hold before any text is released.
+  if (!answer || !PageTextStillCurrent(revision, authority, tab)) {
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  std::string text = menus::BoundedPageText(answer);
+  if (text.empty()) {
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  ReadSelectedEngineRoute(base::BindOnce(
+      &ComposerDocument::ReleasePageText, weak_factory_.GetWeakPtr(),
+      std::move(reply), std::move(text), std::move(permit), std::move(revision),
+      std::move(engine_origin), std::move(authority), std::move(tab)));
+}
+
+void ComposerDocument::ReleasePageText(
+    ReadPageTextCallback reply,
+    std::string text,
+    std::string permit,
+    std::string revision,
+    std::string engine_origin,
+    std::optional<FeedAuthority> authority,
+    base::WeakPtr<content::WebContents> tab,
+    std::optional<edge::SelectedEngineRoute> route) {
+  // A route switch while the script ran drops the text: this read's own
+  // permit must still be held, the selected engine must still be the
+  // on-device one it saw, at the same route revision, and the tab revision
+  // and panel authority must be the ones it was admitted under. A newer read
+  // on a newer route does not revive it.
+  if (!route || !PageTextStillCurrent(revision, authority, tab) ||
+      !PageTextPermitCurrent(permit, tab) ||
+      !page_text_route_.Confirm(permit, route->url, route->revision,
+                                engine_origin)) {
+    std::move(reply).Run(std::string(), std::string());
+    return;
+  }
+  std::move(reply).Run(std::move(text), std::move(permit));
+}
+
+void ComposerDocument::ClearPageTextPermits() {
+  page_text_route_.Clear();
+  page_text_pins_.clear();
+}
+
+bool ComposerDocument::PageTextPermitCurrent(
+    const std::string& permit,
+    const base::WeakPtr<content::WebContents>& tab) {
+  auto pin = page_text_pins_.find(permit);
+  return pin != page_text_pins_.end() && page_text_route_.Knows(permit) &&
+         PageTextStillCurrent(pin->second.tab_revision, pin->second.authority,
+                              tab);
+}
+
+void ComposerDocument::ConfirmPageTextRoute(
+    const std::string& permit,
+    const std::string& engine_origin,
+    ConfirmPageTextRouteCallback reply) {
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (!session || !session->IsInteractive() || !source ||
+      !PageTextAdmitted(*source) || permit.empty() || permit.size() > 32 ||
+      engine_origin.empty() || engine_origin.size() > 2048 ||
+      !PageTextPermitCurrent(permit, source->GetWeakPtr())) {
+    std::move(reply).Run(false);
+    return;
+  }
+  ReadSelectedEngineRoute(base::BindOnce(
+      &ComposerDocument::FinishConfirmPageTextRoute,
+      weak_factory_.GetWeakPtr(), std::move(reply), permit, engine_origin));
+}
+
+void ComposerDocument::FinishConfirmPageTextRoute(
+    ConfirmPageTextRouteCallback reply,
+    std::string permit,
+    std::string engine_origin,
+    std::optional<edge::SelectedEngineRoute> route) {
+  // The route was re-read off the thread, so the permit is checked again: a
+  // route switch or a newer read can have retired it meanwhile.
+  auto* source = ActiveTab();
+  std::move(reply).Run(
+      route && source && PageTextPermitCurrent(permit, source->GetWeakPtr()) &&
+      page_text_route_.Confirm(permit, route->url, route->revision,
+                               engine_origin));
+}
+
 void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
                                          ReadTapeExecutionCallback reply) {
 #if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (session && !session->IsPanel() && session->IsInteractive() &&
-      session->browser && !session->browser->IsDeleteScheduled() && source &&
-      tab_revision == tab_revision_.ToString() &&
-      CanSharePageContext(*source) &&
-      LiveFeedAuthority(*session->browser).has_value()) {
+      session->browser && !session->browser->IsDeleteScheduled() &&
+      session->browser->IsActive() && source &&
+      tab_revision == tab_revision_.ToString() && CanSharePageContext(*source)) {
+    auto authority = LiveFeedAuthority(*session->browser);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
     auto* host = automation::GetBrowserAutomationHost();
-    if (tab && tab->IsVisible() && host && host->HasControlConnection()) {
+    if (authority && tab && tab->IsVisible() && host &&
+        host->HasControlConnection()) {
+      ObserveTapeRuns(*host);
       auto& registry = host->registry();
-      const auto lane = registry.LaneOf(tab->GetHandle().raw_value());
+      const auto tab_key = tab->GetHandle().raw_value();
+      const auto lane = registry.LaneOf(tab_key);
       if (lane && registry.RunIsOpen(*lane)) {
         const auto* status = registry.observers().GetStatus(*lane);
-        if (status && !status->execution_id.empty()) {
+        if (status && !status->execution_id.empty() &&
+            status->execution_id.size() <= 256) {
+          tape_run_ = TapeRun{tab_key, tab_revision_, std::move(*authority),
+                             *lane, status->execution_id};
           std::move(reply).Run(status->execution_id);
           return;
         }
+      } else if (tape_run_ && tape_run_->ended && tape_run_->tab == tab_key &&
+                 tape_run_->revision == tab_revision_ &&
+                 tape_run_->authority == *authority &&
+                 (!lane || *lane == tape_run_->lane)) {
+        // closeLane removes a kept tab from the live lane registry. Preserve
+        // the exact record the floor already admitted, so the scoped engine
+        // reads its terminal state and offers that run's Branch and Keep.
+        std::move(reply).Run(tape_run_->execution_id);
+        return;
       }
+      tape_run_.reset();
     }
   }
 #endif
   std::move(reply).Run(std::string());
 }
+
+#if BUILDFLAG(IS_MAC)
+void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) {
+  if (observing_tape_runs_) {
+    return;
+  }
+  host.registry().observers().AddStatusObserver(this);
+  observing_tape_runs_ = true;
+  tape_control_subscription_ = host.AddControlConnectionObserver(
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> document, bool connected) {
+            if (document && !connected) {
+              document->tape_run_.reset();
+            }
+          },
+          weak_factory_.GetWeakPtr()));
+}
+
+void ComposerDocument::OnLaneStatusChanged(const automation::LaneStatus& status) {
+  if (tape_run_ && tape_run_->lane == status.lane &&
+      tape_run_->execution_id != status.execution_id) {
+    tape_run_.reset();
+  }
+}
+
+void ComposerDocument::OnLaneRunOpened(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane) {
+    tape_run_.reset();
+  }
+}
+
+void ComposerDocument::OnLaneRunEnded(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane) {
+    tape_run_->ended = true;
+  }
+}
+
+void ComposerDocument::OnLaneRevoked(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane && !tape_run_->ended) {
+    tape_run_.reset();
+  }
+}
+#endif
 
 void ComposerDocument::ArmSelection(const std::string& tab_revision,
                                     ArmSelectionCallback reply) {
@@ -1814,6 +2204,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
       session && session->browser.get() == browser) {
 #if BUILDFLAG(IS_MAC)
     RevokeRecoveryTicket();
+    tape_run_.reset();
 #endif
     ResolveFeedConversation(false);
   }
@@ -1827,6 +2218,8 @@ void ComposerDocument::InvalidateContext() {
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
+  tape_run_.reset();
+  committed_preview_.reset();
 #endif
   selection_armed_revision_.clear();
   selection_authority_.reset();
@@ -2748,8 +3141,10 @@ void ComposerDocument::ReportDockWidth(uint32_t css_pixels) {
 
 void ComposerDocument::ReportDockRegions(
     std::vector<mojom::ComposerDockRegionPtr> regions) {
-  if (auto* session = CurrentSession(); session && session->dock_regions &&
-                                        regions.size() <= 2) {
+  if (auto* session = CurrentSession();
+      session && session->dock_regions &&
+      regions.size() <=
+          (session->IsPanel() ? 2u : mojom::kMaxComposerFloorDockRegions)) {
     session->dock_regions.Run(std::move(regions));
   }
 }
@@ -3129,10 +3524,81 @@ void ComposerDocument::DidFinishNavigation(
     }
     if (navigation->HasCommitted()) {
       InvalidateContext();
+#if BUILDFLAG(IS_MAC)
+      ResolveCommittedPreview(*navigation);
+#endif
     }
     PublishState();
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void ComposerDocument::ResolveCommittedPreview(
+    content::NavigationHandle& navigation) {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->browser ||
+      navigation.IsSameDocument() || navigation.IsErrorPage() ||
+      navigation.WasResponseCached() || !navigation.NetworkAccessed() ||
+      pending_mode_navigation_) {
+    return;
+  }
+  const GURL& preview_url = navigation.GetURL();
+  if (!preview_url.SchemeIsHTTPOrHTTPS() || preview_url.host() != "localhost" ||
+      preview_url.has_username() || preview_url.has_password()) {
+    return;
+  }
+  const auto proxy = navigation.GetProxyChain();
+  const auto peer = navigation.GetSocketAddress();
+  if (!proxy.IsValid() || !proxy.is_direct() || !peer.address().IsLoopback() ||
+      peer.port() != preview_url.EffectiveIntPort()) {
+    return;
+  }
+  auto workspace = startup::WorkspaceSessionForWindow(*session->browser);
+  auto* frame = navigation.GetRenderFrameHost();
+  auto* tab = ActiveTab();
+  if (!workspace || !frame || !tab || frame != tab->GetPrimaryMainFrame() ||
+      !CanSharePageContext(*tab)) {
+    return;
+  }
+  const auto origin = url::Origin::Create(preview_url).GetURL();
+  const auto started =
+      base::Time::Now() - (base::TimeTicks::Now() - navigation.NavigationStart());
+  auto lookup = base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
+         GURL origin, base::Time started) {
+        return LookupCommittedVibeDevPreview(*workspace, origin, started);
+      },
+      workspace, origin, started);
+  auto apply = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> self,
+         scoped_refptr<startup::WorkspaceWindowSession> workspace,
+         content::WeakDocumentPtr document, base::UnguessableToken revision,
+         std::optional<std::string> project) {
+        if (!self || !project || self->tab_revision_ != revision ||
+            !workspace->current()) {
+          return;
+        }
+        auto* session = self->CurrentSession();
+        auto* frame = document.AsRenderFrameHostIfValid();
+        auto* tab = self->ActiveTab();
+        if (!session || !session->browser || !frame || !frame->IsActive() ||
+            !tab || tab->GetPrimaryMainFrame() != frame ||
+            !CanSharePageContext(*tab) ||
+            startup::WorkspaceSessionForWindow(*session->browser) != workspace) {
+          return;
+        }
+        self->committed_preview_ = CommittedPreview{
+            std::move(document), std::move(workspace), std::move(*project)};
+        self->PublishState();
+      },
+      weak_factory_.GetWeakPtr(), std::move(workspace),
+      frame->GetWeakDocumentPtr(), tab_revision_);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                  base::TaskPriority::USER_VISIBLE},
+      std::move(lookup), std::move(apply));
+}
+#endif
 
 void ComposerDocument::DidStartLoading() {
   PublishState();

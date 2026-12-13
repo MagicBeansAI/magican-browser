@@ -91,16 +91,20 @@ class MagicanNotifiersView : public views::WebView,
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
-  base::CallbackListSubscription ObserveCommands(
-      base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
-  bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
+  using CommandCallback = base::RepeatingCallback<void(
+      mojom::NotifiersCommand, int, uint32_t, const std::string&)>;
+  base::CallbackListSubscription ObserveCommands(CommandCallback cb);
+  bool SendCommand(mojom::NotifiersCommand command,
+                   int anchor_x = 0,
+                   const std::string& pending_item_id = {});
   base::CallbackListSubscription ObserveExcerptSaves(
       base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)> cb);
+                                   const std::optional<gfx::Point>&, bool)> cb);
   void NotifyExcerptSaved(
       const std::string& excerpt_id,
       int32_t source_tab,
-      const std::optional<gfx::Rect>& selection_screen_bounds);
+      const std::optional<gfx::Rect>& selection_screen_bounds,
+      bool require_scoped_drop);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions,
@@ -146,10 +150,11 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
   base::RepeatingClosureList geometry_observers_;
-  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
+  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
+                                   const std::string&)>
       command_observers_;
   base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)>
+                                   const std::optional<gfx::Point>&, bool)>
       excerpt_save_observers_;
   base::circular_deque<std::string> recent_excerpt_saves_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};

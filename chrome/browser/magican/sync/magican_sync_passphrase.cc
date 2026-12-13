@@ -20,7 +20,9 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
 #include "components/sync/base/passphrase_enums.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_service_observer.h"
@@ -32,9 +34,11 @@ namespace {
 
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
-// The types the user left on. Passwords, history and PRIORITY_PREFERENCES are
-// not represented here and cannot be selected (design §6, C1's fork rule).
-syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
+// The types the user left on. History also needs explicit opt-in and both
+// encrypted types in the active Nigori policy.
+syncer::UserSelectableTypeSet EnabledUserTypes(
+    const PrefService& prefs,
+    const syncer::SyncUserSettings& settings) {
   syncer::UserSelectableTypeSet types;
   if (prefs.GetBoolean(kSyncBookmarksPref)) {
     types.Put(syncer::UserSelectableType::kBookmarks);
@@ -44,6 +48,11 @@ syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
   }
   if (prefs.GetBoolean(kSyncPreferencesPref)) {
     types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+      settings.GetAllEncryptedDataTypes().HasAll(
+          syncer::kMagicanEncryptedHistoryTypes)) {
+    types.Put(syncer::UserSelectableType::kHistory);
   }
   return types;
 }
@@ -70,6 +79,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
                                             base::Unretained(this)));
     pref_registrar_.Add(
         kPairedBookmarkJoinPref,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncHistory,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
@@ -118,7 +130,7 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     if (decrypted) {
       const auto& pending = prefs.GetDict(kPairedBookmarkJoinPref);
       if (pending.empty()) {
-        types = EnabledUserTypes(prefs);
+        types = EnabledUserTypes(prefs, *settings);
       } else if (staged_bookmark_sync_) {
         types.Put(syncer::UserSelectableType::kBookmarks);
       }

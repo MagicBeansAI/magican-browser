@@ -166,12 +166,18 @@ void OnSaveContext(MenuClick click,
                     "secure, so the selection was not saved";
     return;
   }
-  std::optional<base::DictValue> payload = BuildNotesPayload(
-      click, base::Uuid::GenerateRandomV4().AsLowercaseString());
+  const std::string capture_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  std::optional<base::DictValue> payload = BuildNotesPayload(click, capture_id);
   if (!payload) {
     return;
   }
   AutomationLink* link = GetAutomationLink();
+  const auto* text = payload->FindString("text");
+  if (link && text && link->HasVerifiedControlConnection() &&
+      TrackSelectionSaveReceipt(*frame, capture_id, *text)) {
+    payload->Set("receipt_requested", true);
+  }
   if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
     LOG(WARNING) << "magican menus: no Magician control connection took the "
                     "event, so the selection was not saved to Notes";

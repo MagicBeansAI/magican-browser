@@ -138,7 +138,10 @@ const voicePreview = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
-    join: Object.freeze({findEngine: () => invoke('findJoinEngine')}),
+    join: Object.freeze({
+      findEngine: () => invoke('findJoinEngine'),
+      checkApproval: () => invoke('checkJoinApproval'),
+    }),
     speech,
     voicePreview,
     pairedSyncBinding: Object.freeze({

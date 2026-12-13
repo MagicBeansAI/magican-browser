@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include "base/apple/scoped_cftyperef.h"
 #include "base/callback_list.h"
@@ -28,6 +29,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/viz/common/frame_sinks/copy_output_result.h"
+#include "content/public/browser/commit_deferring_condition.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -37,6 +39,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "net/base/net_errors.h"
 #include "skia/ext/skia_utils_mac.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/geometry/rect.h"
@@ -61,6 +64,7 @@ namespace magican::startup {
 namespace {
 
 constexpr auto kCopyTimeout = base::Milliseconds(200);
+constexpr auto kMaxFadeCommitWait = base::Milliseconds(64);
 constexpr auto kNavigationTimeout = base::Seconds(5);
 constexpr auto kPaintTimeout = base::Milliseconds(400);
 constexpr auto kRevealDuration = base::Milliseconds(450);
@@ -139,8 +143,8 @@ class VibeDevNavigationTransition
            tabs::TabInterface::DetachReason) { fade->Reset(); },
         base::Unretained(this)));
 
-    // Stage one browser-owned image. It never leaves AppKit and never holds
-    // navigation open. An unavailable or late frame drops the effect.
+    // Stage one browser-owned image. A fast reduced-motion commit may wait
+    // briefly for this copy. Other navigations keep their normal timing.
     timeout_.Start(FROM_HERE, kNavigationTimeout, this,
                    &VibeDevNavigationTransition::Reset);
     view->CopyFromSurfaceSecure(
@@ -148,6 +152,27 @@ class VibeDevNavigationTransition
         base::BindPostTaskToCurrentDefault(
             base::BindOnce(&VibeDevNavigationTransition::OnSnapshot,
                            weak_factory_.GetWeakPtr())));
+  }
+
+  bool IsWaitingForReducedSnapshot(content::NavigationHandle& navigation) const {
+    return reduced_motion_ && !snapshot_ && !resume_commit_ &&
+           navigation_ == navigation.GetNavigationId() &&
+           navigation.GetNetErrorCode() == net::OK && HasCurrentOwner() &&
+           source_document_.AsRenderFrameHostIfValid() ==
+               web_contents()->GetPrimaryMainFrame();
+  }
+
+  bool WaitForReducedSnapshot(content::NavigationHandle& navigation,
+                              base::OnceClosure resume) {
+    if (!IsWaitingForReducedSnapshot(navigation)) {
+      return false;
+    }
+    // Never complete reentrantly from snapshot or teardown. The navigation's
+    // own weak continuation is harmless after cancellation.
+    resume_commit_ = base::BindPostTaskToCurrentDefault(std::move(resume));
+    commit_wait_.Start(FROM_HERE, kMaxFadeCommitWait, this,
+                       &VibeDevNavigationTransition::Reset);
+    return true;
   }
 
  private:
@@ -179,6 +204,7 @@ class VibeDevNavigationTransition
       return;
     }
     snapshot_ = skia::SkBitmapToNSImage(result->bitmap);
+    ReleaseCommit();
   }
 
   void DidStartNavigation(content::NavigationHandle* navigation) override {
@@ -324,6 +350,13 @@ class VibeDevNavigationTransition
 
   void WebContentsDestroyed() override { Reset(); }
 
+  void ReleaseCommit() {
+    commit_wait_.Stop();
+    if (resume_commit_) {
+      std::move(resume_commit_).Run();
+    }
+  }
+
   void Reset() {
     timeout_.Stop();
     weak_factory_.InvalidateWeakPtrs();
@@ -343,6 +376,7 @@ class VibeDevNavigationTransition
     inactive_ = {};
     session_.reset();
     window_.reset();
+    ReleaseCommit();
   }
 
   base::WeakPtr<BrowserWindowInterface> window_;
@@ -360,6 +394,8 @@ class VibeDevNavigationTransition
   bool reduced_motion_ = false;
   bool animating_ = false;
   base::OneShotTimer timeout_;
+  base::OneShotTimer commit_wait_;
+  base::OnceClosure resume_commit_;
   base::WeakPtrFactory<VibeDevNavigationTransition> weak_factory_{this};
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
@@ -367,7 +403,37 @@ class VibeDevNavigationTransition
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(VibeDevNavigationTransition);
 
+class VibeDevFadeCommitCondition : public content::CommitDeferringCondition {
+ public:
+  explicit VibeDevFadeCommitCondition(content::NavigationHandle& navigation)
+      : CommitDeferringCondition(navigation) {}
+
+  Result WillCommitNavigation(base::OnceClosure resume) override {
+    auto& navigation = GetNavigationHandle();
+    auto* transition = VibeDevNavigationTransition::FromWebContents(
+        navigation.GetWebContents());
+    return transition && transition->WaitForReducedSnapshot(navigation,
+                                                            std::move(resume))
+               ? Result::kDefer
+               : Result::kProceed;
+  }
+
+  const char* TraceEventName() const override {
+    return "VibeDevFadeCommitCondition";
+  }
+};
+
 }  // namespace
+
+std::unique_ptr<content::CommitDeferringCondition>
+MaybeCreateVibeDevFadeCommitCondition(content::NavigationHandle& navigation) {
+  auto* transition =
+      VibeDevNavigationTransition::FromWebContents(navigation.GetWebContents());
+  if (!transition || !transition->IsWaitingForReducedSnapshot(navigation)) {
+    return nullptr;
+  }
+  return std::make_unique<VibeDevFadeCommitCondition>(navigation);
+}
 
 void MaybeStartVibeDevNavigationTransition(
     content::NavigationHandle& navigation,

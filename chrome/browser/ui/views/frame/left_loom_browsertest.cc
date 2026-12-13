@@ -1210,6 +1210,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }
   ASSERT_TRUE(shadow);
   EXPECT_FALSE(shadow->layer());
+  EXPECT_FALSE(tabs_view->shadow_frame()->layer());
 
   view->OpenLeftLoomPeekForTesting();
   ASSERT_TRUE(base::test::RunUntil(
@@ -1238,6 +1239,8 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return tabs_view->IsExpandedOnHover() &&
            tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
   }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return tabs_view->shadow_frame()->layer() != nullptr; }));
   EXPECT_EQ(before, PageAndThreadBounds());
   auto* tab_focus = tabs_view->GetDefaultFocusableChild();
   ASSERT_TRUE(tab_focus);
@@ -1248,6 +1251,8 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return !tabs_view->IsExpandedOnHover() &&
            tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth;
   }));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return tabs_view->shadow_frame()->layer() == nullptr; }));
   EXPECT_EQ(before, PageAndThreadBounds());
   EXPECT_EQ(trigger_focus, focus_manager->GetFocusedView());
 }

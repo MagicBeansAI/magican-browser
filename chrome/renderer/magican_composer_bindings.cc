@@ -127,6 +127,18 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      readPageTextOptIn() {
+        return new Promise(resolve => invoke('readPageTextOptIn', resolve));
+      },
+      setPageTextOptIn(enabled) {
+        return new Promise(resolve => invoke('setPageTextOptIn', !!enabled, resolve));
+      },
+      readPageText(tabRevision, engineOrigin) {
+        return new Promise(resolve => invoke('readPageText', String(tabRevision), String(engineOrigin), resolve));
+      },
+      confirmPageTextRoute(permit, engineOrigin) {
+        return new Promise(resolve => invoke('confirmPageTextRoute', String(permit), String(engineOrigin), resolve));
+      },
       ...(!panel ? {
         readTapeExecution(tabRevision) {
           return new Promise(resolve =>
@@ -195,7 +207,8 @@ constexpr char kInstall[] = R"js(
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
       reportDockRegions(regions) {
-        if (!Array.isArray(regions) || regions.length > 2) return;
+        // Matches kMaxComposerFloorDockRegions in composer.mojom.
+        if (!Array.isArray(regions) || regions.length > 3) return;
         invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
       },
     }) });
@@ -287,6 +300,9 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
   value.Set("committedAppUrl", state->committed_app_url.value_or(""));
+  if (state->verified_preview_project) {
+    value.Set("verifiedPreviewProject", *state->verified_preview_project);
+  }
   value.Set("canBindThreadTab", state->can_bind_thread_tab);
   if (const auto& policy = state->mode_policy) {
     base::ListValue allowed;
@@ -503,6 +519,54 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "readPageTextOptIn") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->ReadPageTextOptIn(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false));
+    }
+  } else if (method == "setPageTextOptIn") {
+    bool enabled;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&enabled) && args->GetNext(&callback)) {
+      host_->SetPageTextOptIn(
+          enabled, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                       base::BindOnce(&ComposerBindings::ResolveAccept,
+                                      weak_factory_.GetWeakPtr(),
+                                      v8::Global<v8::Function>(isolate, callback)),
+                       false));
+    }
+  } else if (method == "readPageText") {
+    std::string revision;
+    std::string engine_origin;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
+      host_->ReadPageText(
+          revision, engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolvePageText,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string(), std::string()));
+    }
+  } else if (method == "confirmPageTextRoute") {
+    std::string permit;
+    std::string engine_origin;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&permit) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
+      host_->ConfirmPageTextRoute(
+          permit, engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "readTapeExecution") {
     std::string revision;
@@ -764,7 +828,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "reportDockRegions") {
     std::vector<uint32_t> values;
     constexpr size_t kFields = 4;
-    if (!args->GetNext(&values) || values.size() > 2 * kFields ||
+    if (!args->GetNext(&values) ||
+        values.size() > mojom::kMaxComposerFloorDockRegions * kFields ||
         values.size() % kFields != 0) {
       return;
     }
@@ -1010,6 +1075,15 @@ void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
 void ComposerBindings::ResolveString(v8::Global<v8::Function> reply,
                                      const std::string& value) {
   Call(reply, {}, base::Value(value));
+}
+
+void ComposerBindings::ResolvePageText(v8::Global<v8::Function> reply,
+                                       const std::string& text,
+                                       const std::string& permit) {
+  base::DictValue value;
+  value.Set("text", text);
+  value.Set("permit", permit);
+  Call(reply, {}, base::Value(std::move(value)));
 }
 
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,

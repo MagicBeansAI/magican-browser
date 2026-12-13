@@ -132,7 +132,10 @@ class ToolbarView : public views::AccessiblePaneView,
   // Create the contents of the Browser Toolbar.
   void Init();
   void RefreshTerminalLook();
-  void InitWheelStrip(views::View* parent);
+  void InitWheelStrip(
+      views::View* parent,
+      base::RepeatingCallback<bool()> runs_notifier_available,
+      base::RepeatingCallback<void(const std::string&)> open_runs_item);
   views::View* wheel_strip_view() const;
   void SetWheelCaptureStatus(std::u16string status, std::u16string scope);
   void SetWheelCaptureControls(bool paused,

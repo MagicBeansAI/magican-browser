@@ -77,6 +77,8 @@ struct NigoriState {
   // is always PBKDF2.
   std::optional<KeyDerivationParams> custom_passphrase_key_derivation_params;
   bool encrypt_everything;
+  // Runtime transport policy. Never inferred from restored or remote Nigori.
+  bool encrypt_magican_history = false;
 
   // Contains keystore keys. Uses last keystore key as encryption key. Must be
   // not null. Serialized as keystore keys, which must be encrypted with

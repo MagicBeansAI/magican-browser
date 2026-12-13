@@ -203,6 +203,13 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
       *this, *browser_view,
       /*primary_color=*/CustomCornersBackground::FrameTheme(),
       /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
+  background()->AsA<CustomCornersBackground>()->SetOutline({
+      .color = {.color = kColorMagicanFrameLine, .opacity = 1.0f},
+      .top = true,
+      .leading = true,
+      .bottom = true,
+      .trailing = true,
+  });
 
   shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);

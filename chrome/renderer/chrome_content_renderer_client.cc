@@ -63,6 +63,9 @@
 #include "chrome/renderer/magican_notifiers_bindings.h"
 #include "chrome/renderer/magican_settings_bindings.h"
 #endif
+#if BUILDFLAG(IS_MAC)
+#include "chrome/renderer/magican_installed_app_bindings.h"
+#endif
 #include "chrome/renderer/magican_thread_admission.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/renderer/magican_theme_bindings.h"
@@ -680,6 +683,9 @@ void ChromeContentRendererClient::RenderFrameCreated(
     new magican::FeedFirstBindings(render_frame);
     new magican::ComposerBindings(render_frame);
     new magican::NotifiersBindings(render_frame);
+#if BUILDFLAG(IS_MAC)
+    new magican::InstalledAppBindings(render_frame);
+#endif
   }
 #endif
 

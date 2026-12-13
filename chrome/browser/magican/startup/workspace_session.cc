@@ -68,12 +68,14 @@ std::optional<credential::InboundHttp> Send(const CustodySession& session,
   return std::move(*reply);
 }
 
-std::optional<WorkspaceRow> ReadRow(const base::DictValue& row) {
+std::optional<WorkspaceRow> ReadRow(
+    const base::DictValue& row,
+    std::string_view generation_key = "generation") {
   const auto* id = row.FindString("id");
   const auto* label = row.FindString("display_name");
   const auto* sign_in_set = row.FindString("sign_in_set");
   const auto color = row.FindInt("color_rgb");
-  const auto* generation = row.FindString("generation");
+  const auto* generation = row.FindString(generation_key);
   if (!generation || generation->empty() || generation->size() > 64 || !id ||
       !IsSlug(*id) || !label || label->empty() || label->size() > 512 ||
       !sign_in_set || !IsSlug(*sign_in_set) || !color || *color < 0 ||
@@ -168,6 +170,127 @@ WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
   const auto* generation =
       created ? created->FindString("generation") : nullptr;
   return WorkspaceMenuCreation{reply->status, generation ? *generation : ""};
+}
+
+std::optional<std::vector<WorkspaceTrashRow>> ReadWorkspaceTrashFromMenu(
+    const WorkspaceRoster& roster) {
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!login.has_value()) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, "GET",
+                    roster.engine.Resolve("/api/magician/v2/workspaces/trash"),
+                    {});
+  if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto object = base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC);
+  if (!object || !object->is_list() ||
+      object->GetList().size() > kRosterLimit) {
+    return std::nullopt;
+  }
+  std::vector<WorkspaceTrashRow> rows;
+  for (const auto& entry : object->GetList()) {
+    const auto* dictionary = entry.GetIfDict();
+    const auto* workspace =
+        dictionary ? dictionary->FindDict("workspace") : nullptr;
+    auto row = workspace ? ReadRow(*workspace, "created_at") : std::nullopt;
+    const auto* trashed_at =
+        dictionary ? dictionary->FindString("trashed_at") : nullptr;
+    const auto* purge_after =
+        dictionary ? dictionary->FindString("purge_after") : nullptr;
+    if (!row || row->id == "default" || !trashed_at || trashed_at->empty() ||
+        trashed_at->size() > 64 || !purge_after || purge_after->empty() ||
+        purge_after->size() > 64 ||
+        std::ranges::any_of(rows, [&](const WorkspaceTrashRow& existing) {
+          return existing.workspace.id == row->id;
+        })) {
+      return std::nullopt;
+    }
+    std::optional<std::string> transferred_to;
+    if (const auto* value = dictionary->Find("sign_in_set_transferred_to")) {
+      if (value->is_string()) {
+        if (!IsSlug(value->GetString())) {
+          return std::nullopt;
+        }
+        transferred_to = value->GetString();
+      } else if (!value->is_none()) {
+        return std::nullopt;
+      }
+    }
+    rows.push_back(WorkspaceTrashRow{std::move(*row), *trashed_at, *purge_after,
+                                     std::move(transferred_to)});
+  }
+  return rows;
+}
+
+WorkspaceMenuRestore RestoreWorkspaceFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string expected_generation) {
+  if (!IsWorkspaceRosterCurrent(roster) || !IsSlug(workspace_id) ||
+      workspace_id == "default" || expected_generation.empty() ||
+      expected_generation.size() > 64) {
+    return {};
+  }
+  const auto active =
+      std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
+  if (active != roster.rows.end() &&
+      active->generation == expected_generation) {
+    return WorkspaceMenuRestore{200, expected_generation};
+  }
+  auto trash = ReadWorkspaceTrashFromMenu(roster);
+  if (!trash) {
+    return {};
+  }
+  const auto trashed = std::ranges::find_if(
+      *trash, [&](const WorkspaceTrashRow& entry) {
+        return entry.workspace.id == workspace_id;
+      });
+  if (trashed == trash->end() ||
+      trashed->workspace.generation != expected_generation) {
+    return WorkspaceMenuRestore{409, ""};
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  auto body = base::WriteJson(
+      base::DictValue().Set("expected_generation", expected_generation));
+  if (!login.has_value() || !body) {
+    return {};
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto reply = Send(
+      *login, "POST",
+      roster.engine.Resolve(base::StrCat({"/api/magician/v2/workspaces/",
+                                          workspace_id, "/restore"})),
+      std::move(*body));
+  if (!reply || !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto restored = reply->status == 200
+                      ? base::JSONReader::ReadDict(reply->body,
+                                                   base::JSON_PARSE_RFC)
+                      : std::nullopt;
+  auto row = restored ? ReadRow(*restored, "created_at") : std::nullopt;
+  if (!row || *row != trashed->workspace) {
+    return WorkspaceMenuRestore{reply->status, ""};
+  }
+  return WorkspaceMenuRestore{reply->status, expected_generation};
 }
 
 WorkspaceWindowSession::WorkspaceWindowSession(WorkspaceRoster roster,
