@@ -1318,6 +1318,12 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
     InvalidateLayout();
     SchedulePaint();
   }
+  if (old_data.purpose_label != tab_data_.purpose_label) {
+    // Only the vertical layout places a purpose chip.
+    wheel_chip_->SetPurpose(tab_data_.purpose_label);
+    InvalidateLayout();
+    SchedulePaint();
+  }
   const bool status_changed =
       old_data.wheel_driver != tab_data_.wheel_driver ||
       old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;

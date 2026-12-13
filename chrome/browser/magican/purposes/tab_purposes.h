@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/functional/callback_helpers.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 
 class Profile;
@@ -31,6 +32,13 @@ std::optional<tab_groups::TabGroupPurpose> PurposeForTab(
 std::optional<tab_groups::TabGroupPurpose> SavedPurposeForGroup(
     TabStripModel& strip,
     const tab_groups::TabGroupId& group);
+
+// The chip a Magican tab row shows for its purpose (tabs-two-kinds.html,
+// "Which tab is whose"): Teach for a Lesson, Thread for a Thread. Do, Loose,
+// ungrouped and borrowed tabs have none. The tab's group must already carry
+// the saved purpose.
+std::optional<wheel::TabPurposeLabel> PurposeLabelForTab(
+    tabs::TabInterface& tab);
 
 // The native caller has correlated a successful acknowledgment with the
 // pending action, source tab, and validated engine/workspace. Use its
