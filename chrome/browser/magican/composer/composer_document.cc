@@ -858,13 +858,25 @@ class ComposerDocument final
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   uint64_t generation_ = 0;
 #if BUILDFLAG(IS_MAC)
-  void ResolveCommittedPreview(content::NavigationHandle& navigation);
   struct CommittedPreview {
     content::WeakDocumentPtr document;
     scoped_refptr<startup::WorkspaceWindowSession> workspace;
-    std::string project;
+    CommittedVibeDevPreviewProof proof;
+    GURL origin;
+    base::Time navigation_start;
+    base::TimeTicks valid_until;
+    bool renewal_pending = false;
+    bool expiry_announced = false;
   };
+  void ResolveCommittedPreview(content::NavigationHandle& navigation);
+  bool IsCommittedPreviewCurrent(const CommittedPreview& preview);
+  void RenewCommittedPreview();
+  void FinishCommittedPreviewRenewal(
+      base::UnguessableToken revision,
+      std::optional<CommittedVibeDevPreviewProof> proof);
+  void ClearCommittedPreview();
   std::optional<CommittedPreview> committed_preview_;
+  base::RepeatingTimer preview_timer_;
   struct RecoveryTicket {
     std::string supervisor_generation;
     std::string token;
@@ -1355,14 +1367,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
 #endif
   std::optional<std::string> preview_project;
 #if BUILDFLAG(IS_MAC)
-  if (!session->IsPanel() && session->browser && committed_preview_ &&
-      !pending_mode_navigation_ && CanSharePageContext(*tab) &&
-      committed_preview_->document.AsRenderFrameHostIfValid() ==
-          tab->GetPrimaryMainFrame() &&
-      startup::WorkspaceSessionForWindow(*session->browser) ==
-          committed_preview_->workspace &&
-      committed_preview_->workspace->current()) {
-    preview_project = committed_preview_->project;
+  if (committed_preview_ &&
+      base::TimeTicks::Now() < committed_preview_->valid_until &&
+      IsCommittedPreviewCurrent(*committed_preview_)) {
+    preview_project = committed_preview_->proof.project;
   }
 #endif
   return mojom::ComposerTabState::New(
@@ -2219,7 +2227,7 @@ void ComposerDocument::InvalidateContext() {
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
   tape_run_.reset();
-  committed_preview_.reset();
+  ClearCommittedPreview();
 #endif
   selection_armed_revision_.clear();
   selection_authority_.reset();
@@ -3533,6 +3541,104 @@ void ComposerDocument::DidFinishNavigation(
 }
 
 #if BUILDFLAG(IS_MAC)
+namespace {
+
+constexpr base::TimeDelta kPreviewRenewalPeriod = base::Seconds(2);
+constexpr base::TimeDelta kPreviewProofLifetime = base::Seconds(6);
+
+auto BindCommittedPreviewLookup(
+    scoped_refptr<startup::WorkspaceWindowSession> workspace,
+    GURL origin,
+    base::Time started) {
+  return base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> workspace, GURL origin,
+         base::Time started) {
+        return LookupCommittedVibeDevPreview(*workspace, origin, started);
+      },
+      std::move(workspace), std::move(origin), started);
+}
+
+}  // namespace
+
+bool ComposerDocument::IsCommittedPreviewCurrent(
+    const CommittedPreview& preview) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  auto* frame = preview.document.AsRenderFrameHostIfValid();
+  return session && !session->IsPanel() && session->browser && tab && frame &&
+         frame == tab->GetPrimaryMainFrame() && frame->IsActive() &&
+         !pending_mode_navigation_ && CanSharePageContext(*tab) &&
+         startup::WorkspaceSessionForWindow(*session->browser) ==
+             preview.workspace &&
+         preview.workspace->current();
+}
+
+void ComposerDocument::ClearCommittedPreview() {
+  preview_timer_.Stop();
+  committed_preview_.reset();
+}
+
+void ComposerDocument::RenewCommittedPreview() {
+  if (!committed_preview_ || !IsCommittedPreviewCurrent(*committed_preview_)) {
+    ClearCommittedPreview();
+    PublishState();
+    return;
+  }
+  auto& preview = *committed_preview_;
+  if (!CurrentSession()->browser->IsActive()) {
+    return;
+  }
+  const bool announce_expiry = base::TimeTicks::Now() >= preview.valid_until &&
+                               !preview.expiry_announced;
+  preview.expiry_announced |= announce_expiry;
+  if (preview.renewal_pending) {
+    if (announce_expiry) {
+      PublishState();
+    }
+    return;
+  }
+  preview.renewal_pending = true;
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          BindCommittedPreviewLookup(preview.workspace, preview.origin,
+                                     preview.navigation_start),
+          base::BindOnce(&ComposerDocument::FinishCommittedPreviewRenewal,
+                         weak_factory_.GetWeakPtr(), tab_revision_))) {
+    ClearCommittedPreview();
+    PublishState();
+    return;
+  }
+  if (announce_expiry) {
+    PublishState();
+  }
+}
+
+void ComposerDocument::FinishCommittedPreviewRenewal(
+    base::UnguessableToken revision,
+    std::optional<CommittedVibeDevPreviewProof> proof) {
+  if (revision != tab_revision_ || !committed_preview_) {
+    return;
+  }
+  auto& preview = *committed_preview_;
+  if (!proof || !proof->MatchesListener(preview.proof) ||
+      base::TimeTicks::Now() >= proof->checked_at + kPreviewProofLifetime ||
+      !IsCommittedPreviewCurrent(preview)) {
+    // A different listener cannot acquire an existing document.
+    ClearCommittedPreview();
+    PublishState();
+    return;
+  }
+  const bool expired = preview.expiry_announced;
+  preview.renewal_pending = false;
+  preview.expiry_announced = false;
+  preview.valid_until = proof->checked_at + kPreviewProofLifetime;
+  if (expired) {
+    PublishState();
+  }
+}
+
 void ComposerDocument::ResolveCommittedPreview(
     content::NavigationHandle& navigation) {
   auto* session = CurrentSession();
@@ -3563,36 +3669,38 @@ void ComposerDocument::ResolveCommittedPreview(
   const auto origin = url::Origin::Create(preview_url).GetURL();
   const auto started =
       base::Time::Now() - (base::TimeTicks::Now() - navigation.NavigationStart());
-  auto lookup = base::BindOnce(
-      [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
-         GURL origin, base::Time started) {
-        return LookupCommittedVibeDevPreview(*workspace, origin, started);
-      },
-      workspace, origin, started);
+  auto lookup = BindCommittedPreviewLookup(workspace, origin, started);
   auto apply = base::BindOnce(
       [](base::WeakPtr<ComposerDocument> self,
          scoped_refptr<startup::WorkspaceWindowSession> workspace,
          content::WeakDocumentPtr document, base::UnguessableToken revision,
-         std::optional<std::string> project) {
-        if (!self || !project || self->tab_revision_ != revision ||
-            !workspace->current()) {
+         GURL origin, base::Time started,
+         std::optional<CommittedVibeDevPreviewProof> proof) {
+        if (!self || !proof ||
+            base::TimeTicks::Now() >=
+                proof->checked_at + kPreviewProofLifetime ||
+            self->tab_revision_ != revision) {
           return;
         }
-        auto* session = self->CurrentSession();
-        auto* frame = document.AsRenderFrameHostIfValid();
-        auto* tab = self->ActiveTab();
-        if (!session || !session->browser || !frame || !frame->IsActive() ||
-            !tab || tab->GetPrimaryMainFrame() != frame ||
-            !CanSharePageContext(*tab) ||
-            startup::WorkspaceSessionForWindow(*session->browser) != workspace) {
+        const auto valid_until = proof->checked_at + kPreviewProofLifetime;
+        CommittedPreview preview{std::move(document),
+                                 std::move(workspace),
+                                 std::move(*proof),
+                                 std::move(origin),
+                                 started,
+                                 valid_until};
+        if (!self->IsCommittedPreviewCurrent(preview)) {
           return;
         }
-        self->committed_preview_ = CommittedPreview{
-            std::move(document), std::move(workspace), std::move(*project)};
+        self->committed_preview_ = std::move(preview);
+        self->preview_timer_.Start(
+            FROM_HERE, kPreviewRenewalPeriod,
+            base::BindRepeating(&ComposerDocument::RenewCommittedPreview,
+                                self));
         self->PublishState();
       },
       weak_factory_.GetWeakPtr(), std::move(workspace),
-      frame->GetWeakDocumentPtr(), tab_revision_);
+      frame->GetWeakDocumentPtr(), tab_revision_, origin, started);
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
                   base::TaskPriority::USER_VISIBLE},
