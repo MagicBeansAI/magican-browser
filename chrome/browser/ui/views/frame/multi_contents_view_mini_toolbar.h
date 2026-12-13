@@ -5,9 +5,11 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_MULTI_CONTENTS_VIEW_MINI_TOOLBAR_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_MULTI_CONTENTS_VIEW_MINI_TOOLBAR_H_
 
+#include <memory>
 #include <optional>
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/view.h"
@@ -24,15 +26,19 @@ namespace tabs {
 enum class TabAlert;
 }
 
+namespace ui {
+class DialogModelMenuModelAdapter;
+}  // namespace ui
+
 namespace views {
 class ImageButton;
 class ImageView;
 class Label;
+class MenuRunner;
 class WebView;
 }  // namespace views
 
-// MultiContentsViewMiniToolbar is shown for the inactive side of a split and
-// displays the favicon, domain, tab alert state, and a close button.
+// Displays each pane's site and its controls in a split.
 class MultiContentsViewMiniToolbar : public views::View {
   METADATA_HEADER(MultiContentsViewMiniToolbar, views::View)
 
@@ -42,6 +48,7 @@ class MultiContentsViewMiniToolbar : public views::View {
   ~MultiContentsViewMiniToolbar() override;
 
   void UpdateState(bool is_active, bool is_highlighted);
+  bool UsesPaneHeader() const;
 
   // Trigger an update of the tab data used to populate the mini toolbar.
   void UpdateContents();
@@ -63,11 +70,13 @@ class MultiContentsViewMiniToolbar : public views::View {
   void UpdateFavicon(TabUIHelper* tab_ui_helper);
 
   void CloseCurrentView();
+  void ShowPaneMenu();
 
   raw_ptr<views::ImageView> favicon_;
   raw_ptr<views::Label> domain_label_;
   raw_ptr<views::ImageView> alert_state_indicator_;
   raw_ptr<views::ImageButton> close_button_;
+  raw_ptr<views::ImageButton> more_button_;
 
   raw_ptr<BrowserView> browser_view_;
   raw_ptr<content::WebContents> web_contents_;
@@ -75,6 +84,9 @@ class MultiContentsViewMiniToolbar : public views::View {
   base::CallbackListSubscription web_contents_detached_subscription_;
   std::optional<base::CallbackListSubscription> tab_alert_status_subscription_;
   std::optional<base::CallbackListSubscription> tab_ui_updated_subscription_;
+  std::unique_ptr<ui::DialogModelMenuModelAdapter> pane_menu_;
+  std::unique_ptr<views::MenuRunner> pane_menu_runner_;
+  base::WeakPtrFactory<MultiContentsViewMiniToolbar> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_FRAME_MULTI_CONTENTS_VIEW_MINI_TOOLBAR_H_
