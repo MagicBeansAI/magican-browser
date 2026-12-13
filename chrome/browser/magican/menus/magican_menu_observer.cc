@@ -299,8 +299,17 @@ void PrunePageDropOrigins() {
 }
 void SchedulePageDropOriginExpiry() {
   static base::NoDestructor<base::OneShotTimer> timer;
-  timer->Start(FROM_HERE, base::Seconds(30),
-               base::BindOnce(&PrunePageDropOrigins));
+  const auto& origins = PageDropOrigins();
+  if (origins.empty()) {
+    timer->Stop();
+    return;
+  }
+  const base::TimeDelta delay =
+      std::max(base::TimeDelta(), origins.front().expires - base::TimeTicks::Now());
+  timer->Start(FROM_HERE, delay, base::BindOnce([] {
+    PrunePageDropOrigins();
+    SchedulePageDropOriginExpiry();
+  }));
 }
 }  // namespace
 
