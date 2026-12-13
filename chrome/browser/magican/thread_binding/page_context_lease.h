@@ -11,6 +11,7 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
+#include "base/memory/weak_ptr.h"
 #include "base/values.h"
 
 namespace content {
@@ -44,6 +45,7 @@ class PageContextLease {
   // Empty after navigation, deactivation or a No AI change. Callers must
   // additionally recheck their own document, scope, revision and lease expiry.
   std::optional<Address> ReadCurrent() const;
+  void SetRetiredCallback(base::RepeatingClosure callback);
 
  private:
   PageContextLease(std::unique_ptr<ThreadBindingCapture> capture,
@@ -58,8 +60,10 @@ class PageContextLease {
   std::unique_ptr<ThreadBindingCapture> capture_;
   Address address_;
   bool retired_ = false;
+  base::RepeatingClosure retired_callback_;
   base::CallbackListSubscription deactivation_;
   base::CallbackListSubscription detachment_;
+  base::WeakPtrFactory<PageContextLease> weak_factory_{this};
 };
 
 }  // namespace magican

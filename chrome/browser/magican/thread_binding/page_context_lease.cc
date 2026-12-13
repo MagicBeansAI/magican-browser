@@ -76,11 +76,17 @@ void PageContextLease::OnCaptured(
   lease->detachment_ = tab->RegisterWillDetach(
       base::IgnoreArgs<tabs::TabInterface*, tabs::TabInterface::DetachReason>(
           std::move(retire)));
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<PageContextLease> current_lease) {
+        return current_lease && current_lease->ReadCurrent().has_value();
+      },
+      lease->weak_factory_.GetWeakPtr());
   menus::RunAssistScriptInFrame(
       source->GetPrimaryMainFrame(), menus::AssistScript::kPageMetadata,
       menus::kFrameAnswerTimeout,
       base::BindOnce(&PageContextLease::OnMetadata, std::move(callback),
-                     std::move(lease)));
+                     std::move(lease)),
+      std::move(current));
 }
 
 void PageContextLease::OnMetadata(CaptureCallback callback,
@@ -111,8 +117,18 @@ std::optional<PageContextLease::Address> PageContextLease::ReadCurrent() const {
 }
 
 void PageContextLease::Retire() {
+  if (retired_) {
+    return;
+  }
   retired_ = true;
   address_ = {};
+  if (retired_callback_) {
+    retired_callback_.Run();
+  }
+}
+
+void PageContextLease::SetRetiredCallback(base::RepeatingClosure callback) {
+  retired_callback_ = std::move(callback);
 }
 
 }  // namespace magican

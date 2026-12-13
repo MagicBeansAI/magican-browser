@@ -49,6 +49,21 @@ constexpr char kInstall[] = R"js(
       openPageInfo(revision) {
         if (Number.isSafeInteger(revision)) invoke('openPageInfo', revision);
       },
+      readPageContext(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return Promise.resolve(null);
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(null), 2000);
+          invoke('readPageContext', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+      },
+      validatePageContext(revision, lease) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
+            typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 2000);
+          invoke('validatePageContext', revision, lease, value => { clearTimeout(timer); resolve(value === true); });
+        });
+      },
       openAppPath(revision, path) {
         if (Number.isSafeInteger(revision) && typeof path === 'string' &&
             path.length <= 4096) invoke('openAppPath', revision, path);
@@ -192,6 +207,33 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->OpenPageInfo(revision);
     }
+  } else if (method == "readPageContext") {
+    uint32_t revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadPageContext(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&NotifiersBindings::ResolvePageContext,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(args->isolate(),
+                                                                callback)),
+                        mojom::NotifiersPageContextPtr()));
+    }
+  } else if (method == "validatePageContext") {
+    uint32_t revision;
+    std::string token;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&token) &&
+        args->GetNext(&callback)) {
+      host_->ValidatePageContext(
+          revision, token,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(
+                  &NotifiersBindings::ResolvePageValidation,
+                  weak_factory_.GetWeakPtr(),
+                  v8::Global<v8::Function>(args->isolate(), callback)),
+              false));
+    }
   } else if (method == "openAppPath") {
     uint32_t revision;
     std::string path;
@@ -311,6 +353,46 @@ void NotifiersBindings::Emit(base::Value event) {
   v8::Local<v8::Value> value = converter->ToV8Value(event, context);
   std::ignore =
       listener_.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &value);
+}
+
+void NotifiersBindings::ResolvePageContext(
+    v8::Global<v8::Function> reply,
+    mojom::NotifiersPageContextPtr page) {
+  if (!page) {
+    Call(reply, base::Value());
+    return;
+  }
+  auto value = base::DictValue()
+                   .Set("revision", static_cast<double>(page->revision))
+                   .Set("lease", page->lease)
+                   .Set("url", page->url)
+                   .Set("canonicalUrl", page->canonical_url)
+                   .Set("ogUrl", page->og_url);
+  Call(reply, base::Value(std::move(value)));
+}
+
+void NotifiersBindings::ResolvePageValidation(v8::Global<v8::Function> reply,
+                                              bool current) {
+  Call(reply, base::Value(current));
+}
+
+void NotifiersBindings::Call(v8::Global<v8::Function>& reply,
+                             base::Value value) {
+  if (reply.IsEmpty() || context_.IsEmpty()) {
+    return;
+  }
+  auto* isolate =
+      render_frame()->GetWebFrame()->GetAgentGroupScheduler()->Isolate();
+  v8::HandleScope handles(isolate);
+  auto context = context_.Get(isolate);
+  v8::Context::Scope entered(context);
+  v8::MicrotasksScope microtasks(context,
+                                 v8::MicrotasksScope::kDoNotRunMicrotasks);
+  v8::TryCatch try_catch(isolate);
+  auto converter = content::V8ValueConverter::Create();
+  v8::Local<v8::Value> result = converter->ToV8Value(value, context);
+  std::ignore =
+      reply.Get(isolate)->Call(context, v8::Undefined(isolate), 1, &result);
 }
 
 }  // namespace magican
