@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/menus/magican_menu_observer.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -43,6 +44,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -52,6 +54,7 @@
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/render_widget_host_view.h"
 #endif
 
 namespace magican::menus {
@@ -270,6 +273,44 @@ void ToggleEverydayMagicFromMenu(content::BrowserContext* context) {
 }
 
 #if BUILDFLAG(IS_MAC)
+namespace {
+struct PageDropMotionOrigin {
+  std::string capture_id;
+  base::WeakPtr<BrowserWindowInterface> window;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  gfx::Rect screen_bounds;
+  base::TimeTicks expires;
+};
+
+std::vector<PageDropMotionOrigin>& PageDropOrigins() {
+  static base::NoDestructor<std::vector<PageDropMotionOrigin>> origins;
+  return *origins;
+}
+
+void PrunePageDropOrigins() {
+  auto& origins = PageDropOrigins();
+  std::erase_if(origins, [](const PageDropMotionOrigin& origin) {
+    return !origin.window || !origin.session->current() ||
+           base::TimeTicks::Now() >= origin.expires;
+  });
+}
+}  // namespace
+
+std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
+    BrowserWindowInterface& window, std::string_view capture_id) {
+  PrunePageDropOrigins();
+  auto& origins = PageDropOrigins();
+  for (auto it = origins.begin(); it != origins.end(); ++it) {
+    if (it->capture_id == capture_id && it->window.get() == &window &&
+        startup::WorkspaceSessionForWindow(window) == it->session) {
+      gfx::Rect bounds = it->screen_bounds;
+      origins.erase(it);
+      return bounds;
+    }
+  }
+  return std::nullopt;
+}
+
 struct MagicanMenuObserver::PageDrop {
   static BrowserWindowInterface* SourceWindow(
       content::RenderFrameHost* frame,
@@ -355,7 +396,14 @@ struct MagicanMenuObserver::PageDrop {
     if (!request_body) {
       return;
     }
-    base::ThreadPool::PostTask(
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+    auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+    const gfx::Rect source_bounds = image.has_value() && view
+                                        ? view->GetViewBounds()
+                                        : gfx::Rect();
+    auto attempt = std::make_shared<PageDrop>(*this);
+    base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
@@ -370,11 +418,23 @@ struct MagicanMenuObserver::PageDrop {
                   : std::nullopt;
               const auto* id = receipt ? receipt->FindString("capture_id") : nullptr;
               const auto* drop = receipt ? receipt->FindString("drop_id") : nullptr;
-              if (!id || *id != capture_id || !drop ||
-                  *drop != "excerpt:" + capture_id) {
+              return id && *id == capture_id && drop &&
+                     *drop == "excerpt:" + capture_id;
+            }, session, capture_id, std::move(*request_body)),
+        base::BindOnce(
+            [](std::shared_ptr<PageDrop> attempt, gfx::Rect bounds, bool confirmed) {
+              if (!confirmed) {
                 LOG(WARNING) << "Magican did not confirm the page Drop";
+                return;
               }
-            }, session, capture_id, std::move(*request_body)));
+              if (bounds.IsEmpty() || !attempt->IsCurrent()) return;
+              PrunePageDropOrigins();
+              auto& origins = PageDropOrigins();
+              if (origins.size() >= 32) origins.erase(origins.begin());
+              origins.push_back({attempt->capture_id, attempt->window,
+                                 attempt->session, bounds,
+                                 base::TimeTicks::Now() + base::Seconds(30)});
+            }, attempt, source_bounds));
   }
 
   void Save() {

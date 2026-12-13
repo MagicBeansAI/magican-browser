@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -15,14 +16,24 @@
 #include "content/public/browser/context_menu_params.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "ui/menus/simple_menu_model.h"
+#include "ui/gfx/geometry/rect.h"
 
 class RenderViewContextMenuProxy;
+class BrowserWindowInterface;
 
 namespace content {
 class BrowserContext;
 }  // namespace content
 
 namespace magican::menus {
+
+#if BUILDFLAG(IS_MAC)
+// Consume a short-lived, receipt-confirmed page snapshot origin for this
+// exact native window. Other windows and expired or already consumed IDs fail.
+std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
+    BrowserWindowInterface& window, std::string_view capture_id);
+#endif
+
 
 // Writes `enabled` onto the engine rows in `model` and returns the command
 // ids a native menu must refresh. A top-level Ask is included when
