@@ -41,6 +41,7 @@ namespace {
 
 constexpr uint32_t kMaxHeight = 620;
 constexpr uint32_t kMaxWidth = 900;
+constexpr base::TimeDelta kRendererRecoveryInterval = base::Seconds(30);
 
 }  // namespace
 
@@ -206,6 +207,24 @@ bool ComposerBarView::HandleContextMenu(
 void ComposerBarView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   ready_.Run(false);
+  // Reload outside the WebContents notification. Keep the native fallback
+  // until the replacement document completes the existing readiness handshake.
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&ComposerBarView::RecoverRenderer,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void ComposerBarView::RecoverRenderer() {
+  if (!web_contents() || !web_contents()->IsCrashed()) {
+    return;
+  }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  if (!last_renderer_recovery_.is_null() &&
+      now - last_renderer_recovery_ < kRendererRecoveryInterval) {
+    return;
+  }
+  last_renderer_recovery_ = now;
+  Load();
 }
 
 void ComposerBarView::ResizeForContent(uint32_t height) {
