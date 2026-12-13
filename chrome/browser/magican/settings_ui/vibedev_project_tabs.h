@@ -8,9 +8,11 @@
 #include <stddef.h>
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/containers/span.h"
+#include "base/time/time.h"
 
 class BrowserWindowInterface;
 class GURL;
@@ -68,6 +70,14 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
 // preview for this project under the original workspace session.
 GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
                             std::string_view project_id);
+
+// Blocking. Requires an installed native engine serving the workspace's
+// loopback endpoint. The observed preview holder set must predate the fetch
+// of the browser's direct localhost document.
+std::optional<std::string> LookupCommittedVibeDevPreview(
+    const startup::WorkspaceWindowSession& session,
+    const GURL& origin,
+    base::Time navigation_start);
 
 // UI sequence. Call only after membership verification, with the original
 // workspace session still attached to the invoking window.

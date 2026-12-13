@@ -8,10 +8,13 @@
 #include <string>
 #include <vector>
 
+#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/magican/runtime/port_check.h"
+#include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -29,6 +32,38 @@
 
 namespace magican {
 namespace {
+
+// A loopback URL can reach a remote engine through a local forwarder. The
+// actual native Magician executable must own the port on this machine.
+std::optional<uint32_t> NativeEngineListener(const GURL& engine) {
+  const int port = engine.EffectiveIntPort();
+  if (!engine.SchemeIsHTTPOrHTTPS() ||
+      (engine.host() != "127.0.0.1" && engine.host() != "localhost") ||
+      port <= 0 || port > 65535) {
+    return std::nullopt;
+  }
+  const auto prefix = runtime::InstallPrefix(runtime::HomeDirectory());
+  if (prefix.empty()) {
+    return std::nullopt;
+  }
+  const auto expected =
+      base::MakeAbsoluteFilePath(prefix.AppendASCII("magician.bin"));
+  if (expected.empty()) {
+    return std::nullopt;
+  }
+  const auto engine_port = static_cast<uint16_t>(port);
+  const runtime::ContainerPublish endpoint{engine_port, engine_port,
+                                           runtime::PublishAddress::kLoopback};
+  auto conflicts = runtime::SystemPortOps().Check(base::span_from_ref(endpoint));
+  if (conflicts.size() != 1 || conflicts[0].holders.size() != 1) {
+    return std::nullopt;
+  }
+  const auto& holder = conflicts[0].holders.front();
+  if (!holder.pid || holder.executable != expected) {
+    return std::nullopt;
+  }
+  return holder.pid;
+}
 
 enum class ProjectTabMatch { kNone, kAddress, kPinned, kVerified };
 
@@ -220,6 +255,44 @@ GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
     return GURL();
   }
   return preview;
+}
+
+std::optional<std::string> LookupCommittedVibeDevPreview(
+    const startup::WorkspaceWindowSession& session,
+    const GURL& origin,
+    base::Time navigation_start) {
+  const auto& engine = session.roster().engine;
+  if (!session.current() || navigation_start.is_null() ||
+      !origin.SchemeIsHTTPOrHTTPS() || origin.host() != "localhost" ||
+      origin.EffectiveIntPort() == engine.EffectiveIntPort()) {
+    return std::nullopt;
+  }
+  const auto process = NativeEngineListener(engine);
+  if (!process) {
+    return std::nullopt;
+  }
+  const GURL url = net::AppendQueryParameter(
+      engine.Resolve("/api/magician/v2/vibedev/preview/listener"),
+      "origin", origin.spec());
+  const auto reply = session.Request("GET", url.PathForRequest(), {});
+  if (!reply || reply->status != 200 || reply->body.size() > 8192 ||
+      NativeEngineListener(engine) != process || !session.current()) {
+    return std::nullopt;
+  }
+  const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* match = body ? body->FindDict("match") : nullptr;
+  const auto* project = match ? match->FindString("project_id") : nullptr;
+  const auto* listener = match ? match->FindDict("listener") : nullptr;
+  const auto* reported_origin = listener ? listener->FindString("origin") : nullptr;
+  const auto first_sample =
+      listener ? listener->FindDouble("observed_since_ms") : std::nullopt;
+  if (!project || !IsVibeDevSelector(*project) || !reported_origin ||
+      GURL(*reported_origin) != origin || !first_sample || *first_sample <= 0 ||
+      base::Time::FromMillisecondsSinceUnixEpoch(*first_sample) >
+          navigation_start) {
+    return std::nullopt;
+  }
+  return *project;
 }
 
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
