@@ -36,9 +36,9 @@
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
-#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -68,6 +68,7 @@
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -2496,10 +2497,11 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       return;
     }
     if (*command == Command::kGetHotkeyMapping) {
-      Finish(false, std::move(reply),
-             base::DictValue()
-                 .Set("ok", true)
-                 .Set("mapping", supervisor->GetGestureMapping()));
+      auto mapping = supervisor->GetGestureMapping();
+      shell::AddComposerShortcutMapping(mapping);
+      Finish(
+          false, std::move(reply),
+          base::DictValue().Set("ok", true).Set("mapping", std::move(mapping)));
       return;
     }
     if (supervisor->RecordingTestInFlight()) {
