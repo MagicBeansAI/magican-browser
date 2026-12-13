@@ -58,6 +58,8 @@ class TabContainer : public views::View,
   METADATA_HEADER(TabContainer, views::View)
 
  public:
+  enum class TabAnimationStyle { kDefault, kOpen, kClose, kReorder };
+
   struct TabInsertionParams {
     std::unique_ptr<Tab> tab;
     int model_index;
@@ -165,7 +167,8 @@ class TabContainer : public views::View,
   // Callers that want to do fancier things can manipulate starting bounds
   // before calling this and/or replace the animation for some tabs or group
   // views after calling this.
-  void AnimateToIdealBounds();
+  void AnimateToIdealBounds(
+      TabAnimationStyle style = TabAnimationStyle::kDefault);
   void SetMagicanUpperDeckHeight(int height);
 
   // Returns true if any tabs are being animated by this TabContainer.
@@ -263,11 +266,13 @@ class TabContainer : public views::View,
   void AnimateViewTo(
       View* view,
       const gfx::Rect& target,
-      std::unique_ptr<gfx::AnimationDelegate> delegate = nullptr);
+      std::unique_ptr<gfx::AnimationDelegate> delegate = nullptr,
+      TabAnimationStyle style = TabAnimationStyle::kDefault);
 
   // Animates `tab_slot_view` to `target_bounds`
   void AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
-                            const gfx::Rect& target_bounds);
+                            const gfx::Rect& target_bounds,
+                            TabAnimationStyle style);
 
   // Generates and sets the ideal bounds for each of the tabs. Note: Does not
   // animate the tabs to those bounds so callers can use this information for
