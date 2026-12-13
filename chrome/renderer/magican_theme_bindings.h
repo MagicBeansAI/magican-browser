@@ -5,6 +5,7 @@
 #ifndef CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
 #define CHROME_RENDERER_MAGICAN_THEME_BINDINGS_H_
 
+#include <optional>
 #include <string>
 
 #include "base/memory/weak_ptr.h"
@@ -40,6 +41,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
 
   void OnPreferenceChanged() override;
   void OnLookChanged(const std::string& look) override;
+  void OnAmbientStateChanged(chrome::mojom::MagicanAmbientState state) override;
   void OnPreviewChanged(const std::string& theme_id) override;
 
   void Probe();
@@ -47,6 +49,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
   void SetTheme(gin::Arguments* arguments);
   void SetLook(gin::Arguments* arguments);
   void ApplyLook();
+  void ApplyAmbientState();
   void PublishAppearance(gin::Arguments* arguments);
   void GetPreference(gin::Arguments* arguments);
   void ReplyWithPreference(v8::Global<v8::Function> callback,
@@ -59,6 +62,7 @@ class ThemeBindings final : public content::RenderFrameObserver,
 
   bool installed_ = false;
   std::string look_;
+  std::optional<chrome::mojom::MagicanAmbientState> ambient_state_;
   mojo::Remote<chrome::mojom::MagicanTheme> remote_;
   mojo::Receiver<chrome::mojom::MagicanThemeObserver> preference_observer_{this};
   v8::Global<v8::Context> context_;

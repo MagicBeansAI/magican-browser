@@ -144,11 +144,13 @@ void ThemeBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   context_.Reset(v8::Isolate::GetCurrent(), context);
   installed_ = false;
   look_.clear();
+  ambient_state_.reset();
   Probe();
 }
 
 void ThemeBindings::DidCreateDocumentElement() {
   ApplyLook();
+  ApplyAmbientState();
 }
 
 void ThemeBindings::DidFinishLoad() {
@@ -156,6 +158,7 @@ void ThemeBindings::DidFinishLoad() {
     Probe();
   }
   ApplyLook();
+  ApplyAmbientState();
 }
 
 void ThemeBindings::Probe() {
@@ -179,6 +182,7 @@ void ThemeBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
     context_.Reset();
     installed_ = false;
     look_.clear();
+    ambient_state_.reset();
   }
 }
 
@@ -293,6 +297,33 @@ void ThemeBindings::ApplyLook() {
     root.SetAttribute(blink::WebString::FromAscii("data-look"),
                       blink::WebString::FromAscii(look_));
   }
+}
+
+void ThemeBindings::OnAmbientStateChanged(
+    chrome::mojom::MagicanAmbientState state) {
+  if (installed_ && !context_.IsEmpty()) {
+    ambient_state_ = state;
+    ApplyAmbientState();
+  }
+}
+
+void ThemeBindings::ApplyAmbientState() {
+  if (!installed_ || !ambient_state_ || context_.IsEmpty()) {
+    return;
+  }
+  auto root = render_frame()->GetWebFrame()->GetDocument().DocumentElement();
+  if (root.IsNull()) {
+    return;
+  }
+  using State = chrome::mojom::MagicanAmbientState;
+  const char* value = "inactive";
+  if (*ambient_state_ == State::kRunning) {
+    value = "running";
+  } else if (*ambient_state_ == State::kPaused) {
+    value = "paused";
+  }
+  root.SetAttribute(blink::WebString::FromAscii("data-magican-ambient"),
+                    blink::WebString::FromAscii(value));
 }
 
 void ThemeBindings::OnPreviewChanged(const std::string& theme_id) {
