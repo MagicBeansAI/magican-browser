@@ -870,29 +870,52 @@ IN_PROC_BROWSER_TEST_F(TabViewTest,
   EXPECT_EQ(nullptr, hover_card_controller()->target_tab());
 }
 
-IN_PROC_BROWSER_TEST_F(TabViewTest, MagicanPinnedAndOrdinaryRowsMatchHeight) {
+IN_PROC_BROWSER_TEST_F(TabViewTest, MagicanFoldedRowsShareIconTrack) {
   ASSERT_TRUE(
       base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom));
   AppendTab();
+  AppendTab();
   AppendPinnedTab();
 
+  const int first_unpinned = tab_strip_model()->IndexOfFirstNonPinnedTab();
+  tab_strip_model()->AddToNewGroup({first_unpinned + 1});
+  tab_strip_model()->ActivateTabAt(first_unpinned + 2);
+
   auto* pinned = GetTabView(0);
-  auto* ordinary = GetTabView(tab_strip_model()->IndexOfFirstNonPinnedTab());
+  auto* ordinary = GetTabView(first_unpinned);
+  auto* grouped = GetTabView(first_unpinned + 1);
   ASSERT_TRUE(pinned);
   ASSERT_TRUE(ordinary);
+  ASSERT_TRUE(grouped);
   auto* controller = tabs::VerticalTabStripStateController::From(browser());
   ASSERT_TRUE(controller);
 
   controller->RequestCollapse(false);
   ASSERT_TRUE(base::test::RunUntil([&] {
     return !controller->IsCollapsed() &&
-           pinned->height() == 36 && ordinary->height() == 36;
+           !BrowserAnimationController::From(browser())->IsAnimating(
+               TabStripAnimations::kVerticalTabStrip) &&
+           ordinary->width() > 40 && pinned->height() == 36 &&
+           ordinary->height() == 36 && grouped->height() == 36;
   }));
+  ASSERT_TRUE(ordinary->GetTabIconForTesting()->GetVisible());
+  const int ordinary_icon_x =
+      ordinary->GetTabIconForTesting()->GetBoundsInScreen().CenterPoint().x();
+
   controller->RequestCollapse(true);
   ASSERT_TRUE(base::test::RunUntil([&] {
     return controller->IsCollapsed() &&
-           pinned->height() == 36 && ordinary->height() == 36;
+           !BrowserAnimationController::From(browser())->IsAnimating(
+               TabStripAnimations::kVerticalTabStrip) &&
+           pinned->width() == 40 && ordinary->width() == 40 &&
+           grouped->width() == 40;
   }));
+  for (auto* tab : {pinned, ordinary, grouped}) {
+    EXPECT_EQ(36, tab->height());
+    auto* icon = tab->GetTabIconForTesting();
+    ASSERT_TRUE(icon->GetVisible());
+    EXPECT_EQ(ordinary_icon_x, icon->GetBoundsInScreen().CenterPoint().x());
+  }
 }
 
 IN_PROC_BROWSER_TEST_F(TabViewTest, OpenHoverCardTracksWheelDriver) {
