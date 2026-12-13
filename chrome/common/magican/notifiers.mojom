@@ -38,10 +38,20 @@ enum NotifiersCommand {
   kDismiss,
 };
 
+// Optional point in the Notifiers document's viewport DIP space. It is valid
+// only with the geometry revision carried by this save receipt.
+struct NotifiersExcerptOrigin {
+  int32 x;
+  int32 y;
+};
+
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
   OnCommand(NotifiersCommand command, int32 anchor_x);
-  OnExcerptSaved(string excerpt_id, int32 source_tab, uint32 revision);
+  OnExcerptSaved(string excerpt_id,
+                 int32 source_tab,
+                 uint32 revision,
+                 NotifiersExcerptOrigin? origin);
 };
 
 interface NotifiersHost {

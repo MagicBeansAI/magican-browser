@@ -20,6 +20,7 @@
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/masked_targeter_delegate.h"
@@ -90,8 +91,12 @@ class MagicanNotifiersView : public views::WebView,
       base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
   bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
   base::CallbackListSubscription ObserveExcerptSaves(
-      base::RepeatingCallback<void(const std::string&, int32_t, uint32_t)> cb);
-  void NotifyExcerptSaved(const std::string& excerpt_id, int32_t source_tab);
+      base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
+                                   const std::optional<gfx::Point>&)> cb);
+  void NotifyExcerptSaved(
+      const std::string& excerpt_id,
+      int32_t source_tab,
+      const std::optional<gfx::Rect>& selection_screen_bounds);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions);
@@ -136,7 +141,8 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
       command_observers_;
-  base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t)>
+  base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t,
+                                   const std::optional<gfx::Point>&)>
       excerpt_save_observers_;
   base::circular_deque<std::string> recent_excerpt_saves_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};

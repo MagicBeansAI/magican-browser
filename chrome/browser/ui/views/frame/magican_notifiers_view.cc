@@ -226,9 +226,13 @@ class NotifiersDocument
 
   void NotifyExcerptSaved(const std::string& excerpt_id,
                           int32_t source_tab,
-                          uint32_t revision) {
+                          uint32_t revision,
+                          const std::optional<gfx::Point>& origin) {
     if (client_.is_bound() && IsCurrent()) {
-      client_->OnExcerptSaved(excerpt_id, source_tab, revision);
+      client_->OnExcerptSaved(
+          excerpt_id, source_tab, revision,
+          origin ? mojom::NotifiersExcerptOrigin::New(origin->x(), origin->y())
+                 : nullptr);
     }
   }
 
@@ -497,12 +501,15 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveExcerptSaves(
-    base::RepeatingCallback<void(const std::string&, int32_t, uint32_t)> cb) {
+    base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
+                                 const std::optional<gfx::Point>&)> cb) {
   return excerpt_save_observers_.Add(std::move(cb));
 }
 
-void MagicanNotifiersView::NotifyExcerptSaved(const std::string& excerpt_id,
-                                             int32_t source_tab) {
+void MagicanNotifiersView::NotifyExcerptSaved(
+    const std::string& excerpt_id,
+    int32_t source_tab,
+    const std::optional<gfx::Rect>& selection_screen_bounds) {
   if (!IsDrawn() || presentation_ || !profile_publishers_allowed() ||
       excerpt_save_observers_.empty() ||
       std::ranges::find(recent_excerpt_saves_, excerpt_id) !=
@@ -514,7 +521,18 @@ void MagicanNotifiersView::NotifyExcerptSaved(const std::string& excerpt_id,
     recent_excerpt_saves_.pop_front();
   }
   recent_excerpt_saves_.push_back(excerpt_id);
-  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_);
+  std::optional<gfx::Point> origin;
+  if (selection_screen_bounds) {
+    const gfx::Point point = views::View::ConvertPointFromScreen(
+        this, selection_screen_bounds->CenterPoint());
+    // An off-viewport source still gets the confirmation. Clamping it would
+    // turn it into a different source for the animation.
+    if (GetLocalBounds().Contains(point) && point.x() < kCoordinateLimit &&
+        point.y() < kCoordinateLimit) {
+      origin = point;
+    }
+  }
+  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_, origin);
 }
 
 bool MagicanNotifiersView::CanBind(

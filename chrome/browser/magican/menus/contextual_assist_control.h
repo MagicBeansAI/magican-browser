@@ -16,6 +16,7 @@
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
+#include "ui/gfx/geometry/rect.h"
 
 class Profile;
 
@@ -72,7 +73,8 @@ void NotifyContextualAssistExcerptSaved(
     const std::string& excerpt_id);
 base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
     base::RepeatingCallback<void(content::WebContents*, int32_t,
-                                 const std::string&)> observer);
+                                 const std::string&,
+                                 const std::optional<gfx::Rect>&)> observer);
 
 // Captures the verified foreground tab. An explicit target never falls back
 // to a different tab. UI thread.
