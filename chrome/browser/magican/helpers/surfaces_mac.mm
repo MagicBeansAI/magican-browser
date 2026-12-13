@@ -3476,7 +3476,7 @@ std::string AssistState(const base::DictValue& body) {
   if (state == "selection" || state == "selection-field" || state == "draft" ||
       state == "empty-context" || state == "page-context" ||
       state == "empty-no-context" || state == "files" ||
-      state == "admission-failed") {
+      state == "admission-failed" || state == "secure") {
     return state;
   }
   const bool selection = body.FindBool("hasSelection").value_or(false);
@@ -4099,7 +4099,7 @@ Message HandleSurfaceRequest(
         }
       }
       const auto context = Text(*open_body, "contextText");
-      if (context.empty() || state == "admission-failed") {
+      if (context.empty() || state == "admission-failed" || state == "secure") {
         event.Remove("context_text");
       } else {
         event.Set("context_text", context);
