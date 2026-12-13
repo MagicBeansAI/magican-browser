@@ -227,6 +227,8 @@ class AutomationHost {
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureTapeFrame(const std::string& lane,
                                 const std::string& execution_id,
+                                const std::optional<std::string>& target_id,
+                                std::optional<int64_t> tape_receipt_id,
                                 ControlReply reply);
   virtual void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
@@ -535,6 +537,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void ScrollNative(int id, const base::DictValue& params);
   void OnNativeScroll(int id,
                       uint64_t generation,
+                      std::optional<LaneCommand> tape_action,
                       AutomationHost::NativeInputResult result);
   void OnNativeScrollTimeout(int id, uint64_t generation);
   void PrepareNativeControl(int id, const base::DictValue& params);
@@ -548,7 +551,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                      AutomationHost::NativeInputError> result);
   void OnNativeControlDispatched(int id,
                                  uint64_t generation,
+                                 std::optional<LaneCommand> tape_action,
                                  AutomationHost::NativeInputResult result);
+  std::optional<LaneCommand> BeginNativeTapeAction(TabKey tab,
+                                                  std::string_view action);
+  void CompleteNativeTapeAction(
+      const std::optional<LaneCommand>& command,
+      const AutomationHost::NativeInputResult& result);
   base::TimeTicks BeginNativeControlRequest(int id, bool dispatch);
   bool FinishNativeControlRequest(uint64_t generation);
   void SendNativeInputError(int id, AutomationHost::NativeInputError error);

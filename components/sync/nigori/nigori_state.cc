@@ -212,11 +212,7 @@ sync_pb::NigoriModel NigoriState::ToLocalProto() const {
             *custom_passphrase_key_derivation_params);
   }
   proto.set_encrypt_everything(encrypt_everything);
-  DataTypeSet encrypted_types = AlwaysEncryptedUserTypes();
-  if (encrypt_everything) {
-    encrypted_types = EncryptableUserTypes();
-  }
-  for (DataType data_type : encrypted_types) {
+  for (DataType data_type : GetEncryptedTypes()) {
     proto.add_encrypted_types_specifics_field_number(
         GetSpecificsFieldNumberFromDataType(data_type));
   }
@@ -312,6 +308,7 @@ NigoriState NigoriState::Clone() const {
   result.custom_passphrase_key_derivation_params =
       custom_passphrase_key_derivation_params;
   result.encrypt_everything = encrypt_everything;
+  result.encrypt_magican_history = encrypt_magican_history;
   result.keystore_keys_cryptographer = keystore_keys_cryptographer->Clone();
   result.pending_keystore_decryptor_token = pending_keystore_decryptor_token;
   result.trusted_vault_debug_info = trusted_vault_debug_info;
@@ -330,7 +327,12 @@ DataTypeSet NigoriState::GetEncryptedTypes() const {
     return AlwaysEncryptedUserTypes();
   }
 
-  return EncryptableUserTypes();
+  auto types = EncryptableUserTypes();
+  if (encrypt_magican_history &&
+      passphrase_type == sync_pb::NigoriSpecifics::CUSTOM_PASSPHRASE) {
+    types.PutAll(kMagicanEncryptedHistoryTypes);
+  }
+  return types;
 }
 
 bool NigoriState::NeedsGenerateCrossUserSharingKeyPair() const {

@@ -61,8 +61,9 @@ HistoryDataTypeController::~HistoryDataTypeController() = default;
 syncer::DataTypeController::PreconditionState
 HistoryDataTypeController::GetPreconditionState(
     const PreconditionContext& context) const {
-  // syncer::HISTORY doesn't support custom passphrase encryption.
-  if (helper_.sync_service()->GetUserSettings()->IsEncryptEverythingEnabled()) {
+  const auto* settings = helper_.sync_service()->GetUserSettings();
+  if (settings->IsEncryptEverythingEnabled() &&
+      !settings->GetAllEncryptedDataTypes().Has(type())) {
     return PreconditionState::kMustStopAndClearData;
   }
 
