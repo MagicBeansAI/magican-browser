@@ -293,6 +293,16 @@ class FakeHost : public AutomationHost {
     result.Set("eligible", false);
     std::move(reply).Run(std::move(result));
   }
+  void CaptureTapeFrame(const std::string& lane,
+                        const std::string& execution_id,
+                        const std::optional<std::string>& target_id,
+                        ControlReply reply) override {
+    tape_capture_targets.push_back(target_id);
+    AutomationHost::CaptureTapeFrame(lane, execution_id, target_id,
+                                     std::move(reply));
+  }
+  std::vector<std::optional<std::string>> tape_capture_targets;
+
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply) override {
@@ -1780,6 +1790,31 @@ TEST_F(MagicanAutomationSessionTest, TapeCaptureRequiresVerifiedControl) {
   // The default host has no viewport. The signed caller reaches the host
   // while the same request on either of the other connections is refused.
   EXPECT_EQ(kErrorGeneric, ErrorCode(Call(kRequest)));
+}
+
+TEST_F(MagicanAutomationSessionTest, TapeCapturePassesOnlyValidExactTarget) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      -32602,
+      ErrorCode(Call(
+          R"({"id":1,"method":"Magican.captureTapeFrame",)"
+          R"("params":{"lane":"t1","executionId":"execution","targetId":null}})")));
+  EXPECT_EQ(
+      -32602,
+      ErrorCode(Call(
+          R"({"id":2,"method":"Magican.captureTapeFrame",)"
+          R"("params":{"lane":"t1","executionId":"execution","targetId":""}})")));
+  EXPECT_TRUE(host_.tape_capture_targets.empty());
+  Call(
+      R"({"id":3,"method":"Magican.captureTapeFrame",)"
+      R"("params":{"lane":"t1","executionId":"execution","targetId":"exact-tab"}})");
+  Call(R"({"id":4,"method":"Magican.captureTapeFrame",)"
+       R"("params":{"lane":"t1","executionId":"execution"}})");
+  ASSERT_EQ(host_.tape_capture_targets.size(), 2u);
+  EXPECT_EQ(host_.tape_capture_targets[0],
+            std::optional<std::string>("exact-tab"));
+  EXPECT_FALSE(host_.tape_capture_targets[1].has_value());
 }
 
 TEST_F(MagicanAutomationSessionTest, PromoteTargetIsVerifiedControlOnly) {

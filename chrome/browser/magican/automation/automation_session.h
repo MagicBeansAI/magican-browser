@@ -227,6 +227,7 @@ class AutomationHost {
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureTapeFrame(const std::string& lane,
                                 const std::string& execution_id,
+                                const std::optional<std::string>& target_id,
                                 ControlReply reply);
   virtual void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
