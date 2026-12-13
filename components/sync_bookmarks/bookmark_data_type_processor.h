@@ -97,6 +97,18 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
   // Returns the estimate of dynamically allocated memory in bytes.
   size_t EstimateMemoryUsage() const;
 
+  enum class JoinDisposition { kKeep, kReplace };
+  enum class JoinResult { kApplied, kScopeChanged, kUnreadable, kTooLarge };
+
+  // Arm a single explicit join before syncing an untracked model. The
+  // browser-owned guard checks the same verified sign-in set and, for Replace,
+  // that its durable local backup still matches this model. Callbacks run on
+  // this sequence. A failed attempt stays fenced until explicitly rearmed.
+  bool PrepareInitialBookmarkJoin(
+      JoinDisposition disposition,
+      base::RepeatingCallback<bool()> is_current,
+      base::OnceCallback<void(JoinResult)> result);
+
   bool IsTrackingMetadata() const;
 
   const SyncedBookmarkTracker* GetTrackerForTest() const;
@@ -163,6 +175,8 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
   void OnBookmarkModelBeingDeleted();
 
   // Handles the first update received from the server after being enabled.
+  void FinishInitialBookmarkJoin(JoinResult result);
+
   void OnInitialUpdateReceived(const sync_pb::DataTypeState& type_state,
                                syncer::UpdateResponseDataList updates);
 
@@ -249,6 +263,13 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
   // of initial sync, which is called during startup, as part of the
   // bookmark-loading process.
   std::unique_ptr<SyncedBookmarkTracker> bookmark_tracker_;
+
+  struct InitialBookmarkJoin {
+    JoinDisposition disposition;
+    base::RepeatingCallback<bool()> is_current;
+    base::OnceCallback<void(JoinResult)> result;
+  };
+  std::optional<InitialBookmarkJoin> initial_bookmark_join_;
 
   // Stores the timestamp when the number of remote updates downloaded during
   // the latest initial merge exceeded the configured limit. This can be

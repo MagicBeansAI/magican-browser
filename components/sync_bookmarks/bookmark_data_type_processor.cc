@@ -294,6 +294,7 @@ void BookmarkDataTypeProcessor::OnSyncStopping(
   activation_request_ = syncer::DataTypeActivationRequest{};
 
   DisconnectSync();
+  FinishInitialBookmarkJoin(JoinResult::kScopeChanged);
 
   switch (metadata_fate) {
     case syncer::KEEP_METADATA: {
@@ -490,6 +491,36 @@ size_t BookmarkDataTypeProcessor::EstimateMemoryUsage() const {
   }
   memory_usage += EstimateMemoryUsage(activation_request_.cache_guid);
   return memory_usage;
+}
+
+bool BookmarkDataTypeProcessor::PrepareInitialBookmarkJoin(
+    JoinDisposition disposition,
+    base::RepeatingCallback<bool()> is_current,
+    base::OnceCallback<void(JoinResult)> result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!bookmark_model_ || bookmark_tracker_ || worker_ || start_callback_ ||
+      !is_current || !result) {
+    return false;
+  }
+  initial_bookmark_join_ =
+      InitialBookmarkJoin{disposition, std::move(is_current), std::move(result)};
+  return true;
+}
+
+void BookmarkDataTypeProcessor::FinishInitialBookmarkJoin(JoinResult result) {
+  if (!initial_bookmark_join_) {
+    return;
+  }
+  auto reply = std::move(initial_bookmark_join_->result);
+  if (result == JoinResult::kApplied) {
+    initial_bookmark_join_.reset();
+  } else {
+    initial_bookmark_join_->is_current.Reset();
+  }
+  if (reply) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(std::move(reply), result));
+  }
 }
 
 bool BookmarkDataTypeProcessor::IsTrackingMetadata() const {
@@ -795,6 +826,21 @@ void BookmarkDataTypeProcessor::OnInitialUpdateReceived(
   // approximated safeguard.
   // Note that we are not having this check for incremental updates as it is
   // very unlikely that there will be many updates downloaded.
+  const bool replace =
+      initial_bookmark_join_ &&
+      initial_bookmark_join_->disposition == JoinDisposition::kReplace;
+  const size_t local_count =
+      initial_bookmark_join_ && !replace
+          ? CountSyncableBookmarksFromModel(bookmark_model_)
+          : 0;
+  if (initial_bookmark_join_ &&
+      DoesCountExceedLocalBookmarksSyncLimit(updates.size() + local_count)) {
+    FinishInitialBookmarkJoin(JoinResult::kTooLarge);
+    DisconnectAndReportError(syncer::ModelError(
+        FROM_HERE, syncer::ModelError::Type::
+                       kBookmarksRemoteCountExceededLimitInitialMerge));
+    return;
+  }
   if (ExceedsRemoteUpdatesLimit(updates.size())) {
     base::UmaHistogramCounts1M("Sync.BookmarksCountAtLimitExceeded.Remote",
                                updates.size());
@@ -806,17 +852,34 @@ void BookmarkDataTypeProcessor::OnInitialUpdateReceived(
     return;
   }
 
-  bookmark_tracker_ = SyncedBookmarkTracker::CreateEmpty(data_type_state);
+  auto staged_tracker = SyncedBookmarkTracker::CreateEmpty(data_type_state);
+  BookmarkModelMerger model_merger(std::move(updates), bookmark_model_,
+                                   favicon_service_, staged_tracker.get());
+  if (initial_bookmark_join_) {
+    const bool readable = model_merger.HasReadableStagedSnapshot(replace);
+    if (!readable || !initial_bookmark_join_->is_current ||
+        !initial_bookmark_join_->is_current.Run()) {
+      FinishInitialBookmarkJoin(readable ? JoinResult::kScopeChanged
+                                        : JoinResult::kUnreadable);
+      DisconnectAndReportError(syncer::ModelError(
+          FROM_HERE, syncer::ModelError::Type::
+                         kBookmarksInitialMergePermanentEntitiesMissing));
+      return;
+    }
+  }
+  bookmark_tracker_ = std::move(staged_tracker);
   StartTrackingMetadata();
 
   {
     ScopedRemoteUpdateBookmarks update_bookmarks(
         bookmark_model_, bookmark_model_observer_.get());
-
     bookmark_model_->EnsurePermanentNodesExist();
-    BookmarkModelMerger model_merger(std::move(updates), bookmark_model_,
-                                     favicon_service_, bookmark_tracker_.get());
-    model_merger.Merge();
+    if (replace) {
+      // The empty tracker is not observing the local removals. No remote
+      // bookmark can be deleted by replacing this Mac's pre-join data.
+      bookmark_model_->RemoveAllSyncableNodes();
+    }
+    model_merger.Merge(/*migrate_legacy_bookmarks=*/!replace);
   }
 
   // If any of the permanent nodes is missing, we treat it as failure.
@@ -853,6 +916,7 @@ void BookmarkDataTypeProcessor::OnInitialUpdateReceived(
     return;
   }
 
+  FinishInitialBookmarkJoin(JoinResult::kApplied);
   NudgeForCommitIfNeeded();
 }
 

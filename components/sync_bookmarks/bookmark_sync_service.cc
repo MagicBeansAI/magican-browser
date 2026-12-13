@@ -38,6 +38,14 @@ BookmarkSyncService::GetBookmarkSyncControllerDelegate(
   return bookmark_data_type_processor_.GetWeakPtr();
 }
 
+bool BookmarkSyncService::PrepareInitialBookmarkJoin(
+    JoinDisposition disposition,
+    base::RepeatingCallback<bool()> is_current,
+    base::OnceCallback<void(JoinResult)> result) {
+  return bookmark_data_type_processor_.PrepareInitialBookmarkJoin(
+      disposition, std::move(is_current), std::move(result));
+}
+
 bool BookmarkSyncService::IsTrackingMetadata() const {
   return bookmark_data_type_processor_.IsTrackingMetadata() ||
          is_tracking_metadata_for_testing_;
