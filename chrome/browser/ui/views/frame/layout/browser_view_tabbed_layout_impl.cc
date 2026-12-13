@@ -80,6 +80,10 @@ constexpr float kMaxContentsHeightSidePanelFraction = 2.f / 3.f;
 constexpr int kCompanionRailGap =
     magican::LeftLoomCoordinator::kCompanionRailGap;
 
+int LeftLoomGapWidth(bool has_vertical_tabs) {
+  return has_vertical_tabs ? 2 * kCompanionRailGap : kCompanionRailGap;
+}
+
 // The opacity of the vertical tab strip background when the glass frame is
 // enabled and expand-on-hover is active.
 constexpr double kGlassExpandOnHoverOpacity = 0.95;
@@ -624,9 +628,8 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
-    const int gaps = layout_data_->tab_strip_type == TabStripType::kVertical
-                         ? 2 * kCompanionRailGap
-                         : kCompanionRailGap;
+    const int gaps = LeftLoomGapWidth(layout_data_->tab_strip_type ==
+                                     TabStripType::kVertical);
     layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
         available - gaps, layout.min_content_width);
   }
@@ -850,6 +853,14 @@ gfx::Size BrowserViewTabbedLayoutImpl::GetMinimumSize(
                   std::max({horizontal_tabstrip_size.width(),
                             side_panel_size.width() + main_area_size.width(),
                             kMainBrowserContentsMinimumWidth});
+
+  // The collapsed Loom is a hover target. Keep space for it at the
+  // native minimum so a normal narrow window does not lose that rail.
+  if (views().left_loom_coordinator &&
+      IsParentedTo(views().left_loom_rail, views().browser_view)) {
+    min_width += magican::LeftLoomCoordinator::kFoldedWidth +
+                 LeftLoomGapWidth(!vertical_tabstrip_size.IsEmpty());
+  }
 
   // Maybe adjust for additional padding when the side panel is visible.
   if (side_panel_size.width() > 0 && !delegate().IsActiveTabSplit()) {
