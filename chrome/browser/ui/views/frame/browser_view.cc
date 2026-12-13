@@ -6888,10 +6888,15 @@ void BrowserView::UpdateMagicanAccountChrome() {
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   using State = magican::startup::StartupSession::AcquisitionState;
   const State state = startup.acquisition_state(key);
-  const bool hidden =
+  const bool awaiting_custody =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
-      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
-      (state == State::kSignIn || state == State::kSignInAgain);
+      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key);
+  const bool hidden = awaiting_custody &&
+                      (state == State::kSignIn || state == State::kSignInAgain);
+  if (notifiers_) {
+    notifiers_->SetStartupPublishersSuspended(
+        hidden || (awaiting_custody && state == State::kConnecting));
+  }
   if (magican_account_chrome_hidden_ == hidden) {
     return;
   }
