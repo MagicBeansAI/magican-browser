@@ -330,6 +330,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       bool floor = false);
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
   void ClearPendingCapturedAsk();
+  void ResetCachedThreadToTools();
   bool MatchesFloorAskSource() const;
   bool CanOpenCapturedAskFallback() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
@@ -392,6 +393,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
+  // Only this browser-owned Thread load can fail an opening recovery. A
+  // superseded tools load can finish after this recovery was requested.
+  std::optional<int64_t> ask_fallback_navigation_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;

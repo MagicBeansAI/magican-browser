@@ -51,6 +51,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -768,16 +769,20 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
     ClearPendingPush();
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (!navigation_handle->IsSameDocument() &&
-      (!navigation_handle->HasCommitted() ||
-       navigation_handle->IsErrorPage()) &&
-      !offered_floor_ask_) {
-    ClearPendingCapturedAsk();
-  }
   const bool committed_thread =
       navigation_handle->HasCommitted() && !navigation_handle->IsErrorPage() &&
       navigation_handle->GetURL().path() == kThreadPath &&
       IsAllowedNavigationUrl(GetUiOrigin(), navigation_handle->GetURL());
+  const bool failed = !navigation_handle->HasCommitted() ||
+                      navigation_handle->IsErrorPage();
+  const bool recovery = CanOpenCapturedAskFallback() && UsesFloorChat();
+  const bool its_recovery_navigation =
+      ask_fallback_navigation_ == navigation_handle->GetNavigationId();
+  if (!navigation_handle->IsSameDocument() && !offered_floor_ask_ &&
+      (!recovery || its_recovery_navigation) &&
+      (failed || (its_recovery_navigation && !committed_thread))) {
+    ClearPendingCapturedAsk();
+  }
   if (pending_thread_action_ &&
       pending_thread_action_->state.WasFailedOpeningNavigation(
           navigation_handle->GetNavigationId(), committed_thread)) {
@@ -1952,6 +1957,10 @@ void MagicanSidePanelCoordinator::ClearThreadBindings() {
 
 void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
   thread_panel_open_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&MagicanSidePanelCoordinator::ResetCachedThreadToTools,
+                     weak_factory_.GetWeakPtr()));
   switch (entry->last_open_trigger().value_or(SidePanelOpenTrigger::kUnknown)) {
     case SidePanelOpenTrigger::kToolbarButton:
     case SidePanelOpenTrigger::kPinnedEntryToolbarButton:
@@ -1971,11 +1980,34 @@ void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
   NotifyThreadBindingChanged();
 }
 
+void MagicanSidePanelCoordinator::ResetCachedThreadToTools() {
+  auto* contents = web_contents();
+  if (!contents || !UsesFloorChat() || CanOpenCapturedAskFallback()) {
+    return;
+  }
+  const auto* pending = contents->GetController().GetPendingEntry();
+  const auto& current = pending ? pending->GetURL()
+                                : contents->GetLastCommittedURL();
+  if (current.path() != kThreadPath ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), current)) {
+    return;
+  }
+  content::NavigationController::LoadURLParams params(
+      BuildSidePanelUrl(CurrentTabFragment()));
+  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+  params.force_no_https_upgrade = true;
+  contents->GetController().LoadURLWithParams(params);
+}
+
 void MagicanSidePanelCoordinator::OnEntryWillHide(
     SidePanelEntry* entry, SidePanelEntryHideReason reason) {
   explicit_ear_open_ = false;
   thread_panel_open_ = false;
   ClearThreadBindings();
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&MagicanSidePanelCoordinator::ResetCachedThreadToTools,
+                     weak_factory_.GetWeakPtr()));
 }
 
 void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry* entry) {
@@ -1994,18 +2026,22 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
     // A newer navigation supersedes a pending Ask. Fragment-only tab and
     // ticket updates are still part of the same recipient.
     ++thread_panel_navigation_;
-    if (!offered_floor_ask_ &&
-        (thread_document_.AsRenderFrameHostIfValid() ||
-         navigation->GetURL().path() != kThreadPath ||
-         !IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL()))) {
-      ClearPendingCapturedAsk();
-    }
-    std::erase_if(delivered_thread_actions_,
-                  [](const auto& entry) { return !entry.second->floor; });
     const bool opening_thread =
         !navigation->IsSameDocument() &&
         navigation->GetURL().path() == kThreadPath &&
         IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL());
+    const bool opening_captured_ask =
+        UsesFloorChat() && opening_thread &&
+        !navigation->IsRendererInitiated() && CanOpenCapturedAskFallback();
+    if (opening_captured_ask) {
+      ask_fallback_navigation_ = navigation->GetNavigationId();
+    } else if (!offered_floor_ask_ &&
+               (thread_document_.AsRenderFrameHostIfValid() ||
+                !opening_thread)) {
+      ClearPendingCapturedAsk();
+    }
+    std::erase_if(delivered_thread_actions_,
+                  [](const auto& entry) { return !entry.second->floor; });
     if (pending_thread_action_ &&
         !pending_thread_action_->state.KeepForNavigation(
             navigation->GetNavigationId(), opening_thread)) {
@@ -2148,11 +2184,15 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     // No user-open trigger. This Ask already supplied the capture.
     panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   }
-  if (auto* contents = web_contents();
-      contents && !contents->GetLastCommittedURL().is_empty() &&
-      !IsThreadDocument(*contents->GetPrimaryMainFrame())) {
-    content::NavigationController::LoadURLParams params(
-        BuildSidePanelUrl(CurrentTabFragment()));
+  if (auto* contents = web_contents()) {
+    const auto* pending = contents->GetController().GetPendingEntry();
+    const GURL target = BuildSidePanelUrl(CurrentTabFragment());
+    if ((pending && pending->GetURL().EqualsIgnoringRef(target)) ||
+        (!pending && IsThreadDocument(*contents->GetPrimaryMainFrame()))) {
+      NotifyThreadBindingChanged();
+      return;
+    }
+    content::NavigationController::LoadURLParams params(target);
     params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
     params.force_no_https_upgrade = true;
     contents->GetController().LoadURLWithParams(params);
@@ -2169,5 +2209,6 @@ void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
   pending_ask_capture_.reset();
   pending_ask_request_.reset();
   offered_floor_ask_.reset();
+  ask_fallback_navigation_.reset();
 }
 #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
