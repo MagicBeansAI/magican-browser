@@ -55,6 +55,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#endif
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -782,6 +785,12 @@ class ComposerDocument final
   void OpenDevStudio(const std::string& project,
                      const std::optional<std::string>& task,
                      OpenDevStudioCallback reply) override;
+#if BUILDFLAG(IS_MAC)
+  void OpenDevStudioWithoutWindow(PanelGrant panel_grant,
+                                  std::string project,
+                                  std::string task_id,
+                                  OpenDevStudioCallback reply);
+#endif
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -2617,8 +2626,8 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
   // verified principal and workspace, bound here before any window is
   // ranked. The studio owner is a window of exactly that scope: the one
   // already holding the project, else the front one, else a minimized one,
-  // which the handoff shows and activates again. With no window of that
-  // scope open this fails; it never borrows another workspace's window.
+  // which the handoff shows and activates again. A detached panel can open a
+  // new window only after it verifies the project's exact workspace.
   std::optional<PanelGrant> panel_grant;
   if (panel) {
     panel_grant = LivePanelGrant(*GetProfile());
@@ -2632,19 +2641,27 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
   auto* tab = panel ? nullptr : ActiveTab();
   auto workspace = window ? startup::WorkspaceSessionForWindow(*window)
                           : nullptr;
-  if (!workspace ||
-      (panel && (!panel_grant ||
-                 !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) ||
+  const bool detached = panel && panel_grant && !window;
+  if ((!workspace && !detached) ||
+      (panel && workspace &&
+       (!panel_grant ||
+        !IsInVibeDevStudioScope(*workspace, panel_grant->scope))) ||
       (!panel && (!tab || tab->GetController().GetPendingEntry())) ||
       mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
       !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
-      !HasUserAction() || !render_frame_host().ConsumeTransientUserActivation()) {
+      !HasUserAction() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(false);
     return;
   }
 
   opening_dev_studio_ = true;
   const std::string task_id = task.value_or(std::string());
+  if (detached) {
+    OpenDevStudioWithoutWindow(std::move(*panel_grant), project, task_id,
+                               std::move(reply));
+    return;
+  }
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
@@ -2716,6 +2733,116 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
   std::move(reply).Run(false);
 #endif
 }
+
+#if BUILDFLAG(IS_MAC)
+void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
+                                                  std::string project,
+                                                  std::string task_id,
+                                                  OpenDevStudioCallback reply) {
+  auto owner = startup::MakeCustodyOwner(GetProfile()->GetPath());
+  auto ticket = startup::ObserveCustody(owner);
+  auto issue = base::BindOnce(
+      [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
+         startup::Scope scope, std::string project, std::string task_id)
+          -> scoped_refptr<startup::WorkspaceWindowSession> {
+        auto roster =
+            startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
+        if (!roster || roster->login_scope != scope) {
+          return nullptr;
+        }
+        auto workspace = startup::MintWorkspaceWindowSession(std::move(*roster),
+                                                             scope.workspace);
+        if (!workspace ||
+            !CanOpenVibeDevProject(*workspace, project, task_id)) {
+          return nullptr;
+        }
+        return workspace;
+      },
+      std::move(owner), std::move(ticket), panel_grant.scope, project, task_id);
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto finish = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> document, PanelGrant grant,
+         uint64_t mode_revision, std::string project, std::string task_id,
+         OpenDevStudioCallback reply,
+         scoped_refptr<startup::WorkspaceWindowSession> workspace) {
+        if (!document) {
+          std::move(reply).Run(false);
+          return;
+        }
+        auto* session = document->CurrentSession();
+        if (!workspace || !workspace->current() || !session ||
+            !session->IsPanel() || !session->IsInteractive() ||
+            document->dev_studio_mode_revision_ != mode_revision ||
+            document->mode_ != mojom::ComposerMode::kDev ||
+            LivePanelGrant(*document->GetProfile()) != grant) {
+          document->opening_dev_studio_ = false;
+          std::move(reply).Run(false);
+          return;
+        }
+        auto open = base::BindOnce(
+            [](base::WeakPtr<ComposerDocument> document, PanelGrant grant,
+               uint64_t mode_revision,
+               scoped_refptr<startup::WorkspaceWindowSession> workspace,
+               std::string project, std::string task_id,
+               OpenDevStudioCallback reply, BrowserWindowInterface* browser) {
+              if (!document) {
+                std::move(reply).Run(false);
+                return false;
+              }
+              document->opening_dev_studio_ = false;
+              auto* session = document->CurrentSession();
+              const auto target =
+                  browser ? startup::WorkspaceSessionForWindow(*browser)
+                          : nullptr;
+              if (!target || !target->current() || !session ||
+                  !session->IsPanel() || !session->IsInteractive() ||
+                  document->dev_studio_mode_revision_ != mode_revision ||
+                  document->mode_ != mojom::ComposerMode::kDev ||
+                  LivePanelGrant(*document->GetProfile()) != grant ||
+                  !IsInVibeDevStudioScope(*target, grant.scope) ||
+                  target->workspace().generation !=
+                      workspace->workspace().generation ||
+                  target->workspace().sign_in_set !=
+                      workspace->workspace().sign_in_set ||
+                  target->roster().engine != workspace->roster().engine ||
+                  target->roster().route_revision !=
+                      workspace->roster().route_revision) {
+                std::move(reply).Run(false);
+                return false;
+              }
+              auto dismiss = session->panel_dismiss;
+              const bool opened =
+                  OpenVibeDevProjectTab(*browser, *target, project, task_id);
+              if (opened && dismiss) {
+                dismiss.Run();
+              }
+              std::move(reply).Run(opened);
+              return opened;
+            },
+            document, grant, mode_revision, workspace, project,
+            std::move(task_id), std::move(reply));
+        auto* existing = FindVibeDevStudioWindow(*document->GetProfile(),
+                                                 grant.scope, project);
+        if (existing) {
+          std::move(open).Run(existing);
+        } else {
+          OpenDetachedWorkspaceWindow(*document->GetProfile(),
+                                      std::move(workspace), std::move(open));
+        }
+      },
+      weak_factory_.GetWeakPtr(), std::move(panel_grant),
+      dev_studio_mode_revision_, std::move(project), std::move(task_id),
+      std::move(replies.first));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(issue), std::move(finish))) {
+    opening_dev_studio_ = false;
+    std::move(replies.second).Run(false);
+  }
+}
+#endif
 
 bool ComposerDocument::OpenWebSearch(const std::string& text) {
   auto* session = CurrentSession();
