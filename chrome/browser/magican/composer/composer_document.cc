@@ -1482,7 +1482,7 @@ void ComposerDocument::CaptureThreadTab(bool follow,
     std::move(reply).Run(nullptr);
     return;
   }
-  CaptureBindingForAction(
+  CaptureBindingForKeptPage(
       *tab,
       base::BindOnce(&ComposerDocument::FinishThreadCapture,
                      weak_factory_.GetWeakPtr(),
@@ -1509,7 +1509,7 @@ void ComposerDocument::ReadThreadTab(const std::string& id,
       std::move(reply).Run(nullptr);
       return;
     }
-    CaptureBindingForAction(
+    CaptureBindingForKeptPage(
         *tab, base::BindOnce(&ComposerDocument::FinishThreadCapture,
                              weak_factory_.GetWeakPtr(), id, bound.revision,
                              true, false, std::move(reply)));
