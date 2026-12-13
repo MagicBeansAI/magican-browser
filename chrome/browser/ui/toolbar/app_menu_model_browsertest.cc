@@ -1305,6 +1305,29 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanAbilitiesOpensSeparateTab) {
   EXPECT_EQ(original->GetLastCommittedURL(), original_url);
 }
 
+IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanRoutinesOpensInSameWindow) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  const auto index = model.GetIndexOfCommandId(IDC_MAGICAN_ROUTINES);
+  ASSERT_TRUE(index);
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_MAGICAN_ROUTINES),
+            model.GetLabelAt(*index));
+  ASSERT_TRUE(model.IsEnabledAt(*index));
+
+  auto* tabs = browser()->tab_strip_model();
+  auto* original = tabs->GetActiveWebContents();
+  const int original_count = tabs->count();
+  ui_test_utils::TabAddedWaiter added(browser());
+  model.ActivatedAt(*index);
+  auto* routines = added.Wait();
+  ASSERT_TRUE(routines);
+  ASSERT_TRUE(content::WaitForLoadStop(routines));
+  EXPECT_EQ(routines->GetLastCommittedURL(), GURL("magican://work/routines"));
+  EXPECT_EQ(tabs->GetActiveWebContents(), routines);
+  EXPECT_NE(routines, original);
+  EXPECT_EQ(tabs->count(), original_count + 1);
+}
+
 class TestAppMenuModelSafetyHubTest : public AppMenuModelTest {
  public:
   TestAppMenuModelSafetyHubTest() = default;

@@ -2501,6 +2501,7 @@ void AppMenuModel::Build() {
   if (browser_->GetProfile()->IsRegularProfile() &&
       !browser_->GetProfile()->IsOffTheRecord()) {
     AddItemWithStringId(IDC_MAGICAN_ABILITIES, IDS_MAGICAN_ABILITIES);
+    AddItemWithStringId(IDC_MAGICAN_ROUTINES, IDS_MAGICAN_ROUTINES);
   }
 
   if (browser_defaults::kShowExitMenuItem) {
