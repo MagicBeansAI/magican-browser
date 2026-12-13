@@ -11,6 +11,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -1388,6 +1389,11 @@ void NoteAssistMenuOpen(bool open);
     [NSAnimationContext
         runAnimationGroup:^(NSAnimationContext* context) {
           context.duration = calm ? 0.32 : 0.56;
+          if (calm) {
+            // --ease-settle: Calm has no spring overshoot.
+            context.timingFunction = [CAMediaTimingFunction
+                functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
+          }
           [panel.animator setFrame:frame display:YES];
           panel.animator.alphaValue = 1;
         }
@@ -1411,6 +1417,9 @@ void NoteAssistMenuOpen(bool open);
     [NSAnimationContext
         runAnimationGroup:^(NSAnimationContext* context) {
           context.duration = 0.22;
+          // --ease-exit: leave faster than the entrance.
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.4 :0.0 :1.0 :1.0];
           shown.animator.alphaValue = 0;
         }
         completionHandler:^{
