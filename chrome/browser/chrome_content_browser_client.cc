@@ -516,6 +516,7 @@
 #include "chrome/browser/browser_process_platform_part_mac.h"
 #include "chrome/browser/enterprise/platform_auth/platform_auth_proxying_url_loader_factory.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
+#include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/common/chrome_version.h"
 #include "components/soda/constants.h"
 #include "sandbox/mac/sandbox_serializer.h"
@@ -6005,6 +6006,11 @@ ChromeContentBrowserClient::CreateCommitDeferringConditionsForNavigation(
   MaybeAddCondition(actor::ActorCommitDeferringCondition::MaybeCreate(
                         *navigation_handle, navigation_type),
                     &conditions);
+#if BUILDFLAG(IS_MAC)
+  MaybeAddCondition(magican::startup::MaybeCreateVibeDevFadeCommitCondition(
+                        *navigation_handle),
+                    &conditions);
+#endif
 
   return conditions;
 }
