@@ -70,8 +70,14 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id);
 
-// Blocking. Returns an empty URL unless the engine reports a ready local
-// preview for this project under the original workspace session.
+namespace internal {
+// Parses the registered preview URL only when the engine's listener proof
+// agrees with the advertised endpoint.
+GURL ParseVerifiedVibeDevPreviewUrl(std::string_view response, int engine_port);
+}  // namespace internal
+
+// Blocking. Returns a ready, verified localhost endpoint only while the
+// original workspace session and the installed native engine are current.
 GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
                             std::string_view project_id);
 

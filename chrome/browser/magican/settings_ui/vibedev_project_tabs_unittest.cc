@@ -132,5 +132,46 @@ TEST(VibeDevProjectTabsTest, SelectorsAreBoundedIdentifiers) {
   EXPECT_FALSE(IsVibeDevSelector(std::string(129, 'a')));
 }
 
+TEST(VibeDevProjectTabsTest, PreviewRequiresMatchingListenerProof) {
+  const auto response = [](const std::string& local_url,
+                           const std::string& origin,
+                           const std::string& generation) {
+    return R"({"ready":true,"port":5173,"local_url":")" + local_url +
+           R"(","verified_listener":{"origin":")" + origin +
+           R"(","generation":")" + generation + R"("}})";
+  };
+  constexpr char kGeneration[] = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  using internal::ParseVerifiedVibeDevPreviewUrl;
+  EXPECT_EQ(GURL("http://localhost:5173/"),
+            ParseVerifiedVibeDevPreviewUrl(
+                response("http://localhost:5173/", "http://localhost:5173",
+                         kGeneration),
+                3002));
+  EXPECT_FALSE(ParseVerifiedVibeDevPreviewUrl(
+                   response("http://localhost:5173/", "http://localhost:5174",
+                            kGeneration),
+                   3002)
+                   .is_valid());
+  EXPECT_FALSE(ParseVerifiedVibeDevPreviewUrl(
+                   response("http://localhost:5173/", "http://localhost:5173",
+                            "retired"),
+                   3002)
+                   .is_valid());
+  EXPECT_FALSE(ParseVerifiedVibeDevPreviewUrl(
+                   response("http://127.0.0.1:5173/", "http://127.0.0.1:5173",
+                            kGeneration),
+                   3002)
+                   .is_valid());
+  EXPECT_FALSE(ParseVerifiedVibeDevPreviewUrl(
+                   response("http://localhost:5173/", "http://localhost:5173",
+                            kGeneration),
+                   5173)
+                   .is_valid());
+  EXPECT_FALSE(ParseVerifiedVibeDevPreviewUrl(
+                   R"({"ready":true,"port":5173,"local_url":"http://localhost:5173/"})",
+                   3002)
+                   .is_valid());
+}
+
 }  // namespace
 }  // namespace magican

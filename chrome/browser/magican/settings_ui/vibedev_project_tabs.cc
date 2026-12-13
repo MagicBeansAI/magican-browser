@@ -237,29 +237,55 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
          (task_id.empty() || (verified_task && *verified_task == task_id));
 }
 
+GURL internal::ParseVerifiedVibeDevPreviewUrl(std::string_view response,
+                                            int engine_port) {
+  const auto body = base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
+  if (!body || !body->FindBool("ready").value_or(false)) {
+    return GURL();
+  }
+  const auto* local_url = body->FindString("local_url");
+  const auto port = body->FindInt("port");
+  const auto* listener = body->FindDict("verified_listener");
+  if (!local_url || !port || !listener || *port < 1 || *port > 65535 ||
+      *port == engine_port) {
+    return GURL();
+  }
+
+  const GURL preview(*local_url);
+  const auto* origin = listener->FindString("origin");
+  const auto* generation = listener->FindString("generation");
+  if (!preview.is_valid() || !preview.SchemeIsHTTPOrHTTPS() ||
+      preview.host() != "localhost" || preview.EffectiveIntPort() != *port ||
+      preview.path() != "/" || preview.has_query() || preview.has_ref() ||
+      preview.has_username() || preview.has_password() || !origin ||
+      GURL(*origin) != preview || !generation ||
+      !base::Uuid::ParseLowercase(*generation).is_valid()) {
+    return GURL();
+  }
+  return preview;
+}
+
 GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
                             std::string_view project_id) {
-  if (!IsVibeDevSelector(project_id)) {
+  if (!IsVibeDevSelector(project_id) || !session.current()) {
     return GURL();
   }
-  auto reply = session.Request(
+  const GURL& engine = session.roster().engine;
+  const auto process = NativeEngineListener(engine);
+  if (!process) {
+    return GURL();
+  }
+  const auto reply = session.Request(
       "GET", base::StrCat({"/api/magician/v2/vibedev/projects/", project_id,
-                          "/preview"}),
+                          "/preview?verify_listener=true"}),
       {});
-  if (!reply || reply->status != 200) {
+  if (!reply || reply->status != 200 || reply->body.size() > 128 * 1024) {
     return GURL();
   }
-  const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  const auto* local_url = body ? body->FindString("local_url") : nullptr;
-  const auto port = body ? body->FindInt("port") : std::nullopt;
-  const GURL preview(local_url ? *local_url : "");
-  if (!body || !body->FindBool("ready").value_or(false) || !port ||
-      !preview.is_valid() || !preview.SchemeIs("http") ||
-      preview.host() != "127.0.0.1" || *port < 1 || *port > 65535 ||
-      preview.EffectiveIntPort() != *port ||
-      *port == session.roster().engine.EffectiveIntPort() ||
-      preview.path() != "/" || preview.has_query() || preview.has_ref() ||
-      preview.has_username() || preview.has_password()) {
+  GURL preview = internal::ParseVerifiedVibeDevPreviewUrl(
+      reply->body, engine.EffectiveIntPort());
+  if (!preview.is_valid() || NativeEngineListener(engine) != process ||
+      !session.current()) {
     return GURL();
   }
   return preview;
