@@ -62,6 +62,9 @@ void PaintTabOwnership(gfx::Canvas& canvas,
                        const gfx::Rect& tab_bounds,
                        const gfx::Rect& favicon_bounds,
                        const ui::ColorProvider& colors);
+void PaintTabCaptureMark(gfx::Canvas& canvas,
+                         const gfx::Rect& favicon_bounds,
+                         const ui::ColorProvider& colors);
 
 enum class TabTrayMark { kWorking, kNeedsYou, kDone };
 

@@ -83,6 +83,7 @@ struct BrowserViewLayoutViews {
   raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner = nullptr;
   raw_ptr<OrganizerTrayView> organizer_tray = nullptr;
   raw_ptr<views::View> toolbar = nullptr;
+  raw_ptr<views::View> status_strips = nullptr;
   raw_ptr<views::View> composer = nullptr;
   bool composer_at_top = false;
   raw_ptr<InfoBarContainerView> infobar_container = nullptr;

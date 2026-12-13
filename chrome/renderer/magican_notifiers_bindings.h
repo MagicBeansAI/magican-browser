@@ -48,6 +48,10 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void Install(bool admitted);
   void Invoke(gin::Arguments* args);
   void Emit(base::Value event);
+  void ResolvePageContext(v8::Global<v8::Function> reply,
+                          mojom::NotifiersPageContextPtr context);
+  void ResolvePageValidation(v8::Global<v8::Function> reply, bool current);
+  void Call(v8::Global<v8::Function>& reply, base::Value value);
 
   bool installed_ = false;
   mojo::Remote<mojom::NotifiersHost> host_;

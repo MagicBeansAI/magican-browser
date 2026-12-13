@@ -17,6 +17,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/magican/common/automation_link.h"
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -40,6 +41,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -304,6 +306,48 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
   EXPECT_FALSE(coordinator->TakeThreadAction(frame));
   EXPECT_FALSE(coordinator->TakeThreadAction(frame, /*claim_ask=*/true));
   EXPECT_FALSE(browser()->GetTabStripModel()->GetTabGroupForTab(0));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       CapturedAskKeepsItsSelectionAfterTabSwitch) {
+  const GURL source_url = embedded_test_server()->GetURL("localhost", "/source");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), source_url));
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), embedded_test_server()->GetURL("localhost", "/other"),
+      WindowOpenDisposition::NEW_BACKGROUND_TAB,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  auto* tabs = browser()->GetTabStripModel();
+  auto* source = tabs->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.textContent = 'original selection';
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  )js"));
+
+  ASSERT_TRUE(magican::menus::ThreadAskHandler::TryOpen(
+      source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
+  // Switch before running the selection script's reply on the UI sequence.
+  tabs->ActivateTabAt(1);
+  ASSERT_NE(source, tabs->GetActiveWebContents());
+
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  auto& frame = *panel->GetPrimaryMainFrame();
+  auto update = coordinator->ReadThreadBinding(frame, /*notify=*/false);
+  ASSERT_TRUE(update && update->snapshot);
+  EXPECT_EQ(source_url.spec(), update->snapshot->url);
+  auto ask = coordinator->TakeThreadAction(frame, /*claim_ask=*/true);
+  ASSERT_TRUE(ask && ask->binding);
+  EXPECT_EQ(source_url.spec(), ask->binding->url);
+  ASSERT_TRUE(ask->binding->context_text);
+  EXPECT_EQ("original selection", *ask->binding->context_text);
+  EXPECT_FALSE(coordinator->TakeThreadAction(frame, /*claim_ask=*/true));
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,

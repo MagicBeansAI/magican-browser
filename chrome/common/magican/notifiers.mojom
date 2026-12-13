@@ -45,6 +45,16 @@ struct NotifiersExcerptOrigin {
   int32 y;
 };
 
+// Only returned to the admitted Notifiers document after a user action.
+// Callers must validate the lease before and after any scoped request.
+struct NotifiersPageContext {
+  uint32 revision;
+  string lease;
+  string url;
+  string canonical_url;
+  string og_url;
+};
+
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
   OnCommand(NotifiersCommand command, int32 anchor_x);
@@ -63,4 +73,6 @@ interface NotifiersHost {
   OpenAppPath(uint32 revision, string path);
   SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
   PauseEar(uint32 revision);
+  ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
+  ValidatePageContext(uint32 revision, string lease) => (bool current);
 };
