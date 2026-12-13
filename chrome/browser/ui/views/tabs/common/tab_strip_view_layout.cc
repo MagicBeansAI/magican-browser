@@ -319,7 +319,7 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
     }
     pinned_container_height = CalculatePinnedContainerMainAxisSize(
         pinned_preferred_height, unpinned_preferred_height, remaining_height,
-        min_pinned_height);
+        min_pinned_height, /*tab_overlap=*/0);
     remaining_height -= pinned_container_height;
   }
   gfx::Rect pinned_container_bounds(
