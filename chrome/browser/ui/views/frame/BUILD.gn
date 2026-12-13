@@ -3395,6 +3395,7 @@ source_set("contents_container_view_impl") {
     "//ui/base/metadata",
     "//ui/color",
     "//ui/compositor",
+    "//ui/display",
     "//ui/gfx",
     "//ui/gfx/animation",
     "//ui/gfx/geometry",

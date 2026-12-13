@@ -61,6 +61,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/animation/tween.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/font_list.h"
@@ -143,20 +144,21 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     const auto previous = wheel_driver_;
     wheel_driver_ = snapshot.driver;
     handoff_.Stop();
-    // An old agent pointer must never be shown as the human's cursor.
-    if (snapshot.driver != magican::wheel::WheelDriver::kMagican) {
+    outgoing_driver_.reset();
+    // An old agent target is never presented as the person's cursor.
+    if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
-      return;
-    }
     auto* contents = page_->web_contents();
-    if (!previous || !IsDrawn() || !contents ||
+    if (!previous || !snapshot.driver || !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE) return;
     const auto duration = magican::motion::DurationFor(
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
     if (!duration.is_zero()) {
+      outgoing_driver_ = previous;
       handoff_.SetDuration(duration);
       magican::wheel::UseWheelHandoffClock(handoff_);
       handoff_.Start();
+      SchedulePaint();
     }
   }
 
@@ -241,18 +243,52 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
+    if (animation == &handoff_ &&
+        magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
+                                     magican::motion::kDurHandoff).is_zero()) {
+      handoff_.Stop();
+      outgoing_driver_.reset();
+    }
     SchedulePaint();
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
+    if (animation == &handoff_) outgoing_driver_.reset();
     SchedulePaint();
+  }
+
+  void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
+    if (!handoff_.is_animating() || !outgoing_driver_ || !wheel_driver_ ||
+        *wheel_driver_ == magican::wheel::WheelDriver::kMagican ||
+        !GetWidget() || !GetWidget()->IsActive() || !display::Screen::Get())
+      return;
+    gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
+    views::View::ConvertPointFromScreen(this, &at);
+    if (!GetLocalBounds().Contains(at)) return;
+    const gfx::PointF center(at.x(), at.y());
+    constexpr float radius = 11.f;
+    const float progress = static_cast<float>(
+        magican::motion::EaseSettle(handoff_.GetCurrentValue()));
+    cc::PaintFlags ring;
+    ring.setAntiAlias(true);
+    ring.setStyle(cc::PaintFlags::kStroke_Style);
+    ring.setStrokeWidth(3.f);
+    ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*outgoing_driver_)));
+    canvas->DrawCircle(center, radius, ring);
+    gfx::ScopedCanvas clip(canvas);
+    const float span = (radius + 2.f) * 2.f * progress;
+    const float left = at.x() - radius - 2.f;
+    canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? left + (radius + 2.f) * 2.f - span : left,
+                                at.y() - radius - 2.f, span, (radius + 2.f) * 2.f));
+    ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*wheel_driver_)));
+    canvas->DrawCircle(center, radius, ring);
   }
 
   void OnPaint(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
-    if (!target_ || !colors) {
-      return;
-    }
+    if (!colors) return;
+    PaintHumanHandoff(canvas, *colors);
+    if (!target_) return;
     const gfx::PointF point = CurrentPoint();
     const SkColor actor = colors->GetColor(kColorMagicanDriverAgent);
     cc::PaintFlags paint;
@@ -277,20 +313,6 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
                     gfx::Canvas::GetStringWidth(label, font) + 12,
                     font.GetHeight() + 6);
     badge.AdjustToFit(GetLocalBounds());
-    // The real agent pointer is revealed on the same 350 ms clock as the
-    // Wheel chip; it is never relabelled as the person's physical cursor.
-    gfx::ScopedCanvas cursor_canvas(canvas);
-    if (handoff_.is_animating()) {
-      const float left = std::min(point.x(), static_cast<float>(badge.x())) - 2;
-      const float top = std::min(point.y(), static_cast<float>(badge.y())) - 2;
-      const float right = std::max(point.x() + 18.f, static_cast<float>(badge.right())) + 2;
-      const float bottom = std::max(point.y() + 18.f, static_cast<float>(badge.bottom())) + 2;
-      const float progress = static_cast<float>(magican::motion::EaseSettle(handoff_.GetCurrentValue()));
-      const float span = (right - left) * progress;
-      canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? right - span : left,
-                                  top, span, bottom - top));
-    }
-
     SkPathBuilder pointer;
     pointer.moveTo(point.x(), point.y())
         .lineTo(point.x() + 5.f, point.y() + 16.f)
@@ -298,20 +320,36 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
         .lineTo(point.x() + 16.f, point.y() + 8.f)
         .close();
     const SkPath arrow = pointer.detach();
-    paint.setColor(actor);
-    paint.setStyle(cc::PaintFlags::kFill_Style);
-    canvas->DrawPath(arrow, paint);
-    paint.setStyle(cc::PaintFlags::kStroke_Style);
-    paint.setStrokeWidth(1);
-    paint.setColor(SK_ColorWHITE);
-    canvas->DrawPath(arrow, paint);
-
-    paint.setColor(actor);
-    paint.setStyle(cc::PaintFlags::kFill_Style);
-    canvas->DrawRoundRect(badge, 6, paint);
-    canvas->DrawStringRectWithFlags(
-        label, font, color_utils::GetColorWithMaxContrast(actor), badge,
-        gfx::Canvas::TEXT_ALIGN_CENTER);
+    auto draw_cursor = [&](SkColor color) {
+      paint.setColor(color);
+      paint.setStyle(cc::PaintFlags::kFill_Style);
+      canvas->DrawPath(arrow, paint);
+      paint.setStyle(cc::PaintFlags::kStroke_Style);
+      paint.setStrokeWidth(1);
+      paint.setColor(SK_ColorWHITE);
+      canvas->DrawPath(arrow, paint);
+      paint.setColor(color);
+      paint.setStyle(cc::PaintFlags::kFill_Style);
+      canvas->DrawRoundRect(badge, 6, paint);
+      canvas->DrawStringRectWithFlags(
+          label, font, color_utils::GetColorWithMaxContrast(color), badge,
+          gfx::Canvas::TEXT_ALIGN_CENTER);
+    };
+    if (handoff_.is_animating() && outgoing_driver_) {
+      draw_cursor(colors->GetColor(magican::wheel::DriverHueColorId(*outgoing_driver_)));
+      const float left = std::min(point.x(), static_cast<float>(badge.x())) - 2;
+      const float top = std::min(point.y(), static_cast<float>(badge.y())) - 2;
+      const float right = std::max(point.x() + 18.f, static_cast<float>(badge.right())) + 2;
+      const float bottom = std::max(point.y() + 18.f, static_cast<float>(badge.bottom())) + 2;
+      const float progress = static_cast<float>(magican::motion::EaseSettle(handoff_.GetCurrentValue()));
+      const float span = (right - left) * progress;
+      gfx::ScopedCanvas clip(canvas);
+      canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? right - span : left,
+                                  top, span, bottom - top));
+      draw_cursor(actor);
+    } else {
+      draw_cursor(actor);
+    }
   }
 
   const raw_ref<ContentsWebView> page_;
@@ -326,6 +364,7 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
   gfx::LinearAnimation handoff_;
   bool wheel_initialized_ = false;
   std::optional<magican::wheel::WheelDriver> wheel_driver_;
+  std::optional<magican::wheel::WheelDriver> outgoing_driver_;
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_watch_;
   base::OneShotTimer hide_;
   base::CallbackListSubscription marks_;
