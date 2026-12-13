@@ -181,6 +181,11 @@ class StartupSession {
   };
   AcquisitionState acquisition_state(uintptr_t profile_key) const;
   void SetAcquisitionState(uintptr_t profile_key, AcquisitionState state);
+  // An idle native-custody grant whose clock has passed becomes Sign in
+  // again. The stored grant stays. This does not close a window or a tab.
+  bool NoteGrantClock(uintptr_t profile_key, base::Time now);
+  // Expiry of that idle grant, so the toolbar can wake when it passes.
+  std::optional<base::Time> GrantExpiry(uintptr_t profile_key) const;
   void SetConnectionRetry(uintptr_t profile_key,
                           uint64_t attempt_id,
                           int number,
