@@ -27,8 +27,10 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
@@ -390,6 +392,11 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(toolbar.bottom(), strip.y());
     EXPECT_EQ(window.bottom(), rail.bottom());
     EXPECT_EQ(window.bottom(), strip.bottom());
+    const auto* loom_chrome =
+        loom()->background()->AsA<CustomCornersBackground>();
+    ASSERT_TRUE(loom_chrome);
+    EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+              browser_view()->multi_contents_view()->GetBackgroundRadii());
     EXPECT_GE(rail.x(), strip.right() + LeftLoomCoordinator::kCompanionRailGap);
     EXPECT_GE(toolbar.x(), rail.right() + LeftLoomCoordinator::kCompanionRailGap);
     EXPECT_GE(browser_view()->GetContentsView()->GetBoundsInScreen().x(),
