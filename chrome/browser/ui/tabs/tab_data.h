@@ -77,6 +77,9 @@ struct TabData {
   std::optional<magican::wheel::TabPurposeLabel> purpose_label;
   bool has_foreign_devtools = false;
   bool live_media_capture = false;
+  // The Ear is listening on this tab, read from the tab's own helper. With
+  // `live_media_capture` it drives the tab's REC chip and capture mark.
+  bool ear_listening = false;
 
   // TabInterface properties:
   bool pinned = false;
@@ -86,6 +89,10 @@ struct TabData {
   scoped_refptr<const TabResourceUsage> tab_resource_usage;
   base::WeakPtr<tab_groups::CollaborationMessagingTabData>
       collaboration_messaging = nullptr;
+
+  // Something is capturing this tab for the person to see: its own live media,
+  // or the Ear listening on it. The tab's REC chip and capture mark read this.
+  bool ShowsRec() const { return live_media_capture || ear_listening; }
 };
 
 // Caches various data about a tab and notifies subscribers when any of the
@@ -108,6 +115,8 @@ class TabDataObserver {
   void ObserveForeignDevTools(content::WebContents* contents);
   void OnForeignDevToolsChanged(magican::wheel::ForeignDevToolsState* state);
   void OnLiveMediaCaptureChanged(bool live);
+  // The Ear started, paused, resumed or stopped on this tab.
+  void OnEarListeningChanged();
   void OnGroupChanged(tabs::TabInterface* tab_interface,
                       std::optional<tab_groups::TabGroupId> new_group);
   // AssignPurposeToTab groups the tab before it stores the purpose, so the
@@ -140,6 +149,7 @@ class TabDataObserver {
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_observation_;
   base::CallbackListSubscription foreign_devtools_subscription_;
   base::CallbackListSubscription live_media_capture_subscription_;
+  base::CallbackListSubscription ear_listening_subscription_;
   base::CallbackListSubscription group_changed_subscription_;
   base::CallbackListSubscription ownership_changed_subscription_;
   base::WeakPtrFactory<TabDataObserver> weak_factory_{this};
