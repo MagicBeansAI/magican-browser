@@ -446,8 +446,75 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
         const canonical = document.querySelector('link[rel~="canonical"]');
         const ogUrl = document.querySelector('meta[property="og:url"]');
         return {
+          ok: true,
           canonicalUrl: (canonical?.getAttribute('href') || '').slice(0, 4096),
           ogUrl: (ogUrl?.getAttribute('content') || '').slice(0, 4096)
+        };
+      )JS";
+      break;
+    case AssistScript::kPageText:
+      call = R"JS(
+        const MAX_PAGE_TEXT_CHARS = 40000;
+        // Every node the walker returns counts, kept or skipped, so a sparse
+        // tree cannot make one call walk (or style) without bound.
+        const MAX_PAGE_TEXT_VISITS = 20000;
+        // One text node is read at most this far before it is normalised.
+        const MAX_PAGE_TEXT_NODE_CHARS = 4096;
+        const SKIPPED_TAGS = new Set([
+            'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT',
+            'SELECT', 'OPTION', 'BUTTON', 'IFRAME', 'OBJECT', 'EMBED',
+            'CANVAS', 'SVG', 'MATH'
+        ]);
+        function skipsSubtree(element) {
+            if (SKIPPED_TAGS.has(element.tagName.toUpperCase())) return true;
+            if (element.hidden || element.getAttribute('aria-hidden') === 'true') return true;
+            if (element.isContentEditable) return true;
+            if (element.matches(SENSITIVE_CONTAINER_SELECTOR)) return true;
+            const style = getComputedStyle(element);
+            return style.display === 'none' || style.visibility === 'hidden';
+        }
+        const root = document.body;
+        if (!root || skipsSubtree(root)
+            || root.closest(SENSITIVE_CONTAINER_SELECTOR)) {
+            return { ok: true, pageText: '' };
+        }
+        const pieces = [];
+        let used = 0;
+        let visits = 0;
+        // No filter: nextSibling() and parentNode() would otherwise skip
+        // rejected nodes without counting them.
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_ALL);
+        function advance(descend) {
+            if (descend) {
+                const child = walker.firstChild();
+                if (child) return child;
+            }
+            for (;;) {
+                const sibling = walker.nextSibling();
+                if (sibling) return sibling;
+                if (!walker.parentNode()) return null;
+            }
+        }
+        let node = advance(true);
+        while (node && used < MAX_PAGE_TEXT_CHARS
+               && ++visits <= MAX_PAGE_TEXT_VISITS) {
+            let descend = false;
+            if (node.nodeType === Node.ELEMENT_NODE) {
+                descend = !skipsSubtree(node);
+            } else if (node.nodeType === Node.TEXT_NODE) {
+                const head = node.substringData(
+                    0, Math.min(node.length, MAX_PAGE_TEXT_NODE_CHARS));
+                const text = head.replace(/\s+/g, ' ').trim();
+                if (text) {
+                    pieces.push(text);
+                    used += text.length + 1;
+                }
+            }
+            node = advance(descend);
+        }
+        return {
+            ok: true,
+            pageText: pieces.join(' ').slice(0, MAX_PAGE_TEXT_CHARS)
         };
       )JS";
       break;
