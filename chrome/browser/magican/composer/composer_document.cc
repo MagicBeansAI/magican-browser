@@ -29,6 +29,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -56,6 +57,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -176,6 +178,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
   bool panel_visible = false;
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<menus::VisibleTabCaptureCancellation> region_preview;
+#endif
   base::RepeatingClosure panel_visibility_changed;
   base::RepeatingCallback<void(bool)> runs_attention;
   ToolbarModeCallback toolbar_mode;
@@ -1265,6 +1270,9 @@ void ComposerDocument::SetClient(
 
 void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
+  if (tab_view_cancellation_) {
+    tab_view_cancellation_->data.Set();
+  }
   drop_mic_subscription_ = {};
   ReleaseDropMic();
   RevokeRecoveryTicket();
@@ -2081,6 +2089,7 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
   if (!session || !HasUserAction() || !source ||
       !CanSharePageContext(*source) ||
       !MatchesPanelContextAuthority(authority) ||
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
       tab_revision != tab_revision_.ToString() ||
       !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(nullptr);
@@ -2091,6 +2100,55 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
   }
   tab_view_cancellation_ =
       base::MakeRefCounted<menus::VisibleTabCaptureCancellation>();
+#if BUILDFLAG(IS_MAC)
+  if (session->IsPanel()) {
+    session->region_preview = tab_view_cancellation_;
+    auto [success_reply, refused_reply] =
+        base::SplitOnceCallback(std::move(reply));
+    auto on_preview = base::BindOnce(
+        [](base::WeakPtr<ComposerDocument> document,
+           CaptureTabViewCallback reply,
+           base::WeakPtr<content::WebContents> tab,
+           scoped_refptr<menus::VisibleTabCaptureCancellation> cancellation,
+           std::string revision, std::optional<FeedAuthority> authority,
+           helpers::DesktopRouteReply result) {
+          base::ScopedClosureRunner settle(base::BindOnce(
+              [](scoped_refptr<menus::VisibleTabCaptureCancellation> request) {
+                request->data.Set();
+              },
+              cancellation));
+          if (!document) {
+            std::move(reply).Run(nullptr);
+            return;
+          }
+          auto* data = result.body.FindString("data");
+          const auto width = result.body.FindInt("width");
+          const auto height = result.body.FindInt("height");
+          if (result.status != 200 || !data || !width || !height) {
+            std::move(reply).Run(nullptr);
+            return;
+          }
+          document->FinishTabView(
+              std::move(reply), std::move(tab), std::move(cancellation),
+              std::move(revision), std::move(authority),
+              base::ok(menus::VisibleTabJpeg{std::move(*data), *width, *height}));
+        },
+        weak_factory_.GetWeakPtr(), std::move(success_reply),
+        source->GetWeakPtr(), tab_view_cancellation_, tab_revision, authority);
+    auto is_current = base::BindRepeating(
+        [](const scoped_refptr<menus::VisibleTabCaptureCancellation>& request) {
+          return !request->data.IsSet();
+        },
+        tab_view_cancellation_);
+    if (!helpers::RequestDesktopRegionPreview(
+            std::move(is_current),
+            base::BindPostTaskToCurrentDefault(std::move(on_preview)))) {
+      tab_view_cancellation_->data.Set();
+      std::move(refused_reply).Run(nullptr);
+    }
+    return;
+  }
+#endif
   menus::CaptureVisibleTabJpeg(
       source,
       base::BindRepeating(
@@ -2127,10 +2185,18 @@ void ComposerDocument::FinishTabView(
     base::expected<menus::VisibleTabJpeg, std::string> jpeg) {
   RefreshPanelTarget();
   auto* session = CurrentSession();
-  if (!jpeg.has_value() || !session || !session->IsInteractive() || !source ||
+  bool can_receive = session && session->IsInteractive();
+#if BUILDFLAG(IS_MAC)
+  // The signed screen picker borrows key status. Deliver only to the still
+  // visible document that requested this exact region.
+  can_receive = can_receive || (session && session->panel_visible &&
+                                session->region_preview == cancellation);
+#endif
+  if (!jpeg.has_value() || !can_receive || !source ||
       source.get() != ActiveTab() || cancellation != tab_view_cancellation_ ||
       cancellation->data.IsSet() || revision != tab_revision_.ToString() ||
       !MatchesPanelContextAuthority(authority) ||
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
       !CanSharePageContext(*source)) {
     std::move(reply).Run(nullptr);
     return;
@@ -4513,12 +4579,26 @@ bool IsComposerMenuShowing(content::WebContents& contents) {
   return session && session->go_chrome && session->go_chrome->IsMenuShowing();
 }
 
+#if BUILDFLAG(IS_MAC)
+bool IsComposerRegionPreviewPending(content::WebContents& contents) {
+  const auto* session = ComposerSession::FromWebContents(&contents);
+  return session && session->panel_visible && session->region_preview &&
+         !session->region_preview->data.IsSet();
+}
+#endif
+
 void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   auto* session = ComposerSession::FromWebContents(&contents);
   if (!session || !session->IsPanel()) {
     return;
   }
   session->panel_visible = visible;
+#if BUILDFLAG(IS_MAC)
+  if (!visible && session->region_preview) {
+    session->region_preview->data.Set();
+    session->region_preview.reset();
+  }
+#endif
   if (session->panel_visibility_changed) {
     session->panel_visibility_changed.Run();
   }

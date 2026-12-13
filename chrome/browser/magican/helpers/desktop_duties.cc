@@ -705,6 +705,17 @@ bool TriggerDesktopScreenAction(ScreenAction action) {
          EnqueueScreenAction(*queue, action);
 }
 
+bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+                                 DesktopRouteCallback reply) {
+  const auto queue = ScreenQueue();
+  return queue && queue->SupportsScreenAction(ScreenAction::kRegion) &&
+         queue->Push({.method = "screen.capture.preview",
+                      .body = {},
+                      .expires = base::TimeTicks::Now() + base::Seconds(2),
+                      .reply = std::move(reply),
+                      .authorize_screen_capture = std::move(is_current)});
+}
+
 bool DesktopScreenActionAvailable(ScreenAction action) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action);

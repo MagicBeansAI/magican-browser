@@ -22,12 +22,15 @@ class CaptureUpload {
                 scoped_refptr<base::TaskRunner> staging_runner);
   ~CaptureUpload();
 
-  void ArmScreenCapture(std::string id);
+  void ArmScreenCapture(std::string id,
+                        DesktopRouteCallback region_preview = {});
+  void ExpireScreenCapture();
   bool TakeScreenCaptureResult(std::string_view id);
   void OnScreenCaptureFailure(const base::DictValue& payload);
   void OnChunk(const base::DictValue& payload, bool present = false);
 
  private:
+  void RefuseRegionPreview();
   scoped_refptr<DesktopDutyQueue> queue_;
   ScreenCaptureStager stage_;
   const std::string lease_;
@@ -35,6 +38,7 @@ class CaptureUpload {
   std::string screen_id_;
   base::TimeTicks screen_deadline_;
   bool screen_settled_ = false;
+  DesktopRouteCallback region_preview_;
   bool presenting_ = false;
   base::TimeTicks expires_;
   std::string id_;

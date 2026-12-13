@@ -676,7 +676,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
 - (void)armPickerCapture:(const std::string&)captureId
-                   lease:(const std::string&)lease;
+                   lease:(const std::string&)lease
+            localPreview:(BOOL)localPreview;
 - (void)stopTakingKeys;
 - (void)failNavigation;
 - (void)dispose;
@@ -797,6 +798,7 @@ void NoteAssistMenuOpen(bool open);
   NSDictionary* _pendingScreenCapture;
   std::string _pickerCaptureId;
   std::string _pickerCaptureLease;
+  BOOL _pickerLocalPreview;
   uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
@@ -1974,9 +1976,13 @@ void NoteAssistMenuOpen(bool open);
       pending = {};
     }
   } else if (_spec->kind == Kind::kPicker && !_pickerCaptureId.empty()) {
-    magican::helpers::PendingScreenPresentation().Take(
-        std::exchange(_pickerCaptureId, {}),
-        std::exchange(_pickerCaptureLease, {}));
+    const auto id = std::exchange(_pickerCaptureId, {});
+    const auto lease = std::exchange(_pickerCaptureLease, {});
+    magican::helpers::PendingScreenPresentation().Take(id, lease);
+    if (std::exchange(_pickerLocalPreview, NO) && _emitEvent) {
+      magican::helpers::EmitScreenCaptureFailure(_emitEvent, lease, id,
+                                                 "screen_capture_cancelled");
+    }
   }
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kAssist) {
@@ -2013,9 +2019,11 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)armPickerCapture:(const std::string&)captureId
-                   lease:(const std::string&)lease {
+                   lease:(const std::string&)lease
+            localPreview:(BOOL)localPreview {
   _pickerCaptureId = captureId;
   _pickerCaptureLease = lease;
+  _pickerLocalPreview = localPreview;
 }
 
 - (void)dispose {
@@ -2116,7 +2124,8 @@ void NoteAssistMenuOpen(bool open);
     }
     _panel.admitsKey = NO;
   }
-  if (_blackboard) {
+  if (_blackboard || (_spec->kind == Kind::kPicker && _pickerLocalPreview &&
+                      !_pickerCaptureId.empty())) {
     [self hide];
   }
   if (_spec->kind == Kind::kHud) {
@@ -2635,6 +2644,7 @@ void NoteAssistMenuOpen(bool open);
   if (_emitEvent && _browserPresented && !_pickerCaptureId.empty()) {
     const auto id = std::exchange(_pickerCaptureId, {});
     const auto lease = std::exchange(_pickerCaptureLease, {});
+    const bool local_preview = std::exchange(_pickerLocalPreview, NO);
     const auto display = DisplayId(screen);
     const auto bounds = CGDisplayBounds(display);
     const CGRect source = CGRectIntersection(
@@ -2650,6 +2660,9 @@ void NoteAssistMenuOpen(bool open);
       if (!surface || surface->_disposed ||
           !magican::helpers::PendingScreenPresentation().Matches(id, lease)) {
         return;
+      }
+      if (local_preview) {
+        magican::helpers::PendingScreenPresentation().Take(id, lease);
       }
       if (CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
           screen.backingScaleFactor == surface->_initialScreenScale) {
@@ -4556,6 +4569,12 @@ Message HandleSurfaceRequest(
   const bool picker = request.name == "desktop.screen_picker_open";
   const bool ask = request.name == "desktop.screen_capture_ask";
   if (picker || ask || request.name == "desktop.screen_capture_present") {
+    const bool local_preview =
+        picker && params.FindBool("local_preview").value_or(false);
+    const auto capture_refusal = [&](const char* code) {
+      return local_preview ? Failure(request, code)
+                           : ScreenCaptureRefusal(request, code);
+    };
     const auto* lease = params.FindString("lease");
     const auto* capture_lease = params.FindString("capture_lease");
     const auto* capture_id = params.FindString("capture_id");
@@ -4577,10 +4596,10 @@ Message HandleSurfaceRequest(
         [Surfaces()[@"screen-region-picker"] hide];
       }
       if (!HelperDisplayCaptureSupported()) {
-        return ScreenCaptureRefusal(request, "screen_capture_unsupported");
+        return capture_refusal("screen_capture_unsupported");
       }
       if (!HasScreenRecordingGrant()) {
-        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+        return capture_refusal("screen_recording_unavailable");
       }
     } else if (request_id) {
       if (!PendingScreenPresentation().Take(*request_id, *lease)) {
@@ -4591,14 +4610,14 @@ Message HandleSurfaceRequest(
         return {Message::Kind::kResult, request.id, {}, {}};
       }
       if (!HasScreenRecordingGrant()) {
-        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+        return capture_refusal("screen_recording_unavailable");
       }
     }
     if (ask) {
       const auto display = CGMainDisplayID();
       NSScreen* screen = FindScreen(display, true);
       if (!screen) {
-        return ScreenCaptureRefusal(request, "display_unavailable");
+        return capture_refusal("display_unavailable");
       }
       PendingScreenPresentation() = {*capture_id, *capture_lease};
       const auto bounds = CGDisplayBounds(display);
@@ -4611,9 +4630,8 @@ Message HandleSurfaceRequest(
     NSString* lease_text = base::SysUTF8ToNSString(*lease);
     MagicanDesktopSurface* surface = Surfaces()[window_label];
     if (surface && ![surface.lease isEqualToString:lease_text]) {
-      return picker || request_id
-                 ? ScreenCaptureRefusal(request, "surface_owned")
-                 : Failure(request, "surface_owned");
+      return picker || request_id ? capture_refusal("surface_owned")
+                                  : Failure(request, "surface_owned");
     }
     if (surface && picker) {
       // Pick on the display beneath the cursor for this invocation.
@@ -4631,7 +4649,7 @@ Message HandleSurfaceRequest(
                     params.FindBool("capture_enabled").value_or(false))},
           emit_state, emit_event);
       if (result.kind != Message::Kind::kResult) {
-        if (picker || request_id) {
+        if (!local_preview && (picker || request_id)) {
           const auto* code = result.payload.FindString("code");
           ShowScreenCaptureFailure(code ? *code : "screen_surface_unavailable");
         }
@@ -4649,12 +4667,14 @@ Message HandleSurfaceRequest(
         (!picker && ![surface acceptBrowserEvent:@"screen-ask-capture"
                                          payload:JSONValue(*capture)])) {
       return picker || request_id
-                 ? ScreenCaptureRefusal(request, "screen_surface_unavailable")
+                 ? capture_refusal("screen_surface_unavailable")
                  : Failure(request, "screen_surface_unavailable");
     }
     if (picker) {
       PendingScreenPresentation() = {*capture_id, *capture_lease};
-      [surface armPickerCapture:*capture_id lease:*capture_lease];
+      [surface armPickerCapture:*capture_id
+                          lease:*capture_lease
+                   localPreview:local_preview];
     } else if (!request_id &&
                PendingScreenPresentation().hud_lease == *lease) {
       PendingScreenPresentation() = {};
