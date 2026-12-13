@@ -388,7 +388,7 @@ class LocationBarView
   void OnMagicanVerbPressed(size_t verb_index);
   // Opens Lite Home in a new tab so its current destination links are available.
   void OnHomePressed();
-  void OnThisPagePressed();
+  void OnThisPagePressed(bool from_glance);
 
   void SetRunOmniboxContextMenuForTesting(
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
@@ -738,6 +738,7 @@ class LocationBarView
   raw_ptr<views::View> composer_forward_ = nullptr;
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
+  raw_ptr<views::LabelButton> composer_glance_page_ = nullptr;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<views::Label> glance_route_label_ = nullptr;
   content::WeakDocumentPtr glance_route_document_;
