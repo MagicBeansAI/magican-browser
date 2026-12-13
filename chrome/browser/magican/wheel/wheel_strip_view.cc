@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <cmath>
+#include <utility>
 
 #include "base/strings/utf_string_conversions.h"
 #include "cc/paint/paint_flags.h"
@@ -22,6 +23,7 @@
 #include "ui/compositor/layer.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -83,16 +85,27 @@ class WheelStripView::WheelRow : public views::View {
   double progress_ = 1.0;
 };
 
-class WheelStripView::PositionView : public views::View,
-                                     public gfx::AnimationDelegate {
-  METADATA_HEADER(PositionView, views::View)
+class WheelStripView::PositionView : public views::LabelButton {
+  METADATA_HEADER(PositionView, views::LabelButton)
 
  public:
-  PositionView() : settle_(this) {
-    SetPreferredSize(gfx::Size(40, 20));
-    SetCanProcessEventsWithinSubtree(false);
+  explicit PositionView(PressedCallback callback)
+      : views::LabelButton(std::move(callback)), settle_(this) {
+    SetBorder(
+        views::CreateEmptyBorder(gfx::Insets::TLBR(0, kTrackWidth + 8, 0, 4)));
     SetVisible(false);
-    GetViewAccessibility().SetIsIgnored(true);
+    SetAction({}, false, {});
+  }
+
+  void SetAction(std::u16string label,
+                 bool enabled,
+                 std::u16string disabled_reason) {
+    const bool has_action = !label.empty();
+    SetTooltipText(enabled ? label : std::move(disabled_reason));
+    SetText(label);
+    SetEnabled(has_action && enabled);
+    SetCanProcessEventsWithinSubtree(has_action);
+    GetViewAccessibility().SetIsIgnored(!has_action);
   }
 
   void SetDriver(std::optional<WheelDriver> driver, base::TimeDelta duration) {
@@ -106,9 +119,7 @@ class WheelStripView::PositionView : public views::View,
     if (driver == driver_) {
       if (duration.is_zero() && settle_.is_animating()) {
         settle_.Stop();
-        displayed_position_ = target_position_;
-        painted_driver_ = driver_;
-        SchedulePaint();
+        FinishPosition();
       }
       return;
     }
@@ -127,7 +138,7 @@ class WheelStripView::PositionView : public views::View,
     }
     start_position_ = displayed_position_;
     settle_.Stop();
-    if (first || duration.is_zero()) {
+    if (first || duration.is_zero() || !IsDrawn()) {
       displayed_position_ = target_position_;
       painted_driver_ = driver_;
     } else {
@@ -138,6 +149,15 @@ class WheelStripView::PositionView : public views::View,
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
+    if (animation != &settle_) {
+      views::LabelButton::AnimationProgressed(animation);
+      return;
+    }
+    if (!IsDrawn()) {
+      settle_.Stop();
+      FinishPosition();
+      return;
+    }
     const double progress = animation->GetCurrentValue();
     displayed_position_ = gfx::Tween::FloatValueBetween(
         motion::EaseSettle(progress), start_position_, target_position_);
@@ -148,33 +168,54 @@ class WheelStripView::PositionView : public views::View,
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
+    if (animation == &settle_) {
+      FinishPosition();
+    } else {
+      views::LabelButton::AnimationEnded(animation);
+    }
+  }
+
+  void VisibilityChanged(views::View* starting_from, bool visible) override {
+    views::LabelButton::VisibilityChanged(starting_from, visible);
+    if (!visible && settle_.is_animating()) {
+      settle_.Stop();
+      FinishPosition();
+    }
+  }
+
+ private:
+  static constexpr int kTrackWidth = 40;
+
+  void FinishPosition() {
     displayed_position_ = target_position_;
     painted_driver_ = driver_;
     SchedulePaint();
   }
 
-  void OnPaint(gfx::Canvas* canvas) override {
+  void PaintButtonContents(gfx::Canvas* canvas) override {
     const ui::ColorProvider* colors = GetColorProvider();
-    if (!colors || !painted_driver_ || width() < 18) {
+    if (!colors || !painted_driver_ || width() < kTrackWidth) {
       return;
     }
     constexpr float kTrackHeight = 16.f;
     constexpr float kInset = 9.f;
+    const float track_x = GetMirroredXForRect(gfx::Rect(0, 0, kTrackWidth, 0));
     const float center_y = height() / 2.f;
     cc::PaintFlags flags;
     flags.setAntiAlias(true);
     flags.setColor(colors->GetColor(ui::kColorSysSurfaceVariant));
-    canvas->DrawRoundRect(
-        gfx::RectF(0.f, center_y - kTrackHeight / 2.f, width(), kTrackHeight),
-        kTrackHeight / 2.f, flags);
+    canvas->DrawRoundRect(gfx::RectF(track_x, center_y - kTrackHeight / 2.f,
+                                     kTrackWidth, kTrackHeight),
+                          kTrackHeight / 2.f, flags);
     flags.setColor(colors->GetColor(DriverHueColorId(*painted_driver_)));
-    const float radius = *painted_driver_ == WheelDriver::kNeedsYou ? 4.f : 6.f;
+    const float radius =
+        (*painted_driver_ == WheelDriver::kNeedsYou ? 4.f : 6.f) -
+        (GetState() == STATE_PRESSED ? 1.f : 0.f);
     const float center_x = gfx::Tween::FloatValueBetween(
-        displayed_position_, kInset, width() - kInset);
+        displayed_position_, track_x + kInset, track_x + kTrackWidth - kInset);
     canvas->DrawCircle(gfx::PointF(center_x, center_y), radius, flags);
   }
 
- private:
   std::optional<WheelDriver> driver_;
   std::optional<WheelDriver> painted_driver_;
   float displayed_position_ = 0.5f;
@@ -218,7 +259,8 @@ WheelStripView::WheelStripView(ActionCallback action)
   foreign_notice_->SetVisible(false);
   layout->SetFlexForView(foreign_notice_, 1);
   wheel_row_->SetVisible(false);
-  position_ = wheel_row_->AddChildView(std::make_unique<PositionView>());
+  position_ = wheel_row_->AddChildView(std::make_unique<PositionView>(
+      base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this))));
   message_ = wheel_row_->AddChildView(std::make_unique<views::Label>());
   message_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   message_->SetSubpixelRenderingEnabled(false);
@@ -304,7 +346,20 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
   message_->SetVisible(!decision_.message.empty());
   const std::u16string next = base::UTF8ToUTF16(decision_.message);
   message_->SetText(next);
-  const bool show_button = decision_.action != WheelStripAction::kNone;
+  const auto driver =
+      decision_.guard || decision_.foreign_control || !wheel_row_->GetVisible()
+          ? std::nullopt
+          : decision_.driver;
+  const bool switch_controls_wheel =
+      driver && (decision_.action == WheelStripAction::kTakeOver ||
+                 decision_.action == WheelStripAction::kHandBack);
+  position_->SetAction(switch_controls_wheel ? ActionLabel() : std::u16string(),
+                       switch_controls_wheel && decision_.action_enabled,
+                       switch_controls_wheel
+                           ? base::UTF8ToUTF16(decision_.disabled_reason)
+                           : std::u16string());
+  const bool show_button =
+      !switch_controls_wheel && decision_.action != WheelStripAction::kNone;
   button_->SetVisible(show_button);
   if (show_button) {
     button_->SetText(ActionLabel());
@@ -315,11 +370,7 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
             : base::UTF8ToUTF16(decision_.disabled_reason));
   }
   const base::TimeDelta duration = HandoffDuration();
-  position_->SetDriver(
-      decision_.guard || decision_.foreign_control || !wheel_row_->GetVisible()
-          ? std::nullopt
-          : decision_.driver,
-      was_showing ? duration : base::TimeDelta());
+  position_->SetDriver(driver, was_showing ? duration : base::TimeDelta());
   if (!was_showing || !wheel_row_->GetVisible() || duration.is_zero()) {
     FinishHandoff();
     return;
@@ -410,6 +461,7 @@ void WheelStripView::ApplyColors() {
                        : DriverForegroundColorId(hue));
   message_->SetEnabledColor(foreground);
   button_->SetEnabledTextColors(foreground);
+  position_->SetEnabledTextColors(foreground);
   const SkColor capture_background =
       colors->GetColor(kColorMagicanDriverRecBackground);
   capture_row_->SetBackground(
