@@ -50,16 +50,6 @@ SplitTabView::SplitTabView(TabCollectionNode* collection_node)
           &SplitTabView::ResetCollectionNode, base::Unretained(this)));
 
   CHECK(collection_node_->GetController());
-  if (orientation_ == TabStripOrientation::kVertical) {
-    auto* state_controller =
-        collection_node_->GetController()->GetStateController();
-    CHECK(state_controller);
-    OnCollapseStateChanged(state_controller->GetCollapseState());
-    collapsed_state_changed_subscription_ =
-        state_controller->RegisterOnCollapseChanged(base::BindRepeating(
-            &SplitTabView::OnCollapseStateChanged, base::Unretained(this)));
-  }
-
   // Ensures this view gets mouse events as well its children.
   SetNotifyEnterExitOnChild(true);
 }
@@ -192,7 +182,6 @@ void SplitTabView::ResetCollectionNode() {
   }
 
   node_destroyed_subscription_ = {};
-  collapsed_state_changed_subscription_ = {};
   collection_node_ = nullptr;
 }
 
@@ -313,79 +302,32 @@ views::ProposedLayout SplitTabView::CalculateHorizontalLayout(
 views::ProposedLayout SplitTabView::CalculateVerticalLayout(
     const views::SizeBounds& size_bounds) const {
   views::ProposedLayout layouts;
-  int width = 0;
-  int height = 0;
-
   const auto children = collection_node_ ? collection_node_->GetDirectChildren()
                                          : TabCollectionNode::ChildViews();
   if (children.size() != 2) {
-    layouts.host_size = gfx::Size(0, 0);
     return layouts;
   }
 
-  const int border_thickness =
-      pinned_
-          ? GetLayoutConstant(LayoutConstant::kVerticalTabPinnedBorderThickness)
-          : 0;
-
-  // Layout children in order. Children will have their preferred height and
-  // fill available width. If unbounded or uncollapsed and both children fit on
-  // one row they will share it, otherwise they will be stacked vertically.
-  if (!size_bounds.width().is_bounded() ||
-      (!collapsed_ &&
-       size_bounds.width().value() >=
-           static_cast<int>(
-               GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth) *
-               children.size()))) {
-    int x = 0;
-    for (auto* child : children) {
-      bool is_first_child = x == 0;
-      gfx::Rect bounds = gfx::Rect(child->GetPreferredSize());
-      bounds.set_x(x);
-      // Fill available width if bounded.
-      if (size_bounds.width().is_bounded()) {
-        // Split available space between the two children. Once this calculation
-        // is done for the first child, the second fills the remaining space.
-        bounds.set_width(
-            is_first_child ? (std::floor(size_bounds.width().value() +
-                                         2 * border_thickness - kSplitViewGap) /
-                              2)
-                           : size_bounds.width().value() - x);
-      }
-      // Advance x position by child width, accounting for any border and gap.
-      x += bounds.width() - 2 * border_thickness +
-           (is_first_child ? kSplitViewGap : 0);
-      height = std::max(height, bounds.height());
-      layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
-    }
-    width = x;
-  } else {
-    int y = 0;
-    for (auto* child : children) {
-      gfx::Rect bounds = gfx::Rect(child->GetPreferredSize());
-      bounds.set_y(y);
-      bounds.set_width(size_bounds.width().value());
-      bounds.set_height(bounds.height());
-      // Advance y position by child height, accounting for any border and gap.
-      y +=
-          bounds.height() - 2 * border_thickness + (y == 0 ? kSplitViewGap : 0);
-      layouts.child_layouts.emplace_back(child, child->GetVisible(), bounds);
-    }
-    width = size_bounds.width().value();
-    height = y + 2 * border_thickness;
+  const int overlap =
+      pinned_ ? 2 * GetLayoutConstant(
+                        LayoutConstant::kVerticalTabPinnedBorderThickness)
+              : 0;
+  gfx::Rect first(children[0]->GetPreferredSize());
+  gfx::Rect second(children[1]->GetPreferredSize());
+  const int width = size_bounds.width().value_or(
+      first.width() + second.width() + kSplitViewGap - overlap);
+  if (size_bounds.width().is_bounded()) {
+    first.set_width(std::max(0, width + overlap - kSplitViewGap) / 2);
   }
-  layouts.host_size = gfx::Size(width, height);
+  second.set_x(std::max(0, first.right() + kSplitViewGap - overlap));
+  second.set_width(std::max(0, width - second.x()));
+
+  layouts.child_layouts.emplace_back(children[0], children[0]->GetVisible(),
+                                     first);
+  layouts.child_layouts.emplace_back(children[1], children[1]->GetVisible(),
+                                     second);
+  layouts.host_size = gfx::Size(width, std::max(first.height(), second.height()));
   return layouts;
-}
-
-void SplitTabView::OnCollapseStateChanged(
-    tabs::VerticalTabStripCollapseState state) {
-  const bool collapsed =
-      state == tabs::VerticalTabStripCollapseState::kCollapsed;
-  if (collapsed_ != collapsed) {
-    collapsed_ = collapsed;
-    InvalidateLayout();
-  }
 }
 
 std::unique_ptr<views::View> SplitTabView::RemoveChildViewForReparenting(
