@@ -257,7 +257,7 @@ GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
   return preview;
 }
 
-std::optional<std::string> LookupCommittedVibeDevPreview(
+std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
     const startup::WorkspaceWindowSession& session,
     const GURL& origin,
     base::Time navigation_start) {
@@ -284,15 +284,21 @@ std::optional<std::string> LookupCommittedVibeDevPreview(
   const auto* project = match ? match->FindString("project_id") : nullptr;
   const auto* listener = match ? match->FindDict("listener") : nullptr;
   const auto* reported_origin = listener ? listener->FindString("origin") : nullptr;
+  const auto* generation =
+      listener ? listener->FindString("generation") : nullptr;
+  const auto generation_id =
+      generation ? base::Uuid::ParseLowercase(*generation) : base::Uuid();
   const auto first_sample =
       listener ? listener->FindDouble("observed_since_ms") : std::nullopt;
   if (!project || !IsVibeDevSelector(*project) || !reported_origin ||
-      GURL(*reported_origin) != origin || !first_sample || *first_sample <= 0 ||
+      GURL(*reported_origin) != origin || !generation_id.is_valid() ||
+      !first_sample || *first_sample <= 0 ||
       base::Time::FromMillisecondsSinceUnixEpoch(*first_sample) >
           navigation_start) {
     return std::nullopt;
   }
-  return *project;
+  return CommittedVibeDevPreviewProof{*project, generation_id, *process,
+                                      base::TimeTicks::Now()};
 }
 
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
