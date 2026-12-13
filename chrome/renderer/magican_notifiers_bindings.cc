@@ -77,6 +77,7 @@ constexpr char kInstall[] = R"js(
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
       supportsSheetBackdrop: true,
+      supportsSavedExcerptDraft: true,
       setHitRegions(revision, rects, sheetBackdrop = false) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
