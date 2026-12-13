@@ -31,6 +31,7 @@ namespace {
 
 constexpr std::string_view kHealthPath = "^/health/?$";
 constexpr std::string_view kApiPath = "^/api(/.*)?$";
+constexpr std::string_view kGoogleCallbackPath = "^/oauth/google/callback$";
 constexpr std::string_view kHostPath = "^/host(/.*)?$";
 constexpr size_t kMaxRemoteUrl = 2048;
 
@@ -343,17 +344,40 @@ base::expected<ConnectRouteSettings, std::string> ReadConnectRouteSettings(
   return result;
 }
 
+bool HasConnectGoogleCallback(const base::ListValue& ingress,
+                              std::string_view host) {
+  return std::ranges::any_of(ingress, [&](const base::Value& value) {
+    const auto* row = value.GetIfDict();
+    if (!row) {
+      return false;
+    }
+    const auto* hostname = row->FindString("hostname");
+    const auto* path = row->FindString("path");
+    return hostname && *hostname == host && path && *path == kGoogleCallbackPath;
+  });
+}
+
 bool ConfigureConnectIngress(base::ListValue& ingress,
                              std::string_view host,
                              std::string_view service,
-                             bool rewrite) {
+                             bool rewrite,
+                             bool require_google_callback) {
   struct ManagedRule {
     std::string_view path;
     std::string_view first_segment;
     raw_ptr<base::DictValue> rule = nullptr;
   };
+  // Older tunnels have no Google callback rule. The switch must not add one.
+  const bool manages_google_callback = HasConnectGoogleCallback(ingress, host);
+  if (require_google_callback && !manages_google_callback) {
+    return false;
+  }
   auto managed = std::to_array<ManagedRule>({
-      {kHostPath, "host"}, {kHealthPath, "health"}, {kApiPath, "api"}});
+      {kHostPath, "host"},
+      {kHealthPath, "health"},
+      {kApiPath, "api"},
+      {kGoogleCallbackPath, "oauth"},
+  });
   for (auto& value : ingress) {
     auto* rule = value.GetIfDict();
     if (!rule) {
@@ -379,7 +403,10 @@ bool ConfigureConnectIngress(base::ListValue& ingress,
     // rule only shadows managed paths that have not been claimed yet.
     const auto root = LiteralIngressRoot(path);
     if (std::ranges::any_of(managed, [&](const ManagedRule& entry) {
-          return !entry.rule && (root.empty() || root == entry.first_segment);
+          const bool is_managed =
+              entry.path != kGoogleCallbackPath || manages_google_callback;
+          return is_managed && !entry.rule &&
+                 (root.empty() || root == entry.first_segment);
         })) {
       return false;
     }
@@ -387,19 +414,26 @@ bool ConfigureConnectIngress(base::ListValue& ingress,
   auto* host_rule = managed[0].rule.get();
   auto* health = managed[1].rule.get();
   auto* api = managed[2].rule.get();
+  auto* google_callback = managed[3].rule.get();
   if (!host_rule || !health || !api ||
+      (manages_google_callback && !google_callback) ||
       !BrowserHostService(host_rule->FindString("service"))) {
     return false;
   }
   if (rewrite) {
     health->Set("service", service);
     api->Set("service", service);
+    if (google_callback) {
+      google_callback->Set("service", service);
+    }
     return true;
   }
-  const auto* health_service = health->FindString("service");
-  const auto* api_service = api->FindString("service");
-  return health_service && api_service && *health_service == service &&
-         *api_service == service;
+  const auto matches_service = [service](const base::DictValue& rule) {
+    const auto* target = rule.FindString("service");
+    return target && *target == service;
+  };
+  return matches_service(*health) && matches_service(*api) &&
+         (!google_callback || matches_service(*google_callback));
 }
 
 }  // namespace magican::runtime

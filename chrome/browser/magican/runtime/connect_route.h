@@ -59,14 +59,20 @@ struct ConnectRouteSettings {
 base::expected<ConnectRouteSettings, std::string> ReadConnectRouteSettings(
     const std::optional<ConnectRouteSelection>& selection);
 
-// Keeps the tunnel config and every other ingress rule intact. Both API
-// rules must be unique, and the host rule must already point to :3017.
+// Whether the exact managed Google callback is present in this ingress.
+bool HasConnectGoogleCallback(const base::ListValue& ingress,
+                              std::string_view host);
+
+// Keeps the tunnel config and every other ingress rule intact. Health, API,
+// and the optional Google callback move together. The host rule must already
+// point to :3017. Every rule managed by the switch must be unique.
 // Every managed path must reach its own row before any possible shadow.
 // With rewrite false, checks only that Cloudflare published the selection.
 bool ConfigureConnectIngress(base::ListValue& ingress,
                              std::string_view host,
                              std::string_view service,
-                             bool rewrite);
+                             bool rewrite,
+                             bool require_google_callback = false);
 
 GURL ConnectRemoteOrigin(std::string_view raw, std::string_view connect_host);
 GURL ConnectLoopbackOrigin(uint16_t port);
