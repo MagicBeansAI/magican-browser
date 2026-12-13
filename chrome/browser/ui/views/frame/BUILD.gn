@@ -1839,6 +1839,7 @@ source_set("multi_contents_view_mini_toolbar_impl") {
     "//ui/compositor",
     "//ui/gfx",
     "//ui/gfx/geometry",
+    "//ui/menus",
     "//ui/views",
     "//url",
   ]
