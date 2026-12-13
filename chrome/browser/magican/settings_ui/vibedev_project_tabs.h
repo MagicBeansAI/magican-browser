@@ -22,6 +22,7 @@ class Profile;
 
 namespace magican::startup {
 struct Scope;
+struct WorkspaceRoster;
 class WorkspaceWindowSession;
 }
 
@@ -89,7 +90,8 @@ struct CommittedVibeDevPreviewProof {
 // loopback endpoint. The observed preview holder set must predate the fetch
 // of the browser's direct localhost document.
 std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
-    const startup::WorkspaceWindowSession& session,
+    const startup::WorkspaceRoster& roster,
+    const startup::WorkspaceWindowSession* session,
     const GURL& origin,
     base::Time navigation_start);
 

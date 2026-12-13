@@ -50,7 +50,9 @@ class HistoryBackendForSync {
       bool hidden,
       const VisitRow& visit,
       const std::optional<VisitContextAnnotations>& context_annotations,
-      const std::optional<VisitContentAnnotations>& content_annotations) = 0;
+      const std::optional<VisitContentAnnotations>& content_annotations,
+      std::optional<EncryptedHistoryVersion> encrypted_sync_version =
+          std::nullopt) = 0;
   virtual VisitID UpdateSyncedVisit(
       const GURL& url,
       const std::u16string& title,

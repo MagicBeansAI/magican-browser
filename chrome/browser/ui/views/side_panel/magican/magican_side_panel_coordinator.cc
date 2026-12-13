@@ -1404,9 +1404,11 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
       navigation_handle->GetInitiatorOrigin();
   std::string ticket;
   int tab_id = 0;
-  bool admitted_path = true;
+  // The packaged floor owns page attachment. A stale side-panel request
+  // still receives the denial for its nonce, without minting a Bind ticket.
+  bool admitted_path = !UsesFloorChat();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (navigation_handle->GetURL().path() == kThreadPath) {
+  if (admitted_path && navigation_handle->GetURL().path() == kThreadPath) {
     admitted_path = IsThreadPanelShowing() && IsThreadDocument(*frame);
   }
 #endif
@@ -1606,8 +1608,8 @@ bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
 bool MagicanSidePanelCoordinator::IsThreadDocument(
     content::RenderFrameHost& frame) const {
   const GURL& url = frame.GetLastCommittedURL();
-  return ThreadBindingEnabled() && IsSupported(browser_->GetProfile()) &&
-         frame.IsActive() &&
+  return !UsesFloorChat() && ThreadBindingEnabled() &&
+         IsSupported(browser_->GetProfile()) && frame.IsActive() &&
          frame.IsInPrimaryMainFrame() && !frame.GetParentOrOuterDocument() &&
          thread_document_.AsRenderFrameHostIfValid() == &frame &&
          web_contents() == content::WebContents::FromRenderFrameHost(&frame) &&

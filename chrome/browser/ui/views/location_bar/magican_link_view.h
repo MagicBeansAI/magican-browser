@@ -143,8 +143,9 @@ struct LinkViewRow {
 // Lays the Link view row out. The address gets what the other controls leave:
 // the path elides first, then the host (from its head). The other controls
 // keep their preferred width. The gaps shrink to preserve the full host when
-// it fits between the controls. Otherwise the gaps shrink to preserve the
-// caller's compact address reservation before the last controls can clip.
+// it fits between the controls. The capsule uses spare room on either side of
+// the page axis when that helps keep the full host visible. Otherwise the gaps
+// shrink to preserve the compact reservation before the last controls clip.
 inline LinkViewRow PlanLinkViewRow(int space_x,
                                    int space_width,
                                    int axis,
@@ -157,20 +158,25 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
   path_width = std::max(0, path_width);
   const int adornments = LinkViewAdornmentWidth(controls);
   const int insets = 2 * kLinkViewInset;
+  const int gap_count =
+      controls.empty() ? 0 : static_cast<int>(controls.size()) - 1;
+  const int control_width = adornments - gap_count * kLinkViewGap;
   const int host_floor =
       std::clamp(minimum_host_width.value_or(host_width), 0, host_width);
+  const int full_host_minimum = control_width + host_width + insets;
+  int minimum_width = adornments + host_floor + insets;
+  if (full_host_minimum <= space_width) {
+    minimum_width = std::max(minimum_width, full_host_minimum);
+  }
   LinkViewRow row;
   row.capsule = PlaceLinkViewCapsule(
       space_x, space_width, axis, adornments + host_width + path_width + insets,
-      adornments + host_floor + insets);
+      minimum_width);
   const int content_x =
       row.capsule.x + std::min(kLinkViewInset, row.capsule.width / 2);
   const int content_right =
       std::max(content_x, row.capsule.right() - kLinkViewInset);
   const int content_width = content_right - content_x;
-  const int gap_count =
-      controls.empty() ? 0 : static_cast<int>(controls.size()) - 1;
-  const int control_width = adornments - gap_count * kLinkViewGap;
   const int address_room = std::max(0, content_width - control_width);
   const int address_reservation =
       address_room >= host_width ? host_width : host_floor;

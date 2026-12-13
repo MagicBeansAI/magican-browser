@@ -703,8 +703,9 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
       bool hidden,
       const VisitRow& visit,
       const std::optional<VisitContextAnnotations>& context_annotations,
-      const std::optional<VisitContentAnnotations>& content_annotations)
-      override;
+      const std::optional<VisitContentAnnotations>& content_annotations,
+      std::optional<EncryptedHistoryVersion> encrypted_sync_version =
+          std::nullopt) override;
 
   // Updates a visit coming from another device (typically to update its
   // duration). The visit must be the end of a redirect chain (only chain ends
@@ -952,7 +953,9 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
       std::optional<VisitID> originator_visit_id = std::nullopt,
       std::optional<VisitID> originator_referring_visit = std::nullopt,
       std::optional<VisitID> originator_opener_visit = std::nullopt,
-      bool is_known_to_sync = false);
+      bool is_known_to_sync = false,
+      std::optional<EncryptedHistoryVersion> encrypted_sync_version =
+          std::nullopt);
 
   // Returns a redirect-or-referral chain in `redirects` for the VisitID
   // `cur_visit`. `cur_visit` is assumed to be valid. Assumes that

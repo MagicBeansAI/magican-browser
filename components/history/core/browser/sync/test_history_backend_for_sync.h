@@ -65,8 +65,9 @@ class TestHistoryBackendForSync : public HistoryBackendForSync {
       bool hidden,
       const VisitRow& visit,
       const std::optional<VisitContextAnnotations>& context_annotations,
-      const std::optional<VisitContentAnnotations>& content_annotations)
-      override;
+      const std::optional<VisitContentAnnotations>& content_annotations,
+      std::optional<EncryptedHistoryVersion> encrypted_sync_version =
+          std::nullopt) override;
   VisitID UpdateSyncedVisit(
       const GURL& url,
       const std::u16string& title,

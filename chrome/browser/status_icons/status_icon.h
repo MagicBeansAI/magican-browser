@@ -94,6 +94,9 @@ class StatusIcon {
   // Magican: shows `title` next to the image in the menu bar; an empty
   // `title` removes it. The default does nothing.
   virtual void SetTitle(const std::u16string& title);
+
+  // Magican: a native completion dot, duration in seconds (zero is Still).
+  virtual void SetCompletionBadge(bool visible, double duration, bool spring);
 #endif
 
   StatusIconMenuModel* GetContextMenuForTesting();

@@ -121,7 +121,8 @@ class HistorySyncBridge : public syncer::DataTypeSyncBridge,
   // Adds visit(s) corresponding to the `specifics` to the HistoryBackend.
   // Returns true on success, or false in case of backend errors.
   bool AddEntityInBackend(VisitIDRemapper* id_remapper,
-                          const sync_pb::HistorySpecifics& specifics);
+                          const sync_pb::HistorySpecifics& specifics,
+                          std::optional<EncryptedHistoryVersion> version);
 
   // Updates the visit(s) corresponding to the `specifics` in the
   // HistoryBackend. Returns true on success, or false in case of errors (most
