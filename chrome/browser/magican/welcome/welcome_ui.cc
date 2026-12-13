@@ -522,7 +522,10 @@ GURL WelcomePermissionPane(std::string_view permission) {
     return GURL(std::string(kPrivacy) + "Privacy_ScreenCapture");
   }
   if (permission == "control") {
-    return GURL(std::string(kPrivacy) + "Privacy_AppBundles");
+    return GURL(std::string(kPrivacy) +
+                (settings_ui::ControlPolicyHasSeparateAppGrants()
+                     ? "Privacy_AppBundles"
+                     : "Privacy_Accessibility"));
   }
   return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
@@ -918,7 +921,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    "choose the requested permission.");
         return;
       }
-      ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
+      auto response = base::DictValue().Set("ok", true);
+      if (permission == "control") {
+        response.Set("value", settings_ui::ControlPolicyHasSeparateAppGrants()
+                                  ? "System & App Protection Override"
+                                  : "Accessibility");
+      }
+      ResolveJavascriptCallback(values[0], std::move(response));
       return;
     }
     const bool restart_driver = operation == "restartCuaDriver";
@@ -939,9 +948,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         permission = restart_driver
                          ? "screen"
                          : *values[2].GetDict().FindString("permission");
-        if (permission == "control") {
+        if (permission == "control" &&
+            settings_ui::ControlPolicyHasSeparateAppGrants()) {
           ReplyError(values[0], "permission_check_unavailable",
-                     "Open the permission checklist to verify this grant.");
+                     "Check CuaDriver’s access to the apps you selected in "
+                     "System Settings.");
           return;
         }
       }
@@ -952,24 +963,30 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       base::OnceCallback<base::DictValue()> read =
           base::BindOnce(&ReadWelcomePermissions);
-      if (permission == "screen") {
+      if (permission == "screen" || permission == "control") {
         auto owner = startup::MakeCustodyOwner(profile->GetPath());
         auto ticket = startup::ObserveCustody(owner);
         ticket.document = permission_document_;
         read = base::BindOnce(
             [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
-               bool restart) {
+               std::string permission, bool restart) {
               const auto permissions =
                   settings_ui::CheckPackagedCuaDriverPermissions(
                       owner, ticket, restart);
               base::DictValue states;
               if (permissions) {
-                states.Set("screen",
-                           permissions->screen_recording ? "allowed" : "guide");
+                // The legacy Control row is the signed driver's Accessibility
+                // grant. On macOS with per-app control this input is refused
+                // before the worker can report an unrelated Accessibility
+                // grant.
+                const bool allowed = permission == "control"
+                                         ? permissions->accessibility
+                                         : permissions->screen_recording;
+                states.Set(permission, allowed ? "allowed" : "guide");
               }
               return states;
             },
-            std::move(owner), std::move(ticket), restart_driver);
+            std::move(owner), std::move(ticket), permission, restart_driver);
       }
       permission_read_pending_ = true;
       if (!base::ThreadPool::PostTaskAndReplyWithResult(
