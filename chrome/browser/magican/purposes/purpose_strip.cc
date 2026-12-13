@@ -181,6 +181,11 @@ bool ParseSessionId(std::string_view text, int32_t* id) {
 
 }  // namespace
 
+bool PurposeStripLayout::IsExpanded(tab_groups::TabGroupPurposeKind kind,
+                                    std::string_view purpose_id) const {
+  return kind == expanded && purpose_id == expanded_purpose_id;
+}
+
 PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
   PurposeStripLayout layout;
   layout.expanded = ExpandedPurpose(tabs);
@@ -212,17 +217,19 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
       continue;
     }
     const std::string id = PurposeIdOf(tab);
-    const bool in_expanded = id == layout.expanded_purpose_id;
-    const bool in_working_set = tab.pinned || (!resting_current && in_expanded);
+    const bool same_purpose = layout.IsExpanded(tab.purpose, id);
+    const bool in_working_set =
+        tab.pinned || (!resting_current && same_purpose);
     if (in_working_set) {
       layout.visible_session_ids.push_back(tab.session_id);
     }
     if (!tab.pinned && !in_working_set) {
       ++folded[KindIndex(tab.purpose)];
     }
+    const PurposeChipKind chip_kind = ChipKindFor(tab.purpose);
     size_t index = live.size();
     for (size_t i = 0; i < live.size(); ++i) {
-      if (live[i].id == id) {
+      if (live[i].id == id && live[i].kind == chip_kind) {
         index = i;
         break;
       }
@@ -231,7 +238,7 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
       PurposeGroup created;
       created.id = id;
       created.label = PurposeLabelOf(tab);
-      created.kind = ChipKindFor(tab.purpose);
+      created.kind = chip_kind;
       live.push_back(std::move(created));
       index = live.size() - 1;
     }
@@ -239,11 +246,11 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
     if (group.label.empty()) {
       group.label = PurposeLabelOf(tab);
     }
+    if (!resting_current && same_purpose) {
+      group.current = true;
+    }
     group.count += 1;
     group.session_ids.push_back(tab.session_id);
-  }
-  for (PurposeGroup& group : live) {
-    group.current = group.id == layout.current_group_id;
   }
   layout.groups = std::move(live);
   if (resting > 0) {

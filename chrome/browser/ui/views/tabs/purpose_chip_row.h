@@ -53,7 +53,7 @@ class PurposeChipRow : public views::View, public TabStripModelObserver {
   void AddSectionHeader(const std::u16string& title,
                         const std::u16string& tail);
   void AddGroupRow(const purposes::PurposeGroup& group);
-  void SelectGroup(const std::string& group_id);
+  void SelectGroup(purposes::PurposeChipKind kind, const std::string& group_id);
   void OpenOverview();
 
   raw_ptr<BrowserView> browser_view_ = nullptr;

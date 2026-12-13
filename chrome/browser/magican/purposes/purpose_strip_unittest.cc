@@ -68,6 +68,20 @@ TEST(PurposeStripTest, TwoThreadsStaySeparateGroups) {
   EXPECT_EQ(layout.groups[3].session_ids, (std::vector<int32_t>{4}));
 }
 
+TEST(PurposeStripTest, TwoThreadsFoldTheBackgroundPurpose) {
+  const PurposeTab tabs[] = {
+      Tab(1, TabGroupPurposeKind::kThread, /*active=*/true),
+      Tab(2, TabGroupPurposeKind::kThread, /*active=*/false),
+  };
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "purpose-1"));
+  EXPECT_FALSE(layout.IsExpanded(TabGroupPurposeKind::kThread, "purpose-2"));
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.chips[0].count, 1);
+}
+
 TEST(PurposeStripTest, DiscardKeepsSessionIdAndPinnedIsNotDiscarded) {
   PurposeTab rested = Tab(9, TabGroupPurposeKind::kLesson, /*active=*/false);
   EXPECT_TRUE(MarkRested(rested));
@@ -245,6 +259,34 @@ TEST(PurposeStripTest, NamedGroupsUseTheSavedLabelAndKeepRestingLast) {
   EXPECT_EQ(layout.groups[2].label, "Resting");
   EXPECT_EQ(layout.groups[2].count, 1);
   EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1, 2}));
+}
+
+TEST(PurposeStripTest, SameStoredIdKeepsDifferentKindsApart) {
+  PurposeTab thread = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  thread.purpose_id = "shared";
+  thread.purpose_label = "Thread shared";
+  PurposeTab task = Tab(2, TabGroupPurposeKind::kTask, /*active=*/false);
+  task.purpose_id = "shared";
+  task.purpose_label = "Task shared";
+  const PurposeTab tabs[] = {thread, task};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "shared"));
+  EXPECT_FALSE(layout.IsExpanded(TabGroupPurposeKind::kTask, "shared"));
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_EQ(layout.groups[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.groups[0].id, "shared");
+  EXPECT_EQ(layout.groups[0].label, "Thread shared");
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].session_ids, (std::vector<int32_t>{1}));
+  EXPECT_EQ(layout.groups[1].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.groups[1].id, "shared");
+  EXPECT_EQ(layout.groups[1].label, "Task shared");
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.groups[1].session_ids, (std::vector<int32_t>{2}));
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.chips[0].count, 1);
 }
 
 TEST(PurposeStripTest, DiscardedActiveTabMakesRestingCurrent) {

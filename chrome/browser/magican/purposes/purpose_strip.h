@@ -56,7 +56,8 @@ struct PurposeChip {
 
 // One named purpose in the tabs rail, in strip order. Discarded tabs are
 // counted only in the Resting group, which is last. `id` is the saved purpose
-// id, or "resting". `label` is that record's label, or "Resting".
+// id, or "resting". A row is that id together with `kind`: the same stored id
+// can name two kinds. `label` is that record's label, or "Resting".
 struct PurposeGroup {
   std::string id;
   std::string label;
@@ -71,6 +72,9 @@ struct PurposeStripLayout {
       tab_groups::TabGroupPurposeKind::kLoose;
   // The active tab's purpose id. "loose" when no active tab has an id.
   std::string expanded_purpose_id;
+  // Both the kind and the saved id. The same stored id can name two kinds.
+  bool IsExpanded(tab_groups::TabGroupPurposeKind kind,
+                  std::string_view purpose_id) const;
   // "resting" when the active tab is discarded. Otherwise the purpose id.
   std::string current_group_id;
   // Pinned tabs, plus the current working set. That set is the expanded

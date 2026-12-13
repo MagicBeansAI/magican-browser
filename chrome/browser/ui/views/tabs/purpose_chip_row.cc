@@ -139,9 +139,8 @@ void FoldBackgroundPurposeGroups(TabStripModel& model) {
     // The selected group stays open when its active page is ineligible.
     // Folding uses the saved kind and id, not that page.
     const bool active_group = active_tab && active_tab->GetGroup() == id;
-    const bool expanded = purpose->kind == layout.expanded &&
-                          purpose_id == layout.expanded_purpose_id;
-    const bool collapse = !active_group && !expanded;
+    const bool collapse =
+        !active_group && !layout.IsExpanded(purpose->kind, purpose_id);
     const tab_groups::TabGroupVisualData* visual =
         group ? group->visual_data() : nullptr;
     if (!visual || visual->is_collapsed() == collapse) {
@@ -261,7 +260,7 @@ void PurposeChipRow::AddGroupRow(const purposes::PurposeGroup& group) {
   const std::u16string count = base::NumberToString16(group.count);
   auto* button = row->AddChildView(std::make_unique<views::LabelButton>(
       base::BindRepeating(&PurposeChipRow::SelectGroup, base::Unretained(this),
-                          group.id),
+                          group.kind, group.id),
       label));
   button->SetAccessibleName(label + u" " + count);
   button->SetProperty(
@@ -276,7 +275,8 @@ void PurposeChipRow::AddGroupRow(const purposes::PurposeGroup& group) {
   AddChildView(std::move(row));
 }
 
-void PurposeChipRow::SelectGroup(const std::string& group_id) {
+void PurposeChipRow::SelectGroup(purposes::PurposeChipKind kind,
+                                 const std::string& group_id) {
   if (!model_ || updating_) {
     return;
   }
@@ -285,7 +285,7 @@ void PurposeChipRow::SelectGroup(const std::string& group_id) {
       purposes::LayoutPurposeStrip(tabs);
   const purposes::PurposeGroup* selected = nullptr;
   for (const purposes::PurposeGroup& group : layout.groups) {
-    if (group.id == group_id) {
+    if (group.kind == kind && group.id == group_id) {
       selected = &group;
       break;
     }
