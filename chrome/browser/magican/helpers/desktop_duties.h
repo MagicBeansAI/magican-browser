@@ -74,6 +74,12 @@ using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
                           OpenDesktopPath open_live_work = {});
+// A scoped notch completion is reflected by the browser-owned menu-bar item.
+using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
+void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
+void DispatchNotchCompletionBadge(const base::DictValue& request);
+// A direct menu-bar gesture retires queued completions as well as the badge.
+void RetireNotchCompletionBadge();
 void DispatchDesktopShellRequest(const base::DictValue& request);
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 
@@ -204,6 +210,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool NotchRevoked();
   // Performs an origin/session and owner-file check on the transport worker.
   NotchDeliveryFence PinNotchDelivery();
+  // Pins the current scope during its transient periodic recheck; delivery
+  // must still wait for NotchScopeReady() and recheck this fence on UI.
+  NotchDeliveryFence PinNotchBadgeDelivery();
   bool AuthorizeNotchDelivery();
   NotchEngineReader BeginNotchRead();
   void EndNotchRead();

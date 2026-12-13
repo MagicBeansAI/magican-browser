@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -850,6 +851,76 @@ TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
   EXPECT_TRUE(queue->NotchRevoked());
   scope_current = true;
   EXPECT_FALSE(queue->AuthorizeNotchDelivery());
+}
+
+TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeardown) {
+  content::BrowserTaskEnvironment tasks(base::test::TaskEnvironment::TimeSource::MOCK_TIME);
+  tasks.AdvanceClock(base::Seconds(1));
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
+  std::vector<bool> values;
+  RegisterDesktopShell({}, {});
+  RegisterNotchCompletionBadge(base::BindLambdaForTesting([&](bool visible) {
+    values.push_back(visible);
+    return true;
+  }));
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([&] {
+    PublishDesktopDutyQueue(nullptr);
+    tasks.RunUntilIdle();
+    RegisterNotchCompletionBadge({});
+    RegisterDesktopShell({}, {});
+  }));
+
+  int generation = 1;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([&] {
+        const int admitted = generation;
+        return base::BindLambdaForTesting([&, admitted] { return admitted == generation; });
+      }));
+  const auto request = base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", true)
+      .Set("startedTicksUs", static_cast<double>(
+          base::TimeTicks::Now().since_origin().InMicroseconds()));
+  DispatchNotchCompletionBadge(request);
+  ++generation;
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(values.empty());
+
+  DispatchNotchCompletionBadge(request);
+  RetireNotchCompletionBadge();
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(values.empty());
+  // A badge emitted by the helper only after the click is still the old
+  // presentation and must not relight the menu-bar item.
+  DispatchNotchCompletionBadge(request);
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(values.empty());
+  tasks.AdvanceClock(base::Milliseconds(1));
+  const auto next = request.Clone().Set("startedTicksUs", static_cast<double>(
+      base::TimeTicks::Now().since_origin().InMicroseconds()));
+
+  // A same-scope periodic check may be in flight when the signal arrives.
+  // The pinned authority survives that check without crossing a scope change.
+  queue->SetNotchScopeSettled(false);
+  DispatchNotchCompletionBadge(next);
+  queue->SetNotchScopeSettled(true);
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), 1u);
+  EXPECT_TRUE(values[0]);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
+      .Set("visible", false));
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), 1u);
+
+  PublishDesktopDutyQueue(nullptr);
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), 2u);
+  EXPECT_FALSE(values[1]);
 }
 
 }  // namespace

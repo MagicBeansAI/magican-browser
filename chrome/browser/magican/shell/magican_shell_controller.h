@@ -135,6 +135,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // negative. The count is kept while the item is down and shown when it
   // comes back. UI thread only.
   void SetPendingApprovalCount(uint32_t count);
+#if BUILDFLAG(IS_MAC)
+  void SetNotchCompletionBadge(bool visible);
+#endif
 
   // Called by the tray's menu model as its menu opens and closes. A rebuild
   // asked for while it is open runs after it closes.
@@ -334,6 +337,9 @@ class MagicanShellController : public ProfileManagerObserver,
   base::RepeatingTimer tray_status_timer_;
 #endif
   int pending_approval_count_ = 0;
+#if BUILDFLAG(IS_MAC)
+  bool notch_completion_badge_ = false;
+#endif
 #if BUILDFLAG(IS_LINUX)
   // Created by Start() and gone by Stop(): they hold the profile.
   std::unique_ptr<os::LinuxNotifications> notifications_;
@@ -389,6 +395,9 @@ void AddComposerShortcutMapping(base::DictValue& mapping);
 // helper, which forwards the notify overlay's set_pending_approval_count.
 // False when the shell is off (kMagicanMenuBarItem). UI thread only.
 bool SetPendingApprovalCount(uint32_t count);
+#if BUILDFLAG(IS_MAC)
+bool SetNotchCompletionBadge(bool visible);
+#endif
 
 // Opens a magican:// deep link to /attention or /approvals in the attention
 // window, or holds it while the browser starts (see
