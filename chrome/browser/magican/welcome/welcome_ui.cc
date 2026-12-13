@@ -1045,7 +1045,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
                        callback_id.Clone(), std::move(*access));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
             std::move(fetch), std::move(reply))) {
       paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_unavailable",
