@@ -2722,6 +2722,7 @@ if (is_linux) {
         "//chrome/browser:browser_process",
         "//chrome/browser/feedback:feedback_impl",
         "//chrome/browser/history",
+        "//chrome/browser/magican/theme:picker_feature",
         "//chrome/browser/profiles:profile",
         "//chrome/browser/profiles:profile_manager",
         "//chrome/browser/sessions",
