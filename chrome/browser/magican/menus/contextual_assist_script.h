@@ -20,6 +20,8 @@ enum class AssistScript {
   kSelection,
   // Same-origin page metadata hints. No body text or form values.
   kPageMetadata,
+  // Bounded local article reading estimate. Returns a number only.
+  kArticleReadingTime,
 };
 
 // The page side of the extension's contextual assist
