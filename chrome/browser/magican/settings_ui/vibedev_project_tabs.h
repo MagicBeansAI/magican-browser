@@ -5,17 +5,57 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_UI_VIBEDEV_PROJECT_TABS_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_UI_VIBEDEV_PROJECT_TABS_H_
 
+#include <stddef.h>
+
+#include <optional>
 #include <string_view>
 
+#include "base/containers/span.h"
+
 class BrowserWindowInterface;
+class Profile;
 
 namespace magican::startup {
+struct Scope;
 class WorkspaceWindowSession;
 }
 
 namespace magican {
 
 bool IsVibeDevSelector(std::string_view value);
+
+// True when `session` addresses exactly `scope`: the same signed-in
+// principal and the same workspace. An empty scope matches nothing.
+bool IsInVibeDevStudioScope(const startup::WorkspaceWindowSession& session,
+                            const startup::Scope& scope);
+
+// One open workspace window, listed most recently active first.
+struct VibeDevStudioWindowRank {
+  // The window's workspace session is in the panel's verified scope. A
+  // window outside it is never chosen, whatever it holds or how it is shown.
+  bool in_scope = false;
+  // 0 none, 1 an address, 2 a pinned address, 3 a verified project tab.
+  int project = 0;
+  // Visible and not minimized.
+  bool on_screen = false;
+};
+
+// The Mac panel floats over every app, so its Open in studio has no tab of
+// its own. Only windows in the panel's scope are candidates. Among them a
+// window that already holds the project wins, best match first; then the
+// front on-screen one; then the most recent hidden or minimized one.
+// std::nullopt when no window is in scope.
+std::optional<size_t> PickVibeDevStudioWindow(
+    base::span<const VibeDevStudioWindowRank> windows);
+
+// UI sequence. The normal workspace window of `profile` whose workspace
+// session is in `scope` and that should own the panel's Open in studio for
+// `project_id`, minimized windows included. nullptr when no window of that
+// scope is open; the caller fails rather than borrow another workspace.
+// OpenVibeDevProjectTab shows and activates it.
+BrowserWindowInterface* FindVibeDevStudioWindow(Profile& profile,
+                                                const startup::Scope& scope,
+                                                std::string_view project_id);
 
 // Blocking. The caller supplies verified native custody and a canonical
 // project ID. Approval is scoped to this session and the ID in the response.

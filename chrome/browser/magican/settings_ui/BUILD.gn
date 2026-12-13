@@ -182,10 +182,12 @@ source_set("unit_tests") {
     "cua_driver_setup_unittest.cc",
     "shared_settings_page_unittest.cc",
     "sync_settings_state_unittest.cc",
+    "vibedev_project_tabs_unittest.cc",
   ]
   deps = [
     ":cua_driver_setup",
     ":settings_ui",
+    ":vibedev_project_tabs",
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/credential:core",
