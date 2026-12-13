@@ -113,6 +113,11 @@ void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
                               base::OnceCallback<void(bool)> reply);
+// An admitted feed page asks its window's floor bar to open in `mode` (Go, Do
+// or Teach). `reply` is true when the request was handed to the Composer.
+void RequestComposerMode(content::RenderFrameHost& source,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
