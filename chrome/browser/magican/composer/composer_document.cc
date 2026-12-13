@@ -550,6 +550,9 @@ class ComposerDocument final
       public content::WebContentsObserver,
       public TabStripModelObserver,
       public BrowserCollectionObserver,
+#if BUILDFLAG(IS_MAC)
+      public automation::LaneStatusObserver,
+#endif
       public AutocompleteController::Observer {
  public:
   ComposerDocument(content::RenderFrameHost& frame,
@@ -596,6 +599,13 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void ReadTapeExecution(const std::string& tab_revision,
                          ReadTapeExecutionCallback reply) override;
+#if BUILDFLAG(IS_MAC)
+  void ObserveTapeRuns(automation::BrowserAutomationHost& host);
+  void OnLaneStatusChanged(const automation::LaneStatus& status) override;
+  void OnLaneRunOpened(const std::string& lane) override;
+  void OnLaneRunEnded(const std::string& lane) override;
+  void OnLaneRevoked(const std::string& lane) override;
+#endif
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -845,6 +855,17 @@ class ComposerDocument final
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
 #if BUILDFLAG(IS_MAC)
+  struct TapeRun {
+    automation::TabKey tab;
+    base::UnguessableToken revision;
+    FeedAuthority authority;
+    std::string lane;
+    std::string execution_id;
+    bool ended = false;
+  };
+  std::optional<TapeRun> tape_run_;
+  bool observing_tape_runs_ = false;
+  base::CallbackListSubscription tape_control_subscription_;
   base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
   base::CallbackListSubscription drop_mic_subscription_;
 #endif
@@ -858,6 +879,14 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
+#if BUILDFLAG(IS_MAC)
+  tape_control_subscription_ = {};
+  if (observing_tape_runs_) {
+    if (auto* host = automation::GetBrowserAutomationHost()) {
+      host->registry().observers().RemoveStatusObserver(this);
+    }
+  }
+#endif
   DisconnectClient();
 }
 
@@ -1502,27 +1531,86 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (session && !session->IsPanel() && session->IsInteractive() &&
-      session->browser && !session->browser->IsDeleteScheduled() && source &&
-      tab_revision == tab_revision_.ToString() &&
-      CanSharePageContext(*source) &&
-      LiveFeedAuthority(*session->browser).has_value()) {
+      session->browser && !session->browser->IsDeleteScheduled() &&
+      session->browser->IsActive() && source &&
+      tab_revision == tab_revision_.ToString() && CanSharePageContext(*source)) {
+    auto authority = LiveFeedAuthority(*session->browser);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
     auto* host = automation::GetBrowserAutomationHost();
-    if (tab && tab->IsVisible() && host && host->HasControlConnection()) {
+    if (authority && tab && tab->IsVisible() && host &&
+        host->HasControlConnection()) {
+      ObserveTapeRuns(*host);
       auto& registry = host->registry();
-      const auto lane = registry.LaneOf(tab->GetHandle().raw_value());
+      const auto tab_key = tab->GetHandle().raw_value();
+      const auto lane = registry.LaneOf(tab_key);
       if (lane && registry.RunIsOpen(*lane)) {
         const auto* status = registry.observers().GetStatus(*lane);
-        if (status && !status->execution_id.empty()) {
+        if (status && !status->execution_id.empty() &&
+            status->execution_id.size() <= 256) {
+          tape_run_ = TapeRun{tab_key, tab_revision_, std::move(*authority),
+                             *lane, status->execution_id};
           std::move(reply).Run(status->execution_id);
           return;
         }
+      } else if (tape_run_ && tape_run_->ended && tape_run_->tab == tab_key &&
+                 tape_run_->revision == tab_revision_ &&
+                 tape_run_->authority == *authority &&
+                 (!lane || *lane == tape_run_->lane)) {
+        // closeLane removes a kept tab from the live lane registry. Preserve
+        // the exact record the floor already admitted, so the scoped engine
+        // reads its terminal state and offers that run's Branch and Keep.
+        std::move(reply).Run(tape_run_->execution_id);
+        return;
       }
+      tape_run_.reset();
     }
   }
 #endif
   std::move(reply).Run(std::string());
 }
+
+#if BUILDFLAG(IS_MAC)
+void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) {
+  if (observing_tape_runs_) {
+    return;
+  }
+  host.registry().observers().AddStatusObserver(this);
+  observing_tape_runs_ = true;
+  tape_control_subscription_ = host.AddControlConnectionObserver(
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> document, bool connected) {
+            if (document && !connected) {
+              document->tape_run_.reset();
+            }
+          },
+          weak_factory_.GetWeakPtr()));
+}
+
+void ComposerDocument::OnLaneStatusChanged(const automation::LaneStatus& status) {
+  if (tape_run_ && tape_run_->lane == status.lane &&
+      tape_run_->execution_id != status.execution_id) {
+    tape_run_.reset();
+  }
+}
+
+void ComposerDocument::OnLaneRunOpened(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane) {
+    tape_run_.reset();
+  }
+}
+
+void ComposerDocument::OnLaneRunEnded(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane) {
+    tape_run_->ended = true;
+  }
+}
+
+void ComposerDocument::OnLaneRevoked(const std::string& lane) {
+  if (tape_run_ && tape_run_->lane == lane && !tape_run_->ended) {
+    tape_run_.reset();
+  }
+}
+#endif
 
 void ComposerDocument::ArmSelection(const std::string& tab_revision,
                                     ArmSelectionCallback reply) {
@@ -1814,6 +1902,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
       session && session->browser.get() == browser) {
 #if BUILDFLAG(IS_MAC)
     RevokeRecoveryTicket();
+    tape_run_.reset();
 #endif
     ResolveFeedConversation(false);
   }
@@ -1827,6 +1916,7 @@ void ComposerDocument::InvalidateContext() {
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
+  tape_run_.reset();
 #endif
   selection_armed_revision_.clear();
   selection_authority_.reset();
