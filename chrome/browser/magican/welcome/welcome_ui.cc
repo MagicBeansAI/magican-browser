@@ -24,6 +24,8 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/edge/edge_browser.h"
+#include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
@@ -38,6 +40,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
@@ -261,7 +264,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
            IsSpeechId(args.FindString("captureId"));
   }
-  if (operation == "getAppearance") {
+  if (operation == "getAppearance" || operation == "findJoinEngine") {
     return args.empty();
   }
   if (operation == "setAppearance") {
@@ -664,6 +667,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "findJoinEngine") {
+      if (url != GURL(kWelcomeUrl) ||
+          contents->GetController().GetPendingEntry()) {
+        ReplyError(values[0], "wrong_surface",
+                   "Open Welcome to check this Mac’s pairing.");
+        return;
+      }
+      auto* edge_service = edge::GetEdgeSettingsService(*profile);
+      const bool already_linked =
+          edge_service && edge_service->HasLivePairedIrohRoute();
+      auto value = base::DictValue().Set("found", already_linked);
+      if (already_linked) {
+        value.Set("alreadyLinked", true);
+      }
+      ResolveJavascriptCallback(
+          values[0],
+          base::DictValue().Set("ok", true).Set("value", std::move(value)));
+      return;
+    }
     if (operation == "openPermissionSettings") {
       if (!frame->ConsumeTransientUserActivation()) {
         ReplyError(values[0], "interaction_required",
