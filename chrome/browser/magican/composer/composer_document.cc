@@ -1801,21 +1801,22 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
       StudioReplyReady(*frame)) {
     auto pick = browser_ui::ReadVibeDevPickedElement(*frame);
     const int tab_id = sessions::SessionTabHelper::IdForTab(source).id();
-    if (!pick || tab_id <= 0) {
-      std::move(reply).Run(nullptr);
+    if (pick && tab_id > 0) {
+      const std::string frame_url = pick->frame_url;
+      auto snapshot = chrome::mojom::ThreadBindingSnapshot::New();
+      snapshot->url = frame_url;
+      snapshot->tab_id = tab_id;
+      std::move(reply).Run(mojom::ComposerPageContext::New(
+          tab_revision_.ToString(), std::move(snapshot), std::string(),
+          std::string(), std::vector<mojom::ComposerContextTabPtr>(),
+          mojom::ComposerPickedElement::New(frame_url, std::move(pick->tag),
+                                            std::move(pick->selector),
+                                            std::move(pick->text))));
       return;
     }
-    const std::string frame_url = pick->frame_url;
-    auto snapshot = chrome::mojom::ThreadBindingSnapshot::New();
-    snapshot->url = frame_url;
-    snapshot->tab_id = tab_id;
-    std::move(reply).Run(mojom::ComposerPageContext::New(
-        tab_revision_.ToString(), std::move(snapshot), std::string(),
-        std::string(), std::vector<mojom::ComposerContextTabPtr>(),
-        mojom::ComposerPickedElement::New(frame_url, std::move(pick->tag),
-                                          std::move(pick->selector),
-                                          std::move(pick->text))));
-    return;
+    // The child can retire within the same Studio document. Let the usual
+    // page-context admission run when there is no longer an element to offer.
+    picked_preview_revision_.reset();
   }
 #endif
   if (!session || !session->IsInteractive() || !source ||
