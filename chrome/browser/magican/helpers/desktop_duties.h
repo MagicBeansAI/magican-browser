@@ -74,6 +74,10 @@ using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
                           OpenDesktopPath open_live_work = {});
+// A scoped notch completion is reflected by the browser-owned menu-bar item.
+using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
+void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
+void DispatchNotchCompletionBadge(const base::DictValue& request);
 void DispatchDesktopShellRequest(const base::DictValue& request);
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 

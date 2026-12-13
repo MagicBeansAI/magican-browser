@@ -62,6 +62,7 @@ struct Registration {
   bool composer_speaking GUARDED_BY(lock) = false;
   std::string composer_resting_face GUARDED_BY(lock) = "chat";
   PublishPendingApprovalCount count GUARDED_BY(lock);
+  PublishNotchCompletionBadge completion_badge GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
@@ -538,18 +539,34 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   auto& registration = GetRegistration();
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   PublishPendingApprovalCount counter;
+  PublishNotchCompletionBadge badge;
+  scoped_refptr<DesktopDutyQueue> removed;
   {
     base::AutoLock lock(registration.lock);
     auto& current = notch_only ? registration.notch_queue : registration.queue;
-    if (!queue && current && !current->ShellLease(/*notify=*/true).empty()) {
+    if (!queue && current) {
       ui = registration.ui;
-      counter = registration.count;
+      removed = current;
+      badge = registration.completion_badge;
+      if (!current->ShellLease(/*notify=*/true).empty()) counter = registration.count;
     }
     current = std::move(queue);
   }
   if (ui && counter) {
     ui->PostTask(FROM_HERE,
                  base::BindOnce(base::IgnoreResult(std::move(counter)), 0));
+  }
+  if (ui && badge && removed) {
+    ui->PostTask(FROM_HERE, base::BindOnce(
+        [](scoped_refptr<DesktopDutyQueue> removed, PublishNotchCompletionBadge badge) {
+          auto& registration = GetRegistration();
+          {
+            base::AutoLock lock(registration.lock);
+            if (registration.queue == removed || registration.notch_queue == removed ||
+                registration.queue || registration.notch_queue) return;
+          }
+          badge.Run(false);
+        }, std::move(removed), std::move(badge)));
   }
 }
 
@@ -871,6 +888,45 @@ void RegisterDesktopShell(OpenDesktopPath open,
   registration.open = std::move(open);
   registration.open_live_work = std::move(open_live_work);
   registration.count = std::move(count);
+}
+
+void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.completion_badge = std::move(publish);
+}
+
+void DispatchNotchCompletionBadge(const base::DictValue& request) {
+  const auto* lease = request.FindString("lease");
+  const auto visible = request.FindBool("visible");
+  if (request.size() != 2u || !lease ||
+      !base::Uuid::ParseLowercase(*lease).is_valid() || !visible) return;
+  scoped_refptr<DesktopDutyQueue> queue;
+  scoped_refptr<base::SingleThreadTaskRunner> ui;
+  PublishNotchCompletionBadge badge;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = FindShellLease(registration, *lease, /*notify=*/false);
+    ui = registration.ui;
+    badge = registration.completion_badge;
+  }
+  if (!queue || !ui || !badge) return;
+  auto authority = queue->PinNotchDelivery();
+  if (!authority) return;
+  ui->PostTask(FROM_HERE, base::BindOnce(
+      [](scoped_refptr<DesktopDutyQueue> queue, std::string lease,
+         PublishNotchCompletionBadge badge, NotchDeliveryFence authority,
+         base::TimeTicks expires, bool visible) {
+        {
+          auto& registration = GetRegistration();
+          base::AutoLock lock(registration.lock);
+          if (FindShellLease(registration, lease, /*notify=*/false) != queue) return;
+        }
+        if (base::TimeTicks::Now() < expires && queue->NotchScopeReady() && authority.Run())
+          badge.Run(visible);
+      }, queue, *lease, std::move(badge), std::move(authority),
+      base::TimeTicks::Now() + base::Seconds(2), *visible));
 }
 
 void DispatchNotchEngineRead(const base::DictValue& request) {
