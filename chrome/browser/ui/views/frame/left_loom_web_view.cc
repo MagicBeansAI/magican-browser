@@ -125,6 +125,25 @@ bool IsLoomRoomId(const std::string& id) {
          });
 }
 
+// App navigation in the scoped directory uses /apps/<installation>[/surface].
+// This is only tab placement. The app route still checks its grants.
+bool IsInstalledAppSurfaceUrl(const GURL& url) {
+  constexpr std::string_view kAppsPrefix = "/apps/";
+  std::string_view path = url.path();
+  if (!chrome::IsPackagedMagicanUiUrl(url) || !path.starts_with(kAppsPrefix)) {
+    return false;
+  }
+  path.remove_prefix(kAppsPrefix.size());
+  const auto installation = path.substr(0, path.find('/'));
+  return installation != "updates" && !installation.empty() &&
+         installation.size() <= 128 &&
+         base::IsAsciiAlphaNumeric(installation.front()) &&
+         std::ranges::all_of(installation, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '.' ||
+                  c == '-';
+         });
+}
+
 bool CanOpenInBrowser(const GURL& url) {
   return url.is_valid() && !url.has_username() && !url.has_password() &&
          (chrome::IsPackagedMagicanUiUrl(url) || url.SchemeIsHTTPOrHTTPS());
@@ -413,9 +432,12 @@ class LeftLoomWebView : public views::WebView,
                                             ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
-  void OpenAppPage(const std::string& path) {
-    if (!web_contents() ||
-        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+  void OpenAppPage(content::WeakDocumentPtr document, const std::string& path) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!frame || !web_contents() || !frame->IsActive() ||
+        frame != web_contents()->GetPrimaryMainFrame() ||
+        browser_->IsDeleteScheduled() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
     if (path.empty() || path.front() != '/' || path.starts_with("//") ||
@@ -427,14 +449,30 @@ class LeftLoomWebView : public views::WebView,
         !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
       return;
     }
+    const bool installed_app = IsInstalledAppSurfaceUrl(url);
     const GURL public_url = chrome::PublicMagicanAppUrl(url);
+    if (installed_app) {
+      // Reuse only in the window that owns this Loom. Another window can
+      // belong to a different workspace even when the app paths match.
+      auto* tabs = browser_->GetTabStripModel();
+      for (int i = 0; i < tabs->count(); ++i) {
+        auto* tab = tabs->GetWebContentsAt(i);
+        if (chrome::PublicMagicanAppUrl(tab->GetVisibleURL()) == public_url) {
+          tabs->ActivateTabAt(i);
+          return;
+        }
+      }
+    }
     NavigateParams params(&*browser_, public_url, ui::PAGE_TRANSITION_LINK);
     params.user_gesture = true;
     params.disposition = WindowOpenDisposition::kNewForegroundTab;
     if (chrome::IsPlainMagicanFeedTabUrl(public_url)) {
       params.disposition = WindowOpenDisposition::kSingletonTab;
-    } else if (ActivePackagedAppUrl()) {
-      // Keep ordinary sites in their tabs when Loom opens an app page.
+    } else if (const GURL* active_app = ActivePackagedAppUrl();
+               !installed_app && active_app &&
+               !IsInstalledAppSurfaceUrl(*active_app)) {
+      // Reuse product pages while keeping installed apps and sites in their
+      // own tabs.
       params.disposition = WindowOpenDisposition::kCurrentTab;
     }
     ::Navigate(&params);
@@ -899,7 +937,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
     }
     return;
   }
-  // #open/<path> shows that app page in the current app tab. A repeat uses
+  // #open/<path> opens in the browser that owns this Loom. A repeat uses
   // #open-again/ so the same path is a new same-document navigation.
   if (fragment.starts_with("open/") || fragment.starts_with("open-again/")) {
     const auto slash = fragment.find('/');
@@ -910,7 +948,10 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
             base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenAppPage,
-                                  weak_factory_.GetWeakPtr(), path));
+                                  weak_factory_.GetWeakPtr(),
+                                  handle->GetRenderFrameHost()
+                                      ->GetWeakDocumentPtr(),
+                                  path));
     return;
   }
   if (fragment.ends_with("-again")) {
