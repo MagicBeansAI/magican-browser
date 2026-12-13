@@ -11,6 +11,7 @@
 #include "base/byte_size.h"
 #include "base/callback_list.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/ui/tabs/contents_observing_tab_feature.h"
@@ -71,6 +72,9 @@ struct TabData {
   // Alert properties:
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
+  // Teach or Thread on a Magican tab in that purpose's group. The vertical
+  // row's chip names it; the horizontal strip keeps only Needs you.
+  std::optional<magican::wheel::TabPurposeLabel> purpose_label;
   bool has_foreign_devtools = false;
   bool live_media_capture = false;
 
@@ -104,6 +108,12 @@ class TabDataObserver {
   void ObserveForeignDevTools(content::WebContents* contents);
   void OnForeignDevToolsChanged(magican::wheel::ForeignDevToolsState* state);
   void OnLiveMediaCaptureChanged(bool live);
+  void OnGroupChanged(tabs::TabInterface* tab_interface,
+                      std::optional<tab_groups::TabGroupId> new_group);
+  // AssignPurposeToTab groups the tab before it stores the purpose, so the
+  // purpose is read again on the next task.
+  void UpdatePurposeLabelSoon();
+  void UpdatePurposeLabel();
   void OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                             bool new_pinned_state);
   void OnBlockedStateChanged(tabs::TabInterface* tab_interface,
@@ -130,6 +140,9 @@ class TabDataObserver {
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_observation_;
   base::CallbackListSubscription foreign_devtools_subscription_;
   base::CallbackListSubscription live_media_capture_subscription_;
+  base::CallbackListSubscription group_changed_subscription_;
+  base::CallbackListSubscription ownership_changed_subscription_;
+  base::WeakPtrFactory<TabDataObserver> weak_factory_{this};
 };
 
 }  // namespace tabs

@@ -9,6 +9,8 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/collaboration/messaging/messaging_backend_service_factory.h"
 #include "chrome/browser/magican/wheel/foreign_devtools_state.h"
 #include "chrome/browser/ui/performance_controls/tab_resource_usage_tab_helper.h"
@@ -26,7 +28,24 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/purposes/tab_purposes.h"
+#endif
+
 namespace tabs {
+
+namespace {
+
+std::optional<magican::wheel::TabPurposeLabel> PurposeLabelFor(
+    tabs::TabInterface& tab) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return magican::purposes::PurposeLabelForTab(tab);
+#else
+  return std::nullopt;
+#endif
+}
+
+}  // namespace
 
 TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   TabUIHelper* const tab_ui_helper = TabUIHelper::From(tab_interface);
@@ -65,6 +84,7 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
     tab_data.has_foreign_devtools = state && state->attached();
   }
   tab_data.live_media_capture = tab_alert_controller->HasLiveMediaCapture();
+  tab_data.purpose_label = PurposeLabelFor(*tab_interface);
   tab_data.pinned = tab_interface->IsPinned();
   tab_data.blocked = tab_interface->IsBlocked();
 
@@ -111,6 +131,7 @@ bool TabData::operator==(const TabData& other) const {
          last_committed_url == other.last_committed_url &&
          alert_state == other.alert_state &&
          wheel_driver == other.wheel_driver &&
+         purpose_label == other.purpose_label &&
          has_foreign_devtools == other.has_foreign_devtools &&
          live_media_capture == other.live_media_capture &&
          pinned == other.pinned && blocked == other.blocked &&
@@ -160,6 +181,12 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   live_media_capture_subscription_ =
       tab_alert_controller->ObserveLiveMediaCapture(base::BindRepeating(
           &TabDataObserver::OnLiveMediaCaptureChanged, base::Unretained(this)));
+  group_changed_subscription_ =
+      tab_interface_->RegisterGroupChanged(base::BindRepeating(
+          &TabDataObserver::OnGroupChanged, base::Unretained(this)));
+  ownership_changed_subscription_ =
+      tab_interface_->RegisterMagicanOwnershipChanged(base::BindRepeating(
+          &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -181,6 +208,7 @@ void TabDataObserver::OnTabUIChange() {
     const TabChangeType change_type =
         tab_data_.needs_attention != updated_tab_data.needs_attention &&
                 tab_data_.wheel_driver == updated_tab_data.wheel_driver &&
+                tab_data_.purpose_label == updated_tab_data.purpose_label &&
                 tab_data_.has_foreign_devtools ==
                     updated_tab_data.has_foreign_devtools &&
                 tab_data_.live_media_capture == updated_tab_data.live_media_capture
@@ -225,6 +253,31 @@ void TabDataObserver::OnForeignDevToolsChanged(
 void TabDataObserver::OnLiveMediaCaptureChanged(bool live) {
   if (tab_data_.live_media_capture != live) {
     tab_data_.live_media_capture = live;
+    NotifyTabDataChanged(TabChangeType::kAll);
+  }
+}
+
+void TabDataObserver::OnGroupChanged(
+    tabs::TabInterface* tab_interface,
+    std::optional<tab_groups::TabGroupId> new_group) {
+  UpdatePurposeLabelSoon();
+}
+
+void TabDataObserver::UpdatePurposeLabelSoon() {
+  // The group-change callback runs inside the tab strip model's update, and
+  // AssignPurposeToTab stores the purpose after grouping the tab.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&TabDataObserver::UpdatePurposeLabel,
+                                weak_factory_.GetWeakPtr()));
+}
+
+void TabDataObserver::UpdatePurposeLabel() {
+  if (!tab_interface_) {
+    return;
+  }
+  const auto purpose_label = PurposeLabelFor(*tab_interface_);
+  if (tab_data_.purpose_label != purpose_label) {
+    tab_data_.purpose_label = purpose_label;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -280,6 +333,9 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     wheel_observation_.reset();
     foreign_devtools_subscription_ = {};
     live_media_capture_subscription_ = {};
+    group_changed_subscription_ = {};
+    ownership_changed_subscription_ = {};
+    weak_factory_.InvalidateWeakPtrs();
     tab_interface_ = nullptr;
   }
 }

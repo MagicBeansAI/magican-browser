@@ -17,6 +17,11 @@ namespace magican::wheel {
 
 enum class WheelDriver { kYou, kMagican, kNeedsYou };
 
+// The purpose a Magican tab row names instead of its driver
+// (tabs-two-kinds.html, "Which tab is whose"): a Teach stage tab or a
+// Thread's reference tab. Do and Loose tabs have none.
+enum class TabPurposeLabel { kTeach, kThread };
+
 struct WheelSnapshot {
   std::optional<WheelDriver> driver;
   uint64_t revision = 0;

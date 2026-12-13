@@ -873,6 +873,12 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU" desc="Short label on a browser tab's driver chip when the tab is waiting for the user's help. Keep it to one or two words.">
           Needs you
         </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_TEACH" desc="Short label on a vertical browser tab's chip when Magican opened the tab as a Teach (Tutor lesson) stage. Keep it to one word, as translated in IDS_MAGICAN_OMNIBOX_TEACH.">
+          Teach
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_THREAD" desc="Short label on a vertical browser tab's chip when Magican opened the tab as a reference for a Thread (a Magican conversation). Keep it to one word, as translated in IDS_MAGICAN_PURPOSE_THREAD.">
+          Thread
+        </message>
         <message name="IDS_MAGICAN_WHEEL_STATUS_AND_TITLE" desc="Tab title followed by a browser automation status, such as the wheel driver or debugger attachment.">
           <ph name="TITLE">$1<ex>Page title</ex></ph>, <ph name="STATUS">$2<ex>Needs you</ex></ph>
         </message>

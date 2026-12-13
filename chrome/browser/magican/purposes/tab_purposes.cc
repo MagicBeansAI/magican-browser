@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
+#include "base/notreached.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
@@ -156,6 +157,29 @@ std::optional<TabGroupPurpose> PurposeForTab(tabs::TabInterface& tab) {
     }
   }
   return TabGroupPurpose{TabGroupPurposeKind::kLoose, std::nullopt};
+}
+
+std::optional<wheel::TabPurposeLabel> PurposeLabelForTab(
+    tabs::TabInterface& tab) {
+  // Only a tab Magican opened is Magican's (AssignPurposeToTab titles a
+  // borrowed tab's Lesson group "Lesson", not "Teach").
+  if (!tab.GetGroup() || !tab.IsMagicanOwned()) {
+    return std::nullopt;
+  }
+  const auto purpose = PurposeForTab(tab);
+  if (!purpose) {
+    return std::nullopt;
+  }
+  switch (purpose->kind) {
+    case TabGroupPurposeKind::kThread:
+      return wheel::TabPurposeLabel::kThread;
+    case TabGroupPurposeKind::kLesson:
+      return wheel::TabPurposeLabel::kTeach;
+    case TabGroupPurposeKind::kTask:
+    case TabGroupPurposeKind::kLoose:
+      return std::nullopt;
+  }
+  NOTREACHED();
 }
 
 bool IsLooseTabEligible(tabs::TabInterface& tab) {

@@ -13,6 +13,7 @@
 #include "base/test/run_until.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
@@ -900,6 +901,51 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, OpenHoverCardTracksWheelDriver) {
   EXPECT_TRUE(hover_card->IsHoverCardShowingForTab(tab_view));
 }
 
+// tabs-two-kinds.html: the vertical row names the driver, and a Teach or
+// Thread tab names its purpose instead, except that Needs you keeps its own
+// label.
+IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipNamesPurposeUnlessNeedsYou) {
+  auto* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  auto data =
+      tabs::TabData::FromTabInterface(tab_strip_model()->GetTabAtIndex(0));
+  data.wheel_driver = magican::wheel::WheelDriver::kMagican;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_MAGICAN));
+
+  data.purpose_label = magican::wheel::TabPurposeLabel::kTeach;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_TEACH));
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
+
+  // With nothing driving, the purpose chip stays.
+  data.wheel_driver.reset();
+  data.purpose_label = magican::wheel::TabPurposeLabel::kThread;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_THREAD));
+
+  data.purpose_label.reset();
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_FALSE(chip->GetVisible());
+}
+
 class TaggedDebuggerClient : public content::TestDevToolsProtocolClient {
  public:
   explicit TaggedDebuggerClient(AttachmentSource source) : source_(source) {
@@ -1559,6 +1605,38 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, TitleAnimation) {
     prev_title_bounds_x = title->bounds().x();
     return false;
   }));
+}
+
+// tabs-two-kinds.html: the horizontal strip keeps only the Needs you chip,
+// whoever owns the tab. Other drivers and purposes leave the title its room.
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, OnlyNeedsYouChipShows) {
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  ASSERT_FALSE(tab_strip_model()->GetTabAtIndex(0)->IsMagicanOwned());
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  tabs::TabData data = tab_view->data();
+  data.purpose_label = magican::wheel::TabPurposeLabel::kTeach;
+  for (const auto driver : {magican::wheel::WheelDriver::kYou,
+                            magican::wheel::WheelDriver::kMagican}) {
+    data.wheel_driver = driver;
+    tab_view->SetDataForTesting(data);
+    WaitForLayout(tab_view);
+    EXPECT_FALSE(chip->GetVisible());
+  }
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_GE(tab_view->width(), magican::wheel::WheelChipView::kMinTabWidth);
+  EXPECT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
+
+  data.wheel_driver.reset();
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_FALSE(chip->GetVisible());
 }
 
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, HorizontalSeparators) {
