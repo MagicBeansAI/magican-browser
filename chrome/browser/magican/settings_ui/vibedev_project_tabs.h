@@ -26,6 +26,7 @@ class WorkspaceWindowSession;
 namespace magican {
 
 bool IsVibeDevSelector(std::string_view value);
+bool IsVibeDevDiffRequestId(std::string_view value);
 
 // True when `session` addresses exactly `scope`: the same signed-in
 // principal and the same workspace. An empty scope matches nothing.
@@ -85,7 +86,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id,
-                           bool open_diff = false);
+                           std::string_view request_id = {});
 
 }  // namespace magican
 

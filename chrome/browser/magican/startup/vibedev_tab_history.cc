@@ -254,17 +254,23 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
   const GURL project_url = net::AppendQueryParameter(url, "project", project);
-  return VibeDevStudioDestination(project_url, task, /*open_diff=*/false);
+  return VibeDevStudioDestination(project_url, task, /*request_id=*/{});
 }
 
 GURL VibeDevStudioDestination(const GURL& studio,
                               std::string_view task,
-                              bool open_diff) {
-  auto target = task.empty()
-                    ? studio
-                    : net::AppendOrReplaceQueryParameter(studio, "task", task);
-  return open_diff ? net::AppendOrReplaceQueryParameter(target, "stage", "diff")
-                   : target;
+                              std::string_view request_id) {
+  if (task.empty()) {
+    return studio;
+  }
+  const GURL target = net::AppendOrReplaceQueryParameter(studio, "task", task);
+  if (!request_id.empty()) {
+    return net::AppendOrReplaceQueryParameter(target, "diff", request_id);
+  }
+  std::string previous_diff;
+  return net::GetValueForKeyInQuery(target, "diff", &previous_diff)
+             ? net::AppendOrReplaceQueryParameter(target, "diff", std::nullopt)
+             : target;
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -301,7 +307,7 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
                                 std::string_view task,
-                                bool open_diff) {
+                                std::string_view request_id) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -309,14 +315,14 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return false;
   }
   const auto index = history->FindStudioEntry();
-  if (task.empty() && !open_diff && index) {
+  if (task.empty() && index) {
     controller.GoToIndex(*index);
     return true;
   }
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
   GURL target = VibeDevStudioDestination(
       entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
-      open_diff);
+      request_id);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;

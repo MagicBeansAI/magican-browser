@@ -166,9 +166,9 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudio', project, task ?? '', resolve));
         },
-        openDevStudioDiff(project, task) {
+        openDevStudioDiff(project, task, requestId) {
           return new Promise(resolve =>
-            invoke('openDevStudioDiff', project, task ?? '', resolve));
+            invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
         },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
@@ -768,16 +768,19 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "openDevStudio" || method == "openDevStudioDiff") {
     std::string project;
     std::string task;
+    std::string request_id;
     v8::Local<v8::Function> callback;
+    const bool open_diff = method == "openDevStudioDiff";
     if (args->GetNext(&project) && args->GetNext(&task) &&
+        (!open_diff || args->GetNext(&request_id)) &&
         args->GetNext(&callback)) {
       auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&ComposerBindings::ResolveAccept,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           false);
-      if (method == "openDevStudioDiff") {
-        host_->OpenDevStudioDiff(project, task, std::move(reply));
+      if (open_diff) {
+        host_->OpenDevStudioDiff(project, task, request_id, std::move(reply));
       } else {
         host_->OpenDevStudio(
             project,

@@ -784,10 +784,11 @@ class ComposerDocument final
                      OpenDevStudioCallback reply) override;
   void OpenDevStudioDiff(const std::string& project,
                          const std::string& task,
+                         const std::string& request_id,
                          OpenDevStudioDiffCallback reply) override;
   void OpenDevStudioAt(const std::string& project,
                        const std::optional<std::string>& task,
-                       bool open_diff,
+                       const std::string& request_id,
                        OpenDevStudioCallback reply);
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
@@ -2616,23 +2617,24 @@ void ComposerDocument::SearchWeb(const std::string& text,
 void ComposerDocument::OpenDevStudio(const std::string& project,
                                      const std::optional<std::string>& task,
                                      OpenDevStudioCallback reply) {
-  OpenDevStudioAt(project, task, /*open_diff=*/false, std::move(reply));
+  OpenDevStudioAt(project, task, /*request_id=*/{}, std::move(reply));
 }
 
 void ComposerDocument::OpenDevStudioDiff(const std::string& project,
                                          const std::string& task,
+                                         const std::string& request_id,
                                          OpenDevStudioDiffCallback reply) {
-  if (task.empty()) {
+  if (task.empty() || request_id.empty()) {
     std::move(reply).Run(false);
     return;
   }
-  OpenDevStudioAt(project, std::make_optional(task), /*open_diff=*/true,
+  OpenDevStudioAt(project, std::make_optional(task), request_id,
                   std::move(reply));
 }
 
 void ComposerDocument::OpenDevStudioAt(const std::string& project,
                                        const std::optional<std::string>& task,
-                                       bool open_diff,
+                                       const std::string& request_id,
                                        OpenDevStudioCallback reply) {
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
@@ -2663,6 +2665,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
       (!panel && (!tab || tab->GetController().GetPendingEntry())) ||
       mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
       !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
+      (!request_id.empty() && !IsVibeDevDiffRequestId(request_id)) ||
       !HasUserAction() || !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(false);
     return;
@@ -2688,7 +2691,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                  std::optional<PanelGrant> panel_grant,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  const std::string& project, const std::string& task_id,
-                 bool open_diff, OpenDevStudioCallback reply, bool verified) {
+                 const std::string& request_id, OpenDevStudioCallback reply,
+                 bool verified) {
                 if (!document) {
                   std::move(reply).Run(false);
                   return;
@@ -2723,7 +2727,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                 }
                 auto dismiss = session->panel_dismiss;
                 const bool opened = OpenVibeDevProjectTab(
-                    *window, *workspace, project, task_id, open_diff);
+                    *window, *workspace, project, task_id, request_id);
                 if (opened && dismiss) {
                   dismiss.Run();
                 }
@@ -2731,7 +2735,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
               panel_grant, tab_revision_, dev_studio_mode_revision_, project,
-              task_id, open_diff, std::move(replies.first)))) {
+              task_id, request_id, std::move(replies.first)))) {
     return;
   }
   opening_dev_studio_ = false;

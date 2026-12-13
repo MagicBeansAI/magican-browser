@@ -134,6 +134,15 @@ bool IsVibeDevSelector(std::string_view value) {
          });
 }
 
+bool IsVibeDevDiffRequestId(std::string_view value) {
+  return !value.empty() && value.size() <= 256 &&
+         std::ranges::all_of(value, [](char c) {
+           // Request IDs are opaque to the browser. The Studio verifies run
+           // membership before it displays a change set.
+           return c >= '!' && c <= '~';
+         });
+}
+
 bool IsInVibeDevStudioScope(const startup::WorkspaceWindowSession& session,
                             const startup::Scope& scope) {
   return !scope.principal.empty() && !scope.workspace.empty() &&
@@ -299,8 +308,9 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id,
-                           bool open_diff) {
-  if ((open_diff && task_id.empty()) ||
+                           std::string_view request_id) {
+  if ((!request_id.empty() &&
+       (task_id.empty() || !IsVibeDevDiffRequestId(request_id))) ||
       !SharesProjectScope(source, source, session)) {
     return false;
   }
@@ -324,7 +334,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   base::WeakPtr<content::WebContents> target_contents;
   if (!owner) {
     const GURL url = startup::VibeDevStudioDestination(
-        startup::VibeDevProjectUrl(project_id, {}), task_id, open_diff);
+        startup::VibeDevProjectUrl(project_id, {}), task_id, request_id);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -343,7 +353,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     }
     if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
       if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
-                                               task_id, open_diff)) {
+                                               task_id, request_id)) {
         return false;
       }
     } else {
@@ -351,10 +361,10 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       if (!entry || !startup::IsVibeDevProjectUrl(entry->GetURL(), project_id)) {
         return false;
       }
-      if (!task_id.empty() || open_diff) {
+      if (!task_id.empty()) {
         // Keep the Studio variant and other selectors when changing the run.
         const GURL target = startup::VibeDevStudioDestination(
-            entry->GetURL(), task_id, open_diff);
+            entry->GetURL(), task_id, request_id);
         if (target != entry->GetURL()) {
           content::NavigationController::LoadURLParams params(target);
           params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
