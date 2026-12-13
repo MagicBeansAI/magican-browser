@@ -2553,10 +2553,12 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const bool composer = [action isEqualToString:@"open_hud"];
   auto event = magican::helpers::MakeAssistGenerateEvent(
       "invoke_contextual_assist_action", base::SysNSStringToUTF8(_lease),
       *presentation, id, base::SysNSStringToUTF8(action),
-      base::SysNSStringToUTF8(personality), base::SysNSStringToUTF8(prompt));
+      composer ? std::string() : base::SysNSStringToUTF8(personality),
+      composer ? std::string() : base::SysNSStringToUTF8(prompt));
   if (!event) {
     reply(nil, @"Invalid Assist action.");
     return;
@@ -4007,6 +4009,7 @@ Message HandleSurfaceRequest(
     std::optional<base::DictValue> draw;
     base::DictValue event;
     std::string state;
+    bool excluded_handoff = false;
     // HTTP callers omit this and stay on the menu. The hotkey sets it.
     std::string display = "menu";
     if (assist) {
@@ -4039,42 +4042,48 @@ Message HandleSurfaceRequest(
           return refusal("ineligible");
         }
         if (AppExcluded(params, front->app)) {
-          return refusal("excluded_app");
-        }
-        // Finder Automation is not approved on this helper yet.
-        if (front->bundle_id == kFinderBundleId) {
-          return refusal("ineligible");
-        }
-        CollectHotkeyTarget(*front);
-        if (front->bundle_id == kBrowserBundleId) {
-          if (front->window_title.empty() || front->window_key.empty()) {
+          // This is the explicit hotkey. Show only the handoff and never
+          // collect the excluded app's text, window details or selection.
+          excluded_handoff = true;
+          hotkey_body.Set("state", "excluded");
+        } else {
+          // Finder Automation is not approved on this helper yet.
+          if (front->bundle_id == kFinderBundleId) {
             return refusal("ineligible");
           }
-          if (!emit_event) {
+          CollectHotkeyTarget(*front);
+          if (front->bundle_id == kBrowserBundleId) {
+            if (front->window_title.empty() || front->window_key.empty()) {
+              return refusal("ineligible");
+            }
+            if (!emit_event) {
+              return refusal("ineligible");
+            }
+            base::DictValue payload;
+            payload.Set("display", "menu");
+            payload.Set("app", front->app);
+            payload.Set("windowTitle", front->window_title);
+            payload.Set("windowKey", front->window_key);
+            payload.Set("bundleId", front->bundle_id);
+            payload.Set("pid", front->pid);
+            emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
+                            std::move(payload)});
+            return {Message::Kind::kResult,
+                    request.id,
+                    {},
+                    base::DictValue().Set("ok", true).Set("deferred", true)};
+          }
+          if (!front->security_verified ||
+              IsSecureTextRole(front->role, front->subrole)) {
             return refusal("ineligible");
           }
-          base::DictValue payload;
-          payload.Set("display", "menu");
-          payload.Set("app", front->app);
-          payload.Set("windowTitle", front->window_title);
-          payload.Set("windowKey", front->window_key);
-          payload.Set("bundleId", front->bundle_id);
-          payload.Set("pid", front->pid);
-          emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
-                          std::move(payload)});
-          return {Message::Kind::kResult, request.id, {},
-                  base::DictValue().Set("ok", true).Set("deferred", true)};
+          HotkeyOpen open = DecideHotkey(*front);
+          if (open.decision != HotkeyDecision::kOpen) {
+            return refusal("ineligible");
+          }
+          AttachInsertionFields(open.body, *front);
+          hotkey_body = std::move(open.body);
         }
-        if (!front->security_verified ||
-            IsSecureTextRole(front->role, front->subrole)) {
-          return refusal("ineligible");
-        }
-        HotkeyOpen open = DecideHotkey(*front);
-        if (open.decision != HotkeyDecision::kOpen) {
-          return refusal("ineligible");
-        }
-        AttachInsertionFields(open.body, *front);
-        hotkey_body = std::move(open.body);
         open_body = &hotkey_body;
       } else if (ClaimsBrowserAdmission(*open_body)) {
         // The queued body is a copy. A same-window document change cannot
@@ -4086,7 +4095,7 @@ Message HandleSurfaceRequest(
       if (AppExcluded(params, Text(*open_body, "app"))) {
         return refusal("excluded_app");
       }
-      state = AssistState(*open_body);
+      state = excluded_handoff ? "excluded" : AssistState(*open_body);
       if (state.empty()) {
         return refusal("ineligible");
       }

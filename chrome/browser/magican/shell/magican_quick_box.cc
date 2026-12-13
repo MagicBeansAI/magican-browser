@@ -301,6 +301,29 @@ bool MagicanQuickBox::Show() {
   return ShowBox();
 }
 
+void MagicanQuickBox::ShowForAssist(base::RepeatingCallback<bool()> current,
+                                    base::OnceCallback<void(bool)> opened) {
+  if (!composer_enabled_ || composer_pending_ || FileChooserBlocksHide() ||
+      !current.Run()) {
+    std::move(opened).Run(false);
+    return;
+  }
+  assist_open_current_ = std::move(current);
+  on_assist_opened_ = std::move(opened);
+  if (!Show()) {
+    CompleteAssistOpen(false);
+  } else if (IsShowing()) {
+    CompleteAssistOpen(true);
+  }
+}
+
+void MagicanQuickBox::CompleteAssistOpen(bool opened) {
+  assist_open_current_.Reset();
+  if (on_assist_opened_) {
+    std::move(on_assist_opened_).Run(opened);
+  }
+}
+
 void MagicanQuickBox::PrepareVoiceEar() {
   if (composer_enabled_ && !web_contents_) {
     EnsureWebContents();
@@ -416,6 +439,7 @@ void MagicanQuickBox::HidePreservingComposerDraft() {
 }
 
 void MagicanQuickBox::HideWithDraft(bool preserve_draft) {
+  CompleteAssistOpen(false);
   composer_dismiss_timer_.Stop();
   ClearComposerPresentation(preserve_draft);
   on_load_failure_.Reset();
@@ -828,6 +852,7 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
   if (widget != widget_.get()) {
     return;
   }
+  CompleteAssistOpen(false);
   composer_dismiss_timer_.Stop();
   ClearComposerPresentation(/*preserve_draft=*/composer_mode_);
   on_load_failure_.Reset();
@@ -986,6 +1011,10 @@ void MagicanQuickBox::PresentComposerIfReady() {
       FileChooserBlocksHide()) {
     return;
   }
+  if (assist_open_current_ && !assist_open_current_.Run()) {
+    HidePreservingComposerDraft();
+    return;
+  }
   composer_pending_ = false;
   composer_ready_timeout_.Stop();
   on_load_failure_.Reset();
@@ -1007,6 +1036,7 @@ void MagicanQuickBox::PresentComposerIfReady() {
                                 &MagicanQuickBox::UpdateComposerPointer);
   UpdateComposerPointer();
 #endif
+  CompleteAssistOpen(true);
 }
 
 bool MagicanQuickBox::SendComposerGesture(mojom::ComposerFocusReason reason) {

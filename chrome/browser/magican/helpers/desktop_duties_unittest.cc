@@ -115,6 +115,38 @@ TEST(DesktopDutiesTest, ComposerVoiceAcceptsOnlyTheCurrentOrbLease) {
   EXPECT_FALSE(anchor);
 }
 
+TEST(DesktopDutiesTest, AssistComposerRefusesAnExpiredPresentation) {
+  content::BrowserTaskEnvironment tasks;
+  bool current = false;
+  int requests = 0;
+  std::optional<bool> opened;
+  const base::FilePath profile(FILE_PATH_LITERAL("profile"));
+  RegisterAssistComposer(base::BindLambdaForTesting(
+      [&](const base::FilePath& target, AssistValidity valid,
+          base::OnceCallback<void(bool)> reply) {
+        ++requests;
+        EXPECT_EQ(target, profile);
+        EXPECT_TRUE(valid.Run());
+        std::move(reply).Run(true);
+      }));
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&RegisterAssistComposer, AssistComposerOpener()));
+
+  auto attempt = [&] {
+    OpenAssistComposer(
+        profile, base::BindLambdaForTesting([&] { return current; }),
+        base::BindLambdaForTesting([&](bool ok) { opened = ok; }));
+  };
+  attempt();
+  EXPECT_EQ(opened, false);
+  EXPECT_EQ(requests, 0);
+
+  current = true;
+  attempt();
+  EXPECT_EQ(opened, true);
+  EXPECT_EQ(requests, 1);
+}
+
 TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
@@ -273,6 +305,23 @@ TEST(DesktopDutiesTest, RefusedBrowserAssistPreservesPreviousGenerate) {
   ASSERT_TRUE(probe);
   ASSERT_TRUE(probe->FindString("contextText"));
   EXPECT_EQ("previous context", *probe->FindString("contextText"));
+}
+
+TEST(DesktopDutiesTest, DeferredAssistDoesNotReplacePresentedMenu) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const std::string visible = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(visible, base::DictValue()));
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue(), base::DoNothing(),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply) {})));
+  auto pending = queue->Take();
+  ASSERT_TRUE(pending);
+  std::move(pending->reply)
+      .Run({200, base::DictValue().Set("ok", true).Set("deferred", true)});
+
+  EXPECT_TRUE(queue->IsAssistCurrent(visible));
 }
 
 TEST(DesktopDutiesTest, BrowserAssistCanSucceedAfterItsQueueDeadline) {
