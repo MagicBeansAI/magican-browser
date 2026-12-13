@@ -202,6 +202,10 @@
 #include "chrome/browser/lifetime/scheduled_restart_manager.h"
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/theme/theme_picker_feature.h"
+#endif
+
 using base::UserMetricsAction;
 using content::WebContents;
 
@@ -2502,6 +2506,15 @@ void AppMenuModel::Build() {
       !browser_->GetProfile()->IsOffTheRecord()) {
     AddItemWithStringId(IDC_MAGICAN_ABILITIES, IDS_MAGICAN_ABILITIES);
     AddItemWithStringId(IDC_MAGICAN_ROUTINES, IDS_MAGICAN_ROUTINES);
+#if BUILDFLAG(IS_LINUX)
+    // Linux has no Mac View menu in most desktops, so the browser menu carries
+    // the Theme entry. It runs the shared command, which toggles the same
+    // toolbar picker as the palette button and the accelerator.
+    if (browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
+        magican::theme::IsThemePickerFeatureEnabled()) {
+      AddItemWithStringId(IDC_MAGICAN_THEME_PICKER, IDS_MAGICAN_THEME_PICKER);
+    }
+#endif
   }
 
   if (browser_defaults::kShowExitMenuItem) {

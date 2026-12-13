@@ -94,6 +94,11 @@
 #include "chrome/browser/upgrade_detector/upgrade_detector_impl.h"
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/common/magican_features.h"
+#endif  // BUILDFLAG(IS_LINUX)
+
 using ::testing::_;
 
 namespace {
@@ -1327,6 +1332,68 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanRoutinesOpensInSameWindow) {
   EXPECT_NE(routines, original);
   EXPECT_EQ(tabs->count(), original_count + 1);
 }
+
+#if BUILDFLAG(IS_LINUX)
+class AppMenuModelThemePickerTest : public AppMenuModelTest {
+ public:
+  AppMenuModelThemePickerTest() {
+    feature_list_.InitWithFeatures({chrome::features::kMagicanPhase3,
+                                    chrome::features::kMagicanThemePicker},
+                                   {::features::kWebUIToolbar});
+  }
+
+ protected:
+  magican::theme::ThemePickerSession* session() {
+    return magican::theme::ThemePickerSession::Get(
+        browser()->GetUnownedUserDataHost());
+  }
+};
+
+// Linux has no Mac View menu, so the browser menu carries Theme. The item runs
+// the shared command and toggles this window's toolbar picker.
+IN_PROC_BROWSER_TEST_F(AppMenuModelThemePickerTest, ThemeTogglesWindowPicker) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  const auto index = model.GetIndexOfCommandId(IDC_MAGICAN_THEME_PICKER);
+  ASSERT_TRUE(index);
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_MAGICAN_THEME_PICKER),
+            model.GetLabelAt(*index));
+  ASSERT_TRUE(model.IsEnabledAt(*index));
+
+  const int original_count = browser()->tab_strip_model()->count();
+  ASSERT_FALSE(session());
+  model.ActivatedAt(*index);
+  ASSERT_TRUE(session());
+  EXPECT_TRUE(session()->picker_for_testing());
+  EXPECT_EQ(browser()->tab_strip_model()->count(), original_count);
+
+  model.ActivatedAt(*index);
+  EXPECT_FALSE(session());
+}
+
+IN_PROC_BROWSER_TEST_F(AppMenuModelThemePickerTest,
+                       IncognitoMenuHasNoThemeEntry) {
+  BrowserWindowInterface* incognito = CreateIncognitoBrowser();
+  ASSERT_TRUE(incognito);
+  AppMenuModel model(this, incognito);
+  model.Init();
+  EXPECT_FALSE(model.GetIndexOfCommandId(IDC_MAGICAN_THEME_PICKER));
+}
+
+class AppMenuModelThemePickerOffTest : public AppMenuModelTest {
+ public:
+  AppMenuModelThemePickerOffTest() {
+    feature_list_.InitAndDisableFeature(chrome::features::kMagicanThemePicker);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(AppMenuModelThemePickerOffTest,
+                       ThemeEntryNeedsThePickerFeature) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  EXPECT_FALSE(model.GetIndexOfCommandId(IDC_MAGICAN_THEME_PICKER));
+}
+#endif  // BUILDFLAG(IS_LINUX)
 
 class TestAppMenuModelSafetyHubTest : public AppMenuModelTest {
  public:

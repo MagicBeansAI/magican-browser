@@ -257,6 +257,9 @@ source_set("impl") {
         "//chrome/browser/ui/webui/signin:signin_utils",
       ]
     }
+    if (is_linux) {
+      deps += [ "//chrome/browser/magican/theme:picker_feature" ]
+    }
   }
 
   if (enable_extensions_core) {
@@ -483,6 +486,12 @@ if (!is_android) {
         "//chrome/browser:global_features",
         "//chrome/browser/lifetime",
         "//chrome/browser/ui/startup/default_browser_prompt",
+      ]
+    }
+    if (is_linux) {
+      deps += [
+        "//chrome/browser/magican/theme:preview",
+        "//chrome/common:magican_features",
       ]
     }
   }
