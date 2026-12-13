@@ -59,6 +59,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnThemeChanged() override;
 
  private:
+  class PositionView;
   class WheelRow;
 
   void SetDecision(const WheelStripDecision& decision);
@@ -85,6 +86,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<WheelRow> wheel_row_ = nullptr;
+  raw_ptr<PositionView> position_ = nullptr;
   std::optional<WheelDriver> outgoing_driver_;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
