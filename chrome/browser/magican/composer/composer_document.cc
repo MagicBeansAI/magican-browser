@@ -1439,9 +1439,19 @@ void ComposerDocument::ClaimCapturedAsk(const std::string& id,
         captured_ask_.emplace(CapturedAsk{
             id, std::move(claim->generation), pending_feed_->authority,
             session->browser});
+        constexpr size_t kSelectionPreviewBytes = 96;
+        std::optional<std::string> selection;
+        if (claim->binding->context_text) {
+          const std::string text = base::CollapseWhitespaceASCII(
+              *claim->binding->context_text, false);
+          selection = std::string(
+              base::TruncateUTF8ToByteSize(text, kSelectionPreviewBytes));
+        }
+        auto preview = mojom::ComposerCapturedAskPreview::New(
+            std::move(selection), claim->binding->selected_text_length);
         auto focus = session->focus_dock;
         ResolveFeedConversation(true);
-        std::move(reply).Run(true);
+        std::move(reply).Run(std::move(preview));
         if (focus) {
           focus.Run();
         }
@@ -1451,7 +1461,7 @@ void ComposerDocument::ClaimCapturedAsk(const std::string& id,
     ResolveFeedConversation(false);
   }
 #endif
-  std::move(reply).Run(false);
+  std::move(reply).Run(nullptr);
 }
 
 void ComposerDocument::ReadCapturedAsk(const std::string& id,

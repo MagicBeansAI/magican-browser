@@ -83,6 +83,8 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::ComposerPageContextPtr context);
+  void ResolveCapturedAsk(v8::Global<v8::Function> reply,
+                          mojom::ComposerCapturedAskPreviewPtr preview);
   void ResolveThreadTab(v8::Global<v8::Function> reply,
                         mojom::ComposerThreadBindingPtr binding);
   void ResolveThreadFollow(v8::Global<v8::Function> reply, bool applied);

@@ -463,10 +463,10 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (method == "claimCapturedAsk") {
       host_->ClaimCapturedAsk(
           id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                  base::BindOnce(&ComposerBindings::ResolveThreadFollow,
+                  base::BindOnce(&ComposerBindings::ResolveCapturedAsk,
                                  weak_factory_.GetWeakPtr(),
                                  v8::Global<v8::Function>(isolate, callback)),
-                  false));
+                  mojom::ComposerCapturedAskPreviewPtr()));
     } else {
       host_->ReadCapturedAsk(
           id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
@@ -781,6 +781,21 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
   values[count++] = converter->ToV8Value(value, context);
   std::ignore = callback.Get(isolate)->Call(context, v8::Undefined(isolate),
                                             count, values.data());
+}
+
+void ComposerBindings::ResolveCapturedAsk(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerCapturedAskPreviewPtr preview) {
+  if (!preview) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  if (preview->selection_preview) {
+    value.Set("selection", std::move(*preview->selection_preview));
+  }
+  value.Set("selectionLength", static_cast<int>(preview->selection_length));
+  Call(reply, {}, base::Value(std::move(value)));
 }
 
 void ComposerBindings::ResolveThreadTab(
