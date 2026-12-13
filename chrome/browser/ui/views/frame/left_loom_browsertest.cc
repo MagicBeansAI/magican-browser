@@ -811,6 +811,34 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteHomeDoesNotExpandTheLoom) {
       [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
 }
 
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       StandaloneLoomHandsOffOnlyWhenTheRailIsReady) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  const GURL rail_url("chrome-untrusted://magican-app/loom?left-loom=1");
+  ASSERT_TRUE(content::NavigateToURL(loom()->web_contents(), rail_url));
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  view->GetWidget()->Activate();
+  ASSERT_TRUE(base::test::RunUntil([&] { return view->GetWidget()->IsActive(); }));
+  auto* tab = view->GetActiveWebContents();
+  const GURL standalone("chrome-untrusted://magican-app/loom");
+  ASSERT_FALSE(view->HasReadyLeftLoom());
+  ASSERT_TRUE(content::NavigateToURL(tab, standalone));
+
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#ready/still/work');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tab->GetLastCommittedURL() == GURL("magican://feed");
+  }));
+  EXPECT_TRUE(loom()->IsDrawn());
+
+  const GURL deep_link("chrome-untrusted://magican-app/loom?thread=planning");
+  ASSERT_TRUE(content::NavigateToURL(tab, deep_link));
+  EXPECT_EQ(deep_link, tab->GetPrimaryMainFrame()->GetLastCommittedURL());
+}
+
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());
   auto* contents = loom()->web_contents();

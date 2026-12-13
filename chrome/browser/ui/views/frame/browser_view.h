@@ -998,6 +998,7 @@ class BrowserView : public BrowserWindow,
 #endif
   bool DismissLeftRailPeekForEscape();
   void ApplyLeftLoomDefault(const GURL& active_url);
+  void MaybeHandoffStandaloneLoom();
   bool RestoreLeftLoomDock();
   void RememberLeftLoomDock();
   bool IsMagicanPanelOnLeft() const;

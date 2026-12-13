@@ -346,6 +346,7 @@
 #include "content/public/browser/desktop_capture_pip_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/permission_controller.h"
@@ -2320,6 +2321,66 @@ void BrowserView::OnLeftLoomDocumentEvent(
     }
   }
   InvalidateLayout();
+  if (event == Event::kReady) {
+    MaybeHandoffStandaloneLoom();
+  }
+}
+
+void BrowserView::MaybeHandoffStandaloneLoom() {
+  if (!HasReadyLeftLoom() || !GetWidget() || !GetWidget()->IsActive()) {
+    return;
+  }
+  auto* contents = GetActiveWebContents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      contents->GetController().GetPendingEntry()) {
+    return;
+  }
+  const GURL& url = frame->GetLastCommittedURL();
+  // Keep explicit legacy deep links viable. In particular, /loom?thread=...
+  // filters a room and must not land on an unfiltered rail.
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/loom" ||
+      url.has_query() || url.has_ref()) {
+    return;
+  }
+
+  // The same handoff can be triggered by a navigation, activation or the
+  // separate rail document becoming ready. Let those callbacks unwind first.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<BrowserView> view, content::WeakDocumentPtr document,
+             int64_t navigation_id, GURL standalone) {
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* contents =
+                frame ? content::WebContents::FromRenderFrameHost(frame)
+                      : nullptr;
+            if (!view || !contents || !frame->IsActive() ||
+                frame->GetNavigationId() != navigation_id ||
+                frame->GetLastCommittedURL() != standalone ||
+                contents->GetPrimaryMainFrame() != frame ||
+                view->GetActiveWebContents() != contents ||
+                contents->GetController().GetPendingEntry() ||
+                view->browser()->IsDeleteScheduled() || !view->GetWidget() ||
+                !view->GetWidget()->IsActive() ||
+                view->IsMagicanPanelOnLeft() || TabDragController::IsActive()) {
+              return;
+            }
+            if (view->FocusLeftLoom() != LeftLoomFocusResult::kShown) {
+              return;
+            }
+            view->GetWidget()->LayoutRootViewIfNecessary();
+            if (!view->left_loom_rail_->IsDrawn()) {
+              return;
+            }
+            view->left_loom_rail_->RequestFocus();
+            content::NavigationController::LoadURLParams replacement(
+                GURL("magican://feed"));
+            replacement.should_replace_current_entry = true;
+            contents->GetController().LoadURLWithParams(replacement);
+          },
+          weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), url));
 }
 
 bool BrowserView::RestoreLeftLoomDock() {
@@ -2976,6 +3037,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
 
   WebContentsObserver::Observe(new_contents);
   ApplyLeftLoomDefault(new_contents->GetLastCommittedURL());
+  MaybeHandoffStandaloneLoom();
 
   // If |contents_web_view| already has the correct WebContents, we can save
   // some work.  This also prevents extra events from being reported by the
@@ -4514,6 +4576,7 @@ void BrowserView::DidFinishNavigation(
   CancelComposerAddressTravel();
 #endif
   ApplyLeftLoomDefault(navigation_handle->GetURL());
+  MaybeHandoffStandaloneLoom();
 
   if (AppUsesUnframedMode() && !window_management_subscription_) {
     SetWindowManagementPermissionSubscriptionForUnframedMode(
@@ -5798,6 +5861,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
 
   ExtensionKeybindingRegistryViews::From(browser_)->OnHostActivationChanged(
       active);
+  if (active) {
+    MaybeHandoffStandaloneLoom();
+  }
 }
 
 void BrowserView::OnWidgetBoundsChanged(views::Widget* widget,
