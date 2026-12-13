@@ -452,6 +452,13 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
       await magican.notifiers.readWorkspacePageMemory(pageRevision) === null
     )()
   )js"));
+  // Even with a real gesture, the shared-profile overlay cannot save through
+  // the bound workspace method or mint a write lease.
+  EXPECT_EQ(false, content::EvalJs(contents, R"js(
+    magican.notifiers.saveWorkspacePageNote(
+        pageRevision, firstPage.lease, 'Workspace-only note',
+        '2d58a156a68d423c8708812139ba1651')
+  )js"));
   constexpr char kValidateFirstPage[] =
       "magican.notifiers.validatePageContext(firstPage.revision, "
       "firstPage.lease)";

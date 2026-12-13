@@ -156,9 +156,10 @@ class NotifiersNavigationThrottle : public content::NavigationThrottle {
 };
 
 #if BUILDFLAG(IS_MAC)
-std::string ReadWorkspacePageMemoryForAddress(
-    scoped_refptr<startup::WorkspaceWindowSession> session,
-    PageContextLease::Address page) {
+constexpr base::TimeDelta kWorkspacePageLeaseDuration = base::Seconds(30);
+constexpr size_t kMaxWorkspaceNoteTextBytes = 4000 * 4;
+
+base::DictValue WorkspacePageAddress(const PageContextLease::Address& page) {
   base::DictValue address;
   address.Set("url", page.url);
   if (!page.canonical_url.empty()) {
@@ -167,36 +168,70 @@ std::string ReadWorkspacePageMemoryForAddress(
   if (!page.og_url.empty()) {
     address.Set("ogUrl", page.og_url);
   }
-  const auto read =
-      [&session](
-          std::string_view path,
-          const base::DictValue& body) -> std::optional<base::DictValue> {
-    auto encoded = base::WriteJson(body);
-    if (!encoded) {
-      return std::nullopt;
-    }
-    auto response = session->Request("POST", path, std::move(*encoded));
-    constexpr size_t kMaxProjectionBytes = 512 * 1024;
-    if (!response || response->status != 200 ||
-        response->body.size() > kMaxProjectionBytes) {
-      return std::nullopt;
-    }
-    return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
-  };
+  return address;
+}
+
+std::optional<base::DictValue> RequestWorkspacePageData(
+    const startup::WorkspaceWindowSession& session,
+    std::string_view path,
+    const base::DictValue& body) {
+  auto encoded = base::WriteJson(body);
+  if (!encoded) {
+    return std::nullopt;
+  }
+  auto response = session.Request("POST", path, std::move(*encoded));
+  constexpr size_t kMaxResponseBytes = 512 * 1024;
+  if (!response || response->status != 200 ||
+      response->body.size() > kMaxResponseBytes) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+}
+
+base::DictValue ReadWorkspacePageMemoryForAddress(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    PageContextLease::Address page) {
+  auto address = WorkspacePageAddress(page);
   base::DictValue projection;
-  if (auto notes = read("/api/magician/v2/notes/page", address)) {
+  if (auto notes = RequestWorkspacePageData(
+          *session, "/api/magician/v2/notes/page", address)) {
     projection.Set("notes", std::move(*notes));
   }
-  if (auto threads = read("/api/magician/v2/chat/page-thread",
-                          base::DictValue()
-                              .Set("address", std::move(address))
-                              .Set("start", false))) {
+  if (auto threads = RequestWorkspacePageData(
+          *session, "/api/magician/v2/chat/page-thread",
+          base::DictValue()
+              .Set("address", std::move(address))
+              .Set("start", false))) {
     projection.Set("threads", std::move(*threads));
   }
-  return projection.empty()
-             ? std::string()
-             : base::WriteJson(projection).value_or(std::string());
+  return projection;
 }
+
+bool SaveWorkspacePageNoteForAddress(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    PageContextLease::Address page,
+    const std::string& text,
+    const std::string& capture_id) {
+  auto result =
+      RequestWorkspacePageData(*session, "/api/magician/v2/notes/by-page/add",
+                               base::DictValue()
+                                   .Set("address", WorkspacePageAddress(page))
+                                   .Set("kind", "note")
+                                   .Set("text", text)
+                                   .Set("captureId", capture_id));
+  const auto* note = result ? result->FindDict("note") : nullptr;
+  const auto* path = note ? note->FindString("path") : nullptr;
+  return path && !path->empty();
+}
+
+struct WorkspacePageNoteTarget {
+  uint32_t revision;
+  base::WeakPtr<content::WebContents> source;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  base::TimeTicks expiry;
+  std::unique_ptr<PageContextLease> lease;
+  std::string token;
+};
 #endif
 
 class NotifiersDocument
@@ -384,19 +419,86 @@ class NotifiersDocument
       std::move(reply).Run(std::string());
       return;
     }
+    workspace_page_note_expiry_.Stop();
+    workspace_page_note_target_.reset();
     workspace_page_memory_pending_ = true;
     PageContextLease::Capture(
-        *source, base::BindOnce(&NotifiersDocument::ReadCapturedWorkspacePage,
-                                weak_factory_.GetWeakPtr(), revision,
-                                source->GetWeakPtr(), session,
-                                base::TimeTicks::Now() + base::Seconds(30),
-                                std::move(reply)));
+        *source,
+        base::BindOnce(&NotifiersDocument::ReadCapturedWorkspacePage,
+                       weak_factory_.GetWeakPtr(), revision,
+                       source->GetWeakPtr(), session,
+                       base::TimeTicks::Now() + kWorkspacePageLeaseDuration,
+                       std::move(reply)));
 #else
     std::move(reply).Run(std::string());
 #endif
   }
 
+  void SaveWorkspacePageNote(uint32_t revision,
+                             const std::string& token,
+                             const std::string& text,
+                             const std::string& capture_id,
+                             SaveWorkspacePageNoteCallback reply) override {
 #if BUILDFLAG(IS_MAC)
+    if (workspace_page_note_pending_ || text.empty() ||
+        text.size() > kMaxWorkspaceNoteTextBytes || !base::IsStringUTF8(text) ||
+        capture_id.size() != 32 ||
+        !base::ContainsOnlyChars(capture_id, "0123456789abcdef")) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto address = CurrentWorkspaceNoteAddress(revision, token);
+    if (!address || !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    // Retries from the same draft keep the same capture ID. The workspace
+    // Notes writer checks that the ID did not name a different entry.
+    workspace_page_note_pending_ = true;
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&SaveWorkspacePageNoteForAddress,
+                           workspace_page_note_target_->session,
+                           std::move(*address), text, capture_id),
+            base::BindOnce(&NotifiersDocument::FinishWorkspacePageNote,
+                           weak_factory_.GetWeakPtr(), revision, token,
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_page_note_pending_ = false;
+    std::move(rejected).Run(false);
+#else
+    std::move(reply).Run(false);
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  std::optional<PageContextLease::Address> CurrentWorkspaceNoteAddress(
+      uint32_t revision,
+      const std::string& token) {
+    if (!workspace_page_note_target_) {
+      return std::nullopt;
+    }
+    const auto& target = *workspace_page_note_target_;
+    if (token != target.token || revision != target.revision ||
+        base::TimeTicks::Now() >= target.expiry || !target.source ||
+        CurrentWorkspacePageSession(revision) != target.session ||
+        view_->PageContextSource() != target.source.get()) {
+      return std::nullopt;
+    }
+    return target.lease->ReadCurrent();
+  }
+
+  void FinishWorkspacePageNote(uint32_t revision,
+                               const std::string& token,
+                               SaveWorkspacePageNoteCallback reply,
+                               bool saved) {
+    workspace_page_note_pending_ = false;
+    std::move(reply).Run(
+        saved && CurrentWorkspaceNoteAddress(revision, token).has_value());
+  }
+
   scoped_refptr<startup::WorkspaceWindowSession> CurrentWorkspacePageSession(
       uint32_t revision) {
     if (!IsCurrent() || view_->profile_publishers_allowed() ||
@@ -443,16 +545,32 @@ class NotifiersDocument
       base::TimeTicks expiry,
       std::unique_ptr<PageContextLease> lease,
       ReadWorkspacePageMemoryCallback reply,
-      std::string json) {
+      base::DictValue projection) {
     workspace_page_memory_pending_ = false;
-    if (!source || base::TimeTicks::Now() >= expiry ||
+    const auto remaining = expiry - base::TimeTicks::Now();
+    if (projection.empty() || !source || !remaining.is_positive() ||
         CurrentWorkspacePageSession(revision) != session ||
         view_->PageContextSource() != source.get() || !lease->ReadCurrent()) {
       std::move(reply).Run(std::string());
       return;
     }
-    std::move(reply).Run(std::move(json));
+    auto token = base::UnguessableToken::Create().ToString();
+    projection.Set("noteLease", token);
+    auto json = base::WriteJson(projection);
+    if (!json) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_page_note_target_.emplace(WorkspacePageNoteTarget{
+        revision, source, session, expiry, std::move(lease), std::move(token)});
+    workspace_page_note_expiry_.Start(
+        FROM_HERE, remaining,
+        base::BindOnce(&NotifiersDocument::ExpireWorkspacePageNote,
+                       weak_factory_.GetWeakPtr()));
+    std::move(reply).Run(std::move(*json));
   }
+
+  void ExpireWorkspacePageNote() { workspace_page_note_target_.reset(); }
 
   scoped_refptr<startup::WorkspaceWindowSession> CurrentRunsSession(
       uint32_t revision) {
@@ -585,6 +703,9 @@ class NotifiersDocument
 #if BUILDFLAG(IS_MAC)
   bool runs_read_pending_ = false;
   bool workspace_page_memory_pending_ = false;
+  bool workspace_page_note_pending_ = false;
+  std::optional<WorkspacePageNoteTarget> workspace_page_note_target_;
+  base::OneShotTimer workspace_page_note_expiry_;
   base::TimeTicks next_runs_read_;
 #endif
   base::WeakPtrFactory<NotifiersDocument> weak_factory_{this};

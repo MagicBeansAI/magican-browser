@@ -54,7 +54,7 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void Emit(base::Value event);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::NotifiersPageContextPtr context);
-  void ResolvePageValidation(v8::Global<v8::Function> reply, bool current);
+  void ResolveBool(v8::Global<v8::Function> reply, bool value);
   void ResolveJson(v8::Global<v8::Function> reply, const std::string& json);
   void Call(v8::Global<v8::Function>& reply, base::Value value);
 

@@ -72,6 +72,19 @@ constexpr char kInstall[] = R"js(
         });
         try { return json ? JSON.parse(json) : null; } catch { return null; }
       },
+      saveWorkspacePageNote(revision, lease, text, captureId) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
+            typeof lease !== 'string' || lease.length !== 32 ||
+            typeof text !== 'string' || !text.length || text.length > 8000 ||
+            typeof captureId !== 'string' || !/^[0-9a-f]{32}$/.test(captureId)) {
+          return Promise.resolve(false);
+        }
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 8000);
+          invoke('saveWorkspacePageNote', revision, lease, text, captureId,
+                 value => { clearTimeout(timer); resolve(value === true); });
+        });
+      },
       validatePageContext(revision, lease) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
@@ -259,6 +272,23 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
         host_->ReadWorkspacePageMemory(revision, std::move(reply));
       }
     }
+  } else if (method == "saveWorkspacePageNote") {
+    uint32_t revision;
+    std::string token;
+    std::string text;
+    std::string capture_id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&token) &&
+        args->GetNext(&text) && args->GetNext(&capture_id) &&
+        args->GetNext(&callback)) {
+      host_->SaveWorkspacePageNote(
+          revision, token, text, capture_id,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(
+                  &NotifiersBindings::ResolveBool, weak_factory_.GetWeakPtr(),
+                  v8::Global<v8::Function>(args->isolate(), callback)),
+              false));
+    }
   } else if (method == "validatePageContext") {
     uint32_t revision;
     std::string token;
@@ -269,8 +299,7 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
           revision, token,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(
-                  &NotifiersBindings::ResolvePageValidation,
-                  weak_factory_.GetWeakPtr(),
+                  &NotifiersBindings::ResolveBool, weak_factory_.GetWeakPtr(),
                   v8::Global<v8::Function>(args->isolate(), callback)),
               false));
     }
@@ -438,9 +467,9 @@ void NotifiersBindings::ResolvePageContext(
   Call(reply, base::Value(std::move(value)));
 }
 
-void NotifiersBindings::ResolvePageValidation(v8::Global<v8::Function> reply,
-                                              bool current) {
-  Call(reply, base::Value(current));
+void NotifiersBindings::ResolveBool(v8::Global<v8::Function> reply,
+                                    bool value) {
+  Call(reply, base::Value(value));
 }
 
 void NotifiersBindings::Call(v8::Global<v8::Function>& reply,
