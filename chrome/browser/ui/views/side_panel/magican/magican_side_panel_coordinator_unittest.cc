@@ -352,6 +352,26 @@ TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor;
+  floor.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  const GURL thread = origin.Resolve("/thread?session=old");
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/thread/"), /*allow_offline_ui=*/true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/false,
+      /*allow_captured_thread=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, GURL("chrome-untrusted://other/thread"),
+      /*allow_offline_ui=*/false, /*allow_captured_thread=*/true));
+}
+
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   const GURL origin("http://localhost:5173");
   const GURL thread("http://localhost:5173/thread?session=existing");
