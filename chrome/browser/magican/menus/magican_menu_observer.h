@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -30,7 +31,11 @@ namespace magican::menus {
 #if BUILDFLAG(IS_MAC)
 // Consume a short-lived, receipt-confirmed page snapshot origin for this
 // exact native window. Other windows and expired or already consumed IDs fail.
-std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
+struct PageDropMotion {
+  gfx::Rect screen_bounds;
+  std::string jpeg_base64;
+};
+std::optional<PageDropMotion> ClaimPageDropMotionOrigin(
     BrowserWindowInterface& window, std::string_view capture_id);
 #endif
 

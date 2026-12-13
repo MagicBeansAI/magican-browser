@@ -315,12 +315,13 @@ void DropLiteDocument::Invoke(std::string_view method,
     }
     const gfx::Rect feed = view->GetViewBounds();
     auto origin = base::DictValue()
-        .Set("x", source->x() - feed.x())
-        .Set("y", source->y() - feed.y())
-        .Set("width", source->width())
-        .Set("height", source->height())
+        .Set("x", source->screen_bounds.x() - feed.x())
+        .Set("y", source->screen_bounds.y() - feed.y())
+        .Set("width", source->screen_bounds.width())
+        .Set("height", source->screen_bounds.height())
         .Set("viewportWidth", feed.width())
-        .Set("viewportHeight", feed.height());
+        .Set("viewportHeight", feed.height())
+        .Set("jpeg", std::move(source->jpeg_base64));
     std::move(reply).Run(Accepted().Set("origin", std::move(origin)));
     return;
   }

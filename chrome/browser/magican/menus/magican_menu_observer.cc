@@ -280,6 +280,7 @@ struct PageDropMotionOrigin {
   base::WeakPtr<BrowserWindowInterface> window;
   scoped_refptr<startup::WorkspaceWindowSession> session;
   gfx::Rect screen_bounds;
+  std::string jpeg_base64;
   gfx::Rect window_bounds;
   base::TimeTicks expires;
 };
@@ -303,7 +304,7 @@ void SchedulePageDropOriginExpiry() {
 }
 }  // namespace
 
-std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
+std::optional<PageDropMotion> ClaimPageDropMotionOrigin(
     BrowserWindowInterface& window, std::string_view capture_id) {
   PrunePageDropOrigins();
   auto& origins = PageDropOrigins();
@@ -311,9 +312,9 @@ std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
     if (it->capture_id == capture_id && it->window.get() == &window &&
         startup::WorkspaceSessionForWindow(window) == it->session &&
         window.GetWindow() && window.GetWindow()->GetBounds() == it->window_bounds) {
-      gfx::Rect bounds = it->screen_bounds;
+      PageDropMotion motion{it->screen_bounds, std::move(it->jpeg_base64)};
       origins.erase(it);
-      return bounds;
+      return motion;
     }
   }
   return std::nullopt;
@@ -421,6 +422,9 @@ struct MagicanMenuObserver::PageDrop {
     const gfx::Rect window_bounds = window && window->GetWindow()
                                         ? window->GetWindow()->GetBounds()
                                         : gfx::Rect();
+    std::string motion_jpeg = !source_bounds.IsEmpty() && image.has_value()
+                                  ? image->base64
+                                  : std::string();
     auto attempt = std::make_shared<PageDrop>(*this);
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
@@ -442,22 +446,22 @@ struct MagicanMenuObserver::PageDrop {
             }, session, capture_id, std::move(*request_body)),
         base::BindOnce(
             [](std::shared_ptr<PageDrop> attempt, gfx::Rect bounds,
-               gfx::Rect window_bounds, bool confirmed) {
+               gfx::Rect window_bounds, std::string jpeg, bool confirmed) {
               if (!confirmed) {
                 LOG(WARNING) << "Magican did not confirm the page Drop";
                 return;
               }
-              if (bounds.IsEmpty() || window_bounds.IsEmpty() ||
+              if (bounds.IsEmpty() || window_bounds.IsEmpty() || jpeg.empty() ||
                   !attempt->IsBoundDocument() || !attempt->window->GetWindow() ||
                   attempt->window->GetWindow()->GetBounds() != window_bounds) return;
               PrunePageDropOrigins();
               auto& origins = PageDropOrigins();
-              if (origins.size() >= 32) origins.erase(origins.begin());
+              if (origins.size() >= 4) origins.erase(origins.begin());
               origins.push_back({attempt->capture_id, attempt->window,
-                                 attempt->session, bounds, window_bounds,
+                                 attempt->session, bounds, std::move(jpeg), window_bounds,
                                  base::TimeTicks::Now() + base::Seconds(30)});
               SchedulePageDropOriginExpiry();
-            }, attempt, source_bounds, window_bounds));
+            }, attempt, source_bounds, window_bounds, std::move(motion_jpeg)));
   }
 
   void Save() {
