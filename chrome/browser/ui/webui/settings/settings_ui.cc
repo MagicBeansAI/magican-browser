@@ -691,6 +691,16 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   AddSettingsPageUIHandler(std::make_unique<MacSystemSettingsHandler>());
 #endif
 
+#if BUILDFLAG(IS_MAC)
+  html_source->AddBoolean("magicanProfileRecovery",
+                          profile->IsRegularProfile() &&
+                              !profile->IsOffTheRecord() &&
+                              !profile->IsEnterpriseIsolatedModeProfile() &&
+                              base::FeatureList::IsEnabled(
+                                  chrome::features::kMagicanWorkspaces));
+#else
+  html_source->AddBoolean("magicanProfileRecovery", false);
+#endif
   html_source->AddBoolean("signinAllowed", !profile->IsGuestSession() &&
                                                profile->GetPrefs()->GetBoolean(
                                                    prefs::kSigninAllowed));

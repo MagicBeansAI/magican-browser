@@ -105,6 +105,13 @@ export function getHtml(this: SettingsPeoplePageElement) {
             ?hidden="${!this.shouldHideSyncSetupLinkRow_() || !this.signinAllowed_}">
         </cr-link-row>
 
+        <cr-link-row id="magican-profile-recovery"
+            label="Recover a Chromium profile"
+            .subLabel="${'Open the original profile and its browsing data'}"
+            @click="${this.onMagicanProfileRecoveryClick_}"
+            ?hidden="${!this.showMagicanProfileRecovery_()}">
+        </cr-link-row>
+
         <cr-link-row id="magican-sync"
             label="Magican Sync"
             .subLabel="${'Bookmarks, open tabs and settings'}"

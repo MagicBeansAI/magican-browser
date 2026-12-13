@@ -1740,6 +1740,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 #endif
 #if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanWorkspaceProfiles);
+  registry->RegisterDictionaryPref(prefs::kMagicanLegacyWorkspaceImports);
 #endif
   autofill::prefs::RegisterLocalStatePrefs(registry);
   breadcrumbs::RegisterPrefs(registry);

@@ -108,7 +108,9 @@ class BrowserInitState {
   }
   // Safe to persist. A hint alone grants no workspace binding or colour.
   const std::string& magican_workspace_restore_hint() const {
-    return browser_window_create_params_.magican_workspace_restore_hint;
+    return imported_workspace_hint_.empty()
+               ? browser_window_create_params_.magican_workspace_restore_hint
+               : imported_workspace_hint_;
   }
   bool RequiresMagicanWorkspaceSession() const {
     return magican_workspace().has_value() ||
@@ -116,10 +118,14 @@ class BrowserInitState {
   }
 
   const std::string& magican_workspace_restore_reference() const {
-    return browser_window_create_params_.magican_workspace_restore_reference;
+    return imported_workspace_reference_.empty()
+               ? browser_window_create_params_.magican_workspace_restore_reference
+               : imported_workspace_reference_;
   }
   std::optional<MagicanWorkspaceRestoreIdentity>
   magican_workspace_restore_identity() const;
+  // Startup may supply a stored native mapping before verifying its session.
+  bool RestoreImportedMagicanWorkspace(MagicanWorkspaceRestoreIdentity identity);
   const base::UnguessableToken& magican_workspace_session_key() const {
     return restored_workspace_ ? restored_workspace_session_key_
                                : browser_window_create_params_
@@ -142,6 +148,8 @@ class BrowserInitState {
   std::optional<BrowserWindowCreateParams::MagicanWorkspaceBinding>
       restored_workspace_;
   base::UnguessableToken restored_workspace_session_key_;
+  std::string imported_workspace_hint_;
+  std::string imported_workspace_reference_;
 
   // Whether this Browser should be omitted from being saved/restored by session
   // restore.
