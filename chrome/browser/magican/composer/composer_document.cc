@@ -193,6 +193,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                base::OnceCallback<void(bool)>)>
       request_mode;
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_hosted_start;
+#if BUILDFLAG(IS_MAC)
+  base::RepeatingCallback<bool(content::RenderFrameHost&)> studio_reply_ready;
+  base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_studio_reply;
+#endif
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -738,6 +742,10 @@ class ComposerDocument final
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
   bool FocusHostedStart(content::RenderFrameHost& source);
+#if BUILDFLAG(IS_MAC)
+  bool StudioReplyReady(content::RenderFrameHost& source);
+  bool FocusStudioReply(content::RenderFrameHost& source);
+#endif
   void BeginModeRequest(content::RenderFrameHost& source,
                         mojom::ComposerMode mode,
                         base::OnceCallback<void(bool)> reply);
@@ -1135,6 +1143,20 @@ void ComposerDocument::SetClient(
           return document && document->FocusHostedStart(source);
         },
         weak_factory_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC)
+    session->studio_reply_ready = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source) {
+          return document && document->StudioReplyReady(source);
+        },
+        weak_factory_.GetWeakPtr());
+    session->focus_studio_reply = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source) {
+          return document && document->FocusStudioReply(source);
+        },
+        weak_factory_.GetWeakPtr());
+#endif
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
     }
@@ -1218,6 +1240,10 @@ void ComposerDocument::DisconnectClient() {
     session->offer_captured_ask.Reset();
     session->request_mode.Reset();
     session->focus_hosted_start.Reset();
+#if BUILDFLAG(IS_MAC)
+    session->studio_reply_ready.Reset();
+    session->focus_studio_reply.Reset();
+#endif
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
     session->publish_panel_room.Reset();
@@ -2312,6 +2338,44 @@ bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
   client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
   return true;
 }
+
+#if BUILDFLAG(IS_MAC)
+bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !session->IsInteractive() ||
+      !session->focus_dock || !tab || tab->GetPrimaryMainFrame() != &source ||
+      mode_ != mojom::ComposerMode::kDev || NoAiTab(tab) ||
+      !FeedComposerIsVisible(*tab)) {
+    return false;
+  }
+  if (startup::RequiresWorkspaceWindowSession(*session->browser) &&
+      !startup::WorkspaceSessionForWindow(*session->browser)) {
+    return false;
+  }
+  const auto policy = ReadModePolicy(tab);
+  return policy && policy->is_studio &&
+         ModeAllowed(*policy, mojom::ComposerMode::kDev);
+}
+
+bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
+  if (!StudioReplyReady(source) || !source.ConsumeTransientUserActivation()) {
+    return false;
+  }
+  const auto current = weak_factory_.GetWeakPtr();
+  const auto tab_document = source.GetWeakDocumentPtr();
+  auto focus = CurrentSession()->focus_dock;
+  if (!focus.Run() || !current) {
+    return false;
+  }
+  auto* frame = tab_document.AsRenderFrameHostIfValid();
+  if (!frame || !current->StudioReplyReady(*frame)) {
+    return false;
+  }
+  client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
+  return true;
+}
+#endif
 
 void ComposerDocument::BeginFloorConversation(
     content::RenderFrameHost& source,
@@ -4127,6 +4191,75 @@ bool RequestComposerFocus(content::WebContents& contents,
   auto* session = ComposerSession::FromWebContents(&contents);
   return session && session->focus && session->focus.Run(reason);
 }
+
+#if BUILDFLAG(IS_MAC)
+namespace {
+
+bool IsStudioReplySource(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  const auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+         frame.IsActive() && frame.IsInPrimaryMainFrame() &&
+         !frame.GetParentOrOuterDocument() && !frame.IsErrorDocument() &&
+         frame.GetWebUI() && chrome::IsPackagedMagicanUiUrl(url) &&
+         url.path() == "/vibe" &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
+
+ComposerSession* StudioReplyOwner(content::RenderFrameHost& frame) {
+  if (!IsStudioReplySource(frame)) {
+    return nullptr;
+  }
+  auto* tab = content::WebContents::FromRenderFrameHost(&frame);
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window =
+      tab && collection ? collection->FindBrowserWithTab(tab) : nullptr;
+  if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      window->IsDeleteScheduled() ||
+      tab->GetVisibility() != content::Visibility::VISIBLE) {
+    return nullptr;
+  }
+  const auto owner = FloorOwners().find(window->GetSessionID().id());
+  return owner != FloorOwners().end() ? owner->second.get() : nullptr;
+}
+
+class StudioReplyDocument final
+    : public content::DocumentService<mojom::StudioReplyHost> {
+ public:
+  StudioReplyDocument(content::RenderFrameHost& frame,
+                      mojo::PendingReceiver<mojom::StudioReplyHost> receiver,
+                      base::SelfDeletingPassKey key)
+      : DocumentService(frame, std::move(receiver), key) {}
+
+ private:
+  void Read(ReadCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    std::move(reply).Run(owner && owner->studio_reply_ready &&
+                         owner->studio_reply_ready.Run(source));
+  }
+
+  void Focus(FocusCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    if (!owner || !owner->focus_studio_reply) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto focus = owner->focus_studio_reply;
+    std::move(reply).Run(focus.Run(source));
+  }
+};
+
+}  // namespace
+
+void BindStudioReply(content::RenderFrameHost* frame,
+                     mojo::PendingReceiver<mojom::StudioReplyHost> receiver) {
+  if (frame && IsStudioReplySource(*frame)) {
+    base::MakeSelfDeleting<StudioReplyDocument>(*frame, std::move(receiver));
+  }
+}
+#endif
 
 void BindComposer(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::ComposerHost> receiver) {

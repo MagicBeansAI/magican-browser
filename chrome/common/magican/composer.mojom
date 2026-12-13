@@ -347,6 +347,13 @@ interface ComposerHost {
       => (bool current);
 };
 
+// Presentation and gesture-only focus for the admitted Studio tab. This
+// capability does not use the profile Feed session or carry drafts.
+interface StudioReplyHost {
+  [Sync] Read() => (bool available);
+  Focus() => (bool accepted);
+};
+
 // Browser-owned relay for the current isolated app document. The renderer
 // supplies only operation arguments. The browser owns the engine route and
 // compiled session envelope.
