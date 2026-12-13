@@ -5,13 +5,13 @@
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 
 #include <algorithm>
-#include <tuple>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -29,6 +29,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "ui/gfx/color_utils.h"
 #include "base/task/sequenced_task_runner.h"
@@ -102,6 +103,13 @@
 
 namespace magican {
 namespace {
+
+// A CSS colour the page can use wherever a colour stands (`color`,
+// `color-mix`). Not the bare "r,g,b" channel list of SkColorToRgbString.
+std::string CssRgb(SkColor color) {
+  return base::StringPrintf("rgb(%d, %d, %d)", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
 
 constexpr char kLoomUrl[] = "chrome-untrusted://magican-app/loom?left-loom=1";
 
@@ -308,11 +316,10 @@ class LeftLoomWebView : public views::WebView,
             (SkColorGetA(accent) == SK_AlphaOPAQUE
                  ? u";document.documentElement?.style.setProperty("
                    u"'--mg-native-frame-accent','" +
-                       base::ASCIIToUTF16(color_utils::SkColorToRgbString(accent)) +
+                       base::ASCIIToUTF16(CssRgb(accent)) +
                        u"');document.documentElement?.style.setProperty("
                        u"'--mg-native-frame-accent-ink','" +
-                       base::ASCIIToUTF16(
-                           color_utils::SkColorToRgbString(accent_ink)) +
+                       base::ASCIIToUTF16(CssRgb(accent_ink)) +
                        u"')"
                  : std::u16string()),
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
