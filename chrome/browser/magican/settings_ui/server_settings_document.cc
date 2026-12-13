@@ -246,6 +246,16 @@ class ServerSettingsDocument final
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
     const auto source = GetDocumentSurface(render_frame_host());
+    if (command == "focusBar") {
+      // The optional text is a lane hint, never a draft or a destination.
+      const auto* lane = args->FindString("lane");
+      const bool valid = args->empty() || (args->size() == 1 && lane &&
+                                           lane->size() <= 800);
+      const bool focused =
+          valid && composer::FocusComposerBarFromHost(render_frame_host());
+      std::move(finish).Run(base::DictValue().Set("ok", focused));
+      return;
+    }
     if (source == SettingsSurface::kLoomConversation ||
         source == SettingsSurface::kPanelSearchConversation) {
       const std::string_view allowed_command =

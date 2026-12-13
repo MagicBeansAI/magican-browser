@@ -136,7 +136,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
       dock_regions;
   base::RepeatingCallback<uint32_t()> dock_room;
-  base::RepeatingClosure focus_dock;
+  base::RepeatingCallback<bool()> focus_dock;
   base::RepeatingClosure show_page_info;
   base::RepeatingCallback<bool()> panel_interactive;
   base::RepeatingClosure panel_dismiss;
@@ -168,6 +168,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
       request_mode;
+  base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_hosted_start;
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
 
@@ -581,6 +582,7 @@ class ComposerDocument final
   void PublishGoChrome(mojom::ComposerGoChromePtr chrome);
   bool SendFocus(mojom::ComposerFocusReason reason);
   void DisconnectClient();
+  bool FocusHostedStart(content::RenderFrameHost& source);
   void BeginModeRequest(content::RenderFrameHost& source,
                         mojom::ComposerMode mode,
                         base::OnceCallback<void(bool)> reply);
@@ -807,6 +809,12 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
+    session->focus_hosted_start = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source) {
+          return document && document->FocusHostedStart(source);
+        },
+        weak_factory_.GetWeakPtr());
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
     }
@@ -871,6 +879,7 @@ void ComposerDocument::DisconnectClient() {
     session->select_conversation.Reset();
     session->offer_captured_ask.Reset();
     session->request_mode.Reset();
+    session->focus_hosted_start.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
     session->publish_panel_room.Reset();
@@ -1454,6 +1463,32 @@ void ComposerDocument::BeginModeRequest(content::RenderFrameHost& source,
   std::move(reply).Run(true);
 }
 
+bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || session->IsPanel() || !session->IsInteractive() ||
+      !session->focus_dock || !tab || tab->GetController().GetPendingEntry() ||
+      NoAiTab(tab)) {
+    return false;
+  }
+  if (const auto policy = ReadModePolicy(*tab);
+      policy && !ModeAllowed(*policy, mojom::ComposerMode::kDo)) {
+    return false;
+  }
+  if (!source.ConsumeTransientUserActivation()) {
+    return false;
+  }
+  const auto current = weak_factory_.GetWeakPtr();
+  auto focus = session->focus_dock;
+  if (!focus.Run() || !current || current->CurrentSession() != session) {
+    return false;
+  }
+  // Focus the editor without sampling the active tab's selection or
+  // supplying a draft.
+  client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
+  return true;
+}
+
 void ComposerDocument::BeginFloorConversation(
     content::RenderFrameHost& source,
     const std::string& loom_kind,
@@ -1683,7 +1718,7 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                        pending_feed_->tab_revision == tab_revision_ &&
                        base::Time::Now() < pending_feed_->deadline &&
                        LiveFeedAuthority(*window) == pending_feed_->authority;
-  base::RepeatingClosure focus;
+  base::RepeatingCallback<bool()> focus;
   if (current &&
       (pending_feed_->starter_mode || IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
@@ -2655,6 +2690,19 @@ void RequestComposerMode(content::RenderFrameHost& source,
   owner->second->request_mode.Run(source, mode, std::move(reply));
 }
 
+bool FocusComposerBarFromHost(content::RenderFrameHost& source) {
+  auto* window = IsLoomConversationHost(source)
+                     ? ForegroundConversationWindow(source)
+                     : ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->focus_hosted_start) {
+    return false;
+  }
+  auto focus = owner->second->focus_hosted_start;
+  return focus.Run(source);
+}
+
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply) {
@@ -2718,7 +2766,7 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         dock_regions,
     base::RepeatingCallback<uint32_t()> dock_room,
-    base::RepeatingClosure focus_dock,
+    base::RepeatingCallback<bool()> focus_dock,
     base::RepeatingClosure show_page_info) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   theme::AssociateComposerTheme(contents, &browser);

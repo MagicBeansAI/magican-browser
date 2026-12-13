@@ -63,6 +63,8 @@ constexpr char kCreateBridge[] = R"js(
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
       if (welcomeCandidate) {
+        host.focusBar = (context = {}) =>
+          invoke('focusBar', context).then(reply => reply.ok === true);
         host.feedQuickStart = mode =>
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
       }
@@ -74,6 +76,8 @@ constexpr char kCreateBridge[] = R"js(
       }
       if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
           globalThis.location.search === '?left-loom=1') {
+        host.focusBar = (context = {}) =>
+          invoke('focusBar', context).then(reply => reply.ok === true);
         host.loomSelectConversation = (kind, id) =>
           invoke('loomSelectConversation', {kind, id}).then(reply => reply.ok === true);
       }
