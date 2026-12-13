@@ -18,6 +18,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -27,6 +28,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/types/expected.h"
@@ -104,6 +106,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
@@ -605,6 +608,9 @@ class ComposerDocument final
   void EndGoEdit() override;
   void SubmitGo(const std::string& text, const std::string& keyword) override;
   void SearchWeb(const std::string& text, SearchWebCallback reply) override;
+  void OpenDevStudio(const std::string& project,
+                     const std::optional<std::string>& task,
+                     OpenDevStudioCallback reply) override;
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -700,6 +706,10 @@ class ComposerDocument final
   std::u16string keyword_;
   bool composing_ = false;
   bool mode_seen_ = false;
+#if BUILDFLAG(IS_MAC)
+  bool opening_dev_studio_ = false;
+  uint64_t dev_studio_mode_revision_ = 0;
+#endif
   uint32_t pending_height_ = 0;
   std::optional<uint32_t> pending_above_;
   bool pending_quick_chat_open_ = false;
@@ -921,6 +931,9 @@ void ComposerDocument::ApplyModePolicy() {
     if (mode_ != policy->default_mode) {
       EndGoEdit();
       mode_ = policy->default_mode;
+#if BUILDFLAG(IS_MAC)
+      ++dev_studio_mode_revision_;
+#endif
     }
   }
 }
@@ -1558,6 +1571,85 @@ void ComposerDocument::SearchWeb(const std::string& text,
   std::move(reply).Run(OpenWebSearch(text));
 }
 
+void ComposerDocument::OpenDevStudio(const std::string& project,
+                                     const std::optional<std::string>& task,
+                                     OpenDevStudioCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
+  auto* window = session ? session->browser.get() : nullptr;
+  auto* tab = ActiveTab();
+  auto workspace = window ? startup::WorkspaceSessionForWindow(*window)
+                          : nullptr;
+  if (!workspace || !tab || tab->GetController().GetPendingEntry() ||
+      mode_ != mojom::ComposerMode::kDev || opening_dev_studio_ ||
+      !IsVibeDevSelector(project) || (task && !IsVibeDevSelector(*task)) ||
+      !HasUserAction() || !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+
+  opening_dev_studio_ = true;
+  const std::string task_id = task.value_or(std::string());
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
+                 const std::string& project, const std::string& task_id) {
+                return CanOpenVibeDevProject(*workspace, project, task_id);
+              },
+              workspace, project, task_id),
+          base::BindOnce(
+              [](base::WeakPtr<ComposerDocument> document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
+                 scoped_refptr<startup::WorkspaceWindowSession> workspace,
+                 base::UnguessableToken revision, uint64_t mode_revision,
+                 const std::string& project,
+                 const std::string& task_id, OpenDevStudioCallback reply,
+                 bool verified) {
+                if (!document) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                document->opening_dev_studio_ = false;
+                document->RefreshPanelTarget();
+                auto* session = document->CurrentSession();
+                auto* window = owner.get();
+                auto* tab = document->ActiveTab();
+                if (!verified || !window || !session ||
+                    session->browser.get() != window ||
+                    !session->IsInteractive() || !tab ||
+                    tab->GetController().GetPendingEntry() ||
+                    document->tab_revision_ != revision ||
+                    document->dev_studio_mode_revision_ != mode_revision ||
+                    document->mode_ != mojom::ComposerMode::kDev ||
+                    startup::WorkspaceSessionForWindow(*window) != workspace) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                auto dismiss = session->panel_dismiss;
+                const bool opened =
+                    OpenVibeDevProjectTab(*window, *workspace, project, task_id);
+                if (opened && dismiss) {
+                  dismiss.Run();
+                }
+                std::move(reply).Run(opened);
+              },
+              weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
+              tab_revision_, dev_studio_mode_revision_, project, task_id,
+              std::move(replies.first)))) {
+    return;
+  }
+  opening_dev_studio_ = false;
+  std::move(replies.second).Run(false);
+#else
+  std::move(reply).Run(false);
+#endif
+}
+
 bool ComposerDocument::OpenWebSearch(const std::string& text) {
   auto* session = CurrentSession();
   if (!session || (!session->IsPanel() && !ActiveTab())) {
@@ -1796,6 +1888,9 @@ void ComposerDocument::SetMode(
   if (mode_ != mode) {
     EndGoEdit();
     mode_ = mode;
+#if BUILDFLAG(IS_MAC)
+    ++dev_studio_mode_revision_;
+#endif
     UpdateGoChrome(true);
   }
   motion_ = motion;
