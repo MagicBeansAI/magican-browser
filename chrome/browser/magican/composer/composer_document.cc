@@ -520,6 +520,9 @@ class ComposerDocument final
 
   ComposerSession* CurrentSession();
   content::WebContents* ActiveTab();
+  std::optional<FeedAuthority> PanelContextAuthority();
+  bool MatchesPanelContextAuthority(
+      const std::optional<FeedAuthority>& authority);
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
   void BeginCapturedAsk(content::WebContents& source,
@@ -550,12 +553,15 @@ class ComposerDocument final
                      SubmitGoSplitCallback reply) override;
   void FinishTabView(CaptureTabViewCallback reply,
                      std::string revision,
+                     std::optional<FeedAuthority> authority,
                      base::expected<menus::VisibleTabJpeg, std::string> jpeg);
   void SamplePageMetadata(ReadPageContextCallback reply,
                           std::string revision,
+                          std::optional<FeedAuthority> authority,
                           std::unique_ptr<ThreadBindingCapture> capture);
   void FinishPageContext(ReadPageContextCallback reply,
                          std::string revision,
+                         std::optional<FeedAuthority> authority,
                          std::unique_ptr<ThreadBindingCapture> capture,
                          std::optional<base::DictValue> metadata);
   struct OfferedContextTab {
@@ -709,6 +715,7 @@ class ComposerDocument final
   // The tab revision whose selection the person asked to share. Empty until
   // a gesture arms it; any context change clears it.
   std::string selection_armed_revision_;
+  std::optional<FeedAuthority> selection_authority_;
   base::UnguessableToken go_edit_session_ = base::UnguessableToken::Create();
   mojo::Remote<mojom::ComposerClient> client_;
   raw_ptr<TabStripModel> tabs_ = nullptr;
@@ -1144,11 +1151,43 @@ void ComposerDocument::SubmitGoSplit(const std::string& text,
   std::move(reply).Run(OpenMatch(match, false, true));
 }
 
+std::optional<FeedAuthority> ComposerDocument::PanelContextAuthority() {
+#if BUILDFLAG(IS_MAC)
+  auto* session = CurrentSession();
+  auto* browser =
+      session && session->IsPanel() ? session->browser.get() : nullptr;
+  if (!browser || browser->GetProfile() != GetProfile()) {
+    return std::nullopt;
+  }
+  // The floating panel is signed in with the profile grant. A workspace
+  // window can share context only if that grant addresses the same scope.
+  const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
+  auto grant = startup::GetStartupSession().SessionAuthority(profile_key);
+  auto scope = startup::GetStartupSession().VerifiedScope(profile_key);
+  auto source = LiveFeedAuthority(*browser);
+  if (grant && scope && source && source->principal == scope->principal &&
+      source->workspace == scope->workspace) {
+    source->grant = std::move(*grant);
+    return source;
+  }
+#endif
+  return std::nullopt;
+}
+
+bool ComposerDocument::MatchesPanelContextAuthority(
+    const std::optional<FeedAuthority>& authority) {
+  auto* session = CurrentSession();
+  return session && (!BUILDFLAG(IS_MAC) || !session->IsPanel() ||
+                     (authority && authority == PanelContextAuthority()));
+}
+
 void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
   RefreshPanelTarget();
   auto* session = CurrentSession();
   auto* source = ActiveTab();
+  auto authority = PanelContextAuthority();
   if (!session || !session->IsInteractive() || !source ||
+      !MatchesPanelContextAuthority(authority) ||
       !CanSharePageContext(*source) || !CanCaptureThreadBinding(*source)) {
     std::move(reply).Run(nullptr);
     return;
@@ -1156,20 +1195,23 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
   CaptureBindingForAction(
       *source, base::BindOnce(&ComposerDocument::SamplePageMetadata,
                               weak_factory_.GetWeakPtr(), std::move(reply),
-                              tab_revision_.ToString()));
+                              tab_revision_.ToString(), std::move(authority)));
 }
 
 void ComposerDocument::ArmSelection(const std::string& tab_revision,
                                     ArmSelectionCallback reply) {
   RefreshPanelTarget();
   auto* tab = ActiveTab();
-  if (!CurrentSession() || !HasUserAction() || !tab || !CanSharePageContext(*tab) ||
+  auto authority = PanelContextAuthority();
+  if (!CurrentSession() || !HasUserAction() || !tab ||
+      !CanSharePageContext(*tab) || !MatchesPanelContextAuthority(authority) ||
       tab_revision != tab_revision_.ToString() ||
       !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(false);
     return;
   }
   selection_armed_revision_ = tab_revision;
+  selection_authority_ = std::move(authority);
   auto* frame = tab->GetPrimaryMainFrame();
   auto* view =
       frame && tab->GetFocusedFrame() == frame ? frame->GetView() : nullptr;
@@ -1182,8 +1224,11 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
   RefreshPanelTarget();
   auto* session = CurrentSession();
   auto* source = ActiveTab();
+  auto authority = PanelContextAuthority();
   // A screen capture needs a real gesture in the composer, spent here.
-  if (!session || !HasUserAction() || !source || !CanSharePageContext(*source) ||
+  if (!session || !HasUserAction() || !source ||
+      !CanSharePageContext(*source) ||
+      !MatchesPanelContextAuthority(authority) ||
       tab_revision != tab_revision_.ToString() ||
       !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(nullptr);
@@ -1198,26 +1243,33 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
       source,
       base::BindRepeating(
           [](base::WeakPtr<ComposerDocument> self,
-             base::WeakPtr<content::WebContents> tab, const std::string& revision) {
+             base::WeakPtr<content::WebContents> tab,
+             const std::string& revision,
+             const std::optional<FeedAuthority>& authority) {
             return self && tab && self->ActiveTab() == tab.get() &&
                    revision == self->tab_revision_.ToString() &&
+                   self->MatchesPanelContextAuthority(authority) &&
                    CanSharePageContext(*tab);
           },
-          weak_factory_.GetWeakPtr(), source->GetWeakPtr(), tab_revision),
+          weak_factory_.GetWeakPtr(), source->GetWeakPtr(), tab_revision,
+          authority),
       tab_view_cancellation_,
       base::BindOnce(&ComposerDocument::FinishTabView,
-                     weak_factory_.GetWeakPtr(), std::move(reply),
-                     tab_revision));
+                     weak_factory_.GetWeakPtr(), std::move(reply), tab_revision,
+                     authority));
 }
 
 void ComposerDocument::FinishTabView(
     CaptureTabViewCallback reply,
     std::string revision,
+    std::optional<FeedAuthority> authority,
     base::expected<menus::VisibleTabJpeg, std::string> jpeg) {
   auto* session = CurrentSession();
   auto* active = ActiveTab();
   if (!jpeg.has_value() || !session || !session->IsInteractive() || !active ||
-      revision != tab_revision_.ToString() || !CanSharePageContext(*active)) {
+      revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority) ||
+      !CanSharePageContext(*active)) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1229,9 +1281,11 @@ void ComposerDocument::FinishTabView(
 void ComposerDocument::SamplePageMetadata(
     ReadPageContextCallback reply,
     std::string revision,
+    std::optional<FeedAuthority> authority,
     std::unique_ptr<ThreadBindingCapture> capture) {
   if (!capture || !capture->IsActive() ||
-      revision != tab_revision_.ToString()) {
+      revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority)) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1245,18 +1299,21 @@ void ComposerDocument::SamplePageMetadata(
       menus::kFrameAnswerTimeout,
       base::BindOnce(&ComposerDocument::FinishPageContext,
                      weak_factory_.GetWeakPtr(), std::move(reply),
-                     std::move(revision), std::move(capture)));
+                     std::move(revision), std::move(authority),
+                     std::move(capture)));
 }
 
 void ComposerDocument::FinishPageContext(
     ReadPageContextCallback reply,
     std::string revision,
+    std::optional<FeedAuthority> authority,
     std::unique_ptr<ThreadBindingCapture> capture,
     std::optional<base::DictValue> metadata) {
   auto* active = ActiveTab();
   auto* session = CurrentSession();
   if (!session || !session->IsInteractive() || !active || !tabs_ ||
       !capture->IsActive() || revision != tab_revision_.ToString() ||
+      !MatchesPanelContextAuthority(authority) ||
       !CanSharePageContext(*active)) {
     std::move(reply).Run(nullptr);
     return;
@@ -1429,6 +1486,7 @@ void ComposerDocument::InvalidateContext() {
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
   selection_armed_revision_.clear();
+  selection_authority_.reset();
   if (tab_view_cancellation_) {
     tab_view_cancellation_->data.Set();
     tab_view_cancellation_.reset();
@@ -2679,6 +2737,7 @@ void ComposerDocument::SelectionFor(content::RenderFrameHost* frame,
   bool trimmed = false;
   if (tab && frame && frame == tab->GetPrimaryMainFrame() && !text.empty() &&
       selection_armed_revision_ == tab_revision_.ToString() &&
+      MatchesPanelContextAuthority(selection_authority_) &&
       (!CurrentSession()->IsPanel() || CurrentSession()->IsInteractive()) &&
       CanSharePageContext(*tab) && !tab->IsFocusedElementEditable() &&
       !frame->IsFocusedElementPasswordLike()) {
