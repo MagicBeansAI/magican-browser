@@ -790,6 +790,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_TABS_UNDO" desc="Button reopening the tabs just closed by the user's confirmed Magican request.">
           Undo
         </message>
+        <message name="IDS_MAGICAN_ASK_UNAVAILABLE" desc="Toast shown when the browser composer could not take an Ask action for this page.">
+          Couldn’t open Ask for this page. Try again from the page.
+        </message>
         <message name="IDS_MAGICAN_TABS_UNDO_UNAVAILABLE" desc="Toast shown when some recently closed tabs could not be restored.">
           {NUM_TABS, plural,
            =1 {1 tab couldn’t be restored}

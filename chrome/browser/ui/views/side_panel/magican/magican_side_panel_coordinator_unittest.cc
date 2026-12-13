@@ -364,12 +364,11 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
       origin, origin.Resolve("/thread/"), /*allow_offline_ui=*/true));
   EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-      origin, thread, /*allow_offline_ui=*/false,
-      /*allow_captured_thread=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, GURL("chrome-untrusted://other/thread"),
-      /*allow_offline_ui=*/false, /*allow_captured_thread=*/true));
+      /*allow_offline_ui=*/false));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
