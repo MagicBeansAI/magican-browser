@@ -351,6 +351,36 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       PageAskDoesNotTakeAnExistingSelection) {
+  const GURL source_url =
+      embedded_test_server()->GetURL("localhost", "/source");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), source_url));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.textContent = 'an unrelated selection';
+    const range = document.createRange();
+    range.selectNodeContents(document.body);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  )js"));
+
+  ASSERT_TRUE(magican::menus::ThreadAskHandler::TryOpen(
+      source, /*selection_frame=*/nullptr, /*require_selection=*/false));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return coordinator->web_contents() != nullptr; }));
+  auto* panel = coordinator->web_contents();
+  ASSERT_TRUE(content::WaitForLoadStop(panel));
+  auto& frame = *panel->GetPrimaryMainFrame();
+  auto ask = coordinator->TakeThreadAction(frame, /*claim_ask=*/true);
+  ASSERT_TRUE(ask && ask->binding);
+  EXPECT_EQ(source_url.spec(), ask->binding->url);
+  EXPECT_FALSE(ask->binding->context_text.has_value());
+  EXPECT_FALSE(coordinator->TakeThreadAction(frame, /*claim_ask=*/true));
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
                        PurposeRequiresTheClaimingDocumentAndGeneration) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("localhost", "/source")));

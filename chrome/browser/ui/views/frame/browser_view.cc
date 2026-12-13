@@ -194,6 +194,7 @@
 #include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
 #include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
@@ -3724,9 +3725,22 @@ void BrowserView::CancelComposerAddressTravel() {
 }
 
 void BrowserView::ActivateComposerGlance(uint32_t idea) {
-  if (composer_bar_->is_go() && composer_bar_->can_glance()) {
-    composer_bar_->SendGlance(idea);
+  if (!composer_bar_->is_go() || !composer_bar_->can_glance()) {
+    return;
   }
+
+  // The final Glance chip asks about the page without supplying a prompt.
+  // Use the browser's capture for that click, without taking any selection.
+  constexpr uint32_t kAskAboutPage = 3;
+  auto* source = GetActiveWebContents();
+  if (idea == kAskAboutPage && source &&
+      !source->GetController().GetPendingEntry() &&
+      magican::MagicanSidePanelCoordinator::UsesFloorChat() &&
+      magican::menus::ThreadAskHandler::TryOpen(
+          source, /*selection_frame=*/nullptr, /*require_selection=*/false)) {
+    return;
+  }
+  composer_bar_->SendGlance(idea);
 }
 
 bool BrowserView::FocusComposerSplitSide(bool left) {
