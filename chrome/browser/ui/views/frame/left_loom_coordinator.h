@@ -67,6 +67,9 @@ class LeftLoomCoordinator {
   std::optional<int> LoomPinWidthShortfall(int available_width,
                                            int folded_tabs_width) const;
   bool CanOpenLoom(int available_width, int folded_tabs_width) const;
+  int TabsPinWidthShortfall(int available_width,
+                            int folded_tabs_width,
+                            int maximum_tabs_width) const;
   void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
   void UpdatePageBudget(int available_width,
                         int folded_tabs_width,

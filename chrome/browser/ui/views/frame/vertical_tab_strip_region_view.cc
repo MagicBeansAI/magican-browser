@@ -775,7 +775,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
 
   tabs::VerticalTabStripState new_state;
   new_state.collapsed =
-      proposed_width <= tabs::kVerticalTabStripCollapseSnapWidth;
+      proposed_width <= tabs::kVerticalTabStripCollapseSnapWidth ||
+      (previously_collapsed &&
+       state_controller_->GetCompanionRailPinWidthShortfall() > 0);
   new_state.uncollapsed_width = target_collapse_state_.uncollapsed_width;
   if (!new_state.collapsed) {
     new_state.uncollapsed_width =

@@ -2539,6 +2539,12 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     controller->SetCompanionRailCollapsed(
         (!IsFullscreen() || IsToolbarVisible()) &&
         left_loom_coordinator_->ShouldFoldTabs());
+    controller->SetCompanionRailPinWidthShortfall(
+        (!IsFullscreen() || IsToolbarVisible())
+            ? left_loom_coordinator_->TabsPinWidthShortfall(
+                  page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
+                  tabs::kVerticalTabStripUncollapsedMaxWidth)
+            : 0);
   }
 }
 
@@ -6882,10 +6888,15 @@ void BrowserView::UpdateMagicanAccountChrome() {
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   using State = magican::startup::StartupSession::AcquisitionState;
   const State state = startup.acquisition_state(key);
-  const bool hidden =
+  const bool awaiting_custody =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
-      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
-      (state == State::kSignIn || state == State::kSignInAgain);
+      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key);
+  const bool hidden = awaiting_custody &&
+                      (state == State::kSignIn || state == State::kSignInAgain);
+  if (notifiers_) {
+    notifiers_->SetStartupPublishersSuspended(
+        hidden || (awaiting_custody && state == State::kConnecting));
+  }
   if (magican_account_chrome_hidden_ == hidden) {
     return;
   }

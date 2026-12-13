@@ -193,7 +193,10 @@ VerticalTabStripStateControllerImpl::GetCollapseState() const {
 }
 
 void VerticalTabStripStateControllerImpl::RequestCollapse(bool collapse) {
-  if (!delegate_) {
+  if (!delegate_ ||
+      (!collapse &&
+       GetCollapseState() != VerticalTabStripCollapseState::kExpanded &&
+       GetCompanionRailPinWidthShortfall() > 0)) {
     return;
   }
 
@@ -242,6 +245,19 @@ void VerticalTabStripStateControllerImpl::SetCompanionRailCollapsed(
   if (!handling_collapse_request_) {
     ApplyCollapseRequest(collapsed || GetPreferredCollapsed());
   }
+}
+
+void VerticalTabStripStateControllerImpl::SetCompanionRailPinWidthShortfall(
+    int shortfall) {
+  if (companion_rail_pin_width_shortfall_ != shortfall) {
+    companion_rail_pin_width_shortfall_ = shortfall;
+    UpdateCollapseActionItem();
+  }
+}
+
+int VerticalTabStripStateControllerImpl::GetCompanionRailPinWidthShortfall()
+    const {
+  return companion_rail_pin_width_shortfall_;
 }
 
 bool VerticalTabStripStateControllerImpl::GetPreferredCollapsed() const {
@@ -422,9 +438,15 @@ void VerticalTabStripStateControllerImpl::UpdateCollapseActionItem() {
             ? chrome::GetCleanText(l10n_util::GetStringUTF16(text))
             : chrome::GetCleanText(
                   l10n_util::GetStringFUTF16(tooltip_id, shortcut_text));
-    collapse_action->SetTooltipText(tooltip_text);
-
-    collapse_action->SetEnabled(ShouldDisplayVerticalTabs());
+    const bool pin_blocked =
+        is_collapsed && GetCompanionRailPinWidthShortfall() > 0;
+    collapse_action->SetTooltipText(
+        pin_blocked
+            ? l10n_util::GetStringFUTF16(
+                  IDS_MAGICAN_PANEL_PIN_WIDTH_SHORTFALL,
+                  base::NumberToString16(GetCompanionRailPinWidthShortfall()))
+            : tooltip_text);
+    collapse_action->SetEnabled(ShouldDisplayVerticalTabs() && !pin_blocked);
   }
 }
 

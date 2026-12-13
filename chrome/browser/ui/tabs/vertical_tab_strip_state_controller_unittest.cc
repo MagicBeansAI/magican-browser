@@ -198,6 +198,26 @@ TEST_F(VerticalTabStripStateControllerTest,
   EXPECT_TRUE(pref_service()->GetBoolean(prefs::kVerticalTabsCollapsedState));
 }
 
+TEST_F(VerticalTabStripStateControllerTest,
+       WidthShortfallRejectsPinWithoutChangingTheSavedChoice) {
+  auto* tabs = controller();
+  tabs->SetVerticalTabsEnabled(true);
+  tabs->SetCollapseRequestCallback(base::BindRepeating([](bool) {}));
+  tabs->RequestCollapse(true);
+  ASSERT_TRUE(tabs->IsCollapsed());
+
+  tabs->SetCompanionRailPinWidthShortfall(1);
+  tabs->RequestCollapse(false);
+  EXPECT_TRUE(tabs->IsCollapsed());
+  EXPECT_TRUE(tabs->GetPreferredCollapsed());
+  EXPECT_TRUE(pref_service()->GetBoolean(prefs::kVerticalTabsCollapsedState));
+
+  tabs->SetCompanionRailPinWidthShortfall(0);
+  tabs->RequestCollapse(false);
+  EXPECT_FALSE(tabs->IsCollapsed());
+  EXPECT_FALSE(tabs->GetPreferredCollapsed());
+}
+
 TEST_F(VerticalTabStripStateControllerTest, UncollapsedWidth) {
   int call_count = 0;
   auto subscription =

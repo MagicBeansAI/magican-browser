@@ -166,6 +166,33 @@ TEST(LeftLoomCoordinatorTest, PinWidthShortfallMatchesExplicitAdmission) {
   EXPECT_FALSE(coordinator.CanOpenLoom(2000, kFoldedTabs));
 }
 
+TEST(LeftLoomCoordinatorTest, TabsPinCountsDockedLoomAtMaximumWidth) {
+  LeftLoomCoordinator coordinator;
+  constexpr int kFoldedTabs = 56;
+  constexpr int kMaximumTabs = 240;
+  constexpr int kBothRailThreshold =
+      LeftLoomCoordinator::kPreferredPageWidth +
+      2 * LeftLoomCoordinator::kCompanionRailGap +
+      LeftLoomCoordinator::kMaxOpenWidth + kMaximumTabs;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/true);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/true);
+  coordinator.RequestLoomExpansion(true);
+  coordinator.UpdatePageBudget(kBothRailThreshold - 1, kFoldedTabs,
+                               kMaximumTabs);
+  ASSERT_TRUE(coordinator.IsLoomDocked());
+  EXPECT_EQ(coordinator.TabsPinWidthShortfall(kBothRailThreshold - 1,
+                                              kFoldedTabs, kMaximumTabs),
+            1);
+  EXPECT_EQ(coordinator.TabsPinWidthShortfall(kBothRailThreshold, kFoldedTabs,
+                                              kMaximumTabs),
+            0);
+
+  coordinator.SetThreadOnLeft(true);
+  EXPECT_EQ(coordinator.TabsPinWidthShortfall(kBothRailThreshold - 1,
+                                              kFoldedTabs, kMaximumTabs),
+            0);
+}
+
 TEST(LeftLoomCoordinatorTest, PeekPreservesReservedWidth) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
