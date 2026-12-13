@@ -289,6 +289,33 @@ TEST(PurposeStripTest, SameStoredIdKeepsDifferentKindsApart) {
   EXPECT_EQ(layout.chips[0].count, 1);
 }
 
+TEST(PurposeStripTest, LivePurposeIdRestingStaysCurrent) {
+  PurposeTab live = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  live.purpose_id = "resting";
+  live.purpose_label = "Resting thread";
+  PurposeTab discarded =
+      Tab(2, TabGroupPurposeKind::kLesson, /*active=*/false, /*pinned=*/false,
+          /*discarded=*/true);
+  discarded.purpose_id = "lesson-1";
+  discarded.purpose_label = "Budget alerts";
+  const PurposeTab tabs[] = {live, discarded};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_EQ(layout.expanded_purpose_id, "resting");
+  EXPECT_EQ(layout.current_group_id, "resting");
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "resting"));
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_EQ(layout.groups[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.groups[0].id, "resting");
+  EXPECT_EQ(layout.groups[0].label, "Resting thread");
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].session_ids, (std::vector<int32_t>{1}));
+  EXPECT_EQ(layout.groups[1].kind, PurposeChipKind::kResting);
+  EXPECT_EQ(layout.groups[1].id, "resting");
+  EXPECT_EQ(layout.groups[1].label, "Resting");
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+}
+
 TEST(PurposeStripTest, DiscardedActiveTabMakesRestingCurrent) {
   PurposeTab live = Tab(1, TabGroupPurposeKind::kThread, /*active=*/false);
   live.purpose_id = "conv-kyoto";

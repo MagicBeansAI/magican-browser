@@ -190,16 +190,18 @@ PurposeStripLayout LayoutPurposeStrip(base::span<const PurposeTab> tabs) {
   PurposeStripLayout layout;
   layout.expanded = ExpandedPurpose(tabs);
   layout.expanded_purpose_id = ExpandedPurposeId(tabs);
-  layout.current_group_id = layout.expanded_purpose_id;
+  // Resting follows the active tab's discarded flag. A saved id may be the
+  // same word and still names a live purpose.
+  bool active_discarded = false;
   for (const PurposeTab& tab : tabs) {
     if (tab.active && tab.session_id > 0) {
-      if (tab.discarded) {
-        layout.current_group_id = "resting";
-      }
+      active_discarded = tab.discarded;
       break;
     }
   }
-  const bool resting_current = layout.current_group_id == "resting";
+  layout.current_group_id =
+      active_discarded ? std::string("resting") : layout.expanded_purpose_id;
+  const bool resting_current = active_discarded;
   std::array<int, 4> folded = {};
   int resting = 0;
   std::vector<PurposeGroup> live;

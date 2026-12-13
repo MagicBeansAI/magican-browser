@@ -76,6 +76,7 @@ struct PurposeStripLayout {
   bool IsExpanded(tab_groups::TabGroupPurposeKind kind,
                   std::string_view purpose_id) const;
   // "resting" when the active tab is discarded. Otherwise the purpose id.
+  // The discarded flag decides. A saved id may use the same word.
   std::string current_group_id;
   // Pinned tabs, plus the current working set. That set is the expanded
   // purpose's live tabs, or the discarded tabs when Resting is current.
