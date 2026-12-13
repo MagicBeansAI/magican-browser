@@ -102,6 +102,7 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -161,6 +162,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                bool,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
+  base::RepeatingCallback<void(content::WebContents&,
+                               uint64_t,
+                               base::OnceCallback<void(bool)>)>
+      offer_captured_ask;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -517,6 +522,17 @@ class ComposerDocument final
   content::WebContents* ActiveTab();
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
+  void BeginCapturedAsk(content::WebContents& source,
+                        uint64_t capture_request,
+                        base::OnceCallback<void(bool)> reply);
+  void ClaimCapturedAsk(const std::string& id,
+                        ClaimCapturedAskCallback reply) override;
+  void ReadCapturedAsk(const std::string& id,
+                       ReadCapturedAskCallback reply) override;
+  void ReportCapturedAsk(const std::string& id,
+                         const std::string& session_id,
+                         bool live) override;
+  void ReleaseCapturedAsk();
   void CaptureThreadTab(bool follow, CaptureThreadTabCallback reply) override;
   void ReadThreadTab(const std::string& id,
                      bool for_send,
@@ -722,7 +738,16 @@ class ComposerDocument final
     std::optional<mojom::ComposerMode> starter_mode;
     bool blank_starter;
     base::OnceCallback<void(bool)> reply;
+    std::optional<uint64_t> ask_capture_request;
   };
+  struct CapturedAsk {
+    std::string id;
+    std::string generation;
+    FeedAuthority authority;
+    base::WeakPtr<BrowserWindowInterface> browser;
+    bool read = false;
+  };
+  std::optional<CapturedAsk> captured_ask_;
   std::optional<PendingFeedConversation> pending_feed_;
   base::OneShotTimer feed_timer_;
   FloorConversationSourceObserver floor_source_{
@@ -788,6 +813,8 @@ void ComposerDocument::SetClient(
         weak_factory_.GetWeakPtr());
     session->select_conversation = base::BindRepeating(
         &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+    session->offer_captured_ask = base::BindRepeating(
+        &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
@@ -827,6 +854,7 @@ void ComposerDocument::SetClient(
 
 void ComposerDocument::DisconnectClient() {
   ResolveFeedConversation(false);
+  ReleaseCapturedAsk();
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
   auto* session =
@@ -851,6 +879,7 @@ void ComposerDocument::DisconnectClient() {
     session->focus.Reset();
     session->glance.Reset();
     session->select_conversation.Reset();
+    session->offer_captured_ask.Reset();
     session->request_mode.Reset();
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
@@ -1388,6 +1417,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 
 void ComposerDocument::InvalidateContext() {
   ResolveFeedConversation(false);
+  ReleaseCapturedAsk();
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
   selection_armed_revision_.clear();
@@ -1466,7 +1496,7 @@ void ComposerDocument::BeginFloorConversation(
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
       base::Time::Now() + kReplyWindow, starter_mode, blank_starter,
-      std::move(reply)});
+      std::move(reply), std::nullopt});
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -1491,9 +1521,169 @@ void ComposerDocument::BeginFloorConversation(
   }
 }
 
+void ComposerDocument::BeginCapturedAsk(
+    content::WebContents& source,
+    uint64_t capture_request,
+    base::OnceCallback<void(bool)> reply) {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->IsInteractive() ||
+      &source != ActiveTab() || pending_feed_ || captured_ask_ ||
+      !CanSharePageContext(source) ||
+      source.GetController().GetPendingEntry()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*session->browser);
+  if (!authority) {
+    std::move(reply).Run(false);
+    return;
+  }
+  constexpr auto kReplyWindow = base::Seconds(5);
+  PublishState();
+  pending_feed_.emplace(PendingFeedConversation{
+      base::UnguessableToken::Create(), tab_revision_,
+      source.GetPrimaryMainFrame()->GetWeakDocumentPtr(), false,
+      std::move(*authority), base::Time::Now() + kReplyWindow, std::nullopt,
+      /*blank_starter=*/false, std::move(reply), capture_request});
+  feed_timer_.Start(FROM_HERE, kReplyWindow,
+                    base::BindOnce(&ComposerDocument::ResolveFeedConversation,
+                                   weak_factory_.GetWeakPtr(), false));
+  const auto& pending = *pending_feed_;
+  client_->OnCapturedAsk(
+      pending.id.ToString(), tab_revision_.ToString(),
+      pending.authority.principal, pending.authority.workspace,
+      pending.deadline.InMillisecondsSinceUnixEpoch());
+}
+
+void ComposerDocument::ClaimCapturedAsk(const std::string& id,
+                                       ClaimCapturedAskCallback reply) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (pending_feed_ && pending_feed_->ask_capture_request &&
+      pending_feed_->id.ToString() == id) {
+    auto* session = CurrentSession();
+    auto* tab = ActiveTab();
+    if (session && !session->IsPanel() && session->IsInteractive() && tab &&
+        tab->GetPrimaryMainFrame() ==
+            pending_feed_->source.AsRenderFrameHostIfValid() &&
+        !tab->GetController().GetPendingEntry() && CanSharePageContext(*tab) &&
+        pending_feed_->tab_revision == tab_revision_ &&
+        base::Time::Now() < pending_feed_->deadline &&
+        LiveFeedAuthority(*session->browser) == pending_feed_->authority) {
+      auto* coordinator =
+          MagicanSidePanelCoordinator::From(session->browser.get());
+      auto claim = coordinator
+                       ? coordinator->ClaimFloorAsk(
+                             render_frame_host(),
+                             *pending_feed_->ask_capture_request)
+                       : nullptr;
+      if (claim) {
+        captured_ask_.emplace(CapturedAsk{
+            id, std::move(claim->generation), pending_feed_->authority,
+            session->browser});
+        constexpr size_t kSelectionPreviewBytes = 96;
+        std::optional<std::string> selection;
+        if (claim->binding->context_text) {
+          const std::string text = base::CollapseWhitespaceASCII(
+              *claim->binding->context_text, false);
+          selection = std::string(
+              base::TruncateUTF8ToByteSize(text, kSelectionPreviewBytes));
+        }
+        auto preview = mojom::ComposerCapturedAskPreview::New(
+            std::move(selection), claim->binding->selected_text_length);
+        auto focus = session->focus_dock;
+        ResolveFeedConversation(true);
+        std::move(reply).Run(std::move(preview));
+        if (focus) {
+          focus.Run();
+        }
+        return;
+      }
+    }
+    ResolveFeedConversation(false);
+  }
+#endif
+  std::move(reply).Run(nullptr);
+}
+
+void ComposerDocument::ReadCapturedAsk(const std::string& id,
+                                      ReadCapturedAskCallback reply) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (captured_ask_ && !captured_ask_->read && captured_ask_->id == id &&
+      session && tab &&
+      session->IsInteractive() && !session->IsPanel() &&
+      mode_ == mojom::ComposerMode::kDo && CanSharePageContext(*tab) &&
+      !tab->GetController().GetPendingEntry() &&
+      session->browser.get() == captured_ask_->browser.get() &&
+      LiveFeedAuthority(*session->browser) == captured_ask_->authority) {
+    auto* coordinator =
+        MagicanSidePanelCoordinator::From(session->browser.get());
+    auto snapshot = coordinator ? coordinator->ReadFloorAsk(
+                                      render_frame_host(),
+                                      captured_ask_->generation)
+                                : nullptr;
+    if (snapshot) {
+      captured_ask_->read = true;
+      std::move(reply).Run(
+          mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
+      return;
+    }
+  }
+#endif
+  std::move(reply).Run(nullptr);
+}
+
+void ComposerDocument::ReportCapturedAsk(const std::string& id,
+                                        const std::string& session_id,
+                                        bool live) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (!captured_ask_ || captured_ask_->id != id) {
+    return;
+  }
+  auto* session = CurrentSession();
+  if (session_id.empty() || !session || !session->browser ||
+      session->browser.get() != captured_ask_->browser.get() ||
+      LiveFeedAuthority(*session->browser) != captured_ask_->authority) {
+    ReleaseCapturedAsk();
+    return;
+  }
+  if (!captured_ask_->read) {
+    return;
+  }
+  if (auto* coordinator =
+          MagicanSidePanelCoordinator::From(session->browser.get())) {
+    const auto& authority = captured_ask_->authority;
+    coordinator->ReportFloorAskPurpose(
+        render_frame_host(), captured_ask_->generation, session_id,
+        authority.principal, authority.workspace, live);
+  }
+#endif
+}
+
+void ComposerDocument::ReleaseCapturedAsk() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  auto ask = std::exchange(captured_ask_, std::nullopt);
+  if (ask && ask->browser) {
+    if (auto* coordinator =
+            MagicanSidePanelCoordinator::From(ask->browser.get())) {
+      coordinator->ReportFloorAskPurpose(
+          render_frame_host(), ask->generation, std::string(), std::string(),
+          std::string(), false);
+    }
+  }
+#endif
+}
+
 void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                                               bool accepted) {
   if (!pending_feed_ || request_id != pending_feed_->id.ToString()) {
+    return;
+  }
+  if (pending_feed_->ask_capture_request) {
+    if (!accepted) {
+      ResolveFeedConversation(false);
+    }
     return;
   }
   auto* session = CurrentSession();
@@ -2499,6 +2689,18 @@ void SelectHostedConversation(content::RenderFrameHost& source,
   }
   SelectFloorConversation(source, ForegroundConversationWindow(source), kind,
                           id, std::move(reply));
+}
+
+void OfferCapturedAsk(BrowserWindowInterface& window,
+                      content::WebContents& source,
+                      uint64_t capture_request,
+                      base::OnceCallback<void(bool)> reply) {
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_captured_ask) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_captured_ask.Run(source, capture_request, std::move(reply));
 }
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,

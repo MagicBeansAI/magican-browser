@@ -121,6 +121,10 @@ void RequestComposerMode(content::RenderFrameHost& source,
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+void OfferCapturedAsk(BrowserWindowInterface& window,
+                      content::WebContents& source,
+                      uint64_t capture_request,
+                      base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
