@@ -547,6 +547,15 @@ void MagicanNotifiersView::SetStartupPublishersSuspended(bool suspended) {
   ResetHitRegions();
 }
 
+void MagicanNotifiersView::SetStartupPeerExpected(bool expected) {
+  if (startup_peer_expected_ == expected) {
+    return;
+  }
+  startup_peer_expected_ = expected;
+  DismissWithoutRestoringFocus();
+  ResetHitRegions();
+}
+
 void MagicanNotifiersView::SetEarListening(
     bool listening, mojom::NotifiersEarLoudness loudness) {
   if (ear_listening_ != listening || ear_loudness_ != loudness) {
@@ -600,7 +609,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
                                        max_dropdown_height_, presentation_,
                                        ear_listening_, ear_loudness_,
                                        profile_publishers_allowed(),
-                                       capture_state_);
+                                       capture_state_, startup_peer_expected_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

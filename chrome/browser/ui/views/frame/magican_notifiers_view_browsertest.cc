@@ -86,6 +86,10 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
       browser()->GetProfile(), /*profile_publishers_allowed=*/true);
   personal.SetEarListening(true);
   EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
+  EXPECT_FALSE(personal.GetGeometry()->startup_peer_expected);
+  personal.SetStartupPeerExpected(true);
+  EXPECT_TRUE(personal.GetGeometry()->startup_peer_expected);
+  EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
   const uint32_t ready_revision = personal.revision();
 
   personal.SetStartupPublishersSuspended(true);
