@@ -529,6 +529,8 @@ void PopulateChromeFrameBinders(
           &magican::startup::BindFeedFirst);
       map->Add<magican::mojom::ComposerHost>(&magican::composer::BindComposer);
 #if BUILDFLAG(IS_MAC)
+      map->Add<magican::mojom::StudioReplyHost>(
+          &magican::composer::BindStudioReply);
       map->Add<magican::mojom::InstalledAppScriptedHost>(
           &magican::BindInstalledAppScriptedHost);
 #endif
