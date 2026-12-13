@@ -410,6 +410,28 @@ constexpr std::string_view kHelpers = R"JS(
 std::u16string BuildContextualAssistScript(AssistScript which) {
   std::string_view call;
   switch (which) {
+    case AssistScript::kArticleReadingTime:
+      return uR"JS((() => {
+      const article = document.querySelector('article');
+      if (!article || !article.getClientRects().length) return {ok: false};
+      const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
+      const skip = 'script, style, noscript, form, input, textarea, select, ' +
+                   '[contenteditable], [hidden], [aria-hidden="true"]';
+      let remaining = 40000;
+      let words = 0;
+      for (let i = 0; i < 2000; ++i) {
+        const node = walker.nextNode();
+        if (!node) {
+          return {ok: true, minutes: words >= 120 ? Math.ceil(words / 220) : 0};
+        }
+        if (node.parentElement?.closest(skip)) continue;
+        if (node.length > remaining) return {ok: false};
+        remaining -= node.length;
+        words += node.data.match(/\p{L}[\p{L}\p{M}'’-]*/gu)?.length || 0;
+      }
+      return {ok: false};
+    })())JS";
+
     case AssistScript::kProbe:
       call = "return probeContextualAssist();\n";
       break;

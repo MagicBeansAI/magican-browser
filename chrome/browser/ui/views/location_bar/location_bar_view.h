@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 
+#include <stdint.h>
+
 #include <stddef.h>
 
 #include <array>
@@ -484,6 +486,8 @@ class LocationBarView
   void SaveStateToContents(content::WebContents* contents) override;
   LocationBarTesting* GetLocationBarForTesting() override;
   void OnChanged() override;
+  void UpdateComposerGlanceReadingTime();
+  bool CanReadComposerGlance(content::WebContents* contents);
   void AnnounceAlert(const std::u16string& announcement) override;
 
   // LocationBarTesting:
@@ -712,6 +716,10 @@ class LocationBarView
   raw_ptr<views::View> composer_forward_ = nullptr;
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
+  raw_ptr<views::Label> composer_glance_read_time_ = nullptr;
+  content::WeakDocumentPtr composer_glance_read_target_;
+  std::string composer_glance_read_url_;
+  uint64_t composer_glance_read_generation_ = 0;
   raw_ptr<views::Label> composer_page_title_ = nullptr;
   // The page's centre line, in the root view's coordinates.
   std::optional<int> composer_page_axis_;

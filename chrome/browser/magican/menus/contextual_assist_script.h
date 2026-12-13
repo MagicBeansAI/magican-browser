@@ -25,6 +25,8 @@ enum class AssistScript {
   // capped at 40 000 characters. Only the composer host runs it, and only
   // behind the device-local opt-in.
   kPageText,
+  // Bounded local article reading estimate. Returns a number only.
+  kArticleReadingTime,
 };
 
 // The page side of the extension's contextual assist
