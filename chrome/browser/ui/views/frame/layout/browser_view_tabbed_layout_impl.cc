@@ -1418,6 +1418,15 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   const auto& separator_info = layout_data_->separator_info;
   views().multi_contents_view->SetShouldShowTopSeparator(
       separator_info.multi_contents_separator);
+  const bool composer_expanded =
+      IsParentedToAndVisible(views().composer, views().browser_view) &&
+      views().composer->GetPreferredSize().height() >
+          magican::ComposerBarView::kCollapsedHeight;
+  views().multi_contents_view->SetPageCardLineVisible(
+      (views().left_loom_coordinator || views().composer) &&
+      (horizontal_layout.vertical_tab_strip_width > 0 ||
+       horizontal_layout.left_loom_width > 0 ||
+       horizontal_layout.has_side_panel() || composer_expanded));
 
   // Updating the top, left and right insets for contents container view when
   // in split view. This is dependent on a number of other browser states.
@@ -1957,10 +1966,12 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     }
     vertical_tabs_background->SetCorners(vertical_tabs_corners);
 
-    // Apply shadow for expand-on-hover.
+    const bool use_page_card_line =
+        views().left_loom_coordinator || views().composer;
+    // Keep the stock hover shadow outside the Magican page-card layout.
     auto* const shadow_frame =
         views().vertical_tab_strip_region_view->shadow_frame();
-    if (vertical_tabs_bottom_corner_amount > 0.0) {
+    if (!use_page_card_line && vertical_tabs_bottom_corner_amount > 0.0) {
       shadow_frame->SetShadowCornerRadius(vertical_tabs_bottom_corner_size);
       shadow_frame->SetShadowOpacity(vertical_tabs_bottom_corner_amount);
       shadow_frame->SetShadowVisible(true);
@@ -1970,14 +1981,16 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
 
     CustomCornersBackground::Outline vertical_tabs_outline;
     vertical_tabs_outline.color = {
-        .color = kColorVerticalTabStripShadow,
-        // Vertical tabs outline fades partially during expand-on-hover to be
-        // replaced with shadow. Note that the glass alpha will affect the
-        // entire paint operation, so no need to re-multiply it in here.
-        .opacity =
-            ShadowFrameView::ExpandOnHoverOutlineOpacity(
-                vertical_tabs_bottom_corner_amount) *
-            ((companion || opaque_peek) ? 1.0f : frame_color.opacity),
+        .color = use_page_card_line
+                     ? kColorMultiContentsViewInactiveContentOutline
+                     : kColorVerticalTabStripShadow,
+        // Stock tabs fade their outline as the hover shadow takes over.
+        .opacity = use_page_card_line
+                       ? 1.0f
+                       : ShadowFrameView::ExpandOnHoverOutlineOpacity(
+                             vertical_tabs_bottom_corner_amount) *
+                             ((companion || opaque_peek) ? 1.0f
+                                                         : frame_color.opacity),
     };
     // Vertical tab strip always draws trailing edge.
     vertical_tabs_outline.trailing = true;

@@ -24,7 +24,6 @@
 #include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
-#include "base/numerics/safe_conversions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
@@ -56,7 +55,6 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
-#include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -176,7 +174,6 @@ class LeftLoomWebView : public views::WebView,
     return show_loading_skeleton_;
   }
   void OnPaint(gfx::Canvas* canvas) override;
-  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
   void OnThemeChanged() override {
     views::WebView::OnThemeChanged();
     PublishPresentation();
@@ -255,12 +252,9 @@ class LeftLoomWebView : public views::WebView,
         CustomCornersBackground::FrameTheme(),
         glass && peek_progress == 0.0 ? 0.0f : 1.0f));
 
-    const double shadow_opacity =
-        ShadowFrameView::ExpandOnHoverOpacity(peek_progress);
     chrome->SetOutline({
-        .color = {.color = kColorVerticalTabStripShadow,
-                  .opacity = ShadowFrameView::ExpandOnHoverOutlineOpacity(
-                      shadow_opacity)},
+        .color = {.color = kColorMultiContentsViewInactiveContentOutline,
+                  .opacity = 1.0f},
         .top = true,
         .leading = true,
         .bottom = true,
@@ -274,10 +268,6 @@ class LeftLoomWebView : public views::WebView,
         holder()->SetNativeViewCornerRadii(inner_corners);
       }
     }
-    shadow_frame_->SetShadowCornerRadius(
-        base::ClampRound(radius * shadow_opacity));
-    shadow_frame_->SetShadowOpacity(shadow_opacity);
-    shadow_frame_->SetShadowVisible(shadow_opacity > 0.0);
   }
 
   content::WebContents* OpenURLFromTab(
@@ -658,7 +648,6 @@ class LeftLoomWebView : public views::WebView,
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
   std::optional<std::pair<bool, std::optional<int>>> document_dock_state_;
-  raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
   int preferred_width_ = LeftLoomCoordinator::kDefaultWidth;
   int open_width_ =
       LeftLoomCoordinator::kDefaultWidth - 2 * views::Separator::kThickness;
@@ -706,7 +695,6 @@ LeftLoomWebView::LeftLoomWebView(
   SetBackground(std::make_unique<CustomCornersBackground>(
       *this, browser_view, CustomCornersBackground::FrameTheme(),
       CustomCornersBackground::ToolbarTheme()));
-  shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->AddObserver(this);
@@ -756,13 +744,6 @@ void LeftLoomWebView::StopLoading() {
 void LeftLoomWebView::ShowLoadingSkeleton() {
   show_loading_skeleton_ = true;
   SchedulePaint();
-}
-
-void LeftLoomWebView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
-  views::WebView::OnBoundsChanged(previous_bounds);
-  if (shadow_frame_) {
-    shadow_frame_->SetBoundsRect(GetLocalBounds());
-  }
 }
 
 void LeftLoomWebView::OnPaint(gfx::Canvas* canvas) {

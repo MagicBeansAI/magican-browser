@@ -3417,6 +3417,7 @@ source_set("multi_contents_view_impl") {
     ":scrim_view",
     ":themed_background",
     "//base",
+    "//cc/paint",
     "//chrome/browser:browser_process",
     "//chrome/browser/actor/ui:actor_overlay_web_view",
     "//chrome/browser/profiles:profile",
@@ -3436,7 +3437,9 @@ source_set("multi_contents_view_impl") {
     "//content/public/common",
     "//ui/base:ozone_buildflags",
     "//ui/base/metadata",
+    "//ui/color",
     "//ui/compositor",
+    "//ui/gfx",
     "//ui/gfx/geometry",
     "//ui/views",
   ]
