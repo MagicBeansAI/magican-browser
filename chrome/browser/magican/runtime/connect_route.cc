@@ -344,27 +344,34 @@ base::expected<ConnectRouteSettings, std::string> ReadConnectRouteSettings(
   return result;
 }
 
+bool HasConnectGoogleCallback(const base::ListValue& ingress,
+                              std::string_view host) {
+  return std::ranges::any_of(ingress, [&](const base::Value& value) {
+    const auto* row = value.GetIfDict();
+    if (!row) {
+      return false;
+    }
+    const auto* hostname = row->FindString("hostname");
+    const auto* path = row->FindString("path");
+    return hostname && *hostname == host && path && *path == kGoogleCallbackPath;
+  });
+}
+
 bool ConfigureConnectIngress(base::ListValue& ingress,
                              std::string_view host,
                              std::string_view service,
-                             bool rewrite) {
+                             bool rewrite,
+                             bool require_google_callback) {
   struct ManagedRule {
     std::string_view path;
     std::string_view first_segment;
     raw_ptr<base::DictValue> rule = nullptr;
   };
   // Older tunnels have no Google callback rule. The switch must not add one.
-  const bool manages_google_callback =
-      std::ranges::any_of(ingress, [&](const base::Value& value) {
-        const auto* row = value.GetIfDict();
-        if (!row) {
-          return false;
-        }
-        const auto* hostname = row->FindString("hostname");
-        const auto* path = row->FindString("path");
-        return hostname && *hostname == host && path &&
-               *path == kGoogleCallbackPath;
-      });
+  const bool manages_google_callback = HasConnectGoogleCallback(ingress, host);
+  if (require_google_callback && !manages_google_callback) {
+    return false;
+  }
   auto managed = std::to_array<ManagedRule>({
       {kHostPath, "host"},
       {kHealthPath, "health"},

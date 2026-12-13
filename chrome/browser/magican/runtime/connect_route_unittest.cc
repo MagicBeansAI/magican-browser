@@ -68,6 +68,26 @@ TEST(ConnectRouteTest, FollowsTheInstalledGoogleCallback) {
                                        false));
 }
 
+TEST(ConnectRouteTest, ReadbackMustRetainAnInitiallyInstalledCallback) {
+  auto initial = Ingress();
+  initial.Insert(initial.begin() + 3,
+                 base::Value(Rule(kConnectHost, "^/oauth/google/callback$",
+                                  kOldService)));
+  const bool require_google_callback =
+      HasConnectGoogleCallback(initial, kConnectHost);
+  ASSERT_TRUE(require_google_callback);
+
+  auto without_callback = Ingress();
+  ASSERT_TRUE(ConfigureConnectIngress(without_callback, kConnectHost,
+                                      kRemoteService, true));
+  EXPECT_FALSE(ConfigureConnectIngress(without_callback, kConnectHost,
+                                       kRemoteService, false,
+                                       require_google_callback));
+  EXPECT_TRUE(ConfigureConnectIngress(without_callback, kConnectHost,
+                                      kRemoteService, false,
+                                      /*require_google_callback=*/false));
+}
+
 TEST(ConnectRouteTest, ShadowedGoogleCallbackRefusesBeforeRewrite) {
   auto ingress = Ingress();
   ingress.Insert(ingress.begin() + 3,
