@@ -296,6 +296,11 @@ void PrunePageDropOrigins() {
            base::TimeTicks::Now() >= origin.expires;
   });
 }
+void SchedulePageDropOriginExpiry() {
+  static base::NoDestructor<base::OneShotTimer> timer;
+  timer->Start(FROM_HERE, base::Seconds(30),
+               base::BindOnce(&PrunePageDropOrigins));
+}
 }  // namespace
 
 std::optional<gfx::Rect> ClaimPageDropMotionOrigin(
@@ -451,6 +456,7 @@ struct MagicanMenuObserver::PageDrop {
               origins.push_back({attempt->capture_id, attempt->window,
                                  attempt->session, bounds, window_bounds,
                                  base::TimeTicks::Now() + base::Seconds(30)});
+              SchedulePageDropOriginExpiry();
             }, attempt, source_bounds, window_bounds));
   }
 
