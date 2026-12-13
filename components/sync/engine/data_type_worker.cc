@@ -726,6 +726,11 @@ DataTypeWorker::DecryptionStatus DataTypeWorker::PopulateUpdateResponseData(
   response_data->response_version = update_entity.version();
   // Prepare the message for the model thread.
   data.id = update_entity.id_string();
+  if (data_type == HISTORY && specifics_were_encrypted &&
+      data.specifics.has_history() && !data.id.empty() &&
+      response_data->response_version > 0) {
+    data.encrypted_history_version = response_data->response_version;
+  }
   data.client_tag_hash =
       ClientTagHash::FromHashed(update_entity.client_tag_hash());
   data.creation_time = ProtoTimeToTime(update_entity.ctime());

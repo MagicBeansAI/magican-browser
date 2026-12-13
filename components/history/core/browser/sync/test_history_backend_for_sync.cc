@@ -235,7 +235,8 @@ VisitID TestHistoryBackendForSync::AddSyncedVisit(
     bool hidden,
     const VisitRow& visit,
     const std::optional<VisitContextAnnotations>& context_annotations,
-    const std::optional<VisitContentAnnotations>& content_annotations) {
+    const std::optional<VisitContentAnnotations>& content_annotations,
+    std::optional<EncryptedHistoryVersion> /*encrypted_sync_version*/) {
   const URLRow& url_row = FindOrAddURL(url, title, hidden);
 
   VisitRow visit_to_add = visit;
