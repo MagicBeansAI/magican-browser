@@ -713,11 +713,11 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
 }
 
 IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
-                       ResizeMouseDoubleClickSwapsSplitViews) {
-  using MultiContentsViewSwapObserver =
+                       ResizeMouseDoubleClickRestoresEqualPanes) {
+  using MultiContentsViewResetObserver =
       views::test::PollingViewObserver<bool, MultiContentsView>;
-  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(MultiContentsViewSwapObserver,
-                                      kMultiContentsViewSwapObserver);
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(MultiContentsViewResetObserver,
+                                      kMultiContentsViewResetObserver);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWebContentsId);
   RunTestSequence(
       // Create a split view with and verify web contents are as expected and
@@ -734,11 +734,17 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
         return multi_contents_view()
                    ->end_contents_view_for_testing()
                    ->GetWebContents()
-                   ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                   ->GetVisibleURL() ==
+                     GURL(chrome::kChromeUISettingsURL);
       }),
       CheckResult([this]() { return tab_strip_model()->active_index(); }, 0),
-      // Simulate a double click on the resize area to trigger the split tabs to
-      // swap.
+      // Double-click an uneven divider to restore an equal split.
+      Do([&]() {
+        tab_strip_model()->UpdateSplitRatio(
+            *tab_strip_model()->GetActiveTab()->GetSplit(), 0.7,
+            /*is_intermediate=*/false);
+      }),
+      CheckResult([&]() { return multi_contents_view()->GetSplitRatio(); }, 0.7),
       Do([&]() {
         auto* resize_area = multi_contents_view()->resize_area_for_testing();
         gfx::Point center(resize_area->width() / 2, resize_area->height() / 2);
@@ -754,31 +760,32 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
         resize_area->OnMousePressed(press_event);
         resize_area->OnMouseReleased(release_event);
       }),
-      // Verify the web contents in the split have swapped and the active index
-      // is correct.
-      PollView(kMultiContentsViewSwapObserver, kMultiContentsViewElementId,
+      // The split becomes even without changing pane order or focus.
+      PollView(kMultiContentsViewResetObserver, kMultiContentsViewElementId,
                [&](const MultiContentsView* multi_contents_view) -> bool {
                  bool first_web_contents_set =
                      multi_contents_view->start_contents_view_for_testing()
                          ->GetWebContents()
-                         ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                         ->GetVisibleURL() ==
+                     GURL(chrome::kChromeUISettingsURL);
                  bool second_web_contents_set =
                      multi_contents_view->end_contents_view_for_testing()
                          ->GetWebContents()
-                         ->GetVisibleURL() ==
-                     GURL(chrome::kChromeUISettingsURL);
-                 return first_web_contents_set && second_web_contents_set;
+                         ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                 return multi_contents_view->GetSplitRatio() == 0.5 &&
+                        first_web_contents_set && second_web_contents_set;
                }),
-      WaitForState(kMultiContentsViewSwapObserver, true),
-      WaitForActiveTabChange(1), CheckActiveContentsHasFocus());
+      WaitForState(kMultiContentsViewResetObserver, true),
+      CheckResult([this]() { return tab_strip_model()->active_index(); }, 0),
+      CheckActiveContentsHasFocus());
 }
 
 IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
-                       ResizeGestureDoubleTapSwapsSplitViews) {
-  using MultiContentsViewSwapObserver =
+                       ResizeGestureDoubleTapRestoresEqualPanes) {
+  using MultiContentsViewResetObserver =
       views::test::PollingViewObserver<bool, MultiContentsView>;
-  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(MultiContentsViewSwapObserver,
-                                      kMultiContentsViewSwapObserver);
+  DEFINE_LOCAL_STATE_IDENTIFIER_VALUE(MultiContentsViewResetObserver,
+                                      kMultiContentsViewResetObserver);
   DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kWebContentsId);
   RunTestSequence(
       // Create a split view with and verify web contents are as expected and
@@ -795,11 +802,17 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
         return multi_contents_view()
                    ->end_contents_view_for_testing()
                    ->GetWebContents()
-                   ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                   ->GetVisibleURL() ==
+                     GURL(chrome::kChromeUISettingsURL);
       }),
       CheckResult([this]() { return tab_strip_model()->active_index(); }, 0),
-      // Simulate a double press gesture event on the resize area to trigger the
-      // split tabs to swap.
+      // Double-tap an uneven divider to restore an equal split.
+      Do([&]() {
+        tab_strip_model()->UpdateSplitRatio(
+            *tab_strip_model()->GetActiveTab()->GetSplit(), 0.7,
+            /*is_intermediate=*/false);
+      }),
+      CheckResult([&]() { return multi_contents_view()->GetSplitRatio(); }, 0.7),
       Do([&]() {
         auto* resize_area = multi_contents_view()->resize_area_for_testing();
         gfx::Point center(resize_area->width() / 2, resize_area->height() / 2);
@@ -809,23 +822,24 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
                                        ui::EventTimeForNow(), details);
         resize_area->OnGestureEvent(&gesture_event);
       }),
-      // Verify the web contents in the split have swapped and the active index
-      // is correct.
-      PollView(kMultiContentsViewSwapObserver, kMultiContentsViewElementId,
+      // The split becomes even without changing pane order or focus.
+      PollView(kMultiContentsViewResetObserver, kMultiContentsViewElementId,
                [&](const MultiContentsView* multi_contents_view) -> bool {
                  bool first_web_contents_set =
                      multi_contents_view->start_contents_view_for_testing()
                          ->GetWebContents()
-                         ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                         ->GetVisibleURL() ==
+                     GURL(chrome::kChromeUISettingsURL);
                  bool second_web_contents_set =
                      multi_contents_view->end_contents_view_for_testing()
                          ->GetWebContents()
-                         ->GetVisibleURL() ==
-                     GURL(chrome::kChromeUISettingsURL);
-                 return first_web_contents_set && second_web_contents_set;
+                         ->GetVisibleURL() == chrome::ChromeUINewTabURLAsGURL();
+                 return multi_contents_view->GetSplitRatio() == 0.5 &&
+                        first_web_contents_set && second_web_contents_set;
                }),
-      WaitForState(kMultiContentsViewSwapObserver, true),
-      WaitForActiveTabChange(1), CheckActiveContentsHasFocus());
+      WaitForState(kMultiContentsViewResetObserver, true),
+      CheckResult([this]() { return tab_strip_model()->active_index(); }, 0),
+      CheckActiveContentsHasFocus());
 }
 
 IN_PROC_BROWSER_TEST_P(MultiContentsViewUiTest,
