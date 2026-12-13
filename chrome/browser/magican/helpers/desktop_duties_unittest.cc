@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -852,9 +853,6 @@ TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
   EXPECT_FALSE(queue->AuthorizeNotchDelivery());
 }
 
-}  // namespace
-}  // namespace magican::helpers
-
 TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeardown) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
@@ -903,3 +901,6 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   ASSERT_EQ(values.size(), 2u);
   EXPECT_FALSE(values[1]);
 }
+
+}  // namespace
+}  // namespace magican::helpers
