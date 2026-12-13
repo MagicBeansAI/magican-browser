@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "base/functional/callback_forward.h"
 #include "ui/views/controls/webview/webview.h"
@@ -19,6 +20,8 @@ class NavigationThrottleRegistry;
 }  // namespace content
 
 namespace magican {
+
+inline constexpr char kLeftLoomRunsPath[] = "/loom#loom-running-heading";
 
 enum class LeftLoomDocumentEvent {
   kLoading,
@@ -42,8 +45,22 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
     BrowserView& browser_view,
     base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
 
+// Tells the hosted Loom document which conversation (`session`) or room
+// (`thread`) to focus; both empty only reveals the rail. Ids are checked here;
+// false when the rail is not the live Loom document or an id is malformed. The page reads
+// `data-magican-loom-focus-room` ({session, thread, seq}); `seq` makes a repeat
+// of the same room a new change.
+// True when both ids are well formed (either may be empty). Checked before the
+// rail is shown, so a bad request does not reveal it.
+bool IsValidLeftLoomRoom(const std::string& session, const std::string& thread);
+
+bool FocusLeftLoomRoom(views::WebView& view,
+                       const std::string& session,
+                       const std::string& thread);
+
 void LoadLeftLoomDocument(views::WebView& view);
 void ResetLeftLoomDocument(views::WebView& view);
+bool ShowLeftLoomRuns(views::WebView& view);
 void SetLeftLoomDocumentDockState(views::WebView& view,
                                  bool docked,
                                  std::optional<int> pin_width_shortfall);

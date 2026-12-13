@@ -309,6 +309,16 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ(GURL("chrome-untrusted://magican-app/everyday-magic"),
             destinations.back());
 #endif
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    magican.notifiers.openAppPath(appPathRevision, '/loom');
+    magican.notifiers.openAppPath(appPathRevision, '/loom?left-loom=1#loom-running-heading');
+    magican.notifiers.openAppPath(appPathRevision, '/loom#loom-running-heading');
+  )js"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 3; }));
+  EXPECT_EQ(3u, destinations.size());
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/loom#loom-running-heading"),
+            destinations.back());
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,

@@ -1047,7 +1047,7 @@ SetupResult FinishNativeSetup(const NativeInstall& install,
       !written.has_value()) {
     return base::unexpected(std::move(written.error()));
   }
-  Progress(emit, SetupStep::kReady, 1.0, "Magican is ready!");
+  Progress(emit, SetupStep::kReady, 1.0, "Magican on this Mac is ready.");
   return base::Value();
 }
 
@@ -1069,7 +1069,7 @@ SetupResult FinishContainerSetup(const ContainerInstall& install,
                                install.image, install.name, pre_existing,
                                !brew.empty() && VersionOk(brew),
                                install.data_dir));
-  Progress(emit, SetupStep::kReady, 1.0, "Magican is ready!");
+  Progress(emit, SetupStep::kReady, 1.0, "Magican on this Mac is ready.");
   return base::Value();
 }
 

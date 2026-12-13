@@ -1046,10 +1046,15 @@ bool Supervise(Channel& channel,
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
           }
-          if (request->authorize_data_reply &&
-              (!duty_queue->NotchScopeReady() ||
-               !request->authorize_data_reply.Run())) {
-            request->body.Remove("data");
+          if (request->authorize_data_reply) {
+            if (request->method == kAssistComplete) {
+              if (!request->authorize_data_reply.Run()) {
+                request->body.Remove("result");
+              }
+            } else if (!duty_queue->NotchScopeReady() ||
+                       !request->authorize_data_reply.Run()) {
+              request->body.Remove("data");
+            }
           }
           const bool orb_tray = request->method == "surface.orb.tray";
           bool enable_saved_wake = false;

@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #endif
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -27,8 +28,10 @@
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
+#include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
@@ -364,6 +367,12 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_TRUE(strip->GetVisible());
   EXPECT_EQ(view->toolbar()->GetBoundsInScreen().bottom(),
             strip->GetBoundsInScreen().y());
+
+  auto* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetString(magican::theme::kThemeMotionPref, "still");
+  const auto duration = view->LeftRailAnimationDuration(/*peek=*/false);
+  ASSERT_TRUE(duration.has_value());
+  EXPECT_TRUE(duration->is_zero());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
@@ -390,6 +399,11 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(toolbar.bottom(), strip.y());
     EXPECT_EQ(window.bottom(), rail.bottom());
     EXPECT_EQ(window.bottom(), strip.bottom());
+    const auto* loom_chrome =
+        loom()->background()->AsA<CustomCornersBackground>();
+    ASSERT_TRUE(loom_chrome);
+    EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+              browser_view()->multi_contents_view()->GetBackgroundRadii());
     EXPECT_GE(rail.x(), strip.right() + LeftLoomCoordinator::kCompanionRailGap);
     EXPECT_GE(toolbar.x(), rail.right() + LeftLoomCoordinator::kCompanionRailGap);
     EXPECT_GE(browser_view()->GetContentsView()->GetBoundsInScreen().x(),
@@ -923,6 +937,34 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, PowerKeepsBothRailsOpen) {
   view->GetWidget()->CloseNow();
 }
 
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       StandaloneLoomHandsOffOnlyWhenTheRailIsReady) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  const GURL rail_url("chrome-untrusted://magican-app/loom?left-loom=1");
+  ASSERT_TRUE(content::NavigateToURL(loom()->web_contents(), rail_url));
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  view->GetWidget()->Activate();
+  ASSERT_TRUE(base::test::RunUntil([&] { return view->GetWidget()->IsActive(); }));
+  auto* tab = view->GetActiveWebContents();
+  const GURL standalone("chrome-untrusted://magican-app/loom");
+  ASSERT_FALSE(view->HasReadyLeftLoom());
+  ASSERT_TRUE(content::NavigateToURL(tab, standalone));
+
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#ready/still/work');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tab->GetLastCommittedURL() == GURL("magican://feed");
+  }));
+  EXPECT_TRUE(loom()->IsDrawn());
+
+  const GURL deep_link("chrome-untrusted://magican-app/loom?thread=planning");
+  ASSERT_TRUE(content::NavigateToURL(tab, deep_link));
+  EXPECT_EQ(deep_link, tab->GetPrimaryMainFrame()->GetLastCommittedURL());
+}
+
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());
   auto* contents = loom()->web_contents();
@@ -1127,6 +1169,46 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }));
   EXPECT_EQ(before, PageAndThreadBounds());
   EXPECT_EQ(trigger_focus, focus_manager->GetFocusedView());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       BelowNarrowBudgetBothRailsKeepTheirPeekTargets) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* view = browser_view();
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 913, 850));
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->SetVerticalTabsEnabled(true);
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
+  ASSERT_TRUE(tabs_view);
+  ASSERT_LT(view->width(), 914);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tabs_view->width() == tabs::kVerticalTabStripCollapsedWidth &&
+           loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+
+  const auto page = view->GetContentsView()->GetBoundsInScreen();
+  view->OpenLeftLoomPeekForTesting();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() > LeftLoomCoordinator::kFoldedWidth;
+  }));
+  EXPECT_EQ(page, view->GetContentsView()->GetBoundsInScreen());
+  loom()->RequestFocus();
+  EXPECT_TRUE(view->GetFocusManager()->ProcessAccelerator(
+      ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return loom()->width() == LeftLoomCoordinator::kFoldedWidth;
+  }));
+
+  auto tabs_peek =
+      tabs_view->GetExpandOnHoverLock(ExpandOnHoverLockType::kKeepExpanded);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return tabs_view->IsExpandedOnHover() &&
+           tabs_view->width() > tabs::kVerticalTabStripCollapsedWidth;
+  }));
+  EXPECT_EQ(page, view->GetContentsView()->GetBoundsInScreen());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
