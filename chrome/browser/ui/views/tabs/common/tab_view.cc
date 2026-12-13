@@ -608,10 +608,9 @@ void TabView::Layout(PassKey) {
     icon_->ResizeDiscardIndicatorRadiusForWidth(
         width() - 2 * tab_styling()->tab_style()->GetBottomExtensionWidth());
   } else if (base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom) &&
-             !tab_styling()->UsesTerminalLook() &&
-             width() < CollapsedWidth() + 48) {
-    // Join the rail's existing width animation, using the laid-out label
-    // width so the first visible sliver does not pop at full opacity.
+             !tab_styling()->UsesTerminalLook()) {
+    // Use the laid-out label width throughout the rail animation. The close
+    // button can keep the label narrow even when the row itself is wide.
     constexpr int kFadeStartWidth = 10;
     constexpr int kFadeWidth = 24;
     const int reveal =
