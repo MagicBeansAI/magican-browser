@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,6 +83,122 @@ struct WorkspaceMenuRestore {
   std::string generation;
 };
 
+// The engine's receipt for `POST /workspaces/{id}/sign-in-set/detach`. The
+// generation is the workspace's created_at, which a detach never changes.
+struct DetachedSignInSet {
+  std::string workspace;
+  std::string generation;
+  std::string previous_sign_in_set;
+  std::string sign_in_set;
+
+  bool operator==(const DetachedSignInSet&) const = default;
+};
+
+// status is 0 when the engine was not reached or local custody refused, so the
+// caller may retry with the same request id.
+struct WorkspaceMenuDetach {
+  int status = 0;
+  std::optional<DetachedSignInSet> receipt;
+};
+
+// Parses a 200 detach reply: exactly the four receipt strings, the new set
+// different from the previous one. Pure, for unit tests.
+std::optional<DetachedSignInSet> ParseDetachedSignInSet(std::string_view body);
+
+// True when `row` is the same workspace as `before` (id and generation) now on
+// the receipt's new set, and `before` was on the receipt's previous set. A
+// window still bound to `before` is stale after the detach. Pure.
+bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
+                            const WorkspaceRow& row,
+                            const DetachedSignInSet& receipt);
+
+// True when `receipt` answers a detach of the window bound to `binding`: same
+// workspace and generation, moved off the binding's set onto another. Pure.
+bool IsReceiptForDetach(const WorkspaceRow& binding,
+                        const DetachedSignInSet& receipt);
+
+// The general guard every workspace-menu action uses: `row` is still exactly
+// the window's binding (id, generation and set). Pure.
+bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row);
+
+// The detach the person confirmed in a workspace window's menu: the request id
+// sent to the engine and the window's own row when it was sent.
+struct AuthorizedWorkspaceDetach {
+  std::string request_id;
+  WorkspaceRow binding;
+
+  bool operator==(const AuthorizedWorkspaceDetach&) const = default;
+};
+
+// True only for an exact retry of `authorized`: the same request id, workspace,
+// generation and previous set. Anything else takes the general guard. Pure.
+bool IsAuthorizedDetachRetry(const AuthorizedWorkspaceDetach& authorized,
+                             std::string_view request_id,
+                             std::string_view workspace,
+                             std::string_view generation,
+                             std::string_view sign_in_set);
+
+// The detach-only roster guard: the same workspace and generation as the
+// binding, on the binding's set or, once the engine committed, on another one.
+// The engine returns the stored receipt only for the same request id and
+// previous set, and refuses anything else. Pure.
+bool IsDetachRecoveryRow(const AuthorizedWorkspaceDetach& authorized,
+                         const WorkspaceRow& row);
+
+enum class WorkspaceDetachOutcome {
+  // Status 0, 5xx or a malformed receipt: the engine may have committed.
+  kNoReceipt,
+  // 400, 404 or 409: the engine refused; the window is simply stale.
+  kRefused,
+  // A valid receipt, but no window is open on the new set yet.
+  kReopenFailed,
+  // A window is open on the new set.
+  kReopened,
+};
+
+// UI sequence. At most one unresolved confirmed detach per workspace window
+// session key (and so per live binding), kept until a replacement window on
+// the new set is confirmed or the engine refuses that exact request, so an
+// exact retry after a lost response or a failed reopen can still fetch the
+// receipt. A later confirmation never replaces it.
+class WorkspaceDetachLedger {
+ public:
+  WorkspaceDetachLedger();
+  WorkspaceDetachLedger(const WorkspaceDetachLedger&) = delete;
+  WorkspaceDetachLedger& operator=(const WorkspaceDetachLedger&) = delete;
+  ~WorkspaceDetachLedger();
+
+  // Starts an engine round trip for `window` and returns the request to send.
+  // With nothing recorded, `request` is recorded and returned. While the
+  // recorded request is still running, or was recorded for another binding,
+  // returns nullopt: the caller must not send anything. Otherwise the
+  // recorded (unresolved) request is returned unchanged, whatever id
+  // `request` carries, so a later confirmation replays the earlier one and
+  // can never discard its receipt.
+  std::optional<AuthorizedWorkspaceDetach> Authorize(
+      const base::UnguessableToken& window,
+      AuthorizedWorkspaceDetach request);
+  // The request for `window`, only while it is still bound to `binding`.
+  std::optional<AuthorizedWorkspaceDetach> Find(
+      const base::UnguessableToken& window,
+      const WorkspaceRow& binding) const;
+  // Ends the round trip of exactly `request_id`; an outcome for any other id
+  // changes nothing. The request is forgotten on kReopened or kRefused and
+  // kept (no longer running) otherwise. Returns true only for kReopened of
+  // the recorded request.
+  bool Settle(const base::UnguessableToken& window,
+              std::string_view request_id,
+              WorkspaceDetachOutcome outcome);
+  void Forget(const base::UnguessableToken& window);
+
+ private:
+  struct Entry {
+    AuthorizedWorkspaceDetach request;
+    bool running = false;
+  };
+  std::map<base::UnguessableToken, Entry> requests_;
+};
+
 // Only the packaged avatar uses these fixed endpoints. The generation pins the
 // later activation to the row the engine actually created or restored.
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
@@ -92,6 +209,15 @@ WorkspaceMenuRestore RestoreWorkspaceFromMenu(
     const WorkspaceRoster& roster,
     std::string workspace_id,
     std::string expected_generation);
+// Blocking. Sends the detach with the caller's request id; an exact retry gets
+// the same receipt from the engine even after the set changed. The expected
+// generation and set come from the row the person saw before the gesture.
+WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string request_id,
+    std::string expected_generation,
+    std::string expected_sign_in_set);
 
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
@@ -136,6 +262,12 @@ std::optional<int> ReadGlancePageNoteCount(
     std::string_view url,
     std::string_view canonical_url,
     std::string_view og_url);
+
+// Fixed, read-only preview lookup for an untagged Personal window. The native
+// login must still own this exact roster and engine.
+std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
+    const WorkspaceRoster& roster,
+    const GURL& endpoint);
 
 // Fixed read-only Circle endpoints for this workspace menu.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(

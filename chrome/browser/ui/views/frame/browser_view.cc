@@ -1332,6 +1332,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
     notifiers_ = AddChildView(
         std::make_unique<magican::MagicanNotifiersView>(
             GetProfile(), profile_publishers_allowed));
+#if BUILDFLAG(IS_MAC)
+    notifiers_->SetRunsAttentionCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view, bool active) {
+          if (view && view->composer_bar_ && view->composer_ready_) {
+            view->composer_bar_->SetRunsAttention(active);
+          }
+        },
+        weak_ptr_factory_.GetWeakPtr()));
+#endif
     notifiers_excerpt_subscription_ =
         magican::menus::ObserveContextualAssistExcerptSaves(
             base::BindRepeating(
@@ -3542,6 +3551,12 @@ void BrowserView::OpenEverydayMagicEar() {
 
 void BrowserView::OnComposerDocumentReady(bool ready) {
   composer_ready_ = ready;
+#if BUILDFLAG(IS_MAC)
+  if (ready && notifiers_) {
+    // Ask for a fresh cue for this floor document, even if the page is the same.
+    notifiers_->InvalidatePage();
+  }
+#endif
   UpdateComposerVisibility();
   InvalidateLayout();
 }
@@ -7167,9 +7182,13 @@ void BrowserView::AddedToWidget() {
 
 #if BUILDFLAG(IS_MAC)
 void BrowserView::OnMagicanStartupStateChanged(uintptr_t profile_key,
-                                              bool /*auth_lost*/) {
+                                              bool auth_lost) {
   if (profile_key != reinterpret_cast<uintptr_t>(GetProfile())) {
     return;
+  }
+  if (auth_lost && notifiers_) {
+    // Retire the revision before any queued producer update can use it.
+    notifiers_->InvalidatePage();
   }
   // A credential can be retired by a native command on an embedded document.
   // Do not destroy that document within its own Mojo dispatch.
@@ -7186,12 +7205,15 @@ void BrowserView::UpdateMagicanAccountChrome() {
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   using State = magican::startup::StartupSession::AcquisitionState;
   const State state = startup.acquisition_state(key);
-  const bool awaiting_custody =
+  const bool startup_peer_expected =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
-      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key);
+      startup.RequiresNativeCustody(key);
+  const bool awaiting_custody =
+      startup_peer_expected && !startup.VerifiedScope(key);
   const bool hidden = awaiting_custody &&
                       (state == State::kSignIn || state == State::kSignInAgain);
   if (notifiers_) {
+    notifiers_->SetStartupPeerExpected(startup_peer_expected);
     notifiers_->SetStartupPublishersSuspended(
         hidden || (awaiting_custody && state == State::kConnecting));
   }
@@ -7398,8 +7420,10 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
     return true;
   }
 
-#if BUILDFLAG(IS_MAC)
-  if (accelerator == ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN) &&
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  constexpr int kSearchModifier =
+      BUILDFLAG(IS_MAC) ? ui::EF_COMMAND_DOWN : ui::EF_CONTROL_DOWN;
+  if (accelerator == ui::Accelerator(ui::VKEY_K, kSearchModifier) &&
       FocusComposerCommand()) {
     return true;
   }

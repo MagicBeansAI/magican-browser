@@ -55,6 +55,10 @@ void StatusIcon::OpenContextMenu() {}
 void StatusIcon::SetImageTemplate(bool is_template) {}
 
 void StatusIcon::SetTitle(const std::u16string& title) {}
+
+void StatusIcon::SetCompletionBadge(bool visible, double duration, bool spring) {}
+
+void StatusIcon::SetAttentionBadge(bool visible, bool animated) {}
 #endif
 
 StatusIconMenuModel* StatusIcon::GetContextMenuForTesting() {

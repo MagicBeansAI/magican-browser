@@ -5,7 +5,10 @@
 #include "chrome/browser/ui/cocoa/status_icons/status_icon_mac.h"
 
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #include <Foundation/Foundation.h>
+
+#include <cfloat>
 #include <objc/message.h>
 #include <objc/runtime.h>
 
@@ -22,6 +25,8 @@
 #include "ui/message_center/public/cpp/notifier_id.h"
 
 static const char kStatusItemControllerKey = 0;
+static const char kCompletionBadgeKey = 0;
+static const char kAttentionBadgeKey = 0;
 
 // This class bridges between the Objective-C API for status items and the C++
 // classes integrating with Chromium. Owned by the NSStatusBarButton as an
@@ -261,6 +266,97 @@ void StatusIconMac::SetTitle(const std::u16string& title) {
   status_item.length = NSVariableStatusItemLength;
   button.imagePosition = NSImageLeft;
   button.title = base::SysUTF16ToNSString(title);
+}
+
+void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool spring) {
+  NSStatusBarButton* button = item().button;
+  CALayer* badge = objc_getAssociatedObject(button, &kCompletionBadgeKey);
+  if (!visible) {
+    [badge removeAllAnimations];
+    [badge removeFromSuperlayer];
+    objc_setAssociatedObject(button, &kCompletionBadgeKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return;
+  }
+  if (badge) {
+    if (duration <= 0) [badge removeAllAnimations];
+    return;
+  }
+  button.wantsLayer = YES;
+  badge = [CALayer layer];
+  badge.bounds = CGRectMake(0, 0, 7, 7);
+  badge.position = CGPointMake(NSWidth(button.bounds) - 4, NSHeight(button.bounds) - 4);
+  badge.autoresizingMask = kCALayerMinXMargin | kCALayerMinYMargin;
+  badge.cornerRadius = 3.5;
+  badge.zPosition = 1000;
+  badge.backgroundColor = [NSColor colorWithSRGBRed:90.0 / 255.0
+                                               green:169.0 / 255.0
+                                                blue:1.0 alpha:1.0].CGColor;
+  [button.layer addSublayer:badge];
+  objc_setAssociatedObject(button, &kCompletionBadgeKey, badge,
+                           OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (duration > 0) {
+    CABasicAnimation* pop = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    pop.fromValue = @0;
+    pop.toValue = @1;
+    pop.timingFunction = spring
+        ? [CAMediaTimingFunction functionWithControlPoints:0.34 :1.56 :0.64 :1]
+        : [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
+    pop.duration = duration;
+    [badge addAnimation:pop forKey:@"magicanCompletionPop"];
+  }
+}
+
+// The same approval count that labels this status item owns this marker.
+// Keep its animation when the count is refreshed; removing the count or
+// switching to Still retires it immediately.
+void StatusIconMac::SetAttentionBadge(bool visible, bool animated) {
+  NSStatusBarButton* button = item().button;
+  CALayer* badge = objc_getAssociatedObject(button, &kAttentionBadgeKey);
+  if (!visible) {
+    [badge removeAllAnimations];
+    [badge removeFromSuperlayer];
+    objc_setAssociatedObject(button, &kAttentionBadgeKey, nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return;
+  }
+  if (!badge) {
+    button.wantsLayer = YES;
+    badge = [CALayer layer];
+    badge.bounds = CGRectMake(0, 0, 7, 7);
+    badge.position = CGPointMake(NSWidth(button.bounds) - 4,
+                                 NSHeight(button.bounds) - 4);
+    badge.autoresizingMask = kCALayerMinXMargin | kCALayerMinYMargin;
+    badge.cornerRadius = 3.5;
+    badge.zPosition = 1000;
+    // theme::kDriverNeedsYou.hue, the fixed needs-you driver colour.
+    badge.backgroundColor = [NSColor colorWithSRGBRed:245.0 / 255.0
+                                                 green:165.0 / 255.0
+                                                  blue:36.0 / 255.0
+                                                 alpha:1.0].CGColor;
+    [button.layer addSublayer:badge];
+    objc_setAssociatedObject(button, &kAttentionBadgeKey, badge,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+  if (!animated) {
+    [badge removeAllAnimations];
+    return;
+  }
+  if ([badge animationForKey:@"magicanAttentionSlow"]) return;
+  CABasicAnimation* pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
+  pulse.fromValue = @1;
+  pulse.toValue = @0.45;
+  pulse.duration = 0.8;
+  pulse.autoreverses = YES;
+  pulse.repeatCount = 12.5;
+  [badge addAnimation:pulse forKey:@"magicanAttentionFast"];
+  CAKeyframeAnimation* slow = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+  slow.values = @[ @1, @0.45, @1, @1 ];
+  slow.keyTimes = @[ @0, @0.125, @0.25, @1 ];
+  slow.duration = 6.4;
+  slow.repeatCount = FLT_MAX;
+  slow.beginTime = [badge convertTime:CACurrentMediaTime() fromLayer:nil] + 20.0;
+  [badge addAnimation:slow forKey:@"magicanAttentionSlow"];
 }
 
 void StatusIconMac::SetVisible(bool visible) {

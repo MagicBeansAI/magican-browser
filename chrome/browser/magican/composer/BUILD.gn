@@ -53,6 +53,7 @@ source_set("composer") {
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui:vibedev_project_tabs",
       "//chrome/browser/magican/startup",
+      "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   }
   if (is_mac || is_linux) {

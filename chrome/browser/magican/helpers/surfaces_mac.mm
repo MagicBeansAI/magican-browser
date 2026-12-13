@@ -30,6 +30,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/base64.h"
 #include "base/check.h"
+#include "base/time/time.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -338,8 +339,8 @@ NSArray<NSString*>* EventNames(Kind kind) {
     case Kind::kDraw:
       return @[
         @"overlay-draw-shape", @"tutor-overlay-status",
-        @"overlay-explain-deeper-request", @"overlay-replay-request",
-        @"overlay-keep-showing-request"
+        @"overlay-explain-deeper-request", @"overlay-explain-test-me-request",
+        @"overlay-replay-request", @"overlay-keep-showing-request"
       ];
     case Kind::kAssist:
       return @[
@@ -569,6 +570,16 @@ void CaptureScreenForHud(
 void NoteAssistMenuOpen(bool open);
 }  // namespace magican::helpers
 
+// The Draw panel is nonactivating outside blackboard mode.
+@interface MagicanTutorTestMeButton : NSButton
+@end
+
+@implementation MagicanTutorTestMeButton
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+  return YES;
+}
+@end
+
 @interface MagicanDesktopSurface : NSObject <NSWindowDelegate,
                                              WKNavigationDelegate,
                                              WKScriptMessageHandlerWithReply,
@@ -601,6 +612,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)setCoachCardRect:(NSDictionary*)args;
 - (void)setTutorDepthRects:(NSArray*)rects;
+- (BOOL)setTutorTestMeControl:(NSDictionary*)args;
+- (void)clearTutorTestMeControl;
+- (void)activateTutorTestMe:(NSButton*)sender;
 - (void)updateCoachHit;
 - (void)startCoachHitTimer;
 - (void)stopCoachHitTimer;
@@ -665,6 +679,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)updateNotchCompletions:(NSDictionary*)rows
                  scopeRevision:(NSNumber*)scopeRevision;
 - (void)showNotchCompletion:(NSDictionary*)run;
+- (void)publishNotchCompletionBadge:(BOOL)visible;
 - (void)closeNotchCompletion;
 - (BOOL)notchCompletionUsesStill;
 - (void)resetNotchRuns;
@@ -697,6 +712,7 @@ void NoteAssistMenuOpen(bool open);
   uint64_t _notchRunsOwnerRevision;
   MagicanSurfacePanel* _notchCompletionPanel;
   NSDictionary* _notchCompletionRun;
+  base::TimeTicks _notchCompletionStarted;
   NSSet<NSString*>* _notchWorkingRuns;
   NSMutableOrderedSet<NSString*>* _notchSeenCompletions;
   NSNumber* _notchCompletionScopeRevision;
@@ -749,6 +765,8 @@ void NoteAssistMenuOpen(bool open);
   BOOL _coachCardActive;
   magican::helpers::CoachPageRect _coachPageRect;
   std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
+  MagicanTutorTestMeButton* _tutorTestMeButton;
+  NSString* _tutorTestMeInstallId;
   dispatch_source_t _coachHitTimer;
 }
 
@@ -1270,6 +1288,7 @@ void NoteAssistMenuOpen(bool open);
                  scopeRevision:(NSNumber*)scopeRevision {
   if (!scopeRevision ||
       ![_notchCompletionScopeRevision isEqual:scopeRevision]) {
+    [self publishNotchCompletionBadge:NO];
     [self closeNotchCompletion];
     _notchWorkingRuns = nil;
     _notchSeenCompletions = [[NSMutableOrderedSet alloc] init];
@@ -1353,6 +1372,7 @@ void NoteAssistMenuOpen(bool open);
   [panel.contentView addSubview:label];
   _notchCompletionPanel = panel;
   _notchCompletionRun = run;
+  _notchCompletionStarted = base::TimeTicks::Now();
 
   const bool still = [self notchCompletionUsesStill];
   const bool calm = [_notchCompletionMotion isEqualToString:@"calm"];
@@ -1384,6 +1404,7 @@ void NoteAssistMenuOpen(bool open);
       return;
     }
     if ([surface notchCompletionUsesStill]) {
+      [surface publishNotchCompletionBadge:YES];
       [surface closeNotchCompletion];
       return;
     }
@@ -1395,10 +1416,26 @@ void NoteAssistMenuOpen(bool open);
         completionHandler:^{
           MagicanDesktopSurface* current = weak;
           if (current && current->_notchCompletionPanel == shown) {
+            [current publishNotchCompletionBadge:YES];
             [current closeNotchCompletion];
           }
         }];
   });
+}
+
+- (void)publishNotchCompletionBadge:(BOOL)visible {
+  if (!_emitEvent || _spec->kind != Kind::kOrb || !_browserPresented ||
+      !_committed || _disposed || !_lease.length) return;
+  auto payload = base::DictValue()
+                     .Set("lease", base::SysNSStringToUTF8(_lease))
+                     .Set("visible", visible == YES);
+  if (visible) {
+    if (_notchCompletionStarted.is_null()) return;
+    payload.Set("startedTicksUs", static_cast<double>(
+        _notchCompletionStarted.since_origin().InMicroseconds()));
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.notch.badge", std::move(payload)});
 }
 
 - (void)closeNotchCompletion {
@@ -1408,6 +1445,7 @@ void NoteAssistMenuOpen(bool open);
     _notchCompletionPanel = nil;
   }
   _notchCompletionRun = nil;
+  _notchCompletionStarted = base::TimeTicks();
 }
 
 - (BOOL)notchCompletionUsesStill {
@@ -1620,7 +1658,7 @@ void NoteAssistMenuOpen(bool open);
   }
   if (!magican::helpers::CoachPageRectUsable(page)) {
     _coachCardActive = NO;
-    if (_tutorDepthRects.empty()) {
+    if (_tutorDepthRects.empty() && !_tutorTestMeButton) {
       [self stopCoachHitTimer];
     }
     [self updateCoachHit];
@@ -1652,12 +1690,81 @@ void NoteAssistMenuOpen(bool open);
       }
     }
   }
-  if (_coachCardActive || !_tutorDepthRects.empty()) {
+  if (_coachCardActive || !_tutorDepthRects.empty() || _tutorTestMeButton) {
     [self startCoachHitTimer];
   } else {
     [self stopCoachHitTimer];
   }
   [self updateCoachHit];
+}
+
+- (void)clearTutorTestMeControl {
+  [_tutorTestMeButton removeFromSuperview];
+  _tutorTestMeButton = nil;
+  _tutorTestMeInstallId = nil;
+  if (!_coachCardActive && _tutorDepthRects.empty()) {
+    [self stopCoachHitTimer];
+  }
+  [self updateCoachHit];
+}
+
+- (BOOL)setTutorTestMeControl:(NSDictionary*)args {
+  if (!args.count) {
+    [self clearTutorTestMeControl];
+    return YES;
+  }
+  NSString* owner = self.drawOwner;
+  NSString* install_id = base::apple::ObjCCast<NSString>(args[@"installId"]);
+  NSDictionary* rect = base::apple::ObjCCast<NSDictionary>(args[@"rect"]);
+  NSNumber* x = FiniteNumber(rect[@"x"]);
+  NSNumber* y = FiniteNumber(rect[@"y"]);
+  NSNumber* width = FiniteNumber(rect[@"width"]);
+  NSNumber* height = FiniteNumber(rect[@"height"]);
+  const NSRect bounds = _view.bounds;
+  if (!_browserPresented || !_panel.visible ||
+      (![owner isEqualToString:@"tutor"] && ![owner isEqualToString:@"stage"]) ||
+      args.count != 2 || !install_id.length || install_id.length > 128 ||
+      rect.count != 4 || !x || !y || !width || !height ||
+      width.doubleValue <= 0 || width.doubleValue > 180 ||
+      height.doubleValue <= 0 || height.doubleValue > 48) {
+    [self clearTutorTestMeControl];
+    return NO;
+  }
+  const CGFloat top = y.doubleValue;
+  const NSRect frame = NSMakeRect(
+      NSMinX(bounds) + x.doubleValue,
+      _view.isFlipped ? NSMinY(bounds) + top
+                      : NSMaxY(bounds) - top - height.doubleValue,
+      width.doubleValue, height.doubleValue);
+  if (!NSContainsRect(bounds, frame)) {
+    [self clearTutorTestMeControl];
+    return NO;
+  }
+  if (![_tutorTestMeInstallId isEqualToString:install_id] ||
+      !NSEqualRects(_tutorTestMeButton.frame, frame)) {
+    [self clearTutorTestMeControl];
+    auto* button = [[MagicanTutorTestMeButton alloc] initWithFrame:frame];
+    button.title = @"Test me";
+    button.bezelStyle = NSBezelStyleRounded;
+    button.target = self;
+    button.action = @selector(activateTutorTestMe:);
+    [_view addSubview:button positioned:NSWindowAbove relativeTo:nil];
+    _tutorTestMeButton = button;
+    _tutorTestMeInstallId = [install_id copy];
+  }
+  [self startCoachHitTimer];
+  [self updateCoachHit];
+  return YES;
+}
+
+- (void)activateTutorTestMe:(NSButton*)sender {
+  // A replacement has its own button, so an old mouse-up cannot use its id.
+  if (sender != _tutorTestMeButton || !_tutorTestMeInstallId || !_panel.visible ||
+      !_wantsVisible) {
+    return;
+  }
+  [self sendEvent:@"overlay-explain-test-me-request"
+          payload:@{@"installId" : _tutorTestMeInstallId}];
 }
 
 - (void)updateCoachHit {
@@ -1668,7 +1775,8 @@ void NoteAssistMenuOpen(bool open);
     _panel.ignoresMouseEvents = NO;
     return;
   }
-  if ((!_coachCardActive && _tutorDepthRects.empty()) || !_wantsVisible) {
+  if ((!_coachCardActive && _tutorDepthRects.empty() && !_tutorTestMeButton) ||
+      !_wantsVisible) {
     _panel.ignoresMouseEvents = YES;
     return;
   }
@@ -1680,7 +1788,11 @@ void NoteAssistMenuOpen(bool open);
         return magican::helpers::CoachCardContainsPoint(rect, view_point.x,
                                                         view_point.y);
       };
-  _panel.ignoresMouseEvents = !(_coachCardActive && contains(_coachPageRect)) &&
+  const bool test_me_hit = _tutorTestMeButton &&
+                           NSMouseInRect(view_point, _tutorTestMeButton.frame,
+                                         _view.isFlipped);
+  _panel.ignoresMouseEvents = !test_me_hit &&
+                              !(_coachCardActive && contains(_coachPageRect)) &&
                               !std::ranges::any_of(_tutorDepthRects, contains);
 }
 
@@ -1766,6 +1878,7 @@ void NoteAssistMenuOpen(bool open);
   const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
   if (_spec->kind == Kind::kDraw) {
+    [self clearTutorTestMeControl];
     [self setTutorDepthRects:nil];
   }
   if (_spec->kind == Kind::kHud) {
@@ -1948,6 +2061,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  if (_spec->kind == Kind::kDraw) {
+    [self clearTutorTestMeControl];
+  }
   [self releaseTutorAudioFocus];
   [self retireAssistData];
   [_subscriptions removeAllObjects];
@@ -1974,6 +2090,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)failNavigation {
   _committed = NO;
   _browserPresented = NO;
+  if (_spec->kind == Kind::kDraw) {
+    [self clearTutorTestMeControl];
+  }
   [self retireAssistData];
   if (_spec->kind == Kind::kNotify) {
     magican::helpers::ClearNotchPublisher(/*retire_document=*/true);
@@ -2622,6 +2741,9 @@ void NoteAssistMenuOpen(bool open);
       }
       break;
     case Kind::kDraw:
+      if ([command isEqualToString:@"set_tutor_test_me_control"]) {
+        return [self setTutorTestMeControl:args] ? NSNull.null : nil;
+      }
       if ([command isEqualToString:@"set_coach_card_rect"]) {
         [self setCoachCardRect:args];
         return NSNull.null;
@@ -3116,6 +3238,7 @@ void NoteAssistMenuOpen(bool open);
         surface->_notchRunsViewedAt =
             std::max(surface->_notchRunsViewedAt, clicked_at);
         [surface updateNotchRuns:surface->_notchRuns];
+        [surface publishNotchCompletionBadge:NO];
       }
       reply(result, error);
     } copy];

@@ -91,7 +91,10 @@ source_set("unit_tests") {
     "//url",
   ]
   if (is_mac) {
-    sources += [ "startup_custody_unittest.cc" ]
+    sources += [
+      "startup_custody_unittest.cc",
+      "workspace_session_unittest.cc",
+    ]
     deps += [ "//chrome/browser/magican/apps_owner" ]
   }
 }

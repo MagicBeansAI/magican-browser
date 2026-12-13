@@ -136,6 +136,13 @@ void MagicanSyncRoutes::Refresh() {
 
   {
     base::AutoLock lock(lock_);
+    if (!!route_ != !!next || (route_ && next &&
+                               (route_->origin != next->origin ||
+                                route_->authorization != next->authorization ||
+                                route_->device_id != next->device_id ||
+                                route_->factory != next->factory))) {
+      ++route_revision_;
+    }
     route_.swap(next);
   }
   // `next` now holds the previous route; it is released here, on UI.
@@ -174,7 +181,8 @@ bool IsAllowedBrowserSyncPath(std::string_view path) {
   if (!IsValidSyncProfileId(id)) {
     return false;
   }
-  if (action == "join" || action == "leave") {
+  if (action == "join" || action == "leave" || action == "history-memory" ||
+      action == "history-source") {
     return query.empty();
   }
   if (action != "wait" || !query.starts_with("since=")) {
@@ -237,13 +245,22 @@ std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
       {kCommandPathPrefix, settings_.sync_profile_id, kCommandPathSuffix}));
 }
 
-std::optional<MagicanSyncRoutes::Request>
-MagicanSyncRoutes::TakeRequestForPath(std::string_view path) {
+std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequestForPath(
+    std::string_view path,
+    std::optional<uint64_t> expected_revision) {
   if (!IsAllowedBrowserSyncPath(path)) {
     return std::nullopt;
   }
   base::AutoLock lock(lock_);
+  if (expected_revision && *expected_revision != route_revision_) {
+    return std::nullopt;
+  }
   return TakeLocked(path);
+}
+
+uint64_t MagicanSyncRoutes::route_revision() const {
+  base::AutoLock lock(lock_);
+  return route_revision_;
 }
 
 void MagicanSyncRoutes::ReportHttpStatus(int http_status) {

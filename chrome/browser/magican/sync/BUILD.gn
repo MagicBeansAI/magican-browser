@@ -36,6 +36,8 @@ source_set("endpoint") {
 
 source_set("sync") {
   sources = [
+    "magican_history_batcher.cc",
+    "magican_history_batcher.h",
     "magican_sync_hub.cc",
     "magican_sync_hub.h",
     "magican_sync_nudge.cc",
@@ -64,6 +66,7 @@ source_set("sync") {
     ":endpoint",
     ":key",
     "//chrome/browser/profiles:profile",
+    "//components/history/core/browser",
     "//components/prefs",
     "//components/sync/base",
     "//components/sync/service",

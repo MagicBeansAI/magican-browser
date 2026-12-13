@@ -86,6 +86,10 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
       browser()->GetProfile(), /*profile_publishers_allowed=*/true);
   personal.SetEarListening(true);
   EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
+  EXPECT_FALSE(personal.GetGeometry()->startup_peer_expected);
+  personal.SetStartupPeerExpected(true);
+  EXPECT_TRUE(personal.GetGeometry()->startup_peer_expected);
+  EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
   const uint32_t ready_revision = personal.revision();
 
   personal.SetStartupPublishersSuspended(true);
@@ -128,6 +132,44 @@ class MagicanNotifiersPackagedBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList features_;
 };
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       RunsAttentionRequiresCurrentNotifierRevision) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  std::vector<bool> attention;
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/true));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  auto* frame = contents->GetPrimaryMainFrame();
+  ASSERT_TRUE(frame);
+  ASSERT_TRUE(overlay.CanBind(*frame));
+  auto* ordinary_tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(ordinary_tab);
+  ASSERT_TRUE(ordinary_tab->GetPrimaryMainFrame());
+  overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
+      [&attention](bool active) { attention.push_back(active); }));
+
+  const auto revision = overlay.revision();
+  EXPECT_FALSE(overlay.SetRunsAttention(*ordinary_tab->GetPrimaryMainFrame(),
+                                        revision, true));
+  EXPECT_TRUE(overlay.SetRunsAttention(*frame, revision, true));
+  EXPECT_EQ(attention, std::vector<bool>({true}));
+
+  overlay.SetStartupPublishersSuspended(true);
+  EXPECT_EQ(attention, std::vector<bool>({true, false}));
+  EXPECT_FALSE(overlay.SetRunsAttention(*frame, overlay.revision(), true));
+
+  overlay.SetStartupPublishersSuspended(false);
+  EXPECT_FALSE(overlay.SetRunsAttention(*frame, revision, true));
+  EXPECT_EQ(attention, std::vector<bool>({true, false, false}));
+
+  overlay.SetRunsAttentionCallback({});
+}
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        ReportsRegionsFromPackagedFrame) {

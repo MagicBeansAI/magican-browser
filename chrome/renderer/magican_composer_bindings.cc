@@ -166,6 +166,10 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudio', project, task ?? '', resolve));
         },
+        openDevStudioPreview(project, task) {
+          return new Promise(resolve =>
+            invoke('openDevStudioPreview', project, task ?? '', resolve));
+        },
         openDevStudioDiff(project, task, requestId) {
           return new Promise(resolve =>
             invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
@@ -322,6 +326,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   }
   value.Set("dropMicAvailable", state->drop_mic_available);
   value.Set("dropMicRecording", state->drop_mic_recording);
+  value.Set("runsAttention", state->runs_attention);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -765,15 +770,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
     }
-  } else if (method == "openDevStudio" || method == "openDevStudioDiff") {
+  } else if (method == "openDevStudio" || method == "openDevStudioPreview" ||
+             method == "openDevStudioDiff") {
     std::string project;
     std::string task;
     std::string request_id;
     v8::Local<v8::Function> callback;
     const bool open_diff = method == "openDevStudioDiff";
     if (args->GetNext(&project) && args->GetNext(&task) &&
-        (!open_diff || args->GetNext(&request_id)) &&
-        args->GetNext(&callback)) {
+        (!open_diff || args->GetNext(&request_id)) && args->GetNext(&callback)) {
       auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&ComposerBindings::ResolveAccept,
                          weak_factory_.GetWeakPtr(),
@@ -781,6 +786,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
           false);
       if (open_diff) {
         host_->OpenDevStudioDiff(project, task, request_id, std::move(reply));
+      } else if (method == "openDevStudioPreview") {
+        host_->OpenDevStudioPreview(project, task, std::move(reply));
       } else {
         host_->OpenDevStudio(
             project,

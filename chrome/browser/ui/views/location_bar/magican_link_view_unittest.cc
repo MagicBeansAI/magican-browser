@@ -172,6 +172,27 @@ TEST(MagicanLinkView, ShortfallUsesGapsBeforeLosingHostOrActions) {
   EXPECT_TRUE(row.rules.empty());
 }
 
+TEST(MagicanLinkView, AsymmetricCapsuleUsesOnlyEnoughSpaceForTheFullHost) {
+  constexpr int kSpace = 600;
+  constexpr int kPageAxis = 380;
+  constexpr int kFullHost = 320;
+  constexpr int kFullHostMinimum = 6 * kIcon + kFullHost + 2 * kLinkViewInset;
+  ASSERT_GT(kFullHostMinimum, 2 * (kSpace - kPageAxis));
+
+  const LinkViewRow row =
+      PlanLinkViewRow(0, kSpace, kPageAxis, DesignRow(), kFullHost,
+                      /*path_width=*/300, kLinkViewHostFloor);
+
+  EXPECT_EQ(row.capsule,
+            (LinkViewSpan{kSpace - kFullHostMinimum, kFullHostMinimum}));
+  EXPECT_EQ(row.host_width, kFullHost);
+  EXPECT_EQ(row.path_width, 0);
+  ASSERT_EQ(row.controls.size(), 7u);
+  for (size_t i = 0; i < row.controls.size(); ++i) {
+    EXPECT_EQ(row.controls[i].width, i == 4 ? kFullHost : kIcon) << i;
+  }
+}
+
 TEST(MagicanLinkView, RulesOnlyBetweenGroupsThatAreShown) {
   // No page actions: one rule, after Reload.
   std::vector<LinkViewControl> controls = DesignRow();

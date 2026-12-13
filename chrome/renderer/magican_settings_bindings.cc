@@ -120,6 +120,7 @@ constexpr char kCreateBridge[] = R"js(
             return reply;
           },
           setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
+          setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
         });

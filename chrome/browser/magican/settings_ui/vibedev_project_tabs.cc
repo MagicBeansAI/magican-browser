@@ -137,8 +137,7 @@ bool IsVibeDevSelector(std::string_view value) {
 bool IsVibeDevDiffRequestId(std::string_view value) {
   return !value.empty() && value.size() <= 256 &&
          std::ranges::all_of(value, [](char c) {
-           // Request IDs are opaque to the browser. The Studio verifies run
-           // membership before it displays a change set.
+           // The Studio resolves this opaque selector against the run.
            return c >= '!' && c <= '~';
          });
 }
@@ -266,13 +265,15 @@ GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
   return preview;
 }
 
-std::optional<std::string> LookupCommittedVibeDevPreview(
-    const startup::WorkspaceWindowSession& session,
+std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
+    const startup::WorkspaceRoster& roster,
+    const startup::WorkspaceWindowSession* session,
     const GURL& origin,
     base::Time navigation_start) {
-  const auto& engine = session.roster().engine;
-  if (!session.current() || navigation_start.is_null() ||
-      !origin.SchemeIsHTTPOrHTTPS() || origin.host() != "localhost" ||
+  const auto& engine = roster.engine;
+  if ((session && (&session->roster() != &roster || !session->current())) ||
+      navigation_start.is_null() || !origin.SchemeIsHTTPOrHTTPS() ||
+      origin.host() != "localhost" ||
       origin.EffectiveIntPort() == engine.EffectiveIntPort()) {
     return std::nullopt;
   }
@@ -283,9 +284,13 @@ std::optional<std::string> LookupCommittedVibeDevPreview(
   const GURL url = net::AppendQueryParameter(
       engine.Resolve("/api/magician/v2/vibedev/preview/listener"),
       "origin", origin.spec());
-  const auto reply = session.Request("GET", url.PathForRequest(), {});
+  const auto reply = session
+                         ? session->Request("GET", url.PathForRequest(), {})
+                         : startup::ReadPersonalPreviewListener(roster, url);
   if (!reply || reply->status != 200 || reply->body.size() > 8192 ||
-      NativeEngineListener(engine) != process || !session.current()) {
+      NativeEngineListener(engine) != process ||
+      (session ? !session->current()
+               : !startup::IsWorkspaceRosterCurrent(roster))) {
     return std::nullopt;
   }
   const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
@@ -293,24 +298,33 @@ std::optional<std::string> LookupCommittedVibeDevPreview(
   const auto* project = match ? match->FindString("project_id") : nullptr;
   const auto* listener = match ? match->FindDict("listener") : nullptr;
   const auto* reported_origin = listener ? listener->FindString("origin") : nullptr;
+  const auto* generation =
+      listener ? listener->FindString("generation") : nullptr;
+  const auto generation_id =
+      generation ? base::Uuid::ParseLowercase(*generation) : base::Uuid();
   const auto first_sample =
       listener ? listener->FindDouble("observed_since_ms") : std::nullopt;
   if (!project || !IsVibeDevSelector(*project) || !reported_origin ||
-      GURL(*reported_origin) != origin || !first_sample || *first_sample <= 0 ||
+      GURL(*reported_origin) != origin || !generation_id.is_valid() ||
+      !first_sample || *first_sample <= 0 ||
       base::Time::FromMillisecondsSinceUnixEpoch(*first_sample) >
           navigation_start) {
     return std::nullopt;
   }
-  return *project;
+  return CommittedVibeDevPreviewProof{*project, generation_id, *process,
+                                      base::TimeTicks::Now()};
 }
 
 bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id,
-                           std::string_view request_id) {
-  if ((!request_id.empty() &&
-       (task_id.empty() || !IsVibeDevDiffRequestId(request_id))) ||
+                           bool show_preview,
+                           std::string_view diff_request_id) {
+  if ((show_preview && task_id.empty()) ||
+      (!diff_request_id.empty() &&
+       (show_preview || task_id.empty() ||
+        !IsVibeDevDiffRequestId(diff_request_id))) ||
       !SharesProjectScope(source, source, session)) {
     return false;
   }
@@ -334,7 +348,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   base::WeakPtr<content::WebContents> target_contents;
   if (!owner) {
     const GURL url = startup::VibeDevStudioDestination(
-        startup::VibeDevProjectUrl(project_id, {}), task_id, request_id);
+        startup::VibeDevProjectUrl(project_id, {}), task_id, show_preview,
+        diff_request_id);
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -353,7 +368,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     }
     if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
       if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
-                                               task_id, request_id)) {
+                                               task_id, show_preview,
+                                               diff_request_id)) {
         return false;
       }
     } else {
@@ -364,7 +380,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       if (!task_id.empty()) {
         // Keep the Studio variant and other selectors when changing the run.
         const GURL target = startup::VibeDevStudioDestination(
-            entry->GetURL(), task_id, request_id);
+            entry->GetURL(), task_id, show_preview, diff_request_id);
         if (target != entry->GetURL()) {
           content::NavigationController::LoadURLParams params(target);
           params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;

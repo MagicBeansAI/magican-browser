@@ -255,31 +255,49 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
   const GURL project_url = net::AppendQueryParameter(url, "project", project);
-  return VibeDevStudioDestination(project_url, task, /*request_id=*/{});
+  return VibeDevStudioDestination(project_url, task, /*show_preview=*/false);
 }
 
 GURL VibeDevStudioDestination(const GURL& studio,
                               std::string_view task,
-                              std::string_view request_id) {
+                              bool show_preview,
+                              std::string_view diff_request_id) {
   if (task.empty()) {
     return studio;
   }
-  const GURL target = net::AppendOrReplaceQueryParameter(studio, "task", task);
-  if (!request_id.empty()) {
-    const GURL diff =
-        net::AppendOrReplaceQueryParameter(target, "diff", request_id);
-    // A repeated click in the packaged bar is a fresh landing in the same
-    // pinned tab, even when the project, run and change set are unchanged.
+  const GURL run_url =
+      net::AppendOrReplaceQueryParameter(studio, "task", task);
+  if (show_preview) {
+    // An explicit Preview takes precedence over a previous Diff landing.
+    const GURL without_diff =
+        net::AppendOrReplaceQueryParameter(run_url, "diff", std::nullopt);
+    const GURL preview =
+        net::AppendOrReplaceQueryParameter(without_diff, "stage", "preview");
+    return net::AppendOrReplaceQueryParameter(
+        preview, "n", base::UnguessableToken::Create().ToString());
+  }
+  std::string stage;
+  const bool had_preview =
+      net::GetValueForKeyInQuery(run_url, "stage", &stage) && stage == "preview";
+  const GURL without_preview = had_preview
+      ? net::AppendOrReplaceQueryParameter(run_url, "stage", std::nullopt)
+      : run_url;
+  if (!diff_request_id.empty()) {
+    const GURL diff = net::AppendOrReplaceQueryParameter(
+        without_preview, "diff", diff_request_id);
+    // A repeated click is a fresh landing in the same pinned Studio tab.
     return net::AppendOrReplaceQueryParameter(
         diff, "n", base::UnguessableToken::Create().ToString());
   }
-  std::string previous_diff;
-  if (!net::GetValueForKeyInQuery(target, "diff", &previous_diff)) {
-    return target;
+  std::string old_diff;
+  const bool had_diff = net::GetValueForKeyInQuery(run_url, "diff", &old_diff);
+  if (!had_preview && !had_diff) {
+    return run_url;
   }
-  const GURL cleared =
-      net::AppendOrReplaceQueryParameter(target, "diff", std::nullopt);
-  return net::AppendOrReplaceQueryParameter(cleared, "n", std::nullopt);
+  const GURL ordinary = had_diff
+      ? net::AppendOrReplaceQueryParameter(without_preview, "diff", std::nullopt)
+      : without_preview;
+  return net::AppendOrReplaceQueryParameter(ordinary, "n", std::nullopt);
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -316,7 +334,8 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
                                 std::string_view task,
-                                std::string_view request_id) {
+                                bool show_preview,
+                                std::string_view diff_request_id) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -331,7 +350,7 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
   GURL target = VibeDevStudioDestination(
       entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
-      request_id);
+      show_preview, diff_request_id);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;

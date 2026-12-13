@@ -16,6 +16,9 @@
 
 namespace magican::settings_ui {
 
+// macOS versions with per-app control grants separate from Accessibility.
+bool ControlPolicyHasSeparateAppGrants();
+
 struct CuaDriverPermissions {
   bool accessibility;
   bool screen_recording;

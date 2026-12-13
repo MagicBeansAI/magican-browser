@@ -62,6 +62,7 @@ class MagicanNotifiersView : public views::WebView,
                    bool presentation);
   void InvalidatePage();
   void SetStartupPublishersSuspended(bool suspended);
+  void SetStartupPeerExpected(bool expected);
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
@@ -85,6 +86,10 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
+  void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
+  bool SetRunsAttention(const content::RenderFrameHost& frame,
+                        uint32_t revision,
+                        bool active);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
@@ -131,6 +136,7 @@ class MagicanNotifiersView : public views::WebView,
 
   const bool profile_publishers_allowed_;
   bool startup_publishers_suspended_ = false;
+  bool startup_peer_expected_ = false;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
@@ -149,6 +155,7 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
+  base::RepeatingCallback<void(bool)> runs_attention_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
                                    const std::string&)>

@@ -84,6 +84,8 @@ base::DictValue Snapshot(
                      .Set("id", row.id)
                      .Set("display_name", row.label)
                      .Set("sign_in_set", row.sign_in_set)
+                     // The generation the person saw; a sign-in change names it.
+                     .Set("generation", row.generation)
                      .Set("color_rgb", static_cast<int>(row.color_rgb))
                      .Set("display_order", static_cast<int>(rows.size()))
                      .Set("is_default", row.id == "default");
@@ -265,6 +267,181 @@ void StartRestore(MenuOwner owner,
   }
 }
 
+// The replacement window is confirmed (or not) before the menu reports success
+// or closes. On failure the stale window, this menu and the confirmed request
+// all stay, so the same request id can be retried.
+void FinishDetachReopen(MenuOwner owner,
+                        content::WeakDocumentPtr document,
+                        WorkspaceMenuReply reply,
+                        bool reopened) {
+  const bool current = owner.IsCurrent(document.AsRenderFrameHostIfValid());
+  if (!reopened) {
+    if (current) {
+      std::move(reply).Run(Failed(
+          "This workspace now has its own sign-ins, but its new window did "
+          "not open. Try again; this window stays open until it does."));
+    }
+    return;
+  }
+  if (current) {
+    std::move(reply).Run(Success());
+  }
+  if (owner.widget) {
+    owner.widget->Close();
+  }
+}
+
+// Settles exactly `request_id`, the request this round trip sent, never
+// whatever the window holds by then.
+void FinishDetach(MenuOwner owner,
+                  content::WeakDocumentPtr document,
+                  std::string request_id,
+                  WorkspaceMenuReply reply,
+                  startup::WorkspaceMenuDetach detached) {
+  const bool receipt_ok =
+      detached.status == 200 && detached.receipt && owner.session &&
+      startup::IsReceiptForDetach(owner.session->workspace(),
+                                  *detached.receipt);
+  if (!receipt_ok) {
+    const bool refused = detached.status == 400 || detached.status == 404 ||
+                         detached.status == 409;
+    // Without a receipt the engine may still have committed, so the window
+    // keeps the confirmed request for an exact retry.
+    if (owner.window) {
+      SettleWorkspaceDetach(*owner.window, request_id,
+                            refused
+                                ? startup::WorkspaceDetachOutcome::kRefused
+                                : startup::WorkspaceDetachOutcome::kNoReceipt);
+    }
+    std::move(reply).Run(Failed(
+        detached.status == 409
+            ? "This workspace's sign-ins changed. Close the menu, reopen it "
+              "and try again."
+            : detached.status == 400 || detached.status == 404
+                  ? "This workspace cannot use its own sign-ins from here."
+                  : "The engine could not finish that. Try again; the request "
+                    "is safe to repeat."));
+    return;
+  }
+  // The engine has already committed the new set, so reopen even if the menu
+  // document went away. The menu replies and closes only after a window on the
+  // new set is open.
+  auto window = owner.window;
+  if (!window) {
+    return;
+  }
+  ReopenWorkspaceAfterDetach(
+      *window, std::move(request_id), std::move(*detached.receipt),
+      base::BindOnce(&FinishDetachReopen, std::move(owner), document,
+                     std::move(reply)));
+}
+
+void StartDetach(MenuOwner owner,
+                 content::WeakDocumentPtr document,
+                 std::string id,
+                 std::string request_id,
+                 std::string expected_generation,
+                 std::string expected_sign_in_set,
+                 WorkspaceMenuReply reply,
+                 std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Workspace authorization is unavailable."));
+    return;
+  }
+  const auto row =
+      std::ranges::find(roster->rows, id, &startup::WorkspaceRow::id);
+  if (row == roster->rows.end() || row->generation != expected_generation) {
+    std::move(reply).Run(Failed(
+        "This workspace's sign-ins changed. Close the menu, reopen it and "
+        "try again."));
+    return;
+  }
+  // Only the window's own binding is ever sent, so replaying the recorded
+  // request below is exactly what this confirmation asked for.
+  if (!owner.session || owner.session->workspace().id != id ||
+      owner.session->workspace().generation != expected_generation ||
+      owner.session->workspace().sign_in_set != expected_sign_in_set) {
+    std::move(reply).Run(Failed(
+        "This workspace's sign-ins changed. Close the menu, reopen it and "
+        "try again."));
+    return;
+  }
+  // Recorded before the engine call, against the window's own binding, so a
+  // lost response or a failed reopen can still be recovered with that id. One
+  // unresolved request per window: while it runs nothing else is sent, and
+  // afterwards a later confirmation replays it (same workspace, generation and
+  // previous set, which the caller already checked against the binding)
+  // instead of replacing it, so its receipt is never lost.
+  auto window = owner.window;
+  auto authorized = AuthorizeWorkspaceDetach(*window, std::move(request_id));
+  if (!authorized) {
+    std::move(reply).Run(
+        Failed("A sign-in change from this window is still running. Wait for "
+               "it to finish, then try again."));
+    return;
+  }
+  auto sent_id = authorized->request_id;
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::DetachWorkspaceSignInsFromMenu,
+                         std::move(*roster), std::move(authorized->binding.id),
+                         authorized->request_id,
+                         std::move(authorized->binding.generation),
+                         std::move(authorized->binding.sign_in_set)),
+          base::BindOnce(&FinishDetach, std::move(owner), document, sent_id,
+                         std::move(task_reply)))) {
+    // Nothing reached the engine: end this round trip, keep the request.
+    if (window) {
+      SettleWorkspaceDetach(*window, sent_id,
+                            startup::WorkspaceDetachOutcome::kNoReceipt);
+    }
+    std::move(refused_reply)
+        .Run(Failed("The sign-in change could not start. Try again."));
+  }
+}
+
+// The menu of a window whose general roster read was refused. If the window
+// holds a confirmed detach and its row has already moved to another set,
+// replay exactly that request: with the row moved, the engine can only return
+// the stored receipt or refuse (workspace_registry.rs:569-584), and the old
+// window closes only after the new one is open.
+void ResumeDetach(MenuOwner owner,
+                  content::WeakDocumentPtr document,
+                  startup::AuthorizedWorkspaceDetach authorized,
+                  WorkspaceMenuReply reply,
+                  std::optional<WorkspaceRoster> roster) {
+  const bool moved =
+      roster && std::ranges::any_of(roster->rows, [&](const auto& row) {
+        return startup::IsDetachRecoveryRow(authorized, row) &&
+               row.sign_in_set != authorized.binding.sign_in_set;
+      });
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !moved) {
+    std::move(reply).Run(
+        Failed("Workspaces could not load. Refresh the menu to try again."));
+    return;
+  }
+  auto binding = std::move(authorized.binding);
+  StartDetach(
+      std::move(owner), document, std::move(binding.id),
+      std::move(authorized.request_id), std::move(binding.generation),
+      std::move(binding.sign_in_set),
+      base::BindOnce(
+          [](WorkspaceMenuReply reply, base::DictValue result) {
+            // This document asked for a roster, not a sign-in change.
+            std::move(reply).Run(
+                result.FindBool("ok").value_or(false)
+                    ? Failed("This workspace now uses its own sign-ins and has "
+                             "reopened on them.")
+                    : std::move(result));
+          },
+          std::move(reply)),
+      std::move(roster));
+}
+
 void FinishCircleRead(MenuOwner owner,
                       content::WeakDocumentPtr document,
                       const WorkspaceRoster& roster,
@@ -323,6 +500,19 @@ void InvokeMenu(MenuOwner owner,
                std::optional<WorkspaceRoster> roster) {
               if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
                   !roster || !CanUseRoster(owner, *roster)) {
+                auto authorized =
+                    !roster &&
+                            owner.IsCurrent(document.AsRenderFrameHostIfValid())
+                        ? AuthorizedDetachForWindow(*owner.window)
+                        : std::nullopt;
+                if (authorized) {
+                  auto window = owner.window;
+                  ReadWorkspaceRosterForDetach(
+                      *window, base::BindOnce(&ResumeDetach, std::move(owner),
+                                              document, std::move(*authorized),
+                                              std::move(reply)));
+                  return;
+                }
                 std::move(reply).Run(
                     Failed("Workspaces could not load. Refresh the menu to try "
                            "again."));
@@ -417,6 +607,47 @@ void InvokeMenu(MenuOwner owner,
         *window,
         base::BindOnce(&StartRestore, std::move(owner), document, *id,
                        *generation, std::move(reply)));
+    return;
+  }
+  if (*action == "detach") {
+    const auto* id = args.FindString("workspace");
+    const auto* request_id = args.FindString("request_id");
+    const auto* generation = args.FindString("expected_generation");
+    const auto* sign_in_set = args.FindString("expected_sign_in_set");
+    if (!id || !request_id || !generation || !sign_in_set ||
+        args.size() != 5 || id->empty() || id->size() > 32 ||
+        *id == "default" ||
+        !base::Uuid::ParseLowercase(*request_id).is_valid() ||
+        generation->empty() || generation->size() > 64 ||
+        sign_in_set->empty() || sign_in_set->size() > 32) {
+      std::move(reply).Run(Failed("Invalid sign-in change."));
+      return;
+    }
+    // Only the open workspace window, and only the row it was opened on: a
+    // window already bound to an older generation or set refuses here.
+    if (!owner.session || owner.session->workspace().id != *id ||
+        owner.session->workspace().generation != *generation ||
+        owner.session->workspace().sign_in_set != *sign_in_set) {
+      std::move(reply).Run(Failed(
+          "This workspace's sign-ins changed. Close the menu, reopen it and "
+          "try again."));
+      return;
+    }
+    auto window = owner.window;
+    const auto authorized = AuthorizedDetachForWindow(*window);
+    auto start = base::BindOnce(&StartDetach, std::move(owner), document, *id,
+                                *request_id, *generation, *sign_in_set,
+                                std::move(reply));
+    // Only an exact retry of the request this window already sent may read a
+    // roster whose row moved to the new set; every other request keeps the
+    // general stale-window guard (CanUseWorkspaceRoster).
+    if (authorized &&
+        startup::IsAuthorizedDetachRetry(*authorized, *request_id, *id,
+                                         *generation, *sign_in_set)) {
+      ReadWorkspaceRosterForDetach(*window, std::move(start));
+    } else {
+      ReadWorkspaceMenu(*window, std::move(start));
+    }
     return;
   }
   if (*action == "activate") {
