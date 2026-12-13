@@ -215,6 +215,11 @@ interface ComposerClient {
   // acknowledges the floor handoff.
   OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
                   string principal, string workspace, int64 expires_at_ms);
+  // The exact First Days draft. An older UI can ignore this event and the
+  // originating Feed then retains custody. This event never submits the draft.
+  OnFeedDraft(string request_id, ComposerMode mode, string text,
+              string tab_revision, string principal, string workspace,
+              int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

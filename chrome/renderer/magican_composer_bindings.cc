@@ -975,6 +975,25 @@ void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
+void ComposerBindings::OnFeedDraft(const std::string& request_id,
+                                   mojom::ComposerMode mode,
+                                   const std::string& text,
+                                   const std::string& tab_revision,
+                                   const std::string& principal,
+                                   const std::string& workspace,
+                                   int64_t expires_at_ms) {
+  Call(listener_, "feedDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
