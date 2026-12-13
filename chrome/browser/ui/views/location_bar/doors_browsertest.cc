@@ -110,7 +110,7 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   magican::DoorsHost::Show(browser());
   magican::DoorsHost* host = magican::DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(host);
-  EXPECT_EQ(host->document_url_for_testing().path(), "/doors");
+  EXPECT_EQ(host->document_url_for_testing().path(), "/home");
   EXPECT_TRUE(host->document_url_for_testing().ref().empty());
   content::WebContents* doors = host->web_contents_for_testing();
   ASSERT_TRUE(doors);
@@ -118,7 +118,7 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   EXPECT_EQ(magican::DoorsHost::kFrameName,
             content::EvalJs(doors, "window.name"));
   EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(doors->GetLastCommittedURL()));
-  EXPECT_EQ(doors->GetLastCommittedURL().path(), "/doors");
+  EXPECT_EQ(doors->GetLastCommittedURL().path(), "/home");
   EXPECT_EQ(doors->GetLastCommittedURL().ref().find("focus-loom"),
             std::string::npos);
   EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
@@ -134,9 +134,9 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
 }
 
-// A route opens a new Magican tab and leaves the http tab and the panel.
-// A later focus-loom is the one path that moves the panel to /loom.
-IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, RouteThenTrustedWorkFocusesLoom) {
+// A Home route stays in its native host; the active browser tab and side panel
+// remain where the user left them.
+IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeRouteKeepsActiveBrowserTab) {
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL page = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
@@ -151,29 +151,15 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, RouteThenTrustedWorkFocusesLoom) {
   ASSERT_TRUE(content::WaitForLoadStop(doors));
 
   const int tabs_before = browser()->GetTabStripModel()->count();
-  ASSERT_TRUE(content::ExecJs(
-      doors, "location.assign('#open=' + encodeURIComponent('/work'));"));
-  ASSERT_TRUE(base::test::RunUntil([this, tabs_before] {
-    return browser()->GetTabStripModel()->count() > tabs_before;
+  ASSERT_TRUE(content::ExecJs(doors, "location.assign('/work');"));
+  ASSERT_TRUE(base::test::RunUntil([host] {
+    return host->web_contents_for_testing()->GetVisibleURL().path() == "/work";
   }));
+  EXPECT_EQ(browser()->GetTabStripModel()->count(), tabs_before);
   EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
-  bool http_tab_remains = false;
-  TabStripModel* model = browser()->GetTabStripModel();
-  for (int i = 0; i < model->count(); ++i) {
-    tabs::TabInterface* tab = model->GetTabAtIndex(i);
-    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
-    if (contents && contents->GetLastCommittedURL() == page) {
-      http_tab_remains = true;
-    }
-  }
-  EXPECT_TRUE(http_tab_remains);
-
-  ASSERT_TRUE(content::ExecJs(doors, "location.assign('#focus-loom');"));
-  ASSERT_TRUE(base::test::RunUntil([this] {
-    return coordinator_->CommittedPanelUrlForTesting().path() == "/loom";
-  }));
-  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
-      coordinator_->CommittedPanelUrlForTesting()));
+  EXPECT_EQ(
+      browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
+      page);
 }
 
 }  // namespace
