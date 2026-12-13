@@ -294,9 +294,21 @@ void InProcessImporterBridge::MaybeRecordLedger() {
     chromium_run_.clean_items &= ~user_data_importer::HISTORY;
   }
   writer_->RecordChromiumImport(chromium_source_key_, chromium_run_);
+  if (notify_end_pending_) {
+    if (history_write_failed_) {
+      host_->NotifyImportItemFailed(user_data_importer::HISTORY,
+                                    importer::ImportItemError::kSourceUnreadable);
+    }
+    host_->NotifyImportEnded();
+  }
 }
 
 void InProcessImporterBridge::NotifyEnded() {
+  if (!chromium_source_key_.empty() && import_finished_ &&
+      pending_history_writes_ > 0) {
+    notify_end_pending_ = true;
+    return;
+  }
   host_->NotifyImportEnded();
 }
 

@@ -39,6 +39,8 @@ inline constexpr char kMagicanLegacyWorkspaceImports[] =
     "magican.legacy_workspace_imports";
 inline constexpr char kMagicanWorkspaceProfiles[] =
     "magican.workspaces.sign_in_profiles";
+inline constexpr char kMagicanSignInMigrationCompletions[] =
+    "magican.workspaces.sign_in_migration_completions";
 inline constexpr char kMagicanNoAiSites[] = "magican.privacy.no_ai_sites";
 // Host suffixes Everyday Magic never sends. The admin list is the same
 // shape; a policy can set that pref name later. Entries are not fetched.

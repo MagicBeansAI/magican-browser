@@ -79,6 +79,7 @@ struct WorkspaceSignInMigration {
   int status = 0;
   std::string workspace;
   std::string share_with;
+  std::string workspace_generation;
   std::string previous_set;
   std::string current_set;
   std::string purge_after;

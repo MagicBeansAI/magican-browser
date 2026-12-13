@@ -119,6 +119,7 @@ class InProcessImporterBridge : public ImporterBridge {
   int pending_history_writes_ = 0;
   bool history_write_failed_ = false;
   bool import_finished_ = false;
+  bool notify_end_pending_ = false;
   bool ledger_recorded_ = false;
   uint16_t failed_items_ = 0;
 };

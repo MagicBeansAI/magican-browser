@@ -206,10 +206,33 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
     std::string_view workspace_id,
     std::string_view share_with,
     std::string body) {
-  if (!IsWorkspaceRosterCurrent(roster) ||
-      !WorkspaceSignInConfirmationMatchesRows(roster, workspace_id, share_with,
-                                              body)) {
+  if (!IsWorkspaceRosterCurrent(roster)) {
     return {};
+  }
+  if (!WorkspaceSignInConfirmationMatchesRows(roster, workspace_id, share_with,
+                                              body)) {
+    const auto source = std::ranges::find(roster.rows, workspace_id,
+                                          &WorkspaceRow::id);
+    const auto target = std::ranges::find(roster.rows, share_with,
+                                          &WorkspaceRow::id);
+    auto confirmation = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+    const auto* previous = confirmation
+                               ? confirmation->FindString("expected_source_set")
+                               : nullptr;
+    if (source == roster.rows.end() || target == roster.rows.end() || !previous) {
+      return {};
+    }
+    const auto migrations = ReadWorkspaceSignInMigrations(roster);
+    const auto migration = std::ranges::find_if(
+        migrations, [&](const WorkspaceSignInMigration& candidate) {
+          return candidate.workspace == source->id &&
+                 candidate.share_with == target->id &&
+                 candidate.previous_set == *previous &&
+                 candidate.current_set == target->sign_in_set;
+        });
+    return migration == migrations.end()
+               ? WorkspaceSignInMigration{}
+               : *migration;
   }
   const auto source = std::ranges::find(roster.rows, workspace_id,
                                         &WorkspaceRow::id);
@@ -230,7 +253,7 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
                          "/sign-in-set"})),
                     std::move(body));
   if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
-    return WorkspaceSignInMigration{reply ? reply->status : 0, "", "", "", "", ""};
+    return WorkspaceSignInMigration{reply ? reply->status : 0, "", "", "", "", "", ""};
   }
   auto object = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
   auto migration = object ? object->FindDict("migration") : nullptr;
@@ -246,10 +269,10 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
       *previous != source->sign_in_set || !current ||
       *current != target->sign_in_set || !share || *share != target->id ||
       !purge || purge->empty()) {
-    return WorkspaceSignInMigration{reply->status, "", "", "", "", ""};
+    return WorkspaceSignInMigration{reply->status, "", "", "", "", "", ""};
   }
-  return WorkspaceSignInMigration{reply->status, *workspace, *share, *previous,
-                                  *current, *purge};
+  return WorkspaceSignInMigration{reply->status, *workspace, *share, *generation,
+                                  *previous, *current, *purge};
 }
 
 std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
@@ -267,7 +290,7 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
     return {};
   }
   auto reply = Send(*login, "GET",
-                    roster.engine.Resolve("/api/magician/v2/sign-in-migrations"),
+                    roster.engine.Resolve("/workspaces/sign-in-migrations"),
                     {});
   auto rows = reply && reply->status == 200
                   ? base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC)
@@ -287,7 +310,7 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
     const auto* purge = migration ? migration->FindString("purge_after") : nullptr;
     if (workspace && generation && previous && current && share && purge) {
       migrations.push_back(WorkspaceSignInMigration{
-          200, *workspace, *share, *previous, *current, *purge});
+          200, *workspace, *share, *generation, *previous, *current, *purge});
     }
   }
   return migrations;

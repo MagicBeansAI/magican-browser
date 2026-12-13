@@ -37,7 +37,8 @@ void MigrateWorkspaceSignIns(
     BrowserWindowInterface& source,
     startup::WorkspaceRoster roster,
     startup::WorkspaceSignInMigration migration,
-    base::OnceCallback<void(bool)> on_migrated);
+    base::OnceCallback<void(bool)> on_migrated,
+    base::FilePath source_profile_path = {});
 bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                                 const ui::Accelerator& accelerator);
 

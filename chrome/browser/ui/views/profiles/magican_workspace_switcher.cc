@@ -1011,15 +1011,25 @@ void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
                               std::move(on_restored)}));
 }
 
+std::string SignInMigrationKey(std::string_view principal,
+                               const startup::WorkspaceSignInMigration& migration) {
+  return base::StrCat({principal, "/", migration.workspace, "/",
+                       migration.workspace_generation});
+}
+
 class SignInImportObserver : public importer::ImporterProgressObserver {
  public:
   SignInImportObserver(base::WeakPtr<BrowserWindowInterface> source,
                        WorkspaceRoster roster,
-                       std::string workspace_id,
+                       startup::WorkspaceSignInMigration migration,
+                       base::FilePath source_path,
+                       base::FilePath target_path,
                        base::OnceCallback<void(bool)> on_migrated)
       : source_(std::move(source)),
         roster_(std::move(roster)),
-        workspace_id_(std::move(workspace_id)),
+        migration_(std::move(migration)),
+        source_path_(std::move(source_path)),
+        target_path_(std::move(target_path)),
         on_migrated_(std::move(on_migrated)) {}
 
   void ImportStarted() override {}
@@ -1035,13 +1045,53 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
   }
   void ImportEnded() override {
     if (!failed_ && source_ && !source_->IsDeleteScheduled()) {
-      ActivateWorkspace(*source_, std::move(roster_), std::move(workspace_id_));
-      std::move(on_migrated_).Run(true);
+      auto* local = g_browser_process->local_state();
+      const auto key = SignInMigrationKey(roster_.login_scope.principal, migration_);
+      {
+        ScopedDictPrefUpdate completions(local,
+                                         prefs::kMagicanSignInMigrationCompletions);
+        completions->Set(
+            key, base::DictValue()
+                     .Set("workspace", migration_.workspace)
+                     .Set("workspace_generation", migration_.workspace_generation)
+                     .Set("share_with", migration_.share_with)
+                     .Set("previous_set", migration_.previous_set)
+                     .Set("current_set", migration_.current_set)
+                     .Set("purge_after", migration_.purge_after)
+                     .Set("source_path", source_path_.AsUTF8Unsafe())
+                     .Set("target_path", target_path_.AsUTF8Unsafe()));
+      }
+      local->CommitPendingWrite(base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> source,
+             WorkspaceRoster roster,
+             startup::WorkspaceSignInMigration migration,
+             base::OnceCallback<void(bool)> on_migrated) {
+            {
+              ScopedDictPrefUpdate completions(
+                  g_browser_process->local_state(),
+                  prefs::kMagicanSignInMigrationCompletions);
+              auto* record = completions->FindDict(
+                  SignInMigrationKey(roster.login_scope.principal, migration));
+              if (record) {
+                record->Set("committed", true);
+              }
+            }
+            g_browser_process->local_state()->CommitPendingWrite(base::DoNothing());
+            if (source && !source->IsDeleteScheduled()) {
+              ActivateWorkspace(*source, std::move(roster),
+                                std::move(migration.workspace));
+              std::move(on_migrated).Run(true);
+            }
+          },
+          source_, std::move(roster_), std::move(migration_),
+          std::move(on_migrated_)));
     } else {
       std::move(on_migrated_).Run(false);
     }
     auto& observers = PendingImports();
-    const auto it = std::ranges::find(observers, this, &SignInImportObserver*);
+    const auto it = std::ranges::find_if(observers, [this](const auto& observer) {
+      return observer.get() == this;
+    });
     if (it != observers.end()) {
       observers.erase(it);
     }
@@ -1057,7 +1107,9 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
  private:
   base::WeakPtr<BrowserWindowInterface> source_;
   WorkspaceRoster roster_;
-  std::string workspace_id_;
+  startup::WorkspaceSignInMigration migration_;
+  base::FilePath source_path_;
+  base::FilePath target_path_;
   base::OnceCallback<void(bool)> on_migrated_;
   bool failed_ = false;
 };
@@ -1066,7 +1118,8 @@ void MigrateWorkspaceSignIns(
     BrowserWindowInterface& source,
     startup::WorkspaceRoster roster,
     startup::WorkspaceSignInMigration migration,
-    base::OnceCallback<void(bool)> on_migrated) {
+    base::OnceCallback<void(bool)> on_migrated,
+    base::FilePath source_profile_path) {
   const auto row = std::ranges::find(roster.rows, migration.workspace,
                                      &WorkspaceRow::id);
   const auto target = std::ranges::find(roster.rows, migration.share_with,
@@ -1074,7 +1127,7 @@ void MigrateWorkspaceSignIns(
   auto* manager = g_browser_process ? g_browser_process->profile_manager()
                                     : nullptr;
   const auto source_session = startup::WorkspaceSessionForWindow(source);
-  const bool source_is_current =
+  const bool source_is_current = !source_profile_path.empty() ||
       source.GetProfile()->GetPath() == roster.login_owner.path ||
       (source_session && source_session->workspace().id == migration.workspace);
   if (migration.status != 200 || row == roster.rows.end() ||
@@ -1097,12 +1150,14 @@ void MigrateWorkspaceSignIns(
     std::move(on_migrated).Run(false);
     return;
   }
-  const auto source_path = source.GetProfile()->GetPath();
+  const auto source_path = source_profile_path.empty()
+                               ? source.GetProfile()->GetPath()
+                               : std::move(source_profile_path);
   const auto principal = roster.login_scope.principal;
   row->sign_in_set = migration.current_set;
   auto observer = std::make_unique<SignInImportObserver>(
-      source.GetWeakPtr(), std::move(roster), migration.workspace,
-      std::move(on_migrated));
+      source.GetWeakPtr(), std::move(roster), std::move(migration), source_path,
+      *target_path, std::move(on_migrated));
   auto* observer_ptr = observer.get();
   SignInImportObserver::PendingImports().push_back(std::move(observer));
   manager->LoadProfileByPath(
@@ -1144,6 +1199,60 @@ void MigrateWorkspaceSignIns(
           },
           source_path, std::move(principal), source.GetWeakPtr(),
           std::move(migration), observer_ptr));
+}
+
+void ResumeSignInMigrations(base::WeakPtr<BrowserWindowInterface> source,
+                            WorkspaceRoster roster) {
+  auto worker_roster = roster;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&startup::ReadWorkspaceSignInMigrations,
+                     std::move(worker_roster)),
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> source,
+             WorkspaceRoster roster,
+             const std::vector<startup::WorkspaceSignInMigration>& migrations) {
+            auto* manager = g_browser_process
+                                ? g_browser_process->profile_manager()
+                                : nullptr;
+            if (!source || !manager) {
+              return;
+            }
+            const auto& completions = g_browser_process->local_state()->GetDict(
+                prefs::kMagicanSignInMigrationCompletions);
+            for (const auto& migration : migrations) {
+              if (completions.contains(SignInMigrationKey(
+                      roster.login_scope.principal, migration))) {
+                continue;
+              }
+              const auto row = std::ranges::find(roster.rows, migration.workspace,
+                                                 &WorkspaceRow::id);
+              const auto target = std::ranges::find(roster.rows,
+                                                    migration.share_with,
+                                                    &WorkspaceRow::id);
+              if (row == roster.rows.end() || target == roster.rows.end() ||
+                  row->generation != migration.workspace_generation ||
+                  row->sign_in_set != migration.current_set ||
+                  target->sign_in_set != migration.current_set) {
+                continue;
+              }
+              const auto source_path = MappedSignInProfile(
+                  g_browser_process->local_state()->GetDict(
+                      prefs::kMagicanWorkspaceProfiles),
+                  base::StrCat({roster.login_scope.principal, "/",
+                                migration.previous_set}),
+                  manager->user_data_dir());
+              if (!source_path) {
+                continue;
+              }
+              MigrateWorkspaceSignIns(*source, std::move(roster), migration,
+                                      base::BindOnce([](bool) {}), *source_path);
+              return;
+            }
+          },
+          std::move(source), std::move(roster)));
 }
 
 void PurgeExpiredSignInProfiles(WorkspaceRoster roster) {
@@ -1188,6 +1297,27 @@ void PurgeExpiredSignInProfiles(WorkspaceRoster roster) {
                                 migration.previous_set}),
                   manager->user_data_dir());
               if (!path || *path == roster.login_owner.path) {
+                continue;
+              }
+              const auto target_path = MappedSignInProfile(
+                  g_browser_process->local_state()->GetDict(
+                      prefs::kMagicanWorkspaceProfiles),
+                  base::StrCat({roster.login_scope.principal, "/",
+                                migration.current_set}),
+                  manager->user_data_dir());
+              const auto& completions =
+                  g_browser_process->local_state()->GetDict(
+                      prefs::kMagicanSignInMigrationCompletions);
+              const auto* completion = completions.FindDict(
+                  SignInMigrationKey(roster.login_scope.principal, migration));
+              const auto* completed_source =
+                  completion ? completion->FindString("source_path") : nullptr;
+              const auto* completed_target =
+                  completion ? completion->FindString("target_path") : nullptr;
+              if (!target_path || !completed_source || !completed_target ||
+                  completion->FindBool("committed") != true ||
+                  *completed_source != path->AsUTF8Unsafe() ||
+                  *completed_target != target_path->AsUTF8Unsafe()) {
                 continue;
               }
               bool in_use = false;
@@ -1245,6 +1375,7 @@ void ReadWorkspaceMenu(
                   std::move(reply).Run(std::nullopt);
                   return;
                 }
+                ResumeSignInMigrations(window, *roster);
                 PurgeExpiredSignInProfiles(*roster);
                 std::move(reply).Run(std::move(roster));
               },
