@@ -234,6 +234,8 @@
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/thread_pool.h"
+#include "base/timer/wall_clock_timer.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -285,8 +287,10 @@ BrowserWindowInterface* FindWorkspaceSettingsWindow(content::WebUI& ui) {
 // A profile-wide WebUIDataSource cannot establish that a particular window can
 // use Settings › You. Keep the stock entry until this document proves its own
 // route, and restore it on authority loss, tab moves or visibility changes.
-class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler,
-                                            public content::WebContentsObserver {
+class WorkspaceSettingsPresentationHandler
+    : public content::WebUIMessageHandler,
+      public content::WebContentsObserver,
+      public magican::settings::EngineRouteObserver {
  public:
   WorkspaceSettingsPresentationHandler() = default;
   ~WorkspaceSettingsPresentationHandler() override { StopObserving(); }
@@ -301,6 +305,7 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
  private:
   void OnJavascriptAllowed() override {
     Observe(web_ui()->GetWebContents());
+    magican::settings::AddEngineRouteObserver(this);
     startup_listener_ = magican::startup::GetStartupSession().AddListener(
         base::BindRepeating(
             &WorkspaceSettingsPresentationHandler::OnAuthorityChanged,
@@ -334,6 +339,7 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
 
   void StopObserving() {
     if (startup_listener_) {
+      magican::settings::RemoveEngineRouteObserver(this);
       magican::startup::GetStartupSession().RemoveListener(startup_listener_);
       startup_listener_ = 0;
     }
@@ -341,6 +347,7 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
     detach_listener_ = {};
     insert_listener_ = {};
     Observe(nullptr);
+    readiness_expiry_.Stop();
     weak_factory_.InvalidateWeakPtrs();
     ++revision_;
   }
@@ -359,7 +366,10 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
     }
   }
 
+  void OnEngineRouteChanged(uint64_t revision) override { Invalidate(true); }
+
   void Invalidate(bool refresh) {
+    readiness_expiry_.Stop();
     ++revision_;
     if (IsJavascriptAllowed()) {
       FireWebUIListener("magican-workspace-settings-invalidated",
@@ -378,8 +388,9 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
       ResolveJavascriptCallback(args[0], base::Value(false));
       return;
     }
-    if (magican::startup::WorkspaceSessionForWindow(*window)) {
-      ResolveJavascriptCallback(args[0], base::Value(true));
+    if (const auto session =
+            magican::startup::WorkspaceSessionForWindow(*window)) {
+      ResolveReadiness(args[0], session->expiry());
       return;
     }
     if (magican::startup::RequiresWorkspaceWindowSession(*window)) {
@@ -420,9 +431,25 @@ class WorkspaceSettingsPresentationHandler : public content::WebUIMessageHandler
         !magican::startup::RequiresWorkspaceWindowSession(*window) && roster &&
         roster->login_scope.workspace == "default" &&
         magican::startup::IsWorkspaceRosterEpochCurrent(*roster);
-    ResolveJavascriptCallback(base::Value(callback), base::Value(ready));
+    ResolveReadiness(base::Value(callback),
+                     ready ? roster->login_expiry : base::Time());
   }
 
+  void ResolveReadiness(base::ValueView callback, base::Time expiry) {
+    const bool ready = expiry > base::Time::Now();
+    if (ready) {
+      // A continuously visible document gets its fallback back even if the
+      // credential simply expires without a sign-out event. Use wall time so
+      // sleep cannot postpone the deadline.
+      readiness_expiry_.Start(
+          FROM_HERE, expiry,
+          base::BindOnce(&WorkspaceSettingsPresentationHandler::Invalidate,
+                         weak_factory_.GetWeakPtr(), false));
+    }
+    ResolveJavascriptCallback(callback, base::Value(ready));
+  }
+
+  base::WallClockTimer readiness_expiry_;
   uint64_t revision_ = 0;
   uint64_t startup_listener_ = 0;
   base::CallbackListSubscription metadata_listener_;
@@ -474,6 +501,7 @@ void ForwardPersonalWorkspaceSettings(
       !WorkspaceSettingsRedirectEnabled(window->GetProfile()) ||
       magican::startup::RequiresWorkspaceWindowSession(*window) || !roster ||
       roster->login_scope.workspace != "default" ||
+      roster->login_expiry <= base::Time::Now() ||
       !magican::startup::IsWorkspaceRosterEpochCurrent(*roster)) {
     return;
   }
