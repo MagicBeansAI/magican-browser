@@ -26,7 +26,10 @@ source_set("drop_lite") {
   ]
   if (is_mac) {
     sources += [ "drop_lite_document_mac.mm" ]
-    deps += [ "//chrome/browser/magican/helpers:drop_speech" ]
+    deps += [
+      "//chrome/browser/magican/helpers:drop_speech",
+      "//chrome/browser/magican/menus",
+    ]
     frameworks = [
       "AppKit.framework",
       "AVFoundation.framework",
