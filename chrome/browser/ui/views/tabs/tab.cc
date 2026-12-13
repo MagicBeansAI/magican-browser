@@ -979,8 +979,8 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
   tab_style_views()->PaintTab(canvas);
   const auto* tab = tab_handle_.Get();
   if (tab && GetColorProvider()) {
-    magican::wheel::PaintTabOwnership(
-        *canvas, *tab, data_.wheel_driver, GetLocalBounds(),
+    wheel_chip_->PaintTabOwnership(
+        *canvas, *tab, GetLocalBounds(),
         icon_->GetVisible() ? icon_->GetMirroredBounds() : gfx::Rect(),
         *GetColorProvider());
   }
