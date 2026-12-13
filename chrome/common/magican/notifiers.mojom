@@ -30,6 +30,8 @@ struct NotifiersGeometry {
   // Bound or restoring Workspace windows cannot use the shared profile grant.
   bool profile_publishers_allowed;
   NotifiersCaptureState capture_state = kStopped;
+  // A managed startup Feed must answer for the current scope before publishing.
+  bool startup_peer_expected = false;
 };
 
 enum NotifiersCommand {

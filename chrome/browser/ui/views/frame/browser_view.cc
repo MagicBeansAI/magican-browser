@@ -7151,12 +7151,15 @@ void BrowserView::UpdateMagicanAccountChrome() {
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   using State = magican::startup::StartupSession::AcquisitionState;
   const State state = startup.acquisition_state(key);
-  const bool awaiting_custody =
+  const bool startup_peer_expected =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
-      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key);
+      startup.RequiresNativeCustody(key);
+  const bool awaiting_custody =
+      startup_peer_expected && !startup.VerifiedScope(key);
   const bool hidden = awaiting_custody &&
                       (state == State::kSignIn || state == State::kSignInAgain);
   if (notifiers_) {
+    notifiers_->SetStartupPeerExpected(startup_peer_expected);
     notifiers_->SetStartupPublishersSuspended(
         hidden || (awaiting_custody && state == State::kConnecting));
   }
