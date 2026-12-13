@@ -63,6 +63,7 @@ class TabContainer : public views::View,
   enum class TabAnimationStyle {
     kDefault,
     kOpen,
+    kMagicanArrival,
     kClose,
     kReorder,
     kActiveIndicator
@@ -72,8 +73,12 @@ class TabContainer : public views::View,
     std::unique_ptr<Tab> tab;
     int model_index;
     TabPinned pinned;
+    bool magican_arrival;
 
-    TabInsertionParams(std::unique_ptr<Tab> tab, int index, TabPinned pinned);
+    TabInsertionParams(std::unique_ptr<Tab> tab,
+                       int index,
+                       TabPinned pinned,
+                       bool magican_arrival = false);
     ~TabInsertionParams();
     TabInsertionParams(TabInsertionParams&& other) noexcept;
     TabInsertionParams& operator=(TabInsertionParams&& other) noexcept;
@@ -176,7 +181,8 @@ class TabContainer : public views::View,
   // before calling this and/or replace the animation for some tabs or group
   // views after calling this.
   void AnimateToIdealBounds(
-      TabAnimationStyle style = TabAnimationStyle::kDefault);
+      TabAnimationStyle style = TabAnimationStyle::kDefault,
+      Tab* arriving_tab = nullptr);
   void SetMagicanUpperDeckHeight(int height);
 
   // Returns true if any tabs are being animated by this TabContainer.
@@ -302,8 +308,8 @@ class TabContainer : public views::View,
   // mode.
   int CalculateAvailableWidthForTabs() const;
 
-  // Invoked from `AddTab` after the newly created tab has been inserted.
-  void StartInsertTabAnimation(int model_index);
+  // Invoked from AddTabs after the newly created tab has been inserted.
+  void StartInsertTabAnimation(int model_index, bool magican_arrival);
 
   void StartRemoveTabAnimation(Tab* tab, int former_model_index);
 
