@@ -62,7 +62,8 @@ std::optional<ExecutionControlAction> ParseExecutionControlAction(
 base::DictValue ExecutionControlParams(std::string_view request_id,
                                        std::string_view lane,
                                        std::string_view execution_id,
-                                       ExecutionControlAction action);
+                                       ExecutionControlAction action,
+                                       bool from_wheel = false);
 
 // Magican.setLaneStatus's `status` (contract v1 §4.5); nullopt for anything
 // else.
