@@ -33,6 +33,13 @@ void ReadWorkspaceMenu(
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);
+// After the engine detached `source`'s workspace onto a fresh sign-in set,
+// re-reads the roster, checks it shows exactly the receipt's workspace,
+// generation and new set, opens the workspace on that set and then closes the
+// stale window. A window that cannot be reopened is left open and refuses to
+// act, because its session still names the previous set.
+void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
+                                startup::DetachedSignInSet receipt);
 bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                                 const ui::Accelerator& accelerator);
 

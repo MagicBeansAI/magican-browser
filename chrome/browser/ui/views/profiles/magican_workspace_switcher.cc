@@ -1075,6 +1075,76 @@ void ActivateWorkspace(BrowserWindowInterface& source,
           [](TargetKey key) { PendingTargets().erase(key); }, key)));
 }
 
+void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
+                                startup::DetachedSignInSet receipt) {
+  auto session = startup::WorkspaceSessionForWindow(source);
+  if (!session || !WorkspaceSwitcherEnabled(source) ||
+      source.IsDeleteScheduled() ||
+      receipt.workspace != session->workspace().id ||
+      receipt.generation != session->workspace().generation ||
+      receipt.previous_sign_in_set != session->workspace().sign_in_set) {
+    return;
+  }
+  // The stale window's roster read is refused by CanUseWorkspaceRoster (its
+  // row now has the new set), so read through the window's own custody.
+  auto owner = session->roster().login_owner;
+  auto ticket = session->roster().ticket;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&startup::ReadWorkspaceRoster, std::move(owner),
+                     std::move(ticket)),
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> window,
+             scoped_refptr<startup::WorkspaceWindowSession> session,
+             startup::DetachedSignInSet receipt,
+             std::optional<WorkspaceRoster> roster) {
+            if (!window || window->IsDeleteScheduled() || !roster ||
+                startup::WorkspaceSessionForWindow(*window) != session ||
+                !startup::IsWorkspaceRosterEpochCurrent(*roster)) {
+              return;
+            }
+            const auto& enrolled = session->roster();
+            const auto row = std::ranges::find(
+                roster->rows, receipt.workspace, &WorkspaceRow::id);
+            if (enrolled.login_owner.path != roster->login_owner.path ||
+                enrolled.login_scope.principal !=
+                    roster->login_scope.principal ||
+                enrolled.engine != roster->engine ||
+                enrolled.route_revision != roster->route_revision ||
+                row == roster->rows.end() ||
+                !startup::IsDetachedWorkspaceRow(session->workspace(), *row,
+                                                 receipt)) {
+              return;
+            }
+            WorkspaceRow target = *row;
+            if (FocusOpenWorkspace(*roster, target)) {
+              window->GetWindow()->Close();
+              return;
+            }
+            const TargetKey key{roster->login_scope.principal, target.id};
+            if (!PendingTargets().insert(key).second) {
+              return;
+            }
+            // Runs when the launch finishes or is abandoned. The stale window
+            // closes only if the workspace is now open on the new set.
+            auto finish = base::ScopedClosureRunner(base::BindOnce(
+                [](TargetKey key, base::WeakPtr<BrowserWindowInterface> stale,
+                   WorkspaceRoster roster, WorkspaceRow target) {
+                  PendingTargets().erase(key);
+                  if (stale && !stale->IsDeleteScheduled() &&
+                      FocusOpenWorkspace(roster, target)) {
+                    stale->GetWindow()->Close();
+                  }
+                },
+                key, window, *roster, target));
+            ResolveSignInProfile(*window, std::move(*roster),
+                                 std::move(target), std::move(finish));
+          },
+          source.GetWeakPtr(), std::move(session), std::move(receipt)));
+}
+
 bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                                 const ui::Accelerator& accelerator) {
   const auto key = accelerator.key_code();

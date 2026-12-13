@@ -16,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
@@ -291,6 +292,81 @@ WorkspaceMenuRestore RestoreWorkspaceFromMenu(
     return WorkspaceMenuRestore{reply->status, ""};
   }
   return WorkspaceMenuRestore{reply->status, expected_generation};
+}
+
+std::optional<DetachedSignInSet> ParseDetachedSignInSet(std::string_view body) {
+  auto object = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* workspace = object ? object->FindString("workspace") : nullptr;
+  const auto* generation = object ? object->FindString("generation") : nullptr;
+  const auto* previous =
+      object ? object->FindString("previous_sign_in_set") : nullptr;
+  const auto* sign_in_set = object ? object->FindString("sign_in_set") : nullptr;
+  if (!object || object->size() != 4 || !workspace || !IsSlug(*workspace) ||
+      !generation || generation->empty() || generation->size() > 64 ||
+      !previous || !IsSlug(*previous) || !sign_in_set ||
+      !IsSlug(*sign_in_set) || *previous == *sign_in_set) {
+    return std::nullopt;
+  }
+  return DetachedSignInSet{*workspace, *generation, *previous, *sign_in_set};
+}
+
+bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
+                            const WorkspaceRow& row,
+                            const DetachedSignInSet& receipt) {
+  return before.id == receipt.workspace && row.id == receipt.workspace &&
+         before.generation == receipt.generation &&
+         row.generation == receipt.generation &&
+         before.sign_in_set == receipt.previous_sign_in_set &&
+         row.sign_in_set == receipt.sign_in_set &&
+         receipt.previous_sign_in_set != receipt.sign_in_set;
+}
+
+WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string request_id,
+    std::string expected_generation,
+    std::string expected_sign_in_set) {
+  if (!IsWorkspaceRosterCurrent(roster) || !IsSlug(workspace_id) ||
+      workspace_id == "default" ||
+      !base::Uuid::ParseLowercase(request_id).is_valid() ||
+      expected_generation.empty() || expected_generation.size() > 64 ||
+      !IsSlug(expected_sign_in_set)) {
+    return {};
+  }
+  auto body = base::WriteJson(
+      base::DictValue()
+          .Set("request_id", request_id)
+          .Set("expected_generation", expected_generation)
+          .Set("expected_sign_in_set", expected_sign_in_set));
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!body || !login.has_value()) {
+    return {};
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto reply = Send(
+      *login, "POST",
+      roster.engine.Resolve(base::StrCat({"/api/magician/v2/workspaces/",
+                                          workspace_id,
+                                          "/sign-in-set/detach"})),
+      std::move(*body));
+  if (!reply || !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  WorkspaceMenuDetach result{reply->status, std::nullopt};
+  if (reply->status == 200) {
+    result.receipt = ParseDetachedSignInSet(reply->body);
+    if (!result.receipt || result.receipt->workspace != workspace_id) {
+      return WorkspaceMenuDetach{502, std::nullopt};
+    }
+  }
+  return result;
 }
 
 WorkspaceWindowSession::WorkspaceWindowSession(WorkspaceRoster roster,

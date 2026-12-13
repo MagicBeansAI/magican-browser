@@ -82,6 +82,35 @@ struct WorkspaceMenuRestore {
   std::string generation;
 };
 
+// The engine's receipt for `POST /workspaces/{id}/sign-in-set/detach`. The
+// generation is the workspace's created_at, which a detach never changes.
+struct DetachedSignInSet {
+  std::string workspace;
+  std::string generation;
+  std::string previous_sign_in_set;
+  std::string sign_in_set;
+
+  bool operator==(const DetachedSignInSet&) const = default;
+};
+
+// status is 0 when the engine was not reached or local custody refused, so the
+// caller may retry with the same request id.
+struct WorkspaceMenuDetach {
+  int status = 0;
+  std::optional<DetachedSignInSet> receipt;
+};
+
+// Parses a 200 detach reply: exactly the four receipt strings, the new set
+// different from the previous one. Pure, for unit tests.
+std::optional<DetachedSignInSet> ParseDetachedSignInSet(std::string_view body);
+
+// True when `row` is the same workspace as `before` (id and generation) now on
+// the receipt's new set, and `before` was on the receipt's previous set. A
+// window still bound to `before` is stale after the detach. Pure.
+bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
+                            const WorkspaceRow& row,
+                            const DetachedSignInSet& receipt);
+
 // Only the packaged avatar uses these fixed endpoints. The generation pins the
 // later activation to the row the engine actually created or restored.
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
@@ -92,6 +121,15 @@ WorkspaceMenuRestore RestoreWorkspaceFromMenu(
     const WorkspaceRoster& roster,
     std::string workspace_id,
     std::string expected_generation);
+// Blocking. Sends the detach with the caller's request id; an exact retry gets
+// the same receipt from the engine even after the set changed. The expected
+// generation and set come from the row the person saw before the gesture.
+WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string request_id,
+    std::string expected_generation,
+    std::string expected_sign_in_set);
 
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
