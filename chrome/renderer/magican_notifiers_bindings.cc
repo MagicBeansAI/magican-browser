@@ -56,6 +56,14 @@ constexpr char kInstall[] = R"js(
           invoke('readPageContext', revision, value => { clearTimeout(timer); resolve(value); });
         });
       },
+      async readWorkspaceRuns(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 5000);
+          invoke('readWorkspaceRuns', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
       validatePageContext(revision, lease) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
@@ -76,7 +84,14 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
+      setRunsAttention(revision, active) {
+        if (Number.isSafeInteger(revision) && revision >= 0 &&
+            revision <= 0xffffffff && typeof active === 'boolean') {
+          invoke('setRunsAttention', revision, active);
+        }
+      },
       supportsSheetBackdrop: true,
+      supportsSavedExcerptDraft: true,
       setHitRegions(revision, rects, sheetBackdrop = false) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
@@ -220,6 +235,18 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
                                                                 callback)),
                         mojom::NotifiersPageContextPtr()));
     }
+  } else if (method == "readWorkspaceRuns") {
+    uint32_t revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadWorkspaceRuns(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&NotifiersBindings::ResolveWorkspaceRuns,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(args->isolate(),
+                                                                callback)),
+                        std::string()));
+    }
   } else if (method == "validatePageContext") {
     uint32_t revision;
     std::string token;
@@ -258,6 +285,12 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
     }
+  } else if (method == "setRunsAttention") {
+    uint32_t revision;
+    bool active;
+    if (args->GetNext(&revision) && args->GetNext(&active)) {
+      host_->SetRunsAttention(revision, active);
+    }
   } else if (method == "setHitRegions") {
     uint32_t revision;
     std::vector<int32_t> coordinates;
@@ -267,6 +300,11 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
       host_->SetHitRegions(revision, coordinates, sheet_backdrop);
     }
   }
+}
+
+void NotifiersBindings::ResolveWorkspaceRuns(v8::Global<v8::Function> reply,
+                                             const std::string& json) {
+  Call(reply, base::Value(json));
 }
 
 void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
@@ -282,6 +320,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("presentation", geometry->presentation);
   state.Set("earListening", geometry->ear_listening);
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
+  state.Set("startupPeerExpected", geometry->startup_peer_expected);
   switch (geometry->capture_state) {
     case mojom::NotifiersCaptureState::kStopped:
       state.Set("earCapture", "stopped");
@@ -313,9 +352,11 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
 void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
                                        int32_t source_tab,
                                        uint32_t revision,
-                                       mojom::NotifiersExcerptOriginPtr origin) {
+                                       mojom::NotifiersExcerptOriginPtr origin,
+                                       bool require_scoped_drop) {
   auto event = base::DictValue()
-                   .Set("type", "excerptSaved")
+                   .Set("type", require_scoped_drop ? "excerptSaveReceipt"
+                                                   : "excerptSaved")
                    .Set("excerptId", excerpt_id)
                    .Set("sourceTab", source_tab)
                    .Set("revision", static_cast<double>(revision));
@@ -326,7 +367,9 @@ void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
 }
 
 void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
-                                  int32_t anchor_x) {
+                                  int32_t anchor_x,
+                                  uint32_t revision,
+                                  const std::string& pending_item_id) {
   base::DictValue event;
   event.Set("type", "command");
   switch (command) {
@@ -338,6 +381,11 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
       break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");
+      break;
+    case mojom::NotifiersCommand::kOpenRunsItem:
+      event.Set("command", "openRunsItem");
+      event.Set("revision", static_cast<double>(revision));
+      event.Set("pendingItemId", pending_item_id);
       break;
   }
   event.Set("anchorX", anchor_x);

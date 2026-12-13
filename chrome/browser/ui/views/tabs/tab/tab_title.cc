@@ -8,12 +8,19 @@
 
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/ui/tab_contents/core_tab_helper.h"
+#include "chrome/browser/ui/views/chrome_typography.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/views/accessibility/view_accessibility.h"
 
-TabTitle::TabTitle() {
+TabTitle::TabTitle()
+    : views::Label(
+          u"",
+          BUILDFLAG(IS_MAC)
+              ? static_cast<int>(CONTEXT_MAGICAN_FRAME_TEXT)
+              : static_cast<int>(views::style::CONTEXT_LABEL)) {
   SetHorizontalAlignment(gfx::ALIGN_TO_HEAD);
   SetElideBehavior(gfx::FADE_TAIL);
   SetHandlesTooltips(false);

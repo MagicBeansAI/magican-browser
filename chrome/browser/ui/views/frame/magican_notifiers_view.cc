@@ -13,13 +13,19 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
+#include "base/values.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -46,6 +52,11 @@
 #include "ui/views/view_targeter.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#endif
 
 namespace magican {
 
@@ -82,8 +93,17 @@ GURL NotifierDestination(std::string_view path) {
       "/attention", "/coding-runs", "/feed", "/home", "/live-work", "/notes",
       "/vibe", "/work",
   };
-  if (path != kLeftLoomRunsPath &&
-      !std::ranges::contains(kDestinations, route)) {
+  if (route == "/chat") {
+    constexpr std::string_view kExcerptDraft = "/chat?excerpt_draft=";
+    // Admit only the opaque draft handoff. General chat query strings can
+    // carry an auto-send or select a different conversation.
+    if (!path.starts_with(kExcerptDraft) ||
+        !base::Uuid::ParseLowercase(path.substr(kExcerptDraft.size()))
+             .is_valid()) {
+      return GURL();
+    }
+  } else if (path != kLeftLoomRunsPath &&
+             !std::ranges::contains(kDestinations, route)) {
     return GURL();
   }
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, path}));
@@ -190,6 +210,12 @@ class NotifiersDocument
                          sheet_backdrop);
   }
 
+  void SetRunsAttention(uint32_t revision, bool active) override {
+    if (view_) {
+      view_->SetRunsAttention(render_frame_host(), revision, active);
+    }
+  }
+
   void OpenReader(uint32_t revision) override {
     if (IsCurrent() && render_frame_host().ConsumeTransientUserActivation()) {
       view_->OpenReader(revision);
@@ -258,6 +284,80 @@ class NotifiersDocument
     std::move(reply).Run(current);
   }
 
+  void ReadWorkspaceRuns(uint32_t revision,
+                         ReadWorkspaceRunsCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    auto session = CurrentRunsSession(revision);
+    if (!session || runs_read_pending_ ||
+        base::TimeTicks::Now() < next_runs_read_) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    runs_read_pending_ = true;
+    next_runs_read_ = base::TimeTicks::Now() + base::Seconds(2);
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session) {
+                  auto response =
+                      session->Request("GET", "/api/magician/v2/work/live", {});
+                  if (!response || response->status != 200 ||
+                      response->body.size() > 512 * 1024) {
+                    return std::string();
+                  }
+                  const auto snapshot = base::JSONReader::ReadDict(
+                      response->body, base::JSON_PARSE_RFC);
+                  return snapshot && snapshot->FindList("items")
+                             ? std::move(response->body)
+                             : std::string();
+                },
+                session),
+            base::BindOnce(&NotifiersDocument::FinishWorkspaceRuns,
+                           weak_factory_.GetWeakPtr(), revision, session,
+                           std::move(posted)))) {
+      return;
+    }
+    runs_read_pending_ = false;
+    std::move(rejected).Run(std::string());
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> CurrentRunsSession(
+      uint32_t revision) {
+    if (!IsCurrent() || revision != view_->revision() ||
+        view_->GetGeometry()->presentation) {
+      return nullptr;
+    }
+    // A bound overlay may have no hit regions until its first snapshot.
+    // PageContextSource checks that the owning window is still active.
+    auto* tab = view_->PageContextSource();
+    auto* collection = GlobalBrowserCollection::GetInstance();
+    auto* window =
+        tab && collection ? collection->FindBrowserWithTab(tab) : nullptr;
+    if (!window ||
+        tab->GetBrowserContext() != render_frame_host().GetBrowserContext()) {
+      return nullptr;
+    }
+    return startup::WorkspaceSessionForWindow(*window);
+  }
+
+  void FinishWorkspaceRuns(
+      uint32_t revision,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      ReadWorkspaceRunsCallback reply,
+      std::string json) {
+    runs_read_pending_ = false;
+    if (CurrentRunsSession(revision) != session) {
+      json.clear();
+    }
+    std::move(reply).Run(std::move(json));
+  }
+#endif
+
   content::WebContents* CurrentPageSource(uint32_t revision) {
     if (!IsCurrent() || !view_->profile_publishers_allowed() ||
         revision != view_->revision() || view_->GetGeometry()->presentation ||
@@ -319,21 +419,26 @@ class NotifiersDocument
     }
   }
 
-  void NotifyCommand(mojom::NotifiersCommand command, int anchor_x) {
+  void NotifyCommand(mojom::NotifiersCommand command,
+                     int anchor_x,
+                     uint32_t revision,
+                     const std::string& pending_item_id) {
     if (client_.is_bound() && IsCurrent()) {
-      client_->OnCommand(command, anchor_x);
+      client_->OnCommand(command, anchor_x, revision, pending_item_id);
     }
   }
 
   void NotifyExcerptSaved(const std::string& excerpt_id,
                           int32_t source_tab,
                           uint32_t revision,
-                          const std::optional<gfx::Point>& origin) {
+                          const std::optional<gfx::Point>& origin,
+                          bool require_scoped_drop) {
     if (client_.is_bound() && IsCurrent()) {
       client_->OnExcerptSaved(
           excerpt_id, source_tab, revision,
           origin ? mojom::NotifiersExcerptOrigin::New(origin->x(), origin->y())
-                 : nullptr);
+                 : nullptr,
+          require_scoped_drop);
     }
   }
 
@@ -349,6 +454,10 @@ class NotifiersDocument
   base::TimeTicks page_expiry_;
   base::OneShotTimer page_expiry_timer_;
   std::string page_token_;
+#if BUILDFLAG(IS_MAC)
+  bool runs_read_pending_ = false;
+  base::TimeTicks next_runs_read_;
+#endif
   base::WeakPtrFactory<NotifiersDocument> weak_factory_{this};
 };
 
@@ -531,6 +640,15 @@ void MagicanNotifiersView::SetStartupPublishersSuspended(bool suspended) {
   ResetHitRegions();
 }
 
+void MagicanNotifiersView::SetStartupPeerExpected(bool expected) {
+  if (startup_peer_expected_ == expected) {
+    return;
+  }
+  startup_peer_expected_ = expected;
+  DismissWithoutRestoringFocus();
+  ResetHitRegions();
+}
+
 void MagicanNotifiersView::SetEarListening(
     bool listening, mojom::NotifiersEarLoudness loudness) {
   if (ear_listening_ != listening || ear_loudness_ != loudness) {
@@ -584,7 +702,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
                                        max_dropdown_height_, presentation_,
                                        ear_listening_, ear_loudness_,
                                        profile_publishers_allowed(),
-                                       capture_state_);
+                                       capture_state_, startup_peer_expected_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
@@ -593,14 +711,23 @@ base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveCommands(
-    base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb) {
+    CommandCallback cb) {
   return command_observers_.Add(std::move(cb));
 }
 
 bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
-                                       int anchor_x) {
+                                       int anchor_x,
+                                       const std::string& pending_item_id) {
   if (command_observers_.empty() || presentation_ || pending_navigation_ ||
       bounds().IsEmpty()) {
+    return false;
+  }
+  if (command == mojom::NotifiersCommand::kOpenRunsItem &&
+      (!profile_publishers_allowed() || pending_item_id.empty() ||
+       pending_item_id.size() > 128 ||
+       !base::ContainsOnlyChars(
+           pending_item_id,
+           "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"))) {
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
@@ -610,7 +737,8 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
       return_focus_.SetView(focused);
     }
   }
-  command_observers_.Notify(command, std::clamp(anchor_x, 0, width()));
+  command_observers_.Notify(command, std::clamp(anchor_x, 0, width()),
+                            revision_, pending_item_id);
   if (!focus_on_report_ && return_focus_.view()) {
     return_focus_.view()->RequestFocus();
     return_focus_.SetView(nullptr);
@@ -620,15 +748,20 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveExcerptSaves(
     base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
-                                 const std::optional<gfx::Point>&)> cb) {
+                                 const std::optional<gfx::Point>&, bool)> cb) {
   return excerpt_save_observers_.Add(std::move(cb));
 }
 
 void MagicanNotifiersView::NotifyExcerptSaved(
     const std::string& excerpt_id,
     int32_t source_tab,
-    const std::optional<gfx::Rect>& selection_screen_bounds) {
-  if (!IsDrawn() || presentation_ || !profile_publishers_allowed() ||
+    const std::optional<gfx::Rect>& selection_screen_bounds,
+    bool require_scoped_drop) {
+  // An empty strip has no hit regions and is hidden until the first receipt.
+  // The owner widget and parent still have to be visible.
+  if (!GetWidget() || !GetWidget()->IsVisible() || !parent() ||
+      !parent()->IsDrawn() || pending_navigation_ || bounds().IsEmpty() ||
+      presentation_ || !profile_publishers_allowed() ||
       excerpt_save_observers_.empty() ||
       std::ranges::find(recent_excerpt_saves_, excerpt_id) !=
           recent_excerpt_saves_.end()) {
@@ -650,7 +783,8 @@ void MagicanNotifiersView::NotifyExcerptSaved(
       origin = point;
     }
   }
-  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_, origin);
+  excerpt_save_observers_.Notify(excerpt_id, source_tab, revision_, origin,
+                                 require_scoped_drop);
 }
 
 bool MagicanNotifiersView::CanBind(
@@ -660,6 +794,23 @@ bool MagicanNotifiersView::CanBind(
          &frame == web_contents()->GetPrimaryMainFrame() && frame.IsActive() &&
          !frame.IsErrorDocument() && !frame.GetParentOrOuterDocument() &&
          frame.GetLastCommittedURL().GetWithoutRef() == GURL(kNotifiersUrl);
+}
+
+void MagicanNotifiersView::SetRunsAttentionCallback(
+    base::RepeatingCallback<void(bool)> callback) {
+  runs_attention_ = std::move(callback);
+}
+
+bool MagicanNotifiersView::SetRunsAttention(
+    const content::RenderFrameHost& frame,
+    uint32_t revision,
+    bool active) {
+  if (!runs_attention_ || revision != revision_ || !CanBind(frame) ||
+      !profile_publishers_allowed() || presentation_ || bounds().IsEmpty()) {
+    return false;
+  }
+  runs_attention_.Run(active);
+  return true;
 }
 
 bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
@@ -692,7 +843,21 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
     }
   }
   hit_regions_ = std::move(clipped);
+  const bool had_sheet_backdrop = sheet_backdrop_;
   sheet_backdrop_ = sheet_backdrop && !presentation_ && !hit_regions_.empty();
+  if (had_sheet_backdrop && !sheet_backdrop_) {
+    // A close inside the sheet does not send a native dismiss command. Return
+    // focus to the opener of a native-command sheet if the overlay still owns
+    // focus. An outside press already clears the opener before dispatch.
+    auto* opener = return_focus_.view();
+    return_focus_.SetView(nullptr);
+    auto* focus_manager = GetFocusManager();
+    if (opener && opener->IsDrawn() && focus_manager &&
+        opener->GetFocusManager() == focus_manager &&
+        Contains(focus_manager->GetFocusedView())) {
+      opener->RequestFocus();
+    }
+  }
   SetVisible(!hit_regions_.empty());
   if (std::exchange(focus_on_report_, false) && GetVisible()) {
     RequestFocus();
@@ -745,6 +910,9 @@ void MagicanNotifiersView::ResetHitRegions() {
   hit_regions_.clear();
   sheet_backdrop_ = false;
   SetVisible(false);
+  if (runs_attention_) {
+    runs_attention_.Run(false);
+  }
   geometry_observers_.Notify();
 }
 

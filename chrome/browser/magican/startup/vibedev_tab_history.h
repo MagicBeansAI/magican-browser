@@ -5,7 +5,10 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
 
+#include <optional>
 #include <string_view>
+
+#include "ui/gfx/geometry/point.h"
 
 class GURL;
 
@@ -28,7 +31,8 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 
 // Called for the exact navigation returned by a docked Go command.
 void TrackVibeDevGo(content::NavigationHandle& navigation,
-                    const WorkspaceWindowSession& session);
+                    const WorkspaceWindowSession& session,
+                    std::optional<gfx::Point> mode_pill);
 
 // A verified marker can survive an in-progress Go navigation.
 bool IsVerifiedVibeDevTab(content::WebContents& contents,

@@ -6,11 +6,15 @@
 #define CHROME_BROWSER_MAGICAN_SETTINGS_UI_VIBEDEV_PROJECT_TABS_H_
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "base/containers/span.h"
+#include "base/time/time.h"
+#include "base/uuid.h"
 
 class BrowserWindowInterface;
 class GURL;
@@ -68,6 +72,26 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
 // preview for this project under the original workspace session.
 GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
                             std::string_view project_id);
+
+struct CommittedVibeDevPreviewProof {
+  std::string project;
+  base::Uuid listener_generation;
+  uint32_t engine_pid;
+  base::TimeTicks checked_at;
+  bool MatchesListener(const CommittedVibeDevPreviewProof& other) const {
+    return project == other.project &&
+           listener_generation == other.listener_generation &&
+           engine_pid == other.engine_pid;
+  }
+};
+
+// Blocking. Requires an installed native engine serving the workspace's
+// loopback endpoint. The observed preview holder set must predate the fetch
+// of the browser's direct localhost document.
+std::optional<CommittedVibeDevPreviewProof> LookupCommittedVibeDevPreview(
+    const startup::WorkspaceWindowSession& session,
+    const GURL& origin,
+    base::Time navigation_start);
 
 // UI sequence. Call only after membership verification, with the original
 // workspace session still attached to the invoking window.

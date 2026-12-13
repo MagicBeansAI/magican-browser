@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/ref_counted.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -182,6 +183,13 @@ bool IsScriptableFrame(const content::RenderFrameHost& frame) {
     return false;
   }
   return !IsWebstorePage(tuple.GetURL());
+}
+
+std::string BoundedPageText(const std::optional<base::DictValue>& answer) {
+  const std::string* text = answer ? answer->FindString("pageText") : nullptr;
+  return text ? std::string(base::TruncateUTF8ToByteSize(*text,
+                                                         kMaxPageTextBytes))
+              : std::string();
 }
 
 void RunAssistScriptInFrame(content::RenderFrameHost* frame,

@@ -11,8 +11,9 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
-#include "chrome/browser/magican/startup/vibedev_reduced_fade.h"
+#include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
@@ -22,6 +23,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "net/base/url_util.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
@@ -71,14 +73,22 @@ class VibeDevTabHistory
   }
 
   void Track(content::NavigationHandle& navigation,
-             const WorkspaceWindowSession& session) {
+             const WorkspaceWindowSession& session,
+             std::optional<gfx::Point> mode_pill) {
     const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
     if (Matches(session, project_) && entry && studio_entry_ &&
         entry->GetUniqueID() == *studio_entry_ &&
         IsVibeDevProjectUrl(entry->GetURL(), project_) &&
         navigation.IsInPrimaryMainFrame() && !navigation.IsSameDocument()) {
       go_navigation_ = navigation.GetNavigationId();
-      MaybeStartVibeDevReducedFade(navigation, session);
+      go_pill_in_window_.reset();
+      if (mode_pill) {
+        if (const auto* window = OwningWindow()) {
+          go_pill_in_window_ =
+              *mode_pill - window->GetBounds().OffsetFromOrigin();
+        }
+      }
+      MaybeStartVibeDevNavigationTransition(navigation, session, mode_pill);
     }
   }
 
@@ -118,6 +128,46 @@ class VibeDevTabHistory
     }
   }
 
+  const ui::BaseWindow* OwningWindow() const {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+    auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    return browser ? browser->GetWindow() : nullptr;
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (!away_ || !studio_entry_ || !navigation->IsInPrimaryMainFrame() ||
+        navigation->IsSameDocument() || navigation->IsRendererInitiated() ||
+        navigation->GetNavigationEntryOffset() >= 0 ||
+        !(navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK)) {
+      return;
+    }
+    const auto* target = navigation->GetNavigationEntry();
+    const auto* source =
+        web_contents()->GetController().GetLastCommittedEntry();
+    if (!target || target->GetUniqueID() != studio_entry_ ||
+        !IsVibeDevProjectUrl(target->GetURL(), project_) || !source ||
+        (source->GetUniqueID() != go_entry_ &&
+         source->GetMainFrameDocumentSequenceNumber() !=
+             go_document_sequence_)) {
+      return;
+    }
+
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+    auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    const auto session =
+        browser ? WorkspaceSessionForWindow(*browser) : nullptr;
+    if (!session || !Matches(*session, project_)) {
+      return;
+    }
+    std::optional<gfx::Point> mode_pill;
+    if (const auto* window = browser->GetWindow();
+        window && go_pill_in_window_) {
+      mode_pill = *go_pill_in_window_ + window->GetBounds().OffsetFromOrigin();
+    }
+    MaybeStartVibeDevReturnTransition(*navigation, *session, mode_pill,
+                                      *studio_entry_);
+  }
+
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!scope_ || !navigation->IsInPrimaryMainFrame()) {
       return;
@@ -140,6 +190,7 @@ class VibeDevTabHistory
       if (studio_entry_ != entry_id) {
         go_entry_.reset();
         go_document_sequence_.reset();
+        go_pill_in_window_.reset();
       }
       studio_entry_ = entry_id;
       away_ = false;
@@ -172,6 +223,7 @@ class VibeDevTabHistory
     go_navigation_.reset();
     go_entry_.reset();
     go_document_sequence_.reset();
+    go_pill_in_window_.reset();
     away_ = false;
   }
 
@@ -181,6 +233,7 @@ class VibeDevTabHistory
   std::optional<int64_t> go_navigation_;
   std::optional<int> go_entry_;
   std::optional<int64_t> go_document_sequence_;
+  std::optional<gfx::Point> go_pill_in_window_;
   bool away_ = false;
   base::CallbackListSubscription insertion_;
 
@@ -213,10 +266,11 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 }
 
 void TrackVibeDevGo(content::NavigationHandle& navigation,
-                    const WorkspaceWindowSession& session) {
+                    const WorkspaceWindowSession& session,
+                    std::optional<gfx::Point> mode_pill) {
   if (auto* history =
           VibeDevTabHistory::FromWebContents(navigation.GetWebContents())) {
-    history->Track(navigation, session);
+    history->Track(navigation, session, mode_pill);
   }
 }
 

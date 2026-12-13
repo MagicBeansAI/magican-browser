@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
@@ -33,6 +34,45 @@ void ReadWorkspaceMenu(
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);
+// Starts the engine round trip for the detach the person confirmed in
+// `source`'s menu, before the engine call, and returns the request to send.
+// The first confirmation is recorded against the window's own binding and kept
+// until a window on the new set is confirmed or the engine refuses that exact
+// request id, and dropped with the window. While it is unresolved a later
+// confirmation never replaces it: it gets nullopt while the recorded request
+// is running and otherwise the recorded request itself, to replay.
+std::optional<startup::AuthorizedWorkspaceDetach> AuthorizeWorkspaceDetach(
+    BrowserWindowInterface& source,
+    std::string request_id);
+// The confirmed detach for `source`, while `source` is still bound to the
+// same row.
+std::optional<startup::AuthorizedWorkspaceDetach> AuthorizedDetachForWindow(
+    BrowserWindowInterface& source);
+// Records an engine result that produced no window for exactly `request_id`:
+// kNoReceipt keeps the request for an exact retry, kRefused forgets it. An
+// outcome for any other id changes nothing.
+void SettleWorkspaceDetach(BrowserWindowInterface& source,
+                           std::string_view request_id,
+                           startup::WorkspaceDetachOutcome outcome);
+// Detach-only roster read for `source`'s confirmed request. It uses the
+// window's own custody and requires the same owner, principal, engine, route
+// and generation as the binding, but accepts the row on a new set, which
+// ReadWorkspaceMenu refuses once the engine committed. Without a confirmed
+// request it returns nothing.
+void ReadWorkspaceRosterForDetach(
+    BrowserWindowInterface& source,
+    base::OnceCallback<void(std::optional<startup::WorkspaceRoster>)> callback);
+// After the engine detached `source`'s workspace onto a fresh sign-in set for
+// `request_id`, re-reads the roster, checks it shows exactly the receipt's
+// workspace, generation and new set, and opens the workspace on that set.
+// Every path settles `request_id` (and only it) before `done` runs. `done`
+// runs with true once a window on the new set is open and before the stale
+// window closes; with false the stale window stays open, refuses to act, and
+// keeps the confirmed request so an exact retry can fetch the receipt again.
+void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
+                                std::string request_id,
+                                startup::DetachedSignInSet receipt,
+                                base::OnceCallback<void(bool)> done);
 bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                                 const ui::Accelerator& accelerator);
 

@@ -18,6 +18,9 @@ inline constexpr char kEnableLocalSyncBackend[] =
 // flag is present.
 inline constexpr char kLocalSyncBackendDir[] = "sync.local_sync_backend_dir";
 
+// Local opt-in for encrypted History on a Magican sync profile.
+inline constexpr char kMagicanSyncHistory[] = "magican.sync.history";
+
 // This is set during the Sync-to-Signin migration  and indicates that the stats
 // table should be cleared from the account password store. This pref is
 // consumed by the password manager code.

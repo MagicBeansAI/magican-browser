@@ -227,6 +227,8 @@ class AutomationHost {
   virtual void ProbeContextualAssist(ControlReply reply);
   virtual void CaptureTapeFrame(const std::string& lane,
                                 const std::string& execution_id,
+                                const std::optional<std::string>& target_id,
+                                std::optional<int64_t> tape_receipt_id,
                                 ControlReply reply);
   virtual void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
@@ -251,6 +253,7 @@ class AutomationHost {
   // Magician events (Magican.saveSelectionToNotes) go to the open ones.
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
+  virtual void OnSelectionSaveReceipt(const std::string& capture_id);
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
@@ -534,6 +537,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void ScrollNative(int id, const base::DictValue& params);
   void OnNativeScroll(int id,
                       uint64_t generation,
+                      std::optional<LaneCommand> tape_action,
                       AutomationHost::NativeInputResult result);
   void OnNativeScrollTimeout(int id, uint64_t generation);
   void PrepareNativeControl(int id, const base::DictValue& params);
@@ -547,7 +551,13 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                      AutomationHost::NativeInputError> result);
   void OnNativeControlDispatched(int id,
                                  uint64_t generation,
+                                 std::optional<LaneCommand> tape_action,
                                  AutomationHost::NativeInputResult result);
+  std::optional<LaneCommand> BeginNativeTapeAction(TabKey tab,
+                                                  std::string_view action);
+  void CompleteNativeTapeAction(
+      const std::optional<LaneCommand>& command,
+      const AutomationHost::NativeInputResult& result);
   base::TimeTicks BeginNativeControlRequest(int id, bool dispatch);
   bool FinishNativeControlRequest(uint64_t generation);
   void SendNativeInputError(int id, AutomationHost::NativeInputError error);
@@ -719,6 +729,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // tabs. Also set on an observe-only connection (observe_only_), which the
   // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
+  // Capture IDs actually sent with receipt opt-in on this connection.
+  std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1
   // §4.3b). Scoped to the lane, and it cannot closeLane.
   bool fill_ = false;

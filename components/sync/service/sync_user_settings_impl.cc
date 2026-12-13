@@ -392,18 +392,24 @@ DataTypeSet SyncUserSettingsImpl::GetPreferredDataTypes() const {
   types.PutAll(ControlTypes());
 
   if (prefs_->IsLocalSyncEnabled()) {
-    types.RetainAll(LocalSyncSupportedTypes());
+    DataTypeSet allowed = LocalSyncSupportedTypes();
+    if (magican_sync_) {
+      allowed.PutAll(kMagicanEncryptedHistoryTypes);
+    }
+    types.RetainAll(allowed);
   }
 
   // Magican: begin
   if (magican_sync_) {
-    // Never a never-encrypted type except DEVICE_INFO: PRIORITY_PREFERENCES
-    // (part of "Settings"), SUPERVISED_USER_SETTINGS, HISTORY and the like
-    // stay off (C1 ruling, 4 Dec).
+    // DEVICE_INFO is the only cleartext user type accepted by the hub.
     DataTypeSet allowed = ControlTypes();
     allowed.Put(DEVICE_INFO);
     if (GetPassphraseType() == PassphraseType::kCustomPassphrase) {
       allowed.PutAll(EncryptableUserTypes());
+      if (prefs_->IsMagicanHistoryEnabled() && !IsPassphraseRequired() &&
+          GetAllEncryptedDataTypes().HasAll(kMagicanEncryptedHistoryTypes)) {
+        allowed.PutAll(kMagicanEncryptedHistoryTypes);
+      }
       // Magican Settings carries only PREFERENCES, even when Chromium's
       // selectable group also includes dictionary and search engine data.
       allowed.Remove(DICTIONARY);

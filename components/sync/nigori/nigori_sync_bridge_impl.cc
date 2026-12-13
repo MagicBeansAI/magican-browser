@@ -313,8 +313,10 @@ std::optional<CrossUserSharingPublicKey> PublicKeyFromProto(
 
 NigoriSyncBridgeImpl::NigoriSyncBridgeImpl(
     std::unique_ptr<NigoriLocalChangeProcessor> processor,
-    std::unique_ptr<NigoriStorage> storage)
+    std::unique_ptr<NigoriStorage> storage,
+    bool encrypt_magican_history)
     : processor_(std::move(processor)), storage_(std::move(storage)) {
+  state_.encrypt_magican_history = encrypt_magican_history;
   std::optional<sync_pb::NigoriLocalData> deserialized_data =
       storage_->RestoreData();
   if (!deserialized_data || !IsValidLocalData(*deserialized_data)) {
@@ -338,6 +340,7 @@ NigoriSyncBridgeImpl::NigoriSyncBridgeImpl(
   // Restore data.
   state_ = syncer::NigoriState::CreateFromLocalProto(
       deserialized_data->nigori_model());
+  state_.encrypt_magican_history = encrypt_magican_history;
 
   if (state_.passphrase_type == NigoriSpecifics::UNKNOWN) {
     // Commit with keystore initialization wasn't successfully completed before

@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/location.h"
+#include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "cc/paint/paint_flags.h"
@@ -24,6 +25,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/animation/animation.h"
+#include "ui/gfx/animation/animation_container.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/font.h"
 #include "ui/gfx/font_list.h"
@@ -95,6 +97,14 @@ SkColor WithOpacity(SkColor color, float opacity) {
 }
 
 }  // namespace
+
+void UseWheelHandoffClock(gfx::Animation& animation) {
+  // Views on the browser UI sequence share the clock. Each still owns its
+  // duration, driver state and interruption behavior.
+  static const base::NoDestructor<scoped_refptr<gfx::AnimationContainer>> clock(
+      base::MakeRefCounted<gfx::AnimationContainer>());
+  animation.SetContainer(clock->get());
+}
 
 int DriverLabelId(WheelDriver driver) {
   switch (driver) {
@@ -169,12 +179,11 @@ void PaintTabTray(gfx::Canvas& canvas,
   canvas.DrawRoundRect(bounds, 10, paint);
 }
 
-void PaintTabOwnership(gfx::Canvas& canvas,
-                       const tabs::TabInterface& tab,
-                       std::optional<WheelDriver> driver,
-                       const gfx::Rect& tab_bounds,
-                       const gfx::Rect& favicon_bounds,
-                       const ui::ColorProvider& colors) {
+void WheelChipView::PaintTabOwnership(gfx::Canvas& canvas,
+                                      const tabs::TabInterface& tab,
+                                      const gfx::Rect& tab_bounds,
+                                      const gfx::Rect& favicon_bounds,
+                                      const ui::ColorProvider& colors) const {
   constexpr SkColor kMint = SkColorSetRGB(0x29, 0x91, 0x70);
   cc::PaintFlags paint;
   paint.setAntiAlias(true);
@@ -185,25 +194,39 @@ void PaintTabOwnership(gfx::Canvas& canvas,
   paint.setStyle(cc::PaintFlags::kStroke_Style);
   paint.setStrokeWidth(1.5f);
   const bool owned = tab.IsMagicanOwned();
-  const bool done = owned && tab.IsMagicanTabFinished() && !driver;
-  const ui::ColorId hue =
-      done ? kColorMagicanDriverDone
-           : DriverHueColorId(driver.value_or(WheelDriver::kMagican));
-  if ((owned || driver == WheelDriver::kMagican) && tab_bounds.width() > 10) {
+  const bool done = owned && tab.IsMagicanTabFinished() && !driver_;
+  const auto paint_ownership = [&](const gfx::RectF& area,
+                                   base::FunctionRef<void()> draw) {
+    if (driver_) {
+      PaintDriverWipe(canvas, area, [&](WheelDriver band_driver, int) {
+        paint.setColor(colors.GetColor(DriverHueColorId(band_driver)));
+        draw();
+      });
+      return;
+    }
+    const ui::ColorId hue =
+        done ? kColorMagicanDriverDone
+             : DriverHueColorId(WheelDriver::kMagican);
+    paint.setColor(colors.GetColor(hue));
+    draw();
+  };
+  if ((owned || driver_ == WheelDriver::kMagican) && tab_bounds.width() > 10) {
     gfx::Rect outline = tab_bounds;
     outline.Inset(gfx::Insets::TLBR(3, 4, 2, 4));
-    paint.setColor(colors.GetColor(hue));
     if (!tab.IsActivated()) {
       constexpr float kDash[] = {3.f, 3.f};
       paint.setPathEffect(cc::PathEffect::MakeDash(kDash, 2, 0.f));
     }
-    canvas.DrawRoundRect(outline, 9, paint);
+    // Include the stroke outside the outline in the clipped wipe area.
+    paint_ownership(gfx::RectF(outline.x() - 1, outline.y() - 1,
+                               outline.width() + 2, outline.height() + 2),
+                    [&] { canvas.DrawRoundRect(outline, 9, paint); });
     paint.setPathEffect(nullptr);
   }
   if (owned && !favicon_bounds.IsEmpty()) {
-    paint.setColor(colors.GetColor(hue));
     const gfx::Point center = favicon_bounds.CenterPoint();
-    canvas.DrawCircle(center, 10, paint);
+    paint_ownership(gfx::RectF(center.x() - 11, center.y() - 11, 22, 22),
+                    [&] { canvas.DrawCircle(center, 10, paint); });
     const gfx::Point badge(
         center.x() + (base::i18n::IsRTL() ? -8 : 8), center.y() + 7);
     if (done && tab_bounds.Contains(gfx::Rect(badge.x() - 4,
@@ -331,6 +354,7 @@ WheelChipView::WheelChipView() {
   SetCanProcessEventsWithinSubtree(false);
   GetViewAccessibility().SetIsIgnored(true);
   SetVisible(false);
+  UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
   // The halo keep token stays kDurHalo. Still is a pose, not a shorter loop.
   halo_.SetDuration(motion::kDurHalo);
@@ -561,9 +585,14 @@ void WheelChipView::OnWidgetDestroying(views::Widget* widget) {
 }
 
 void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
-  if (animation == &handover_ && !HandoffDuration().is_positive()) {
-    handover_.Stop();
-    FinishHandover();
+  if (animation == &handover_) {
+    if (!HandoffDuration().is_positive()) {
+      handover_.Stop();
+      FinishHandover();
+    } else {
+      // The ownership ring is painted by the tab, even on wide tabs.
+      RepaintHost();
+    }
     return;
   }
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {

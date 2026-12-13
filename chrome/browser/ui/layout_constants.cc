@@ -173,7 +173,10 @@ int GetLayoutConstant(LayoutConstant constant) {
     case LayoutConstant::kVerticalTabMinWidth:
       return 32;
     case LayoutConstant::kVerticalTabStripHorizontalPadding:
-      return 12;
+      // The Loom grid leaves a 40-DIP row in the folded 56-DIP tab rail.
+      return base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)
+                 ? 8
+                 : 12;
     case LayoutConstant::kVerticalTabStripUncollapsedVerticalPadding:
       return 12;
     case LayoutConstant::kVerticalTabStripCollapsedVerticalPadding:

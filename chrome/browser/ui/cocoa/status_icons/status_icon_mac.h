@@ -39,6 +39,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
       bool open_menu_with_secondary_click) override;
   void SetImageTemplate(bool is_template) override;
   void SetTitle(const std::u16string& title) override;
+  void SetCompletionBadge(bool visible, double duration, bool spring) override;
   void SetVisible(bool visible);
 
   // StatusIconMenuModel::Observer overrides:

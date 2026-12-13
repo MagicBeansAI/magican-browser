@@ -21,6 +21,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
@@ -28,6 +29,7 @@
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -55,6 +57,81 @@
 
 namespace magican::welcome {
 namespace {
+
+constexpr char kJoinApprovalPath[] = "/api/magician/v2/devices/me/join";
+
+bool IsJoinApprovalId(std::string_view id) {
+  if (!id.starts_with("desktop-join-")) {
+    return false;
+  }
+  id.remove_prefix(std::string_view("desktop-join-").size());
+  return id.size() == 64 && std::ranges::all_of(id, [](char c) {
+           return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+         });
+}
+
+std::optional<base::DictValue> FetchJoinApproval(
+    edge::EdgeSyncPipeAccess access,
+    std::string request_id) {
+  if (!access.lease || !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  const auto& origin = access.lease->effective_origin();
+  if (!origin.SchemeIs("http") || origin.host() != "127.0.0.1") {
+    return std::nullopt;
+  }
+  credential::OutboundHttp outbound;
+  if (request_id.empty()) {
+    outbound.method = "POST";
+    outbound.url = origin.Resolve(kJoinApprovalPath).spec();
+  } else {
+    if (!IsJoinApprovalId(request_id)) {
+      return std::nullopt;
+    }
+    outbound.method = "GET";
+    outbound.url =
+        origin.Resolve(std::string(kJoinApprovalPath) + "/" + request_id)
+            .spec();
+  }
+  outbound.headers = {{"Authorization", "Bearer " + access.bearer},
+                      {"X-Magician-Device-Id", access.device_id}};
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!transport) {
+    return std::nullopt;
+  }
+  auto reply = transport->Send(outbound);
+  if (!reply.has_value() || !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  if (!request_id.empty() && reply->status == 404) {
+    return base::DictValue()
+        .Set("request_id", request_id)
+        .Set("state", "expired");
+  }
+  if (reply->status != 200 || reply->body.size() > 4096) {
+    return std::nullopt;
+  }
+  auto result = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* state = result ? result->FindString("state") : nullptr;
+  if (!state) {
+    return std::nullopt;
+  }
+  if (*state == "already_linked") {
+    if (!request_id.empty() || result->Find("request_id")) {
+      return std::nullopt;
+    }
+    return result;
+  }
+  const auto* id = result->FindString("request_id");
+  if (!id || !IsJoinApprovalId(*id) ||
+      (!request_id.empty() && *id != request_id) ||
+      (*state != "pending" && *state != "allowed" && *state != "denied" &&
+       *state != "expired")) {
+    return std::nullopt;
+  }
+  return result;
+}
 
 bool IsRegularProfile(content::BrowserContext* context) {
   auto* profile = context ? Profile::FromBrowserContext(context) : nullptr;
@@ -288,7 +365,8 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsShortString(args.Find("theme"), 64) &&
            family && family->size() <= 64;
   }
-  if (operation == "getSnapshot" || operation == "openStorageSettings") {
+  if (operation == "getSnapshot" || operation == "openStorageSettings" ||
+      operation == "checkJoinApproval") {
     return args.empty();
   }
   if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
@@ -444,7 +522,10 @@ GURL WelcomePermissionPane(std::string_view permission) {
     return GURL(std::string(kPrivacy) + "Privacy_ScreenCapture");
   }
   if (permission == "control") {
-    return GURL(std::string(kPrivacy) + "Privacy_AppBundles");
+    return GURL(std::string(kPrivacy) +
+                (settings_ui::ControlPolicyHasSeparateAppGrants()
+                     ? "Privacy_AppBundles"
+                     : "Privacy_Accessibility"));
   }
   return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
@@ -609,6 +690,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void OnJavascriptDisallowed() override {
     weak_factory_.InvalidateWeakPtrs();
+    join_approval_pending_ = false;
+    join_approval_request_.clear();
+    join_approval_access_.reset();
     setup_read_pending_ = false;
     setup_write_pending_ = false;
     permission_read_pending_ = false;
@@ -637,6 +721,121 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           theme::ProfileAppearanceValue(
               *Profile::FromBrowserContext(contents->GetBrowserContext())));
     }
+  }
+
+  static bool SameJoinPairing(const edge::EdgeSyncPipeAccess& original,
+                              const edge::EdgeSyncPipeAccess& current) {
+    return original.lease && original.lease == current.lease &&
+           original.lease->IsLive() &&
+           original.device_id == current.device_id &&
+           original.bearer == current.bearer;
+  }
+
+  void ReplyJoinApproval(const base::Value& callback_id, base::Value reply) {
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(reply)));
+  }
+
+  void HandleJoinApproval(const base::Value& callback_id,
+                          bool begin,
+                          Profile& profile,
+                          content::RenderFrameHost& frame,
+                          content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to join this Mac.");
+      return;
+    }
+    if (join_approval_pending_) {
+      ReplyError(callback_id, "join_busy", "Wait for the current join check.");
+      return;
+    }
+    if (begin && !frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Join your Magican in Welcome.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (begin) {
+      join_approval_request_.clear();
+      join_approval_access_.reset();
+      if (!access) {
+        ReplyJoinApproval(callback_id,
+                          base::Value(base::DictValue().Set("found", false)));
+        return;
+      }
+    } else if (!access || !join_approval_access_ ||
+               join_approval_request_.empty() ||
+               !SameJoinPairing(*join_approval_access_, *access)) {
+      ReplyJoinApproval(callback_id, base::Value("expired"));
+      return;
+    }
+    join_approval_pending_ = true;
+    auto fetch =
+        base::BindOnce(&FetchJoinApproval, *access, join_approval_request_);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinApproval,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), begin, std::move(*access));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      join_approval_pending_ = false;
+      ReplyError(callback_id, "join_unavailable",
+                 "The paired engine could not be checked.");
+    }
+  }
+
+  void FinishJoinApproval(content::WeakDocumentPtr document,
+                          base::Value callback_id,
+                          bool begin,
+                          edge::EdgeSyncPipeAccess requested,
+                          std::optional<base::DictValue> reply) {
+    join_approval_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !frame || !contents ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(
+        *Profile::FromBrowserContext(contents->GetBrowserContext()));
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SameJoinPairing(requested, *current) || !reply) {
+      ReplyError(callback_id, "join_unavailable",
+                 "Could not check this Mac. Check the pairing and try again.");
+      return;
+    }
+    const auto* state = reply->FindString("state");
+    const auto* id = state ? reply->FindString("request_id") : nullptr;
+    if (begin) {
+      auto result = base::DictValue().Set("found", false);
+      if (state && *state == "already_linked") {
+        result.Set("found", true).Set("alreadyLinked", true);
+      } else if (id && IsJoinApprovalId(*id)) {
+        join_approval_access_ = std::move(current);
+        join_approval_request_ = *id;
+        result.Set("found", true).Set("alreadyLinked", false);
+      }
+      ReplyJoinApproval(callback_id, base::Value(std::move(result)));
+      return;
+    }
+    if (!id || *id != join_approval_request_ ||
+        (*state != "pending" && *state != "allowed" && *state != "denied" &&
+         *state != "expired")) {
+      ReplyJoinApproval(callback_id, base::Value("expired"));
+      return;
+    }
+    ReplyJoinApproval(callback_id, base::Value(*state));
   }
 
   void EmitSpeech(base::DictValue event) {
@@ -705,22 +904,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (operation == "findJoinEngine") {
-      if (url != GURL(kWelcomeUrl) ||
-          contents->GetController().GetPendingEntry()) {
-        ReplyError(values[0], "wrong_surface",
-                   "Open Welcome to check this Mac’s pairing.");
-        return;
-      }
-      auto* edge_service = edge::GetEdgeSettingsService(*profile);
-      const bool already_linked =
-          edge_service && edge_service->HasLivePairedIrohRoute();
-      auto value = base::DictValue().Set("found", already_linked);
-      if (already_linked) {
-        value.Set("alreadyLinked", true);
-      }
-      ResolveJavascriptCallback(
-          values[0],
-          base::DictValue().Set("ok", true).Set("value", std::move(value)));
+      HandleJoinApproval(values[0], /*begin=*/true, *profile, *frame,
+                         *contents);
       return;
     }
     if (operation == "openPermissionSettings") {
@@ -736,10 +921,21 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    "choose the requested permission.");
         return;
       }
-      ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
+      auto response = base::DictValue().Set("ok", true);
+      if (permission == "control") {
+        response.Set("value", settings_ui::ControlPolicyHasSeparateAppGrants()
+                                  ? "System & App Protection Override"
+                                  : "Accessibility");
+      }
+      ResolveJavascriptCallback(values[0], std::move(response));
       return;
     }
     const bool restart_driver = operation == "restartCuaDriver";
+    if (operation == "checkJoinApproval") {
+      HandleJoinApproval(values[0], /*begin=*/false, *profile, *frame,
+                         *contents);
+      return;
+    }
     if (operation == "getPermissionStatus" || operation == "checkPermission" ||
         restart_driver) {
       std::string permission;
@@ -752,9 +948,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         permission = restart_driver
                          ? "screen"
                          : *values[2].GetDict().FindString("permission");
-        if (permission == "control") {
+        if (permission == "control" &&
+            settings_ui::ControlPolicyHasSeparateAppGrants()) {
           ReplyError(values[0], "permission_check_unavailable",
-                     "Open the permission checklist to verify this grant.");
+                     "Check CuaDriver’s access to the apps you selected in "
+                     "System Settings.");
           return;
         }
       }
@@ -765,24 +963,30 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       base::OnceCallback<base::DictValue()> read =
           base::BindOnce(&ReadWelcomePermissions);
-      if (permission == "screen") {
+      if (permission == "screen" || permission == "control") {
         auto owner = startup::MakeCustodyOwner(profile->GetPath());
         auto ticket = startup::ObserveCustody(owner);
         ticket.document = permission_document_;
         read = base::BindOnce(
             [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
-               bool restart) {
+               std::string permission, bool restart) {
               const auto permissions =
                   settings_ui::CheckPackagedCuaDriverPermissions(
                       owner, ticket, restart);
               base::DictValue states;
               if (permissions) {
-                states.Set("screen",
-                           permissions->screen_recording ? "allowed" : "guide");
+                // The legacy Control row is the signed driver's Accessibility
+                // grant. On macOS with per-app control this input is refused
+                // before the worker can report an unrelated Accessibility
+                // grant.
+                const bool allowed = permission == "control"
+                                         ? permissions->accessibility
+                                         : permissions->screen_recording;
+                states.Set(permission, allowed ? "allowed" : "guide");
               }
               return states;
             },
-            std::move(owner), std::move(ticket), restart_driver);
+            std::move(owner), std::move(ticket), permission, restart_driver);
       }
       permission_read_pending_ = true;
       if (!base::ThreadPool::PostTaskAndReplyWithResult(
@@ -1113,6 +1317,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
+  bool join_approval_pending_ = false;
+  std::string join_approval_request_;
+  std::optional<edge::EdgeSyncPipeAccess> join_approval_access_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
   base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
 };

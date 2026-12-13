@@ -55,6 +55,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -88,11 +89,14 @@
 #include "ui/views/border.h"
 #include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/separator.h"
+#include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -193,6 +197,7 @@ class LeftLoomWebView : public views::WebView,
     return show_loading_skeleton_;
   }
   void OnPaint(gfx::Canvas* canvas) override;
+  void Layout(PassKey) override;
   void OnThemeChanged() override {
     views::WebView::OnThemeChanged();
     PublishPresentation();
@@ -280,6 +285,8 @@ class LeftLoomWebView : public views::WebView,
         .trailing = true,
     });
     const float radius = chrome->default_radius();
+    shadow_frame_->SetShadowCornerRadius(chrome->default_radius());
+    shadow_frame_->SetShadowVisible(peek_progress > 0.0);
     if (holder()->native_view()) {
       const gfx::RoundedCornersF inner_corners(
           std::max(0.0f, radius - views::Separator::kThickness));
@@ -422,8 +429,15 @@ class LeftLoomWebView : public views::WebView,
     }
     std::u16string script = u"(()=>{const next=";
     script += base::UTF8ToUTF16(*quoted);
+    script += u";const root=document.documentElement;if(!root)return;";
+#if BUILDFLAG(IS_MAC)
+    script += magican::startup::WorkspaceSessionForWindow(*browser_)
+                  ? u"root.dataset.magicanIsolatedApps='true';"
+                    u"root.dataset.magicanIsolatedScriptedApps='true';"
+                  : u"delete root.dataset.magicanIsolatedApps;"
+                    u"delete root.dataset.magicanIsolatedScriptedApps;";
+#endif
     script +=
-        u";const root=document.documentElement;if(!root)return;"
         u"if((root.dataset.magicanActiveApp??'')===next)return;"
         u"if(next)root.dataset.magicanActiveApp=next;"
         u"else delete root.dataset.magicanActiveApp;"
@@ -450,6 +464,21 @@ class LeftLoomWebView : public views::WebView,
       return;
     }
     const bool installed_app = IsInstalledAppSurfaceUrl(url);
+#if BUILDFLAG(IS_MAC)
+    if (installed_app && !url.has_ref() &&
+        (url.query() == "open=isolated" || url.query() == "open=scripted")) {
+      const auto path = url.path().substr(std::string_view("/apps/").size());
+      const auto slash = path.find('/');
+      const auto route = slash == std::string_view::npos
+                             ? std::string_view("/")
+                             : path.substr(slash);
+      magican::OpenIsolatedInstalledApp(*browser_, document,
+                                       std::string(path.substr(0, slash)),
+                                       std::string(route),
+                                       url.query() == "open=scripted");
+      return;
+    }
+#endif
     const GURL public_url = chrome::PublicMagicanAppUrl(url);
     if (installed_app) {
       // Reuse only in the window that owns this Loom. Another window can
@@ -719,6 +748,7 @@ class LeftLoomWebView : public views::WebView,
   bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   bool show_runs_when_ready_ = false;
+  raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
@@ -735,6 +765,8 @@ LeftLoomWebView::LeftLoomWebView(
   SetBackground(std::make_unique<CustomCornersBackground>(
       *this, browser_view, CustomCornersBackground::FrameTheme(),
       CustomCornersBackground::ToolbarTheme()));
+  shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
+  shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->AddObserver(this);
@@ -747,6 +779,11 @@ LeftLoomWebView::~LeftLoomWebView() {
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->RemoveObserver(this);
   }
+}
+
+void LeftLoomWebView::Layout(PassKey) {
+  LayoutSuperclass<views::WebView>(this);
+  shadow_frame_->SetBoundsRect(GetLocalBounds());
 }
 
 void LeftLoomWebView::BeginLoading() {
