@@ -1542,6 +1542,12 @@ void MagicanQuickBox::HideIfInactive() {
     }
   }
   if (composer_mode_) {
+#if BUILDFLAG(IS_MAC)
+    if (web_contents_ &&
+        composer::IsComposerRegionPreviewPending(*web_contents_)) {
+      return;
+    }
+#endif
     if (web_contents_ && composer::IsComposerMenuShowing(*web_contents_)) {
       return;
     }

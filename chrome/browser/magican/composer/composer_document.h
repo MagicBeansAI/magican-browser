@@ -58,6 +58,9 @@ void SetGoChrome(content::WebContents& contents,
 bool HandleGoContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params);
 bool IsComposerMenuShowing(content::WebContents& contents);
+#if BUILDFLAG(IS_MAC)
+bool IsComposerRegionPreviewPending(content::WebContents& contents);
+#endif
 void RegisterComposerContents(
     content::WebContents& contents,
     BrowserWindowInterface& browser,

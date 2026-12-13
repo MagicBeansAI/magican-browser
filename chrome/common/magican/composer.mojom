@@ -308,10 +308,9 @@ interface ComposerHost {
   SetThreadTabFollow(string id, bool follow) => (bool applied);
   ReleaseThreadTab(string id);
   ReadPageContext() => (ComposerPageContext? context);
-  // Capture the active tab's visible surface only (never the OS screen, so no
-  // screen-recording permission). Null when the tab is not shareable, is a
-  // no-AI tab, screenshots are disabled by policy, the revision is stale, or
-  // the tab changes while the capture runs.
+  // Capture the active tab's visible surface in the floor. In the Mac panel,
+  // ask for a desktop region using the signed helper and Screen Recording
+  // permission. Null on refusal or when the source tab or scope changes.
   CaptureTabView(string tab_revision) => (ComposerTabCapture? capture);
   // Starts, and for this tab revision only, keeps selection events flowing.
   // Needs a real gesture in the composer (one activation is consumed) and

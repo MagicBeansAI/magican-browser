@@ -150,7 +150,9 @@ source_set("supervisor") {
     "//content/public/browser",
     "//content/public/common",
     "//crypto",
+    "//skia",
     "//ui/base/accelerators/global_accelerator_listener",
+    "//ui/gfx/codec",
     "//url",
   ]
   frameworks = [
