@@ -152,15 +152,10 @@ GURL AttentionWindowUrl(std::string_view item_id) {
 GURL LiveWorkWindowUrl(std::string_view item_id) {
   std::string spec =
       "magican://notch-runs?native_attention=1&notch_attention=1";
-  // Desktop used bare IDs for coding runs before work items had prefixes.
-  const bool coding_run =
-      !item_id.starts_with("crew:") && !item_id.starts_with("task:");
-  if (item_id.starts_with("run:")) {
-    item_id.remove_prefix(4);
-  }
+  // The signed notch publishes a WorkItem ID for every dot, including
+  // coding runs. Preserve the full ID so the tree can select that exact row.
   if (!item_id.empty()) {
-    base::StrAppend(&spec, {coding_run ? "&run=" : "&item=",
-                            PercentEncodeComponent(item_id)});
+    base::StrAppend(&spec, {"&item=", PercentEncodeComponent(item_id)});
   }
   return GURL(spec);
 }
