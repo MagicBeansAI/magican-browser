@@ -35,7 +35,11 @@ namespace magican::wheel {
 // browser layout owns the band's geometry and reserves its full height.
 class WheelStripPresenter : public automation::LaneStatusObserver {
  public:
-  WheelStripPresenter(BrowserWindowInterface* browser, views::View* parent);
+  WheelStripPresenter(
+      BrowserWindowInterface* browser,
+      views::View* parent,
+      base::RepeatingCallback<bool()> runs_notifier_available,
+      base::RepeatingCallback<void(const std::string&)> open_runs_item);
   WheelStripPresenter(const WheelStripPresenter&) = delete;
   WheelStripPresenter& operator=(const WheelStripPresenter&) = delete;
   ~WheelStripPresenter() override;
@@ -62,6 +66,8 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   void OnStripCall(WheelStripCall call);
 
   const raw_ptr<BrowserWindowInterface> browser_;
+  const base::RepeatingCallback<bool()> runs_notifier_available_;
+  const base::RepeatingCallback<void(const std::string&)> open_runs_item_;
   views::ViewTracker strip_;
   std::optional<automation::TabKey> capture_tab_;
   std::u16string capture_status_;

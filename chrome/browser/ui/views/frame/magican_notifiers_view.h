@@ -91,9 +91,12 @@ class MagicanNotifiersView : public views::WebView,
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
-  base::CallbackListSubscription ObserveCommands(
-      base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
-  bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
+  using CommandCallback = base::RepeatingCallback<void(
+      mojom::NotifiersCommand, int, uint32_t, const std::string&)>;
+  base::CallbackListSubscription ObserveCommands(CommandCallback cb);
+  bool SendCommand(mojom::NotifiersCommand command,
+                   int anchor_x = 0,
+                   const std::string& pending_item_id = {});
   base::CallbackListSubscription ObserveExcerptSaves(
       base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
                                    const std::optional<gfx::Point>&)> cb);
@@ -146,7 +149,8 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
   base::RepeatingClosureList geometry_observers_;
-  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
+  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
+                                   const std::string&)>
       command_observers_;
   base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t,
                                    const std::optional<gfx::Point>&)>

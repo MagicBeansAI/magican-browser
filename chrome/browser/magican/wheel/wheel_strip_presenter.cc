@@ -31,9 +31,14 @@
 
 namespace magican::wheel {
 
-WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
-                                         views::View* parent)
-    : browser_(browser) {
+WheelStripPresenter::WheelStripPresenter(
+    BrowserWindowInterface* browser,
+    views::View* parent,
+    base::RepeatingCallback<bool()> runs_notifier_available,
+    base::RepeatingCallback<void(const std::string&)> open_runs_item)
+    : browser_(browser),
+      runs_notifier_available_(std::move(runs_notifier_available)),
+      open_runs_item_(std::move(open_runs_item)) {
   strip_.SetView(parent->AddChildView(std::make_unique<WheelStripView>(
       base::BindRepeating(&WheelStripPresenter::OnStripCall,
                           weak_factory_.GetWeakPtr()))));
@@ -212,7 +217,8 @@ void WheelStripPresenter::Refresh() {
       if (std::optional<std::string> lane = host->registry().LaneOf(key);
           lane && host->registry().RunIsOpen(*lane)) {
         target_ =
-            WheelStripTarget{key, snapshot.revision, *lane, {}, std::nullopt};
+            WheelStripTarget{key, snapshot.revision, *lane, {}, std::nullopt,
+                             std::nullopt};
         if (const automation::LaneStatus* status =
                 host->registry().observers().GetStatus(*lane)) {
           target_->execution_id = status->execution_id;
@@ -231,6 +237,13 @@ void WheelStripPresenter::Refresh() {
                 !contents->GetController().GetPendingEntry() && profile &&
                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
                 target_->submission_request_id->size() <= 512;
+          } else if (snapshot.driver == WheelDriver::kNeedsYou) {
+            target_->pending_item_id =
+                automation::LaneObservers::ShownPendingItem(status);
+            input.runs_item_available =
+                target_->pending_item_id.has_value() &&
+                !browser_->IsDeleteScheduled() &&
+                runs_notifier_available_.Run();
           }
         }
       }
@@ -278,6 +291,12 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
   Refresh();
   if (!clicked_target || clicked_target != target_ ||
       CallFor(decision_) != requested) {
+    return;
+  }
+  if (requested == WheelStripCall::kOpenRuns) {
+    if (clicked_target->pending_item_id) {
+      open_runs_item_.Run(*clicked_target->pending_item_id);
+    }
     return;
   }
   if (requested == WheelStripCall::kReview) {

@@ -37,7 +37,10 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void DidFinishLoad() override;
   void OnDestruct() override;
   void OnGeometry(mojom::NotifiersGeometryPtr geometry) override;
-  void OnCommand(mojom::NotifiersCommand command, int32_t anchor_x) override;
+  void OnCommand(mojom::NotifiersCommand command,
+                 int32_t anchor_x,
+                 uint32_t revision,
+                 const std::string& pending_item_id) override;
   void OnExcerptSaved(const std::string& excerpt_id,
                       int32_t source_tab,
                       uint32_t revision,

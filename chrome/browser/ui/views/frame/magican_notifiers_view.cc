@@ -17,6 +17,7 @@
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
@@ -319,9 +320,12 @@ class NotifiersDocument
     }
   }
 
-  void NotifyCommand(mojom::NotifiersCommand command, int anchor_x) {
+  void NotifyCommand(mojom::NotifiersCommand command,
+                     int anchor_x,
+                     uint32_t revision,
+                     const std::string& pending_item_id) {
     if (client_.is_bound() && IsCurrent()) {
-      client_->OnCommand(command, anchor_x);
+      client_->OnCommand(command, anchor_x, revision, pending_item_id);
     }
   }
 
@@ -593,14 +597,23 @@ base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveCommands(
-    base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb) {
+    CommandCallback cb) {
   return command_observers_.Add(std::move(cb));
 }
 
 bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
-                                       int anchor_x) {
+                                       int anchor_x,
+                                       const std::string& pending_item_id) {
   if (command_observers_.empty() || presentation_ || pending_navigation_ ||
       bounds().IsEmpty()) {
+    return false;
+  }
+  if (command == mojom::NotifiersCommand::kOpenRunsItem &&
+      (!profile_publishers_allowed() || pending_item_id.empty() ||
+       pending_item_id.size() > 128 ||
+       !base::ContainsOnlyChars(
+           pending_item_id,
+           "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"))) {
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
@@ -610,7 +623,8 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
       return_focus_.SetView(focused);
     }
   }
-  command_observers_.Notify(command, std::clamp(anchor_x, 0, width()));
+  command_observers_.Notify(command, std::clamp(anchor_x, 0, width()),
+                            revision_, pending_item_id);
   if (!focus_on_report_ && return_focus_.view()) {
     return_focus_.view()->RequestFocus();
     return_focus_.SetView(nullptr);
