@@ -36,6 +36,17 @@ namespace magican::helpers {
 namespace {
 
 constexpr auto kDesktopRequestLimit = 16u;
+constexpr size_t kAssistDraftDeltaLimit = 16'000;
+constexpr char kAssistDraftDeltaEvent[] = "contextual-assist-draft-delta";
+
+size_t AssistDeltaPrefixSize(std::string_view delta, size_t byte_limit) {
+  size_t size = std::min(delta.size(), byte_limit);
+  while (size > 0 && size < delta.size() &&
+         (static_cast<unsigned char>(delta[size]) & 0xC0) == 0x80) {
+    --size;
+  }
+  return size;
+}
 
 struct Registration {
   base::Lock lock;
@@ -362,6 +373,7 @@ std::string DesktopDutyQueue::BeginAssistPresentation() {
   assist_presentation_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
   assist_probe_.reset();
   assist_busy_ = false;
+  assist_delta_bytes_ = 0;
   return assist_presentation_;
 }
 
@@ -418,8 +430,79 @@ std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
       state && *state == "secure") {
     return std::nullopt;
   }
+  // Drop any unsent deltas from the previous action before a new action can
+  // make the renderer's pending flag true again.
+  std::erase_if(requests_, [&](const DesktopRequest& request) {
+    const auto* event = request.body.FindString("event");
+    const auto* payload = request.body.FindDict("payload");
+    const auto* queued_presentation =
+        payload ? payload->FindString("presentation_id") : nullptr;
+    return request.method == "surface.event" && event &&
+           *event == kAssistDraftDeltaEvent && queued_presentation &&
+           *queued_presentation == *presentation;
+  });
+  assist_delta_bytes_ = 0;
   assist_busy_ = true;
   return assist_probe_->Clone();
+}
+
+bool DesktopDutyQueue::PublishAssistDraftDelta(
+    std::string_view presentation,
+    std::string_view chat_turn_id,
+    std::string_view delta) {
+  if (chat_turn_id.empty() || delta.empty()) {
+    return true;
+  }
+  base::AutoLock lock(lock_);
+  if (!connected_ || assist_presentation_ != presentation || !assist_probe_ ||
+      !assist_busy_) {
+    return false;
+  }
+  const size_t remaining = kAssistDraftDeltaLimit -
+                           std::min(assist_delta_bytes_,
+                                    kAssistDraftDeltaLimit);
+  const std::string_view accepted =
+      delta.substr(0, AssistDeltaPrefixSize(delta, remaining));
+  if (accepted.empty()) {
+    return true;
+  }
+  for (auto it = requests_.rbegin(); it != requests_.rend(); ++it) {
+    if (it->method != "surface.event" ||
+        it->body.FindString("event") == nullptr ||
+        *it->body.FindString("event") != kAssistDraftDeltaEvent) {
+      continue;
+    }
+    base::DictValue* payload = it->body.FindDict("payload");
+    if (!payload || payload->FindString("presentation_id") == nullptr ||
+        *payload->FindString("presentation_id") != presentation ||
+        payload->FindString("chat_turn_id") == nullptr ||
+        *payload->FindString("chat_turn_id") != chat_turn_id) {
+      continue;
+    }
+    std::string* queued_delta = payload->FindString("delta");
+    if (!queued_delta) {
+      return false;
+    }
+    queued_delta->append(accepted);
+    assist_delta_bytes_ += accepted.size();
+    return true;
+  }
+  if (requests_.size() >= kDesktopRequestLimit + 1) {
+    return false;
+  }
+  auto payload = base::DictValue()
+                     .Set("presentation_id", presentation)
+                     .Set("chat_turn_id", chat_turn_id)
+                     .Set("delta", accepted);
+  auto body = base::DictValue()
+                  .Set("label", "contextual-assist")
+                  .Set("lease", assist_lease_)
+                  .Set("event", kAssistDraftDeltaEvent)
+                  .Set("payload", std::move(payload));
+  requests_.push_back({"surface.event", std::move(body),
+                       base::TimeTicks::Now() + base::Seconds(30), {}});
+  assist_delta_bytes_ += accepted.size();
+  return true;
 }
 
 void DesktopDutyQueue::FinishAssistRequest(std::string_view presentation) {
@@ -435,6 +518,16 @@ void DesktopDutyQueue::DismissAssist(std::string_view presentation) {
     assist_presentation_.clear();
     assist_probe_.reset();
     assist_busy_ = false;
+    assist_delta_bytes_ = 0;
+    std::erase_if(requests_, [&](const DesktopRequest& request) {
+      const auto* event = request.body.FindString("event");
+      const auto* payload = request.body.FindDict("payload");
+      const auto* queued_presentation =
+          payload ? payload->FindString("presentation_id") : nullptr;
+      return request.method == "surface.event" && event &&
+             *event == kAssistDraftDeltaEvent && queued_presentation &&
+             *queued_presentation == presentation;
+    });
   }
 }
 
@@ -1021,12 +1114,21 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
         return queue->IsAssistCurrent(presentation);
       },
       queue, *presentation);
+  auto publish_delta = base::BindRepeating(
+      [](scoped_refptr<DesktopDutyQueue> queue,
+         std::string presentation, std::string_view chat_turn_id,
+         std::string_view delta) {
+        return queue->PublishAssistDraftDelta(presentation, chat_turn_id,
+                                              delta);
+      },
+      queue, *presentation);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(run), std::move(*probe),
                      *event.payload.FindString("action"),
                      *event.payload.FindString("personality"),
                      *event.payload.FindString("prompt"), std::move(current),
+                     std::move(publish_delta),
                      base::BindOnce(std::move(complete), queue, *presentation,
                                     *id, true)));
 }

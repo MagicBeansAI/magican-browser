@@ -26,11 +26,17 @@ struct AssistOutcome {
 using AssistGenerateReply =
     base::OnceCallback<void(std::optional<AssistOutcome>)>;
 using AssistValidity = base::RepeatingCallback<bool()>;
+// Publish one accepted server token to the active native Assist surface.
+// False means the presentation ended or its bounded event queue is full.
+using AssistDraftDelta = base::RepeatingCallback<bool(
+    std::string_view chat_turn_id,
+    std::string_view delta)>;
 using AssistRun = base::OnceCallback<void(base::DictValue,
                                           std::string,
                                           std::string,
                                           std::string,
                                           AssistValidity,
+                                          AssistDraftDelta,
                                           AssistGenerateReply)>;
 
 inline constexpr char kAssistRetryAction[] = "retry_admission";
