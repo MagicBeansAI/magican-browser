@@ -1060,6 +1060,53 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_EQ(ordinary, tab->GetLastCommittedURL());
 }
 
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       InstalledAppSurfaceKeepsItsOwnTab) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  auto* rail = loom()->web_contents();
+  ASSERT_TRUE(content::NavigateToURL(
+      rail, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  auto* tabs = browser()->GetTabStripModel();
+  auto* product_tab = tabs->GetActiveWebContents();
+  ASSERT_TRUE(product_tab);
+  ASSERT_TRUE(content::NavigateToURL(product_tab, GURL("magican://notes")));
+  const int count = tabs->count();
+
+  const GURL app_url("chrome-untrusted://magican-app/apps/invoices/records");
+  ASSERT_TRUE(content::ExecJs(
+      rail, "location.replace('#open/%2Fapps%2Finvoices%2Frecords');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = tabs->GetActiveWebContents();
+    return active &&
+           active->GetPrimaryMainFrame()->GetLastCommittedURL() == app_url;
+  }));
+  auto* installed_tab = tabs->GetActiveWebContents();
+  EXPECT_NE(product_tab, installed_tab);
+  EXPECT_EQ(count + 1, tabs->count());
+  EXPECT_EQ("/notes",
+            product_tab->GetPrimaryMainFrame()->GetLastCommittedURL().path());
+
+  const GURL updates("chrome-untrusted://magican-app/apps/updates");
+  ASSERT_TRUE(content::ExecJs(rail,
+                             "location.replace('#open/%2Fapps%2Fupdates');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    auto* active = tabs->GetActiveWebContents();
+    return active &&
+           active->GetPrimaryMainFrame()->GetLastCommittedURL() == updates;
+  }));
+  EXPECT_EQ(app_url,
+            installed_tab->GetPrimaryMainFrame()->GetLastCommittedURL());
+  EXPECT_EQ(count + 2, tabs->count());
+
+  ASSERT_TRUE(content::ExecJs(
+      rail, "location.replace('#open/%2Fapps%2Finvoices%2Frecords');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return tabs->GetActiveWebContents() == installed_tab; }));
+  EXPECT_EQ(count + 2, tabs->count());
+}
+
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, HomeReusesTheExistingFeedTab) {
   content::URLDataSource::Add(browser()->GetProfile(),
                               std::make_unique<DockContractDocument>());
