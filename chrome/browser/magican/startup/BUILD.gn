@@ -40,8 +40,8 @@ source_set("startup") {
       "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
-      "vibedev_reduced_fade.h",
-      "vibedev_reduced_fade.mm",
+      "vibedev_navigation_transition.h",
+      "vibedev_navigation_transition.mm",
       "vibedev_tab_history.cc",
       "vibedev_tab_history.h",
       "vibedev_terminal_focus.cc",
@@ -71,7 +71,10 @@ source_set("startup") {
       "//ui/gfx/animation",
       "//ui/gfx/geometry",
     ]
-    frameworks = [ "AppKit.framework" ]
+    frameworks = [
+      "AppKit.framework",
+      "QuartzCore.framework",
+    ]
   }
 }
 
