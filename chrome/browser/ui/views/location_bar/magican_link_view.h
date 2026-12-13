@@ -1,0 +1,183 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_MAGICAN_LINK_VIEW_H_
+#define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_MAGICAN_LINK_VIEW_H_
+
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+namespace magican {
+
+// The Link view contract (tabs-two-kinds.html, "Where the link view goes" and
+// build rule 7; composer-bar.js `mc-topcap`). While the floor Composer is in
+// Do or Teach, the toolbar row shows the page as one capsule:
+//
+//   Back Forward Reload | site info, address | permissions, page actions, share
+//
+// Each control is the browser's own view, so its state comes from where
+// Chromium already keeps it: Back, Forward and Reload (and Stop while loading)
+// from the command updater through the toolbar buttons, site info from the
+// location icon's security state, the address from LocationBarModel, and the
+// page actions from the location bar's permission, content-setting and
+// page-action views. This header holds the pure part the location bar lays
+// out with: the address split and the capsule row's horizontal plan.
+
+// Which group a capsule control is in. A 1px rule separates adjacent groups.
+enum class LinkViewGroup {
+  kNavigation,  // Back, Forward, Reload.
+  kPage,        // Site info and the address.
+  kActions,     // Permissions, content settings, page actions, share.
+};
+
+struct LinkViewControl {
+  LinkViewGroup group = LinkViewGroup::kPage;
+  // Preferred width. Ignored for the address, which takes what is left.
+  int width = 0;
+  bool is_address = false;
+};
+
+struct LinkViewSpan {
+  int x = 0;
+  int width = 0;
+
+  int right() const { return x + width; }
+  bool operator==(const LinkViewSpan&) const = default;
+};
+
+struct LinkViewAddress {
+  std::u16string_view host;
+  std::u16string_view path;
+};
+
+// Space between two controls, and the capsule's padding on each side.
+inline constexpr int kLinkViewGap = 4;
+inline constexpr int kLinkViewInset = 3;
+// The least room the address keeps in the location bar's minimum width. Hosts
+// up to this width never truncate; the toolbar shrinks other items first.
+inline constexpr int kLinkViewHostFloor = 120;
+
+// Splits LocationBarModel::GetURLForDisplay() into the host, which the Link
+// view never truncates while there is room for it, and the rest (path, query
+// and fragment), which truncates first.
+inline LinkViewAddress SplitLinkViewAddress(std::u16string_view display) {
+  if (display.starts_with(u"https://")) {
+    display.remove_prefix(8);
+  } else if (display.starts_with(u"http://")) {
+    display.remove_prefix(7);
+  }
+  const size_t scheme = display.find(u"://");
+  const size_t host_end = display.find_first_of(
+      u"/?#", scheme == std::u16string_view::npos ? 0 : scheme + 3);
+  if (host_end == std::u16string_view::npos || host_end == 0) {
+    return {display, {}};
+  }
+  return {display.substr(0, host_end), display.substr(host_end)};
+}
+
+// The host's share of `address_width`: all of it while it fits, so only the
+// path elides. Below that the host elides from its head, keeping the
+// registrable end of the name in view.
+inline int LinkViewHostWidth(int address_width, int host_width) {
+  return std::clamp(host_width, 0, std::max(0, address_width));
+}
+
+// Width of every control but the address, with the gaps between all of them.
+inline int LinkViewAdornmentWidth(
+    const std::vector<LinkViewControl>& controls) {
+  if (controls.empty()) {
+    return 0;
+  }
+  int width = kLinkViewGap * (static_cast<int>(controls.size()) - 1);
+  for (const auto& control : controls) {
+    if (!control.is_address) {
+      width += std::max(0, control.width);
+    }
+  }
+  return width;
+}
+
+// The capsule's least width in the location bar: every control at its
+// preferred width and `kLinkViewHostFloor` for the address. The location bar
+// reports it as its minimum, so the toolbar never squeezes a control out.
+inline int LinkViewMinimumWidth(const std::vector<LinkViewControl>& controls) {
+  return LinkViewAdornmentWidth(controls) + kLinkViewHostFloor +
+         2 * kLinkViewInset;
+}
+
+// The capsule's horizontal place in [space_x, space_x + space_width): centred
+// on `axis`, the page's centre line, while that leaves room on both sides;
+// shifted to stay inside the space when only `minimum_width` fits; clamped to
+// the space when even that does not.
+inline LinkViewSpan PlaceLinkViewCapsule(int space_x,
+                                         int space_width,
+                                         int axis,
+                                         int preferred_width,
+                                         int minimum_width) {
+  space_width = std::max(0, space_width);
+  const int right = space_x + space_width;
+  const int centre = std::clamp(axis, space_x, right);
+  const int symmetric_room = 2 * std::min(centre - space_x, right - centre);
+  const int width = std::min(
+      space_width,
+      std::max(std::min(preferred_width, symmetric_room), minimum_width));
+  return {std::clamp(centre - width / 2, space_x, right - width), width};
+}
+
+struct LinkViewRow {
+  LinkViewSpan capsule;
+  // One span per input control, in the same order.
+  std::vector<LinkViewSpan> controls;
+  int host_width = 0;
+  int path_width = 0;
+  // x of each 1px rule between groups, centred in the gap.
+  std::vector<int> rules;
+};
+
+// Lays the Link view row out. The address gets what the other controls leave:
+// the path elides first, then the host (from its head). The other controls
+// keep their preferred width; only a space narrower than the location bar's
+// minimum can clip the last of them.
+inline LinkViewRow PlanLinkViewRow(int space_x,
+                                   int space_width,
+                                   int axis,
+                                   const std::vector<LinkViewControl>& controls,
+                                   int host_width,
+                                   int path_width) {
+  host_width = std::max(0, host_width);
+  path_width = std::max(0, path_width);
+  const int adornments = LinkViewAdornmentWidth(controls);
+  const int insets = 2 * kLinkViewInset;
+  LinkViewRow row;
+  row.capsule = PlaceLinkViewCapsule(
+      space_x, space_width, axis, adornments + host_width + path_width + insets,
+      adornments + host_width + insets);
+  const int content_x =
+      row.capsule.x + std::min(kLinkViewInset, row.capsule.width / 2);
+  const int content_right =
+      std::max(content_x, row.capsule.right() - kLinkViewInset);
+  const int address_width = std::max(0, content_right - content_x - adornments);
+  row.host_width = LinkViewHostWidth(address_width, host_width);
+  row.path_width = std::min(path_width, address_width - row.host_width);
+
+  int x = content_x;
+  for (size_t i = 0; i < controls.size(); ++i) {
+    const int wanted =
+        controls[i].is_address ? address_width : std::max(0, controls[i].width);
+    const int width = std::min(wanted, std::max(0, content_right - x));
+    row.controls.push_back({x, width});
+    if (i + 1 < controls.size() && controls[i + 1].group != controls[i].group &&
+        x + wanted + kLinkViewGap / 2 < content_right) {
+      row.rules.push_back(x + wanted + kLinkViewGap / 2);
+    }
+    x += wanted + kLinkViewGap;
+  }
+  return row;
+}
+
+}  // namespace magican
+
+#endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_MAGICAN_LINK_VIEW_H_
