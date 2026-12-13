@@ -1078,7 +1078,9 @@ void MigrateWorkspaceSignIns(
       source.GetProfile()->GetPath() == roster.login_owner.path ||
       (source_session && source_session->workspace().id == migration.workspace);
   if (migration.status != 200 || row == roster.rows.end() ||
-      target == roster.rows.end() || row->sign_in_set != migration.previous_set ||
+      target == roster.rows.end() ||
+      (row->sign_in_set != migration.previous_set &&
+       row->sign_in_set != migration.current_set) ||
       target->sign_in_set != migration.current_set || !manager ||
       !source_is_current) {
     std::move(on_migrated).Run(false);
