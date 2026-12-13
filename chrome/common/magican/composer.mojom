@@ -277,6 +277,8 @@ interface ComposerHost {
   // The floating panel reports whether its composer is expanded.
   ReportPanelExpanded(bool expanded);
   ReportAddressAnchor(ComposerDockRegion? anchor);
+  // Dock-local mode pill bounds for the current committed Studio tab.
+  ReportStudioModeAnchor(string tab_revision, ComposerDockRegion? anchor);
   // Panel only. The bounding box may extend above the anchored capsule.
   // quick_chat_open marks Quick/Tall, which fold before the panel dismisses.
   ReportPanelEnvelope(uint32 height, uint32 above, bool quick_chat_open);

@@ -11,7 +11,7 @@
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
-#include "chrome/browser/magican/startup/vibedev_reduced_fade.h"
+#include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
@@ -71,14 +71,15 @@ class VibeDevTabHistory
   }
 
   void Track(content::NavigationHandle& navigation,
-             const WorkspaceWindowSession& session) {
+             const WorkspaceWindowSession& session,
+             std::optional<gfx::Point> mode_pill) {
     const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
     if (Matches(session, project_) && entry && studio_entry_ &&
         entry->GetUniqueID() == *studio_entry_ &&
         IsVibeDevProjectUrl(entry->GetURL(), project_) &&
         navigation.IsInPrimaryMainFrame() && !navigation.IsSameDocument()) {
       go_navigation_ = navigation.GetNavigationId();
-      MaybeStartVibeDevReducedFade(navigation, session);
+      MaybeStartVibeDevNavigationTransition(navigation, session, mode_pill);
     }
   }
 
@@ -213,10 +214,11 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 }
 
 void TrackVibeDevGo(content::NavigationHandle& navigation,
-                    const WorkspaceWindowSession& session) {
+                    const WorkspaceWindowSession& session,
+                    std::optional<gfx::Point> mode_pill) {
   if (auto* history =
           VibeDevTabHistory::FromWebContents(navigation.GetWebContents())) {
-    history->Track(navigation, session);
+    history->Track(navigation, session, mode_pill);
   }
 }
 

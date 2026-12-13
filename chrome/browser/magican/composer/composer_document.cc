@@ -100,6 +100,7 @@
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
@@ -723,6 +724,8 @@ class ComposerDocument final
   void ReportHeight(uint32_t css_pixels) override;
   void ReportDockWidth(uint32_t css_pixels) override;
   void ReportAddressAnchor(mojom::ComposerDockRegionPtr anchor) override;
+  void ReportStudioModeAnchor(const std::string& tab_revision,
+                              mojom::ComposerDockRegionPtr anchor) override;
   void PublishToolbarMode();
   bool SendGlance(uint32_t idea);
   void ReportDockRegions(
@@ -779,6 +782,7 @@ class ComposerDocument final
     std::string supervisor_generation;
     std::string token;
   };
+  gfx::Rect studio_mode_anchor_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
 #endif
@@ -1821,6 +1825,9 @@ void ComposerDocument::InvalidateContext() {
   ReleaseCapturedAsk();
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
+#if BUILDFLAG(IS_MAC)
+  studio_mode_anchor_ = gfx::Rect();
+#endif
   selection_armed_revision_.clear();
   selection_authority_.reset();
   if (tab_view_cancellation_) {
@@ -2424,11 +2431,23 @@ bool ComposerDocument::OpenMatch(const AutocompleteMatch& match,
           ? ActiveTab()
           : nullptr;
   auto studio_window = studio_source ? browser->GetWeakPtr() : nullptr;
+  std::optional<gfx::Point> mode_pill;
+  if (studio_source && motion_ == mojom::ComposerMotion::kFull &&
+      !studio_mode_anchor_.IsEmpty()) {
+    if (auto* view = render_frame_host().GetView()) {
+      const gfx::Rect screen_bounds = view->GetViewBounds();
+      gfx::Rect anchor = studio_mode_anchor_;
+      anchor.Intersect(gfx::Rect(screen_bounds.size()));
+      if (!anchor.IsEmpty()) {
+        mode_pill = anchor.CenterPoint() + screen_bounds.OffsetFromOrigin();
+      }
+    }
+  }
   auto navigation = ::Navigate(&params);
   if (studio_window && navigation &&
       navigation->GetWebContents() == studio_source) {
     if (auto workspace = startup::WorkspaceSessionForWindow(*studio_window)) {
-      startup::TrackVibeDevGo(*navigation, *workspace);
+      startup::TrackVibeDevGo(*navigation, *workspace, mode_pill);
     }
   }
 #else
@@ -2597,6 +2616,28 @@ void ComposerDocument::PublishToolbarMode() {
     auto* tab = ActiveTab();
     session->toolbar_mode.Run(mode_, motion_, tab && CanSharePageContext(*tab));
   }
+}
+
+void ComposerDocument::ReportStudioModeAnchor(
+    const std::string& tab_revision,
+    mojom::ComposerDockRegionPtr anchor) {
+#if BUILDFLAG(IS_MAC)
+  if (tab_revision != tab_revision_.ToString()) {
+    return;
+  }
+  const auto policy = ReadModePolicy(ActiveTab());
+  if (!policy || !policy->is_studio) {
+    return;
+  }
+  studio_mode_anchor_ = gfx::Rect();
+  // These values describe a dock-local DIP rectangle. Intersect it with the
+  // current dock bounds again immediately before the Go navigation.
+  if (anchor && anchor->x <= 32768 && anchor->y <= 32768 &&
+      anchor->width <= 32768 && anchor->height <= 32768) {
+    studio_mode_anchor_ =
+        gfx::Rect(anchor->x, anchor->y, anchor->width, anchor->height);
+  }
+#endif
 }
 
 void ComposerDocument::ReportAddressAnchor(

@@ -187,6 +187,10 @@ constexpr char kInstall[] = R"js(
           invoke('reportDockWidth', Math.ceil(width));
         }
       },
+      reportStudioModeAnchor(tabRevision, rect) {
+        invoke('reportStudioModeAnchor', tabRevision,
+               rect ? [rect.x, rect.y, rect.width, rect.height] : []);
+      },
       reportAddressAnchor(rect) {
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
@@ -742,6 +746,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
         host_->ReportAddressAnchor(nullptr);
       } else if (rect.size() == 4) {
         host_->ReportAddressAnchor(
+            mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
+      }
+    }
+  } else if (method == "reportStudioModeAnchor") {
+    std::string revision;
+    std::vector<uint32_t> rect;
+    if (args->GetNext(&revision) && args->GetNext(&rect)) {
+      if (rect.empty()) {
+        host_->ReportStudioModeAnchor(revision, nullptr);
+      } else if (rect.size() == 4) {
+        host_->ReportStudioModeAnchor(
+            revision,
             mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
       }
     }
