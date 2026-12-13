@@ -600,6 +600,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)setCoachCardRect:(NSDictionary*)args;
+- (void)setTutorDepthRects:(NSArray*)rects;
 - (void)updateCoachHit;
 - (void)startCoachHitTimer;
 - (void)stopCoachHitTimer;
@@ -747,6 +748,7 @@ void NoteAssistMenuOpen(bool open);
   NSUInteger _blackboardGeneration;
   BOOL _coachCardActive;
   magican::helpers::CoachPageRect _coachPageRect;
+  std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
   dispatch_source_t _coachHitTimer;
 }
 
@@ -1618,13 +1620,43 @@ void NoteAssistMenuOpen(bool open);
   }
   if (!magican::helpers::CoachPageRectUsable(page)) {
     _coachCardActive = NO;
-    [self stopCoachHitTimer];
+    if (_tutorDepthRects.empty()) {
+      [self stopCoachHitTimer];
+    }
     [self updateCoachHit];
     return;
   }
   _coachPageRect = page;
   _coachCardActive = YES;
   [self startCoachHitTimer];
+  [self updateCoachHit];
+}
+
+- (void)setTutorDepthRects:(NSArray*)rects {
+  _tutorDepthRects.clear();
+  if (rects.count <= 2) {
+    for (id item in rects) {
+      NSDictionary* rect = base::apple::ObjCCast<NSDictionary>(item);
+      NSNumber* x = FiniteNumber(rect[@"x"]);
+      NSNumber* y = FiniteNumber(rect[@"y"]);
+      NSNumber* width = FiniteNumber(rect[@"width"]);
+      NSNumber* height = FiniteNumber(rect[@"height"]);
+      if (!x || !y || !width || !height) {
+        continue;
+      }
+      const magican::helpers::CoachPageRect page{
+          x.doubleValue, y.doubleValue, width.doubleValue, height.doubleValue};
+      if (magican::helpers::CoachPageRectUsable(page) && page.width <= 180 &&
+          page.height <= 48) {
+        _tutorDepthRects.push_back(page);
+      }
+    }
+  }
+  if (_coachCardActive || !_tutorDepthRects.empty()) {
+    [self startCoachHitTimer];
+  } else {
+    [self stopCoachHitTimer];
+  }
   [self updateCoachHit];
 }
 
@@ -1636,16 +1668,20 @@ void NoteAssistMenuOpen(bool open);
     _panel.ignoresMouseEvents = NO;
     return;
   }
-  if (!_coachCardActive || !_wantsVisible) {
+  if ((!_coachCardActive && _tutorDepthRects.empty()) || !_wantsVisible) {
     _panel.ignoresMouseEvents = YES;
     return;
   }
   const NSPoint screen = NSEvent.mouseLocation;
   const NSPoint window_point = [_panel convertPointFromScreen:screen];
   const NSPoint view_point = [_view convertPoint:window_point fromView:nil];
-  const bool inside = magican::helpers::CoachCardContainsPoint(
-      _coachPageRect, view_point.x, view_point.y);
-  _panel.ignoresMouseEvents = !inside;
+  const auto contains =
+      [view_point](const magican::helpers::CoachPageRect& rect) {
+        return magican::helpers::CoachCardContainsPoint(rect, view_point.x,
+                                                        view_point.y);
+      };
+  _panel.ignoresMouseEvents = !(_coachCardActive && contains(_coachPageRect)) &&
+                              !std::ranges::any_of(_tutorDepthRects, contains);
 }
 
 - (BOOL)canPresentNotchInbox {
@@ -1729,6 +1765,9 @@ void NoteAssistMenuOpen(bool open);
   }
   const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
+  if (_spec->kind == Kind::kDraw) {
+    [self setTutorDepthRects:nil];
+  }
   if (_spec->kind == Kind::kHud) {
     _pendingScreenCapture = nil;
     auto& pending = magican::helpers::PendingScreenPresentation();
@@ -2585,6 +2624,17 @@ void NoteAssistMenuOpen(bool open);
     case Kind::kDraw:
       if ([command isEqualToString:@"set_coach_card_rect"]) {
         [self setCoachCardRect:args];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"set_tutor_depth_rects"]) {
+        NSString* owner = self.drawOwner;
+        NSArray* rects = base::apple::ObjCCast<NSArray>(args[@"rects"]);
+        if (!rects || args.count != 1 ||
+            (![owner isEqualToString:@"tutor"] &&
+             ![owner isEqualToString:@"stage"])) {
+          return nil;
+        }
+        [self setTutorDepthRects:rects];
         return NSNull.null;
       }
       if ([command isEqualToString:@"set_tutor_audio_focus"]) {
