@@ -3753,6 +3753,7 @@ void BrowserView::UpdateNotifiersCapture() {
   const auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
                               : magican::em::TabCaptureState::kStopped;
   std::u16string capture_status;
+  std::u16string capture_scope;
   switch (capture) {
     case magican::em::TabCaptureState::kStopped:
       notifiers_->SetEarCaptureState(Capture::kStopped);
@@ -3773,12 +3774,13 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_status += u" · this tab’s page activity";
+      capture_scope = u"This tab’s page activity only";
       break;
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
-      capture_status = u"Listening paused · this tab";
+      capture_status = u"Listening paused";
+      capture_scope = u"This tab";
       break;
   }
   if (toolbar_) {
@@ -3816,7 +3818,8 @@ void BrowserView::UpdateNotifiersCapture() {
                                  frame->GetWeakDocumentPtr(), capture, true);
     }
     toolbar_->SetWheelCaptureControls(paused, std::move(toggle), std::move(stop));
-    toolbar_->SetWheelCaptureStatus(std::move(capture_status));
+    toolbar_->SetWheelCaptureStatus(std::move(capture_status),
+                                    std::move(capture_scope));
   }
   if (!service) {
     notifiers_->SetEarListening(false);

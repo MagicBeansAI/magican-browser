@@ -134,11 +134,13 @@ void WheelStripPresenter::OnWheelChanged() {
   Refresh();
 }
 
-void WheelStripPresenter::SetCaptureStatus(std::u16string status) {
-  if (capture_status_ == status) {
+void WheelStripPresenter::SetCaptureStatus(std::u16string status,
+                                           std::u16string scope) {
+  if (capture_status_ == status && capture_scope_ == scope) {
     return;
   }
   capture_status_ = std::move(status);
+  capture_scope_ = std::move(scope);
   Refresh();
 }
 
@@ -218,7 +220,7 @@ void WheelStripPresenter::Refresh() {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
     strip->SetMotionLevel(
         motion::MotionLevelFor(profile ? profile->GetPrefs() : nullptr));
-    strip->SetBands(decision_, capture_status_);
+    strip->SetBands(decision_, capture_status_, capture_scope_);
   }
   refreshing_ = false;
 }

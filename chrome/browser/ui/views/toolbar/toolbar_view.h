@@ -134,7 +134,7 @@ class ToolbarView : public views::AccessiblePaneView,
   void RefreshTerminalLook();
   void InitWheelStrip(views::View* parent);
   views::View* wheel_strip_view() const;
-  void SetWheelCaptureStatus(std::u16string status);
+  void SetWheelCaptureStatus(std::u16string status, std::u16string scope);
   void SetWheelCaptureControls(bool paused,
                                base::RepeatingClosure toggle,
                                base::RepeatingClosure stop);
