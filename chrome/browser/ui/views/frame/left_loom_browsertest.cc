@@ -17,6 +17,7 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #endif
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -366,6 +367,12 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_TRUE(strip->GetVisible());
   EXPECT_EQ(view->toolbar()->GetBoundsInScreen().bottom(),
             strip->GetBoundsInScreen().y());
+
+  auto* prefs = browser()->GetProfile()->GetPrefs();
+  prefs->SetString(magican::theme::kThemeMotionPref, "still");
+  const auto duration = view->LeftRailAnimationDuration(/*peek=*/false);
+  ASSERT_TRUE(duration.has_value());
+  EXPECT_TRUE(duration->is_zero());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
