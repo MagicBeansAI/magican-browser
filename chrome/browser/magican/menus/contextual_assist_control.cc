@@ -26,6 +26,7 @@
 #include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/profiles/profile.h"
@@ -224,6 +225,12 @@ class ForegroundDocument final
           return document && document->FailureReason().empty();
         },
         weak_factory_.GetWeakPtr());
+  }
+
+  content::RenderFrameHost* CurrentContextFrame() const {
+    return FailureReason().empty()
+               ? context_document_.AsRenderFrameHostIfValid()
+               : nullptr;
   }
 
   scoped_refptr<VisibleTabCaptureCancellation> cancellation() const {
@@ -679,6 +686,15 @@ bool AdmitContextualAssistMenuProbe(
   } else if (const auto* text = request.menu_context.FindString("contextText")) {
     probe.Set("contextText", *text);
   }
+  if (const auto retry = request.menu_context.FindBool("retryEditable")) {
+    if (const auto* action = request.menu_context.FindString("retryAction")) {
+      probe.Set("retryAction", *action);
+      probe.Set("retryEditable", *retry);
+      request.menu_context.Set("retryable", true);
+    }
+  }
+  request.menu_context.Remove("retryAction");
+  request.menu_context.Remove("retryEditable");
   auto publish_document = base::BindPostTask(
       base::SequencedTaskRunner::GetCurrentDefault(),
       base::BindOnce(
@@ -688,6 +704,63 @@ bool AdmitContextualAssistMenuProbe(
           std::move(request.target)));
   return admit(std::move(request.menu_context), std::move(probe),
                std::move(publish_document));
+}
+
+void RetryContextualAssistMenuProbe(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& requested,
+    bool editable,
+    base::RepeatingCallback<bool()> is_current,
+    MenuRetryCallback callback) {
+  auto target = LastMenuProbe();
+  if (!target || !is_current.Run() || !target->IsForProfile(profile) ||
+      !MatchesTarget(requested, target->snapshot().identity)) {
+    std::move(callback).Run(std::nullopt, {});
+    return;
+  }
+  auto* frame = target->CurrentContextFrame();
+  if (!frame || !IsScriptableFrame(*frame)) {
+    std::move(callback).Run(std::nullopt, {});
+    return;
+  }
+  RunAssistScriptInFrame(
+      frame, AssistScript::kContext, base::Seconds(2),
+      base::BindOnce(
+          [](scoped_refptr<ForegroundDocument> target, bool editable,
+             base::RepeatingCallback<bool()> is_current,
+             MenuRetryCallback callback,
+             std::optional<base::DictValue> context) {
+            auto* frame = target->CurrentContextFrame();
+            const auto secure =
+                context ? context->FindBool("secure") : std::nullopt;
+            if (!frame || !is_current.Run() || !secure.has_value()) {
+              std::move(callback).Run(std::nullopt, {});
+              return;
+            }
+            std::optional<base::DictValue> refreshed;
+            if (*secure) {
+              refreshed = base::DictValue().Set("state", "secure");
+            } else {
+              const auto& page = target->snapshot();
+              MenuClick click;
+              click.editable = editable;
+              click.page_url = page.url;
+              click.frame_url = frame->GetLastCommittedURL();
+              click.tab_url = page.url;
+              click.tab_id = page.identity.tab_id;
+              click.window_id = page.window_id;
+              refreshed = BuildAskPayload(click, &*context);
+            }
+            auto deliver = base::BindRepeating(
+                [](scoped_refptr<VisibleTabCaptureCancellation> cancellation,
+                   base::RepeatingCallback<bool()> is_current) {
+                  return !cancellation->data.IsSet() && is_current.Run();
+                },
+                target->cancellation(), std::move(is_current));
+            std::move(callback).Run(std::move(refreshed), std::move(deliver));
+          },
+          std::move(target), editable, std::move(is_current),
+          std::move(callback)));
 }
 
 bool HasCurrentContextualAssistProbe(
