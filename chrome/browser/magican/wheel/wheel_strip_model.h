@@ -21,11 +21,19 @@ enum class WheelStripAction {
   kResume,
   kReview,
   kOpenReview,
+  kOpenRuns,
 };
 
 // Which existing controller call an enabled action makes. A disabled action
 // makes none: Take over is not invoked when its preconditions fail.
-enum class WheelStripCall { kNone, kTakeOver, kResume, kReview, kOpenReview };
+enum class WheelStripCall {
+  kNone,
+  kTakeOver,
+  kResume,
+  kReview,
+  kOpenReview,
+  kOpenRuns,
+};
 
 struct WheelStripTarget {
   automation::TabKey tab;
@@ -33,6 +41,7 @@ struct WheelStripTarget {
   std::string lane;
   std::string execution_id;
   std::optional<std::string> submission_request_id;
+  std::optional<std::string> pending_item_id;
 
   bool operator==(const WheelStripTarget&) const = default;
 };
@@ -50,6 +59,7 @@ struct WheelStripInput {
   bool resume_pending = false;
   bool sign_in_handoff = false;
   bool review_available = false;
+  bool runs_item_available = false;
   bool review_revealed = false;
   // Set only when the current lane status carries a submission request id.
   // needs_user and browser_handoff do not set this.
@@ -87,6 +97,8 @@ inline WheelStripCall CallFor(const WheelStripDecision& decision) {
       return WheelStripCall::kReview;
     case WheelStripAction::kOpenReview:
       return WheelStripCall::kOpenReview;
+    case WheelStripAction::kOpenRuns:
+      return WheelStripCall::kOpenRuns;
     case WheelStripAction::kNone:
       return WheelStripCall::kNone;
   }

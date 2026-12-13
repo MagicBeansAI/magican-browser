@@ -156,7 +156,9 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
         });
         window.magican.notifiers.subscribe(state => {
           if (state.type === 'command') {
-            window.resolveNotifiersCommand(state.command + ':' + state.anchorX);
+            window.resolveNotifiersCommand(state.command === 'openRunsItem'
+              ? state.pendingItemId + ':' + state.revision
+              : state.command + ':' + state.anchorX);
             return;
           }
           window.magican.notifiers.setHitRegions(state.revision, [
@@ -179,9 +181,22 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
+  EXPECT_FALSE(overlay.SendCommand(Command::kOpenRunsItem, 0, "invalid/id"));
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenRunsItem, 0, "request:exact"));
+  EXPECT_EQ("request:exact:" + std::to_string(overlay.revision()),
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
   std::vector<Command> commands;
   auto subscription = overlay.ObserveCommands(base::BindLambdaForTesting(
-      [&](Command command, int) { commands.push_back(command); }));
+      [&](Command command, int, uint32_t, const std::string&) {
+        commands.push_back(command);
+      }));
   magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(510, 10));
   EXPECT_TRUE(commands.empty());
   magican::MagicanNotifiersViewTestApi::Click(overlay, gfx::Point(540, 10));

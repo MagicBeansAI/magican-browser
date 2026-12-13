@@ -326,7 +326,9 @@ void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
 }
 
 void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
-                                  int32_t anchor_x) {
+                                  int32_t anchor_x,
+                                  uint32_t revision,
+                                  const std::string& pending_item_id) {
   base::DictValue event;
   event.Set("type", "command");
   switch (command) {
@@ -338,6 +340,11 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
       break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");
+      break;
+    case mojom::NotifiersCommand::kOpenRunsItem:
+      event.Set("command", "openRunsItem");
+      event.Set("revision", static_cast<double>(revision));
+      event.Set("pendingItemId", pending_item_id);
       break;
   }
   event.Set("anchorX", anchor_x);

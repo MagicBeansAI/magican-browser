@@ -12,6 +12,7 @@ constexpr char kGuardMessage[] =
 constexpr char kYouMessage[] = "You hold the wheel.";
 constexpr char kYouDetail[] = "What you type stays out of the tape.";
 constexpr char kNobodyHolds[] = "Nobody holds the wheel.";
+constexpr char kNobodyIsDriving[] = "Nobody is driving this tab.";
 constexpr char kMagicanMessage[] = "Magican has the wheel";
 constexpr char kNeedsYouMessage[] = "Needs you";
 constexpr char kWindowInactive[] = "The window is not active";
@@ -110,7 +111,15 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       if (input.sign_in_handoff) {
         decision.detail = kNobodyHolds;
       }
-      if (!input.sign_in_handoff) {
+      if (input.runs_item_available) {
+        decision.action = WheelStripAction::kOpenRuns;
+        decision.detail = kNobodyIsDriving;
+        decision.disabled_reason = InactiveReason(input);
+        if (decision.disabled_reason.empty() && !input.control_connected) {
+          decision.disabled_reason = kDisconnected;
+        }
+        decision.action_enabled = decision.disabled_reason.empty();
+      } else if (!input.sign_in_handoff) {
         decision.action = WheelStripAction::kTakeOver;
         decision.disabled_reason = kWaiting;
       }

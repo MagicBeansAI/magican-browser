@@ -4041,6 +4041,23 @@ void BrowserView::UpdateNotifiersLayout() {
 }
 #endif
 
+bool BrowserView::CanOpenRunsNotifier() const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return HasNotifiersOverlay() && notifiers_->profile_publishers_allowed();
+#else
+  return false;
+#endif
+}
+
+void BrowserView::OpenRunsNotifierItem(const std::string& pending_item_id) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (CanOpenRunsNotifier()) {
+    notifiers_->SendCommand(magican::mojom::NotifiersCommand::kOpenRunsItem,
+                            /*anchor_x=*/0, pending_item_id);
+  }
+#endif
+}
+
 bool BrowserView::HasNotifiersOverlay() const {
 #if BUILDFLAG(IS_MAC)
   return notifiers_ && !magican_account_chrome_hidden_;
@@ -6944,7 +6961,12 @@ void BrowserView::AddedToWidget() {
 
   toolbar_->Init();
   if (GetIsNormalType() && !GetProfile()->IsOffTheRecord()) {
-    toolbar_->InitWheelStrip(top_container_);
+    toolbar_->InitWheelStrip(
+        top_container_,
+        base::BindRepeating(&BrowserView::CanOpenRunsNotifier,
+                            base::Unretained(this)),
+        base::BindRepeating(&BrowserView::OpenRunsNotifierItem,
+                            weak_ptr_factory_.GetWeakPtr()));
   }
 
   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {

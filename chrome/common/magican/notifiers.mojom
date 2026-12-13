@@ -36,6 +36,7 @@ enum NotifiersCommand {
   kOpenThisPage,
   kOpenUrgent,
   kDismiss,
+  kOpenRunsItem,
 };
 
 // Optional point in the Notifiers document's viewport DIP space. It is valid
@@ -57,7 +58,10 @@ struct NotifiersPageContext {
 
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
-  OnCommand(NotifiersCommand command, int32 anchor_x);
+  OnCommand(NotifiersCommand command,
+            int32 anchor_x,
+            uint32 revision,
+            string pending_item_id);
   OnExcerptSaved(string excerpt_id,
                  int32 source_tab,
                  uint32 revision,
