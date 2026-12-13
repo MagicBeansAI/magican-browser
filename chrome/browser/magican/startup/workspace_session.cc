@@ -321,6 +321,71 @@ bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
          receipt.previous_sign_in_set != receipt.sign_in_set;
 }
 
+bool IsReceiptForDetach(const WorkspaceRow& binding,
+                        const DetachedSignInSet& receipt) {
+  return receipt.workspace == binding.id &&
+         receipt.generation == binding.generation &&
+         receipt.previous_sign_in_set == binding.sign_in_set &&
+         receipt.sign_in_set != binding.sign_in_set;
+}
+
+bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row) {
+  return row.id == binding.id && row.generation == binding.generation &&
+         row.sign_in_set == binding.sign_in_set;
+}
+
+bool IsAuthorizedDetachRetry(const AuthorizedWorkspaceDetach& authorized,
+                             std::string_view request_id,
+                             std::string_view workspace,
+                             std::string_view generation,
+                             std::string_view sign_in_set) {
+  return !authorized.request_id.empty() &&
+         authorized.request_id == request_id &&
+         authorized.binding.id == workspace &&
+         authorized.binding.generation == generation &&
+         authorized.binding.sign_in_set == sign_in_set;
+}
+
+bool IsDetachRecoveryRow(const AuthorizedWorkspaceDetach& authorized,
+                         const WorkspaceRow& row) {
+  return !authorized.request_id.empty() && row.id == authorized.binding.id &&
+         row.generation == authorized.binding.generation;
+}
+
+WorkspaceDetachLedger::WorkspaceDetachLedger() = default;
+WorkspaceDetachLedger::~WorkspaceDetachLedger() = default;
+
+void WorkspaceDetachLedger::Authorize(const base::UnguessableToken& window,
+                                      AuthorizedWorkspaceDetach request) {
+  if (window.is_empty() || request.request_id.empty()) {
+    return;
+  }
+  requests_.insert_or_assign(window, std::move(request));
+}
+
+std::optional<AuthorizedWorkspaceDetach> WorkspaceDetachLedger::Find(
+    const base::UnguessableToken& window,
+    const WorkspaceRow& binding) const {
+  const auto it = requests_.find(window);
+  if (it == requests_.end() || it->second.binding != binding) {
+    return std::nullopt;
+  }
+  return it->second;
+}
+
+bool WorkspaceDetachLedger::Settle(const base::UnguessableToken& window,
+                                   WorkspaceDetachOutcome outcome) {
+  if (outcome == WorkspaceDetachOutcome::kRefused ||
+      outcome == WorkspaceDetachOutcome::kReopened) {
+    requests_.erase(window);
+  }
+  return outcome == WorkspaceDetachOutcome::kReopened;
+}
+
+void WorkspaceDetachLedger::Forget(const base::UnguessableToken& window) {
+  requests_.erase(window);
+}
+
 WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
     const WorkspaceRoster& roster,
     std::string workspace_id,

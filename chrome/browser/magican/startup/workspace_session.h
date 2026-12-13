@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -110,6 +111,77 @@ std::optional<DetachedSignInSet> ParseDetachedSignInSet(std::string_view body);
 bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
                             const WorkspaceRow& row,
                             const DetachedSignInSet& receipt);
+
+// True when `receipt` answers a detach of the window bound to `binding`: same
+// workspace and generation, moved off the binding's set onto another. Pure.
+bool IsReceiptForDetach(const WorkspaceRow& binding,
+                        const DetachedSignInSet& receipt);
+
+// The general guard every workspace-menu action uses: `row` is still exactly
+// the window's binding (id, generation and set). Pure.
+bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row);
+
+// The detach the person confirmed in a workspace window's menu: the request id
+// sent to the engine and the window's own row when it was sent.
+struct AuthorizedWorkspaceDetach {
+  std::string request_id;
+  WorkspaceRow binding;
+
+  bool operator==(const AuthorizedWorkspaceDetach&) const = default;
+};
+
+// True only for an exact retry of `authorized`: the same request id, workspace,
+// generation and previous set. Anything else takes the general guard. Pure.
+bool IsAuthorizedDetachRetry(const AuthorizedWorkspaceDetach& authorized,
+                             std::string_view request_id,
+                             std::string_view workspace,
+                             std::string_view generation,
+                             std::string_view sign_in_set);
+
+// The detach-only roster guard: the same workspace and generation as the
+// binding, on the binding's set or, once the engine committed, on another one.
+// The engine returns the stored receipt only for the same request id and
+// previous set, and refuses anything else. Pure.
+bool IsDetachRecoveryRow(const AuthorizedWorkspaceDetach& authorized,
+                         const WorkspaceRow& row);
+
+enum class WorkspaceDetachOutcome {
+  // Status 0, 5xx or a malformed receipt: the engine may have committed.
+  kNoReceipt,
+  // 400, 404 or 409: the engine refused; the window is simply stale.
+  kRefused,
+  // A valid receipt, but no window is open on the new set yet.
+  kReopenFailed,
+  // A window is open on the new set.
+  kReopened,
+};
+
+// UI sequence. One confirmed detach per workspace window session key, kept
+// until a replacement window on the new set is confirmed, so an exact retry
+// after a lost response or a failed reopen can still fetch the receipt.
+class WorkspaceDetachLedger {
+ public:
+  WorkspaceDetachLedger();
+  WorkspaceDetachLedger(const WorkspaceDetachLedger&) = delete;
+  WorkspaceDetachLedger& operator=(const WorkspaceDetachLedger&) = delete;
+  ~WorkspaceDetachLedger();
+
+  // A new confirmed gesture replaces an earlier request for the same window.
+  void Authorize(const base::UnguessableToken& window,
+                 AuthorizedWorkspaceDetach request);
+  // The request for `window`, only while it is still bound to `binding`.
+  std::optional<AuthorizedWorkspaceDetach> Find(
+      const base::UnguessableToken& window,
+      const WorkspaceRow& binding) const;
+  // Returns true only when the old window may close (kReopened). The request
+  // is forgotten on kReopened or kRefused and kept otherwise.
+  bool Settle(const base::UnguessableToken& window,
+              WorkspaceDetachOutcome outcome);
+  void Forget(const base::UnguessableToken& window);
+
+ private:
+  std::map<base::UnguessableToken, AuthorizedWorkspaceDetach> requests_;
+};
 
 // Only the packaged avatar uses these fixed endpoints. The generation pins the
 // later activation to the row the engine actually created or restored.
