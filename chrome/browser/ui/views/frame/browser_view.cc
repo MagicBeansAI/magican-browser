@@ -7401,8 +7401,10 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
     return true;
   }
 
-#if BUILDFLAG(IS_MAC)
-  if (accelerator == ui::Accelerator(ui::VKEY_K, ui::EF_COMMAND_DOWN) &&
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  constexpr int kSearchModifier =
+      BUILDFLAG(IS_MAC) ? ui::EF_COMMAND_DOWN : ui::EF_CONTROL_DOWN;
+  if (accelerator == ui::Accelerator(ui::VKEY_K, kSearchModifier) &&
       FocusComposerCommand()) {
     return true;
   }
