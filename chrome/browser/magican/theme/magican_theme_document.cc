@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,6 +26,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -56,6 +58,9 @@ namespace {
 // Eight accepted SetTheme calls in a rolling second. Further calls are
 // ignored and do not change the stored id.
 constexpr size_t kThemeCallsPerSecond = 8;
+
+using AmbientState = chrome::mojom::MagicanAmbientState;
+using BatterySaver = performance_manager::user_tuning::BatterySaverModeManager;
 
 GURL ResolvedUiOrigin() {
   return chrome::GetMagicanUiOrigin();
@@ -169,7 +174,8 @@ class ThemeCallLimiter {
 
 class ThemeDocument final
     : public content::DocumentService<chrome::mojom::MagicanTheme>,
-      public content::WebContentsObserver {
+      public content::WebContentsObserver,
+      public BatterySaver::Observer {
  public:
   ThemeDocument(content::RenderFrameHost& frame,
                 mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver,
@@ -323,11 +329,21 @@ class ThemeDocument final
             &ThemeDocument::TabWillDetach, base::Unretained(this)));
         tab_insert_ = tab->RegisterDidInsert(base::BindRepeating(
             &ThemeDocument::TabDidInsert, base::Unretained(this)));
+        tab_active_ = tab->IsActivated();
+        tab_activate_ = tab->RegisterDidActivate(base::BindRepeating(
+            &ThemeDocument::TabDidActivate, base::Unretained(this)));
+        tab_deactivate_ = tab->RegisterWillDeactivate(base::BindRepeating(
+            &ThemeDocument::TabWillDeactivate, base::Unretained(this)));
+        if (BatterySaver::HasInstance()) {
+          battery_saver_.Observe(BatterySaver::GetInstance());
+        }
       }
     }
     last_look_.clear();
     NotifyLook();
     NotifyPreview();
+    last_ambient_.reset();
+    NotifyAmbient();
   }
 
   bool CommitAppearance(const std::string& theme_id,
@@ -388,17 +404,59 @@ class ThemeDocument final
 
   void TabWillDetach(tabs::TabInterface*, tabs::TabInterface::DetachReason) {
     tab_detached_ = true;
+    tab_active_ = false;
+    NotifyAmbient();
     NotifyPreview();
   }
 
-  void TabDidInsert(tabs::TabInterface*) {
+  void TabDidInsert(tabs::TabInterface* tab) {
     tab_detached_ = false;
+    tab_active_ = tab->IsActivated();
+    NotifyAmbient();
     NotifyPreview();
   }
+
+  void TabDidActivate(tabs::TabInterface*) {
+    tab_active_ = true;
+    NotifyAmbient();
+  }
+
+  void TabWillDeactivate(tabs::TabInterface*) {
+    tab_active_ = false;
+    NotifyAmbient();
+  }
+
+  void OnVisibilityChanged(content::Visibility) override { NotifyAmbient(); }
+
+  void OnBatterySaverActiveChanged(bool) override { NotifyAmbient(); }
+
+  void OnBatterySaverModeManagerDestroyed() override { battery_saver_.Reset(); }
 
   void PrimaryPageChanged(content::Page&) override {
     // A BFCache document can miss appearance changes while it is inactive.
     NotifyLook();
+    NotifyAmbient();
+  }
+
+  void NotifyAmbient() {
+    if (!observer_) {
+      return;
+    }
+    AmbientState state = AmbientState::kInactive;
+    if (!tab_detached_ && tab_active_ && web_contents() &&
+        IsAdmittedThemeDocument(render_frame_host())) {
+      const bool visible =
+          web_contents()->GetVisibility() == content::Visibility::VISIBLE;
+      const auto* battery_saver = battery_saver_.GetSource();
+      state =
+          visible && (!battery_saver || !battery_saver->IsBatterySaverActive())
+              ? AmbientState::kRunning
+              : AmbientState::kPaused;
+    }
+    if (state != last_ambient_) {
+      last_ambient_ = state;
+      observer_->OnAmbientStateChanged(state);
+    }
   }
 
   void NotifyLook() {
@@ -427,6 +485,12 @@ class ThemeDocument final
   base::CallbackListSubscription preview_changes_;
   base::CallbackListSubscription tab_detach_;
   base::CallbackListSubscription tab_insert_;
+  base::CallbackListSubscription tab_activate_;
+  base::CallbackListSubscription tab_deactivate_;
+  base::ScopedObservation<BatterySaver, BatterySaver::Observer> battery_saver_{
+      this};
+  std::optional<AmbientState> last_ambient_;
+  bool tab_active_ = false;
   std::string last_preview_;
   std::string last_look_;
   bool tab_detached_ = false;
