@@ -1204,7 +1204,16 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
     session->offer_studio_draft = base::BindRepeating(
-        &ComposerDocument::BeginStudioDraft, weak_factory_.GetWeakPtr());
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& text,
+           base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          document->BeginStudioDraft(source, text, std::move(reply));
+        },
+        weak_factory_.GetWeakPtr());
 #endif
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
@@ -1294,6 +1303,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->studio_reply_ready.Reset();
     session->focus_studio_reply.Reset();
+    session->offer_studio_draft.Reset();
 #endif
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
@@ -4626,7 +4636,8 @@ class StudioReplyDocument final
       std::move(reply).Run(false);
       return;
     }
-    owner->offer_studio_draft.Run(source, text, std::move(reply));
+    auto offer = owner->offer_studio_draft;
+    offer.Run(source, text, std::move(reply));
   }
 };
 
