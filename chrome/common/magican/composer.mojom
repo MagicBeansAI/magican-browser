@@ -135,6 +135,8 @@ struct ComposerTabState {
   string? committed_app_url;
   bool can_bind_thread_tab;
   ComposerModePolicy? mode_policy;
+  bool drop_mic_available;
+  bool drop_mic_recording;
 };
 
 struct ComposerThreadBinding {
@@ -302,4 +304,7 @@ interface ComposerHost {
   ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
   FinishFeedConversation(string request_id, bool accepted);
+  // The admitted floor can take over the active Lite Drop recorder's control.
+  ReportDropMicMounted(string tab_revision, bool mounted);
+  ToggleDropMic(string tab_revision) => (bool accepted);
 };
