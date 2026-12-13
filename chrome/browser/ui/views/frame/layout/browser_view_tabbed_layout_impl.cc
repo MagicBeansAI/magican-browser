@@ -582,11 +582,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       layout.vertical_tab_strip_collapsed_state ==
           VerticalTabStripCollapsedState::kExpanded &&
       layout_data_->window_state != WindowState::kFullscreen) {
-    using Loom = magican::LeftLoomCoordinator;
     const int remaining_for_tabs =
-        params.visual_client_area.width() - preferred_side_panel_width -
-        layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth - 2 * Loom::kCompanionRailGap;
+        views().left_loom_coordinator->MaxTabsWidthForPage(
+            params.visual_client_area.width() - preferred_side_panel_width -
+            layout.side_panel_padding);
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -1667,6 +1666,17 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
                           : 0);
     layout.AddChild(views().bookmark_bar, bookmarks_bounds, bookmarks_visible);
     params.SetTop(bookmarks_bounds.bottom());
+  }
+
+  if (IsParentedTo(views().status_strips, views().top_container)) {
+    const int height = toolbar_visible
+                           ? views().status_strips->GetPreferredSize().height()
+                           : 0;
+    const gfx::Rect strip_bounds(params.visual_client_area.x(),
+                                 params.visual_client_area.y(),
+                                 params.visual_client_area.width(), height);
+    layout.AddChild(views().status_strips, strip_bounds, height > 0);
+    params.SetTop(strip_bounds.bottom());
   }
 
   // Maybe show the separator in the top container.

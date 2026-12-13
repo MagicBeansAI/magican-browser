@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/frame/contents_container_view.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -678,6 +679,19 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
   // |new_tab_footer_view_|, etc).
   gfx::Rect non_devtools_contents_bounds;
 
+  gfx::Rect pane_header_bounds;
+  const bool show_pane_header =
+      mini_toolbar_ && mini_toolbar_->GetVisible() &&
+      mini_toolbar_->UsesPaneHeader();
+  if (show_pane_header) {
+    const int header_height = std::clamp(
+        mini_toolbar_->GetHeightForWidth(full_contents_bounds.width()), 0,
+        full_contents_bounds.height());
+    pane_header_bounds = full_contents_bounds;
+    pane_header_bounds.set_height(header_height);
+    full_contents_bounds.Inset(gfx::Insets::TLBR(header_height, 0, 0, 0));
+  }
+
   ApplyDevToolsContentsResizingStrategy(strategy_, full_contents_bounds,
                                         &devtools_bounds,
                                         &non_devtools_contents_bounds);
@@ -798,7 +812,10 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
                                        non_devtools_contents_bounds);
   }
 
-  if (mini_toolbar_) {
+  if (show_pane_header) {
+    layouts.child_layouts.emplace_back(mini_toolbar_.get(), true,
+                                       pane_header_bounds);
+  } else if (mini_toolbar_) {
     // |mini_toolbar_| should be offset in the bottom right corner, overlapping
     // the outline. Shrink the available space by corner radius to ensure we
     // have space to draw it at the corners.

@@ -106,7 +106,7 @@ source_set("controller_unit_tests") {
   ]
 }
 
-# The strip widget. Toolbar owns it. Presentation must not depend on
+# The browser-layout strip presenter. Presentation must not depend on
 # automation: overlay depends on presentation, and automation depends on
 # overlay.
 source_set("strip") {
@@ -128,7 +128,10 @@ source_set("strip") {
     "//chrome/browser/magican/theme:motion",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/navigator",
     "//components/tabs:public",
     "//content/public/browser",
+    "//ui/base",
+    "//url",
   ]
 }

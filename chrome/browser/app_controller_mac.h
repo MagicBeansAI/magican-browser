@@ -118,6 +118,7 @@ typedef NS_ENUM(NSInteger, ConfirmQuitResult) {
 - (IBAction)showPreferences:(id)sender;
 - (IBAction)showPreferencesForProfile:(Profile*)profile;
 - (IBAction)showMagicanSettings:(id)sender;
+- (IBAction)showMagicanNotchRuns:(id)sender;
 
 // Redirect in the menu item from the expected target of "File's
 // Owner" (NSApplication) for a Branded About Box

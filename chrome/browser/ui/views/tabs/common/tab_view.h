@@ -188,6 +188,7 @@ class TabView : public views::View,
   void OnAXNameChanged(ax::mojom::StringAttribute attribute,
                        const std::optional<std::string>& name);
   void OnCollapseStateChanged(tabs::VerticalTabStripCollapseState state);
+  const tabs::TabInterface* TabForPlainClick() const;
   void OnTabStateChanged();
   void OnTabDataChanged(TabChangeType change_type, const tabs::TabData& data);
   void SetSelection(bool selected);

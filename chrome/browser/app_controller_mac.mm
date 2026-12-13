@@ -1697,6 +1697,9 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     enable = canOpenNewBrowser;
   } else if (action == @selector(showMagicanSettings:)) {
     enable = canOpenNewBrowser && ![self keyWindowIsModal];
+  } else if (action == @selector(showMagicanNotchRuns:)) {
+    enable = ![self keyWindowIsModal] &&
+             magican::shell::CanOpenNotchRuns([self lastProfileIfLoaded]);
   } else if (action == @selector(orderFrontStandardAboutPanel:)) {
     enable = canOpenNewBrowser;
   } else if (action == @selector(toggleConfirmToQuit:)) {
@@ -2208,6 +2211,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
 - (IBAction)showMagicanSettings:(id)sender {
   if ([self canOpenNewBrowser] && ![self keyWindowIsModal]) {
     [self commandDispatch:sender];
+  }
+}
+
+- (IBAction)showMagicanNotchRuns:(id)sender {
+  if (!g_browser_process->IsShuttingDown() &&
+      !browser_shutdown::IsTryingToQuit() && ![self keyWindowIsModal]) {
+    magican::shell::OpenNotchRuns([self lastProfileIfLoaded]);
   }
 }
 

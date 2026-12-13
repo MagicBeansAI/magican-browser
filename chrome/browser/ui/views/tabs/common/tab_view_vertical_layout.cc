@@ -68,6 +68,28 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   views::ProposedLayout layouts;
   layouts.host_size = gfx::Size(width, height);
 
+  const auto* tab = TabView().GetTabInterface();
+  const bool compact_pair_side =
+      tab && tab->IsSplit() && width <= kCollapsedRowWidth &&
+      !TabView().tab_styling()->UsesTerminalLook();
+  if (compact_pair_side) {
+    // Each half of a folded pair keeps its favicon, even on hover. The two
+    // normal tab views retain their individual context menus and drag handles.
+    gfx::Rect icon_bounds(layouts.host_size);
+    icon_bounds.ClampToCenteredSize(
+        gfx::Size(kIconDesignWidth, kIconDesignWidth));
+    for (const auto& child : tab_children_configs_) {
+      const bool favicon = child.view == TabView().icon_;
+      layouts.child_layouts.emplace_back(child.view.get(), favicon,
+                                         favicon ? icon_bounds : gfx::Rect());
+    }
+    layouts.child_layouts.emplace_back(TabView().wheel_chip_.get(), false,
+                                       gfx::Rect());
+    layouts.child_layouts.emplace_back(
+        TabView().foreign_automation_label_.get(), false, gfx::Rect());
+    return layouts;
+  }
+
   gfx::Rect bounds_remaining = gfx::Rect(layouts.host_size);
   bounds_remaining.Inset(TabView().tab_styling()->GetContentsInsets());
 
@@ -77,7 +99,6 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                            !TabView().IsInExpandOnHover(width);
 
   const bool foreign = TabView().tab_data_.has_foreign_devtools;
-  const auto* tab = TabView().GetTabInterface();
   gfx::Rect label_bounds;
   std::optional<gfx::Rect> wheel_chip_bounds;
   bool fixed_track = false;

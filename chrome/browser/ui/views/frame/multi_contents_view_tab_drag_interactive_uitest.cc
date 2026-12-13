@@ -9,6 +9,7 @@
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_drop_target_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view_drop_target_controller.h"
@@ -84,7 +85,9 @@ class MultiContentsViewTabDragEntrypointsUiTest
   }
 
   gfx::Point GetPointForDropSide(MultiContentsDropTargetView::DropSide side) {
-    const gfx::Rect bounds = GetBrowserView().GetBoundsInScreen();
+    // The Rail and any side panels are outside the drop target's page area.
+    const gfx::Rect bounds =
+        GetDropTargetView(GetBrowserView())->parent()->GetBoundsInScreen();
     switch (side) {
       case MultiContentsDropTargetView::DropSide::START:
         return bounds.left_center() +
@@ -173,10 +176,12 @@ class MultiContentsViewTabDragEntrypointsUiParamTest
  public:
   MultiContentsViewTabDragEntrypointsUiParamTest() = default;
   ~MultiContentsViewTabDragEntrypointsUiParamTest() override = default;
+
+ protected:
+  void DragTabIntoSplit();
 };
 
-IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
-                       DragAndDrop) {
+void MultiContentsViewTabDragEntrypointsUiParamTest::DragTabIntoSplit() {
   // TODO(crbug.com/448651072): Remove when Weston support is added.
 #if BUILDFLAG(IS_LINUX)
   if (views::test::InteractionTestUtilSimulatorViews::IsWayland()) {
@@ -215,6 +220,38 @@ IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
           },
           true));
 }
+
+IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
+                       DragAndDrop) {
+  DragTabIntoSplit();
+}
+
+class RailTabDragSplitUiTest
+    : public MultiContentsViewTabDragEntrypointsUiParamTest {
+ public:
+  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      override {
+    auto enabled =
+        MultiContentsViewTabDragEntrypointsUiParamTest::GetEnabledFeatures();
+    enabled.push_back({tabs::kTabStripUnification, {}});
+    return enabled;
+  }
+};
+
+IN_PROC_BROWSER_TEST_P(RailTabDragSplitUiTest, OpensEitherSide) {
+  auto* rail = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(rail);
+  rail->SetVerticalTabsEnabled(true);
+  RunScheduledLayouts();
+  ASSERT_TRUE(GetBrowserView().vertical_tab_strip_region_view_for_testing());
+  DragTabIntoSplit();
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BothSides,
+    RailTabDragSplitUiTest,
+    ::testing::Values(MultiContentsDropTargetView::DropSide::START,
+                      MultiContentsDropTargetView::DropSide::END));
 
 IN_PROC_BROWSER_TEST_P(MultiContentsViewTabDragEntrypointsUiParamTest,
                        ShowAndHideDropTarget) {
