@@ -144,6 +144,61 @@ bool NotchRunOverflow(NSDictionary* item) {
   return [item[@"id"] isEqualToString:@"overflow"];
 }
 
+// Match the shared RunsTree palette format before forwarding CSS to the Ear.
+// Decimal parts are scaled to thousandths so the bounds are exact.
+bool ReadNotchHslComponent(std::string_view& input,
+                          int limit,
+                          size_t max_decimals,
+                          std::string_view suffix) {
+  int whole = 0;
+  size_t digits = 0;
+  while (!input.empty() && base::IsAsciiDigit(input.front()) && digits < 3) {
+    whole = whole * 10 + input.front() - '0';
+    input.remove_prefix(1);
+    ++digits;
+  }
+  if (digits == 0) {
+    return false;
+  }
+  int thousandths = 0;
+  if (input.starts_with('.')) {
+    input.remove_prefix(1);
+    digits = 0;
+    int place = 100;
+    while (!input.empty() && base::IsAsciiDigit(input.front()) &&
+           digits < max_decimals) {
+      thousandths += (input.front() - '0') * place;
+      place /= 10;
+      input.remove_prefix(1);
+      ++digits;
+    }
+    if (digits == 0) {
+      return false;
+    }
+  }
+  if (whole * 1000 + thousandths > limit * 1000 ||
+      !input.starts_with(suffix)) {
+    return false;
+  }
+  input.remove_prefix(suffix.size());
+  return true;
+}
+
+bool IsNotchRunColor(NSString* value) {
+  if (!value || value.length > 28) {
+    return false;
+  }
+  const std::string utf8 = base::SysNSStringToUTF8(value);
+  std::string_view input(utf8);
+  if (!input.starts_with("hsl(")) {
+    return false;
+  }
+  input.remove_prefix(4);
+  return ReadNotchHslComponent(input, 360, 3, " ") &&
+         ReadNotchHslComponent(input, 100, 2, "% ") &&
+         ReadNotchHslComponent(input, 100, 2, "%)") && input.empty();
+}
+
 bool LiveNotchRun(NSDictionary* item, double now, double viewed_at) {
   if ([item[@"state"] isEqualToString:@"done"]) {
     const double finished = [FiniteNumber(item[@"finishedAtMs"]) doubleValue];
@@ -3310,6 +3365,12 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
       if (NSString* avatar = base::apple::ObjCCast<NSString>(item[@"avatar"]);
           avatar && avatar.length <= 32) {
         selected[@"avatar"] = avatar;
+      }
+      if (NSString* color = base::apple::ObjCCast<NSString>(item[@"color"]);
+          !NotchRunOverflow(selected) &&
+          ![selected[@"avatar"] isEqualToString:@"✦"] &&
+          IsNotchRunColor(color)) {
+        selected[@"color"] = color;
       }
       if (NSNumber* working = ReadBoolean(item[@"working"])) {
         selected[@"working"] = working;
