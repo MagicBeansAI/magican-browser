@@ -84,11 +84,13 @@
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "components/prefs/pref_service.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/font.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/canvas_image_source.h"
+#include "ui/gfx/native_ui_types.h"
 #endif
 
 namespace magican::shell {
@@ -178,6 +180,43 @@ BrowserUrlLoader(Profile* profile) {
   }
   return partition->GetURLLoaderFactoryForBrowserProcess();
 }
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+constexpr char kPortalShortcutGroup[] = "magican-shell";
+constexpr char kPortalShortcutOwner[] = "browser";
+constexpr char kPortalShortcutCommand[] = "open-magican";
+// The same local-state key used by the extension portal state store.
+constexpr char kPortalShortcutStatePref[] =
+    "extensions.global_shortcuts.portal_state";
+
+// Extension and browser commands share the portal listener and its persisted
+// shortcut state. The listener only installs the first state store.
+class PortalShortcutStateStore : public ui::GlobalAcceleratorListener::StateStore {
+ public:
+  base::DictValue Load() override {
+    if (PrefService* local_state = GetPrefs()) {
+      return local_state->GetDict(kPortalShortcutStatePref).Clone();
+    }
+    return {};
+  }
+
+  void Save(base::DictValue state) override {
+    if (PrefService* local_state = GetPrefs()) {
+      local_state->SetDict(kPortalShortcutStatePref, std::move(state));
+    }
+  }
+
+ private:
+  static PrefService* GetPrefs() {
+    PrefService* local_state =
+        g_browser_process ? g_browser_process->local_state() : nullptr;
+    if (!local_state || !local_state->FindPreference(kPortalShortcutStatePref)) {
+      return nullptr;
+    }
+    return local_state;
+  }
+};
 #endif
 
 ui::Accelerator HotkeyFromCommandLine() {
@@ -278,6 +317,22 @@ class MagicanShellController::HotkeyRegistrar
     if (!listener || hotkey.IsEmpty()) {
       return;
     }
+#if BUILDFLAG(IS_LINUX)
+    if (listener->IsRegistrationHandledExternally()) {
+      listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
+      ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
+      command.set_accelerator(hotkey);
+      ui::CommandMap commands;
+      commands.emplace(kPortalShortcutCommand, command);
+      listener->OnCommandsChanged(
+          kPortalShortcutGroup, kPortalShortcutOwner, commands,
+          gfx::kNullAcceleratedWidget,
+          base::BindRepeating(&HotkeyRegistrar::ExecuteCommand,
+                              portal_weak_factory_.GetWeakPtr()));
+      portal_registered_ = true;
+      return;
+    }
+#endif
     registered_ = listener->RegisterAccelerator(hotkey, this);
     if (!registered_) {
       LOG(WARNING) << "Magican quick box hotkey is taken or unavailable";
@@ -290,6 +345,15 @@ class MagicanShellController::HotkeyRegistrar
   ~HotkeyRegistrar() override {
 #if BUILDFLAG(IS_MAC)
     FinishDictation();
+#endif
+#if BUILDFLAG(IS_LINUX)
+    if (portal_registered_) {
+      portal_weak_factory_.InvalidateWeakPtrs();
+      if (auto* listener = ui::GlobalAcceleratorListener::GetInstance()) {
+        listener->PruneStaleCommands();
+      }
+      return;
+    }
 #endif
     if (!registered_) {
       return;
@@ -339,7 +403,14 @@ class MagicanShellController::HotkeyRegistrar
   }
 #endif
   void ExecuteCommand(const std::string& accelerator_group_id,
-                      const std::string& command_id) override {}
+                      const std::string& command_id) override {
+#if BUILDFLAG(IS_LINUX)
+    if (accelerator_group_id == kPortalShortcutGroup &&
+        command_id == kPortalShortcutCommand) {
+      controller_->OpenApp();
+    }
+#endif
+  }
 
  private:
 #if BUILDFLAG(IS_MAC)
@@ -373,6 +444,10 @@ class MagicanShellController::HotkeyRegistrar
 #endif
   const raw_ptr<MagicanShellController> controller_;
   bool registered_ = false;
+#if BUILDFLAG(IS_LINUX)
+  bool portal_registered_ = false;
+  base::WeakPtrFactory<HotkeyRegistrar> portal_weak_factory_{this};
+#endif
 };
 
 MagicanShellController::MagicanShellController() {
