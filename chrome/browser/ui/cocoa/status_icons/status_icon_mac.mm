@@ -293,8 +293,12 @@ void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool sprin
   objc_setAssociatedObject(button, &kCompletionBadgeKey, badge,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (duration > 0) {
-    CAKeyframeAnimation* pop = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-    pop.values = spring ? @[@0, @1.14, @0.97, @1] : @[@0, @1];
+    CABasicAnimation* pop = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    pop.fromValue = @0;
+    pop.toValue = @1;
+    pop.timingFunction = spring
+        ? [CAMediaTimingFunction functionWithControlPoints:0.34 :1.56 :0.64 :1]
+        : [CAMediaTimingFunction functionWithControlPoints:0.22 :1 :0.36 :1];
     pop.duration = duration;
     [badge addAnimation:pop forKey:@"magicanCompletionPop"];
   }

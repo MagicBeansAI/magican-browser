@@ -1197,8 +1197,7 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   const bool show_completion = pending_approval_count_ == 0 && notch_completion_badge_;
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
   status_icon_->SetCompletionBadge(show_completion,
-      level == motion::Level::kStill ? 0.0 :
-          (level == motion::Level::kFull ? 0.42 : 0.32),
+      level == motion::Level::kStill ? 0.0 : 0.42,
       level == motion::Level::kFull);
 #else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
