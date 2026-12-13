@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -65,6 +66,7 @@ struct Registration {
   PublishNotchCompletionBadge completion_badge GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> badge_owner GUARDED_BY(lock);
   uint64_t badge_revision GUARDED_BY(lock) = 0;
+  uint64_t badge_intent_revision GUARDED_BY(lock) = 0;
   OpenDesktopPath open_live_work GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
@@ -205,6 +207,24 @@ NotchDeliveryFence DesktopDutyQueue::PinNotchDelivery() {
   }
   return NotchScopeReady() && fence.Run() ? std::move(fence)
                                           : NotchDeliveryFence();
+}
+
+NotchDeliveryFence DesktopDutyQueue::PinNotchBadgeDelivery() {
+  base::RepeatingCallback<bool()> verify;
+  PinNotchDeliveryFence pin;
+  {
+    base::AutoLock lock(lock_);
+    if (!connected_ || notch_revoked_ || (notch_serving_ && !notch_serving_.Run())) return {};
+    verify = notch_verify_;
+    pin = pin_notch_fence_;
+  }
+  auto fence = pin ? pin.Run() : base::BindRepeating([] { return true; });
+  if (!fence || (verify && !verify.Run()) || !fence.Run()) return {};
+  {
+    base::AutoLock lock(lock_);
+    if (!connected_ || notch_revoked_ || (notch_serving_ && !notch_serving_.Run())) return {};
+  }
+  return fence;
 }
 
 bool DesktopDutyQueue::AuthorizeNotchDelivery() {
@@ -902,6 +922,39 @@ void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
   registration.completion_badge = std::move(publish);
 }
 
+void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
+                               std::string lease,
+                               PublishNotchCompletionBadge badge,
+                               NotchDeliveryFence authority,
+                               base::TimeTicks expires,
+                               bool visible,
+                               uint64_t intent) {
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
+        registration.badge_intent_revision != intent) return;
+  }
+  if (base::TimeTicks::Now() >= expires || queue->NotchRevoked() || !authority.Run()) return;
+  if (!queue->NotchScopeReady()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&ApplyNotchCompletionBadge, queue, std::move(lease),
+                                  std::move(badge), std::move(authority), expires,
+                                  visible, intent), base::Milliseconds(100));
+    return;
+  }
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
+        registration.badge_intent_revision != intent) return;
+    if (!visible && registration.badge_owner != queue) return;
+    registration.badge_owner = visible ? queue : nullptr;
+    ++registration.badge_revision;
+  }
+  badge.Run(visible);
+}
+
 void DispatchNotchCompletionBadge(const base::DictValue& request) {
   const auto* lease = request.FindString("lease");
   const auto visible = request.FindBool("visible");
@@ -910,37 +963,21 @@ void DispatchNotchCompletionBadge(const base::DictValue& request) {
   scoped_refptr<DesktopDutyQueue> queue;
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   PublishNotchCompletionBadge badge;
+  uint64_t intent = 0;
   {
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
     queue = FindShellLease(registration, *lease, /*notify=*/false);
     ui = registration.ui;
     badge = registration.completion_badge;
+    if (queue && ui && badge) intent = ++registration.badge_intent_revision;
   }
   if (!queue || !ui || !badge) return;
-  auto authority = queue->PinNotchDelivery();
+  auto authority = queue->PinNotchBadgeDelivery();
   if (!authority) return;
   ui->PostTask(FROM_HERE, base::BindOnce(
-      [](scoped_refptr<DesktopDutyQueue> queue, std::string lease,
-         PublishNotchCompletionBadge badge, NotchDeliveryFence authority,
-         base::TimeTicks expires, bool visible) {
-        {
-          auto& registration = GetRegistration();
-          base::AutoLock lock(registration.lock);
-          if (FindShellLease(registration, lease, /*notify=*/false) != queue) return;
-        }
-        if (base::TimeTicks::Now() >= expires || !queue->NotchScopeReady() || !authority.Run()) return;
-        {
-          auto& registration = GetRegistration();
-          base::AutoLock lock(registration.lock);
-          if (FindShellLease(registration, lease, /*notify=*/false) != queue) return;
-          if (!visible && registration.badge_owner != queue) return;
-          registration.badge_owner = visible ? queue : nullptr;
-          ++registration.badge_revision;
-        }
-        badge.Run(visible);
-      }, queue, *lease, std::move(badge), std::move(authority),
-      base::TimeTicks::Now() + base::Seconds(2), *visible));
+      &ApplyNotchCompletionBadge, queue, *lease, std::move(badge), std::move(authority),
+      base::TimeTicks::Now() + base::Seconds(2), *visible, intent));
 }
 
 void DispatchNotchEngineRead(const base::DictValue& request) {

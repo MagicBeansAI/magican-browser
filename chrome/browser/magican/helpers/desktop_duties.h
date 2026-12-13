@@ -208,6 +208,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool NotchRevoked();
   // Performs an origin/session and owner-file check on the transport worker.
   NotchDeliveryFence PinNotchDelivery();
+  // Pins the current scope during its transient periodic recheck; delivery
+  // must still wait for NotchScopeReady() and recheck this fence on UI.
+  NotchDeliveryFence PinNotchBadgeDelivery();
   bool AuthorizeNotchDelivery();
   NotchEngineReader BeginNotchRead();
   void EndNotchRead();
