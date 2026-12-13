@@ -558,6 +558,7 @@ void MagicanShellController::OnProfileWillBeDestroyed(Profile* profile) {
 
 void MagicanShellController::OnStatusIconClicked() {
 #if BUILDFLAG(IS_MAC)
+  magican::helpers::RetireNotchCompletionBadge();
   SetNotchCompletionBadge(false);
   const uint64_t generation = app_open_generation_;
   if (!quick_box_ ||

@@ -78,6 +78,8 @@ void RegisterDesktopShell(OpenDesktopPath open,
 using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
 void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
 void DispatchNotchCompletionBadge(const base::DictValue& request);
+// A direct menu-bar gesture retires queued completions as well as the badge.
+void RetireNotchCompletionBadge();
 void DispatchDesktopShellRequest(const base::DictValue& request);
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 
