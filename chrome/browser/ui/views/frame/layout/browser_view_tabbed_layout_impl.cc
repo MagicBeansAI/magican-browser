@@ -1961,11 +1961,12 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
 
     const bool use_page_card_line =
         views().left_loom_coordinator || views().composer;
-    // Keep the stock hover shadow outside the Magican page-card layout.
     auto* const shadow_frame =
         views().vertical_tab_strip_region_view->shadow_frame();
-    if (!use_page_card_line && vertical_tabs_bottom_corner_amount > 0.0) {
-      shadow_frame->SetShadowCornerRadius(vertical_tabs_bottom_corner_size);
+    if (vertical_tabs_bottom_corner_amount > 0.0) {
+      shadow_frame->SetShadowCornerRadius(
+          use_page_card_line ? vertical_tabs_background->default_radius()
+                             : vertical_tabs_bottom_corner_size);
       shadow_frame->SetShadowOpacity(vertical_tabs_bottom_corner_amount);
       shadow_frame->SetShadowVisible(true);
     } else {
@@ -2006,6 +2007,11 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     if (views().vertical_tab_strip_region_view->bounds().y() >
             params.visual_client_area.y() &&
         !layout_data_->organizer_panel_animation.blend_with_vertical_tabs) {
+      vertical_tabs_outline.top = true;
+      vertical_tabs_outline.leading = true;
+      vertical_tabs_outline.bottom = true;
+    }
+    if (use_page_card_line) {
       vertical_tabs_outline.top = true;
       vertical_tabs_outline.leading = true;
       vertical_tabs_outline.bottom = true;
