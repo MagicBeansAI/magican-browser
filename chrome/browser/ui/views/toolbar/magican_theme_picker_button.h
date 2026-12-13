@@ -22,8 +22,8 @@ namespace magican::theme {
 
 class ThemePickerBubble;
 
-// views::Button is already a gfx::AnimationDelegate; the breathe and swap
-// animations report through its overrides below.
+// views::Button is already a gfx::AnimationDelegate. Discovery, the swatch
+// crossfade and the apply spark report through its overrides below.
 class ThemePickerButton final : public ToolbarButton,
                                 public views::WidgetObserver {
   METADATA_HEADER(ThemePickerButton, ToolbarButton)
@@ -49,6 +49,7 @@ class ThemePickerButton final : public ToolbarButton,
   void AnimationEnded(const gfx::Animation* animation) override;
 
   std::array<SkColor, 3> CommittedSwatches() const;
+  SkColor CommittedInk() const;
   void MaybeBreathe();
 
   const raw_ref<BrowserWindowInterface> browser_;
@@ -57,8 +58,11 @@ class ThemePickerButton final : public ToolbarButton,
       this};
   std::array<SkColor, 3> previous_;
   std::array<SkColor, 3> committed_;
+  SkColor previous_ink_ = SK_ColorTRANSPARENT;
+  SkColor committed_ink_ = SK_ColorTRANSPARENT;
   gfx::SlideAnimation breathe_{this};
   gfx::SlideAnimation swap_{this};
+  gfx::SlideAnimation spark_{this};
 };
 
 }  // namespace magican::theme
