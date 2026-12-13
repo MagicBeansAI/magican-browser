@@ -2419,23 +2419,36 @@ TEST_F(MagicanAutomationSessionTest,
   record.client->OnTabMessage(record.channel, R"({"id":31,"result":{}})");
   EXPECT_EQ(1u, owner.received.size());
 
-  // Regranting the same lane rotates the receipt epoch even with the same
-  // lane capability. A reply dispatched before rotation reaches neither sink.
-  navigate(33);
+  // A different execution cannot subscribe to the existing token. Even a
+  // command dispatched after its grant attempt still belongs to exec_a.
   other.Send(
       R"({"id":2,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_b"}})");
   ASSERT_EQ(1u, other.received.size());
-  const auto* new_epoch =
-      other.received.back().FindStringByDottedPath("result.workActionEpoch");
-  ASSERT_TRUE(new_epoch);
-  EXPECT_NE(initial_epoch, *new_epoch);
+  EXPECT_FALSE(other.received.back().FindStringByDottedPath(
+      "result.workActionEpoch"));
+  navigate(33);
   record.client->OnTabMessage(record.channel, R"({"id":33,"result":{}})");
-  EXPECT_EQ(1u, owner.received.size());
+  ASSERT_EQ(2u, owner.received.size());
+  EXPECT_EQ("exec_a", *owner.received.back().FindStringByDottedPath(
+                          "params.executionId"));
   EXPECT_EQ(1u, other.received.size());
 
+  // A pending command cannot complete into a same-execution refresh epoch.
   navigate(34);
-  host_.registry().EndRun("thread-1", true);
+  owner.Send(
+      R"({"id":3,"method":"Magican.grantLane","params":{"lane":"thread-1","workActionExecutionId":"exec_a"}})");
+  ASSERT_EQ(3u, owner.received.size());
+  const auto* refreshed_epoch =
+      owner.received.back().FindStringByDottedPath("result.workActionEpoch");
+  ASSERT_TRUE(refreshed_epoch);
+  EXPECT_NE(initial_epoch, *refreshed_epoch);
   record.client->OnTabMessage(record.channel, R"({"id":34,"result":{}})");
+  EXPECT_EQ(3u, owner.received.size());
+
+  navigate(35);
+  host_.registry().EndRun("thread-1", true);
+  record.client->OnTabMessage(record.channel, R"({"id":35,"result":{}})");
+  EXPECT_EQ(3u, owner.received.size());
   EXPECT_EQ(1u, other.received.size());
 }
 

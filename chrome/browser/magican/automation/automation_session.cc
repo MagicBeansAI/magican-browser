@@ -2130,8 +2130,10 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
   if (focus) {
     presentation.focus = focus->GetBool();
   }
+  LaneRegistry& registry = host_->registry();
+  const bool fresh_grant = !registry.IsGranted(*lane);
   base::DictValue result;
-  result.Set("token", host_->registry().GrantLane(*lane));
+  result.Set("token", registry.GrantLane(*lane));
   if (work_execution) {
     auto send = base::BindRepeating(
         [](base::WeakPtr<AutomationSession> owner,
@@ -2141,9 +2143,11 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
           }
         },
         weak_factory_.GetWeakPtr());
-    result.Set("workActionEpoch", host_->registry().BindWorkActionReceipts(
-                                      *lane, work_execution->GetString(),
-                                      std::move(send)));
+    std::string epoch = registry.BindWorkActionReceipts(
+        *lane, work_execution->GetString(), fresh_grant, std::move(send));
+    if (!epoch.empty()) {
+      result.Set("workActionEpoch", std::move(epoch));
+    }
   }
 
   host_->SetLanePresentation(*lane, presentation);

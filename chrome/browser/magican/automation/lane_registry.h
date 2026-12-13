@@ -155,10 +155,12 @@ class LaneRegistry {
   // new token and moves the generation. Clears an earlier revocation.
   std::string GrantLane(const std::string& lane);
   // The signed control connection that granted this run owns its receipt
-  // stream. The epoch distinguishes refreshes even when the lane token stays.
+  // stream. A live token can refresh the same execution's sink, but another
+  // execution needs a new token so earlier clients cannot inherit its owner.
   std::string BindWorkActionReceipts(
       const std::string& lane,
       const std::string& execution_id,
+      bool fresh_grant,
       base::RepeatingCallback<void(const base::DictValue&)> send);
   std::string WorkActionReceiptEpoch(const std::string& lane) const;
   void SendWorkActionReceipt(const LaneCommand& command);

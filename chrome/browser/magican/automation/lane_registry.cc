@@ -348,7 +348,6 @@ LaneRegistry::CloseResult LaneRegistry::CloseLane(
 
 std::string LaneRegistry::GrantLane(const std::string& lane) {
   revoked_lanes_.erase(lane);
-  work_action_receipt_sinks_.erase(lane);
   const bool reopening = ended_runs_.erase(lane) != 0;
   auto [it, inserted] = lane_tokens_.try_emplace(lane);
   if (inserted) {
@@ -369,7 +368,15 @@ std::string LaneRegistry::GrantLane(const std::string& lane) {
 std::string LaneRegistry::BindWorkActionReceipts(
     const std::string& lane,
     const std::string& execution_id,
+    bool fresh_grant,
     base::RepeatingCallback<void(const base::DictValue&)> send) {
+  const auto current = work_action_receipt_sinks_.find(lane);
+  if (!fresh_grant &&
+      (current == work_action_receipt_sinks_.end() ||
+       current->second.execution_id != execution_id)) {
+    return {};
+  }
+
   std::string epoch = MintToken();
   work_action_receipt_sinks_.insert_or_assign(
       lane, WorkActionReceiptSink{execution_id, epoch, std::move(send)});
