@@ -885,25 +885,48 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                                     std::string presentation, std::string id,
                                     bool started,
                                     std::optional<AssistOutcome> outcome) {
-    if (started) {
-      queue->FinishAssistRequest(presentation);
-    }
     auto payload = base::DictValue()
                        .Set("lease", queue->SurfaceLease(true))
                        .Set("presentation", presentation)
                        .Set("id", std::move(id));
     base::OnceClosure acknowledge;
+    std::optional<base::DictValue> refreshed_probe;
+    AssistValidity authorize;
     if (outcome && queue->IsAssistCurrent(presentation)) {
       payload.Set("result", std::move(outcome->result));
       acknowledge = std::move(outcome->acknowledge_delivery);
+      refreshed_probe = std::move(outcome->refreshed_probe);
+      authorize = std::move(outcome->authorize_delivery);
     }
     Message check{Message::Kind::kRequest, 1, kAssistComplete, payload.Clone()};
     if (!Encode(check)) {
       payload.Remove("result");
       acknowledge.Reset();
+      refreshed_probe.reset();
+      authorize.Reset();
+    }
+    const bool awaiting_retry_ack = refreshed_probe.has_value();
+    if (started && !awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
     }
     DesktopRouteCallback reply;
-    if (acknowledge) {
+    if (awaiting_retry_ack) {
+      // Continue on the old probe unless the signed surface accepted the
+      // refreshed target. The supervisor handles this reply before later
+      // Generate events from that surface.
+      reply = base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue, std::string presentation,
+             std::optional<base::DictValue> refreshed_probe,
+             DesktopRouteReply accepted) {
+            if (accepted.status == 200 &&
+                accepted.body.FindBool("accepted").value_or(false)) {
+              queue->InstallAssistProbe(presentation,
+                                        std::move(refreshed_probe));
+            }
+            queue->FinishAssistRequest(presentation);
+          },
+          queue, presentation, std::move(refreshed_probe));
+    } else if (acknowledge) {
       reply = base::BindOnce(
           [](base::OnceClosure acknowledge, DesktopRouteReply accepted) {
             if (accepted.status == 200 &&
@@ -915,8 +938,12 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
           },
           std::move(acknowledge));
     }
-    queue->Push({kAssistComplete, std::move(payload),
-                 base::TimeTicks::Now() + base::Seconds(2), std::move(reply)});
+    if (!queue->Push({kAssistComplete, std::move(payload),
+                      base::TimeTicks::Now() + base::Seconds(2),
+                      std::move(reply), std::nullopt, std::move(authorize)}) &&
+        awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
+    }
   });
   auto probe = queue->TakeAssistRequest(event);
   if (!probe) {

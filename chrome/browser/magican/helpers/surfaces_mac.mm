@@ -2581,6 +2581,13 @@ void NoteAssistMenuOpen(bool open);
   _assistReply = nil;
   _assistRequest = nil;
   const auto* result = payload.FindDict("result");
+  if (const auto* target =
+          result ? result->FindDict("retry_target") : nullptr) {
+    auto current = target->Clone();
+    current.Set("presentation_id", *presentation);
+    [self acceptBrowserEvent:@"contextual-assist-target"
+                     payload:JSONValue(base::Value(std::move(current)))];
+  }
   id value = result ? JSONValue(*result) : nil;
   reply(value, value ? nil : @"Assist could not generate from this page.");
   return value != nil;
@@ -4097,6 +4104,10 @@ Message HandleSurfaceRequest(
         if (const auto* value = open_body->Find(from)) {
           event.Set(to, value->Clone());
         }
+      }
+      if (state == "admission-failed" &&
+          open_body->FindBool("retryable").value_or(false)) {
+        event.Set("retryable", true);
       }
       const auto context = Text(*open_body, "contextText");
       if (context.empty() || state == "admission-failed") {

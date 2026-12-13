@@ -60,6 +60,18 @@ bool AdmitContextualAssistMenuProbe(
     base::FunctionRef<bool(base::DictValue, base::DictValue,
                            base::OnceClosure)> admit);
 
+// Retry from the admitted foreground document without retaining the earlier
+// selection. Delivery must still be fenced after the UI-sequence sample.
+using MenuRetryCallback =
+    base::OnceCallback<void(std::optional<base::DictValue>,
+                            base::RepeatingCallback<bool()>)>;
+void RetryContextualAssistMenuProbe(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& requested,
+    bool editable,
+    base::RepeatingCallback<bool()> is_current,
+    MenuRetryCallback callback);
+
 // Recheck the same Gap 7 admission for a writing action that needs only text.
 bool HasCurrentContextualAssistProbe(
     Profile* profile,
