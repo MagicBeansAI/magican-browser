@@ -811,6 +811,7 @@ void NoteAssistMenuOpen(bool open);
   BOOL _composerEnabled;
   BOOL _inboxOpen;
   BOOL _runsOpen;
+  BOOL _orbActionsOpen;
   BOOL _runLabelOpen;
   CGFloat _inboxHeight;
   NSArray* _notchRuns;
@@ -1198,7 +1199,7 @@ void NoteAssistMenuOpen(bool open);
                                      std::min<CGFloat>(580, NSHeight(work))),
                           work);
   }
-  const bool drawer = _inboxOpen || _runsOpen;
+  const bool drawer = _inboxOpen || _runsOpen || _orbActionsOpen;
   if (expanded || drawer) {
     const CGFloat width = expanded ? 604 : kOrbDrawerWidth;
     const CGFloat drawer_height =
@@ -1227,14 +1228,15 @@ void NoteAssistMenuOpen(bool open);
   if (expanded) {
     _orbPressY.reset();
     _orbDragOriginY.reset();
+    _orbActionsOpen = NO;
   }
   const NSRect frame = [self orbFrameForMode:mode];
   bool runs_waiting = false;
   for (NSDictionary* item in _notchRuns) {
     runs_waiting |= NotchRunWaiting(item);
   }
-  if (expanded || _inboxOpen || _runsOpen || _runLabelOpen || runs_waiting ||
-      _notchCount.intValue > 0 ||
+  if (expanded || _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      runs_waiting || _notchCount.intValue > 0 ||
       !NSEqualRects(frame, _panel.frame)) {
     [self closeNotchCompletion];
   }
@@ -1261,6 +1263,7 @@ void NoteAssistMenuOpen(bool open);
                      @"voice_visible" : @(!_attentionOnly),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
+                     @"actions_open" : @(_orbActionsOpen),
                      @"attention_count" : _notchCount ?: @0,
                      @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
@@ -1446,8 +1449,8 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)showNotchCompletion:(NSDictionary*)run {
   if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
-      _inboxOpen || _runsOpen || _runLabelOpen || _orbPressY ||
-      _notchCount.intValue > 0) {
+      _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      _orbPressY || _notchCount.intValue > 0) {
     return;
   }
   for (NSDictionary* item in _notchRuns) {
@@ -1597,7 +1600,7 @@ void NoteAssistMenuOpen(bool open);
   if (_notchCount.intValue > 0 || _notchRuns.count) {
     [self show];
   } else {
-    _inboxOpen = _runsOpen = _runLabelOpen = NO;
+    _inboxOpen = _runsOpen = _orbActionsOpen = _runLabelOpen = NO;
     [self hide];
   }
 }
@@ -1994,6 +1997,12 @@ void NoteAssistMenuOpen(bool open);
   [self closeNotchCompletion];
   _orbPressY.reset();
   _orbDragOriginY.reset();
+  if (_orbActionsOpen) {
+    _orbActionsOpen = NO;
+    if (!_disposed) {
+      [self presentOrb:@"resting"];
+    }
+  }
   [self releaseTutorAudioFocus];
   if (_spec->kind == Kind::kAssist) {
     [self retireAssistData];
@@ -3106,7 +3115,7 @@ void NoteAssistMenuOpen(bool open);
           return nil;
         }
         _runLabelOpen = open.boolValue && !_inboxOpen && !_runsOpen &&
-                        _notchRuns.count != 0;
+                        !_orbActionsOpen && _notchRuns.count != 0;
         [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
         return NSNull.null;
       }
@@ -3168,9 +3177,24 @@ void NoteAssistMenuOpen(bool open);
                         "desktop.composer.open", std::move(payload)});
         return NSNull.null;
       }
+      if ([command isEqualToString:@"orb_set_actions_open"]) {
+        NSNumber* open = args.count == 1 ? ReadBoolean(args[@"open"]) : nil;
+        if (!open || !_browserPresented || !_committed || _disposed ||
+            !_panel.visible || _attentionOnly ||
+            ![_latest[@"orb://presentation"][@"mode"]
+                isEqualToString:@"resting"]) {
+          return nil;
+        }
+        _orbActionsOpen = open.boolValue;
+        if (_orbActionsOpen) {
+          _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        }
+        [self presentOrb:@"resting"];
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"notch_show_runs"] ||
           [command isEqualToString:@"notch_set_inbox_open"]) {
-        _runLabelOpen = NO;
+        _orbActionsOpen = _runLabelOpen = NO;
         if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
           _inboxOpen = NO;
@@ -3187,7 +3211,7 @@ void NoteAssistMenuOpen(bool open);
       }
       if ([command isEqualToString:@"orb_spotlight"] ||
           [command isEqualToString:@"orb_collapse"]) {
-        _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        _inboxOpen = _runsOpen = _orbActionsOpen = _runLabelOpen = NO;
         const BOOL spotlight = [command isEqualToString:@"orb_spotlight"];
         // Stay on the ear's display. A panel must not carry the ear to the
         // display under the pointer.
@@ -3344,7 +3368,13 @@ void NoteAssistMenuOpen(bool open);
       _spec->kind == Kind::kOrb && [command isEqualToString:@"notch_open_run"];
   const bool inboxOpen = _spec->kind == Kind::kOrb &&
                          [command isEqualToString:@"notch_open_attention"];
-  const bool open = notchOpen || runsOpen || inboxOpen ||
+  const bool assistTool =
+      _spec->kind == Kind::kOrb && [command isEqualToString:@"orb_open_assist"];
+  const bool quickAutomate =
+      _spec->kind == Kind::kOrb &&
+      [command isEqualToString:@"orb_open_quick_automate"];
+  const bool open = notchOpen || runsOpen || inboxOpen || assistTool ||
+                    quickAutomate ||
                     (_spec->kind == Kind::kOrb &&
                      [command isEqualToString:@"orb_open_app"]) ||
                     (_spec->kind == Kind::kNotify &&
@@ -3365,7 +3395,19 @@ void NoteAssistMenuOpen(bool open);
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"id"]) : nil;
   NSString* notchAttempt =
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"attempt"]) : nil;
-  if (runsOpen) {
+  if (assistTool || quickAutomate) {
+    if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+        _attentionOnly || args.count != 0 ||
+        !(_orbActionsOpen || (quickAutomate && _runsOpen))) {
+      reply(nil, @"Orb tool refused");
+      return YES;
+    }
+    payload.Set("verb", "open_orb_tool");
+    payload.Set("tool", assistTool ? "assist" : "quick_automate");
+    if (quickAutomate) {
+      YieldToBrowser();
+    }
+  } else if (runsOpen) {
     // An empty selection opens the full list, including the overflow row.
     NSString* item =
         args.count == 0 ? @"" : base::apple::ObjCCast<NSString>(args[@"id"]);

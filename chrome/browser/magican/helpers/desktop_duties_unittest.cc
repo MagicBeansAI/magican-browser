@@ -211,6 +211,51 @@ TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
   EXPECT_FALSE(queue->Take());
 }
 
+TEST(DesktopDutiesTest, OrbToolsRequireARegisteredToolAndLiveOrbLease) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(),
+      base::Uuid::GenerateRandomV4().AsLowercaseString());
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([] {
+    RegisterDesktopShell({}, {});
+    PublishDesktopDutyQueue(nullptr);
+  }));
+  std::vector<DesktopOrbTool> opened;
+  RegisterDesktopShell({}, {}, {},
+                       base::BindLambdaForTesting([&](DesktopOrbTool tool) {
+                         opened.push_back(tool);
+                         return true;
+                       }));
+
+  const auto request =
+      base::DictValue()
+          .Set("verb", "open_orb_tool")
+          .Set("label", "magician-notch-orb")
+          .Set("lease", queue->ShellLease(false))
+          .Set("id", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("tool", "quick_automate");
+  DispatchDesktopShellRequest(request.Clone().Set("tool", "/hud"));
+  DispatchDesktopShellRequest(request.Clone()
+                                  .Set("label", "notify-overlay")
+                                  .Set("lease", queue->ShellLease(true)));
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(opened.empty());
+  EXPECT_FALSE(queue->Take());
+
+  DispatchDesktopShellRequest(request);
+  queue->SetNotchScopeSettled(false);
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, false));
+  EXPECT_TRUE(opened.empty());
+  queue->SetNotchScopeSettled(true);
+
+  DispatchDesktopShellRequest(request);
+  tasks.RunUntilIdle();
+  ASSERT_NO_FATAL_FAILURE(ExpectShellCompletion(*queue, request, true));
+  EXPECT_EQ(opened, (std::vector{DesktopOrbTool::kQuickAutomate}));
+}
+
 TEST(DesktopDutiesTest, LiveWorkOpensOnlyThroughTheCurrentOrbLease) {
   content::BrowserTaskEnvironment tasks;
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(

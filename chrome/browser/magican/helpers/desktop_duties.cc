@@ -70,6 +70,7 @@ struct Registration {
   uint64_t badge_intent_revision GUARDED_BY(lock) = 0;
   base::TimeTicks badge_retired_at GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
+  OpenDesktopOrbTool open_orb_tool GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
   std::optional<base::DictValue> appearance GUARDED_BY(lock);
@@ -920,12 +921,14 @@ bool DesktopScreenActionsAvailable() {
 
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
-                          OpenDesktopPath open_live_work) {
+                          OpenDesktopPath open_live_work,
+                          OpenDesktopOrbTool open_orb_tool) {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.ui = base::SingleThreadTaskRunner::GetCurrentDefault();
   registration.open = std::move(open);
   registration.open_live_work = std::move(open_live_work);
+  registration.open_orb_tool = std::move(open_orb_tool);
   registration.count = std::move(count);
 }
 
@@ -1069,6 +1072,13 @@ void DispatchNotchEngineRead(const base::DictValue& request) {
   }
 }
 
+namespace {
+
+void PostLocalAssistWithFence(NotchDeliveryFence current,
+                              base::OnceCallback<void(bool)> complete);
+
+}  // namespace
+
 void DispatchDesktopShellRequest(const base::DictValue& request) {
   const auto* verb = request.FindString("verb");
   const auto* label = request.FindString("label");
@@ -1083,6 +1093,16 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
   const auto* path = request.FindString("path");
   const auto* item = request.FindString("item");
   const auto count = request.FindInt("count");
+  const auto* tool = request.FindString("tool");
+  std::optional<DesktopOrbTool> orb_tool;
+  if (*verb == "open_orb_tool" && *label == "magician-notch-orb" &&
+      request.size() == 5 && tool) {
+    if (*tool == "assist") {
+      orb_tool = DesktopOrbTool::kAssist;
+    } else if (*tool == "quick_automate") {
+      orb_tool = DesktopOrbTool::kQuickAutomate;
+    }
+  }
   const bool live_work = *verb == "open_live_work" &&
                          *label == "magician-notch-orb" &&
                          request.size() == 5 && item && item->size() <= 1024;
@@ -1090,12 +1110,13 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       live_work || (*verb == "open" && path && path->size() <= 2048);
   const bool publish =
       *verb == "count" && *label == "notify-overlay" && count && *count >= 0;
-  if (!open && !publish) {
+  if (!open && !publish && !orb_tool) {
     return;
   }
   scoped_refptr<DesktopDutyQueue> queue;
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   OpenDesktopPath opener;
+  OpenDesktopOrbTool tool_opener;
   PublishPendingApprovalCount counter;
   {
     auto& registration = GetRegistration();
@@ -1103,6 +1124,7 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
     queue = FindShellLease(registration, *lease, *label == "notify-overlay");
     ui = registration.ui;
     opener = live_work ? registration.open_live_work : registration.open;
+    tool_opener = registration.open_orb_tool;
     counter = registration.count;
   }
   if (!queue) {
@@ -1122,7 +1144,8 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
           .Set("label", *label)
           .Set("lease", *lease)
           .Set("id", *id));
-  if (!ui || (open && !opener) || (publish && !counter)) {
+  if (!ui || (open && !opener) || (publish && !counter) ||
+      (orb_tool == DesktopOrbTool::kQuickAutomate && !tool_opener)) {
     std::move(complete).Run(false);
     return;
   }
@@ -1135,9 +1158,10 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       FROM_HERE,
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, OpenDesktopPath opener,
+             OpenDesktopOrbTool tool_opener,
              PublishPendingApprovalCount counter, std::string target, int count,
-             bool open, bool notify, base::TimeTicks expires,
-             NotchDeliveryFence authority,
+             std::optional<DesktopOrbTool> orb_tool, bool open, bool notify,
+             base::TimeTicks expires, NotchDeliveryFence authority,
              base::OnceCallback<void(bool)> complete) {
             bool current;
             {
@@ -1146,14 +1170,41 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
               current = FindShellLease(registration, queue->ShellLease(notify),
                                        notify) == queue;
             }
-            std::move(complete).Run(
-                current && queue->NotchScopeReady() &&
-                base::TimeTicks::Now() < expires && authority.Run() &&
-                (open ? opener.Run(target) : counter.Run(count)));
+            if (!current || !queue->NotchScopeReady() ||
+                base::TimeTicks::Now() >= expires || !authority.Run()) {
+              std::move(complete).Run(false);
+              return;
+            }
+            if (orb_tool == DesktopOrbTool::kAssist) {
+              auto still_current = base::BindRepeating(
+                  [](scoped_refptr<DesktopDutyQueue> queue,
+                     base::TimeTicks expires,
+                     const NotchDeliveryFence& authority) {
+                    if (base::TimeTicks::Now() >= expires ||
+                        !queue->NotchScopeReady() || !authority.Run()) {
+                      return false;
+                    }
+                    auto& registration = GetRegistration();
+                    base::AutoLock lock(registration.lock);
+                    return FindShellLease(registration,
+                                          queue->ShellLease(false),
+                                          false) == queue;
+                  },
+                  queue, expires, std::move(authority));
+              PostLocalAssistWithFence(std::move(still_current),
+                                       std::move(complete));
+              return;
+            }
+            if (orb_tool) {
+              std::move(complete).Run(tool_opener.Run(*orb_tool));
+              return;
+            }
+            std::move(complete).Run(open ? opener.Run(target)
+                                         : counter.Run(count));
           },
-          std::move(queue), std::move(opener), std::move(counter),
-          open ? *(live_work ? item : path) : std::string(), count.value_or(0),
-          open, *label == "notify-overlay",
+          std::move(queue), std::move(opener), std::move(tool_opener),
+          std::move(counter), open ? *(live_work ? item : path) : std::string(),
+          count.value_or(0), orb_tool, open, *label == "notify-overlay",
           base::TimeTicks::Now() + base::Seconds(2), std::move(authority),
           std::move(complete)));
 }
@@ -1374,7 +1425,8 @@ namespace {
 
 bool QueueOpenedAssist(bool enabled,
                        const base::ListValue& excluded_apps,
-                       base::DictValue body) {
+                       base::DictValue body,
+                       scoped_refptr<DesktopDutyQueue> expected = nullptr) {
   if (!host::HostGatewayServing()) {
     return false;
   }
@@ -1384,7 +1436,7 @@ bool QueueOpenedAssist(bool enabled,
     base::AutoLock lock(registration.lock);
     queue = registration.queue;
   }
-  if (!queue || !queue->connected()) {
+  if (!queue || (expected && expected != queue) || !queue->connected()) {
     return false;
   }
   base::DictValue params;
@@ -1798,25 +1850,56 @@ void PostAssistWatch(bool running, bool paused) {
           running, paused));
 }
 
+namespace {
+
+void PostLocalAssistWithFence(NotchDeliveryFence current,
+                              base::OnceCallback<void(bool)> complete) {
+  scoped_refptr<DesktopDutyQueue> expected;
+  if (current) {
+    {
+      auto& registration = GetRegistration();
+      base::AutoLock lock(registration.lock);
+      expected = registration.queue;
+    }
+    if (!expected || !current.Run()) {
+      std::move(complete).Run(false);
+      return;
+    }
+  }
+  auto replies = base::SplitOnceCallback(std::move(complete));
+  if (!base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](NotchDeliveryFence current,
+                 scoped_refptr<DesktopDutyQueue> expected,
+                 base::OnceCallback<void(bool)> complete) {
+                const auto config =
+                    settings::ReadConfigFile(settings::ConfigPathForHome(
+                        base::GetHomeDir(), settings::CurrentOsName()));
+                const auto loaded =
+                    config ? settings::ReadAssistPolicy(*config) : std::nullopt;
+                if (!loaded || (current && !current.Run())) {
+                  std::move(complete).Run(false);
+                  return;
+                }
+                base::ListValue excluded;
+                for (const std::string& app : loaded->excluded_apps) {
+                  excluded.Append(app);
+                }
+                std::move(complete).Run(
+                    QueueOpenedAssist(loaded->enabled, excluded,
+                                      base::DictValue(), std::move(expected)));
+              },
+              std::move(current), std::move(expected),
+              std::move(replies.first)))) {
+    std::move(replies.second).Run(false);
+  }
+}
+
+}  // namespace
+
 void PostLocalAssist() {
-  base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(
-          [] {
-            const auto config = settings::ReadConfigFile(
-                settings::ConfigPathForHome(base::GetHomeDir(),
-                                            settings::CurrentOsName()));
-            const auto loaded =
-                config ? settings::ReadAssistPolicy(*config) : std::nullopt;
-            if (!loaded) {
-              return;
-            }
-            base::ListValue excluded;
-            for (const std::string& app : loaded->excluded_apps) {
-              excluded.Append(app);
-            }
-            QueueLocalAssist(loaded->enabled, excluded);
-          }));
+  PostLocalAssistWithFence({}, base::BindOnce([](bool) {}));
 }
 
 }  // namespace magican::helpers

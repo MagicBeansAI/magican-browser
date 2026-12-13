@@ -64,7 +64,10 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // The page the box hosts.
   static constexpr char kHudUrl[] = "magican://hud";
 
-  explicit MagicanQuickBox(Profile* profile);
+  enum class Surface { kDefault, kQuickAutomate };
+
+  explicit MagicanQuickBox(Profile* profile,
+                           Surface surface = Surface::kDefault);
   MagicanQuickBox(const MagicanQuickBox&) = delete;
   MagicanQuickBox& operator=(const MagicanQuickBox&) = delete;
   ~MagicanQuickBox() override;
@@ -251,6 +254,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
+  const Surface surface_;
   const bool composer_enabled_;
 
   // Declared before `widget_` so the widget goes first.

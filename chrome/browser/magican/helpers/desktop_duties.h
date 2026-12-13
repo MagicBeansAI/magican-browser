@@ -70,10 +70,13 @@ void PostAssistWatch(bool running, bool paused);
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
 using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
+enum class DesktopOrbTool { kAssist, kQuickAutomate };
+using OpenDesktopOrbTool = base::RepeatingCallback<bool(DesktopOrbTool)>;
 // open_live_work takes a selected work item ID, or an empty ID for the list.
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
-                          OpenDesktopPath open_live_work = {});
+                          OpenDesktopPath open_live_work = {},
+                          OpenDesktopOrbTool open_orb_tool = {});
 // A scoped notch completion is reflected by the browser-owned menu-bar item.
 using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
 void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);

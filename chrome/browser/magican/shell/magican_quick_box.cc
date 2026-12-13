@@ -204,9 +204,11 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(QuickBoxTag);
 
 }  // namespace
 
-MagicanQuickBox::MagicanQuickBox(Profile* profile)
+MagicanQuickBox::MagicanQuickBox(Profile* profile, Surface surface)
     : profile_(profile),
-      composer_enabled_(chrome::features::IsMagicanComposerPanelEnabled() &&
+      surface_(surface),
+      composer_enabled_(surface == Surface::kDefault &&
+                        chrome::features::IsMagicanComposerPanelEnabled() &&
                         profile && profile->IsRegularProfile() &&
                         !profile->IsOffTheRecord()),
       composer_mode_(composer_enabled_),
@@ -295,7 +297,7 @@ bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
 
 bool MagicanQuickBox::Show() {
 #if BUILDFLAG(IS_MAC)
-  if (!composer_enabled_) {
+  if (!composer_enabled_ && surface_ != Surface::kQuickAutomate) {
     return false;
   }
 #endif
@@ -884,7 +886,7 @@ void MagicanQuickBox::EnsureWebContents() {
     return;
   }
   content::WebContents::CreateParams params(profile_.get());
-  // The non-Mac HUD detects its floating host by window.name.
+  // The HUD detects its floating host by window.name.
   if (!composer_mode_) {
     params.main_frame_name = kFrameName;
   }
@@ -1087,6 +1089,9 @@ void MagicanQuickBox::PublishComposerVoice(
   composer_voice_active_ = active;
   composer_ear_face_ = resting_face;
 #if BUILDFLAG(IS_MAC)
+  if (surface_ == Surface::kQuickAutomate) {
+    return;
+  }
   using Face = mojom::ComposerPanelFace;
   const char* face = resting_face == Face::kGlobe   ? "globe"
                      : resting_face == Face::kTutor ? "tutor"
