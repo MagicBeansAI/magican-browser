@@ -70,10 +70,28 @@ struct WorkspaceMenuCreation {
   std::string generation;
 };
 
-// Only the packaged avatar uses this fixed endpoint. The generation pins the
-// later activation to the row the engine actually created.
+struct WorkspaceTrashRow {
+  WorkspaceRow workspace;
+  std::string trashed_at;
+  std::string purge_after;
+  std::optional<std::string> sign_in_set_transferred_to;
+};
+
+struct WorkspaceMenuRestore {
+  int status = 0;
+  std::string generation;
+};
+
+// Only the packaged avatar uses these fixed endpoints. The generation pins the
+// later activation to the row the engine actually created or restored.
 WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
+std::optional<std::vector<WorkspaceTrashRow>> ReadWorkspaceTrashFromMenu(
+    const WorkspaceRoster& roster);
+WorkspaceMenuRestore RestoreWorkspaceFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string expected_generation);
 
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
