@@ -18,6 +18,8 @@
 #include "base/metrics/user_metrics_action.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
@@ -68,10 +70,14 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
+#include "ui/gfx/animation/tween.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/views/animation/animation_builder.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/resize_area.h"
@@ -310,8 +316,66 @@ void VerticalTabStripRegionView::SetMagicanTabOverviewAction(
 }
 
 void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
-  if (magican_tab_overview_button_) {
-    magican_tab_overview_button_->SetVisible(visible);
+  auto* button = magican_tab_overview_button_.get();
+  if (!button || button->GetVisible() == visible) {
+    return;
+  }
+
+  button->SetVisible(visible);
+  if (!visible) {
+    if (auto* layer = button->layer()) {
+      layer->GetAnimator()->StopAnimating();
+      layer->SetTransform(gfx::Transform());
+      layer->SetOpacity(1.f);
+    }
+    return;
+  }
+
+  // The Overview control is the part of the native strip added by Work or
+  // Power. The tabs themselves stay available in Lite.
+  namespace motion = magican::motion;
+  const auto level =
+      motion::MotionLevelFor(browser_view()->GetProfile()->GetPrefs());
+  if (level == motion::Level::kStill || !content_area_view_->IsDrawn()) {
+    return;
+  }
+
+  if (!button->layer()) {
+    button->SetPaintToLayer();
+    button->layer()->SetFillsBoundsOpaquely(false);
+  }
+  const bool calm = level == motion::Level::kCalm;
+  const int distance = calm ? motion::kRisePremium : motion::kRise;
+  gfx::Transform start;
+  start.Translate(0, -distance);
+  button->layer()->SetTransform(start);
+  button->layer()->SetOpacity(0.f);
+  views::AnimationBuilder builder;
+  auto* block = &builder.Once();
+  if (calm) {
+    block->SetDuration(motion::kDurBase)
+        .SetTransform(button, gfx::Transform(), gfx::Tween::EASE_OUT_3)
+        .SetOpacity(button, 1.f, gfx::Tween::EASE_OUT_3);
+    return;
+  }
+
+  // The design's --spring-gentle stops, with the starting pose set above.
+  constexpr motion::LinearStop kGentleStops[] = {
+      {0.08, 0.12}, {0.20, 0.45}, {0.34, 0.80},
+      {0.48, 0.97}, {0.62, 1.01}, {1.00, 1.00},
+  };
+  base::TimeDelta elapsed;
+  for (const auto& stop : kGentleStops) {
+    const auto end = motion::kDurSlow * stop.x;
+    gfx::Transform pose;
+    pose.Translate(0, distance * (stop.y - 1));
+    block->SetDuration(end - elapsed)
+        .SetTransform(button, pose)
+        .SetOpacity(button, std::min(1.0, stop.y));
+    elapsed = end;
+    if (end < motion::kDurSlow) {
+      block = &block->Then();
+    }
   }
 }
 
