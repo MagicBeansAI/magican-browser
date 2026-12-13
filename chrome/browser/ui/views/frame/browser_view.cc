@@ -2284,7 +2284,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       if (expand && !panel_on_left &&
           !left_loom_coordinator_->CanOpenLoom(
               LeftLoomPageBudgetWidth(),
-              tabs::kVerticalTabStripCollapsedWidth)) {
+              tabs::kVerticalTabStripUncollapsedMaxWidth)) {
         return;
       }
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
@@ -2473,7 +2473,8 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     return LeftLoomFocusResult::kShown;
   }
   if (left_loom_coordinator_->CanOpenLoom(
-          LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth)) {
+          LeftLoomPageBudgetWidth(),
+          tabs::kVerticalTabStripUncollapsedMaxWidth)) {
     OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
   } else if (left_loom_input_ && !left_loom_coordinator_->IsLoomPeeking()) {
     // The shortcut can still reveal an overlay when only the folded rail
@@ -2548,7 +2549,7 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     magican::SetLeftLoomDocumentDockState(
         *left_loom_rail_, left_loom_coordinator_->IsLoomDocked(),
         left_loom_coordinator_->LoomPinWidthShortfall(
-            page_budget_width, tabs::kVerticalTabStripCollapsedWidth));
+            page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth));
   }
   if (controller) {
     controller->SetCompanionRailCollapsed(
@@ -2557,8 +2558,7 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     controller->SetCompanionRailPinWidthShortfall(
         (!IsFullscreen() || IsToolbarVisible())
             ? left_loom_coordinator_->TabsPinWidthShortfall(
-                  page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
-                  tabs::kVerticalTabStripUncollapsedMaxWidth)
+                  page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth)
             : 0);
   }
 }
