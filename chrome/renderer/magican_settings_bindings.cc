@@ -65,8 +65,16 @@ constexpr char kCreateBridge[] = R"js(
       if (welcomeCandidate) {
         host.feedQuickStart = mode =>
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
+        host.feedOpenDraft = text =>
+          invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
       }
       if (welcomeCandidate || workspaceCandidate) {
+        host.openLoomRoom = (session, thread) => {
+          const args = {};
+          if (typeof session === 'string' && session) args.session = session;
+          if (typeof thread === 'string' && thread) args.thread = thread;
+          return invoke('openLoomRoom', args).then(reply => reply.ok === true);
+        };
         host.feedReplyConversation = sessionId =>
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
         host.feedOpenComposerMode = mode =>

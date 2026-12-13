@@ -61,6 +61,7 @@
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/magican/theme/magican_composer_motion.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
@@ -347,6 +348,7 @@
 #include "content/public/browser/desktop_capture_pip_utils.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/permission_controller.h"
@@ -1334,10 +1336,12 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
         magican::menus::ObserveContextualAssistExcerptSaves(
             base::BindRepeating(
                 [](base::WeakPtr<BrowserView> view, content::WebContents* source,
-                   int32_t tab_id, const std::string& excerpt_id) {
+                   int32_t tab_id, const std::string& excerpt_id,
+                   const std::optional<gfx::Rect>& selection_screen_bounds) {
                   if (view && view->notifiers_ && source &&
                       view->GetActiveWebContents() == source) {
-                    view->notifiers_->NotifyExcerptSaved(excerpt_id, tab_id);
+                    view->notifiers_->NotifyExcerptSaved(
+                        excerpt_id, tab_id, selection_screen_bounds);
                   }
                 },
                 weak_ptr_factory_.GetWeakPtr()));
@@ -1407,6 +1411,16 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive() ||
               view->browser()->IsDeleteScheduled()) {
             return false;
+          }
+          if (destination.path() == "/loom" && !view->IsMagicanPanelOnLeft()) {
+            const auto result = view->FocusLeftLoom();
+            if (result == LeftLoomFocusResult::kShown) {
+              return view->left_loom_rail_ &&
+                     magican::ShowLeftLoomRuns(*view->left_loom_rail_);
+            }
+            if (!ShouldUseLoomFallback(result)) {
+              return false;
+            }
           }
           return chrome::AddSelectedTabWithURL(view->browser(), destination,
                                                ui::PAGE_TRANSITION_LINK) !=
@@ -2293,7 +2307,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       if (expand && !panel_on_left &&
           !left_loom_coordinator_->CanOpenLoom(
               LeftLoomPageBudgetWidth(),
-              tabs::kVerticalTabStripCollapsedWidth)) {
+              tabs::kVerticalTabStripUncollapsedMaxWidth)) {
         return;
       }
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
@@ -2331,6 +2345,66 @@ void BrowserView::OnLeftLoomDocumentEvent(
     }
   }
   InvalidateLayout();
+  if (event == Event::kReady) {
+    MaybeHandoffStandaloneLoom();
+  }
+}
+
+void BrowserView::MaybeHandoffStandaloneLoom() {
+  if (!HasReadyLeftLoom() || !GetWidget() || !GetWidget()->IsActive()) {
+    return;
+  }
+  auto* contents = GetActiveWebContents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      contents->GetController().GetPendingEntry()) {
+    return;
+  }
+  const GURL& url = frame->GetLastCommittedURL();
+  // Keep explicit legacy deep links viable. In particular, /loom?thread=...
+  // filters a room and must not land on an unfiltered rail.
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/loom" ||
+      url.has_query() || url.has_ref()) {
+    return;
+  }
+
+  // The same handoff can be triggered by a navigation, activation or the
+  // separate rail document becoming ready. Let those callbacks unwind first.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<BrowserView> view, content::WeakDocumentPtr document,
+             int64_t navigation_id, GURL standalone) {
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* contents =
+                frame ? content::WebContents::FromRenderFrameHost(frame)
+                      : nullptr;
+            if (!view || !contents || !frame->IsActive() ||
+                frame->GetNavigationId() != navigation_id ||
+                frame->GetLastCommittedURL() != standalone ||
+                contents->GetPrimaryMainFrame() != frame ||
+                view->GetActiveWebContents() != contents ||
+                contents->GetController().GetPendingEntry() ||
+                view->browser()->IsDeleteScheduled() || !view->GetWidget() ||
+                !view->GetWidget()->IsActive() ||
+                view->IsMagicanPanelOnLeft() || TabDragController::IsActive()) {
+              return;
+            }
+            if (view->FocusLeftLoom() != LeftLoomFocusResult::kShown) {
+              return;
+            }
+            view->GetWidget()->LayoutRootViewIfNecessary();
+            if (!view->left_loom_rail_->IsDrawn()) {
+              return;
+            }
+            view->left_loom_rail_->RequestFocus();
+            content::NavigationController::LoadURLParams replacement(
+                GURL("magican://feed"));
+            replacement.should_replace_current_entry = true;
+            contents->GetController().LoadURLWithParams(replacement);
+          },
+          weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), url));
 }
 
 bool BrowserView::RestoreLeftLoomDock() {
@@ -2431,10 +2505,29 @@ void BrowserView::OnVerticalTabsPeekOpened() {
 std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
     bool peek) const {
   using Motion = magican::LeftLoomCoordinator::Motion;
-  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
-    return std::nullopt;
+  Motion motion = Motion::kFull;
+  if (left_loom_coordinator_ && left_loom_coordinator_->loom_available()) {
+    motion = left_loom_coordinator_->motion();
+  } else {
+    const Profile* profile = GetProfile();
+    if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+        browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+      return std::nullopt;
+    }
+    // The tabs remain available when the Loom document is absent. Use the
+    // saved reduced-motion choice in that window too.
+    using magican::motion::Level;
+    switch (magican::motion::MotionLevelFor(profile->GetPrefs())) {
+      case Level::kFull:
+        return std::nullopt;
+      case Level::kCalm:
+        motion = Motion::kCalm;
+        break;
+      case Level::kStill:
+        motion = Motion::kStill;
+        break;
+    }
   }
-  const Motion motion = left_loom_coordinator_->motion();
   if (motion == Motion::kStill || gfx::Animation::PrefersReducedMotion() ||
       !gfx::Animation::ShouldRenderRichAnimation()) {
     return base::TimeDelta();
@@ -2482,7 +2575,8 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     return LeftLoomFocusResult::kShown;
   }
   if (left_loom_coordinator_->CanOpenLoom(
-          LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth)) {
+          LeftLoomPageBudgetWidth(),
+          tabs::kVerticalTabStripUncollapsedMaxWidth)) {
     OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
   } else if (left_loom_input_ && !left_loom_coordinator_->IsLoomPeeking()) {
     // The shortcut can still reveal an overlay when only the folded rail
@@ -2491,6 +2585,15 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
   }
   left_loom_rail_->RequestFocus();
   return LeftLoomFocusResult::kShown;
+}
+
+bool BrowserView::OpenLoomRoom(const std::string& session,
+                               const std::string& thread) {
+  if (!magican::IsValidLeftLoomRoom(session, thread) ||
+      FocusLeftLoom() != LeftLoomFocusResult::kShown || !left_loom_rail_) {
+    return false;
+  }
+  return magican::FocusLeftLoomRoom(*left_loom_rail_, session, thread);
 }
 
 // static
@@ -2557,7 +2660,7 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     magican::SetLeftLoomDocumentDockState(
         *left_loom_rail_, left_loom_coordinator_->IsLoomDocked(),
         left_loom_coordinator_->LoomPinWidthShortfall(
-            page_budget_width, tabs::kVerticalTabStripCollapsedWidth));
+            page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth));
   }
   if (controller) {
     controller->SetCompanionRailCollapsed(
@@ -2566,8 +2669,7 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     controller->SetCompanionRailPinWidthShortfall(
         (!IsFullscreen() || IsToolbarVisible())
             ? left_loom_coordinator_->TabsPinWidthShortfall(
-                  page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
-                  tabs::kVerticalTabStripUncollapsedMaxWidth)
+                  page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth)
             : 0);
   }
 }
@@ -2987,6 +3089,7 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
 
   WebContentsObserver::Observe(new_contents);
   ApplyLeftLoomDefault(new_contents->GetLastCommittedURL());
+  MaybeHandoffStandaloneLoom();
 
   // If |contents_web_view| already has the correct WebContents, we can save
   // some work.  This also prevents extra events from being reported by the
@@ -4586,6 +4689,7 @@ void BrowserView::DidFinishNavigation(
   CancelComposerAddressTravel();
 #endif
   ApplyLeftLoomDefault(navigation_handle->GetURL());
+  MaybeHandoffStandaloneLoom();
 
   if (AppUsesUnframedMode() && !window_management_subscription_) {
     SetWindowManagementPermissionSubscriptionForUnframedMode(
@@ -5876,6 +5980,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
 
   ExtensionKeybindingRegistryViews::From(browser_)->OnHostActivationChanged(
       active);
+  if (active) {
+    MaybeHandoffStandaloneLoom();
+  }
 }
 
 void BrowserView::OnWidgetBoundsChanged(views::Widget* widget,

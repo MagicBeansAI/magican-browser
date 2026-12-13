@@ -58,8 +58,10 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   // views::View:
   void OnThemeChanged() override;
+  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
 
  private:
+  class PositionView;
   class WheelRow;
 
   void SetDecision(const WheelStripDecision& decision);
@@ -67,6 +69,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void OnCaptureToggle();
   void OnCaptureStop();
   void ApplyColors();
+  bool CanAnimate() const;
+  void StopMotion();
   void FinishHandoff();
   void SetSettleOffset(float y);
   std::u16string ActionLabel() const;
@@ -87,6 +91,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<WheelRow> wheel_row_ = nullptr;
+  raw_ptr<PositionView> position_ = nullptr;
   std::optional<WheelDriver> outgoing_driver_;
   raw_ptr<views::Label> message_ = nullptr;
   raw_ptr<views::LabelButton> button_ = nullptr;
