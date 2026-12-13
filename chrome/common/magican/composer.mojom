@@ -6,6 +6,8 @@ module magican.mojom;
 
 import "chrome/common/magican_thread_binding.mojom";
 
+const uint32 kMaxComposerFloorDockRegions = 3;
+
 enum ComposerSecurity {
   kNeutral,
   kSecure,
@@ -273,6 +275,8 @@ interface ComposerHost {
   // The browser clamps the requested height to the available dock area.
   ReportHeight(uint32 css_pixels);
   ReportDockWidth(uint32 css_pixels);
+  // The floor reports up to three separate rectangles: capsule, its attached
+  // sheet, and the run Tape. The standalone panel still reports at most two.
   ReportDockRegions(array<ComposerDockRegion> regions);
   // The floating panel reports whether its composer is expanded.
   ReportPanelExpanded(bool expanded);

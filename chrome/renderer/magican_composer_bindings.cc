@@ -207,7 +207,8 @@ constexpr char kInstall[] = R"js(
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
       reportDockRegions(regions) {
-        if (!Array.isArray(regions) || regions.length > 2) return;
+        // Matches kMaxComposerFloorDockRegions in composer.mojom.
+        if (!Array.isArray(regions) || regions.length > 3) return;
         invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
       },
     }) });
@@ -824,7 +825,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
   } else if (method == "reportDockRegions") {
     std::vector<uint32_t> values;
     constexpr size_t kFields = 4;
-    if (!args->GetNext(&values) || values.size() > 2 * kFields ||
+    if (!args->GetNext(&values) ||
+        values.size() > mojom::kMaxComposerFloorDockRegions * kFields ||
         values.size() % kFields != 0) {
       return;
     }

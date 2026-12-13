@@ -3118,8 +3118,10 @@ void ComposerDocument::ReportDockWidth(uint32_t css_pixels) {
 
 void ComposerDocument::ReportDockRegions(
     std::vector<mojom::ComposerDockRegionPtr> regions) {
-  if (auto* session = CurrentSession(); session && session->dock_regions &&
-                                        regions.size() <= 2) {
+  if (auto* session = CurrentSession();
+      session && session->dock_regions &&
+      regions.size() <=
+          (session->IsPanel() ? 2u : mojom::kMaxComposerFloorDockRegions)) {
     session->dock_regions.Run(std::move(regions));
   }
 }
