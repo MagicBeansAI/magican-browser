@@ -1511,6 +1511,11 @@ void LocationBarView::Layout(PassKey) {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
+#if BUILDFLAG(IS_MAC)
+    auto* drop = magican::drop_lite::DropLiteDocument::ActiveFor(GetWebContents());
+    drop_lite_mic_->SetVisible(
+        drop && (!composer_active_ || !drop->ComposerMicMounted()));
+#endif
     drop_lite_chip_->SetVisible(IsDropLite() && !ShouldShowKeywordBubble());
     if (drop_lite_chip_->GetVisible()) {
       leading_decorations.AddDecoration(
