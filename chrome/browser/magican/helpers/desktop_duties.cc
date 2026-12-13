@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -44,6 +45,7 @@ struct Registration {
   OpenDesktopPath open GUARDED_BY(lock);
   base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open_composer
       GUARDED_BY(lock);
+  AssistComposerOpener open_assist_composer GUARDED_BY(lock);
   bool composer_dictate GUARDED_BY(lock) = false;
   bool composer_voice_active GUARDED_BY(lock) = false;
   bool composer_speaking GUARDED_BY(lock) = false;
@@ -266,6 +268,22 @@ bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
       base::TimeTicks::Now() >= deadline) {
     return false;
   }
+  const auto* menu = params.FindDict("body");
+  const auto* app = menu ? menu->FindString("app") : nullptr;
+  const auto* state = menu ? menu->FindString("state") : nullptr;
+  const auto* excluded_apps = params.FindList("excluded_apps");
+  if (!probe.empty() && app && state && *state != "secure" && excluded_apps &&
+      std::ranges::any_of(*excluded_apps, [&](const base::Value& entry) {
+        return entry.is_string() &&
+               base::EqualsCaseInsensitiveASCII(entry.GetString(), *app);
+      })) {
+    // The explicit menu can summon the Composer without giving the helper or
+    // the acknowledged presentation access to the excluded browser context.
+    params.Set("body", base::DictValue());
+    params.Set("excluded_app_handoff", true);
+    probe = base::DictValue();
+    publish_document = base::DoNothing();
+  }
   StagedBrowserAssist candidate{
       base::Uuid::GenerateRandomV4().AsLowercaseString(), std::move(probe),
       std::move(publish_document)};
@@ -279,7 +297,8 @@ void DesktopDutyQueue::OnBrowserAssistReply(StagedBrowserAssist candidate,
                                            DesktopRouteCallback reply,
                                            DesktopRouteReply result) {
   bool publish = false;
-  if (result.status == 200 && result.body.FindBool("ok").value_or(false)) {
+  if (result.status == 200 && result.body.FindBool("ok").value_or(false) &&
+      !result.body.FindBool("deferred").value_or(false)) {
     base::AutoLock lock(lock_);
     // The queue deadline gates dispatch. A matching success means the
     // helper has already replaced the visible presentation.
@@ -577,6 +596,29 @@ void RegisterDesktopComposer(
   registration.composer_dictate = false;
   registration.composer_voice_active = false;
   registration.composer_speaking = false;
+}
+
+void RegisterAssistComposer(AssistComposerOpener open) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.open_assist_composer = std::move(open);
+}
+
+void OpenAssistComposer(const base::FilePath& profile_path,
+                        AssistValidity current,
+                        base::OnceCallback<void(bool)> reply) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  AssistComposerOpener open;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    open = registration.open_assist_composer;
+  }
+  if (!open || !current.Run()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  open.Run(profile_path, std::move(current), std::move(reply));
 }
 
 base::DictValue OrbComposerPresentation() {
@@ -954,14 +996,25 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
     std::move(complete).Run(queue, *presentation, *id, false, std::nullopt);
     return;
   }
+  auto current = base::BindRepeating(
+      [](scoped_refptr<DesktopDutyQueue> queue,
+         const std::string& presentation) {
+        auto& registration = GetRegistration();
+        {
+          base::AutoLock lock(registration.lock);
+          if (registration.queue != queue) {
+            return false;
+          }
+        }
+        return queue->IsAssistCurrent(presentation);
+      },
+      queue, *presentation);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(run), std::move(*probe),
                      *event.payload.FindString("action"),
                      *event.payload.FindString("personality"),
-                     *event.payload.FindString("prompt"),
-                     base::BindRepeating(&DesktopDutyQueue::IsAssistCurrent,
-                                         queue, *presentation),
+                     *event.payload.FindString("prompt"), std::move(current),
                      base::BindOnce(std::move(complete), queue, *presentation,
                                     *id, true)));
 }
@@ -1082,10 +1135,12 @@ bool QueueOpenedAssist(bool enabled,
   params.Set("enabled", enabled);
   params.Set("excluded_apps", excluded_apps.Clone());
   params.Set("display", "menu");
-  return queue->Push(
-      {"desktop.assist_open", std::move(params),
-       base::TimeTicks::Now() + base::Seconds(3),
-       base::BindOnce([](DesktopRouteReply) {})});
+  // The explicit hotkey can summon the Composer without a browser probe.
+  // An empty probe can never authorize capture or generation.
+  return queue->PushBrowserAssist(std::move(params), base::DictValue(),
+                                  base::DoNothing(),
+                                  base::TimeTicks::Now() + base::Seconds(3),
+                                  base::BindOnce([](DesktopRouteReply) {}));
 }
 
 void PushAdmittedAssist(bool enabled,

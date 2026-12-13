@@ -643,6 +643,20 @@ void MagicanShellController::Start(Profile* profile) {
   quick_box_->SetHudSession(hud_session_.get());
 #if BUILDFLAG(IS_MAC)
   if (quick_box_->IsComposerAvailable()) {
+    helpers::RegisterAssistComposer(base::BindRepeating(
+        [](base::WeakPtr<MagicanShellController> controller,
+           const base::FilePath& profile_path,
+           helpers::AssistValidity current,
+           base::OnceCallback<void(bool)> reply) {
+          if (!controller || !controller->quick_box_ || !controller->profile_ ||
+              controller->profile_->GetPath() != profile_path) {
+            std::move(reply).Run(false);
+            return;
+          }
+          controller->quick_box_->ShowForAssist(std::move(current),
+                                                std::move(reply));
+        },
+        weak_factory_.GetWeakPtr()));
     helpers::RegisterDesktopComposer(base::BindRepeating(
         [](base::WeakPtr<MagicanShellController> controller,
            std::optional<helpers::OrbComposerAnchor> anchor) {
@@ -861,6 +875,7 @@ void MagicanShellController::Stop() {
   runtime_command_id_ = 0;
 #if BUILDFLAG(IS_MAC)
   helpers::Supervisor::SetComposerShortcutObserver({});
+  helpers::RegisterAssistComposer({});
   helpers::RegisterDesktopComposer({});
 #endif
   hotkey_registrar_.reset();
