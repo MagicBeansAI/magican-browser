@@ -1189,10 +1189,45 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] {
     return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
   }));
+
+  // A live non-Loom panel keeps custody: the old popup is the fallback rather
+  // than navigating that panel and retiring its pending Thread work.
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  const GURL panel_before = coordinator->CommittedPanelUrlForTesting();
+  views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
+  auto* doors = DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(doors);
+  EXPECT_EQ(coordinator->CommittedPanelUrlForTesting(), panel_before);
+  doors->CloseForTesting();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !DoorsHost::GetForTesting(browser()); }));
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ShortcutTogglesDoorsWithoutLeftLoom) {
+                       ToolbarOpensLoomPanelWithoutExistingPanel) {
+  auto* view = browser_view();
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#unavailable');"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
+  auto* doors_button = view->GetLocationBarView()->doors_button_for_testing();
+  ASSERT_TRUE(doors_button);
+  ASSERT_TRUE(doors_button->GetVisible());
+
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
+  }));
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
+      coordinator->CommittedPanelUrlForTesting()));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       ShortcutTogglesLoomPanelWithoutLeftLoom) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
@@ -1203,22 +1238,49 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   auto* manager = view->GetFocusManager();
   auto* origin_focus = manager->GetFocusedView();
   ASSERT_TRUE(origin_focus);
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
   EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
+  }));
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
+      coordinator->CommittedPanelUrlForTesting()));
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+
+  EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return !SidePanelUI::From(browser())->IsSidePanelShowing(); }));
+  EXPECT_EQ(origin_focus, manager->GetFocusedView());
+  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+}
+
+class DoorsFallbackWithoutCoordinatorBrowserTest : public InProcessBrowserTest {
+ public:
+  DoorsFallbackWithoutCoordinatorBrowserTest() {
+    feature_list_.InitAndDisableFeature(
+        chrome::features::kMagicanNativeAutomation);
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(DoorsFallbackWithoutCoordinatorBrowserTest,
+                       ToolbarKeepsDoorsWhenTheCoordinatorIsUnavailable) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  auto* button = view->GetLocationBarView()->doors_button_for_testing();
+  ASSERT_TRUE(button);
+  ASSERT_TRUE(button->GetVisible());
+  ASSERT_FALSE(MagicanSidePanelCoordinator::From(browser()));
+
+  views::test::ButtonTestApi(button).NotifyDefaultMouseClick();
   auto* doors = DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(doors);
-  auto* contents = doors->web_contents_for_testing();
-  ASSERT_TRUE(contents);
-  ASSERT_TRUE(content::WaitForLoadStop(contents));
-  EXPECT_EQ(contents->GetLastCommittedURL().path(), "/doors");
-
-  auto* popup = doors->GetWidget();
-  ASSERT_TRUE(popup);
-  EXPECT_TRUE(
-      popup->GetFocusManager()->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  doors->CloseForTesting();
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return !DoorsHost::GetForTesting(browser()); }));
-  EXPECT_EQ(origin_focus, manager->GetFocusedView());
-  EXPECT_FALSE(loom()->GetVisible());
 }
 
 }  // namespace

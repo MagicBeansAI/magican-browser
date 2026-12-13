@@ -26,6 +26,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/views/view_tracker.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -250,11 +251,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
-  // Doors, trusted Work or Power only. When this window's Left Loom can
-  // show, expands that rail and does not load /loom here. Otherwise shows
-  // this panel on /loom. A Doors document that has not reached that response
-  // does not call it.
-  void FocusLoom();
+  // Focus the shared Loom destination list. When this window's Left Loom can
+  // show, expands that rail and does not load /loom here. Otherwise shows this
+  // panel on /loom, including when the old toolbar fallback calls it. Returns
+  // false when no target can handle it or an existing non-Loom panel owns state.
+  bool FocusLoom();
+  // Close only a visible packaged /loom fallback and restore its prior focus.
+  bool CloseLoom();
 
   // The Left Loom's "Search conversation history" opens this panel on
   // /search. Posted from that document; never called inside its navigation.
@@ -395,6 +398,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
   // reads it when the panel is not up yet.
   bool focus_loom_ = false;
+  views::ViewTracker loom_fallback_focus_;
   // Set by ShowConversationSearch until the panel document is /search.
   bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
