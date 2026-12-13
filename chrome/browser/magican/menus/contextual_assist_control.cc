@@ -363,6 +363,15 @@ scoped_refptr<ForegroundDocument> FindProbe(
   return target;
 }
 
+using ExcerptSavedObservers =
+    base::RepeatingCallbackList<void(content::WebContents*, int32_t,
+                                     const std::string&)>;
+
+ExcerptSavedObservers& ContextualAssistExcerptObservers() {
+  static base::NoDestructor<ExcerptSavedObservers> observers;
+  return *observers;
+}
+
 // `x || null`.
 base::Value StringOrNull(const std::string& value) {
   return value.empty() ? base::Value() : base::Value(value);
@@ -642,6 +651,25 @@ bool HasCurrentContextualAssistProbe(
     const ContextualAssistCaptureTarget& requested) {
   auto target = FindProbe(profile, requested);
   return target && target->FailureReason().empty();
+}
+
+void NotifyContextualAssistExcerptSaved(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& source,
+    const std::string& excerpt_id) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto target = FindProbe(profile, source);
+  if (target && target->FailureReason().empty()) {
+    ContextualAssistExcerptObservers().Notify(
+        target->web_contents(), source.tab_id, excerpt_id);
+  }
+}
+
+base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
+    base::RepeatingCallback<void(content::WebContents*, int32_t,
+                                 const std::string&)> observer) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return ContextualAssistExcerptObservers().Add(std::move(observer));
 }
 
 void CaptureContextualAssistTab(
