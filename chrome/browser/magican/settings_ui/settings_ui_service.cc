@@ -993,7 +993,9 @@ base::DictValue RunAndroidEnrollment(
     return SettingsUiError("Verify the Android owner identity on this Mac first");
   }
   if (response->status >= 300) {
-    return SettingsUiError("Magican could not complete the Android owner request");
+    return SettingsUiError(
+        "The Android owner request did not finish. Review the owner status and "
+        "retry it.");
   }
   auto reply = base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   if (reply &&
@@ -1831,7 +1833,8 @@ void VerifyAndOpenVibeDevProject(
               document, std::move(window_ref), source_url, session, project,
               task, request, std::move(replies.first)))) {
     Finish(false, std::move(replies.second),
-           SettingsUiError("Could not check the project"));
+           SettingsUiError("Project status could not be checked. Refresh the "
+                           "project details to try again."));
   }
 }
 
@@ -1973,7 +1976,8 @@ void AuthorizeWorkspaceSyncCode(
                          profile_id, endpoint_generation, std::move(*code),
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
-           SettingsUiError("Could not check local sync."));
+           SettingsUiError("Local sync status could not be checked. Refresh "
+                           "this sign-in set to try again."));
   }
 }
 
@@ -2095,7 +2099,9 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
               frame.GetWeakDocumentPtr(), session, *id, endpoint_generation,
               read, open_tabs, std::move(change), std::move(replies.first)))) {
     --Pending().normal;
-    std::move(replies.second).Run(SettingsUiError("Could not check local sync."));
+    std::move(replies.second)
+        .Run(SettingsUiError("Local sync status could not be checked. Refresh "
+                             "this sign-in set to try again."));
   }
 }
 
