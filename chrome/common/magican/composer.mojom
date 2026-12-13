@@ -302,4 +302,7 @@ interface ComposerHost {
   ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
   FinishFeedConversation(string request_id, bool accepted);
+  // Live execution owned by this exact active tab and open browser lane.
+  // Empty when this floor has no live Tape source. This grants no access to it.
+  ReadTapeExecution(string tab_revision) => (string execution_id);
 };

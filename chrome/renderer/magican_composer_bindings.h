@@ -93,7 +93,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
-  void ResolveRecovery(v8::Global<v8::Function> reply, const std::string& json);
+  void ResolveString(v8::Global<v8::Function> reply, const std::string& value);
   void ResolveTabCapture(v8::Global<v8::Function> reply,
                          mojom::ComposerTabCapturePtr capture);
   void ResolvePageContext(v8::Global<v8::Function> reply,

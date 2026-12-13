@@ -127,6 +127,12 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      ...(!panel ? {
+        readTapeExecution(tabRevision) {
+          return new Promise(resolve =>
+            invoke('readTapeExecution', String(tabRevision), resolve));
+        },
+      } : {}),
       armSelection(tabRevision) {
         return new Promise(resolve => invoke('armSelection', String(tabRevision), resolve));
       },
@@ -453,7 +459,7 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&callback)) {
       host_->ReadRecovery(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(&ComposerBindings::ResolveRecovery,
+          base::BindOnce(&ComposerBindings::ResolveString,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           std::string()));
@@ -484,6 +490,17 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "readTapeExecution") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadTapeExecution(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&ComposerBindings::ResolveString,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(isolate, callback)),
+                        std::string()));
     }
   } else if (method == "armSelection") {
     std::string revision;
@@ -943,9 +960,9 @@ void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
   Call(reply, {}, base::Value(applied));
 }
 
-void ComposerBindings::ResolveRecovery(v8::Global<v8::Function> reply,
-                                       const std::string& json) {
-  Call(reply, {}, base::Value(json));
+void ComposerBindings::ResolveString(v8::Global<v8::Function> reply,
+                                     const std::string& value) {
+  Call(reply, {}, base::Value(value));
 }
 
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
