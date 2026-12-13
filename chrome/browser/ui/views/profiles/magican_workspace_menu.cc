@@ -76,7 +76,8 @@ bool CanUseRoster(const MenuOwner& owner, const WorkspaceRoster& roster) {
 base::DictValue Snapshot(
     const MenuOwner& owner,
     const WorkspaceRoster& roster,
-    const std::vector<startup::WorkspaceTrashRow>& trash) {
+    const std::vector<startup::WorkspaceTrashRow>& trash,
+    bool trash_available) {
   base::ListValue rows;
   for (const auto& row : roster.rows) {
     auto entry = base::DictValue()
@@ -106,14 +107,22 @@ base::DictValue Snapshot(
     }
     trash_rows.Append(std::move(entry));
   }
-  return Success()
-      .Set("current", owner.session ? owner.session->workspace().id : "default")
-      .Set("canGuest",
-           profiles::IsGuestModeEnabled(*owner.window->GetProfile()))
-      // Only published after a successful CanUseRoster check.
-      .Set("canCircle", true)
-      .Set("rows", std::move(rows))
-      .Set("trash", std::move(trash_rows));
+  auto snapshot = Success()
+                      .Set("current",
+                           owner.session ? owner.session->workspace().id : "default")
+                      .Set("canGuest",
+                           profiles::IsGuestModeEnabled(*owner.window->GetProfile()))
+                      // Only published after a successful CanUseRoster check.
+                      .Set("canCircle", true)
+                      .Set("rows", std::move(rows))
+                      .Set("trashAvailable", trash_available)
+                      .Set("trash", std::move(trash_rows));
+  if (!trash_available) {
+    snapshot.Set("trashError",
+                 "Trash could not be loaded. Workspace switching is still "
+                 "available.");
+  }
+  return snapshot;
 }
 
 void FinishSnapshot(
@@ -122,14 +131,18 @@ void FinishSnapshot(
     WorkspaceRoster roster,
     WorkspaceMenuReply reply,
     std::optional<std::vector<startup::WorkspaceTrashRow>> trash) {
-  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !trash ||
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
       !CanUseRoster(owner, roster) ||
       !startup::IsWorkspaceRosterEpochCurrent(roster)) {
     std::move(reply).Run(Failed(
         "Workspaces could not load. Refresh the menu to try again."));
     return;
   }
-  std::move(reply).Run(Snapshot(owner, roster, *trash));
+  const bool trash_available = trash.has_value();
+  const std::vector<startup::WorkspaceTrashRow> empty_trash;
+  std::move(reply).Run(Snapshot(owner, roster,
+                                trash_available ? *trash : empty_trash,
+                                trash_available));
 }
 
 void Activate(MenuOwner owner,
@@ -237,15 +250,16 @@ void StartRestore(MenuOwner owner,
     return;
   }
   auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  auto task = base::BindOnce(&startup::RestoreWorkspaceFromMenu,
+                             std::move(*roster), id, expected_generation);
+  auto done = base::BindOnce(&FinishRestore, std::move(owner), document,
+                             std::move(id), std::move(expected_generation),
+                             std::move(task_reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&startup::RestoreWorkspaceFromMenu, std::move(*roster),
-                         id, expected_generation),
-          base::BindOnce(&FinishRestore, std::move(owner), document,
-                         std::move(id), std::move(expected_generation),
-                         std::move(task_reply)))) {
+          std::move(task), std::move(done))) {
     std::move(refused_reply)
         .Run(Failed("Workspace restore could not start. Try again."));
   }
@@ -322,11 +336,14 @@ void InvokeMenu(MenuOwner owner,
                        base::TaskPriority::USER_VISIBLE},
                       base::BindOnce(&startup::ReadWorkspaceTrashFromMenu,
                                      *roster),
-                      base::BindOnce(&FinishSnapshot, std::move(owner), document,
-                                     *roster, std::move(task_reply)))) {
-                std::move(refused_reply)
-                    .Run(Failed("Workspaces could not load. Refresh the menu "
-                                "to try again."));
+                      base::BindOnce(&FinishSnapshot, owner, document, *roster,
+                                     std::move(task_reply)))) {
+                if (owner.IsCurrent(document.AsRenderFrameHostIfValid()) &&
+                    CanUseRoster(owner, *roster) &&
+                    startup::IsWorkspaceRosterEpochCurrent(*roster)) {
+                  std::move(refused_reply)
+                      .Run(Snapshot(owner, *roster, {}, false));
+                }
               }
             },
             std::move(owner), document, std::move(reply)));
