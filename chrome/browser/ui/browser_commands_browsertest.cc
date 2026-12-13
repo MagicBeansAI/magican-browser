@@ -371,6 +371,46 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
+  auto* profile = browser()->GetProfile();
+  constexpr char kReference[] =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"generation-1"})";
+  for (const bool has_reference : {false, true}) {
+    SCOPED_TRACE(has_reference);
+    BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    params.magican_workspace_restore_hint = "review";
+    if (has_reference) {
+      params.magican_workspace_restore_reference = kReference;
+    }
+    auto* source = CreateBrowserWindow(std::move(params));
+    ASSERT_TRUE(source);
+    chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+    chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+    auto* moved = source->GetTabStripModel()->GetWebContentsAt(0);
+    const auto* source_state = BrowserInitState::From(source);
+    ASSERT_TRUE(source_state);
+    const auto reference = source_state->magican_workspace_restore_identity();
+    ASSERT_EQ(reference.has_value(), has_reference);
+
+    ui_test_utils::BrowserCreatedObserver observer;
+    chrome::MoveTabsToNewWindow(source, {0});
+    const auto* created = observer.Wait();
+    ASSERT_TRUE(created);
+    ASSERT_NE(created, source);
+    EXPECT_EQ(created->GetProfile(), profile);
+    EXPECT_EQ(created->GetTabStripModel()->GetActiveWebContents(), moved);
+    const auto* state = BrowserInitState::From(created);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->magican_workspace_restore_hint(), "review");
+    EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+    EXPECT_FALSE(state->magican_workspace());
+    EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  }
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsToNewWindow) {
   // Single Tab Move to New Window.
   // 1 (Current) + 1 (Added) = 2

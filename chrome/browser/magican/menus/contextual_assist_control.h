@@ -5,20 +5,24 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_CONTEXTUAL_ASSIST_CONTROL_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_CONTEXTUAL_ASSIST_CONTROL_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "base/functional/function_ref.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/contextual_assist_target.h"
+#include "ui/gfx/geometry/rect.h"
 
 class Profile;
 
 namespace content {
 class RenderFrameHost;
+class WebContents;
 }
 
 // The two contextual-assist methods Magician calls on its browser.sock
@@ -61,6 +65,16 @@ bool AdmitContextualAssistMenuProbe(
 bool HasCurrentContextualAssistProbe(
     Profile* profile,
     const ContextualAssistCaptureTarget& requested);
+
+// Routes a confirmed save only while the original Assist source is current.
+void NotifyContextualAssistExcerptSaved(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& source,
+    const std::string& excerpt_id);
+base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
+    base::RepeatingCallback<void(content::WebContents*, int32_t,
+                                 const std::string&,
+                                 const std::optional<gfx::Rect>&)> observer);
 
 // Captures the verified foreground tab. An explicit target never falls back
 // to a different tab. UI thread.

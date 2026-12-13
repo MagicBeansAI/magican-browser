@@ -6,6 +6,7 @@
 
 #include <stddef.h>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -230,15 +231,24 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "base/callback_list.h"
+#include "base/memory/weak_ptr.h"
 #include "base/task/thread_pool.h"
+#include "base/timer/wall_clock_timer.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/common/magican_features.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/web_contents.h"
+#include "content/public/browser/visibility.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_ui_message_handler.h"
 #endif
 
 namespace settings {
@@ -249,10 +259,204 @@ namespace {
 bool WorkspaceSettingsRedirectEnabled(Profile* profile) {
   return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
          !profile->IsEnterpriseIsolatedModeProfile() &&
-         !profile->ShutdownStarted() && base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+         !profile->ShutdownStarted() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanWorkspaceSettingsRoutes);
 }
+
+BrowserWindowInterface* FindWorkspaceSettingsWindow(content::WebUI& ui) {
+  auto* contents = ui.GetWebContents();
+  if (!WorkspaceSettingsRedirectEnabled(Profile::FromWebUI(&ui)) || !contents ||
+      contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  const auto& current = contents->GetLastCommittedURL();
+  if (!current.SchemeIs(content::kChromeUIScheme) ||
+      current.host() != chrome::kChromeUISettingsHost) {
+    return nullptr;
+  }
+  auto* browsers = GlobalBrowserCollection::GetInstance();
+  auto* window = browsers ? browsers->FindBrowserWithTab(contents) : nullptr;
+  return window && !window->IsDeleteScheduled() &&
+                 window->GetType() == BrowserWindowInterface::TYPE_NORMAL
+             ? window
+             : nullptr;
+}
+
+// A profile-wide WebUIDataSource cannot establish that a particular window can
+// use Settings › You. Keep the stock entry until this document proves its own
+// route, and restore it on authority loss, tab moves or visibility changes.
+class WorkspaceSettingsPresentationHandler
+    : public content::WebUIMessageHandler,
+      public content::WebContentsObserver,
+      public magican::settings::EngineRouteObserver {
+ public:
+  WorkspaceSettingsPresentationHandler() = default;
+  ~WorkspaceSettingsPresentationHandler() override { StopObserving(); }
+
+  void RegisterMessages() override {
+    web_ui()->RegisterMessageCallback(
+        "getMagicanWorkspaceSettingsReady",
+        base::BindRepeating(&WorkspaceSettingsPresentationHandler::Probe,
+                            base::Unretained(this)));
+  }
+
+ private:
+  void OnJavascriptAllowed() override {
+    Observe(web_ui()->GetWebContents());
+    magican::settings::AddEngineRouteObserver(this);
+    startup_listener_ = magican::startup::GetStartupSession().AddListener(
+        base::BindRepeating(
+            &WorkspaceSettingsPresentationHandler::OnAuthorityChanged,
+            base::Unretained(this)));
+    metadata_listener_ = magican::startup::ObserveWorkspaceMetadata(
+        base::BindRepeating(
+            [](WorkspaceSettingsPresentationHandler* handler,
+               const base::FilePath&, std::string_view) {
+              handler->Invalidate(true);
+            },
+            base::Unretained(this)));
+    if (auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents())) {
+      detach_listener_ = tab->RegisterWillDetach(base::BindRepeating(
+          [](WorkspaceSettingsPresentationHandler* handler, tabs::TabInterface*,
+             tabs::TabInterface::DetachReason) {
+            handler->Invalidate(false);
+          },
+          base::Unretained(this)));
+      insert_listener_ = tab->RegisterDidInsert(base::BindRepeating(
+          [](WorkspaceSettingsPresentationHandler* handler,
+             tabs::TabInterface*) { handler->Invalidate(true); },
+          base::Unretained(this)));
+    }
+  }
+
+  void OnJavascriptDisallowed() override { StopObserving(); }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    Invalidate(visibility == content::Visibility::VISIBLE);
+  }
+
+  void StopObserving() {
+    if (startup_listener_) {
+      magican::settings::RemoveEngineRouteObserver(this);
+      magican::startup::GetStartupSession().RemoveListener(startup_listener_);
+      startup_listener_ = 0;
+    }
+    metadata_listener_ = {};
+    detach_listener_ = {};
+    insert_listener_ = {};
+    Observe(nullptr);
+    readiness_expiry_.Stop();
+    weak_factory_.InvalidateWeakPtrs();
+    ++revision_;
+  }
+
+  void OnAuthorityChanged(uintptr_t profile_key, bool auth_lost) {
+    auto* window = FindWorkspaceSettingsWindow(*web_ui());
+    if (!window) {
+      Invalidate(false);
+      return;
+    }
+    const bool own_profile =
+        profile_key == reinterpret_cast<uintptr_t>(window->GetProfile());
+    if (own_profile ||
+        magican::startup::RequiresWorkspaceWindowSession(*window)) {
+      Invalidate(!own_profile || !auth_lost);
+    }
+  }
+
+  void OnEngineRouteChanged(uint64_t revision) override { Invalidate(true); }
+
+  void Invalidate(bool refresh) {
+    readiness_expiry_.Stop();
+    ++revision_;
+    if (IsJavascriptAllowed()) {
+      FireWebUIListener("magican-workspace-settings-invalidated",
+                        base::Value(refresh));
+    }
+  }
+
+  void Probe(const base::ListValue& args) {
+    if (args.size() != 1 || !args[0].is_string()) {
+      return;
+    }
+    AllowJavascript();
+    auto* window = FindWorkspaceSettingsWindow(*web_ui());
+    if (!window || !web_contents() ||
+        web_contents()->GetVisibility() != content::Visibility::VISIBLE) {
+      ResolveJavascriptCallback(args[0], base::Value(false));
+      return;
+    }
+    if (const auto session =
+            magican::startup::WorkspaceSessionForWindow(*window)) {
+      ResolveReadiness(args[0], session->expiry());
+      return;
+    }
+    if (magican::startup::RequiresWorkspaceWindowSession(*window)) {
+      ResolveJavascriptCallback(args[0], base::Value(false));
+      return;
+    }
+    auto owner =
+        magican::startup::MakeCustodyOwner(window->GetProfile()->GetPath());
+    auto ticket = magican::startup::ObserveCustody(owner);
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&magican::startup::ReadWorkspaceRoster, std::move(owner),
+                       std::move(ticket)),
+        base::BindOnce(&WorkspaceSettingsPresentationHandler::OnRosterRead,
+                       weak_factory_.GetWeakPtr(), args[0].GetString(), revision_,
+                       window->GetWeakPtr(),
+                       web_contents()
+                           ->GetPrimaryMainFrame()
+                           ->GetWeakDocumentPtr()));
+  }
+
+  void OnRosterRead(std::string callback,
+                    uint64_t revision,
+                    base::WeakPtr<BrowserWindowInterface> window,
+                    content::WeakDocumentPtr document,
+                    std::optional<magican::startup::WorkspaceRoster> roster) {
+    if (!IsJavascriptAllowed()) {
+      return;
+    }
+    const bool ready =
+        revision == revision_ && window && web_contents() &&
+        web_contents()->GetVisibility() == content::Visibility::VISIBLE &&
+        document.AsRenderFrameHostIfValid() ==
+            web_contents()->GetPrimaryMainFrame() &&
+        FindWorkspaceSettingsWindow(*web_ui()) == window.get() &&
+        !magican::startup::RequiresWorkspaceWindowSession(*window) && roster &&
+        roster->login_scope.workspace == "default" &&
+        magican::startup::IsWorkspaceRosterEpochCurrent(*roster);
+    ResolveReadiness(base::Value(callback),
+                     ready ? roster->login_expiry : base::Time());
+  }
+
+  void ResolveReadiness(base::ValueView callback, base::Time expiry) {
+    const bool ready = expiry > base::Time::Now();
+    if (ready) {
+      // A continuously visible document gets its fallback back even if the
+      // credential simply expires without a sign-out event. Use wall time so
+      // sleep cannot postpone the deadline.
+      readiness_expiry_.Start(
+          FROM_HERE, expiry,
+          base::BindOnce(&WorkspaceSettingsPresentationHandler::Invalidate,
+                         weak_factory_.GetWeakPtr(), false));
+    }
+    ResolveJavascriptCallback(callback, base::Value(ready));
+  }
+
+  base::WallClockTimer readiness_expiry_;
+  uint64_t revision_ = 0;
+  uint64_t startup_listener_ = 0;
+  base::CallbackListSubscription metadata_listener_;
+  base::CallbackListSubscription detach_listener_;
+  base::CallbackListSubscription insert_listener_;
+  base::WeakPtrFactory<WorkspaceSettingsPresentationHandler> weak_factory_{this};
+};
 
 void ReplaceWorkspaceSettingsRoute(content::WebContents& contents,
                                    const GURL& destination) {
@@ -263,9 +467,24 @@ void ReplaceWorkspaceSettingsRoute(content::WebContents& contents,
   contents.GetController().LoadURLWithParams(params);
 }
 
+// A return to the same Settings URL can preserve the document and the URL
+// while making the old roster request obsolete.
+class PendingWorkspaceSettingsRoute : public content::WebContentsObserver {
+ public:
+  explicit PendingWorkspaceSettingsRoute(content::WebContents& contents)
+      : content::WebContentsObserver(&contents) {}
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->HasCommitted() && navigation->IsInPrimaryMainFrame()) {
+      Observe(nullptr);
+    }
+  }
+};
+
 void ForwardPersonalWorkspaceSettings(
     base::WeakPtr<BrowserWindowInterface> window,
     content::WeakDocumentPtr document,
+    std::unique_ptr<PendingWorkspaceSettingsRoute> pending,
     GURL source,
     GURL destination,
     std::optional<magican::startup::WorkspaceRoster> roster) {
@@ -274,6 +493,7 @@ void ForwardPersonalWorkspaceSettings(
                          : nullptr;
   auto* browsers = GlobalBrowserCollection::GetInstance();
   if (!window || window->IsDeleteScheduled() || !contents || !browsers ||
+      pending->web_contents() != contents ||
       browsers->FindBrowserWithTab(contents) != window.get() ||
       contents->GetPrimaryMainFrame() != frame ||
       contents->GetController().GetPendingEntry() ||
@@ -281,30 +501,20 @@ void ForwardPersonalWorkspaceSettings(
       !WorkspaceSettingsRedirectEnabled(window->GetProfile()) ||
       magican::startup::RequiresWorkspaceWindowSession(*window) || !roster ||
       roster->login_scope.workspace != "default" ||
-      !roster->ticket.current()) {
+      roster->login_expiry <= base::Time::Now() ||
+      !magican::startup::IsWorkspaceRosterEpochCurrent(*roster)) {
     return;
   }
   ReplaceWorkspaceSettingsRoute(*contents, destination);
 }
 
 void ForwardWorkspaceSettings(content::WebUI* ui, const base::ListValue& args) {
+  auto* window = FindWorkspaceSettingsWindow(*ui);
+  if (!window || args.size() != 1 || !args[0].is_string()) {
+    return;
+  }
   auto* contents = ui->GetWebContents();
-  if (!WorkspaceSettingsRedirectEnabled(Profile::FromWebUI(ui)) || !contents ||
-      contents->GetController().GetPendingEntry() || args.size() != 1 ||
-      !args[0].is_string()) {
-    return;
-  }
   const auto& current = contents->GetLastCommittedURL();
-  if (!current.SchemeIs(content::kChromeUIScheme) ||
-      current.host() != chrome::kChromeUISettingsHost) {
-    return;
-  }
-  auto* browsers = GlobalBrowserCollection::GetInstance();
-  auto* window = browsers ? browsers->FindBrowserWithTab(contents) : nullptr;
-  if (!window || window->IsDeleteScheduled() ||
-      window->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
-    return;
-  }
   const std::string_view path =
       base::TrimString(args[0].GetString(), "/", base::TRIM_TRAILING);
   const char* section = nullptr;
@@ -332,6 +542,8 @@ void ForwardWorkspaceSettings(content::WebUI* ui, const base::ListValue& args) {
                        std::move(ticket)),
         base::BindOnce(&ForwardPersonalWorkspaceSettings, window->GetWeakPtr(),
                        contents->GetPrimaryMainFrame()->GetWeakDocumentPtr(),
+                       std::make_unique<PendingWorkspaceSettingsRoute>(
+                           *contents),
                        current, destination));
   }
 }
@@ -394,6 +606,8 @@ SettingsUI::SettingsUI(content::WebUI* web_ui)
   html_source->AddBoolean("magicanWorkspaceSettingsRoutes",
                           workspace_redirects);
   if (workspace_redirects) {
+    AddSettingsPageUIHandler(
+        std::make_unique<WorkspaceSettingsPresentationHandler>());
     web_ui->RegisterMessageCallback(
         "forwardMagicanWorkspaceSettings",
         base::BindRepeating(&ForwardWorkspaceSettings,

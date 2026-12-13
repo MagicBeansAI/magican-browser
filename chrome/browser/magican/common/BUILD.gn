@@ -12,6 +12,19 @@ import("//content/browser/devtools/features.gni")
 
 assert(!is_android)
 
+source_set("brand_mark") {
+  sources = [
+    "brand_mark.cc",
+    "brand_mark.h",
+  ]
+  public_deps = [ "//ui/base" ]
+  deps = [
+    "//chrome/app/theme:theme_resources",
+    "//ui/gfx",
+    "//ui/gfx/geometry",
+  ]
+}
+
 # The Linux peer check, first written for browser.sock (P5-headless S2) and
 # shared by the credential socket and the desktop control channel (P7-linux
 # L2). The rules are platform-neutral and unit-tested everywhere; the

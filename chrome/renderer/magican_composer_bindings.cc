@@ -48,6 +48,15 @@ constexpr char kInstall[] = R"js(
       getState() {
         return new Promise(resolve => invoke('getState', resolve));
       },
+      claimCapturedAsk(id) {
+        return new Promise(resolve => invoke('claimCapturedAsk', id, resolve));
+      },
+      readCapturedAsk(id) {
+        return new Promise(resolve => invoke('readCapturedAsk', id, resolve));
+      },
+      reportCapturedAsk(id, sessionId, live) {
+        invoke('reportCapturedAsk', id, sessionId, !!live);
+      },
       captureThreadTab(follow) {
         return new Promise(resolve => invoke('captureThreadTab', !!follow, resolve));
       },
@@ -58,6 +67,12 @@ constexpr char kInstall[] = R"js(
         return new Promise(resolve => invoke('setThreadTabFollow', id, !!follow, resolve));
       },
       releaseThreadTab(id) { invoke('releaseThreadTab', id); },
+      finishLoomConversation(requestId, accepted) {
+        if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
+      finishFeedConversation(requestId, accepted) {
+        if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
         return new Promise(resolve => invoke('suggest', text, resolve))
@@ -80,8 +95,36 @@ constexpr char kInstall[] = R"js(
       submitGoSplit(text) {
         return new Promise(resolve => invoke('submitGoSplit', text, resolve));
       },
+      navigate(text) { invoke('navigate', text); },
+      newTab() { invoke('newTab'); },
+      back() { invoke('back'); },
+      forward() { invoke('forward'); },
+      reload() { invoke('reload'); },
+      stop() { invoke('stop'); },
+      focusPage() { invoke('focusPage'); },
+      focusDock() { invoke('focusDock'); },
+      showPageInfo() { invoke('showPageInfo'); },
+      activateSuggestion(url) { invoke('activateSuggestion', url); },
+      setMode(mode, motion, tabRevision = '') {
+        invoke('setMode', mode, motion, tabRevision);
+      },
+      setDockAtTop(top) { invoke('setDockAtTop', top); },
+      reportGoAnchors(presentation, anchors) {
+        if (!Array.isArray(anchors) || anchors.length > 96) return;
+        invoke('reportGoAnchors', presentation,
+               anchors.flatMap(a => [a.id, a.x, a.y, a.width, a.height]));
+      },
+      activateGoControl(presentation, id, trigger) {
+        invoke('activateGoControl', presentation, id, trigger);
+      },
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
+      },
+      armSelection(tabRevision) {
+        return new Promise(resolve => invoke('armSelection', String(tabRevision), resolve));
+      },
+      captureTabView(tabRevision) {
+        return new Promise(resolve => invoke('captureTabView', String(tabRevision), resolve));
       },
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
@@ -172,6 +215,10 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "toggle-voice";
     case mojom::ComposerFocusReason::kTogglePanelMic:
       return "toggle-panel-mic";
+    case mojom::ComposerFocusReason::kPanelHidden:
+      return "panel-hidden";
+    case mojom::ComposerFocusReason::kFoldQuickChat:
+      return "fold-quick-chat";
   }
 }
 
@@ -387,6 +434,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerTabStatePtr()));
     }
+  } else if (method == "finishFeedConversation") {
+    std::string id;
+    bool accepted;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
+      host_->FinishFeedConversation(id, accepted);
+    }
   } else if (method == "readPageContext") {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&callback)) {
@@ -395,6 +448,30 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "armSelection") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ArmSelection(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
+  } else if (method == "captureTabView") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->CaptureTabView(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveTabCapture,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              mojom::ComposerTabCapturePtr()));
     }
   } else if (method == "submitGoSplit") {
     std::string text;
@@ -406,6 +483,36 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
+    }
+  } else if (method == "claimCapturedAsk" || method == "readCapturedAsk") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (!args->GetNext(&id) || id.size() != 32 || !args->GetNext(&callback)) {
+      return;
+    }
+    if (method == "claimCapturedAsk") {
+      host_->ClaimCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveCapturedAsk,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerCapturedAskPreviewPtr()));
+    } else {
+      host_->ReadCapturedAsk(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveThreadTab,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  mojom::ComposerThreadBindingPtr()));
+    }
+  } else if (method == "reportCapturedAsk") {
+    std::string id;
+    std::string session_id;
+    bool live;
+    if (args->GetNext(&id) && id.size() == 32 &&
+        args->GetNext(&session_id) && session_id.size() <= 256 &&
+        args->GetNext(&live)) {
+      host_->ReportCapturedAsk(id, session_id, live);
     }
   } else if (method == "captureThreadTab") {
     bool follow;
@@ -706,6 +813,21 @@ void ComposerBindings::Call(v8::Global<v8::Function>& callback,
                                             count, values.data());
 }
 
+void ComposerBindings::ResolveCapturedAsk(
+    v8::Global<v8::Function> reply,
+    mojom::ComposerCapturedAskPreviewPtr preview) {
+  if (!preview) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  if (preview->selection_preview) {
+    value.Set("selection", std::move(*preview->selection_preview));
+  }
+  value.Set("selectionLength", static_cast<int>(preview->selection_length));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
 void ComposerBindings::ResolveThreadTab(
     v8::Global<v8::Function> reply,
     mojom::ComposerThreadBindingPtr binding) {
@@ -740,6 +862,21 @@ void ComposerBindings::ResolvePageContext(
   value.Set("canonicalUrl", context->canonical_url);
   value.Set("ogUrl", context->og_url);
   value.Set("otherTabs", std::move(tabs));
+  Call(reply, {}, base::Value(std::move(value)));
+}
+
+void ComposerBindings::ResolveTabCapture(v8::Global<v8::Function> reply,
+                                         mojom::ComposerTabCapturePtr capture) {
+  if (!capture) {
+    Call(reply, {}, base::Value());
+    return;
+  }
+  base::DictValue value;
+  value.Set("mimeType", capture->mime_type);
+  value.Set("data", capture->data_base64);
+  value.Set("width", static_cast<int>(capture->width));
+  value.Set("height", static_cast<int>(capture->height));
+  value.Set("tabRevision", capture->tab_revision);
   Call(reply, {}, base::Value(std::move(value)));
 }
 
@@ -802,6 +939,100 @@ void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
 
 void ComposerBindings::OnPanelRoom(mojom::ComposerPanelRoomPtr room) {
   Call(listener_, "panelRoom", PanelRoomValue(*room));
+}
+
+void ComposerBindings::OnFeedConversation(const std::string& request_id,
+                                          const std::string& session_id,
+                                          const std::string& tab_revision,
+                                          const std::string& principal,
+                                          const std::string& workspace,
+                                          int64_t expires_at_ms) {
+  Call(listener_, "feedConversation",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("sessionId", session_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedQuickStart(const std::string& request_id,
+                                        mojom::ComposerMode mode,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms) {
+  Call(listener_, "feedQuickStart",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedDraft(const std::string& request_id,
+                                   mojom::ComposerMode mode,
+                                   const std::string& text,
+                                   const std::string& tab_revision,
+                                   const std::string& principal,
+                                   const std::string& workspace,
+                                   int64_t expires_at_ms) {
+  Call(listener_, "feedDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", ModeName(mode))
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFeedConversationCancelled(
+    const std::string& request_id) {
+  Call(listener_, "feedConversationCancelled", base::Value(request_id));
+}
+
+void ComposerBindings::OnCapturedAsk(
+    const std::string& request_id,
+    const std::string& tab_revision,
+    const std::string& principal,
+    const std::string& workspace,
+    int64_t expires_at_ms) {
+  Call(listener_, "capturedAsk",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnLoomConversation(
+    const std::string& request_id,
+    const std::string& kind,
+    const std::string& id,
+    const std::string& tab_revision,
+    const std::string& principal,
+    const std::string& workspace,
+    int64_t expires_at_ms) {
+  Call(listener_, "loomConversation",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("kind", kind)
+                       .Set("id", id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
 void ComposerBindings::OnTabState(mojom::ComposerTabStatePtr state) {
@@ -867,8 +1098,16 @@ void ComposerBindings::OnGoChrome(mojom::ComposerGoChromePtr chrome) {
   Call(listener_, "goChrome", base::Value(std::move(snapshot)));
 }
 
-void ComposerBindings::OnSelection(const std::optional<std::string>& text) {
-  Call(listener_, "selection", text ? base::Value(*text) : base::Value());
+void ComposerBindings::OnSelection(const std::optional<std::string>& text,
+                                   bool trimmed) {
+  if (!text) {
+    Call(listener_, "selection", base::Value());
+    return;
+  }
+  base::DictValue selection;
+  selection.Set("text", *text);
+  selection.Set("trimmed", trimmed);
+  Call(listener_, "selection", base::Value(std::move(selection)));
 }
 
 void ComposerBindings::OnFocusRequest(mojom::ComposerFocusReason reason) {
@@ -881,6 +1120,14 @@ void ComposerBindings::OnGlance(const std::string& tab_revision,
   payload.Set("tabRevision", tab_revision);
   payload.Set("idea", static_cast<int>(idea));
   Call(listener_, "glance", base::Value(std::move(payload)));
+}
+
+void ComposerBindings::OnModeRequest(const std::string& tab_revision,
+                                     mojom::ComposerMode mode) {
+  base::DictValue payload;
+  payload.Set("tabRevision", tab_revision);
+  payload.Set("mode", ModeName(mode));
+  Call(listener_, "modeRequest", base::Value(std::move(payload)));
 }
 
 }  // namespace magican

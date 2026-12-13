@@ -100,20 +100,20 @@ void MultiContentsResizeArea::SetLayout(split_tabs::SplitTabLayout layout) {
 
 void MultiContentsResizeArea::OnGestureEvent(ui::GestureEvent* event) {
   // If the gesture event was a double tap and was not part of a resizing event,
-  // swap the contents views.
+  // reset the panes to equal sizes.
   if (!is_resizing() && event->type() == ui::EventType::kGestureTap &&
       event->details().tap_count() == 2) {
-    multi_contents_view_->OnSwap();
+    multi_contents_view_->OnResetResize();
   }
   ResizeArea::OnGestureEvent(event);
 }
 
 void MultiContentsResizeArea::OnMouseReleased(const ui::MouseEvent& event) {
   // If the mouse event was a left double click and was not part of a resizing
-  // event, swap the contents views.
+  // event, reset the panes to equal sizes.
   if (!is_resizing() && event.IsOnlyLeftMouseButton() &&
       event.GetClickCount() == 2) {
-    multi_contents_view_->OnSwap();
+    multi_contents_view_->OnResetResize();
   }
   ResizeArea::OnMouseReleased(event);
 }

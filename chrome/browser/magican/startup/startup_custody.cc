@@ -149,16 +149,18 @@ base::expected<CustodySession, CustodyResult> ReadItem(
       *profile != owner.stable_id || !record ||
       *record != head.record.AsLowercaseString() || !expiry ||
       !base::StringToInt64(*expiry, &seconds) ||
-      base::Time::UnixEpoch() + base::Seconds(seconds) <= base::Time::Now() ||
       json->size() != 5) {
     if (token) {
       Wipe(*token);
     }
     return base::unexpected(CustodyResult::kFailed);
   }
-  return CustodySession(head.engine, head.record,
-                        base::Time::UnixEpoch() + base::Seconds(seconds),
-                        std::move(*token));
+  const auto expires_at = base::Time::UnixEpoch() + base::Seconds(seconds);
+  if (expires_at <= base::Time::Now()) {
+    Wipe(*token);
+    return base::unexpected(CustodyResult::kExpired);
+  }
+  return CustodySession(head.engine, head.record, expires_at, std::move(*token));
 }
 
 bool DeleteItem(const CustodyOwner& owner, const Head& head) {

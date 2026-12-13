@@ -321,6 +321,7 @@ if (!is_android) {
       "//chrome/browser/history_clusters",
       "//chrome/browser/indigo",
       "//chrome/browser/indigo/resources:indigo_strings",
+      "//chrome/browser/magican/common:brand_mark",
       "//chrome/browser/media/router:media_router_feature",
       "//chrome/browser/multistep_filter/ui",
       "//chrome/browser/prefs",
@@ -398,7 +399,6 @@ if (!is_android) {
       "//components/undo",
       "//extensions/buildflags",
       "//ui/color",
-      "//ui/gfx:color_utils",
     ]
     if (enable_extensions) {
       deps += [ "//chrome/browser/ui/extensions" ]
@@ -1543,6 +1543,7 @@ source_set("layout_constants") {
     "//base",
     "//chrome/browser/ui:ui_features",
     "//chrome/common:chrome_features",
+    "//chrome/common:magican_features",
     "//components/omnibox/common",
     "//ui/base",
     "//ui/base:features",

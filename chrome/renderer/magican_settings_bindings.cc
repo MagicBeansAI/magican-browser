@@ -38,12 +38,21 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, terminalHost, terminalOnly) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly) => {
+    if (welcomeResumeOnly) {
+      return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
+    }
     if (workspaceMenu) {
       return Object.freeze({
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
+      });
+    }
+    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+      return Object.freeze({
+        selectSearchConversation: (kind, id) =>
+          invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
@@ -53,9 +62,48 @@ constexpr char kCreateBridge[] = R"js(
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
+      if (welcomeCandidate) {
+        host.feedQuickStart = mode =>
+          invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
+        host.feedOpenDraft = text =>
+          invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
+      }
+      if (welcomeCandidate || workspaceCandidate) {
+        host.openLoomRoom = (session, thread) => {
+          const args = {};
+          if (typeof session === 'string' && session) args.session = session;
+          if (typeof thread === 'string' && thread) args.thread = thread;
+          return invoke('openLoomRoom', args).then(reply => reply.ok === true);
+        };
+        host.feedReplyConversation = sessionId =>
+          invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+        host.feedOpenComposerMode = mode =>
+          invoke('feedOpenComposerMode', {mode}).then(reply => reply.ok === true);
+      }
+      if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
+          globalThis.location.search === '?left-loom=1') {
+        host.loomSelectConversation = (kind, id) =>
+          invoke('loomSelectConversation', {kind, id}).then(reply => reply.ok === true);
+      }
       if (workspaceCandidate) {
+        host.workspaceMetadataChanged = workspace =>
+          invoke('workspaceMetadataChanged', {workspace});
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.sync = Object.freeze({
+          async currentSet() {
+            const reply = await invoke('workspaceSyncCurrentSet', {});
+            return reply.ok ? reply.set : null;
+          },
+          async status(set) {
+            const reply = await invoke('workspaceSyncStatus', {set});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply;
+          },
+          setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
+          openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+          showCode: set => invoke('workspaceSyncShowCode', {set}),
+        });
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
@@ -192,7 +240,8 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
       base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
       chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
   if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !terminal_candidate && !chrome::IsMagicanDropBridgeUrl(url)) {
+      !terminal_candidate && !chrome::IsPackagedWelcomeResumeUrl(url) &&
+      !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
 #else
@@ -278,6 +327,7 @@ void SettingsBindings::Install(bool admitted) {
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
+  const bool welcome_resume_only = chrome::IsPackagedWelcomeResumeUrl(url);
   const bool welcome_candidate =
       chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url);
   const bool workspace_menu =
@@ -297,10 +347,11 @@ void SettingsBindings::Install(bool admitted) {
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
+  const bool welcome_resume_only = false;
   const bool terminal_host = false;
   const bool terminal_only = false;
 #endif
-  std::array<v8::Local<v8::Value>, 9> args = {
+  std::array<v8::Local<v8::Value>, 10> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -308,6 +359,7 @@ void SettingsBindings::Install(bool admitted) {
       v8::Boolean::New(isolate, workspace_candidate),
       v8::Boolean::New(isolate, workspace_menu),
       v8::Boolean::New(isolate, welcome_candidate),
+      v8::Boolean::New(isolate, welcome_resume_only),
       v8::Boolean::New(isolate, terminal_host),
       v8::Boolean::New(isolate, terminal_only)};
   v8::Local<v8::Value> bridge;

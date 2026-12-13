@@ -582,11 +582,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       layout.vertical_tab_strip_collapsed_state ==
           VerticalTabStripCollapsedState::kExpanded &&
       layout_data_->window_state != WindowState::kFullscreen) {
-    using Loom = magican::LeftLoomCoordinator;
     const int remaining_for_tabs =
-        params.visual_client_area.width() - preferred_side_panel_width -
-        layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth - Loom::kCompanionRailGap;
+        views().left_loom_coordinator->MaxTabsWidthForPage(
+            params.visual_client_area.width() - preferred_side_panel_width -
+            layout.side_panel_padding);
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -625,11 +624,11 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
-    const int gap = layout_data_->tab_strip_type == TabStripType::kVertical
-                        ? kCompanionRailGap
-                        : 0;
+    const int gaps = layout_data_->tab_strip_type == TabStripType::kVertical
+                         ? 2 * kCompanionRailGap
+                         : kCompanionRailGap;
     layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
-        available - gap, layout.min_content_width);
+        available - gaps, layout.min_content_width);
   }
 
   return layout;
@@ -1040,7 +1039,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     layout.AddChild(
         views().vertical_tab_strip_background_blur_backdrop,
         vertical_tab_strip_bounds,
-        in_glass_mode() && !layout_data_->has_companion_loom() &&
+        in_glass_mode() && !views().left_loom_coordinator &&
             features::kGlassExpandOnHoverEnabled.Get() &&
             layout_data_->vertical_tab_strip_animation.expand_on_hover_width >
                 0.0f);
@@ -1101,7 +1100,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
       (!vertical_tab_strip_bounds.IsEmpty() ||
        !horizontal_tab_strip_bounds.IsEmpty());
   gfx::Rect loom_column = params.visual_client_area;
-  int loom_inset = loom_width;
+  const int loom_page_inset = loom_width ? loom_width + kCompanionRailGap : 0;
+  int loom_inset = loom_page_inset;
   if (loom_beside_toolbar) {
     if (!vertical_tab_strip_bounds.IsEmpty()) {
       // Use the reserved strip width. Hover expansion is an overlay.
@@ -1269,44 +1269,60 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     params.SetTop(top_container_layout.bounds.bottom());
   }
 
+  const auto* top_container = layout.GetLayoutFor(views().top_container);
+  const auto* toolbar =
+      top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
+  const std::optional<int> toolbar_bottom =
+      toolbar && !toolbar->bounds.IsEmpty()
+          ? std::make_optional(top_container->bounds.y() +
+                               toolbar->bounds.bottom())
+          : std::nullopt;
+  const bool companion = layout_data_->has_companion_loom();
+  const bool align_tabs =
+      toolbar_bottom && !vertical_tab_strip_bounds.IsEmpty() &&
+      (companion ||
+       (views().left_loom_coordinator &&
+        layout_data_->window_state != WindowState::kFullscreen &&
+        !layout_data_->organizer_panel_animation.blend_with_vertical_tabs));
+  if (align_tabs) {
+    // This uses the toolbar in the same layout pass, even when the Loom
+    // has no reservation. The tabs no longer rise when the Loom disappears.
+    const int top =
+        std::clamp(*toolbar_bottom, browser_params.visual_client_area.y(),
+                   vertical_tab_strip_bounds.bottom());
+    vertical_tab_strip_bounds.set_height(vertical_tab_strip_bounds.bottom() -
+                                         top);
+    vertical_tab_strip_bounds.set_y(top);
+    layout.children.at(views().vertical_tab_strip_region_view.get()).bounds =
+        vertical_tab_strip_bounds;
+    if (!companion &&
+        IsParentedTo(views().vertical_tab_strip_top_corner,
+                     views().browser_view)) {
+      // This corner joins a rail that touches the top of the frame.
+      layout.children.at(views().vertical_tab_strip_top_corner.get())
+          .visibility = false;
+    }
+  }
+
   // Keep the resize target and optional footer on the same rail bounds.
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
     gfx::Rect area =
         loom_beside_toolbar ? loom_column : params.visual_client_area;
-    const auto* top_container = layout.GetLayoutFor(views().top_container);
-    const auto* toolbar =
-        top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
-    if (toolbar && !toolbar->bounds.IsEmpty()) {
-      // Both rectangles are from this layout pass. Widget bounds still hold
-      // the last frame, which may have used a different toolbar position.
-      const int toolbar_bottom =
-          top_container->bounds.y() + toolbar->bounds.bottom();
-      if (layout_data_->has_companion_loom() &&
-          !vertical_tab_strip_bounds.IsEmpty()) {
-        // The final toolbar bounds account for side panels and caption
-        // exclusions. Use their bottom for both rails.
-        const int top =
-            std::clamp(toolbar_bottom, browser_params.visual_client_area.y(),
-                       vertical_tab_strip_bounds.bottom());
-        vertical_tab_strip_bounds.set_height(
-            vertical_tab_strip_bounds.bottom() - top);
-        vertical_tab_strip_bounds.set_y(top);
-        layout.children.at(views().vertical_tab_strip_region_view.get())
-            .bounds = vertical_tab_strip_bounds;
-        area.set_y(top);
-        area.set_height(vertical_tab_strip_bounds.height());
-      } else {
-        area.Inset(gfx::Insets::TLBR(
-            std::clamp(toolbar_bottom - area.y(), 0, area.height()), 0, 0,
-            0));
-      }
+    if (companion && align_tabs) {
+      area.set_y(vertical_tab_strip_bounds.y());
+      area.set_height(vertical_tab_strip_bounds.height());
+    } else if (toolbar_bottom) {
+      area.Inset(gfx::Insets::TLBR(
+          std::clamp(*toolbar_bottom - area.y(), 0, area.height()), 0, 0, 0));
     }
     const int available_width = params.visual_client_area.width() +
-                                (loom_beside_toolbar ? loom_width : 0);
-    const int painted_width = views().left_loom_coordinator
-                                  ? views().left_loom_coordinator->PaintedWidth(
-                                        loom_width, available_width)
-                                  : loom_width;
+                                (loom_beside_toolbar ? loom_page_inset : 0);
+    const int painted_width =
+        views().left_loom_coordinator &&
+                layout_data_->window_state != WindowState::kFullscreen
+            ? views().left_loom_coordinator->PaintedWidth(loom_width,
+                                                           available_width)
+            : loom_width;
     const bool thread_on_left = views().left_loom_coordinator &&
                                 views().left_loom_coordinator->IsThreadOnLeft();
     const bool loom_ready = views().left_loom_coordinator &&
@@ -1316,7 +1332,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
                            : 0;
     const gfx::Rect bounds(area.x(), area.y(), painted_width,
                            area.height() - footer);
-    layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    layout.AddChild(views().left_loom_rail, bounds, painted_width > 0);
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
       const bool show_handle =
@@ -1334,8 +1350,9 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
           footer > 0);
     }
     if (!loom_beside_toolbar) {
-      params.InsetHorizontal(loom_width, /*leading=*/true);
-      InsetHorizontal(unclipped_contents_region, loom_width, /*leading=*/true);
+      params.InsetHorizontal(loom_page_inset, /*leading=*/true);
+      InsetHorizontal(unclipped_contents_region, loom_page_inset,
+                      /*leading=*/true);
     }
   }
 
@@ -1651,6 +1668,17 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
     params.SetTop(bookmarks_bounds.bottom());
   }
 
+  if (IsParentedTo(views().status_strips, views().top_container)) {
+    const int height = toolbar_visible
+                           ? views().status_strips->GetPreferredSize().height()
+                           : 0;
+    const gfx::Rect strip_bounds(params.visual_client_area.x(),
+                                 params.visual_client_area.y(),
+                                 params.visual_client_area.width(), height);
+    layout.AddChild(views().status_strips, strip_bounds, height > 0);
+    params.SetTop(strip_bounds.bottom());
+  }
+
   // Maybe show the separator in the top container.
   if (IsParentedTo(views().top_container_separator, views().top_container)) {
     gfx::Rect separator_bounds;
@@ -1755,6 +1783,10 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
 
 void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     const BrowserLayoutParams& params) {
+  if (views().left_loom_coordinator) {
+    views().left_loom_coordinator->SetReservedWidthForLayout(
+        layout_data_->horizontal_layout.left_loom_width);
+  }
   if (IsParentedToAndVisible(views().left_loom_rail, views().browser_view)) {
     const auto& loom = *views().left_loom_coordinator;
     const int visible_width = views().left_loom_rail->width();
@@ -1774,10 +1806,22 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         reveal_labels, peek_progress, in_glass_mode());
   }
 
-  // If the window goes out of glass mode, these changes won't hurt anything.
-  if (in_glass_mode()) {
+  // Use the rail's own radius for the inset page card whenever both native
+  // rails reserve space. A peek does not change the page's paint or bounds.
+  const auto* loom_chrome =
+      layout_data_->has_companion_loom() &&
+              views().left_loom_rail->background() &&
+              !is_fullscreen(layout_data_->window_state) &&
+              !views().multi_contents_view->IsInSplitView()
+          ? views().left_loom_rail->background()->AsA<CustomCornersBackground>()
+          : nullptr;
+  if (loom_chrome) {
+    views().multi_contents_view->SetBackgroundRadii(
+        gfx::RoundedCornersF(loom_chrome->default_radius()));
+  } else if (in_glass_mode() || views().left_loom_coordinator) {
     gfx::RoundedCornersF content_corners;
-    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+    if (in_glass_mode() &&
+        layout_data_->tab_strip_type == TabStripType::kVertical &&
         !is_fullscreen(layout_data_->window_state)) {
       // Note that this will set a lower leading corner on the multi contents
       // view even if there's a shadow box, but since the curve is effectively
@@ -1822,8 +1866,11 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         << "Expected vertical tab strip to have a CustomCornersBackground.";
 
     const bool companion = layout_data_->has_companion_card();
-    const bool opaque_peek = layout_data_->has_companion_loom() &&
-                             animation.expand_on_hover_width > 0.0;
+    // A Magican rail peek covers the page even while the companion Loom is
+    // unavailable or has no layout room. Keep the overlay opaque for the
+    // entire outward and return motion without changing its resting colour.
+    const bool opaque_peek =
+        views().left_loom_coordinator && animation.expand_on_hover_width > 0.0;
     if (in_glass_mode()) {
       if (!is_fullscreen(layout_data_->window_state)) {
         frame_color.opacity = 0.0f;
@@ -1916,9 +1963,10 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         // Vertical tabs outline fades partially during expand-on-hover to be
         // replaced with shadow. Note that the glass alpha will affect the
         // entire paint operation, so no need to re-multiply it in here.
-        .opacity = ShadowFrameView::ExpandOnHoverOutlineOpacity(
-                       vertical_tabs_bottom_corner_amount) *
-                   (companion ? 1.0f : frame_color.opacity),
+        .opacity =
+            ShadowFrameView::ExpandOnHoverOutlineOpacity(
+                vertical_tabs_bottom_corner_amount) *
+            ((companion || opaque_peek) ? 1.0f : frame_color.opacity),
     };
     // Vertical tab strip always draws trailing edge.
     vertical_tabs_outline.trailing = true;

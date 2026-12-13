@@ -32,6 +32,8 @@ std::optional<base::ListValue> FetchAssistActionCatalog();
 std::optional<base::DictValue> FetchAssistPersonalities(AssistValidity current);
 std::optional<base::DictValue> SaveAssistSelection(
     base::DictValue selection, AssistValidity current);
+void NotifyBrowserAssistExcerptSaved(const base::DictValue& probe,
+                                     const std::string& excerpt_id);
 
 // Catalog reads and action submissions use the same engine session.
 using AssistFetch = base::RepeatingCallback<std::optional<base::DictValue>(

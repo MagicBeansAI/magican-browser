@@ -39,6 +39,10 @@ enum ComposerFocusReason {
   kDictateStop,
   kToggleVoice,
   kTogglePanelMic,
+  // The native panel has closed, but its draft remains available to resume.
+  kPanelHidden,
+  // Fold Quick Chat while keeping the native panel and draft open.
+  kFoldQuickChat,
 };
 
 struct ComposerPanelRoom {
@@ -146,6 +150,18 @@ struct ComposerPageContext {
   array<ComposerContextTab> other_tabs;
 };
 
+// The front tab's visible surface, for the "+ Context" capture chip. JPEG,
+// at most 1 MB and 1600 px on the long edge. Held by the Composer page as a
+// removable chip; it leaves the browser only when the person sends.
+struct ComposerTabCapture {
+  string mime_type;
+  string data_base64;
+  uint32 width;
+  uint32 height;
+  // The tab revision the capture was taken at.
+  string tab_revision;
+};
+
 struct ComposerSuggestion {
   string kind;
   string title;
@@ -163,19 +179,47 @@ struct ComposerGoSuggestions {
   bool is_address;
 };
 
+struct ComposerCapturedAskPreview {
+  string? selection_preview;
+  uint32 selection_length;
+};
+
 // This connection represents the native window that owns the receiving
 // Composer document. A missing state means the window has no active tab.
 interface ComposerClient {
   OnTabState(ComposerTabState? state);
-  // Plain text of the active primary page's selection, up to 2 KiB.
-  // A null selection also clears the earlier value when the tab changes.
-  OnSelection(string? text);
+  // Plain text of the active primary page's selection, up to 8 KiB.
+  // `trimmed` is true when the selection was longer and was cut at the cap.
+  // Sent only after ArmSelection for the current tab revision. A null
+  // selection also clears the earlier value when the tab changes.
+  OnSelection(string? text, bool trimmed);
   OnGoChrome(ComposerGoChrome? chrome);
   OnFocusRequest(ComposerFocusReason reason);
+  // An admitted page in this window asked the floor bar to open in `mode`
+  // (a quick start). The Composer applies it through SetMode, which checks the
+  // tab's mode policy and revision again; this is a request, not a command.
+  OnModeRequest(string tab_revision, ComposerMode mode);
   OnGlance(string tab_revision, uint32 idea);
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
   OnPageInteraction(string tab_revision, bool is_scroll);
+  OnFeedConversation(string request_id, string session_id, string tab_revision,
+                     string principal, string workspace, int64 expires_at_ms);
+  OnFeedConversationCancelled(string request_id);
+  OnCapturedAsk(string request_id, string tab_revision, string principal,
+                string workspace, int64 expires_at_ms);
+  OnLoomConversation(string request_id, string kind, string id,
+                     string tab_revision, string principal, string workspace,
+                     int64 expires_at_ms);
+  // A fixed draft selected in the owning Feed. FinishFeedConversation
+  // acknowledges the floor handoff.
+  OnFeedQuickStart(string request_id, ComposerMode mode, string tab_revision,
+                  string principal, string workspace, int64 expires_at_ms);
+  // The exact First Days draft. An older UI can ignore this event and the
+  // originating Feed then retains custody. This event never submits the draft.
+  OnFeedDraft(string request_id, ComposerMode mode, string text,
+              string tab_revision, string principal, string workspace,
+              int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -225,10 +269,23 @@ interface ComposerHost {
   AdjustPanelPosition(bool reset);
   // Panel only. Projection for the signed helper ear.
   ReportPanelVoice(bool dictate, bool active, bool speaking);
+  ClaimCapturedAsk(string request_id) => (ComposerCapturedAskPreview? preview);
+  ReadCapturedAsk(string request_id) => (ComposerThreadBinding? binding);
+  ReportCapturedAsk(string request_id, string session_id, bool live);
   CaptureThreadTab(bool follow) => (ComposerThreadBinding? binding);
   ReadThreadTab(string id, bool for_send) => (ComposerThreadBinding? binding);
   SetThreadTabFollow(string id, bool follow) => (bool applied);
   ReleaseThreadTab(string id);
   ReadPageContext() => (ComposerPageContext? context);
+  // Capture the active tab's visible surface only (never the OS screen, so no
+  // screen-recording permission). Null when the tab is not shareable, is a
+  // no-AI tab, screenshots are disabled by policy, the revision is stale, or
+  // the tab changes while the capture runs.
+  CaptureTabView(string tab_revision) => (ComposerTabCapture? capture);
+  // Starts, and for this tab revision only, keeps selection events flowing.
+  // Needs a real gesture in the composer (one activation is consumed) and
+  // answers whether it was armed. The current selection is sent at once.
+  ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
+  FinishFeedConversation(string request_id, bool accepted);
 };

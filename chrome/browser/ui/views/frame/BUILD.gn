@@ -567,6 +567,7 @@ source_set("vertical_tab_strip_region_view") {
     "//chrome/browser/ui/tabs:features",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/animations",
+    "//chrome/browser/ui/views/tabs:purpose_chips",
     "//chrome/browser/ui/views/tabs/common:impl",
     "//chrome/browser/ui/views/tabs/organizer",
     "//chrome/browser/ui/web_applications",
@@ -770,7 +771,9 @@ source_set("left_loom_web_view") {
   deps = [
     "//base",
     "//chrome/browser:magican_url",
+    "//chrome/browser/magican/automation",
     "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/wheel",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/reading_list",
     "//chrome/browser/ui:chrome_pages",
@@ -794,6 +797,9 @@ source_set("left_loom_web_view") {
     "//url",
   ]
 
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/composer" ]
+  }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
@@ -815,6 +821,7 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/browser/magican/thread_binding",
       "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
@@ -1819,6 +1826,7 @@ source_set("multi_contents_view_mini_toolbar_impl") {
     "//chrome/browser/ui/tabs/alert:tab_alert",
     "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/common:constants",
+    "//chrome/common:magican_features",
     "//components/tabs:enum",
     "//components/tabs:public",
     "//components/url_formatter",
@@ -1826,6 +1834,7 @@ source_set("multi_contents_view_mini_toolbar_impl") {
     "//content/public/common",
     "//ui/base",
     "//ui/base/metadata",
+    "//ui/base/mojom:ui_base_types",
     "//ui/color",
     "//ui/compositor",
     "//ui/gfx",
@@ -2459,6 +2468,7 @@ source_set("browser_tests") {
     sources += [ "browser_frame_view_mac_browsertest.mm" ]
     deps += [
       ":browser_frame_view_mac",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/ui:browser_commands_mac",
       "//ui/base:test_support",
       "//ui/compositor",

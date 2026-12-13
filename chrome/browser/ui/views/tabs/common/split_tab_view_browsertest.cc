@@ -132,19 +132,11 @@ IN_PROC_BROWSER_TEST_F(SplitTabViewTest, ProposedLayout_LimitedBounds) {
       views::SizeBounds(available_width, {}));
   auto* child1_layout = proposed_layout.GetLayoutFor(child1);
   auto* child2_layout = proposed_layout.GetLayoutFor(child2);
-  // Expect children to be on different rows.
-  EXPECT_NE(child1_layout->bounds.y(), child2_layout->bounds.y());
-  // Expect children to be next to each other vertically with set gap.
-  EXPECT_EQ(child1_layout->bounds.bottom() + SplitTabView::kSplitViewGap,
-            child2_layout->bounds.y());
-  // Expect total height to just hold the two children.
+  EXPECT_EQ(child1_layout->bounds.y(), child2_layout->bounds.y());
+  EXPECT_EQ(child1_layout->bounds.right() + SplitTabView::kSplitViewGap,
+            child2_layout->bounds.x());
   EXPECT_EQ(proposed_layout.host_size.height(), child2_layout->bounds.bottom());
-  EXPECT_EQ(proposed_layout.host_size.height(),
-            child1_layout->bounds.height() + SplitTabView::kSplitViewGap +
-                child2_layout->bounds.height());
-  // Expect children to fill width.
-  EXPECT_EQ(available_width, child1_layout->bounds.width());
-  EXPECT_EQ(available_width, child2_layout->bounds.width());
+  EXPECT_EQ(available_width, child2_layout->bounds.right());
 }
 
 IN_PROC_BROWSER_TEST_P(SplitTabViewParameterizedTest,

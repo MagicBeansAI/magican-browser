@@ -99,6 +99,40 @@ void SetComposerToolbarCallbacks(
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
+// Only the companion rail owned by the browser registers this host.
+void RegisterLoomConversationHost(content::WebContents& contents,
+                                  BrowserWindowInterface& browser,
+                                  base::RepeatingCallback<bool()> is_drawn);
+bool IsLoomConversationHost(content::RenderFrameHost& source);
+void RegisterPanelSearchConversationHost(
+    content::WebContents& contents,
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<bool()> is_drawn);
+bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+void SelectHostedConversation(content::RenderFrameHost& source,
+                              const std::string& kind,
+                              const std::string& id,
+                              base::OnceCallback<void(bool)> reply);
+// An admitted feed page asks its window's floor bar to open in `mode` (Go, Do
+// or Teach). `reply` is true when the request was handed to the Composer.
+void RequestComposerMode(content::RenderFrameHost& source,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
+void ReplyToFeedConversation(content::RenderFrameHost& source,
+                             const std::string& session_id,
+                             base::OnceCallback<void(bool)> reply);
+void OfferCapturedAsk(BrowserWindowInterface& window,
+                      content::WebContents& source,
+                      uint64_t capture_request,
+                      base::OnceCallback<void(bool)> reply);
+void OpenFeedQuickStart(content::RenderFrameHost& source,
+                        const std::string& mode,
+                        base::OnceCallback<void(bool)> reply);
+// Hand an exact typed draft to the active Feed window's floor composer. This
+// only fills the draft, and shares the lease and consumed acknowledgement.
+void OpenFeedDraft(content::RenderFrameHost& source,
+                   const std::string& text,
+                   base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,

@@ -133,19 +133,32 @@ class VibeDevTabHistory
       return;
     }
     const int entry_id = entry->GetUniqueID();
+    const int64_t document_sequence = entry->GetMainFrameDocumentSequenceNumber();
     if (IsVibeDevProjectUrl(entry->GetURL(), project_)) {
       if (studio_entry_ != entry_id) {
         go_entry_.reset();
+        go_document_sequence_.reset();
       }
       studio_entry_ = entry_id;
       away_ = false;
     } else if (tracked_go) {
       go_entry_ = entry_id;
-      away_ = true;
-    } else if (go_entry_ == entry_id && (navigation->GetPageTransition() &
-                                         ui::PAGE_TRANSITION_FORWARD_BACK)) {
+      go_document_sequence_ =
+          document_sequence > 0 ? std::make_optional(document_sequence)
+                                : std::nullopt;
       away_ = true;
     } else {
+      // A fragment or pushState can create another history entry for the
+      // same destination document. Retain that excursion, including Forward
+      // to one of its entries, without matching a later visit by URL.
+      const bool same_go_document = go_document_sequence_ == document_sequence;
+      const bool history_navigation =
+          navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK;
+      if ((away_ && navigation->IsSameDocument() && same_go_document) ||
+          (history_navigation && (go_entry_ == entry_id || same_go_document))) {
+        away_ = true;
+        return;
+      }
       Clear();
     }
   }
@@ -156,6 +169,7 @@ class VibeDevTabHistory
     studio_entry_.reset();
     go_navigation_.reset();
     go_entry_.reset();
+    go_document_sequence_.reset();
     away_ = false;
   }
 
@@ -164,6 +178,7 @@ class VibeDevTabHistory
   std::optional<int> studio_entry_;
   std::optional<int64_t> go_navigation_;
   std::optional<int> go_entry_;
+  std::optional<int64_t> go_document_sequence_;
   bool away_ = false;
   base::CallbackListSubscription insertion_;
 
@@ -201,6 +216,13 @@ void TrackVibeDevGo(content::NavigationHandle& navigation,
           VibeDevTabHistory::FromWebContents(navigation.GetWebContents())) {
     history->Track(navigation, session);
   }
+}
+
+bool IsVerifiedVibeDevTab(content::WebContents& contents,
+                          const WorkspaceWindowSession& session,
+                          std::string_view project) {
+  const auto* history = VibeDevTabHistory::FromWebContents(&contents);
+  return history && history->Matches(session, project);
 }
 
 bool IsVibeDevGoExcursion(content::WebContents& contents,

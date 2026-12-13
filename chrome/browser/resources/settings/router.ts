@@ -10,12 +10,29 @@ import {dedupingMixin as polymerDedupingMixin} from 'chrome://resources/polymer/
 
 import {loadTimeData} from './i18n_setup.js';
 
+function magicanWorkspaceSettingsRoutesEnabled(): boolean {
+  return loadTimeData.valueExists('magicanWorkspaceSettingsRoutes') &&
+      loadTimeData.getBoolean('magicanWorkspaceSettingsRoutes');
+}
+
+function canonicalWorkspaceSettingsPath(path: string): string {
+  const canonical = path.replace(/\/+$/, '');
+  switch (canonical) {
+    case '/people/manageProfile':
+    case '/people/account':
+    case '/people/syncSetup':
+    case '/people/syncSetup/advanced':
+      return canonical.slice('/people'.length);
+    default:
+      return path;
+  }
+}
+
 function forwardMagicanWorkspaceSettings(path: string) {
-  if (!loadTimeData.valueExists('magicanWorkspaceSettingsRoutes') ||
-      !loadTimeData.getBoolean('magicanWorkspaceSettingsRoutes')) {
+  if (!magicanWorkspaceSettingsRoutesEnabled()) {
     return;
   }
-  const canonical = path.replace(/\/+$/, '');
+  const canonical = canonicalWorkspaceSettingsPath(path).replace(/\/+$/, '');
   switch (canonical) {
     case '/people':
     case '/manageProfile':
@@ -318,6 +335,10 @@ export class Router {
     });
 
     this.updateTitle_();
+    if (isPopstate) {
+      // An older Settings entry may predate the Workspace route aliases.
+      forwardMagicanWorkspaceSettings(window.location.pathname);
+    }
   }
 
   /**
@@ -462,7 +483,17 @@ export class Router {
     this.initializeRouteFromUrlCalled_ = true;
 
     const requestedPath = window.location.pathname;
-    const route = this.getRouteForPath(requestedPath);
+    const canonical = magicanWorkspaceSettingsRoutesEnabled() ?
+        canonicalWorkspaceSettingsPath(requestedPath) : requestedPath;
+    const route = this.getRouteForPath(canonical);
+
+    // Preserve a reachable Chrome page when native declines the redirect.
+    // Import, sign-out and other Chrome settings keep their own routes.
+    if (route && canonical !== requestedPath) {
+      window.history.replaceState(
+          window.history.state, '',
+          canonical + window.location.search + window.location.hash);
+    }
 
     // Record all correct paths entered on the settings page, and
     // as all incorrect paths are routed to the main settings page,

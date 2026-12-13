@@ -603,7 +603,11 @@ std::string StartupSession::ContextJson(const StartupDocument& document,
                .Set("state", RecoveryStateWire(profile->recovery)));
   root.Set("mode", DisplayModeWire(profile->mode));
   root.Set("nativeLeftLoom", document.native_left_loom);
-  if (profile->acquisition == AcquisitionState::kSignIn) {
+  if (document.native_composer) {
+    root.Set("nativeComposer", true);
+  }
+  if (profile->acquisition == AcquisitionState::kSignIn ||
+      profile->acquisition == AcquisitionState::kSignInAgain) {
     root.Set("acquisition", "sign-in");
   } else if (profile->acquisition == AcquisitionState::kRetry) {
     root.Set("acquisition", "retry");
@@ -647,7 +651,8 @@ void StartupSession::SetAcquisitionState(uintptr_t profile_key,
   }
   profile->acquisition = state;
   profile->connection_retry_number = 0;
-  Notify(profile_key, state == AcquisitionState::kSignIn);
+  Notify(profile_key, state == AcquisitionState::kSignIn ||
+                          state == AcquisitionState::kSignInAgain);
 }
 
 void StartupSession::SetConnectionRetry(uintptr_t profile_key,

@@ -1090,6 +1090,17 @@ void NoteAssistMenuOpen(bool open);
     _orbPressY.reset();
     if (event.window == _panel && _browserPresented && _panel.visible) {
       const NSPoint press = [_panel convertPointToScreen:event.locationInWindow];
+      if (_composerEnabled && !_attentionOnly) {
+        // The live-work stack can make this panel taller. Its rows belong to
+        // live work. Only a press in the visible voice ear can move the dock.
+        const NSRect frame = _panel.frame;
+        const NSRect ear = NSMakeRect(NSMaxX(frame) - kOrbWidth,
+                                      NSMaxY(frame) - kComposerEarHeight,
+                                      kOrbWidth, kComposerEarHeight);
+        if (!NSPointInRect(press, ear)) {
+          return;
+        }
+      }
       _orbPressY = press.y;
     }
     return;
@@ -2675,8 +2686,9 @@ void NoteAssistMenuOpen(bool open);
     payload.Set("verb", "count");
     payload.Set("count", value.intValue);
   }
-  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  NSString* key = base::SysUTF8ToNSString(id);
+  const std::string request_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(request_id);
   if (runsOpen) {
     const double clicked_at = NotchRunNowMs();
     const uint64_t owner_revision = _notchRunsOwnerRevision;
@@ -2694,7 +2706,7 @@ void NoteAssistMenuOpen(bool open);
   } else {
     _shellReplies[key] = [reply copy];
   }
-  payload.Set("id", id);
+  payload.Set("id", request_id);
   _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
                   "desktop.shell.request", std::move(payload)});
   __weak MagicanDesktopSurface* weak = self;
@@ -2935,12 +2947,15 @@ void NoteAssistMenuOpen(bool open);
       selection.Set(to, base::SysNSStringToUTF8(value));
     }
   }
+  auto payload = base::DictValue()
+                     .Set("operation", "save_selection")
+                     .Set("selection", std::move(selection));
+  if (_assistPresentation) {
+    payload.Set("presentation", base::SysNSStringToUTF8(_assistPresentation));
+  }
   __weak MagicanDesktopSurface* weak = self;
-  [self
-      requestAssistData:base::DictValue()
-                            .Set("operation", "save_selection")
-                            .Set("selection", std::move(selection))
-                  reply:^(id data, NSString* error) {
+  [self requestAssistData:std::move(payload)
+                    reply:^(id data, NSString* error) {
                     MagicanDesktopSurface* surface = weak;
                     if (surface && data &&
                         [surface->_assistCaptureId isEqualToString:capture_id]) {
@@ -3471,7 +3486,8 @@ std::string AssistState(const base::DictValue& body) {
   auto state = Text(body, "state");
   if (state == "selection" || state == "selection-field" || state == "draft" ||
       state == "empty-context" || state == "page-context" ||
-      state == "empty-no-context" || state == "files") {
+      state == "empty-no-context" || state == "files" ||
+      state == "admission-failed") {
     return state;
   }
   const bool selection = body.FindBool("hasSelection").value_or(false);
@@ -4094,7 +4110,7 @@ Message HandleSurfaceRequest(
         }
       }
       const auto context = Text(*open_body, "contextText");
-      if (context.empty()) {
+      if (context.empty() || state == "admission-failed") {
         event.Remove("context_text");
       } else {
         event.Set("context_text", context);

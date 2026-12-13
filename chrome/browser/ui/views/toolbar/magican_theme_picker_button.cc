@@ -68,11 +68,11 @@ const FramePalette& CommittedPalette(Profile& profile) {
 }
 
 std::string_view MotionLevel(Profile& profile) {
-  if (!gfx::Animation::ShouldRenderRichAnimation() ||
-      gfx::Animation::PrefersReducedMotion()) {
-    return "still";
-  }
-  return profile.GetPrefs()->GetString(kThemeMotionPref);
+  const auto* pref = profile.GetPrefs()->FindPreference(kThemeMotionPref);
+  return magican::motion::LevelName(magican::motion::ResolveSavedLevel(
+      pref ? profile.GetPrefs()->GetString(kThemeMotionPref)
+           : std::string_view(),
+      !pref || pref->IsDefaultValue()));
 }
 
 }  // namespace
@@ -340,8 +340,8 @@ void ThemePickerButton::OnThemeChanged() {
   const auto motion = MotionLevel(*browser_->GetProfile());
   swap_.Reset(motion == "still" ? 1 : 0);
   if (motion != "still") {
-    swap_.SetSlideDuration(motion == "calm" ? base::Milliseconds(100)
-                                            : base::Milliseconds(180));
+    swap_.SetSlideDuration(motion == "calm" ? motion::kDurPress
+                                            : motion::kDurQuick);
     swap_.Show();
   }
   SchedulePaint();

@@ -6,13 +6,17 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/json/string_escape.h"
@@ -25,13 +29,21 @@
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
+#include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
+#include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/reading_list/reading_list_model_factory.h"
@@ -81,6 +93,10 @@
 #include "ui/views/view_utils.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
@@ -88,11 +104,27 @@
 namespace magican {
 namespace {
 
+// A CSS colour the page can use wherever a colour stands (`color`,
+// `color-mix`). Not the bare "r,g,b" channel list of SkColorToRgbString.
+std::string CssRgb(SkColor color) {
+  return base::StringPrintf("rgb(%d, %d, %d)", SkColorGetR(color),
+                            SkColorGetG(color), SkColorGetB(color));
+}
+
 constexpr char kLoomUrl[] = "chrome-untrusted://magican-app/loom?left-loom=1";
 
 bool IsLoomDocument(const GURL& url) {
   return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
          url.query() == "left-loom=1";
+}
+
+// A Loom conversation or room id, as the engine writes them.
+bool IsLoomRoomId(const std::string& id) {
+  return id.size() <= 128 &&
+         std::ranges::all_of(id, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '.' || c == '_' ||
+                  c == ':' || c == '-';
+         });
 }
 
 bool CanOpenInBrowser(const GURL& url) {
@@ -126,12 +158,29 @@ class LeftLoomWebView : public views::WebView,
       base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event);
   ~LeftLoomWebView() override;
 
+#if BUILDFLAG(IS_MAC)
+  void RegisterConversationHost(content::WebContents& contents) {
+    composer::RegisterLoomConversationHost(
+        contents, *browser_,
+        base::BindRepeating(
+            [](base::WeakPtr<LeftLoomWebView> view) {
+              return view && view->IsDrawn();
+            },
+            weak_factory_.GetWeakPtr()));
+  }
+#endif
   void BeginLoading();
+  void ResetDocument();
+  bool ShowRuns();
   bool show_loading_skeleton_for_testing() const {
     return show_loading_skeleton_;
   }
   void OnPaint(gfx::Canvas* canvas) override;
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+  void OnThemeChanged() override {
+    views::WebView::OnThemeChanged();
+    PublishPresentation();
+  }
 
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryMainFrameRenderProcessGone(
@@ -144,24 +193,34 @@ class LeftLoomWebView : public views::WebView,
   void OnTabChangedAt(tabs::TabInterface* tab,
                       TabChangeType change_type) override;
 
-  void SetDocumentDocked(bool docked) {
-    if (document_docked_ == docked || !web_contents()) {
-      return;
-    }
-    auto* frame = web_contents()->GetPrimaryMainFrame();
-    if (!frame || !frame->IsRenderFrameLive() ||
+  void SetDocumentDockState(bool docked,
+                            std::optional<int> pin_width_shortfall) {
+    const std::pair state(docked, pin_width_shortfall);
+    auto* frame =
+        web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+    if (document_dock_state_ == state || !frame ||
+        !frame->IsRenderFrameLive() ||
         !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
-    document_docked_ = docked;
-    // This presentation hint carries no authority. The native dock owns the
-    // meaning of a toggle even if the document has not painted this state yet.
-    frame->ExecuteJavaScriptInIsolatedWorld(
+    document_dock_state_ = state;
+    // Keep the DOM in sync with the native gate. The renderer receives a
+    // presentation hint, and native rechecks the budget when it gets a click.
+    std::u16string script =
         docked ? u"document.documentElement?.setAttribute("
-                 u"'data-magican-loom-docked', '')"
+                 u"'data-magican-loom-docked', '');"
                : u"document.documentElement?.removeAttribute("
-                 u"'data-magican-loom-docked')",
-        {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+                 u"'data-magican-loom-docked');";
+    if (pin_width_shortfall) {
+      script += u"document.documentElement?.setAttribute("
+                u"'data-magican-loom-pin-width','" +
+                base::NumberToString16(*pin_width_shortfall) + u"');";
+    } else {
+      script += u"document.documentElement?.setAttribute("
+                u"'data-magican-loom-pin-width','unavailable');";
+    }
+    frame->ExecuteJavaScriptInIsolatedWorld(
+        script, {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
   void UpdatePanelChrome(int preferred_width,
@@ -237,7 +296,18 @@ class LeftLoomWebView : public views::WebView,
 
  private:
   void PublishPresentation() {
-    const std::pair presentation(open_width_, reveal_labels_);
+    // The frame's guarded accent, as the browser resolved it (a driver hue in the
+    // theme accent has already given way to neutral). The page reads these two
+    // variables and does no colour maths of its own. Zero when there is no
+    // colour provider yet; the page then keeps its own token.
+    const auto* colors = GetColorProvider();
+    const SkColor accent =
+        colors ? colors->GetColor(kColorMagicanComposerAccent) : SK_ColorTRANSPARENT;
+    const SkColor accent_ink =
+        colors ? colors->GetColor(kColorMagicanComposerAccentInk)
+               : SK_ColorTRANSPARENT;
+    const std::tuple presentation(open_width_, reveal_labels_, accent,
+                                  accent_ink);
     auto* frame =
         web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
     if (published_presentation_ == presentation || !frame ||
@@ -252,7 +322,16 @@ class LeftLoomWebView : public views::WebView,
             base::NumberToString16(open_width_) +
             u"px');document.documentElement?.setAttribute("
             u"'data-magican-loom-labels','" +
-            (reveal_labels_ ? u"open" : u"folded") + u"')",
+            (reveal_labels_ ? u"open" : u"folded") + u"')" +
+            (SkColorGetA(accent) == SK_AlphaOPAQUE
+                 ? u";document.documentElement?.style.setProperty("
+                   u"'--mg-native-frame-accent','" +
+                       base::ASCIIToUTF16(CssRgb(accent)) +
+                       u"');document.documentElement?.style.setProperty("
+                       u"'--mg-native-frame-accent-ink','" +
+                       base::ASCIIToUTF16(CssRgb(accent_ink)) +
+                       u"')"
+                 : std::u16string()),
         {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
   }
 
@@ -384,20 +463,26 @@ class LeftLoomWebView : public views::WebView,
   bool MaybeOpenInBrowser(content::WebContents* source,
                           const GURL& url,
                           bool user_gesture) {
-    if (!user_gesture || !source || source != web_contents() ||
-        !IsLoomDocument(source->GetLastCommittedURL()) ||
+    auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+    if (!user_gesture || source != web_contents() || !frame ||
+        !frame->IsActive() || frame->IsErrorDocument() ||
+        !IsLoomDocument(frame->GetLastCommittedURL()) ||
         !CanOpenInBrowser(url)) {
       return false;
     }
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenInBrowser,
-                                  weak_factory_.GetWeakPtr(), url));
+                                  weak_factory_.GetWeakPtr(),
+                                  frame->GetWeakDocumentPtr(), url));
     return true;
   }
 
-  void OpenInBrowser(const GURL& url) {
-    if (!web_contents() ||
-        !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+  void OpenInBrowser(content::WeakDocumentPtr document, const GURL& url) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!frame || !web_contents() ||
+        frame != web_contents()->GetPrimaryMainFrame() ||
+        !frame->IsActive() || browser_->IsDeleteScheduled() ||
+        !IsLoomDocument(frame->GetLastCommittedURL())) {
       return;
     }
     const GURL public_url = chrome::PublicMagicanAppUrl(url);
@@ -572,22 +657,39 @@ class LeftLoomWebView : public views::WebView,
       reading_list_observation_{this};
   const raw_ref<BrowserWindowInterface> browser_;
   base::RepeatingCallback<void(LeftLoomDocumentEvent)> on_event_;
-  std::optional<bool> document_docked_;
+  std::optional<std::pair<bool, std::optional<int>>> document_dock_state_;
   raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
   int preferred_width_ = LeftLoomCoordinator::kDefaultWidth;
   int open_width_ =
       LeftLoomCoordinator::kDefaultWidth - 2 * views::Separator::kThickness;
   bool reveal_labels_ = false;
-  std::optional<std::pair<int, bool>> published_presentation_;
+  std::optional<std::tuple<int, bool, SkColor, SkColor>> published_presentation_;
   uint64_t publish_generation_ = 0;
   base::TimeTicks load_started_;
   base::OneShotTimer loading_skeleton_timer_;
   void PublishFinishedTaskTabs();
   void PublishFinishedTaskTabsSoon();
   void OpenFinishedTaskTab(int id);
+  void PublishNeedsYouTabs();
+  void PublishNeedsYouTabsSoon();
+  void OpenNeedsYouTab(int id);
+  void OnWheelChanged(magican::wheel::WheelSnapshot) {
+    PublishNeedsYouTabsSoon();
+  }
+  // One observation per Magican-owned tab, so a Wheel change republishes
+  // without waiting for a tab strip event.
+  std::map<magican::automation::TabKey,
+           std::unique_ptr<magican::wheel::WheelStateObservation>>
+      wheel_watches_;
   std::string published_finished_tabs_;
   bool finished_tabs_publish_pending_ = false;
+  std::string published_needs_you_tabs_;
+  // Held while a browser automation host exists, so a lane's pending item
+  // changing on its own republishes the list.
+  base::CallbackListSubscription pending_item_subscription_;
+  bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
+  bool show_runs_when_ready_ = false;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
@@ -632,7 +734,17 @@ void LeftLoomWebView::BeginLoading() {
   on_event_.Run(LeftLoomDocumentEvent::kLoading);
 }
 
+void LeftLoomWebView::ResetDocument() {
+  CloseLibrary();
+  document_dock_state_.reset();
+  published_presentation_.reset();
+  StopLoading();
+  SetDocumentVisible(false);
+  SetWebContents(nullptr);
+}
+
 void LeftLoomWebView::StopLoading() {
+  show_runs_when_ready_ = false;
   load_started_ = base::TimeTicks();
   loading_skeleton_timer_.Stop();
   if (show_loading_skeleton_) {
@@ -700,9 +812,35 @@ void LeftLoomWebView::RevealDocument() {
     base::UmaHistogramMediumTimes("Magican.LeftLoom.LoadToReady",
                                   base::TimeTicks::Now() - load_started_);
   }
+  const bool show_runs = show_runs_when_ready_;
   StopLoading();
   PublishPresentation();
   SetDocumentVisible(true);
+  if (show_runs) {
+    ShowRuns();
+  }
+}
+
+bool LeftLoomWebView::ShowRuns() {
+  if (!IsDrawn() || !web_contents()) {
+    return false;
+  }
+  if (!holder()->GetVisible()) {
+    show_runs_when_ready_ = !load_started_.is_null();
+    return show_runs_when_ready_;
+  }
+  auto* frame = web_contents()->GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL())) {
+    return false;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      u"(()=>{const heading=document.getElementById('loom-running-heading');"
+      u"if(!heading)return;heading.scrollIntoView({block:'start'});"
+      u"if(document.hasFocus()){heading.tabIndex=-1;"
+      u"heading.focus({preventScroll:true});}})()",
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  return true;
 }
 
 void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
@@ -711,8 +849,11 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   }
   if (handle->IsErrorPage() || !IsLoomDocument(handle->GetURL())) {
     CloseLibrary();
-    document_docked_.reset();
+    document_dock_state_.reset();
     published_presentation_.reset();
+    // The next Loom document starts without the attribute, so what was
+    // written to this one must be written again.
+    published_needs_you_tabs_.clear();
     StopLoading();
     SetDocumentVisible(false);
     on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -722,7 +863,8 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (!handle->IsSameDocument()) {
     CloseLibrary();
     published_finished_tabs_.clear();
-    document_docked_.reset();
+    published_needs_you_tabs_.clear();
+    document_dock_state_.reset();
     published_presentation_.reset();
     BeginLoading();
     return;
@@ -755,6 +897,21 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
          handle->GetRenderFrameHost()->HasTransientUserActivation())) {
       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
           FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenFinishedTaskTab,
+                                    weak_factory_.GetWeakPtr(), id));
+    }
+    return;
+  }
+  if (fragment.starts_with("needs-you-tab/")) {
+    fragment.remove_prefix(sizeof("needs-you-tab/") - 1);
+    if (fragment.ends_with("-again")) {
+      fragment.remove_suffix(6);
+    }
+    int id = 0;
+    if (base::StringToInt(fragment, &id) && id > 0 &&
+        (handle->HasUserGesture() ||
+         handle->GetRenderFrameHost()->HasTransientUserActivation())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(&LeftLoomWebView::OpenNeedsYouTab,
                                     weak_factory_.GetWeakPtr(), id));
     }
     return;
@@ -805,6 +962,7 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (fragment == "ready") {
     RevealDocument();
     PublishFinishedTaskTabsSoon();
+    PublishNeedsYouTabsSoon();
     on_event_.Run(LeftLoomDocumentEvent::kReady);
   } else if (fragment == "expand") {
     on_event_.Run(LeftLoomDocumentEvent::kExpand);
@@ -826,8 +984,9 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
 
 void LeftLoomWebView::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
-  document_docked_.reset();
+  document_dock_state_.reset();
   published_presentation_.reset();
+  published_needs_you_tabs_.clear();
   StopLoading();
   SetDocumentVisible(false);
   on_event_.Run(LeftLoomDocumentEvent::kUnavailable);
@@ -838,6 +997,7 @@ void LeftLoomWebView::OnTabStripModelChanged(
     const TabStripModelChange&,
     const TabStripSelectionChange& selection) {
   PublishFinishedTaskTabsSoon();
+  PublishNeedsYouTabsSoon();
   if (!selection.active_tab_changed()) {
     return;
   }
@@ -847,6 +1007,7 @@ void LeftLoomWebView::OnTabStripModelChanged(
 
 void LeftLoomWebView::OnTabGroupChanged(const TabGroupChange&) {
   PublishFinishedTaskTabsSoon();
+  PublishNeedsYouTabsSoon();
 }
 
 void LeftLoomWebView::PublishFinishedTaskTabsSoon() {
@@ -916,10 +1077,124 @@ void LeftLoomWebView::OpenFinishedTaskTab(int id) {
   }
 }
 
+void LeftLoomWebView::PublishNeedsYouTabsSoon() {
+  if (needs_you_publish_pending_) {
+    return;
+  }
+  needs_you_publish_pending_ = true;
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&LeftLoomWebView::PublishNeedsYouTabs,
+                                weak_factory_.GetWeakPtr()));
+}
+
+// Publishes the Magican-owned tabs whose Wheel is waiting on the person, so
+// the Loom shows the same amber needs-you state the tab strip shows. The page
+// reads data-magican-loom-needs-you-tabs and opens one with #needs-you-tab/id.
+// The attention item this tab's run waits on, only when the run is still open,
+// is waiting on the person, and its own status carries a verified link.
+std::optional<std::string> PendingItemFor(magican::automation::TabKey key) {
+  auto* host = magican::automation::GetBrowserAutomationHost();
+  if (!host) {
+    return std::nullopt;
+  }
+  const std::optional<std::string> lane = host->registry().LaneOf(key);
+  if (!lane || !host->registry().RunIsOpen(*lane)) {
+    return std::nullopt;
+  }
+  const magican::automation::LaneStatus* status =
+      host->registry().observers().GetStatus(*lane);
+  return magican::automation::LaneObservers::ShownPendingItem(status);
+}
+
+void LeftLoomWebView::PublishNeedsYouTabs() {
+  needs_you_publish_pending_ = false;
+  auto* frame =
+      web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
+  auto* model = browser_->GetTabStripModel();
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL()) || !model) {
+    return;
+  }
+  if (!pending_item_subscription_) {
+    if (auto* host = magican::automation::GetBrowserAutomationHost()) {
+      pending_item_subscription_ =
+          host->registry().observers().AddPendingItemObserver(
+              base::BindRepeating(&LeftLoomWebView::PublishNeedsYouTabsSoon,
+                                  weak_factory_.GetWeakPtr()));
+    }
+  }
+  std::set<magican::automation::TabKey> watched;
+  for (const auto* tab : *model) {
+    if (!tab->IsMagicanOwned()) {
+      continue;
+    }
+    const magican::automation::TabKey key = tab->GetHandle().raw_value();
+    watched.insert(key);
+    if (!wheel_watches_.contains(key)) {
+      wheel_watches_[key] =
+          std::make_unique<magican::wheel::WheelStateObservation>(
+              key, base::BindRepeating(&LeftLoomWebView::OnWheelChanged,
+                                       weak_factory_.GetWeakPtr()));
+    }
+  }
+  std::erase_if(wheel_watches_, [&watched](const auto& entry) {
+    return !watched.contains(entry.first);
+  });
+  base::ListValue waiting;
+  for (const auto* tab : *model) {
+    if (!tab->IsMagicanOwned() || magican::NoAiTab(tab->GetContents()) ||
+        magican::wheel::ReadWheelState(tab->GetHandle().raw_value()).driver !=
+            magican::wheel::WheelDriver::kNeedsYou) {
+      continue;
+    }
+    const auto id = sessions::SessionTabHelper::IdForTab(tab->GetContents());
+    base::DictValue row;
+    row.Set("id", id.id());
+    row.Set("title", base::UTF16ToUTF8(tab->GetContents()->GetTitle()));
+    if (std::optional<std::string> item =
+            PendingItemFor(tab->GetHandle().raw_value())) {
+      row.Set("item", std::move(*item));
+    }
+    waiting.Append(std::move(row));
+    if (waiting.size() == 20u) {
+      break;
+    }
+  }
+  auto json = base::WriteJson(waiting);
+  if (!json || *json == published_needs_you_tabs_) {
+    return;
+  }
+  published_needs_you_tabs_ = std::move(*json);
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "document.documentElement.dataset.magicanLoomNeedsYouTabs = " +
+          base::GetQuotedJSONString(published_needs_you_tabs_) + ";"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void LeftLoomWebView::OpenNeedsYouTab(int id) {
+  auto* model = browser_->GetTabStripModel();
+  if (!model || !web_contents() ||
+      !IsLoomDocument(web_contents()->GetLastCommittedURL())) {
+    return;
+  }
+  for (int i = 0; i < model->count(); ++i) {
+    const auto* tab = model->GetTabAtIndex(i);
+    if (tab->IsMagicanOwned() && !magican::NoAiTab(tab->GetContents()) &&
+        magican::wheel::ReadWheelState(tab->GetHandle().raw_value()).driver ==
+            magican::wheel::WheelDriver::kNeedsYou &&
+        sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() == id) {
+      model->ActivateTabAt(i);
+      return;
+    }
+  }
+}
+
 // A loading or title update does not always follow a selection change.
 // Read the active tab again. Do not call through the changed tab.
 void LeftLoomWebView::OnTabChangedAt(tabs::TabInterface*, TabChangeType) {
   PublishActiveAppSoon();
+  PublishNeedsYouTabsSoon();
 }
 
 content::WebContents* LeftLoomWebView::OpenURLFromTab(
@@ -1028,11 +1303,50 @@ std::unique_ptr<views::WebView> CreateLeftLoomWebView(
   return view;
 }
 
+bool IsValidLeftLoomRoom(const std::string& session,
+                         const std::string& thread) {
+  return IsLoomRoomId(session) && IsLoomRoomId(thread);
+}
+
+bool FocusLeftLoomRoom(views::WebView& view,
+                       const std::string& session,
+                       const std::string& thread) {
+  auto* contents = view.web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsRenderFrameLive() ||
+      !IsLoomDocument(frame->GetLastCommittedURL()) || !IsLoomRoomId(session) ||
+      !IsLoomRoomId(thread)) {
+    return false;
+  }
+  if (session.empty() && thread.empty()) {
+    return true;  // Just the rail, no room to focus.
+  }
+  static int sequence = 0;
+  const auto json = base::WriteJson(base::DictValue()
+                                        .Set("session", session)
+                                        .Set("thread", thread)
+                                        .Set("seq", ++sequence));
+  if (!json) {
+    return false;
+  }
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(
+          "document.documentElement.dataset.magicanLoomFocusRoom = " +
+          base::GetQuotedJSONString(*json) + ";"),
+      {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  return true;
+}
+
 void LoadLeftLoomDocument(views::WebView& view) {
   const GURL url(kLoomUrl);
   // Set the tag before the first navigation so both throttle paths see it.
   auto* contents = view.GetWebContents(url);
   LeftLoomTag::CreateForWebContents(contents);
+#if BUILDFLAG(IS_MAC)
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->RegisterConversationHost(*contents);
+  }
+#endif
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
     loom->BeginLoading();
@@ -1040,9 +1354,22 @@ void LoadLeftLoomDocument(views::WebView& view) {
   view.LoadInitialURL(url, views::WebView::HttpsUpgradePolicy::kNoUpgrade);
 }
 
-void SetLeftLoomDocumentDocked(views::WebView& view, bool docked) {
+void ResetLeftLoomDocument(views::WebView& view) {
   if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
-    loom->SetDocumentDocked(docked);
+    loom->ResetDocument();
+  }
+}
+
+bool ShowLeftLoomRuns(views::WebView& view) {
+  auto* loom = views::AsViewClass<LeftLoomWebView>(&view);
+  return loom && loom->ShowRuns();
+}
+
+void SetLeftLoomDocumentDockState(views::WebView& view,
+                                 bool docked,
+                                 std::optional<int> pin_width_shortfall) {
+  if (auto* loom = views::AsViewClass<LeftLoomWebView>(&view)) {
+    loom->SetDocumentDockState(docked, pin_width_shortfall);
   }
 }
 

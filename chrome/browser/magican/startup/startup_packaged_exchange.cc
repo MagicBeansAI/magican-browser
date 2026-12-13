@@ -142,7 +142,13 @@ ProbeResult ProbeReadiness(const GURL& engine,
   return *api ? ProbeResult::kReady : ProbeResult::kWaiting;
 }
 
-enum class AttemptResult { kTransient, kSignIn, kTerminal, kGrant };
+enum class AttemptResult {
+  kTransient,
+  kSignIn,
+  kSignInAgain,
+  kTerminal,
+  kGrant
+};
 
 struct AttemptReply {
   AttemptResult result = AttemptResult::kSignIn;
@@ -162,8 +168,17 @@ AttemptReply ExchangeOnce(CustodyOwner owner,
     return {};
   }
   auto session = ReadCustody(owner, route->url);
-  if (!session || !ticket.current() ||
-      (record && session->record() != *record)) {
+  if (!ticket.current()) {
+    return {};
+  }
+  if (!session) {
+    AttemptReply reply;
+    if (session.error() == CustodyResult::kExpired) {
+      reply.result = AttemptResult::kSignInAgain;
+    }
+    return reply;
+  }
+  if (record && session->record() != *record) {
     return {};
   }
   auto transport =
@@ -178,8 +193,11 @@ AttemptReply ExchangeOnce(CustodyOwner owner,
     return reply;
   }
   if (!ticket.current() || !PackagedRoute(route_revision) ||
-      session->expiry() <= base::Time::Now() ||
       base::TimeTicks::Now() >= stop) {
+    return reply;
+  }
+  if (session->expiry() <= base::Time::Now()) {
+    reply.result = AttemptResult::kSignInAgain;
     return reply;
   }
   auto response =
@@ -202,6 +220,7 @@ AttemptReply ExchangeOnce(CustodyOwner owner,
     reply.tag = crypto::hash::Sha256(session->bearer());
     reply.grant = std::move(response->body);
   } else if (response->status == 401 || response->status == 403) {
+    reply.result = AttemptResult::kSignInAgain;
     reply.tag = crypto::hash::Sha256(session->bearer());
   } else {
     reply.result = AttemptResult::kTerminal;
@@ -306,11 +325,14 @@ class PackagedAcquisition {
     record_ = reply.record;
     switch (reply.result) {
       case AttemptResult::kSignIn:
+        Finish(State::kSignIn);
+        return;
+      case AttemptResult::kSignInAgain:
         if (reply.tag) {
           RetirePackagedCredential(owner_, profile_key_, reply.tag, false,
                                    base::DoNothing());
         }
-        Finish(State::kSignIn);
+        Finish(State::kSignInAgain);
         return;
       case AttemptResult::kTerminal:
         Finish(State::kRetry);
@@ -485,8 +507,9 @@ void RetirePackagedCredential(const CustodyOwner& owner,
                     GetStartupSession().MatchesProfile(profile_key,
                                                        stable_id)) {
                   GetStartupSession().FenceNativeCredentials(profile_key);
-                  GetStartupSession().SetAcquisitionState(profile_key,
-                                                          State::kSignIn);
+                  GetStartupSession().SetAcquisitionState(
+                      profile_key, logout ? State::kSignIn
+                                          : State::kSignInAgain);
                 }
                 if (retired && result.previous) {
                   base::ThreadPool::PostTask(

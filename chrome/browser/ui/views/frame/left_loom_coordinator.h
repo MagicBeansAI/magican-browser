@@ -45,6 +45,8 @@ class LeftLoomCoordinator {
   void SetMotion(Motion motion) { motion_ = motion; }
   Motion motion() const { return motion_; }
   bool IsLoomPeeking() const { return loom_peeking_; }
+  void SetReservedWidthForLayout(int width) { has_reserved_width_ = width > 0; }
+  bool has_reserved_width() const { return has_reserved_width_; }
   double peek_progress() const { return peek_progress_; }
   bool IsWidthTransitionIdle() const {
     return dock_progress_ == 1.0 &&
@@ -60,7 +62,25 @@ class LeftLoomCoordinator {
   int preferred_width() const { return preferred_width_; }
   bool ShouldFoldTabs() const;
   bool IsLoomDocked() const;
+  // Returns the extra width needed for an explicit pin, or nullopt if
+  // pinning is unavailable for a reason unrelated to window width.
+  std::optional<int> LoomPinWidthShortfall(int available_width,
+                                           int folded_tabs_width) const;
   bool CanOpenLoom(int available_width, int folded_tabs_width) const;
+  // The narrowest width (after the side panel) at which anything may dock: the
+  // page keeps kPreferredPageWidth beside the folded rails. Below it the rails
+  // stay folded with hover peeks and the panel floats (panels.html, "Very
+  // narrow windows").
+  int MinDockableWidth(int folded_tabs_width) const;
+  bool CanDockAnything(int available_width, int folded_tabs_width) const;
+  // The most the expanded vertical tab strip may take so that the page, the
+  // folded Loom rail and both companion gaps still fit. The layout uses this
+  // instead of its own copy of the arithmetic, so the pin buttons, the dock
+  // decision and the layout read one budget.
+  int MaxTabsWidthForPage(int width_after_side_panel) const;
+  int TabsPinWidthShortfall(int available_width,
+                            int folded_tabs_width,
+                            int maximum_tabs_width) const;
   void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
   void UpdatePageBudget(int available_width,
                         int folded_tabs_width,
@@ -81,6 +101,7 @@ class LeftLoomCoordinator {
   bool loom_loading_ = false;
   bool tabs_enabled_ = false;
   bool loom_peeking_ = false;
+  bool has_reserved_width_ = false;
   bool thread_on_left_ = false;
   bool prefer_loom_for_space_ = false;
   std::optional<Dock> budget_dock_;

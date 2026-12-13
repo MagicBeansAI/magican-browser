@@ -18,6 +18,7 @@
 #include "base/memory/ref_counted_delete_on_sequence.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
@@ -36,11 +37,13 @@
 #include "content/public/browser/frame_tree_node_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/base_window.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -178,6 +181,43 @@ class ForegroundDocument final
 
   const TabSnapshot& snapshot() const { return snapshot_; }
 
+  void RecordSelectionSource(const base::DictValue& menu_context) {
+    const auto* state = menu_context.FindString("state");
+    const auto* text = menu_context.FindString("contextText");
+    auto* frame = context_document_.AsRenderFrameHostIfValid();
+    auto* contents = web_contents();
+    auto* view = frame ? frame->GetView() : nullptr;
+    // Only a real admitted main-document selection supplies a source. Field
+    // edits and page actions can still save, but carry no selection geometry.
+    if (!state || *state != "selection" || !text || text->empty() || !view ||
+        !contents || frame != contents->GetPrimaryMainFrame()) {
+      return;
+    }
+    const std::u16string selected = view->GetSelectedText();
+    if (base::UTF16ToUTF8(base::TrimWhitespace(selected, base::TRIM_ALL)) !=
+        *text) {
+      return;
+    }
+    auto bounds = contents->GetTextSelectionBounds(frame);
+    if (!bounds || bounds->IsEmpty() ||
+        !view->GetViewBounds().Contains(*bounds)) {
+      return;
+    }
+    selection_source_ = *bounds;
+    selection_viewport_ = view->GetViewBounds();
+  }
+
+  std::optional<gfx::Rect> CurrentSelectionSource() const {
+    auto* frame = context_document_.AsRenderFrameHostIfValid();
+    auto* view = frame ? frame->GetView() : nullptr;
+    if (!selection_source_ || !view || !web_contents() ||
+        view->GetViewBounds() != selection_viewport_ ||
+        web_contents()->GetTextSelectionBounds(frame) != selection_source_) {
+      return std::nullopt;
+    }
+    return selection_source_;
+  }
+
   base::RepeatingCallback<bool()> ValidityCheck() {
     return base::BindRepeating(
         [](base::WeakPtr<ForegroundDocument> document) {
@@ -270,6 +310,8 @@ class ForegroundDocument final
   const content::FrameTreeNodeId context_frame_id_;
   const int64_t context_navigation_id_;
   TabSnapshot snapshot_;
+  std::optional<gfx::Rect> selection_source_;
+  gfx::Rect selection_viewport_;
   const scoped_refptr<VisibleTabCaptureCancellation> cancellation_ =
       base::MakeRefCounted<VisibleTabCaptureCancellation>();
 #if BUILDFLAG(IS_MAC)
@@ -361,6 +403,16 @@ scoped_refptr<ForegroundDocument> FindProbe(
     return nullptr;
   }
   return target;
+}
+
+using ExcerptSavedObservers =
+    base::RepeatingCallbackList<void(content::WebContents*, int32_t,
+                                     const std::string&,
+                                     const std::optional<gfx::Rect>&)>;
+
+ExcerptSavedObservers& ContextualAssistExcerptObservers() {
+  static base::NoDestructor<ExcerptSavedObservers> observers;
+  return *observers;
 }
 
 // `x || null`.
@@ -562,6 +614,7 @@ std::optional<std::string> PrepareContextualAssistMenuProbe(
       menu_context.FindInt("tabId") != tab.identity.tab_id) {
     return std::nullopt;
   }
+  (*target)->RecordSelectionSource(menu_context);
   auto pinned_context = menu_context.Clone();
   pinned_context.Set("frameUrl", frame.GetLastCommittedURL().spec());
   std::string token = base::UnguessableToken::Create().ToString();
@@ -618,7 +671,12 @@ bool AdmitContextualAssistMenuProbe(
   probe.Set("tabTitle", tab.title);
   probe.Set("frameUrl", *request.menu_context.FindString("frameUrl"));
   probe.Set("state", *request.menu_context.FindString("state"));
-  if (const auto* text = request.menu_context.FindString("contextText")) {
+  if (const auto* state = request.menu_context.FindString("state");
+      state && *state == "admission-failed") {
+    request.menu_context.Remove("contextText");
+    request.menu_context.Set("hasSelection", false);
+    request.menu_context.Set("selectedTextLength", 0);
+  } else if (const auto* text = request.menu_context.FindString("contextText")) {
     probe.Set("contextText", *text);
   }
   auto publish_document = base::BindPostTask(
@@ -637,6 +695,27 @@ bool HasCurrentContextualAssistProbe(
     const ContextualAssistCaptureTarget& requested) {
   auto target = FindProbe(profile, requested);
   return target && target->FailureReason().empty();
+}
+
+void NotifyContextualAssistExcerptSaved(
+    Profile* profile,
+    const ContextualAssistCaptureTarget& source,
+    const std::string& excerpt_id) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto target = FindProbe(profile, source);
+  if (target && target->FailureReason().empty()) {
+    ContextualAssistExcerptObservers().Notify(
+        target->web_contents(), source.tab_id, excerpt_id,
+        target->CurrentSelectionSource());
+  }
+}
+
+base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
+    base::RepeatingCallback<void(content::WebContents*, int32_t,
+                                 const std::string&,
+                                 const std::optional<gfx::Rect>&)> observer) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  return ContextualAssistExcerptObservers().Add(std::move(observer));
 }
 
 void CaptureContextualAssistTab(
