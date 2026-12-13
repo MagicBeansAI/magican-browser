@@ -481,12 +481,12 @@ void WheelStripView::ApplyColors() {
   message_->SetEnabledColor(foreground);
   button_->SetEnabledTextColors(foreground);
   position_->SetEnabledTextColors(foreground);
-  const SkColor capture_background = colors->GetColor(
-      live_capture_ ? kColorMagicanDriverRecBackground
-                    : ui::kColorWindowBackground);
-  const SkColor capture_ink = colors->GetColor(
-      live_capture_ ? kColorMagicanDriverRecForeground
-                    : ui::kColorLabelForeground);
+  const SkColor capture_background =
+      live_capture_ ? colors->GetColor(kColorMagicanDriverRecBackground)
+                    : colors->GetColor(ui::kColorWindowBackground);
+  const SkColor capture_ink =
+      live_capture_ ? colors->GetColor(kColorMagicanDriverRecForeground)
+                    : colors->GetColor(ui::kColorLabelForeground);
   capture_row_->SetBackground(
       views::CreateSolidBackground(capture_background));
   capture_->SetBackgroundColor(capture_background);
