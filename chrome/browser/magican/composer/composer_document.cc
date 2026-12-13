@@ -144,7 +144,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(uint32_t, uint32_t, bool)> panel_envelope;
   base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> panel_room;
   base::RepeatingCallback<void(bool)> adjust_panel_position;
-  base::RepeatingCallback<void(bool, bool, bool)> panel_voice;
+  base::RepeatingCallback<void(bool, bool, bool, mojom::ComposerPanelFace)>
+      panel_voice;
   base::RepeatingCallback<void(mojom::ComposerPanelRoomPtr)> publish_panel_room;
   base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>
       panel_mode;
@@ -653,7 +654,10 @@ class ComposerDocument final
                            bool quick_chat_open) override;
   void GetPanelRoom(GetPanelRoomCallback reply) override;
   void AdjustPanelPosition(bool reset) override;
-  void ReportPanelVoice(bool dictate, bool active, bool speaking) override;
+  void ReportPanelVoice(bool dictate,
+                        bool active,
+                        bool speaking,
+                        mojom::ComposerPanelFace resting_face) override;
   void SendPanelRoom(mojom::ComposerPanelRoomPtr room);
 
   void FinishSuggestions();
@@ -2165,10 +2169,12 @@ void ComposerDocument::AdjustPanelPosition(bool reset) {
 
 void ComposerDocument::ReportPanelVoice(bool dictate,
                                         bool active,
-                                        bool speaking) {
+                                        bool speaking,
+                                        mojom::ComposerPanelFace resting_face) {
   if (auto* session = CurrentSession(); session && session->panel_voice) {
     session->panel_voice.Run(dictate, active && session->panel_visible,
-                             speaking && active && session->panel_visible);
+                             speaking && active && session->panel_visible,
+                             resting_face);
   }
 }
 
@@ -2741,7 +2747,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(uint32_t, uint32_t, bool)> envelope,
     base::RepeatingCallback<mojom::ComposerPanelRoomPtr()> room,
     base::RepeatingCallback<void(bool)> adjust_position,
-    base::RepeatingCallback<void(bool, bool, bool)> voice,
+    base::RepeatingCallback<void(bool, bool, bool, mojom::ComposerPanelFace)>
+        voice,
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         regions,
     base::RepeatingCallback<void(mojom::ComposerMode, mojom::ComposerMotion)>

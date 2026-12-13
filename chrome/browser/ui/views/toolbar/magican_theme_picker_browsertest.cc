@@ -316,7 +316,8 @@ IN_PROC_BROWSER_TEST_F(ThemePickerComposerBrowserTest,
       content::WebContents::Create(content::WebContents::CreateParams(profile));
   composer::RegisterPanelComposerContents(
       *panel, base::DoNothing(), base::DoNothing(), {}, {}, {}, {}, {}, {},
-      base::BindRepeating([] { return true; }), base::DoNothing(), {});
+      /*mode=*/{}, base::BindRepeating([] { return true; }), base::DoNothing(),
+      {});
 
   for (auto* contents : {dock, panel.get()}) {
     ASSERT_TRUE(content::NavigateToURL(contents, GURL(composer::kComposerUrl)));

@@ -1218,6 +1218,7 @@ void NoteAssistMenuOpen(bool open);
   const auto dictate = presentation.FindBool("dictate");
   const auto active = presentation.FindBool("active");
   const auto speaking = presentation.FindBool("speaking");
+  const auto* resting_face = presentation.FindString("resting_face");
   if (!enabled || !dictate || !active || !speaking) {
     return;
   }
@@ -1226,11 +1227,17 @@ void NoteAssistMenuOpen(bool open);
   if (enabledChanged) {
     [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
   }
+  NSString* face = @"orb";
+  if (resting_face && (*resting_face == "chat" || *resting_face == "globe" ||
+                       *resting_face == "tutor")) {
+    face = base::SysUTF8ToNSString(*resting_face);
+  }
   NSDictionary* state = @{
     @"enabled" : @(_composerEnabled),
     @"dictate" : @(*dictate),
     @"active" : @(*active),
     @"speaking" : @(*speaking),
+    @"resting_face" : face,
   };
   if (![_latest[@"orb://composer"] isEqual:state]) {
     [self acceptBrowserEvent:@"orb://composer" payload:state];

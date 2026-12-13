@@ -10,12 +10,14 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
+#include "base/test/bind.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -80,11 +82,17 @@ IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
   // owner's interactivity callback keeps the panel admitted while the test
   // switches browser windows, without requiring a separate helper process.
   content::URLDataSource::Add(profile, std::make_unique<PanelTestDocument>());
+  auto resting_face = mojom::ComposerPanelFace::kChat;
   auto panel =
       content::WebContents::Create(content::WebContents::CreateParams(profile));
   RegisterPanelComposerContents(
-      *panel, base::DoNothing(), base::DoNothing(), {}, {}, {}, {}, {}, {},
-      base::BindRepeating([] { return true; }), base::DoNothing(), {});
+      *panel, base::DoNothing(), base::DoNothing(), {}, {}, {}, {},
+      base::BindLambdaForTesting(
+          [&](bool, bool, bool, mojom::ComposerPanelFace face) {
+            resting_face = face;
+          }),
+      /*regions=*/{}, /*mode=*/{}, base::BindRepeating([] { return true; }),
+      base::DoNothing(), {});
   ASSERT_TRUE(content::NavigateToURL(panel.get(), GURL(kComposerUrl)));
   ASSERT_EQ(true, content::EvalJs(panel.get(), R"JS(
     (async () => {
@@ -120,6 +128,11 @@ IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
   };
   SetPanelComposerVisible(*panel, true);
   ASSERT_EQ(true, wait_for_tab(first_current, false));
+  ASSERT_TRUE(content::ExecJs(panel.get(),
+                              "window.magican.composer.reportPanelVoice(false, "
+                              "false, false, 'teach')"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return resting_face == mojom::ComposerPanelFace::kTutor; }));
 
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(second));
   ASSERT_EQ(true, wait_for_tab(second_current, false));

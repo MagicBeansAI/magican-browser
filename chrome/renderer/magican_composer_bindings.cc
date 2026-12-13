@@ -153,8 +153,8 @@ constexpr char kInstall[] = R"js(
       adjustPanelPosition(reset) {
         if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
       },
-      reportPanelVoice(dictate, active, speaking) {
-        if (panel) invoke('reportPanelVoice', dictate, active, speaking);
+      reportPanelVoice(dictate, active, speaking, mode = 'do') {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
@@ -688,9 +688,16 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     }
   } else if (method == "reportPanelVoice") {
     bool dictate, active, speaking;
+    std::string mode;
     if (args->GetNext(&dictate) && args->GetNext(&active) &&
-        args->GetNext(&speaking)) {
-      host_->ReportPanelVoice(dictate, active, speaking);
+        args->GetNext(&speaking) && args->GetNext(&mode)) {
+      using Face = mojom::ComposerPanelFace;
+      if (mode == "go" || mode == "do" || mode == "teach") {
+        const Face face = mode == "go"      ? Face::kGlobe
+                          : mode == "teach" ? Face::kTutor
+                                            : Face::kChat;
+        host_->ReportPanelVoice(dictate, active, speaking, face);
+      }
     }
   } else if (method == "reportExpanded") {
     bool expanded;

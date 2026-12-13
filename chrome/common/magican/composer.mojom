@@ -28,6 +28,12 @@ enum ComposerMotion {
   kStill,
 };
 
+enum ComposerPanelFace {
+  kChat,
+  kGlobe,
+  kTutor,
+};
+
 enum ComposerFocusReason {
   kAddress,
   kCommand,
@@ -263,7 +269,8 @@ interface ComposerHost {
   // Panel only. Dragging follows native pointer coordinates until release.
   AdjustPanelPosition(bool reset);
   // Panel only. Projection for the signed helper ear.
-  ReportPanelVoice(bool dictate, bool active, bool speaking);
+  ReportPanelVoice(bool dictate, bool active, bool speaking,
+                   ComposerPanelFace resting_face);
   ClaimCapturedAsk(string request_id) => (ComposerCapturedAskPreview? preview);
   ReadCapturedAsk(string request_id) => (ComposerThreadBinding? binding);
   ReportCapturedAsk(string request_id, string session_id, bool live);
