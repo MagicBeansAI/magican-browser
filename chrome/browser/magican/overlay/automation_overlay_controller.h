@@ -9,6 +9,7 @@
 
 #include <optional>
 
+#include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
@@ -22,6 +23,20 @@
 class PrefRegistrySimple;
 
 namespace magican {
+
+// Display-only data published by the browser after the command/document/
+// Wheel check. A null mark removes existing marks for that tab.
+struct AutomationPageMark {
+  mojom::OverlayAction action;
+  mojom::OverlayEffectPhase phase;
+  const mojom::OverlayRect* rect;
+};
+using AutomationPageMarkObserver =
+    base::RepeatingCallback<void(content::WebContents*,
+                                 const AutomationPageMark*)>;
+base::CallbackListSubscription ObserveAutomationPageMarks(
+    AutomationPageMarkObserver observer);
+
 
 // The native-automation host creates this only for tabs it owns while the
 // native switch is on. The host calls Clear when its ownership ends.
