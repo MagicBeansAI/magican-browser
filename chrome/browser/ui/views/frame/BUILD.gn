@@ -3373,6 +3373,7 @@ source_set("contents_container_view_impl") {
     "//chrome/browser/glic/browser_ui:glow_controller",
     "//chrome/browser/magican/overlay",
     "//chrome/browser/magican/wheel",
+    "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/magican/theme:motion",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/color:color_headers",

@@ -148,7 +148,9 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
       Clear();
       return;
     }
-    if (!previous) return;
+    auto* contents = page_->web_contents();
+    if (!previous || !IsDrawn() || !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE) return;
     const auto duration = magican::motion::DurationFor(
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
     if (!duration.is_zero()) {
@@ -226,6 +228,14 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     glide_.Stop();
     target_.reset();
     SchedulePaint();
+  }
+
+  void VisibilityChanged(views::View* starting_from, bool visible) override {
+    views::View::VisibilityChanged(starting_from, visible);
+    if (!IsDrawn()) {
+      handoff_.Stop();
+      Clear();
+    }
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
