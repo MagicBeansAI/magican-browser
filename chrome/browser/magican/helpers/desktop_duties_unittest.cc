@@ -854,3 +854,52 @@ TEST(DesktopDutiesTest, ScopeCheckFencesAQueuedOpenAndFinalFeedDelivery) {
 
 }  // namespace
 }  // namespace magican::helpers
+
+TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeardown) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
+      base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
+  std::vector<bool> values;
+  RegisterDesktopShell({}, {});
+  RegisterNotchCompletionBadge(base::BindLambdaForTesting([&](bool visible) {
+    values.push_back(visible);
+    return true;
+  }));
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(base::BindOnce([&] {
+    PublishDesktopDutyQueue(nullptr);
+    tasks.RunUntilIdle();
+    RegisterNotchCompletionBadge({});
+    RegisterDesktopShell({}, {});
+  }));
+
+  int generation = 1;
+  queue->SetNotchAuthority(
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([] { return true; }),
+      base::BindLambdaForTesting([&] {
+        const int admitted = generation;
+        return base::BindLambdaForTesting([&, admitted] { return admitted == generation; });
+      }));
+  const auto request = base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false)).Set("visible", true);
+  DispatchNotchCompletionBadge(request);
+  ++generation;
+  tasks.RunUntilIdle();
+  EXPECT_TRUE(values.empty());
+
+  DispatchNotchCompletionBadge(request);
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), 1u);
+  EXPECT_TRUE(values[0]);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
+      .Set("visible", false));
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), 1u);
+
+  PublishDesktopDutyQueue(nullptr);
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), 2u);
+  EXPECT_FALSE(values[1]);
+}
