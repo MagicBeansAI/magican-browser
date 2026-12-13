@@ -154,8 +154,7 @@ class VibeDevNavigationTransition
                            weak_factory_.GetWeakPtr())));
   }
 
-  bool IsWaitingForReducedSnapshot(
-      const content::NavigationHandle& navigation) const {
+  bool IsWaitingForReducedSnapshot(content::NavigationHandle& navigation) const {
     return reduced_motion_ && !snapshot_ && !resume_commit_ &&
            navigation_ == navigation.GetNavigationId() &&
            navigation.GetNetErrorCode() == net::OK && HasCurrentOwner() &&
