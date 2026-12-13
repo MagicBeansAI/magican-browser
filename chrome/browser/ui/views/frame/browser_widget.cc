@@ -92,6 +92,7 @@
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/animation/animation_delegate.h"
 #include "ui/gfx/animation/linear_animation.h"
+#include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/gfx/geometry/transform.h"
 #include "ui/gfx/image/image_skia.h"
@@ -301,7 +302,7 @@ class BrowserWidget::ThemeFrameCrossFade final : private ui::LayerDelegate,
     const float dy = std::max(std::abs(origin_->y()),
                               std::abs(layer_->bounds().height() - origin_->y()));
     return SkPath::Circle(origin_->x(), origin_->y(),
-                          std::hypot(dx, dy) * progress_);
+                          static_cast<float>(std::hypot(dx, dy) * progress_));
   }
 
   void AnimationProgressed(const gfx::Animation*) override {
