@@ -1855,6 +1855,38 @@ TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
   EXPECT_EQ(needs_source[0].stage, "needs-source");
 }
 
+TEST_F(FeedFirstSessionTest, DevSourceRetiredBeforeClaimPreservesTheIntent) {
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->ChangeScope(kProfile, scope));
+  const std::string handle = Handle();
+  const auto original = Doc();
+  ASSERT_TRUE(session_->EnqueueStartupRequest(original, false, "dev",
+                                              "Build the status card", handle,
+                                              scope, "project-1"));
+  const auto queued = SeenRows(session_.get(), original);
+  ASSERT_EQ(queued.size(), 1u);
+
+  auto replacement = original;
+  replacement.navigation_id += 1;
+  session_->RetireQueuedDevSource(kProfile, original.navigation_id);
+  const auto needs_source = SeenRows(session_.get(), replacement);
+  ASSERT_EQ(needs_source.size(), 1u);
+  EXPECT_EQ(needs_source[0].id, queued[0].id);
+  EXPECT_EQ(needs_source[0].stage, "needs-source");
+  EXPECT_FALSE(session_->RefreshStartupSource(replacement, false, queued[0].id,
+                                              handle, Scope{"ada", "other"}));
+  EXPECT_TRUE(session_->RefreshStartupSource(replacement, false, queued[0].id,
+                                             handle, scope));
+  session_->RetireQueuedDevSource(kProfile, original.navigation_id);
+  const auto renewed = SeenRows(session_.get(), replacement);
+  ASSERT_EQ(renewed.size(), 1u);
+  EXPECT_EQ(renewed[0].id, queued[0].id);
+  EXPECT_EQ(renewed[0].stage, "queued");
+  EXPECT_EQ(
+      session_->InspectStartupRequest(replacement, false, queued[0].id, handle),
+      "Build the status card");
+}
+
 TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
   StartupDocument home = Doc();
   home.query = "view=goals";

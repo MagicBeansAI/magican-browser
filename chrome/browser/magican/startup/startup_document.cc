@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/startup/startup_document.h"
 
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -28,9 +29,11 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
@@ -104,13 +107,15 @@ bool IsSpareWelcomeTab(const content::WebContents& contents) {
 }
 
 class FeedFirstDocument final
-    : public content::DocumentService<chrome::mojom::MagicanFeedFirst> {
+    : public content::DocumentService<chrome::mojom::MagicanFeedFirst>,
+      private content::WebContentsObserver {
  public:
   FeedFirstDocument(
       content::RenderFrameHost& frame,
       mojo::PendingReceiver<chrome::mojom::MagicanFeedFirst> receiver,
       base::SelfDeletingPassKey key)
       : DocumentService(frame, std::move(receiver), key),
+        WebContentsObserver(content::WebContents::FromRenderFrameHost(&frame)),
         profile_key_(reinterpret_cast<uintptr_t>(
             Profile::FromBrowserContext(frame.GetBrowserContext()))) {
     listener_ = GetStartupSession().AddListener(base::BindRepeating(
@@ -123,6 +128,11 @@ class FeedFirstDocument final
     custody_document_->data.store(false);
 #endif
     weak_factory_.InvalidateWeakPtrs();
+    // The current navigation may already be the replacement. Retire only
+    // sources previously attached to this document's queue operations.
+    for (const int64_t navigation_id : queue_source_navigations_) {
+      GetStartupSession().RetireQueuedDevSource(profile_key_, navigation_id);
+    }
     // The worker reply is dropped with these weak pointers. Once that
     // post has started, document end still supplies the minted id. A
     // minted claim whose post has not started is demoted only.
@@ -136,6 +146,28 @@ class FeedFirstDocument final
     }
     if (listener_ != 0) {
       GetStartupSession().RemoveListener(listener_);
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted()) {
+      return;
+    }
+    const int64_t current = navigation->GetRenderFrameHost()->GetNavigationId();
+    std::erase_if(queue_source_navigations_, [&](int64_t old_source) {
+      if (old_source == current) {
+        return false;
+      }
+      GetStartupSession().RetireQueuedDevSource(profile_key_, old_source);
+      return true;
+    });
+    // The old document can stay alive in the back-forward cache. Its
+    // direct lease needs reconciliation before another source can send.
+    if (direct_dev_claim_ && inflight_claim_navigation_ != current) {
+      GetStartupSession().DemoteSendingQueueClaims(profile_key_,
+                                                   inflight_claim_navigation_);
+      inflight_claim_navigation_ = 0;
+      direct_dev_claim_ = false;
     }
   }
 
@@ -373,6 +405,9 @@ class FeedFirstDocument final
         GetStartupSession().EnqueueStartupRequest(
             document, /*allow_dev=*/false, "dev", text, authority,
             Scope{principal, workspace}, project_id);
+    if (accepted) {
+      queue_source_navigations_.insert(document.navigation_id);
+    }
     std::move(reply).Run(accepted);
   }
 
@@ -400,9 +435,13 @@ class FeedFirstDocument final
                  const std::string& principal,
                  const std::string& workspace,
                  QueueBindCallback reply) override {
-    std::move(reply).Run(GetStartupSession().BindStartupRequest(
-        Current(), AllowDevOrigin(), id, authority,
-        Scope{principal, workspace}));
+    const auto document = Current();
+    const bool bound = GetStartupSession().BindStartupRequest(
+        document, AllowDevOrigin(), id, authority, Scope{principal, workspace});
+    if (bound) {
+      queue_source_navigations_.insert(document.navigation_id);
+    }
+    std::move(reply).Run(bound);
   }
 
   void QueueRefreshSource(const std::string& id,
@@ -410,9 +449,13 @@ class FeedFirstDocument final
                           const std::string& principal,
                           const std::string& workspace,
                           QueueRefreshSourceCallback reply) override {
-    std::move(reply).Run(GetStartupSession().RefreshStartupSource(
-        Current(), AllowDevOrigin(), id, authority,
-        Scope{principal, workspace}));
+    const auto document = Current();
+    const bool refreshed = GetStartupSession().RefreshStartupSource(
+        document, AllowDevOrigin(), id, authority, Scope{principal, workspace});
+    if (refreshed) {
+      queue_source_navigations_.insert(document.navigation_id);
+    }
+    std::move(reply).Run(refreshed);
   }
 
   void QueueClaim(const std::string& id,
@@ -429,6 +472,7 @@ class FeedFirstDocument final
       if (decision.send == QueueClaimSend::kDirectDev) {
         inflight_claim_navigation_ = decision.navigation_id;
         claim_post_started_ = false;
+        direct_dev_claim_ = true;
       }
       std::move(reply).Run(std::move(decision.page_json));
       return;
@@ -436,6 +480,7 @@ class FeedFirstDocument final
     const int64_t minted = decision.navigation_id;
     inflight_claim_navigation_ = minted;
     claim_post_started_ = false;
+    direct_dev_claim_ = false;
     // A committed navigation can land before the worker sends. Recheck
     // on this sequence and drop the claim without retiring it.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -539,6 +584,8 @@ class FeedFirstDocument final
   // Navigation id of a claim this document minted and has not discarded.
   // Teardown demotes that row. It records the id only after the post.
   int64_t inflight_claim_navigation_ = 0;
+  std::set<int64_t> queue_source_navigations_;
+  bool direct_dev_claim_ = false;
   // True once PostDocumentClaim has been handed to the worker.
   bool claim_post_started_ = false;
   uint64_t listener_ = 0;

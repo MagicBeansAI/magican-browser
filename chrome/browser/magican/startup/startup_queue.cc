@@ -467,6 +467,21 @@ void StartupSession::DiscardUnsentQueueClaim(uintptr_t profile_key,
   row->source.clear();
 }
 
+void StartupSession::RetireQueuedDevSource(uintptr_t profile_key,
+                                           int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Profile* profile = Find(profile_key);
+  if (!profile || navigation_id <= 0) {
+    return;
+  }
+  for (StartupQueueRow& row : profile->queue) {
+    if (row.kind == "dev" && row.stage == "queued" && row.lease.empty() &&
+        row.navigation_id == navigation_id) {
+      row.stage = "needs-source";
+    }
+  }
+}
+
 void StartupSession::DemoteSendingQueueClaims(uintptr_t profile_key,
                                              int64_t navigation_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
