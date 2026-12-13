@@ -340,8 +340,8 @@ std::optional<base::DictValue> FetchStream(
                            SelectedEngine() == engine.url &&
                            reader->OnChunk(chunk, current, emit_delta);
                   },
-                  base::Unretained(&reader), current, engine,
-                  std::move(emit_delta)));
+                  base::Unretained(&reader), current,
+                  std::move(emit_delta), engine));
   std::ranges::fill(base::span(request.headers.front().second), '\0');
   if (!response || response->status < 200 || response->status >= 300 ||
       SelectedEngine() != engine.url || ReadTag(engine.url) != engine.tag ||
