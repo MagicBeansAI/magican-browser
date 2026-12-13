@@ -1760,20 +1760,21 @@ BrowserWindowInterface* ReadyPackagedWorkspaceWindow(
   return contents->GetController().GetPendingEntry() ? nullptr : window;
 }
 
-class VibeDevOpenRequest
-    : public content::DocumentUserData<VibeDevOpenRequest> {
+class VibeDevDocumentRequests
+    : public content::DocumentUserData<VibeDevDocumentRequests> {
  public:
-  base::UnguessableToken latest;
+  base::UnguessableToken latest_open;
+  bool preview_in_flight = false;
 
  private:
-  friend class content::DocumentUserData<VibeDevOpenRequest>;
-  explicit VibeDevOpenRequest(content::RenderFrameHost* frame)
+  friend class content::DocumentUserData<VibeDevDocumentRequests>;
+  explicit VibeDevDocumentRequests(content::RenderFrameHost* frame)
       : DocumentUserData(frame) {}
 
   DOCUMENT_USER_DATA_KEY_DECL();
 };
 
-DOCUMENT_USER_DATA_KEY_IMPL(VibeDevOpenRequest);
+DOCUMENT_USER_DATA_KEY_IMPL(VibeDevDocumentRequests);
 
 void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
                                 const base::DictValue& args,
@@ -1789,8 +1790,13 @@ void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
     std::move(reply).Run(SettingsUiError("Preview is unavailable in this tab"));
     return;
   }
-  const auto request = base::UnguessableToken::Create();
-  VibeDevOpenRequest::GetOrCreateForCurrentDocument(&frame)->latest = request;
+  auto* requests =
+      VibeDevDocumentRequests::GetOrCreateForCurrentDocument(&frame);
+  if (requests->preview_in_flight || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError("Preview status check is busy"));
+    return;
+  }
+  requests->preview_in_flight = true;
   const auto source_url = frame.GetLastCommittedURL();
   auto [reply_on_ui, unavailable] = base::SplitOnceCallback(std::move(reply));
   ++Pending().normal;
@@ -1809,19 +1815,20 @@ void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
                  base::WeakPtr<BrowserWindowInterface> original_window,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
                  std::string project, GURL source_url,
-                 base::UnguessableToken request, SettingsReply reply,
-                 GURL preview) {
+                 SettingsReply reply, GURL preview) {
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame)
                                      : nullptr;
                 auto* contents =
                     frame ? content::WebContents::FromRenderFrameHost(frame)
                           : nullptr;
-                const auto* current =
-                    frame ? VibeDevOpenRequest::GetForCurrentDocument(frame)
+                auto* requests =
+                    frame ? VibeDevDocumentRequests::GetForCurrentDocument(frame)
                           : nullptr;
-                if (!preview.is_valid() || !current ||
-                    current->latest != request || !window || !contents ||
+                if (requests) {
+                  requests->preview_in_flight = false;
+                }
+                if (!preview.is_valid() || !window || !contents ||
                     window != original_window.get() || !window->GetWindow() ||
                     !window->GetWindow()->IsActive() ||
                     frame->GetLastCommittedURL() != source_url ||
@@ -1840,7 +1847,8 @@ void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
                            .Set("url", preview.spec()));
               },
               frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
-              *project, source_url, request, std::move(reply_on_ui)))) {
+              *project, source_url, std::move(reply_on_ui)))) {
+    requests->preview_in_flight = false;
     Finish(false, std::move(unavailable),
            SettingsUiError("Preview status could not be checked"));
   }
@@ -1854,7 +1862,8 @@ void VerifyAndOpenVibeDevProject(
     std::string task,
     SettingsReply reply) {
   const auto request = base::UnguessableToken::Create();
-  VibeDevOpenRequest::GetOrCreateForCurrentDocument(&frame)->latest = request;
+  VibeDevDocumentRequests::GetOrCreateForCurrentDocument(&frame)->latest_open =
+      request;
   auto document = frame.GetWeakDocumentPtr();
   auto window_ref = window.GetWeakPtr();
   const GURL source_url = frame.GetLastCommittedURL();
@@ -1884,10 +1893,10 @@ void VerifyAndOpenVibeDevProject(
                     frame ? content::WebContents::FromRenderFrameHost(frame)
                           : nullptr;
                 const auto* current_request =
-                    frame ? VibeDevOpenRequest::GetForCurrentDocument(frame)
+                    frame ? VibeDevDocumentRequests::GetForCurrentDocument(frame)
                           : nullptr;
                 if (!verified || !current_request ||
-                    current_request->latest != request ||
+                    current_request->latest_open != request ||
                     !window || window != owner.get() ||
                     !window->GetWindow() || !window->GetWindow()->IsActive() ||
                     frame->GetLastCommittedURL() != source_url ||
