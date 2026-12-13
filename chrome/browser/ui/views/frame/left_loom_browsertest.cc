@@ -120,7 +120,7 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   auto* contents = bar->web_contents();
   ASSERT_TRUE(contents);
   ASSERT_TRUE(content::NavigateToURL(contents, url));
-  ASSERT_EQ(true, content::EvalJs(contents, R"JS(
+  constexpr char kConnectComposer[] = R"JS(
     (async () => {
       const deadline = performance.now() + 5000;
       while (!window.magican?.composer && performance.now() < deadline) {
@@ -132,7 +132,8 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
       });
       return true;
     })()
-  )JS"));
+  )JS";
+  ASSERT_EQ(true, content::EvalJs(contents, kConnectComposer));
   ASSERT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
   RunScheduledLayouts();
   EXPECT_GE(bar->GetBoundsInScreen().y(),
@@ -172,6 +173,17 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   RunScheduledLayouts();
   EXPECT_LE(bar->GetBoundsInScreen().bottom(),
             view->GetContentsView()->GetBoundsInScreen().y());
+
+  content::TestNavigationObserver recovery(contents);
+  content::CrashTab(contents);
+  EXPECT_FALSE(bar->GetVisible());
+  EXPECT_TRUE(view->IsLocationBarVisible());
+  recovery.Wait();
+  ASSERT_TRUE(recovery.last_navigation_succeeded());
+  EXPECT_EQ(url, contents->GetLastCommittedURL());
+  EXPECT_FALSE(bar->GetVisible());
+  ASSERT_EQ(true, content::EvalJs(contents, kConnectComposer));
+  EXPECT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
 }
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {
