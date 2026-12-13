@@ -1668,6 +1668,17 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
     params.SetTop(bookmarks_bounds.bottom());
   }
 
+  if (IsParentedTo(views().status_strips, views().top_container)) {
+    const int height = toolbar_visible
+                           ? views().status_strips->GetPreferredSize().height()
+                           : 0;
+    const gfx::Rect strip_bounds(params.visual_client_area.x(),
+                                 params.visual_client_area.y(),
+                                 params.visual_client_area.width(), height);
+    layout.AddChild(views().status_strips, strip_bounds, height > 0);
+    params.SetTop(strip_bounds.bottom());
+  }
+
   // Maybe show the separator in the top container.
   if (IsParentedTo(views().top_container_separator, views().top_container)) {
     gfx::Rect separator_bounds;

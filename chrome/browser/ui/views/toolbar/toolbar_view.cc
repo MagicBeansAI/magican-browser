@@ -741,12 +741,24 @@ void ToolbarView::Init() {
     toolbar_webview_->ToolbarInitialized();
   }
 
-  wheel_strip_ =
-      std::make_unique<magican::wheel::WheelStripPresenter>(browser_, this);
-
   initialized_ = true;
   if (magican::theme::UsesTerminalLook(browser_)) {
     RefreshTerminalLook();
+  }
+}
+
+void ToolbarView::InitWheelStrip(views::View* parent) {
+  wheel_strip_ =
+      std::make_unique<magican::wheel::WheelStripPresenter>(browser_, parent);
+}
+
+views::View* ToolbarView::wheel_strip_view() const {
+  return wheel_strip_ ? wheel_strip_->strip_view() : nullptr;
+}
+
+void ToolbarView::SetWheelCaptureStatus(std::u16string status) {
+  if (wheel_strip_) {
+    wheel_strip_->SetCaptureStatus(std::move(status));
   }
 }
 
