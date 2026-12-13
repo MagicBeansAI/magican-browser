@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
 #include <algorithm>
@@ -695,6 +696,14 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(
           &MagicanShellController::OnIncognitoAvailabilityChanged,
           base::Unretained(this)));
+#if BUILDFLAG(IS_MAC)
+  if (profile->GetPrefs()->FindPreference(theme::kThemeMotionPref)) {
+    profile_pref_registrar_.Add(
+        theme::kThemeMotionPref,
+        base::BindRepeating(&MagicanShellController::ApplyPendingApprovalCount,
+                            base::Unretained(this)));
+  }
+#endif
   // Keep the profile (and the box's page) loaded with every window closed.
   profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
       profile, ProfileKeepAliveOrigin::kMagicanShell);
@@ -1184,9 +1193,12 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   status_icon_->SetImage(TrayIconImage(pending_approval_count_));
 #else
 #if BUILDFLAG(IS_MAC)
-  status_icon_->SetTitle(pending_approval_count_ == 0 && notch_completion_badge_
-                             ? u"•"
-                             : PendingApprovalTitle(pending_approval_count_));
+  const auto level = motion::MotionLevelFor(profile_ ? profile_->GetPrefs() : nullptr);
+  const bool show_completion = pending_approval_count_ == 0 && notch_completion_badge_;
+  status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
+  status_icon_->SetCompletionBadge(show_completion,
+      level == motion::Level::kStill ? 0.0 : 0.42,
+      level == motion::Level::kFull);
 #else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
 #endif
