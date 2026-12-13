@@ -10881,6 +10881,21 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_ACCNAME_SPLIT_VIEW_MINI_TOOLBAR_MENU_BUTTON" desc="The accessible name and tooltip for the menu button of the minitoolbar in a split view.">
         Arrange split view
       </message>
+      <message name="IDS_MAGICAN_SPLIT_SWAP_SIDES" desc="Menu action to swap the positions of the two tabs in a split.">
+        Swap sides
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_CLOSE_SIDE" desc="Menu action to close this tab of a split.">
+        Close this side
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_SEPARATE_TABS" desc="Menu action to leave the split with both tabs open.">
+        Separate into two tabs
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_EQUAL_LAYOUT" desc="Menu action to set both sides of a split to the same size.">
+        Half and half
+      </message>
+      <message name="IDS_MAGICAN_SPLIT_WIDER_LAYOUT" desc="Menu action to give this split side 70 percent of the space.">
+        70 / 30
+      </message>
       <message name="IDS_SPLIT_VIEW_NTP_CLOSE_BUTTON_ARIA_LABEL" desc="The screen reader text describing the split view new tab page close button.">
         Close this view
       </message>
