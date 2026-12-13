@@ -605,8 +605,19 @@ content::KeyboardEventProcessingResult MagicanQuickBox::PreHandleKeyboardEvent(
   using Result = content::KeyboardEventProcessingResult;
 #if BUILDFLAG(IS_MAC)
   using Event = blink::WebInputEvent;
-  if (source == web_contents_.get() && composer_mode_ &&
-      event.windows_key_code == ui::VKEY_K) {
+  if (source != web_contents_.get() || !composer_mode_) {
+    return Result::NOT_HANDLED;
+  }
+  // The first Escape can fold Quick Chat in the renderer. Keep repeats
+  // from reaching its now-folded dismissal path in the same key hold.
+  if (event.windows_key_code == ui::VKEY_ESCAPE &&
+      (event.GetType() == Event::Type::kRawKeyDown ||
+       event.GetType() == Event::Type::kKeyDown) &&
+      (event.GetModifiers() & Event::kIsAutoRepeat) &&
+      !FileChooserBlocksHide()) {
+    return Result::HANDLED;
+  }
+  if (event.windows_key_code == ui::VKEY_K) {
     if (event.GetType() == Event::Type::kKeyUp) {
       if (std::exchange(composer_command_key_down_, false)) {
         return Result::HANDLED;
