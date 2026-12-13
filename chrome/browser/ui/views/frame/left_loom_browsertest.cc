@@ -299,6 +299,28 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 #endif
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       RailIsTheDefaultAndTopTabsRemainAPreference) {
+  auto* profile = browser()->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  auto* controller = tabs::VerticalTabStripStateController::From(browser());
+  ASSERT_TRUE(controller);
+  EXPECT_TRUE(prefs->FindPreference(prefs::kVerticalTabsEnabled)
+                  ->IsDefaultValue());
+  EXPECT_TRUE(controller->ShouldDisplayVerticalTabs());
+
+  controller->SetVerticalTabsEnabled(false);
+  EXPECT_FALSE(controller->ShouldDisplayVerticalTabs());
+  auto* second = CreateBrowser(profile);
+  auto* second_controller = tabs::VerticalTabStripStateController::From(second);
+  ASSERT_TRUE(second_controller);
+  EXPECT_FALSE(second_controller->ShouldDisplayVerticalTabs());
+
+  prefs->ClearPref(prefs::kVerticalTabsEnabled);
+  EXPECT_TRUE(controller->ShouldDisplayVerticalTabs());
+  EXPECT_TRUE(second_controller->ShouldDisplayVerticalTabs());
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
                        StartupAndRestoreKeepBothRailChoices) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);

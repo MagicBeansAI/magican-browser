@@ -179,6 +179,10 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
                            ComposerQuickChatKeepsInputAtAnchor);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
+                           ComposerSettleUsesTheSharedMotion);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
+                           ComposerSettleKeepsTheInputStill);
 
   bool ShowBox();
   void EnsureWebContents();
@@ -231,6 +235,17 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // True for /hud at the packaged origin or an HTTP(S) preview.
   static bool IsHudPath(const GURL& url);
   static bool IsComposerPath(const GURL& url);
+  // The panel's open and close (composer.html "One motion"): the shared
+  // settle, 320 ms in Full, 160 ms in Calm, none in Still or when the
+  // system asks for reduced motion.
+  static base::TimeDelta ComposerSettleDuration(mojom::ComposerMotion level,
+                                                bool reduced_motion);
+  // The document-side settle. `input_top` is the capsule's top in the
+  // window. The panel grows upward from that line and nothing moves the
+  // input, so focus, the caret and an IME composition stay put.
+  static std::u16string ComposerSettleScript(bool opening,
+                                             base::TimeDelta duration,
+                                             int input_top);
   // True for /hud on the UI origin pinned by the box's own load.
   bool IsHudUrl(const GURL& url) const;
   gfx::Rect ComputeBounds() const;

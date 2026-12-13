@@ -25,6 +25,32 @@
     }
   };
 
+  if (label === 'draw-overlay') {
+    const tutorCoach = {
+      setCardRect(rect) {
+        const usable = rect && Number.isFinite(rect.x) &&
+            Number.isFinite(rect.y) && Number.isFinite(rect.width) &&
+            Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0;
+        const args = usable
+            ? {x: rect.x, y: rect.y, width: rect.width, height: rect.height}
+            : {};
+        void invoke('set_coach_card_rect', args).catch(() => {});
+      },
+    };
+    const existing = window.magicanHost;
+    if (existing && typeof existing === 'object') {
+      try {
+        existing.tutorCoach = tutorCoach;
+      } catch {
+      }
+    } else {
+      Object.defineProperty(window, 'magicanHost', {
+        value: {tutorCoach},
+        configurable: true,
+      });
+    }
+  }
+
   if (label === 'contextual-assist') {
     const isTextField = target => target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLInputElement && target.type === 'text');

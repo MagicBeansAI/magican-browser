@@ -352,7 +352,7 @@ IN_PROC_BROWSER_TEST_P(MagicanPhase3NewTabBrowserTest, ResolvesNtpAndRoutes) {
   };
   auto ntp_entry = create_entry();
   const GURL expected = chrome::ResolveMagicanUiOrigin("", false)
-                           .Resolve(GetParam() ? "/feed" : "/home");
+                           .Resolve("/feed");
 #if BUILDFLAG(IS_MAC)
   GURL::Replacements offer;
   offer.SetRefStr("import-browser");

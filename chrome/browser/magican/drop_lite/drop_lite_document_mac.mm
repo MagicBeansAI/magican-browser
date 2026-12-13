@@ -15,6 +15,7 @@
 #include "base/task/bind_post_task.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_media.h"
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/native_ui_types.h"
 
@@ -184,6 +185,22 @@ void DropLiteDocument::NativeMedia::ResetCaptureGesture() {
   platform_->hold.Stop();
   platform_->option_down = false;
   platform_->option_started = false;
+}
+
+bool DropLiteDocument::ComposerMicMounted() const {
+  return composer_mic_floor_.AsRenderFrameHostIfValid() != nullptr;
+}
+
+void DropLiteDocument::SetComposerMicMounted(content::RenderFrameHost& floor,
+                                            bool mounted) {
+  auto* current = composer_mic_floor_.AsRenderFrameHostIfValid();
+  if (mounted && current != &floor) {
+    composer_mic_floor_ = floor.GetWeakDocumentPtr();
+    Notify();
+  } else if (!mounted && current == &floor) {
+    composer_mic_floor_ = {};
+    Notify();
+  }
 }
 
 void DropLiteDocument::ToggleMicrophone() {

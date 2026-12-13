@@ -10,7 +10,9 @@
 #include "base/check.h"
 #include "base/i18n/rtl.h"
 #include "base/strings/string_number_conversions.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -38,6 +40,7 @@
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/mojom/menu_source_type.mojom.h"
 #include "ui/display/screen.h"
+#include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_operations.h"
@@ -54,6 +57,14 @@ namespace {
 // drag handle, to increase draggability.  This region starts 1 DIP above
 // the top of the separator.
 constexpr int kDragHandleExtension = 6;
+
+magican::motion::Level GetTabMotionLevel(
+    TabSlotController& tab_slot_controller) {
+  auto* window = tab_slot_controller.GetBrowserWindowInterface();
+  auto* profile = window ? window->GetProfile() : nullptr;
+  return magican::motion::MotionLevelFor(profile ? profile->GetPrefs()
+                                                 : nullptr);
+}
 }  // namespace
 
 TabContainer::TabInsertionParams::TabInsertionParams(std::unique_ptr<Tab> tab,
@@ -229,7 +240,7 @@ void TabContainer::MoveTab(int from_model_index, int to_model_index) {
     group_views_[tab->group().value()]->header()->OnGroupContentsChanged();
   }
 
-  AnimateToIdealBounds();
+  AnimateToIdealBounds(TabAnimationStyle::kReorder);
 
   UpdateAccessibleTabIndices();
 }
@@ -695,7 +706,7 @@ void TabContainer::InvalidateIdealBounds() {
   // container or other mechanisms.
 }
 
-void TabContainer::AnimateToIdealBounds() {
+void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
   UpdateIdealBounds();
   UpdateHoverCard(nullptr, TabSlotController::HoverCardUpdateType::kAnimating);
 
@@ -703,7 +714,7 @@ void TabContainer::AnimateToIdealBounds() {
     Tab* tab = GetTabAtModelIndex(i);
     const gfx::Rect& target_bounds = tabs_view_model_.ideal_bounds(i);
 
-    AnimateTabSlotViewTo(tab, target_bounds);
+    AnimateTabSlotViewTo(tab, target_bounds, style);
   }
 
   for (const auto& header_pair : group_views_) {
@@ -711,10 +722,11 @@ void TabContainer::AnimateToIdealBounds() {
     const gfx::Rect& target_bounds =
         layout_helper_->group_header_ideal_bounds().at(header_pair.first);
 
-    AnimateTabSlotViewTo(header, target_bounds);
+    AnimateTabSlotViewTo(header, target_bounds, style);
   }
 
-  AnimateViewTo(&*overall_bounds_view_, gfx::Rect(GetIdealTrailingX(), 0));
+  AnimateViewTo(&*overall_bounds_view_, gfx::Rect(GetIdealTrailingX(), 0),
+                nullptr, style);
 
   // Because the preferred size of the tabstrip depends on the IsAnimating()
   // condition, but starting an animation doesn't necessarily invalidate the
@@ -1214,14 +1226,36 @@ views::ViewModelT<Tab>* TabContainer::GetTabsViewModel() {
 void TabContainer::AnimateViewTo(
     View* view,
     const gfx::Rect& target,
-    std::unique_ptr<gfx::AnimationDelegate> delegate) {
-  bounds_animator_.SetAnimationDuration(
-      gfx::Animation::RichAnimationDuration(base::Milliseconds(200)));
+    std::unique_ptr<gfx::AnimationDelegate> delegate,
+    TabAnimationStyle style) {
+  base::TimeDelta duration = base::Milliseconds(200);
+  gfx::Tween::Type tween = gfx::Tween::EASE_OUT;
+  switch (style) {
+    case TabAnimationStyle::kDefault:
+      break;
+    case TabAnimationStyle::kOpen:
+      duration = magican::motion::kDurSlow;
+      tween = gfx::Tween::FAST_OUT_SLOW_IN_3;
+      break;
+    case TabAnimationStyle::kClose:
+      duration = base::Milliseconds(220);
+      tween = gfx::Tween::FAST_OUT_LINEAR_IN;
+      break;
+    case TabAnimationStyle::kReorder:
+      duration = magican::motion::kDurSlow;
+      tween = gfx::Tween::FAST_OUT_SLOW_IN_3;
+      break;
+  }
+  duration = magican::motion::DurationFor(
+      GetTabMotionLevel(*tab_slot_controller_), duration);
+  bounds_animator_.SetAnimationDuration(duration);
+  bounds_animator_.set_tween_type(tween);
   bounds_animator_.AnimateViewTo(view, target, std::move(delegate));
 }
 
 void TabContainer::AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
-                                        const gfx::Rect& target_bounds) {
+                                        const gfx::Rect& target_bounds,
+                                        TabAnimationStyle style) {
   // If we don't own the tab, let our controller handle it.
   if (tab_slot_view->parent() != this) {
     controller_->UpdateAnimationTarget(tab_slot_view, target_bounds);
@@ -1237,7 +1271,7 @@ void TabContainer::AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
 
   AnimateViewTo(
       tab_slot_view, target_bounds,
-      std::make_unique<TabSlotAnimationDelegate>(this, tab_slot_view));
+      std::make_unique<TabSlotAnimationDelegate>(this, tab_slot_view), style);
 }
 
 void TabContainer::SetMagicanUpperDeckHeight(int height) {
@@ -1413,7 +1447,7 @@ void TabContainer::StartInsertTabAnimation(int model_index) {
   GetTabAtModelIndex(model_index)->SetBoundsRect(bounds);
 
   // Animate in to the full width.
-  AnimateToIdealBounds();
+  AnimateToIdealBounds(TabAnimationStyle::kOpen);
 }
 
 void TabContainer::StartRemoveTabAnimation(Tab* tab, int former_model_index) {
@@ -1429,7 +1463,7 @@ void TabContainer::StartRemoveTabAnimation(Tab* tab, int former_model_index) {
     ExitTabClosingMode();
   }
 
-  AnimateToIdealBounds();
+  AnimateToIdealBounds(TabAnimationStyle::kClose);
 
   gfx::Rect target_bounds =
       GetTargetBoundsForClosingTab(tab, former_model_index);
@@ -1462,7 +1496,8 @@ void TabContainer::StartRemoveTabAnimation(Tab* tab, int former_model_index) {
   // removing one tab at a time to animating the removal of all tabs at once.
 
   AnimateViewTo(tab, target_bounds,
-                std::make_unique<RemoveTabDelegate>(this, tab));
+                std::make_unique<RemoveTabDelegate>(this, tab),
+                TabAnimationStyle::kClose);
 }
 
 std::optional<tab_groups::TabGroupId>

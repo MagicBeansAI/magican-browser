@@ -209,6 +209,7 @@ source_set("browser_tests") {
     "//base",
     "//base/i18n:test_support",
     "//chrome/browser",
+    "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/performance_manager/public/user_tuning",
     "//chrome/browser/tab_group_sync:factories",
     "//chrome/browser/ui:browser_commands",

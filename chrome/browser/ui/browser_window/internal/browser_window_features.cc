@@ -12,6 +12,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/no_destructor.h"
+#include "base/values.h"
 #include "chrome/browser/actor/ui/actor_border_view_controller.h"
 #include "chrome/browser/actor/ui/actor_ui_window_controller.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
@@ -179,6 +180,7 @@
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/browser/ui/zoom/browser_window_zoom_observer.h"
 #include "chrome/common/chrome_features.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "components/breadcrumbs/core/breadcrumbs_status.h"
 #include "components/collaboration/public/collaboration_service.h"
@@ -620,6 +622,16 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
       restored_state_uncollapsed_width =
           profile->GetPrefs()->GetInteger(prefs::kVerticalTabsUncollapsedWidth);
     }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
+        base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)) {
+      // The Magican shell starts with the tabs rail. Keep any explicit top
+      // strip preference, including a saved false value.
+      profile->GetPrefs()->SetDefaultPrefValue(prefs::kVerticalTabsEnabled,
+                                               base::Value(true));
+    }
+#endif
 
     vertical_tab_strip_state_controller_ =
         GetUserDataFactory()
