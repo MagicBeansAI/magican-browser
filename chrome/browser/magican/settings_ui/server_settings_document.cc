@@ -396,7 +396,9 @@ class ServerSettingsDocument final
       const bool draft = command == "feedOpenDraft";
       const auto* value =
           args->FindString(draft ? "text" : starter ? "mode" : "sessionId");
-      if (!value || args->size() != 1) {
+      const auto* draft_mode = draft ? args->FindString("mode") : nullptr;
+      if (!value || args->size() != (draft && draft_mode ? 2u : 1u) ||
+          (draft_mode && *draft_mode != "do" && *draft_mode != "teach")) {
         std::move(finish).Run(base::DictValue().Set("ok", false));
         return;
       }
@@ -406,7 +408,9 @@ class ServerSettingsDocument final
           },
           std::move(finish));
       if (draft) {
-        composer::OpenFeedDraft(render_frame_host(), *value, std::move(complete));
+        composer::OpenFeedDraft(render_frame_host(), *value,
+                                draft_mode ? *draft_mode : "do",
+                                std::move(complete));
       } else if (starter) {
         composer::OpenFeedQuickStart(render_frame_host(), *value,
                                      /*blank=*/false, std::move(complete));
