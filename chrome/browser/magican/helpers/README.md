@@ -79,7 +79,7 @@ with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 | Label | Signed document | Native window |
 |---|---|---|
 | `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
-| `draw-overlay` | `/draw-overlay` | Level 102, click-through unless the Tutor lease has a blackboard |
+| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card or visible depth controls |
 | `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
 | `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
 | `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
