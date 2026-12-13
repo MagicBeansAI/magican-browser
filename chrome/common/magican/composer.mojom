@@ -363,6 +363,11 @@ interface ComposerHost {
 
   // Reserves the offer while Studio retains its source draft.
   PrepareStudioDraft(string request_id) => (bool reserved);
+
+  // Lands in the CLI Agent drawer for the verified Studio project and run.
+  // Studio checks the requested thread against that project.
+  OpenDevStudioTerminal(string project, string task, string thread)
+      => (bool opened);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

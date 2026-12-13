@@ -320,8 +320,12 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            std::string_view project_id,
                            std::string_view task_id,
                            bool show_preview,
-                           std::string_view diff_request_id) {
-  if ((show_preview && task_id.empty()) ||
+                           std::string_view diff_request_id,
+                           std::string_view terminal_thread) {
+  if ((!terminal_thread.empty() &&
+       (show_preview || !diff_request_id.empty() || task_id.empty() ||
+        !IsVibeDevSelector(terminal_thread))) ||
+      (show_preview && task_id.empty()) ||
       (!diff_request_id.empty() &&
        (show_preview || task_id.empty() ||
         !IsVibeDevDiffRequestId(diff_request_id))) ||
@@ -346,10 +350,15 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   const auto source_ref = source.GetWeakPtr();
   const auto owner_ref = owner ? owner->GetWeakPtr() : source_ref;
   base::WeakPtr<content::WebContents> target_contents;
+  const auto destination = [&](const GURL& studio) {
+    return terminal_thread.empty()
+               ? startup::VibeDevStudioDestination(studio, task_id, show_preview,
+                                                  diff_request_id)
+               : startup::VibeDevTerminalDestination(project_id, task_id,
+                                                     terminal_thread);
+  };
   if (!owner) {
-    const GURL url = startup::VibeDevStudioDestination(
-        startup::VibeDevProjectUrl(project_id, {}), task_id, show_preview,
-        diff_request_id);
+    const GURL url = destination(startup::VibeDevProjectUrl(project_id, {}));
     auto* contents = chrome::AddSelectedTabWithURL(
         &source, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
     if (!contents) {
@@ -369,7 +378,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
     if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
       if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
                                                task_id, show_preview,
-                                               diff_request_id)) {
+                                               diff_request_id,
+                                               terminal_thread)) {
         return false;
       }
     } else {
@@ -378,9 +388,7 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
         return false;
       }
       if (!task_id.empty()) {
-        // Keep the Studio variant and other selectors when changing the run.
-        const GURL target = startup::VibeDevStudioDestination(
-            entry->GetURL(), task_id, show_preview, diff_request_id);
+        const GURL target = destination(entry->GetURL());
         if (target != entry->GetURL()) {
           content::NavigationController::LoadURLParams params(target);
           params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;

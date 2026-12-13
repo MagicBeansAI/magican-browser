@@ -6,10 +6,13 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "url/gurl.h"
 
 namespace magican {
 namespace {
@@ -91,6 +94,35 @@ TEST(VibeDevProjectTabsTest, PanelStudioFailsWithNoWindowInScope) {
       {.in_scope = false, .project = 3, .on_screen = false},
   };
   EXPECT_EQ(std::nullopt, PickVibeDevStudioWindow(windows));
+}
+
+TEST(VibeDevProjectTabsTest, TerminalDestinationSelectsRunAndFreshLanding) {
+  const GURL first =
+      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
+  const GURL second =
+      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
+  constexpr std::string_view kLanding =
+      "project=site&task=run-2&terminal=vibedev&n=";
+  EXPECT_TRUE(first.query().starts_with(kLanding));
+  EXPECT_GT(first.query().size(), kLanding.size());
+  EXPECT_TRUE(second.query().starts_with(kLanding));
+  EXPECT_NE(first, second);
+}
+
+TEST(VibeDevProjectTabsTest, OtherLandingsClearPreviousTerminalRequest) {
+  const GURL terminal =
+      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
+  const GURL ordinary = startup::VibeDevStudioDestination(
+      terminal, "run-3", /*show_preview=*/false);
+  EXPECT_EQ("project=site&task=run-3", ordinary.query());
+  const GURL preview = startup::VibeDevStudioDestination(
+      terminal, "run-3", /*show_preview=*/true);
+  EXPECT_TRUE(preview.query().starts_with("project=site&task=run-3&n="));
+  EXPECT_TRUE(preview.query().ends_with("&stage=preview"));
+  const GURL diff = startup::VibeDevStudioDestination(
+      terminal, "run-3", /*show_preview=*/false, "change-2");
+  EXPECT_TRUE(diff.query().starts_with("project=site&task=run-3&n="));
+  EXPECT_TRUE(diff.query().ends_with("&diff=change-2"));
 }
 
 TEST(VibeDevProjectTabsTest, SelectorsAreBoundedIdentifiers) {

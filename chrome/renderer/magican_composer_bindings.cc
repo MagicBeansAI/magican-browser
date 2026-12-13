@@ -182,6 +182,10 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
         },
+        openDevStudioTerminal(project, task, thread) {
+          return new Promise(resolve =>
+            invoke('openDevStudioTerminal', project, task ?? '', thread, resolve));
+        },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
       dragGoSite(presentation) { invoke('dragGoSite', presentation); },
@@ -804,21 +808,26 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                     false));
     }
   } else if (method == "openDevStudio" || method == "openDevStudioPreview" ||
-             method == "openDevStudioDiff") {
+             method == "openDevStudioDiff" ||
+             method == "openDevStudioTerminal") {
     std::string project;
     std::string task;
-    std::string request_id;
+    std::string selector;
     v8::Local<v8::Function> callback;
     const bool open_diff = method == "openDevStudioDiff";
+    const bool open_terminal = method == "openDevStudioTerminal";
     if (args->GetNext(&project) && args->GetNext(&task) &&
-        (!open_diff || args->GetNext(&request_id)) && args->GetNext(&callback)) {
+        (!(open_diff || open_terminal) || args->GetNext(&selector)) &&
+        args->GetNext(&callback)) {
       auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&ComposerBindings::ResolveAccept,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           false);
       if (open_diff) {
-        host_->OpenDevStudioDiff(project, task, request_id, std::move(reply));
+        host_->OpenDevStudioDiff(project, task, selector, std::move(reply));
+      } else if (open_terminal) {
+        host_->OpenDevStudioTerminal(project, task, selector, std::move(reply));
       } else if (method == "openDevStudioPreview") {
         host_->OpenDevStudioPreview(project, task, std::move(reply));
       } else {

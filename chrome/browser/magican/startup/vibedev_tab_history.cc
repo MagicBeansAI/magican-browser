@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/callback_list.h"
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/unguessable_token.h"
@@ -265,8 +266,15 @@ GURL VibeDevStudioDestination(const GURL& studio,
   if (task.empty()) {
     return studio;
   }
+  std::string old_terminal;
+  const bool had_terminal =
+      net::GetValueForKeyInQuery(studio, "terminal", &old_terminal);
+  const GURL without_terminal =
+      had_terminal
+          ? net::AppendOrReplaceQueryParameter(studio, "terminal", std::nullopt)
+          : studio;
   const GURL run_url =
-      net::AppendOrReplaceQueryParameter(studio, "task", task);
+      net::AppendOrReplaceQueryParameter(without_terminal, "task", task);
   if (show_preview) {
     // An explicit Preview takes precedence over a previous Diff landing.
     const GURL without_diff =
@@ -291,13 +299,25 @@ GURL VibeDevStudioDestination(const GURL& studio,
   }
   std::string old_diff;
   const bool had_diff = net::GetValueForKeyInQuery(run_url, "diff", &old_diff);
-  if (!had_preview && !had_diff) {
+  if (!had_preview && !had_diff && !had_terminal) {
     return run_url;
   }
   const GURL ordinary = had_diff
       ? net::AppendOrReplaceQueryParameter(without_preview, "diff", std::nullopt)
       : without_preview;
   return net::AppendOrReplaceQueryParameter(ordinary, "n", std::nullopt);
+}
+
+GURL VibeDevTerminalDestination(std::string_view project,
+                                std::string_view task,
+                                std::string_view terminal_thread) {
+  DCHECK(!task.empty());
+  DCHECK(!terminal_thread.empty());
+  const GURL terminal = net::AppendQueryParameter(
+      VibeDevProjectUrl(project, task), "terminal", terminal_thread);
+  // A second click opens the drawer again in the same pinned Studio tab.
+  return net::AppendQueryParameter(
+      terminal, "n", base::UnguessableToken::Create().ToString());
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -335,7 +355,8 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 std::string_view project,
                                 std::string_view task,
                                 bool show_preview,
-                                std::string_view diff_request_id) {
+                                std::string_view diff_request_id,
+                                std::string_view terminal_thread) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -348,9 +369,12 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return true;
   }
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
-  GURL target = VibeDevStudioDestination(
-      entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
-      show_preview, diff_request_id);
+  const GURL target =
+      terminal_thread.empty()
+          ? VibeDevStudioDestination(
+                entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
+                show_preview, diff_request_id)
+          : VibeDevTerminalDestination(project, task, terminal_thread);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;
