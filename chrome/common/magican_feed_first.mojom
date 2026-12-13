@@ -89,4 +89,14 @@ interface MagicanFeedFirst {
   // Focus the native Go/address field for this foreground Feed tab after a
   // user gesture. The renderer supplies no URL or browser command.
   FocusAddressBar() => (bool focused);
+
+  // Keep signed-out browsing on this welcome tab and focus its address
+  // field. A spare blank tab, new-tab page, or extra welcome tab may close.
+  // A tab that already shows another page stays open, and then nothing
+  // closes. The renderer supplies no URL or browser command.
+  BrowseWelcomeTab() => (bool focused);
+
+  // Return to the signed-out stage in this same welcome tab. No navigation.
+  // The page shows the stage again even when this returns false.
+  ReturnToWelcomeStage() => (bool returned);
 };

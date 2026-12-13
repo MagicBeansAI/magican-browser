@@ -643,6 +643,20 @@ void MagicanShellController::Start(Profile* profile) {
   quick_box_->SetHudSession(hud_session_.get());
 #if BUILDFLAG(IS_MAC)
   if (quick_box_->IsComposerAvailable()) {
+    helpers::RegisterAssistComposer(base::BindRepeating(
+        [](base::WeakPtr<MagicanShellController> controller,
+           const base::FilePath& profile_path,
+           helpers::AssistValidity current,
+           base::OnceCallback<void(bool)> reply) {
+          if (!controller || !controller->quick_box_ || !controller->profile_ ||
+              controller->profile_->GetPath() != profile_path) {
+            std::move(reply).Run(false);
+            return;
+          }
+          controller->quick_box_->ShowForAssist(std::move(current),
+                                                std::move(reply));
+        },
+        weak_factory_.GetWeakPtr()));
     helpers::RegisterDesktopComposer(base::BindRepeating(
         [](base::WeakPtr<MagicanShellController> controller,
            std::optional<helpers::OrbComposerAnchor> anchor) {
@@ -861,6 +875,7 @@ void MagicanShellController::Stop() {
   runtime_command_id_ = 0;
 #if BUILDFLAG(IS_MAC)
   helpers::Supervisor::SetComposerShortcutObserver({});
+  helpers::RegisterAssistComposer({});
   helpers::RegisterDesktopComposer({});
 #endif
   hotkey_registrar_.reset();
@@ -1509,12 +1524,16 @@ void MagicanShellController::RefreshTraySurfaceActions() {
                         : "Magican Desktop Helper is unavailable");
   changed |=
       tray_menu_.SetLabel(tray_orb_status_id_, base::UTF8ToUTF16(orb_status));
-  set_enabled(TrayAction::kOrbToggle, orb.has_value());
+  const bool visibility_locked = orb && orb->visibility_locked;
+  set_enabled(TrayAction::kOrbToggle, orb && !visibility_locked);
   set_enabled(TrayAction::kOrbTalk, orb && orb->can_talk);
   set_enabled(TrayAction::kOrbPause, orb && orb->can_pause);
   set_enabled(TrayAction::kOrbArm, orb && orb->can_arm);
-  set_label(TrayAction::kOrbToggle,
-            orb && orb->visible ? u"Hide Orb" : u"Show Orb");
+  const auto legacy_visibility_label =
+      orb && orb->visible ? u"Hide Orb" : u"Show Orb";
+  set_label(TrayAction::kOrbToggle, visibility_locked
+                                        ? u"Voice ear stays visible"
+                                        : legacy_visibility_label);
   set_label(TrayAction::kOrbPause,
             orb && orb->paused ? u"Resume Listening" : u"Pause for 1 Hour");
   set_label(TrayAction::kOrbArm,

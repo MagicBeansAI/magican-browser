@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/synchronization/lock.h"
@@ -105,6 +106,7 @@ struct OrbTrayStatus {
   std::string lease;
   std::string status;
   bool visible = false;
+  bool visibility_locked = false;
   bool paused = false;
   bool armed = false;
   bool can_talk = false;
@@ -115,6 +117,14 @@ struct OrbTrayStatus {
 std::optional<OrbTrayStatus> GetOrbTrayStatus();
 void RegisterDesktopComposer(
     base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open);
+using AssistComposerOpener =
+    base::RepeatingCallback<void(const base::FilePath&,
+                                 AssistValidity,
+                                 base::OnceCallback<void(bool)>)>;
+void RegisterAssistComposer(AssistComposerOpener open);
+void OpenAssistComposer(const base::FilePath& profile_path,
+                        AssistValidity current,
+                        base::OnceCallback<void(bool)> reply);
 base::DictValue OrbComposerPresentation();
 void DispatchDesktopComposerVoice(const base::DictValue& request);
 void SetOrbComposerVoice(bool dictate, bool active, bool speaking);

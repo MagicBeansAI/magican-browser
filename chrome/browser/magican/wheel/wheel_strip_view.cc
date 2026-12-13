@@ -34,6 +34,8 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/fill_layout.h"
+#include "ui/views/style/typography.h"
+#include "ui/views/widget/widget.h"
 
 namespace magican::wheel {
 namespace {
@@ -268,14 +270,25 @@ WheelStripView::WheelStripView(ActionCallback action)
       std::u16string()));
   button_->SetVisible(false);
   capture_row_ = bands_->AddChildView(std::make_unique<views::View>());
-  auto* capture_layout = capture_row_->SetLayoutManager(
-      std::make_unique<views::BoxLayout>(
-          views::BoxLayout::Orientation::kHorizontal,
-          gfx::Insets::VH(6, 10), 8));
-  capture_ = capture_row_->AddChildView(std::make_unique<views::Label>());
+  auto* capture_layout =
+      capture_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
+          8));
+  auto* capture_copy =
+      capture_row_->AddChildView(std::make_unique<views::View>());
+  capture_layout->SetFlexForView(capture_copy, 1);
+  auto* copy_layout =
+      capture_copy->SetLayoutManager(std::make_unique<views::BoxLayout>(
+          views::BoxLayout::Orientation::kVertical));
+  copy_layout->set_main_axis_alignment(
+      views::BoxLayout::MainAxisAlignment::kCenter);
+  capture_ = capture_copy->AddChildView(std::make_unique<views::Label>());
+  capture_->SetTextStyle(views::style::STYLE_EMPHASIZED);
   capture_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   capture_->SetSubpixelRenderingEnabled(false);
-  capture_layout->SetFlexForView(capture_, 1);
+  capture_scope_ = capture_copy->AddChildView(std::make_unique<views::Label>());
+  capture_scope_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  capture_scope_->SetSubpixelRenderingEnabled(false);
   capture_toggle_ = capture_row_->AddChildView(
       std::make_unique<views::LabelButton>(
           base::BindRepeating(&WheelStripView::OnCaptureToggle,
@@ -311,9 +324,12 @@ std::u16string WheelStripView::ActionLabel() const {
 }
 
 void WheelStripView::SetBands(const WheelStripDecision& decision,
-                              const std::u16string& capture_status) {
+                              const std::u16string& capture_status,
+                              const std::u16string& capture_scope) {
   SetDecision(decision);
   capture_->SetText(capture_status);
+  capture_scope_->SetText(capture_scope);
+  capture_scope_->SetVisible(!capture_scope.empty());
   capture_row_->SetVisible(!capture_status.empty());
   const int rows = static_cast<int>(wheel_row_->GetVisible()) +
                    static_cast<int>(capture_row_->GetVisible());
@@ -410,6 +426,9 @@ void WheelStripView::SetMotionLevel(motion::Level level) {
 }
 
 base::TimeDelta WheelStripView::HandoffDuration() const {
+  if (!CanAnimate()) {
+    return {};
+  }
   return motion_level_
              ? motion::DurationFor(*motion_level_, motion::kDurHandoff)
              : motion::Dur(motion::kDurHandoff);
@@ -466,6 +485,8 @@ void WheelStripView::ApplyColors() {
       views::CreateSolidBackground(capture_background));
   capture_->SetBackgroundColor(capture_background);
   capture_->SetEnabledColor(kColorMagicanDriverRecForeground);
+  capture_scope_->SetBackgroundColor(capture_background);
+  capture_scope_->SetEnabledColor(kColorMagicanDriverRecForeground);
   const auto capture_ink = colors->GetColor(kColorMagicanDriverRecForeground);
   capture_toggle_->SetEnabledTextColors(capture_ink);
   capture_stop_->SetEnabledTextColors(capture_ink);
@@ -476,7 +497,25 @@ void WheelStripView::OnThemeChanged() {
   ApplyColors();
 }
 
+bool WheelStripView::CanAnimate() const {
+  const auto* widget = GetWidget();
+  return IsDrawn() && widget && widget->IsVisible() && !widget->IsMinimized();
+}
+
+void WheelStripView::VisibilityChanged(views::View* starting_from,
+                                       bool is_visible) {
+  views::View::VisibilityChanged(starting_from, is_visible);
+  if (!is_visible) {
+    StopMotion();
+  }
+}
+
 void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
+  // Widget minimization may not change the view flags immediately.
+  if (!CanAnimate()) {
+    StopMotion();
+    return;
+  }
   if (animation == &settle_) {
     SetSettleOffset(
         -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
@@ -492,6 +531,12 @@ void WheelStripView::AnimationEnded(const gfx::Animation* animation) {
   } else if (animation == &handover_) {
     FinishHandoff();
   }
+}
+
+void WheelStripView::StopMotion() {
+  settle_.Stop();
+  SetSettleOffset(0.f);
+  FinishHandoff();
 }
 
 void WheelStripView::FinishHandoff() {

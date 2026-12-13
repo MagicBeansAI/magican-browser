@@ -954,6 +954,8 @@ void LeftLoomWebView::DidFinishNavigation(content::NavigationHandle* handle) {
   if (fragment == "ready" || fragment == "unavailable") {
     if (mode == "lite") {
       on_event_.Run(LeftLoomDocumentEvent::kLiteDisplayMode);
+    } else if (mode == "power") {
+      on_event_.Run(LeftLoomDocumentEvent::kPowerDisplayMode);
     } else if (mode == "work" || (mode.empty() && fragment == "ready")) {
       // Older hosted documents only report ready in Work and Power.
       on_event_.Run(LeftLoomDocumentEvent::kWorkDisplayMode);

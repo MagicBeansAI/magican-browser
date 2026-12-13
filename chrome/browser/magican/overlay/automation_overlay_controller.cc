@@ -8,6 +8,7 @@
 
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -25,6 +26,22 @@ constexpr char kEffectsEnabledPref[] = "magican.automation_overlay.effects";
 constexpr auto kMoveInterval = base::Milliseconds(16);
 constexpr auto kTerminalDuration = base::Milliseconds(1200);
 
+auto& PageMarkObservers() {
+  static base::NoDestructor<
+      base::RepeatingCallbackList<void(content::WebContents*,
+                                       const AutomationPageMark*)>>
+      observers;
+  return *observers;
+}
+
+void PublishPageMark(content::WebContents* contents,
+                     mojom::OverlayAction action,
+                     mojom::OverlayEffectPhase phase,
+                     const mojom::OverlayRect* rect) {
+  const AutomationPageMark mark{action, phase, rect};
+  PageMarkObservers().Notify(contents, &mark);
+}
+
 bool IsTerminal(mojom::OverlayState state) {
   return state == mojom::OverlayState::kSucceeded ||
          state == mojom::OverlayState::kFailed ||
@@ -32,6 +49,11 @@ bool IsTerminal(mojom::OverlayState state) {
 }
 
 }  // namespace
+
+base::CallbackListSubscription ObserveAutomationPageMarks(
+    AutomationPageMarkObserver observer) {
+  return PageMarkObservers().Add(std::move(observer));
+}
 
 // static
 void AutomationOverlayController::RegisterProfilePrefs(
@@ -107,7 +129,9 @@ void AutomationOverlayController::ShowEffect(const CommandContext& context,
 
   move_timer_.Stop();
   pending_move_.reset();
-  agent_->ShowEffect(action, phase, std::move(rect));
+  PublishPageMark(web_contents(), action, phase, rect.get());
+  // Retain the renderer status text without publishing target coordinates.
+  agent_->ShowEffect(action, phase, nullptr);
 }
 
 void AutomationOverlayController::PrimaryPageChanged(content::Page& page) {
@@ -152,6 +176,7 @@ bool AutomationOverlayController::BindAgent() {
 void AutomationOverlayController::DisconnectAgent() {
   move_timer_.Stop();
   pending_move_.reset();
+  PageMarkObservers().Notify(web_contents(), nullptr);
   content::RenderFrameHost* frame = bound_document_.AsRenderFrameHostIfValid();
   if (agent_.is_bound() && agent_.is_connected() && frame &&
       frame->IsActive()) {
@@ -169,6 +194,7 @@ void AutomationOverlayController::PublishState() {
   if (!effects_enabled || *state_ != mojom::OverlayState::kRunning) {
     move_timer_.Stop();
     pending_move_.reset();
+    PageMarkObservers().Notify(web_contents(), nullptr);
   }
   agent_->Update(*state_, effects_enabled);
 }
@@ -177,8 +203,10 @@ void AutomationOverlayController::FlushMove() {
   PendingMove move = std::move(*pending_move_);
   pending_move_.reset();
   if (IsCurrentCommand(move.context)) {
+    PublishPageMark(web_contents(), move.action,
+                    mojom::OverlayEffectPhase::kPreview, move.rect.get());
     agent_->ShowEffect(move.action, mojom::OverlayEffectPhase::kPreview,
-                       std::move(move.rect));
+                       nullptr);
   }
 }
 

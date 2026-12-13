@@ -70,6 +70,14 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
   EXPECT_EQ(*request->body.FindString("lease"), "orb-lease");
   EXPECT_EQ(request->body.FindBool("expected"), true);
 
+  auto composer_snapshot = snapshot.Clone();
+  composer_snapshot.Set("visibility_locked", true);
+  queue->SetOrbTrayStatus(&composer_snapshot, /*talk_ready=*/false,
+                          /*wake_owned=*/true,
+                          /*can_change_wake_preference=*/true);
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "orb-lease", true));
+
   queue->Disconnect();
   EXPECT_FALSE(GetOrbTrayStatus());
   EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
@@ -113,6 +121,38 @@ TEST(DesktopDutiesTest, ComposerVoiceAcceptsOnlyTheCurrentOrbLease) {
   ToggleDesktopComposerVoice();
   EXPECT_EQ(toggles, 2);
   EXPECT_FALSE(anchor);
+}
+
+TEST(DesktopDutiesTest, AssistComposerRefusesAnExpiredPresentation) {
+  content::BrowserTaskEnvironment tasks;
+  bool current = false;
+  int requests = 0;
+  std::optional<bool> opened;
+  const base::FilePath profile(FILE_PATH_LITERAL("profile"));
+  RegisterAssistComposer(base::BindLambdaForTesting(
+      [&](const base::FilePath& target, AssistValidity valid,
+          base::OnceCallback<void(bool)> reply) {
+        ++requests;
+        EXPECT_EQ(target, profile);
+        EXPECT_TRUE(valid.Run());
+        std::move(reply).Run(true);
+      }));
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&RegisterAssistComposer, AssistComposerOpener()));
+
+  auto attempt = [&] {
+    OpenAssistComposer(
+        profile, base::BindLambdaForTesting([&] { return current; }),
+        base::BindLambdaForTesting([&](bool ok) { opened = ok; }));
+  };
+  attempt();
+  EXPECT_EQ(opened, false);
+  EXPECT_EQ(requests, 0);
+
+  current = true;
+  attempt();
+  EXPECT_EQ(opened, true);
+  EXPECT_EQ(requests, 1);
 }
 
 TEST(DesktopDutiesTest, RegisteredShellHandlesOpenAppAndNotifyCount) {
@@ -321,6 +361,57 @@ TEST(DesktopDutiesTest, AssistRetryReplacesProbeOnlyAfterCurrentHelperAck) {
     EXPECT_EQ(*current->FindString("state"),
               accepted ? "selection" : "admission-failed");
   }
+}
+
+TEST(DesktopDutiesTest, DeferredAssistDoesNotReplacePresentedMenu) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const std::string visible = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(visible, base::DictValue()));
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue(), base::DictValue(), base::DoNothing(),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply) {})));
+  auto pending = queue->Take();
+  ASSERT_TRUE(pending);
+  std::move(pending->reply)
+      .Run({200, base::DictValue().Set("ok", true).Set("deferred", true)});
+
+  EXPECT_TRUE(queue->IsAssistCurrent(visible));
+}
+
+TEST(DesktopDutiesTest, ExcludedBrowserMenuDoesNotPublishContext) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  bool published_document = false;
+  ASSERT_TRUE(queue->PushBrowserAssist(
+      base::DictValue()
+          .Set("excluded_apps", base::ListValue().Append("magican"))
+          .Set("body", base::DictValue()
+                           .Set("app", "Magican")
+                           .Set("state", "selection")
+                           .Set("contextText", "selection")),
+      base::DictValue().Set("contextText", "selection"),
+      base::BindLambdaForTesting([&] { published_document = true; }),
+      base::TimeTicks::Now() + base::Seconds(3),
+      base::BindOnce([](DesktopRouteReply result) {
+        EXPECT_EQ(true, result.body.FindBool("ok"));
+      })));
+  auto request = queue->Take();
+  ASSERT_TRUE(request);
+  ASSERT_TRUE(request->body.FindBool("excluded_app_handoff").value_or(false));
+  const auto* body = request->body.FindDict("body");
+  ASSERT_TRUE(body);
+  EXPECT_TRUE(body->empty());
+  const auto* presentation = request->body.FindString("assist_presentation");
+  ASSERT_TRUE(presentation);
+  EXPECT_FALSE(queue->IsAssistCurrent(*presentation));
+  std::move(request->reply).Run({200, base::DictValue().Set("ok", true)});
+
+  const auto probe = queue->CurrentAssistProbe(*presentation);
+  ASSERT_TRUE(probe);
+  EXPECT_TRUE(probe->empty());
+  EXPECT_FALSE(published_document);
 }
 
 TEST(DesktopDutiesTest, BrowserAssistCanSucceedAfterItsQueueDeadline) {

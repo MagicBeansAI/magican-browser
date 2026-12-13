@@ -614,6 +614,7 @@ void NoteAssistMenuOpen(bool open);
     (const base::RepeatingCallback<void(magican::helpers::Message)>&)emitEvent;
 - (BOOL)applyOrbAction:(const base::DictValue&)action;
 - (base::DictValue)orbTrayState;
+- (BOOL)isComposerVoiceEar;
 - (void)applyOrbComposer:(const base::DictValue&)presentation;
 - (void)addOrbComposerAnchor:(base::DictValue&)payload;
 - (BOOL)applyOrbTrayCommand:(std::string_view)command expected:(bool)expected;
@@ -1268,6 +1269,10 @@ void NoteAssistMenuOpen(bool open);
                                                       NSMaxY(base))));
 }
 
+- (BOOL)isComposerVoiceEar {
+  return _composerEnabled && !_attentionOnly;
+}
+
 - (void)applyOrbComposer:(const base::DictValue&)presentation {
   const auto enabled = presentation.FindBool("enabled");
   const auto dictate = presentation.FindBool("dictate");
@@ -1280,6 +1285,9 @@ void NoteAssistMenuOpen(bool open);
   _composerEnabled = *enabled;
   if (enabledChanged) {
     [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+    if ([self isComposerVoiceEar] && !_wantsVisible) {
+      [self show];
+    }
   }
   NSDictionary* state = @{
     @"enabled" : @(_composerEnabled),
@@ -1304,14 +1312,18 @@ void NoteAssistMenuOpen(bool open);
     @"armed", @"heard", @"connecting", @"listening", @"thinking", @"speaking",
     @"cooldown", @"hold_ready", @"recoverable_error", @"paused"
   ] containsObject:state];
+  const bool visibility_locked = [self isComposerVoiceEar];
   auto result =
       base::DictValue()
           .Set("status", base::SysNSStringToUTF8(status))
           .Set("visible",
-               _trayVoiceVisible.value_or(
-                   [_latest[@"orb://presentation"][@"voice_visible"]
-                       boolValue] ||
-                   (!_latest[@"orb://presentation"] && _wantsVisible)))
+               visibility_locked
+                   ? static_cast<bool>(_wantsVisible)
+                   : _trayVoiceVisible.value_or(
+                         [_latest[@"orb://presentation"][@"voice_visible"]
+                             boolValue] ||
+                         (!_latest[@"orb://presentation"] && _wantsVisible)))
+          .Set("visibility_locked", visibility_locked)
           .Set("paused", static_cast<bool>([state isEqualToString:@"paused"]))
           .Set("armed", armed)
           .Set("can_talk", can_talk)
@@ -1326,7 +1338,7 @@ void NoteAssistMenuOpen(bool open);
   }
   const auto state = [self orbTrayState];
   if (command == "toggle") {
-    if (state.FindBool("visible") != expected) {
+    if ([self isComposerVoiceEar] || state.FindBool("visible") != expected) {
       return NO;
     }
     _trayVoiceVisible = !expected;
@@ -1386,8 +1398,9 @@ void NoteAssistMenuOpen(bool open);
       return;
     }
   }
-  if (_spec->kind == Kind::kOrb && _trayVoiceVisible == false &&
-      _notchCount.intValue == 0 && !_notchRuns.count) {
+  if (_spec->kind == Kind::kOrb && ![self isComposerVoiceEar] &&
+      _trayVoiceVisible == false && _notchCount.intValue == 0 &&
+      !_notchRuns.count) {
     return;
   }
   _wantsVisible = YES;
@@ -1407,7 +1420,8 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hide {
-  if (_spec->kind == Kind::kOrb && _trayVoiceVisible == true &&
+  if (_spec->kind == Kind::kOrb &&
+      ([self isComposerVoiceEar] || _trayVoiceVisible == true) &&
       _browserPresented && _committed && !_disposed) {
     return;
   }
@@ -1717,7 +1731,10 @@ void NoteAssistMenuOpen(bool open);
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
   }
-  if ([event isEqualToString:@"orb://presentation"] && _trayVoiceVisible) {
+  // Tray visibility is a preference for the legacy orb. The Composer ear
+  // takes its visibility from the browser's surface lease.
+  if ([event isEqualToString:@"orb://presentation"] &&
+      ![self isComposerVoiceEar] && _trayVoiceVisible) {
     NSMutableDictionary* presentation =
         [base::apple::ObjCCast<NSDictionary>(payload) mutableCopy];
     if (presentation) {
@@ -2608,10 +2625,12 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const bool composer = [action isEqualToString:@"open_hud"];
   auto event = magican::helpers::MakeAssistGenerateEvent(
       "invoke_contextual_assist_action", base::SysNSStringToUTF8(_lease),
       *presentation, id, base::SysNSStringToUTF8(action),
-      base::SysNSStringToUTF8(personality), base::SysNSStringToUTF8(prompt));
+      composer ? std::string() : base::SysNSStringToUTF8(personality),
+      composer ? std::string() : base::SysNSStringToUTF8(prompt));
   if (!event) {
     reply(nil, @"Invalid Assist action.");
     return;
@@ -3555,7 +3574,7 @@ std::string AssistState(const base::DictValue& body) {
   if (state == "selection" || state == "selection-field" || state == "draft" ||
       state == "empty-context" || state == "page-context" ||
       state == "empty-no-context" || state == "files" ||
-      state == "admission-failed") {
+      state == "admission-failed" || state == "secure") {
     return state;
   }
   const bool selection = body.FindBool("hasSelection").value_or(false);
@@ -4068,13 +4087,14 @@ Message HandleSurfaceRequest(
       return Failure(request, "desktop_body_or_display_unavailable");
     }
     const bool assist = request.name == "desktop.assist_open";
-    base::DictValue hotkey_body;
+    base::DictValue resolved_body;
     const base::DictValue* open_body = body;
     NSString* label = assist ? @"contextual-assist" : @"draw-overlay";
     MagicanDesktopSurface* surface = Surfaces()[label];
     std::optional<base::DictValue> draw;
     base::DictValue event;
     std::string state;
+    bool excluded_handoff = false;
     // HTTP callers omit this and stay on the menu. The hotkey sets it.
     std::string display = "menu";
     if (assist) {
@@ -4100,50 +4120,63 @@ Message HandleSurfaceRequest(
           return Failure(request, "invalid_assist_payload");
         }
       }
-      if (UntargetedHotkey(params, *body)) {
+      if (params.FindBool("excluded_app_handoff").value_or(false)) {
+        if (!body->empty()) {
+          return Failure(request, "invalid_assist_payload");
+        }
+        excluded_handoff = true;
+        resolved_body.Set("state", "excluded");
+        open_body = &resolved_body;
+      } else if (UntargetedHotkey(params, *body)) {
         auto front = ReadFrontIdentity();
         if (!front || front->pid <= 0 || front->app.empty() ||
             front->pid == getpid() || front->bundle_id == kHelperBundleId) {
           return refusal("ineligible");
         }
         if (AppExcluded(params, front->app)) {
-          return refusal("excluded_app");
-        }
-        // Finder Automation is not approved on this helper yet.
-        if (front->bundle_id == kFinderBundleId) {
-          return refusal("ineligible");
-        }
-        CollectHotkeyTarget(*front);
-        if (front->bundle_id == kBrowserBundleId) {
-          if (front->window_title.empty() || front->window_key.empty()) {
+          // This is the explicit hotkey. Show only the handoff and never
+          // collect the excluded app's text, window details or selection.
+          excluded_handoff = true;
+          resolved_body.Set("state", "excluded");
+        } else {
+          // Finder Automation is not approved on this helper yet.
+          if (front->bundle_id == kFinderBundleId) {
             return refusal("ineligible");
           }
-          if (!emit_event) {
+          CollectHotkeyTarget(*front);
+          if (front->bundle_id == kBrowserBundleId) {
+            if (front->window_title.empty() || front->window_key.empty()) {
+              return refusal("ineligible");
+            }
+            if (!emit_event) {
+              return refusal("ineligible");
+            }
+            base::DictValue payload;
+            payload.Set("display", "menu");
+            payload.Set("app", front->app);
+            payload.Set("windowTitle", front->window_title);
+            payload.Set("windowKey", front->window_key);
+            payload.Set("bundleId", front->bundle_id);
+            payload.Set("pid", front->pid);
+            emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
+                            std::move(payload)});
+            return {Message::Kind::kResult,
+                    request.id,
+                    {},
+                    base::DictValue().Set("ok", true).Set("deferred", true)};
+          }
+          if (!front->security_verified ||
+              IsSecureTextRole(front->role, front->subrole)) {
             return refusal("ineligible");
           }
-          base::DictValue payload;
-          payload.Set("display", "menu");
-          payload.Set("app", front->app);
-          payload.Set("windowTitle", front->window_title);
-          payload.Set("windowKey", front->window_key);
-          payload.Set("bundleId", front->bundle_id);
-          payload.Set("pid", front->pid);
-          emit_event.Run({Message::Kind::kEvent, 0, kAssistProbeEvent,
-                          std::move(payload)});
-          return {Message::Kind::kResult, request.id, {},
-                  base::DictValue().Set("ok", true).Set("deferred", true)};
+          HotkeyOpen open = DecideHotkey(*front);
+          if (open.decision != HotkeyDecision::kOpen) {
+            return refusal("ineligible");
+          }
+          AttachInsertionFields(open.body, *front);
+          resolved_body = std::move(open.body);
         }
-        if (!front->security_verified ||
-            IsSecureTextRole(front->role, front->subrole)) {
-          return refusal("ineligible");
-        }
-        HotkeyOpen open = DecideHotkey(*front);
-        if (open.decision != HotkeyDecision::kOpen) {
-          return refusal("ineligible");
-        }
-        AttachInsertionFields(open.body, *front);
-        hotkey_body = std::move(open.body);
-        open_body = &hotkey_body;
+        open_body = &resolved_body;
       } else if (ClaimsBrowserAdmission(*open_body)) {
         // The queued body is a copy. A same-window document change cannot
         // revoke it, so BrowserAdmissionHolds does not open this.
@@ -4151,10 +4184,10 @@ Message HandleSurfaceRequest(
           return refusal("target_changed");
         }
       }
-      if (AppExcluded(params, Text(*open_body, "app"))) {
+      if (!excluded_handoff && AppExcluded(params, Text(*open_body, "app"))) {
         return refusal("excluded_app");
       }
-      state = AssistState(*open_body);
+      state = excluded_handoff ? "excluded" : AssistState(*open_body);
       if (state.empty()) {
         return refusal("ineligible");
       }
@@ -4182,7 +4215,7 @@ Message HandleSurfaceRequest(
         event.Set("retryable", true);
       }
       const auto context = Text(*open_body, "contextText");
-      if (context.empty() || state == "admission-failed") {
+      if (context.empty() || state == "admission-failed" || state == "secure") {
         event.Remove("context_text");
       } else {
         event.Set("context_text", context);

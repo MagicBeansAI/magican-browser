@@ -61,6 +61,7 @@
 #include "chrome/browser/headless/headless_mode_util.h"
 #include "chrome/browser/magican/theme/magican_composer_motion.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/platform_util.h"
 #include "chrome/browser/profiles/profile.h"
@@ -92,7 +93,6 @@
 #include "chrome/browser/ui/browser_active_state_manager/browser_active_state_manager.h"
 #include "chrome/browser/ui/browser_command_controller.h"
 #include "chrome/browser/ui/browser_commands.h"
-#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -2251,10 +2251,15 @@ void BrowserView::OnLeftLoomDocumentEvent(
   switch (event) {
     case Event::kLiteDisplayMode:
     case Event::kWorkDisplayMode:
-      left_loom_lite_mode_ = event == Event::kLiteDisplayMode;
+    case Event::kPowerDisplayMode:
+      left_loom_rail_policy_ =
+          event == Event::kLiteDisplayMode ? LeftLoomRailPolicy::kLite
+          : event == Event::kPowerDisplayMode
+              ? LeftLoomRailPolicy::kPower
+              : LeftLoomRailPolicy::kWork;
       if (vertical_tab_strip_region_view_) {
         vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
-            !left_loom_lite_mode_);
+            left_loom_rail_policy_ != LeftLoomRailPolicy::kLite);
       }
       return;
     case Event::kFullMotion:
@@ -2269,11 +2274,21 @@ void BrowserView::OnLeftLoomDocumentEvent(
       }
       return;
     case Event::kReady: {
+      // A later ready report must not fold a Loom the person is already
+      // looking at when the switch moves to Lite.
+      const bool keep_open_loom =
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kLite &&
+          left_loom_coordinator_->loom_available() &&
+          left_loom_coordinator_->loom_open();
       left_loom_coordinator_->SetLoomLoading(false);
       left_loom_coordinator_->SetLoomAvailable(
           true, controller && controller->GetPreferredCollapsed());
       left_loom_dock_chosen_ = RestoreLeftLoomDock();
-      if (!left_loom_dock_chosen_) {
+      if (keep_open_loom && !left_loom_coordinator_->loom_open()) {
+        left_loom_coordinator_->RequestLoomExpansion(true);
+      }
+      if (!left_loom_dock_chosen_ ||
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kPower) {
         if (auto* active = GetActiveWebContents()) {
           ApplyLeftLoomDefault(active->GetLastCommittedURL());
         }
@@ -2438,7 +2453,15 @@ void BrowserView::RememberLeftLoomDock() {
 }
 
 void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
-  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available() ||
+  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
+    return;
+  }
+  // Lite never hides or folds the Loom, and it does not swap the rails.
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
+    return;
+  }
+  // A chosen dock sticks for Work. Power keeps asking for both rails.
+  if (left_loom_rail_policy_ != LeftLoomRailPolicy::kPower &&
       left_loom_dock_chosen_) {
     return;
   }
@@ -2448,8 +2471,13 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
       (chrome::IsPackagedMagicanUiUrl(active_url) &&
        (active_url.path() == "/home" || active_url.path() == "/feed"));
   const auto previous = left_loom_coordinator_->dock();
-  left_loom_coordinator_->RequestLoomExpansion(home && !left_loom_lite_mode_);
-  left_loom_coordinator_->RequestTabsCollapse(home);
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kPower) {
+    left_loom_coordinator_->RequestLoomExpansion(true);
+    left_loom_coordinator_->RequestTabsCollapse(false);
+  } else {
+    left_loom_coordinator_->RequestLoomExpansion(home);
+    left_loom_coordinator_->RequestTabsCollapse(home);
+  }
   if (left_loom_coordinator_->dock() != previous) {
     UpdateLeftLoomTabCollapse();
     InvalidateLayout();
@@ -2504,10 +2532,29 @@ void BrowserView::OnVerticalTabsPeekOpened() {
 std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
     bool peek) const {
   using Motion = magican::LeftLoomCoordinator::Motion;
-  if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
-    return std::nullopt;
+  Motion motion = Motion::kFull;
+  if (left_loom_coordinator_ && left_loom_coordinator_->loom_available()) {
+    motion = left_loom_coordinator_->motion();
+  } else {
+    const Profile* profile = GetProfile();
+    if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+        browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+      return std::nullopt;
+    }
+    // The tabs remain available when the Loom document is absent. Use the
+    // saved reduced-motion choice in that window too.
+    using magican::motion::Level;
+    switch (magican::motion::MotionLevelFor(profile->GetPrefs())) {
+      case Level::kFull:
+        return std::nullopt;
+      case Level::kCalm:
+        motion = Motion::kCalm;
+        break;
+      case Level::kStill:
+        motion = Motion::kStill;
+        break;
+    }
   }
-  const Motion motion = left_loom_coordinator_->motion();
   if (motion == Motion::kStill || gfx::Animation::PrefersReducedMotion() ||
       !gfx::Animation::ShouldRenderRichAnimation()) {
     return base::TimeDelta();
@@ -3836,6 +3883,7 @@ void BrowserView::UpdateNotifiersCapture() {
   const auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
                               : magican::em::TabCaptureState::kStopped;
   std::u16string capture_status;
+  std::u16string capture_scope;
   switch (capture) {
     case magican::em::TabCaptureState::kStopped:
       notifiers_->SetEarCaptureState(Capture::kStopped);
@@ -3856,12 +3904,13 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_status += u" · this tab’s page activity";
+      capture_scope = u"This tab’s page activity only";
       break;
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
-      capture_status = u"Listening paused · this tab";
+      capture_status = u"Listening paused";
+      capture_scope = u"This tab";
       break;
   }
   if (toolbar_) {
@@ -3899,7 +3948,8 @@ void BrowserView::UpdateNotifiersCapture() {
                                  frame->GetWeakDocumentPtr(), capture, true);
     }
     toolbar_->SetWheelCaptureControls(paused, std::move(toggle), std::move(stop));
-    toolbar_->SetWheelCaptureStatus(std::move(capture_status));
+    toolbar_->SetWheelCaptureStatus(std::move(capture_status),
+                                    std::move(capture_scope));
   }
   if (!service) {
     notifiers_->SetEarListening(false);
@@ -7174,7 +7224,8 @@ const views::View* BrowserView::GetViewByElementId(
 // BrowserView, ui::AcceleratorTarget overrides:
 
 bool BrowserView::CanOpenMagicanTabOverview() const {
-  return left_loom_coordinator_ && !left_loom_lite_mode_ &&
+  return left_loom_coordinator_ &&
+         left_loom_rail_policy_ != LeftLoomRailPolicy::kLite &&
          vertical_tab_strip_region_view_ &&
          vertical_tab_strip_region_view_->IsDrawn();
 }

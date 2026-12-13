@@ -40,7 +40,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   ~WheelStripPresenter() override;
 
   void OnToolbarLaidOut();
-  void SetCaptureStatus(std::u16string status);
+  void SetCaptureStatus(std::u16string status, std::u16string scope);
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
@@ -63,6 +63,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   const raw_ptr<BrowserWindowInterface> browser_;
   views::ViewTracker strip_;
   std::u16string capture_status_;
+  std::u16string capture_scope_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;
   WheelStripDecision decision_;

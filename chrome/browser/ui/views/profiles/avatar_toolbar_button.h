@@ -15,6 +15,7 @@
 #include "base/functional/callback.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/weak_ptr.h"
+#include "base/timer/timer.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_types.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
@@ -130,11 +131,14 @@ class AvatarToolbarButton : public ToolbarButton,
   void OnWorkspaceAuthorityChanged(uintptr_t profile_key, bool auth_lost);
   void OnWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                   std::string_view workspace);
+  void ArmGrantClock();
+  void OnGrantClock();
   base::CallbackListSubscription workspace_metadata_listener_;
   std::u16string workspace_name_;
   std::optional<SkColor> workspace_color_;
   base::RepeatingCallback<bool()> workspace_current_;
   uint64_t startup_listener_ = 0;
+  base::OneShotTimer grant_clock_;
   uint64_t workspace_refresh_generation_ = 0;
   bool workspace_refresh_pending_ = false;
   bool workspace_metadata_dirty_ = false;

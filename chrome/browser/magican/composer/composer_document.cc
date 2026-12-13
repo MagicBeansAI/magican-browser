@@ -47,6 +47,7 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -166,6 +167,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                const std::string&,
                                const std::string&,
                                std::optional<FeedStarter>,
+                               bool,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
   base::RepeatingCallback<void(content::WebContents&,
@@ -435,6 +437,12 @@ BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
              : nullptr;
 }
 
+bool FeedComposerIsVisible(content::WebContents& contents) {
+  const auto* window =
+      BrowserWindow::FindBrowserWindowWithWebContents(&contents);
+  return window && window->CanReplyFromComposer(contents);
+}
+
 struct FeedAuthority {
   std::string grant;
   std::string principal;
@@ -604,6 +612,7 @@ class ComposerDocument final
                               const std::string& loom_kind,
                               const std::string& id,
                               std::optional<FeedStarter> starter,
+                              bool blank_starter,
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
@@ -751,6 +760,7 @@ class ComposerDocument final
     FeedAuthority authority;
     base::Time deadline;
     bool is_starter;
+    bool blank_starter;
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
   };
@@ -1570,6 +1580,7 @@ void ComposerDocument::BeginFloorConversation(
     const std::string& loom_kind,
     const std::string& id,
     std::optional<FeedStarter> starter,
+    bool blank_starter,
     base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
@@ -1580,7 +1591,8 @@ void ComposerDocument::BeginFloorConversation(
   if (!session || session->IsPanel() || !window ||
       session->browser.get() != window || !active_tab || !source_contents ||
       active_tab->GetController().GetPendingEntry() || pending_feed_ ||
-      !client_.is_bound() || (!loom && active_tab != source_contents)) {
+      !client_.is_bound() || (!loom && active_tab != source_contents) ||
+      (blank_starter && !FeedComposerIsVisible(*active_tab))) {
     std::move(reply).Run(false);
     return;
   }
@@ -1601,8 +1613,8 @@ void ComposerDocument::BeginFloorConversation(
   pending_feed_.emplace(PendingFeedConversation{
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
-      base::Time::Now() + kReplyWindow, starter.has_value(), std::move(reply),
-      std::nullopt});
+      base::Time::Now() + kReplyWindow, starter.has_value(), blank_starter,
+      std::move(reply), std::nullopt});
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -1623,7 +1635,8 @@ void ComposerDocument::BeginFloorConversation(
   } else if (starter) {
     client_->OnFeedQuickStart(
         pending.id.ToString(), starter->mode, tab_revision_.ToString(),
-        pending.authority.principal, pending.authority.workspace, expiry);
+        pending.authority.principal, pending.authority.workspace, expiry,
+        pending.blank_starter);
   } else {
     client_->OnFeedConversation(
         pending.id.ToString(), id, tab_revision_.ToString(),
@@ -1654,7 +1667,8 @@ void ComposerDocument::BeginCapturedAsk(
       base::UnguessableToken::Create(), tab_revision_,
       source.GetPrimaryMainFrame()->GetWeakDocumentPtr(), false,
       std::move(*authority), base::Time::Now() + kReplyWindow,
-      /*is_starter=*/false, std::move(reply), capture_request});
+      /*is_starter=*/false, /*blank_starter=*/false, std::move(reply),
+      capture_request});
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -1801,11 +1815,14 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   auto* window = !source ? nullptr
                  : pending_feed_->loom ? ForegroundConversationWindow(*source)
                                        : ForegroundFeedWindow(*source);
+  auto* active_tab = ActiveTab();
   const bool current = accepted && session && !session->IsPanel() && window &&
                        session->browser.get() == window &&
                        pending_feed_->tab_revision == tab_revision_ &&
                        base::Time::Now() < pending_feed_->deadline &&
-                       LiveFeedAuthority(*window) == pending_feed_->authority;
+                       LiveFeedAuthority(*window) == pending_feed_->authority &&
+                       (!pending_feed_->blank_starter ||
+                        (active_tab && FeedComposerIsVisible(*active_tab)));
   base::RepeatingCallback<bool()> focus;
   if (current &&
       (pending_feed_->is_starter || IsPanelSearchConversationHost(*source))) {
@@ -2843,11 +2860,13 @@ void SelectFloorConversation(content::RenderFrameHost& source,
     return;
   }
   owner->second->select_conversation.Run(source, loom_kind, id, std::nullopt,
-                                          std::move(reply));
+                                         /*blank_starter=*/false,
+                                         std::move(reply));
 }
 
 void RequestFeedStarter(content::RenderFrameHost& source,
                         FeedStarter starter,
+                        bool blank,
                         base::OnceCallback<void(bool)> reply) {
   auto* window = ForegroundFeedWindow(source);
   const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
@@ -2857,7 +2876,8 @@ void RequestFeedStarter(content::RenderFrameHost& source,
     return;
   }
   owner->second->select_conversation.Run(source, std::string(), std::string(),
-                                          std::move(starter), std::move(reply));
+                                         std::move(starter), blank,
+                                         std::move(reply));
 }
 
 }  // namespace
@@ -2921,6 +2941,7 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
+                        bool blank,
                         base::OnceCallback<void(bool)> reply) {
   std::optional<mojom::ComposerMode> starter;
   if (mode == "do") {
@@ -2932,7 +2953,7 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
     std::move(reply).Run(false);
     return;
   }
-  RequestFeedStarter(source, {*starter, std::nullopt}, std::move(reply));
+  RequestFeedStarter(source, {*starter, std::nullopt}, blank, std::move(reply));
 }
 
 void OpenFeedDraft(content::RenderFrameHost& source,
@@ -2945,7 +2966,8 @@ void OpenFeedDraft(content::RenderFrameHost& source,
     std::move(reply).Run(false);
     return;
   }
-  RequestFeedStarter(source, {mojom::ComposerMode::kDo, text}, std::move(reply));
+  RequestFeedStarter(source, {mojom::ComposerMode::kDo, text}, /*blank=*/false,
+                     std::move(reply));
 }
 
 void RegisterComposerContents(

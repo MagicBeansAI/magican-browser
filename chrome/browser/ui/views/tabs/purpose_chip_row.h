@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_TABS_PURPOSE_CHIP_ROW_H_
 #define CHROME_BROWSER_UI_VIEWS_TABS_PURPOSE_CHIP_ROW_H_
 
+#include <string>
 #include <vector>
 
 #include "base/memory/raw_ptr.h"
@@ -24,9 +25,12 @@ void FoldBackgroundPurposeGroups(TabStripModel& model);
 // Stable for the purpose-overview browser test. Not a command id.
 inline constexpr int kPurposeChipRowViewId = 90413013;
 
-// Chips for background purposes. Sits in the tab-strip region, beside the
-// strip, and does not replace a tab or the wheel chip. A click opens the
-// packaged tab overview. It does not confirm Loose and it does not discard.
+// Named purpose groups for the tabs rail. Sits in the tab-strip region, beside
+// the strip, and does not replace a tab or the wheel chip. The vertical rail
+// draws a Purposes header, each group with its count, then the current
+// purpose's name above that purpose's tabs. A click on the current group opens
+// the packaged tab overview. A click on another group activates its first tab.
+// It does not confirm Loose and it does not discard.
 class PurposeChipRow : public views::View, public TabStripModelObserver {
   METADATA_HEADER(PurposeChipRow, views::View)
 
@@ -46,6 +50,10 @@ class PurposeChipRow : public views::View, public TabStripModelObserver {
 
  private:
   void Rebuild();
+  void AddSectionHeader(const std::u16string& title,
+                        const std::u16string& tail);
+  void AddGroupRow(const purposes::PurposeGroup& group);
+  void SelectGroup(purposes::PurposeChipKind kind, const std::string& group_id);
   void OpenOverview();
 
   raw_ptr<BrowserView> browser_view_ = nullptr;

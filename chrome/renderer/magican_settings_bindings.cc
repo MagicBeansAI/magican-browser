@@ -69,6 +69,8 @@ constexpr char kCreateBridge[] = R"js(
           invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
         host.feedOpenDraft = text =>
           invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
+        host.feedComposeRequest = () =>
+          invoke('feedComposeRequest', {}).then(reply => reply.ok === true);
       }
       if (welcomeCandidate || workspaceCandidate) {
         host.openLoomRoom = (session, thread) => {

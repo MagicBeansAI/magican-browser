@@ -701,7 +701,7 @@ void BrowserAutomationHost::StartWheel() {
   wheel_controller_ = std::make_unique<wheel::WheelController>(
       registry_,
       base::BindRepeating(&BrowserAutomationHost::SendExecutionControl,
-                          base::Unretained(this)),
+                          base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
                           base::Unretained(this)));
   wheel::SetWheelStateProvider(wheel_controller_.get());
@@ -992,11 +992,12 @@ bool BrowserAutomationHost::RequestExecutionControl(
     return wheel_controller_->RequestResume(*source_tab, lane, execution_id);
   }
   return SendExecutionControl(
-      lane, execution_id, *parsed,
+      /*from_wheel=*/false, lane, execution_id, *parsed,
       base::Uuid::GenerateRandomV4().AsLowercaseString());
 }
 
-bool BrowserAutomationHost::SendExecutionControl(std::string_view lane,
+bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
+                                                 std::string_view lane,
                                                  std::string_view execution_id,
                                                  ExecutionControlAction action,
                                                  std::string_view request_id) {
@@ -1007,7 +1008,8 @@ bool BrowserAutomationHost::SendExecutionControl(std::string_view lane,
   }
   return SendControlEvent(
       "Magican.executionControlRequested",
-      ExecutionControlParams(request_id, lane, execution_id, action));
+      ExecutionControlParams(request_id, lane, execution_id, action,
+                             from_wheel));
 }
 
 std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
