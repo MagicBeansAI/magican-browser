@@ -134,11 +134,54 @@ const voicePreview = Object.freeze({
   },
 });
 
+// Only the three scope fields cross the bridge. The engine verifies the
+// opaque scope_id against the browser's setup session.
+function dropScope(scope) {
+  return {
+    engine_id: scope?.engine_id,
+    setup_id: scope?.setup_id,
+    scope_id: scope?.scope_id,
+  };
+}
+
+// Tab offer ids come from `status`. The browser binds each chosen id to its
+// exact tab document before any page data reaches the engine.
+const firstDrop = Object.freeze({
+  status: (scope, requestId) => invoke(
+      'firstDropStatus',
+      requestId === undefined ?
+          {scope: dropScope(scope)} :
+          {scope: dropScope(scope), request_id: requestId}),
+  submit(request) {
+    const args = {
+      scope: dropScope(request?.scope),
+      request_id: request?.request_id,
+      text: request?.text,
+    };
+    if (Array.isArray(request?.page_offer_ids)) {
+      args.page_offer_ids = [...request.page_offer_ids];
+    } else if (request?.page_offer_id !== undefined) {
+      args.page_offer_id = request.page_offer_id;
+    }
+    return invoke('firstDropSubmit', args);
+  },
+  async open(receipt) {
+    await invoke('firstDropOpen', {
+      scope: dropScope(receipt?.scope),
+      request_id: receipt?.request_id,
+      task_id: receipt?.task_id,
+    });
+  },
+  connectedApps: scope =>
+      invoke('firstDropConnectedApps', {scope: dropScope(scope)}),
+});
+
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
     speech,
     voicePreview,
+    firstDrop,
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
       const listener = addWebUiListener(
