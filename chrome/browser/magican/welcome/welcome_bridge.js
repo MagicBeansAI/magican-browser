@@ -138,7 +138,10 @@ const voicePreview = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
-    join: Object.freeze({findEngine: () => invoke('findJoinEngine')}),
+    join: Object.freeze({
+      findEngine: () => invoke('findJoinEngine'),
+      checkApproval: () => invoke('checkJoinApproval'),
+    }),
     speech,
     voicePreview,
     getAppearance: () => invoke('getAppearance'),
@@ -150,13 +153,15 @@ Object.defineProperty(window, 'magicanWelcome', {
     setAppearance: (theme, autoFamily) =>
         invoke('setAppearance', {theme, autoFamily}),
     getSystemChecks: async () => (await setup.getSnapshot()).host,
-    beginSignIn: request => setup.continueStep({...request, step_id: 'account'}),
+    beginSignIn: request =>
+        setup.continueStep({...request, step_id: 'account'}),
     requestPermission: request => invoke('requestPermission', request),
     openStorageSettings: () => invoke('openStorageSettings'),
     getPermissionStatus: () => invoke('getPermissionStatus'),
     autoCheckPermissions: Object.freeze(['mic', 'disk']),
     restartCuaDriver: () => invoke('restartCuaDriver'),
-    openPermissionSettings: permission => invoke('openPermissionSettings', {permission}),
+    openPermissionSettings: permission =>
+        invoke('openPermissionSettings', {permission}),
     checkPermission: permission => invoke('checkPermission', {permission}),
   }),
 });

@@ -21,6 +21,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
@@ -28,6 +29,7 @@
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -93,6 +95,68 @@ bool IsOneOf(const base::Value* value,
     }
   }
   return false;
+}
+
+struct JoinApproval {
+  std::string request_id;
+  std::string state;
+};
+
+bool IsJoinApprovalId(std::string_view id) {
+  constexpr std::string_view kPrefix = "desktop-join-";
+  return id.size() == kPrefix.size() + 64 && id.starts_with(kPrefix) &&
+         base::ContainsOnlyChars(id.substr(kPrefix.size()), "0123456789abcdef");
+}
+
+std::optional<JoinApproval> FetchJoinApproval(edge::EdgeSyncPipeAccess access,
+                                              std::string request_id) {
+  constexpr std::string_view kJoinPath = "/api/magician/v2/devices/me/join";
+  if (!access.lease || !access.lease->IsLive() ||
+      (!request_id.empty() && !IsJoinApprovalId(request_id))) {
+    return std::nullopt;
+  }
+  const auto& origin = access.lease->effective_origin();
+  if (!origin.SchemeIs("http") || origin.host() != "127.0.0.1") {
+    return std::nullopt;
+  }
+  const bool begin = request_id.empty();
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  if (!transport) {
+    return std::nullopt;
+  }
+  credential::OutboundHttp request;
+  request.method = begin ? "POST" : "GET";
+  std::string path(kJoinPath);
+  if (!begin) {
+    path += "/" + request_id;
+  }
+  request.url = origin.Resolve(path).spec();
+  request.headers = {{"Authorization", "Bearer " + access.bearer},
+                     {"X-Magician-Device-Id", access.device_id}};
+  auto reply = transport->Send(request);
+  if (!reply.has_value() || !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  if (!begin && reply->status == 404) {
+    return JoinApproval{std::move(request_id), "expired"};
+  }
+  if (reply->status != 200 || reply->body.size() > 4096) {
+    return std::nullopt;
+  }
+  const auto body =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* state = body ? body->FindString("state") : nullptr;
+  const auto* id = body ? body->FindString("request_id") : nullptr;
+  if (begin && state && *state == "already_linked" && !id) {
+    return JoinApproval{{}, *state};
+  }
+  if (!body || !id || !IsJoinApprovalId(*id) || (!begin && request_id != *id) ||
+      !IsOneOf(body->Find("state"),
+               {"pending", "allowed", "denied", "expired"})) {
+    return std::nullopt;
+  }
+  return JoinApproval{*id, *state};
 }
 
 bool IsSequence(const base::Value* value) {
@@ -237,6 +301,9 @@ bool IsReachRequest(const base::DictValue& args) {
 }
 
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (operation == "checkJoinApproval") {
+    return args.empty();
+  }
   if (operation == "enableReach") {
     return IsReachRequest(args);
   }
@@ -609,6 +676,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void OnJavascriptDisallowed() override {
     weak_factory_.InvalidateWeakPtrs();
+    join_approval_pending_ = false;
+    join_approval_access_.reset();
+    join_approval_id_.clear();
     setup_read_pending_ = false;
     setup_write_pending_ = false;
     permission_read_pending_ = false;
@@ -665,6 +735,109 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  base::DictValue().Set("code", code).Set("message", message)));
   }
 
+  static bool SameJoinAccess(const edge::EdgeSyncPipeAccess& original,
+                             const edge::EdgeSyncPipeAccess& current) {
+    return original.lease && original.lease == current.lease &&
+           original.lease->IsLive() &&
+           original.device_id == current.device_id &&
+           original.bearer == current.bearer;
+  }
+
+  void HandleJoinApproval(const base::Value& callback_id,
+                          bool begin,
+                          Profile& profile,
+                          content::RenderFrameHost& frame,
+                          content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to check this Mac’s pairing.");
+      return;
+    }
+    if (join_approval_pending_) {
+      ReplyError(callback_id, "join_busy", "Wait for the current join check.");
+      return;
+    }
+    if (begin && !frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Join your Magican in Welcome.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (begin) {
+      join_approval_id_.clear();
+      join_approval_access_.reset();
+    }
+    if (!access ||
+        (!begin && (join_approval_id_.empty() || !join_approval_access_ ||
+                    !SameJoinAccess(*join_approval_access_, *access)))) {
+      base::Value value =
+          begin ? base::Value(base::DictValue().Set("found", false))
+                : base::Value("expired");
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", std::move(value)));
+      return;
+    }
+    join_approval_pending_ = true;
+    auto fetch = base::BindOnce(&FetchJoinApproval, *access, join_approval_id_);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinApproval,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), begin, std::move(*access));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      join_approval_pending_ = false;
+      ReplyError(callback_id, "join_unavailable", "Could not check this Mac.");
+    }
+  }
+
+  void FinishJoinApproval(content::WeakDocumentPtr document,
+                          base::Value callback_id,
+                          bool begin,
+                          edge::EdgeSyncPipeAccess requested,
+                          std::optional<JoinApproval> approval) {
+    join_approval_pending_ = false;
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!IsJavascriptAllowed() || !frame || !contents ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* service = edge::GetEdgeSettingsService(*profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SameJoinAccess(requested, *current) || !approval) {
+      ReplyError(callback_id, "join_unavailable",
+                 "Could not check this Mac. Check the pairing and try again.");
+      return;
+    }
+    base::Value value;
+    if (begin) {
+      const bool already_linked = approval->state == "already_linked";
+      if (!already_linked) {
+        join_approval_id_ = std::move(approval->request_id);
+        join_approval_access_ = std::move(current);
+      }
+      value = base::Value(base::DictValue()
+                              .Set("found", true)
+                              .Set("alreadyLinked", already_linked));
+    } else {
+      value = base::Value(approval->state);
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(value)));
+  }
+
   void Invoke(const base::ListValue& values) {
     auto* contents = web_ui()->GetWebContents();
     auto* frame = web_ui()->GetRenderFrameHost();
@@ -704,23 +877,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (operation == "findJoinEngine") {
-      if (url != GURL(kWelcomeUrl) ||
-          contents->GetController().GetPendingEntry()) {
-        ReplyError(values[0], "wrong_surface",
-                   "Open Welcome to check this Mac’s pairing.");
-        return;
-      }
-      auto* edge_service = edge::GetEdgeSettingsService(*profile);
-      const bool already_linked =
-          edge_service && edge_service->HasLivePairedIrohRoute();
-      auto value = base::DictValue().Set("found", already_linked);
-      if (already_linked) {
-        value.Set("alreadyLinked", true);
-      }
-      ResolveJavascriptCallback(
-          values[0],
-          base::DictValue().Set("ok", true).Set("value", std::move(value)));
+    if (operation == "findJoinEngine" || operation == "checkJoinApproval") {
+      HandleJoinApproval(values[0], operation == "findJoinEngine", *profile,
+                         *frame, *contents);
       return;
     }
     if (operation == "openPermissionSettings") {
@@ -1106,6 +1265,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
   bool setup_read_pending_ = false;
+  bool join_approval_pending_ = false;
+  std::string join_approval_id_;
+  std::optional<edge::EdgeSyncPipeAccess> join_approval_access_;
   std::optional<uint64_t> credit_restart_route_;
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
