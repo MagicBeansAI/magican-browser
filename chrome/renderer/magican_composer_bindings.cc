@@ -1110,6 +1110,14 @@ void ComposerBindings::ResolvePageContext(
   value.Set("canonicalUrl", context->canonical_url);
   value.Set("ogUrl", context->og_url);
   value.Set("otherTabs", std::move(tabs));
+  if (const auto& pick = context->picked_element) {
+    value.Set("elementOnly", true);
+    value.Set("pickedElement", base::DictValue()
+                                   .Set("frameUrl", pick->frame_url)
+                                   .Set("tag", pick->tag)
+                                   .Set("selector", pick->selector)
+                                   .Set("text", pick->text));
+  }
   Call(reply, {}, base::Value(std::move(value)));
 }
 
@@ -1277,6 +1285,10 @@ void ComposerBindings::OnStudioDraft(const std::string& request_id,
                                          .Set("principal", principal)
                                          .Set("workspace", workspace))
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnPreviewElementPicked(const std::string& tab_revision) {
+  Call(listener_, "previewElementPicked", base::Value(tab_revision));
 }
 
 void ComposerBindings::OnFeedConversationCancelled(

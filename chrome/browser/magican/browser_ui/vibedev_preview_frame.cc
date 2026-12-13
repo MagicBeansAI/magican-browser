@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <optional>
@@ -17,11 +18,16 @@
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
+#include "base/values.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/frame_tree_node_id.h"
@@ -44,6 +50,78 @@ namespace {
 constexpr std::string_view kFramePath = "/_magican/vibedev-preview/";
 constexpr base::TimeDelta kCheckInterval = base::Seconds(3);
 constexpr base::TimeDelta kProofLifetime = base::Seconds(8);
+constexpr base::TimeDelta kPickTimeout = base::Seconds(2);
+constexpr size_t kMaxSelectorBytes = 200;
+constexpr size_t kMaxTextBytes = 512;
+
+// The trusted Stage intercepts the pick click. Run a fixed hit test in an
+// isolated world of the admitted child. Do not call code supplied by the
+// preview or collect attributes, form values, or a subtree's text.
+constexpr std::string_view kPickElement = R"JS(
+  const hit = document.elementFromPoint(
+      Math.min(x * innerWidth, innerWidth - 1),
+      Math.min(y * innerHeight, innerHeight - 1));
+  const safeTag = /^[a-z][a-z0-9-]{0,31}$/;
+  if (!hit || !document.body?.contains(hit) || hit === document.body ||
+      hit.closest('input, textarea, select, option, iframe, object, embed, ' +
+                  '[contenteditable], [data-private], [data-sensitive], ' +
+                  '[aria-hidden=true], [hidden], [inert]')) return null;
+  const parts = [];
+  let target = hit;
+  while (target !== document.body) {
+    const name = target.localName;
+    const style = getComputedStyle(target);
+    if (!safeTag.test(name) || parts.length === 10 ||
+        style.visibility !== 'visible' || Number(style.opacity) === 0) {
+      return null;
+    }
+    let rank = 1;
+    let examined = 0;
+    for (let before = target.previousElementSibling;
+         before; before = before.previousElementSibling) {
+      if (++examined > 128) return null;
+      if (before.localName === name) ++rank;
+    }
+    parts.unshift(name + ':nth-of-type(' + rank + ')');
+    target = target.parentElement;
+  }
+  const selector = 'body > ' + parts.join(' > ');
+  if (selector.length > 200) return null;
+  let text = '';
+  for (let i = 0; i < Math.min(hit.childNodes.length, 24); ++i) {
+    const node = hit.childNodes[i];
+    if (node.nodeType !== Node.TEXT_NODE || !node.length) continue;
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, Math.min(node.length, 512 - text.length));
+    if (range.getClientRects().length) text += range.toString() + ' ';
+    if (text.length >= 512) break;
+  }
+  return { tag: hit.localName, selector, text: text.slice(0, 512) };
+)JS";
+
+std::optional<VibeDevPickedElement> DecodePick(const GURL& frame,
+                                              base::Value value) {
+  const auto* dict = value.GetIfDict();
+  const auto* tag = dict ? dict->FindString("tag") : nullptr;
+  const auto* selector = dict ? dict->FindString("selector") : nullptr;
+  const auto* text = dict ? dict->FindString("text") : nullptr;
+  constexpr auto kLower = "abcdefghijklmnopqrstuvwxyz";
+  constexpr auto kSelectorChars =
+      "abcdefghijklmnopqrstuvwxyz0123456789:()-> ";
+  if (!tag || tag->empty() || tag->size() > 32 ||
+      !base::ContainsOnlyChars(std::string_view(*tag).substr(0, 1), kLower) ||
+      !base::ContainsOnlyChars(*tag, "abcdefghijklmnopqrstuvwxyz0123456789-") ||
+      !selector || !selector->starts_with("body > ") ||
+      selector->size() > kMaxSelectorBytes ||
+      !base::ContainsOnlyChars(*selector, kSelectorChars) || !text ||
+      text->size() > 4 * kMaxTextBytes) {
+    return std::nullopt;
+  }
+  return VibeDevPickedElement{
+      url::Origin::Create(frame).GetURL().spec(), *tag, *selector,
+      std::string(base::TruncateUTF8ToByteSize(*text, kMaxTextBytes))};
+}
 
 bool IsFrameUrl(const GURL& url) {
   return chrome::IsPackagedMagicanUiUrl(url) &&
@@ -77,6 +155,9 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
     IssuedFrames().erase(wrapper_);
     if (waiting_navigation_) {
       std::move(waiting_navigation_).Run(false);
+    }
+    if (pending_pick_) {
+      std::move(pending_pick_).Run(false);
     }
   }
 
@@ -169,6 +250,12 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
       return false;
     }
     if (child_slot_) {
+      if (child_slot_ == slot) {
+        // A request or redirect has begun; neither a prior pick nor an
+        // outstanding hit test may be reused for the next document.
+        selection_.reset();
+        child_navigation_ = base::UnguessableToken::Create();
+      }
       return child_slot_ == slot;
     }
     const auto& initiator = navigation.GetInitiatorFrameToken();
@@ -179,6 +266,42 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
     }
     child_slot_ = slot;
     return true;
+  }
+
+  void Pick(double x, double y, base::OnceCallback<void(bool)> done) {
+    auto* child = LiveChild();
+    if (!child || pending_pick_ || !std::isfinite(x) || !std::isfinite(y) ||
+        x < 0 || x > 1 || y < 0 || y > 1) {
+      std::move(done).Run(false);
+      return;
+    }
+    selection_.reset();
+    pending_pick_ = std::move(done);
+    pick_ = base::UnguessableToken::Create();
+    pick_timeout_.Start(
+        FROM_HERE, kPickTimeout,
+        base::BindOnce(&PreviewFrame::FinishPick, weak_factory_.GetWeakPtr(),
+                       pick_, child_navigation_, content::WeakDocumentPtr(),
+                       GURL(), base::Value()));
+    const auto js = base::StrCat(
+        {"((x, y) => {", kPickElement, "})(", base::NumberToString(x), ",",
+         base::NumberToString(y), ")"});
+    child->ExecuteJavaScriptInIsolatedWorld(
+        base::ASCIIToUTF16(js),
+        base::BindOnce(&PreviewFrame::FinishPick, weak_factory_.GetWeakPtr(),
+                       pick_, child_navigation_, child->GetWeakDocumentPtr(),
+                       child->GetLastCommittedURL()),
+        ISOLATED_WORLD_ID_CHROME_INTERNAL);
+  }
+
+  std::optional<VibeDevPickedElement> ReadSelection() const {
+    auto* child = LiveChild();
+    if (!child || !selection_ ||
+        selection_->child.AsRenderFrameHostIfValid() != child ||
+        selection_->url != child->GetLastCommittedURL()) {
+      return std::nullopt;
+    }
+    return selection_->element;
   }
 
   void CheckListener(base::OnceCallback<void(bool)> reply) {
@@ -219,6 +342,50 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
   friend class content::DocumentUserData<PreviewFrame>;
   explicit PreviewFrame(content::RenderFrameHost* owner)
       : DocumentUserData(owner) {}
+
+  content::RenderFrameHost* LiveChild() const {
+    if (!IsLive() || !wrapper_slot_ || !child_slot_) {
+      return nullptr;
+    }
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    if (!contents || contents->GetController().GetPendingEntry()) {
+      return nullptr;
+    }
+    auto* wrapper = contents->UnsafeFindFrameByFrameTreeNodeId(*wrapper_slot_);
+    auto* child = contents->UnsafeFindFrameByFrameTreeNodeId(*child_slot_);
+    if (!wrapper || wrapper->GetParent() != &render_frame_host() ||
+        wrapper->GetLastCommittedURL() != wrapper_ || !child ||
+        child->GetParent() != wrapper || !child->IsActive() ||
+        child->IsErrorDocument() || !child->IsCredentialless() ||
+        !child->GetPendingCommitCrossDocumentNavigations().empty() ||
+        !child->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+        !child->GetLastCommittedOrigin().IsSameOriginWith(endpoint_)) {
+      return nullptr;
+    }
+    return child;
+  }
+
+  void FinishPick(base::UnguessableToken pick,
+                  base::UnguessableToken child_navigation,
+                  content::WeakDocumentPtr document,
+                  GURL url,
+                  base::Value value) {
+    if (!pending_pick_ || pick_ != pick) {
+      return;
+    }
+    pick_timeout_.Stop();
+    auto* child = LiveChild();
+    if (child && child_navigation_ == child_navigation &&
+        document.AsRenderFrameHostIfValid() == child &&
+        child->GetLastCommittedURL() == url) {
+      if (auto element = DecodePick(url, std::move(value))) {
+        selection_ = Selection{std::move(document), std::move(url),
+                               std::move(*element)};
+      }
+    }
+    std::move(pending_pick_).Run(selection_.has_value());
+  }
 
   bool HasWrapperSlot() const {
     auto* contents =
@@ -265,6 +432,8 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
     pending_ = false;
     poll_.Stop();
     expiry_.Stop();
+    pick_timeout_.Stop();
+    selection_.reset();
     weak_factory_.InvalidateWeakPtrs();
     const GURL retired = std::exchange(wrapper_, GURL());
     const auto slot = std::exchange(wrapper_slot_, std::nullopt);
@@ -298,7 +467,16 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
     if (waiting_navigation_) {
       std::move(waiting_navigation_).Run(false);
     }
+    if (pending_pick_) {
+      std::move(pending_pick_).Run(false);
+    }
   }
+
+  struct Selection {
+    content::WeakDocumentPtr child;
+    GURL url;
+    VibeDevPickedElement element;
+  };
 
   GURL wrapper_;
   GURL endpoint_;
@@ -309,6 +487,11 @@ class PreviewFrame final : public content::DocumentUserData<PreviewFrame> {
   base::RepeatingCallback<bool()> scope_current_;
   base::RepeatingCallback<bool()> listener_current_;
   base::OnceCallback<void(bool)> waiting_navigation_;
+  base::UnguessableToken child_navigation_ = base::UnguessableToken::Create();
+  base::UnguessableToken pick_;
+  std::optional<Selection> selection_;
+  base::OnceCallback<void(bool)> pending_pick_;
+  base::OneShotTimer pick_timeout_;
   bool pending_ = false;
   base::RepeatingTimer poll_;
   base::OneShotTimer expiry_;
@@ -457,6 +640,24 @@ std::optional<content::URLDataSource::HtmlDocument> ReadVibeDevPreviewFrame(
   auto* grant = IsFrameUrl(url) ? FindFrame(url) : nullptr;
   return grant && grant->CanServe(context) ? std::optional(grant->Document())
                                            : std::nullopt;
+}
+
+void PickVibeDevPreviewElement(content::RenderFrameHost& owner,
+                               double x,
+                               double y,
+                               base::OnceCallback<void(bool)> done) {
+  auto* grant = PreviewFrame::GetForCurrentDocument(&owner);
+  if (!grant) {
+    std::move(done).Run(false);
+    return;
+  }
+  grant->Pick(x, y, std::move(done));
+}
+
+std::optional<VibeDevPickedElement> ReadVibeDevPickedElement(
+    content::RenderFrameHost& owner) {
+  auto* grant = PreviewFrame::GetForCurrentDocument(&owner);
+  return grant ? grant->ReadSelection() : std::nullopt;
 }
 
 void MaybeAddVibeDevPreviewFrameThrottle(

@@ -156,12 +156,22 @@ struct ComposerContextTab {
   string title;
 };
 
+struct ComposerPickedElement {
+  string frame_url;
+  string tag;
+  string selector;
+  string text;
+};
+
 struct ComposerPageContext {
   string revision;
   chrome.mojom.ThreadBindingSnapshot page;
   string canonical_url;
   string og_url;
   array<ComposerContextTab> other_tabs;
+  // Only a picked element was admitted. The page only names the pick's
+  // origin and owning tab and conveys no full-page context authority.
+  ComposerPickedElement? picked_element;
 };
 
 // The front tab's visible surface, for the "+ Context" capture chip. JPEG,
@@ -240,6 +250,9 @@ interface ComposerClient {
   OnStudioDraft(string request_id, string text, string studio_url,
                 string tab_revision, string principal, string workspace,
                 int64 expires_at_ms, string context_json);
+  // A gesture in the active verified Studio chose an element. Read it
+  // through ReadPageContext, which checks the frame again.
+  OnPreviewElementPicked(string tab_revision);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -376,6 +389,7 @@ interface StudioReplyHost {
   Focus() => (bool accepted);
   // Context contains only the displayed seed and staged upload references.
   TransferDraft(string text, string context_json) => (bool accepted);
+  PickPreviewElement(double x, double y) => (bool accepted);
 };
 
 // Browser-owned relay for the current isolated app document. The renderer

@@ -405,9 +405,13 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
     auto transfer = NativeFunction(
         isolate, context,
         base::BindRepeating(&FeedFirstBindings::TransferStudioDraft, weak));
-    if (focus.IsEmpty() || transfer.IsEmpty() ||
+    auto pick = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::PickStudioPreviewElement, weak));
+    if (focus.IsEmpty() || transfer.IsEmpty() || pick.IsEmpty() ||
         !SetProperty(context, host_object, "focusBar", focus) ||
-        !SetProperty(context, host_object, "transferStudioDraft", transfer)) {
+        !SetProperty(context, host_object, "transferStudioDraft", transfer) ||
+        !SetProperty(context, host_object, "pickStudioPreviewElement", pick)) {
       return false;
     }
   }
@@ -652,6 +656,30 @@ void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
   }
   studio_reply_->TransferDraft(
       text, context_json,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
+void FeedFirstBindings::PickStudioPreviewElement(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  double x;
+  double y;
+  if (arguments->Length() != 2 || !arguments->GetNext(&x) ||
+      !arguments->GetNext(&y) || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->PickPreviewElement(
+      x, y,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                          weak_factory_.GetWeakPtr(),

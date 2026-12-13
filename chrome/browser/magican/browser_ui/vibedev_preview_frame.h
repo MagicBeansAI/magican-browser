@@ -37,6 +37,23 @@ std::optional<content::URLDataSource::HtmlDocument> ReadVibeDevPreviewFrame(
     const GURL& url,
     content::BrowserContext* context);
 
+struct VibeDevPickedElement {
+  std::string frame_url;
+  std::string tag;
+  std::string selector;
+  std::string text;
+};
+
+// Only called from the trusted Studio host after consuming a user gesture.
+// The point is relative to the viewport of the browser-owned preview.
+void PickVibeDevPreviewElement(content::RenderFrameHost& owner,
+                               double x,
+                               double y,
+                               base::OnceCallback<void(bool)> done);
+
+std::optional<VibeDevPickedElement> ReadVibeDevPickedElement(
+    content::RenderFrameHost& owner);
+
 void MaybeAddVibeDevPreviewFrameThrottle(
     content::NavigationThrottleRegistry& registry);
 
