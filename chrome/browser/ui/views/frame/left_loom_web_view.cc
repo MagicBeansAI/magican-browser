@@ -55,6 +55,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/frame/custom_corners_background.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
+#include "chrome/browser/ui/views/frame/shadow_frame_view.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -174,6 +175,7 @@ class LeftLoomWebView : public views::WebView,
     return show_loading_skeleton_;
   }
   void OnPaint(gfx::Canvas* canvas) override;
+  void Layout(PassKey) override;
   void OnThemeChanged() override {
     views::WebView::OnThemeChanged();
     PublishPresentation();
@@ -261,6 +263,8 @@ class LeftLoomWebView : public views::WebView,
         .trailing = true,
     });
     const float radius = chrome->default_radius();
+    shadow_frame_->SetShadowCornerRadius(chrome->default_radius());
+    shadow_frame_->SetShadowVisible(peek_progress > 0.0);
     if (holder()->native_view()) {
       const gfx::RoundedCornersF inner_corners(
           std::max(0.0f, radius - views::Separator::kThickness));
@@ -681,6 +685,7 @@ class LeftLoomWebView : public views::WebView,
   bool needs_you_publish_pending_ = false;
   bool show_loading_skeleton_ = false;
   bool show_runs_when_ready_ = false;
+  raw_ptr<ShadowFrameView> shadow_frame_ = nullptr;
   ActiveTabObserver active_tab_observer_{*this};
   base::WeakPtrFactory<LeftLoomWebView> weak_factory_{this};
 };
@@ -697,6 +702,8 @@ LeftLoomWebView::LeftLoomWebView(
   SetBackground(std::make_unique<CustomCornersBackground>(
       *this, browser_view, CustomCornersBackground::FrameTheme(),
       CustomCornersBackground::ToolbarTheme()));
+  shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
+  shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
   SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->AddObserver(this);
@@ -709,6 +716,11 @@ LeftLoomWebView::~LeftLoomWebView() {
   if (TabStripModel* tabs = browser_->GetTabStripModel()) {
     tabs->RemoveObserver(this);
   }
+}
+
+void LeftLoomWebView::Layout(PassKey) {
+  LayoutSuperclass<views::WebView>(this);
+  shadow_frame_->SetBoundsRect(GetLocalBounds());
 }
 
 void LeftLoomWebView::BeginLoading() {
