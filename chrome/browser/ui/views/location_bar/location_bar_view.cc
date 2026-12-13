@@ -954,7 +954,7 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 14);
     host_ = AddAddressLabel(gfx::Font::Weight::BOLD, kColorOmniboxText);
     path_ = AddAddressLabel(gfx::Font::Weight::MEDIUM, kColorOmniboxTextDimmed);
-    host_->SetElideBehavior(gfx::NO_ELIDE);
+    host_->SetElideBehavior(gfx::ELIDE_TAIL);
   }
 
   void SetAddress(std::u16string_view host, std::u16string_view path) {
@@ -966,7 +966,7 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
             : u"Edit address, " + std::u16string(host) + std::u16string(path));
   }
 
-  int HostWidth() const {
+  int PreferredHostWidth() const {
     return 2 * kSidePadding + host_->GetPreferredSize().width();
   }
 
@@ -1442,7 +1442,8 @@ void LocationBarView::Layout(PassKey) {
 
   if (terminal_url_label_) {
     const bool show_url_label = magican::theme::UsesTerminalLook(browser_) &&
-                                !projected_chrome && !ShouldShowKeywordBubble();
+                                !showing_identity && !projected_chrome &&
+                                !ShouldShowKeywordBubble();
     terminal_url_label_->SetVisible(show_url_label);
     if (show_url_label) {
       leading_decorations.AddDecoration(
@@ -1600,6 +1601,12 @@ void LocationBarView::Layout(PassKey) {
   // The native omnibox reserves trailing decorations separately. In the
   // Composer identity row those same views are inside the capsule.
   gfx::Rect capsule_space = GetLocalBounds();
+  if (showing_identity) {
+    // The capsule owns the page controls above, but toolbar affordances
+    // outside it (such as Doors and No AI) have already reserved these edges.
+    capsule_space.set_x(location_bounds.x());
+    capsule_space.set_width(location_bounds.width());
+  }
   capsule_space.Inset(gfx::Insets::VH(0, std::min(8, width() / 2)));
   const int page_axis =
       composer_page_axis_.value_or(capsule_space.CenterPoint().x());
@@ -1651,10 +1658,14 @@ void LocationBarView::Layout(PassKey) {
       }
     }
     constexpr int kCapsuleInsets = 6;
+    constexpr int kPreferredMinimumAddressWidth = 96;
     gfx::Rect bounds = layout_capsule(
         adornment_width + composer_identity_->GetPreferredSize().width() +
             kCapsuleInsets,
-        adornment_width + composer_identity_->HostWidth() + kCapsuleInsets);
+        adornment_width +
+            std::min(composer_identity_->PreferredHostWidth(),
+                     kPreferredMinimumAddressWidth) +
+            kCapsuleInsets);
     const int address_width = std::max(0, bounds.width() - adornment_width);
     int x = bounds.x();
     for (auto* view : controls) {
