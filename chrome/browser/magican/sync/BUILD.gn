@@ -52,6 +52,7 @@ source_set("sync") {
     "magican_sync_transport.h",
   ]
   public_deps = [
+    ":key",
     ":prefs",
     "//base",
     "//components/sync/engine",
@@ -62,7 +63,6 @@ source_set("sync") {
   ]
   deps = [
     ":endpoint",
-    ":key",
     "//chrome/browser/profiles:profile",
     "//components/prefs",
     "//components/sync/base",

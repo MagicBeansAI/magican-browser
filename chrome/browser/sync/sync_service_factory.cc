@@ -72,7 +72,8 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Magican
 #include "chrome/browser/magican/sync/magican_sync_nudge.h"  // nogncheck
-#include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // nogncheck
+#include "chrome/browser/magican/sync/magican_sync_passphrase.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"    // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_service.h"  // nogncheck
 #endif
 #include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
@@ -82,6 +83,7 @@
 #include "components/collaboration/public/collaboration_service.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/password_manager/core/browser/sharing/password_receiver_service.h"
+#include "components/prefs/pref_service.h"
 #include "components/saved_tab_groups/public/features.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/send_tab_to_self/send_tab_to_self_sync_service.h"
@@ -90,6 +92,7 @@
 #include "components/sync/base/features.h"
 #include "components/sync/base/sync_util.h"  // Magican
 #include "components/sync/engine/net/http_bridge.h"
+#include "components/sync/service/sync_prefs.h"
 #include "components/sync/service/sync_service_impl.h"
 #include "components/sync_preferences/pref_service_syncable.h"
 #include "components/variations/service/google_groups_manager.h"
@@ -469,6 +472,16 @@ std::unique_ptr<KeyedService> BuildSyncService(
         magican::sync::CreateTransportFactory(
             *profile, syncer::MakeUserAgentForSync(chrome::GetChannel()));
     magican_sync_enabled = !init_params.create_magican_sync_transport.is_null();
+    if (magican_sync_enabled &&
+        !profile->GetPrefs()
+             ->GetDict(magican::sync::kPairedBookmarkJoinPref)
+             .empty()) {
+      // A previous attempt could have persisted Chromium's selected types
+      // before completing its merge. Start this attempt with no user types.
+      prefs.SetSelectedTypesForSyncingUser(
+          /*keep_everything_synced=*/false,
+          syncer::UserSelectableTypeSet::All(), {});
+    }
   }
 #endif
   // Magican: end
