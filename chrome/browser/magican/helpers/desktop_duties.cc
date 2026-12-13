@@ -546,7 +546,8 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   {
     base::AutoLock lock(registration.lock);
     auto& current = notch_only ? registration.notch_queue : registration.queue;
-    if (current && current != queue && registration.badge_owner == current) {
+    const auto& other = notch_only ? registration.queue : registration.notch_queue;
+    if (current && current != queue && other != current && registration.badge_owner == current) {
       ui = registration.ui;
       badge = registration.completion_badge;
       registration.badge_owner = nullptr;

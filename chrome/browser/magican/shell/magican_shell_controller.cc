@@ -1166,6 +1166,7 @@ void MagicanShellController::OnTrayMenuClosed() {
 #if BUILDFLAG(IS_MAC)
 void MagicanShellController::SetNotchCompletionBadge(bool visible) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (visible && (!profile_ || !status_icon_)) return;
   if (notch_completion_badge_ == visible) return;
   notch_completion_badge_ = visible;
   ApplyPendingApprovalCount();
