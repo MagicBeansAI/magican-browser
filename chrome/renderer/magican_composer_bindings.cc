@@ -1240,12 +1240,14 @@ void ComposerBindings::OnStudioDraft(const std::string& request_id,
                                      const std::string& tab_revision,
                                      const std::string& principal,
                                      const std::string& workspace,
-                                     int64_t expires_at_ms) {
+                                     int64_t expires_at_ms,
+                                     const std::string& context_json) {
   Call(listener_, "studioDraft",
        base::Value(base::DictValue()
                        .Set("requestId", request_id)
                        .Set("text", text)
                        .Set("studioUrl", studio_url)
+                       .Set("contextJson", context_json)
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()
                                          .Set("principal", principal)
