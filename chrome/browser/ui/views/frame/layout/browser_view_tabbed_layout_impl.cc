@@ -1300,8 +1300,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
         IsParentedTo(views().vertical_tab_strip_top_corner,
                      views().browser_view)) {
       // This corner joins a rail that touches the top of the frame.
-      layout.children.at(views().vertical_tab_strip_top_corner.get()).visible =
-          false;
+      layout.children.at(views().vertical_tab_strip_top_corner.get())
+          .visibility = false;
     }
   }
 

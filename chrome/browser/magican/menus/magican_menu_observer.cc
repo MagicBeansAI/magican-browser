@@ -41,6 +41,8 @@ namespace magican::menus {
 
 namespace {
 
+constexpr int kActionIconSize = 16;
+
 bool UsableProfile(content::BrowserContext* context) {
   const auto* profile = Profile::FromBrowserContext(context);
   return profile && profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
@@ -144,7 +146,8 @@ ui::ImageModel ActionIconFor(ContextMenuRow row) {
     case ContextMenuRow::kSeparator:
       return {};
   }
-  return ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon, kStarDip);
+  return ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon,
+                                        kActionIconSize);
 }
 
 void FillTabFields(content::WebContents* contents, MenuClick& click) {

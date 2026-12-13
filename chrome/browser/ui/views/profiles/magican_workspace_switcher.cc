@@ -612,7 +612,7 @@ void FinishRestoreWorkspace(std::unique_ptr<PendingWorkspaceRestore> request,
   if (!CanRestoreWorkspace(*request)) {
     return;
   }
-  if (!outcome) {
+  if (!outcome.has_value()) {
     constexpr std::array kRetryDelays = {
         base::Seconds(1), base::Seconds(2), base::Seconds(4), base::Seconds(8)};
     if (outcome.error() ==

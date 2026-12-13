@@ -1041,12 +1041,7 @@ std::optional<std::string> PendingItemFor(magican::automation::TabKey key) {
   }
   const magican::automation::LaneStatus* status =
       host->registry().observers().GetStatus(*lane);
-  if (!status ||
-      status->status != magican::automation::LaneRunStatus::kWaitingUser ||
-      !status->pending_item_id) {
-    return std::nullopt;
-  }
-  return status->pending_item_id;
+  return magican::automation::LaneObservers::ShownPendingItem(status);
 }
 
 void LeftLoomWebView::PublishNeedsYouTabs() {

@@ -6761,6 +6761,7 @@ void BrowserView::AddedToWidget() {
   layout_views.left_loom_rail = left_loom_rail_;
   layout_views.left_loom_resize = left_loom_resize_;
   layout_views.left_loom_move_panel = left_loom_move_panel_;
+  // Post-layout records the applied rail reservation on this coordinator.
   layout_views.left_loom_coordinator = left_loom_coordinator_.get();
   layout_views.vertical_tab_strip_region_view = vertical_tab_strip_region_view_;
   layout_views.vertical_tab_strip_background_blur_backdrop =

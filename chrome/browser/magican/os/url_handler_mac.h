@@ -10,7 +10,11 @@
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/os/url_handler.h"
 
+#ifdef __OBJC__
 @class NSURL;
+#else
+class NSURL;
+#endif
 
 namespace magican::os {
 
