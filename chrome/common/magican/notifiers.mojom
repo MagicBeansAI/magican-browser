@@ -80,4 +80,7 @@ interface NotifiersHost {
   PauseEar(uint32 revision);
   ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
   ValidatePageContext(uint32 revision, string lease) => (bool current);
+  // Fixed read of Work for the native window's bound workspace session.
+  // An empty result means the publisher has no current scoped snapshot.
+  ReadWorkspaceRuns(uint32 revision) => (string json);
 };

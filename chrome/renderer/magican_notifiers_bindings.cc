@@ -56,6 +56,14 @@ constexpr char kInstall[] = R"js(
           invoke('readPageContext', revision, value => { clearTimeout(timer); resolve(value); });
         });
       },
+      async readWorkspaceRuns(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 5000);
+          invoke('readWorkspaceRuns', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
       validatePageContext(revision, lease) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
@@ -221,6 +229,18 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
                                                                 callback)),
                         mojom::NotifiersPageContextPtr()));
     }
+  } else if (method == "readWorkspaceRuns") {
+    uint32_t revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadWorkspaceRuns(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&NotifiersBindings::ResolveWorkspaceRuns,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(args->isolate(),
+                                                                callback)),
+                        std::string()));
+    }
   } else if (method == "validatePageContext") {
     uint32_t revision;
     std::string token;
@@ -268,6 +288,11 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
       host_->SetHitRegions(revision, coordinates, sheet_backdrop);
     }
   }
+}
+
+void NotifiersBindings::ResolveWorkspaceRuns(v8::Global<v8::Function> reply,
+                                             const std::string& json) {
+  Call(reply, base::Value(json));
 }
 
 void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {

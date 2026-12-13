@@ -13,14 +13,18 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
+#include "base/values.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
@@ -48,6 +52,11 @@
 #include "ui/views/view_targeter.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#endif
 
 namespace magican {
 
@@ -269,6 +278,80 @@ class NotifiersDocument
     std::move(reply).Run(current);
   }
 
+  void ReadWorkspaceRuns(uint32_t revision,
+                         ReadWorkspaceRunsCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    auto session = CurrentRunsSession(revision);
+    if (!session || runs_read_pending_ ||
+        base::TimeTicks::Now() < next_runs_read_) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    runs_read_pending_ = true;
+    next_runs_read_ = base::TimeTicks::Now() + base::Seconds(2);
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session) {
+                  auto response =
+                      session->Request("GET", "/api/magician/v2/work/live", {});
+                  if (!response || response->status != 200 ||
+                      response->body.size() > 512 * 1024) {
+                    return std::string();
+                  }
+                  const auto snapshot = base::JSONReader::ReadDict(
+                      response->body, base::JSON_PARSE_RFC);
+                  return snapshot && snapshot->FindList("items")
+                             ? std::move(response->body)
+                             : std::string();
+                },
+                session),
+            base::BindOnce(&NotifiersDocument::FinishWorkspaceRuns,
+                           weak_factory_.GetWeakPtr(), revision, session,
+                           std::move(posted)))) {
+      return;
+    }
+    runs_read_pending_ = false;
+    std::move(rejected).Run(std::string());
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> CurrentRunsSession(
+      uint32_t revision) {
+    if (!IsCurrent() || revision != view_->revision() ||
+        view_->GetGeometry()->presentation) {
+      return nullptr;
+    }
+    // A bound overlay may have no hit regions until its first snapshot.
+    // PageContextSource checks that the owning window is still active.
+    auto* tab = view_->PageContextSource();
+    auto* collection = GlobalBrowserCollection::GetInstance();
+    auto* window =
+        tab && collection ? collection->FindBrowserWithTab(tab) : nullptr;
+    if (!window ||
+        tab->GetBrowserContext() != render_frame_host().GetBrowserContext()) {
+      return nullptr;
+    }
+    return startup::WorkspaceSessionForWindow(*window);
+  }
+
+  void FinishWorkspaceRuns(
+      uint32_t revision,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      ReadWorkspaceRunsCallback reply,
+      std::string json) {
+    runs_read_pending_ = false;
+    if (CurrentRunsSession(revision) != session) {
+      json.clear();
+    }
+    std::move(reply).Run(std::move(json));
+  }
+#endif
+
   content::WebContents* CurrentPageSource(uint32_t revision) {
     if (!IsCurrent() || !view_->profile_publishers_allowed() ||
         revision != view_->revision() || view_->GetGeometry()->presentation ||
@@ -365,6 +448,10 @@ class NotifiersDocument
   base::TimeTicks page_expiry_;
   base::OneShotTimer page_expiry_timer_;
   std::string page_token_;
+#if BUILDFLAG(IS_MAC)
+  bool runs_read_pending_ = false;
+  base::TimeTicks next_runs_read_;
+#endif
   base::WeakPtrFactory<NotifiersDocument> weak_factory_{this};
 };
 
