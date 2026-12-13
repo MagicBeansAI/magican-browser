@@ -45,6 +45,7 @@ if (is_mac) {
       "//chrome/common:magican_features",
       "//chrome/common:magican_ui_origin",
       "//components/prefs",
+      "//components/signin/public/identity_manager",
       "//content/public/browser",
       "//ui/base",
       "//ui/events",

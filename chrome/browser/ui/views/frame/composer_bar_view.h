@@ -11,6 +11,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/geometry/rect.h"
@@ -60,10 +61,11 @@ class ComposerBarView : public views::WebView,
   void OnWebContentsLostFocus(content::RenderWidgetHost*) override;
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
+  void RecoverRenderer();
   void ResizeForContent(uint32_t height);
   void SetContentWidth(uint32_t width);
   void SetContentRegions(std::vector<mojom::ComposerDockRegionPtr> regions);
-  void FocusEditor();
+  bool FocusEditor();
   void ReportBlurIfUnfocused();
   void SetToolbarMode(mojom::ComposerMode mode,
                       mojom::ComposerMotion motion,
@@ -76,6 +78,7 @@ class ComposerBarView : public views::WebView,
   mojom::ComposerMotion motion_ = mojom::ComposerMotion::kStill;
   bool can_glance_ = false;
   gfx::Rect address_anchor_;
+  base::TimeTicks last_renderer_recovery_;
   base::RepeatingCallback<void(bool)> ready_;
   base::RepeatingClosure toolbar_changed_;
   std::unique_ptr<ComposerPageViewport> page_viewport_;

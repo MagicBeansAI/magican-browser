@@ -37,6 +37,7 @@ struct MenuOwner {
   base::WeakPtr<BrowserWindowInterface> window;
   base::WeakPtr<views::Widget> widget;
   scoped_refptr<WorkspaceWindowSession> session;
+  base::RepeatingCallback<void(bool)> set_sheet;
 
   bool IsCurrent(content::RenderFrameHost* frame) const {
     return frame && startup::GetWorkspaceMenu(*frame) && window && widget &&
@@ -126,9 +127,10 @@ void FinishCreate(MenuOwner owner,
                   startup::WorkspaceMenuCreation created) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
       created.status != 201 || created.generation.empty()) {
-    std::move(reply).Run(Failed(created.status == 409
-                                    ? "That workspace name is unavailable."
-                                    : "Could not create the workspace."));
+    std::move(reply).Run(Failed(
+        created.status == 409
+            ? "That workspace name is unavailable."
+            : "Workspace creation failed. Check the name and try again."));
     return;
   }
   auto window = owner.window;
@@ -158,7 +160,47 @@ void StartCreate(MenuOwner owner,
                          std::move(body)),
           base::BindOnce(&FinishCreate, std::move(owner), document,
                          std::move(id), std::move(task_reply)))) {
-    std::move(refused_reply).Run(Failed("Could not queue workspace creation."));
+    std::move(refused_reply)
+        .Run(Failed("Workspace creation could not start. Try creating the "
+                    "workspace again."));
+  }
+}
+
+void FinishCircleRead(MenuOwner owner,
+                      content::WeakDocumentPtr document,
+                      const WorkspaceRoster& roster,
+                      WorkspaceMenuReply reply,
+                      std::optional<base::DictValue> snapshot) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !snapshot ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    std::move(reply).Run(Failed("Circle could not be loaded."));
+    return;
+  }
+  std::move(reply).Run(Success().Set("circle", std::move(*snapshot)));
+}
+
+void ReadCircle(MenuOwner owner,
+                content::WeakDocumentPtr document,
+                WorkspaceMenuReply reply,
+                std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Circle authorization is unavailable."));
+    return;
+  }
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  auto task = base::BindOnce(&startup::ReadCircleFromWorkspaceMenu, *roster,
+                             owner.session);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(&FinishCircleRead, std::move(owner), document,
+                         std::move(*roster), std::move(task_reply)))) {
+    std::move(refused_reply).Run(Failed("Circle could not be loaded."));
   }
 }
 
@@ -182,7 +224,9 @@ void InvokeMenu(MenuOwner owner,
                std::optional<WorkspaceRoster> roster) {
               if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
                   !roster || !CanUseRoster(owner, *roster)) {
-                std::move(reply).Run(Failed("Could not load workspaces."));
+                std::move(reply).Run(
+                    Failed("Workspaces could not load. Refresh the menu to try "
+                           "again."));
                 return;
               }
               std::move(reply).Run(Snapshot(owner, *roster));
@@ -191,8 +235,28 @@ void InvokeMenu(MenuOwner owner,
     return;
   }
 
+  if (command == "workspaceMenuSheet") {
+    const auto visible = args.FindBool("visible");
+    if (!visible || args.size() != 1 ||
+        (*visible && !frame.ConsumeTransientUserActivation())) {
+      std::move(reply).Run(Failed("Select a sheet in the workspace menu."));
+      return;
+    }
+    owner.set_sheet.Run(*visible);
+    std::move(reply).Run(Success());
+    return;
+  }
+
   if (!frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(Failed("Select an action in the workspace menu."));
+    return;
+  }
+  if (command == "workspaceMenuCircle" && args.empty()) {
+    owner.set_sheet.Run(true);
+    auto window = owner.window;
+    ReadWorkspaceMenu(*window,
+                      base::BindOnce(&ReadCircle, std::move(owner), document,
+                                     std::move(reply)));
     return;
   }
   if (command == "workspaceMenuCreate") {
@@ -292,12 +356,14 @@ void InvokeMenu(MenuOwner owner,
 
 void BindPackagedWorkspaceMenu(BrowserWindowInterface& browser,
                                views::Widget& widget,
-                               content::WebContents& contents) {
+                               content::WebContents& contents,
+                               base::RepeatingCallback<void(bool)> set_sheet) {
   startup::RegisterWorkspaceMenu(
       contents,
       base::BindRepeating(
           &InvokeMenu, MenuOwner{browser.GetWeakPtr(), widget.GetWeakPtr(),
-                                 startup::WorkspaceSessionForWindow(browser)}));
+                                 startup::WorkspaceSessionForWindow(browser),
+                                 std::move(set_sheet)}));
 }
 
 }  // namespace magican

@@ -241,8 +241,10 @@ source_set("shell") {
   if (is_linux) {
     # P7-linux L13: the desktop notification and the tray watcher probe.
     deps += [
+      "//cc/paint",
       "//chrome/browser/magican/os/linux:desktop_bus",
       "//chrome/browser/magican/os/linux:notifications",
+      "//chrome/browser/magican/theme:driver_colors",
       "//components/keep_alive_registry",
     ]
   }
@@ -278,6 +280,13 @@ source_set("unit_tests") {
     "//ui/gfx/geometry",
     "//url",
   ]
+  if (is_mac) {
+    deps += [
+      "//components/input",
+      "//content/test:test_support",
+      "//ui/events:events_base",
+    ]
+  }
   if (is_linux) {
     # The launch hook's queue and the profile gate (P7-linux L12).
     sources += [ "magican_os_url_hook_unittest.cc" ]

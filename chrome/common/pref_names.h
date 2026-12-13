@@ -34,6 +34,9 @@ inline constexpr char kMagicanEdgeBrowserControl[] =
     "magican.edge.remote_browser_control";
 inline constexpr char kMagicanEdgeIrohSelection[] =
     "magican.edge.iroh_selection";
+// Durable native create receipts keyed by legacy Chromium profile directory.
+inline constexpr char kMagicanLegacyWorkspaceImports[] =
+    "magican.legacy_workspace_imports";
 inline constexpr char kMagicanWorkspaceProfiles[] =
     "magican.workspaces.sign_in_profiles";
 inline constexpr char kMagicanNoAiSites[] = "magican.privacy.no_ai_sites";

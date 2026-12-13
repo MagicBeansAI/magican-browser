@@ -95,12 +95,16 @@ std::optional<ExecutionControlAction> ParseExecutionControlAction(
 base::DictValue ExecutionControlParams(std::string_view request_id,
                                        std::string_view lane,
                                        std::string_view execution_id,
-                                       ExecutionControlAction action) {
+                                       ExecutionControlAction action,
+                                       bool from_wheel) {
   base::DictValue params;
   params.Set("requestId", request_id);
   params.Set("lane", lane);
   params.Set("executionId", execution_id);
   params.Set("action", ExecutionControlActionName(action));
+  if (from_wheel && action == ExecutionControlAction::kResume) {
+    params.Set("humanWheelHandoff", true);
+  }
   return params;
 }
 
@@ -183,8 +187,29 @@ bool LaneObservers::HasCommandObservers() const {
   return !command_observers_.empty();
 }
 
+namespace {
+}  // namespace
+
+base::CallbackListSubscription LaneObservers::AddPendingItemObserver(
+    base::RepeatingClosure callback) {
+  return pending_item_callbacks_.Add(std::move(callback));
+}
+
+std::optional<std::string> LaneObservers::ShownPendingItem(
+    const LaneStatus* status) {
+  return status && (status->status == LaneRunStatus::kWaitingUser ||
+                    status->status == LaneRunStatus::kPaused)
+             ? status->pending_item_id
+             : std::nullopt;
+}
+
 void LaneObservers::SetStatus(LaneStatus status) {
+  const bool item_changed =
+      ShownPendingItem(GetStatus(status.lane)) != ShownPendingItem(&status);
   statuses_.insert_or_assign(status.lane, status);
+  if (item_changed) {
+    pending_item_callbacks_.Notify();
+  }
   // Observers get their own copy: one may set or clear the stored status
   // while the others are told.
   for (LaneStatusObserver& observer : status_observers_) {
@@ -200,8 +225,12 @@ const LaneStatus* LaneObservers::GetStatus(const std::string& lane) const {
 void LaneObservers::ClearStatus(const std::string& lane) {
   // A copy: `lane` may be the stored status's own field.
   const std::string cleared = lane;
+  const bool had_item = ShownPendingItem(GetStatus(cleared)).has_value();
   if (statuses_.erase(cleared) == 0) {
     return;
+  }
+  if (had_item) {
+    pending_item_callbacks_.Notify();
   }
   for (LaneStatusObserver& observer : status_observers_) {
     observer.OnLaneStatusCleared(cleared);

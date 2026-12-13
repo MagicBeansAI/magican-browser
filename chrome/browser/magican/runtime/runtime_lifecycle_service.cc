@@ -270,21 +270,33 @@ std::string FeedRecoveryNow(std::optional<std::string> generation) {
     return {};
   }
   const auto target = OwnedNativeSupervisor(facts);
-  if (!target) return {};
-  std::vector<std::string> args = {"client", generation ? "feed-retry" : "feed-status",
+  if (!target) {
+    return {};
+  }
+  std::vector<std::string> args = {"client",
+                                   generation ? "feed-retry" : "feed-status",
                                    target->runtime_root.value(), target->pid};
-  if (generation) args.push_back(*generation);
+  if (generation) {
+    args.push_back(*generation);
+  }
   const auto result = RunTool(target->executable, args, base::Seconds(8));
-  if (!result.success()) return {};
+  if (!result.success()) {
+    return {};
+  }
   auto parsed = base::JSONReader::ReadDict(result.out, base::JSON_PARSE_RFC);
-  if (!parsed) return {};
-  if (generation) return parsed->FindBool("accepted") == true ? "true" : "";
+  if (!parsed) {
+    return {};
+  }
+  if (generation) {
+    return parsed->FindBool("accepted") == true ? "true" : "";
+  }
   const auto* state = parsed->FindString("state");
   const auto* current = parsed->FindString("generation");
   if (parsed->FindInt("version") != 1 || !state || !current ||
       current->empty() || current->size() > 128 ||
       (*state != "unknown" && *state != "starting" && *state != "alive" &&
-       *state != "recovering" && *state != "exhausted" && *state != "stopped")) {
+       *state != "recovering" && *state != "exhausted" &&
+       *state != "stopped")) {
     return {};
   }
   base::DictValue safe;
@@ -1359,41 +1371,46 @@ void RuntimeLifecycleService::ReadTrayStatus(
 void RuntimeLifecycleService::ReadFeedRecovery(
     base::OnceCallback<void(std::string)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (feed_recovery_busy_) {
+  if (feed_status_busy_ || feed_retry_busy_) {
     std::move(callback).Run(std::string());
     return;
   }
-  feed_recovery_busy_ = true;
+  feed_status_busy_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, kBlockingTraits,
       base::BindOnce(&FeedRecoveryNow, std::optional<std::string>()),
       base::BindOnce(
           [](base::WeakPtr<RuntimeLifecycleService> self,
              base::OnceCallback<void(std::string)> reply, std::string result) {
-            if (!self) return;
-            self->feed_recovery_busy_ = false;
+            if (!self) {
+              return;
+            }
+            self->feed_status_busy_ = false;
             std::move(reply).Run(std::move(result));
           },
           weak_factory_.GetWeakPtr(), std::move(callback)));
 }
 
 void RuntimeLifecycleService::RetryFeedRecovery(
-    std::string generation, base::OnceCallback<void(bool)> callback) {
+    std::string generation,
+    base::OnceCallback<void(bool)> callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (feed_recovery_busy_ || generation.empty() || generation.size() > 128 ||
+  if (feed_retry_busy_ || generation.empty() || generation.size() > 128 ||
       generation.find('\0') != std::string::npos) {
     std::move(callback).Run(false);
     return;
   }
-  feed_recovery_busy_ = true;
+  feed_retry_busy_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, kBlockingTraits,
       base::BindOnce(&FeedRecoveryNow, std::optional<std::string>(generation)),
       base::BindOnce(
           [](base::WeakPtr<RuntimeLifecycleService> self,
              base::OnceCallback<void(bool)> reply, std::string result) {
-            if (!self) return;
-            self->feed_recovery_busy_ = false;
+            if (!self) {
+              return;
+            }
+            self->feed_retry_busy_ = false;
             std::move(reply).Run(result == "true");
           },
           weak_factory_.GetWeakPtr(), std::move(callback)));

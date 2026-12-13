@@ -85,19 +85,31 @@ void OnAskContext(MenuClick click,
                 click.frame_url == frame->GetLastCommittedURL());
   const std::optional<bool> secure =
       context ? context->FindBool("secure") : std::nullopt;
-  // An explicit secure answer stays silent. A separate slice posts the
-  // signed refusal. This path must not send field text either way.
-  if (secure.has_value() && *secure) {
-    LOG(WARNING) << "magican menus: could not confirm the field is not "
-                    "secure, so Ask sent nothing";
+  // An explicit secure answer posts a quiet refusal. Field text, the title,
+  // and the page and frame locations stay out. A frame that no longer
+  // matches sends nothing. Every other failure still posts admission-failed.
+  if (secure == true) {
+    if (!MayReadMenuSource(frame) || !same_document || !same_navigation ||
+        !url_still_matches) {
+      return;
+    }
+    auto refusal = BuildAdmissionFailurePayload(click);
+    if (refusal) {
+      refusal->Set("state", "secure");
+      refusal->Set("display", "menu");
+      refusal->Remove("windowTitle");
+      refusal->Remove("url");
+      refusal->Remove("frameUrl");
+      PostMenuOpen(std::move(*refusal), *frame);
+    }
     return;
   }
   if (frame && context &&
       Admitted(click, frame, frame_id, navigation_id, context)) {
     std::optional<base::DictValue> payload = BuildAskPayload(click, &*context);
     if (!payload) {
-      // Nothing to assist with: the extension returned without posting
-      // (contextual_assist_menu.js:122-124, :129).
+      // Nothing to assist with. An explicit secure answer already opened
+      // above (contextual_assist_menu.js:122-124, :129).
       return;
     }
     if (!action_id.empty()) {
@@ -121,6 +133,8 @@ void OnAskContext(MenuClick click,
     return;
   }
   failure->Set("display", "menu");
+  failure->Set("retryAction", action_id);
+  failure->Set("retryEditable", click.editable);
   PostMenuOpen(std::move(*failure), *frame);
 }
 

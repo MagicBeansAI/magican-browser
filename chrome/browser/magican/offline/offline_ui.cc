@@ -533,7 +533,10 @@ class OfflineMessageHandler final : public content::WebUIMessageHandler {
     starting_ = false;
     if (!ok) {
       PushStatus(/*ready=*/false, /*starting=*/false, /*can_start=*/true,
-                 message.empty() ? "Could not start Magican." : message);
+                 message.empty()
+                     ? "Magican on this Mac did not start. Review the status "
+                       "details, then choose Start again."
+                     : message);
       return;
     }
     PushStatus(/*ready=*/true, /*starting=*/false, /*can_start=*/true,

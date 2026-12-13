@@ -92,6 +92,7 @@ class MultiContentsView
   // displays on the upper left regardless of text direction).
   void SetBackgroundRadii(const gfx::RoundedCornersF& radii);
   const gfx::RoundedCornersF& GetBackgroundRadii() const;
+  void SetPageCardLineVisible(bool visible);
 
   // Returns true if more than one WebContents is displayed.
   bool IsInSplitView() const;
@@ -139,6 +140,9 @@ class MultiContentsView
 
   // If in a split view, swaps the positions of the two active tabs.
   void OnSwap();
+
+  // Restores equal pane sizes without changing their order.
+  void OnResetResize();
 
   // If non-null, specifies an increase in target size so that web contents
   // maintain their maximum extents during browser animations to prevent
@@ -305,6 +309,7 @@ class MultiContentsView
   // same bounds as the contents_web_view_, but also be above the
   // contents_web_view_.
   raw_ptr<views::View> lens_overlay_view_ = nullptr;
+  raw_ptr<views::View> page_card_line_ = nullptr;
 
   // The handle responsible for resizing the two contents views as relative to
   // each other.

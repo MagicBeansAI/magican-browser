@@ -217,6 +217,7 @@ void AvatarToolbarButton::AddedToWidget() {
                             weak_ptr_factory_.GetWeakPtr()));
   }
   RefreshWorkspaceIdentity();
+  ArmGrantClock();
 #endif
 }
 
@@ -337,8 +338,38 @@ void AvatarToolbarButton::ClearWorkspaceIdentity() {
   UpdateText();
 }
 
+void AvatarToolbarButton::ArmGrantClock() {
+  grant_clock_.Stop();
+  auto* browser = state_manager_.browser();
+  if (!browser || browser->IsDeleteScheduled() || !browser->GetProfile()) {
+    return;
+  }
+  const auto key = reinterpret_cast<uintptr_t>(browser->GetProfile());
+  auto& startup = magican::startup::GetStartupSession();
+  // One sample decides both the sign-in transition and the next timer.
+  // A second read can fall past the deadline after the first read still
+  // saw a valid grant, which stops the old timer and starts none.
+  const auto now = base::Time::Now();
+  const bool changed = startup.NoteGrantClock(key, now);
+  if (const auto expiry = startup.GrantExpiry(key)) {
+    const auto delay = *expiry - now;
+    if (delay.is_positive()) {
+      grant_clock_.Start(FROM_HERE, delay, this,
+                          &AvatarToolbarButton::OnGrantClock);
+    }
+  }
+  if (changed) {
+    UpdateText();
+  }
+}
+
+void AvatarToolbarButton::OnGrantClock() {
+  ArmGrantClock();
+}
+
 void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
                                                       bool auth_lost) {
+  ArmGrantClock();
   const auto* browser = state_manager_.browser();
   const bool own_profile =
       profile_key == reinterpret_cast<uintptr_t>(browser->GetProfile());

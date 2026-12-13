@@ -29,6 +29,7 @@ source_set("composer") {
     "//components/tabs:public",
     "//chrome/browser/ssl",
     "//chrome/browser/ui:browser_commands",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs:tab_strip",
@@ -46,6 +47,7 @@ source_set("composer") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/runtime",
+      "//chrome/browser/magican/settings_ui:vibedev_project_tabs",
       "//chrome/browser/magican/startup",
     ]
   }

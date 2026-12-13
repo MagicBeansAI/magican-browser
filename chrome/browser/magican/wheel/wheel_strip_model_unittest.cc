@@ -84,7 +84,8 @@ TEST(WheelStripModelTest, HandBackAndResumeAreTheResumeCall) {
   const WheelStripDecision hand = DecideWheelStrip(held);
   EXPECT_EQ(hand.action, WheelStripAction::kHandBack);
   EXPECT_EQ(CallFor(hand), WheelStripCall::kResume);
-  EXPECT_EQ(hand.message, "You have control");
+  EXPECT_EQ(hand.message, "You hold the wheel.");
+  EXPECT_EQ(hand.detail, "What you type stays out of the tape.");
 
   held.user_hold = false;
   const WheelStripDecision resume = DecideWheelStrip(held);
@@ -104,6 +105,7 @@ TEST(WheelStripModelTest, HandBackWaitsForTheConnectionAndAcknowledgment) {
   const auto pending = DecideWheelStrip(input);
   EXPECT_EQ(CallFor(pending), WheelStripCall::kNone);
   EXPECT_EQ(pending.message, "Handing back to Magican…");
+  EXPECT_TRUE(pending.detail.empty());
 
   input.resume_pending = false;
   input.resume_available = false;
@@ -128,6 +130,7 @@ TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
   const auto decision = DecideWheelStrip(input);
   EXPECT_EQ(decision.message,
             "Finish signing in on this tab, then confirm in Attention");
+  EXPECT_EQ(decision.detail, "Nobody holds the wheel.");
   EXPECT_EQ(decision.action, WheelStripAction::kNone);
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
@@ -150,9 +153,17 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   const WheelStripDecision guard = DecideWheelStrip(input);
   EXPECT_TRUE(guard.visible);
   EXPECT_TRUE(guard.guard);
-  EXPECT_EQ(guard.action, WheelStripAction::kNone);
+  EXPECT_EQ(guard.action, WheelStripAction::kReview);
   EXPECT_EQ(CallFor(guard), WheelStripCall::kNone);
   EXPECT_EQ(guard.message, "Submission guard · Agent stopped at Submit");
+
+  input.control_connected = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.review_available = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kReview);
+  input.window_active = false;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+  input.window_active = true;
 
   input.submission_request_id = "";
   EXPECT_FALSE(DecideWheelStrip(input).guard);

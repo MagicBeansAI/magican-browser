@@ -54,6 +54,13 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     ui::ColorMixer& mixer = provider->AddMixer();
     const auto toolbar = magican::theme::GetFrameToolbarColors(palette_);
     mixer[kColorMagicanComposerAccent] = {palette_.accent};
+    // The guarded accent ink the hosted web surfaces read as one value.
+    mixer[kColorMagicanComposerAccentInk] = {palette_.accent_ink};
+    mixer[kColorMagicanFrameLine] = {palette_.border};
+    // The page card's edge is the same 1 px hairline in the frame line
+    // colour, with no shadow, whether or not the card is the active one.
+    mixer[kColorMultiContentsViewActiveContentOutline] = {palette_.border};
+    mixer[kColorMultiContentsViewInactiveContentOutline] = {palette_.border};
     mixer[kColorMagicanThreadInkDrop] = {toolbar.thread_ink_drop};
     mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar.divider};
     mixer[kColorToolbarContentAreaSeparator] = {palette_.border};

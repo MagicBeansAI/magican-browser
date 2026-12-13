@@ -786,6 +786,27 @@ TEST(SettingsDocumentTest, ATooLongWakePhraseDoesNotReplaceTheHold) {
   EXPECT_TRUE(arming->gesture);
 }
 
+TEST(SettingsDocumentTest, VoiceArmingReadsTheSavedComposerChord) {
+  const auto absent = ReadVoiceArming("# Existing settings\n");
+  ASSERT_TRUE(absent);
+  EXPECT_EQ(absent->composer_shortcut, "Alt+Space");
+
+  const auto custom = ReadVoiceArming(
+      "[general]\nquick_overlay_shortcut = 'CmdOrCtrl+Shift+Y'\n");
+  ASSERT_TRUE(custom);
+  EXPECT_EQ(custom->composer_shortcut, "CmdOrCtrl+Shift+Y");
+
+  const auto cleared =
+      ReadVoiceArming("general = { quick_overlay_shortcut = '' }\n");
+  ASSERT_TRUE(cleared);
+  EXPECT_EQ(cleared->composer_shortcut, "");
+
+  const auto invalid =
+      ReadVoiceArming("general.quick_overlay_shortcut = false\n");
+  ASSERT_TRUE(invalid);
+  EXPECT_FALSE(invalid->composer_shortcut.has_value());
+}
+
 TEST(SettingsDocumentTest, VoiceArmingRejectsAMalformedDocument) {
   EXPECT_FALSE(ReadVoiceArming("[orb\n").has_value());
   EXPECT_FALSE(ReadVoiceArming("[orb]\nwake_enabled = 1\n").has_value());

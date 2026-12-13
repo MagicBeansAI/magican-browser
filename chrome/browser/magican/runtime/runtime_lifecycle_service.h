@@ -348,7 +348,8 @@ class RuntimeLifecycleService {
   SEQUENCE_CHECKER(sequence_checker_);
   const scoped_refptr<base::SequencedTaskRunner> task_runner_;
   bool busy_ = false;
-  bool feed_recovery_busy_ = false;
+  bool feed_status_busy_ = false;
+  bool feed_retry_busy_ = false;
   // The runtime-lifecycle lease, held while a mutation runs.
   base::ScopedFD lease_;
   ReadCoalescer<Reply> status_reads_;

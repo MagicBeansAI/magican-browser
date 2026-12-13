@@ -80,6 +80,10 @@ constexpr float kMaxContentsHeightSidePanelFraction = 2.f / 3.f;
 constexpr int kCompanionRailGap =
     magican::LeftLoomCoordinator::kCompanionRailGap;
 
+int LeftLoomGapWidth(bool has_vertical_tabs) {
+  return has_vertical_tabs ? 2 * kCompanionRailGap : kCompanionRailGap;
+}
+
 // The opacity of the vertical tab strip background when the glass frame is
 // enabled and expand-on-hover is active.
 constexpr double kGlassExpandOnHoverOpacity = 0.95;
@@ -582,11 +586,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       layout.vertical_tab_strip_collapsed_state ==
           VerticalTabStripCollapsedState::kExpanded &&
       layout_data_->window_state != WindowState::kFullscreen) {
-    using Loom = magican::LeftLoomCoordinator;
     const int remaining_for_tabs =
-        params.visual_client_area.width() - preferred_side_panel_width -
-        layout.side_panel_padding - Loom::kPreferredPageWidth -
-        Loom::kFoldedWidth - 2 * Loom::kCompanionRailGap;
+        views().left_loom_coordinator->MaxTabsWidthForPage(
+            params.visual_client_area.width() - preferred_side_panel_width -
+            layout.side_panel_padding);
     preferred_vertical_tab_strip_width = std::max(
         min_vertical_tab_strip_width,
         std::min(preferred_vertical_tab_strip_width, remaining_for_tabs));
@@ -625,9 +628,8 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
-    const int gaps = layout_data_->tab_strip_type == TabStripType::kVertical
-                         ? 2 * kCompanionRailGap
-                         : kCompanionRailGap;
+    const int gaps = LeftLoomGapWidth(layout_data_->tab_strip_type ==
+                                     TabStripType::kVertical);
     layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
         available - gaps, layout.min_content_width);
   }
@@ -851,6 +853,14 @@ gfx::Size BrowserViewTabbedLayoutImpl::GetMinimumSize(
                   std::max({horizontal_tabstrip_size.width(),
                             side_panel_size.width() + main_area_size.width(),
                             kMainBrowserContentsMinimumWidth});
+
+  // The collapsed Loom is a hover target. Keep space for it at the
+  // native minimum so a normal narrow window does not lose that rail.
+  if (views().left_loom_coordinator &&
+      IsParentedTo(views().left_loom_rail, views().browser_view)) {
+    min_width += magican::LeftLoomCoordinator::kFoldedWidth +
+                 LeftLoomGapWidth(!vertical_tabstrip_size.IsEmpty());
+  }
 
   // Maybe adjust for additional padding when the side panel is visible.
   if (side_panel_size.width() > 0 && !delegate().IsActiveTabSplit()) {
@@ -1270,44 +1280,60 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     params.SetTop(top_container_layout.bounds.bottom());
   }
 
+  const auto* top_container = layout.GetLayoutFor(views().top_container);
+  const auto* toolbar =
+      top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
+  const std::optional<int> toolbar_bottom =
+      toolbar && !toolbar->bounds.IsEmpty()
+          ? std::make_optional(top_container->bounds.y() +
+                               toolbar->bounds.bottom())
+          : std::nullopt;
+  const bool companion = layout_data_->has_companion_loom();
+  const bool align_tabs =
+      toolbar_bottom && !vertical_tab_strip_bounds.IsEmpty() &&
+      (companion ||
+       (views().left_loom_coordinator &&
+        layout_data_->window_state != WindowState::kFullscreen &&
+        !layout_data_->organizer_panel_animation.blend_with_vertical_tabs));
+  if (align_tabs) {
+    // This uses the toolbar in the same layout pass, even when the Loom
+    // has no reservation. The tabs no longer rise when the Loom disappears.
+    const int top =
+        std::clamp(*toolbar_bottom, browser_params.visual_client_area.y(),
+                   vertical_tab_strip_bounds.bottom());
+    vertical_tab_strip_bounds.set_height(vertical_tab_strip_bounds.bottom() -
+                                         top);
+    vertical_tab_strip_bounds.set_y(top);
+    layout.children.at(views().vertical_tab_strip_region_view.get()).bounds =
+        vertical_tab_strip_bounds;
+    if (!companion &&
+        IsParentedTo(views().vertical_tab_strip_top_corner,
+                     views().browser_view)) {
+      // This corner joins a rail that touches the top of the frame.
+      layout.children.at(views().vertical_tab_strip_top_corner.get())
+          .visibility = false;
+    }
+  }
+
   // Keep the resize target and optional footer on the same rail bounds.
   if (IsParentedTo(views().left_loom_rail, views().browser_view)) {
     gfx::Rect area =
         loom_beside_toolbar ? loom_column : params.visual_client_area;
-    const auto* top_container = layout.GetLayoutFor(views().top_container);
-    const auto* toolbar =
-        top_container ? top_container->GetLayoutFor(views().toolbar) : nullptr;
-    if (toolbar && !toolbar->bounds.IsEmpty()) {
-      // Both rectangles are from this layout pass. Widget bounds still hold
-      // the last frame, which may have used a different toolbar position.
-      const int toolbar_bottom =
-          top_container->bounds.y() + toolbar->bounds.bottom();
-      if (layout_data_->has_companion_loom() &&
-          !vertical_tab_strip_bounds.IsEmpty()) {
-        // The final toolbar bounds account for side panels and caption
-        // exclusions. Use their bottom for both rails.
-        const int top =
-            std::clamp(toolbar_bottom, browser_params.visual_client_area.y(),
-                       vertical_tab_strip_bounds.bottom());
-        vertical_tab_strip_bounds.set_height(
-            vertical_tab_strip_bounds.bottom() - top);
-        vertical_tab_strip_bounds.set_y(top);
-        layout.children.at(views().vertical_tab_strip_region_view.get())
-            .bounds = vertical_tab_strip_bounds;
-        area.set_y(top);
-        area.set_height(vertical_tab_strip_bounds.height());
-      } else {
-        area.Inset(gfx::Insets::TLBR(
-            std::clamp(toolbar_bottom - area.y(), 0, area.height()), 0, 0,
-            0));
-      }
+    if (companion && align_tabs) {
+      area.set_y(vertical_tab_strip_bounds.y());
+      area.set_height(vertical_tab_strip_bounds.height());
+    } else if (toolbar_bottom) {
+      area.Inset(gfx::Insets::TLBR(
+          std::clamp(*toolbar_bottom - area.y(), 0, area.height()), 0, 0, 0));
     }
     const int available_width = params.visual_client_area.width() +
                                 (loom_beside_toolbar ? loom_page_inset : 0);
-    const int painted_width = views().left_loom_coordinator
-                                  ? views().left_loom_coordinator->PaintedWidth(
-                                        loom_width, available_width)
-                                  : loom_width;
+    const int painted_width =
+        views().left_loom_coordinator &&
+                layout_data_->window_state != WindowState::kFullscreen
+            ? views().left_loom_coordinator->PaintedWidth(loom_width,
+                                                           available_width)
+            : loom_width;
     const bool thread_on_left = views().left_loom_coordinator &&
                                 views().left_loom_coordinator->IsThreadOnLeft();
     const bool loom_ready = views().left_loom_coordinator &&
@@ -1317,7 +1343,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
                            : 0;
     const gfx::Rect bounds(area.x(), area.y(), painted_width,
                            area.height() - footer);
-    layout.AddChild(views().left_loom_rail, bounds, loom_width > 0);
+    layout.AddChild(views().left_loom_rail, bounds, painted_width > 0);
     if (IsParentedTo(views().left_loom_resize, views().browser_view)) {
       constexpr int kResizeHandleWidth = 6;
       const bool show_handle =
@@ -1392,6 +1418,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
   const auto& separator_info = layout_data_->separator_info;
   views().multi_contents_view->SetShouldShowTopSeparator(
       separator_info.multi_contents_separator);
+  views().multi_contents_view->SetPageCardLineVisible(
+      views().left_loom_coordinator || views().composer);
 
   // Updating the top, left and right insets for contents container view when
   // in split view. This is dependent on a number of other browser states.
@@ -1653,6 +1681,17 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
     params.SetTop(bookmarks_bounds.bottom());
   }
 
+  if (IsParentedTo(views().status_strips, views().top_container)) {
+    const int height = toolbar_visible
+                           ? views().status_strips->GetPreferredSize().height()
+                           : 0;
+    const gfx::Rect strip_bounds(params.visual_client_area.x(),
+                                 params.visual_client_area.y(),
+                                 params.visual_client_area.width(), height);
+    layout.AddChild(views().status_strips, strip_bounds, height > 0);
+    params.SetTop(strip_bounds.bottom());
+  }
+
   // Maybe show the separator in the top container.
   if (IsParentedTo(views().top_container_separator, views().top_container)) {
     gfx::Rect separator_bounds;
@@ -1757,6 +1796,10 @@ void BrowserViewTabbedLayoutImpl::DoPreLayoutComputations(
 
 void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     const BrowserLayoutParams& params) {
+  if (views().left_loom_coordinator) {
+    views().left_loom_coordinator->SetReservedWidthForLayout(
+        layout_data_->horizontal_layout.left_loom_width);
+  }
   if (IsParentedToAndVisible(views().left_loom_rail, views().browser_view)) {
     const auto& loom = *views().left_loom_coordinator;
     const int visible_width = views().left_loom_rail->width();
@@ -1776,10 +1819,22 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         reveal_labels, peek_progress, in_glass_mode());
   }
 
-  // If the window goes out of glass mode, these changes won't hurt anything.
-  if (in_glass_mode()) {
+  // Use the rail's own radius for the inset page card whenever both native
+  // rails reserve space. A peek does not change the page's paint or bounds.
+  const auto* loom_chrome =
+      layout_data_->has_companion_loom() &&
+              views().left_loom_rail->background() &&
+              !is_fullscreen(layout_data_->window_state) &&
+              !views().multi_contents_view->IsInSplitView()
+          ? views().left_loom_rail->background()->AsA<CustomCornersBackground>()
+          : nullptr;
+  if (loom_chrome) {
+    views().multi_contents_view->SetBackgroundRadii(
+        gfx::RoundedCornersF(loom_chrome->default_radius()));
+  } else if (in_glass_mode() || views().left_loom_coordinator) {
     gfx::RoundedCornersF content_corners;
-    if (layout_data_->tab_strip_type == TabStripType::kVertical &&
+    if (in_glass_mode() &&
+        layout_data_->tab_strip_type == TabStripType::kVertical &&
         !is_fullscreen(layout_data_->window_state)) {
       // Note that this will set a lower leading corner on the multi contents
       // view even if there's a shadow box, but since the curve is effectively
@@ -1904,10 +1959,12 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
     }
     vertical_tabs_background->SetCorners(vertical_tabs_corners);
 
-    // Apply shadow for expand-on-hover.
+    const bool use_page_card_line =
+        views().left_loom_coordinator || views().composer;
+    // Keep the stock hover shadow outside the Magican page-card layout.
     auto* const shadow_frame =
         views().vertical_tab_strip_region_view->shadow_frame();
-    if (vertical_tabs_bottom_corner_amount > 0.0) {
+    if (!use_page_card_line && vertical_tabs_bottom_corner_amount > 0.0) {
       shadow_frame->SetShadowCornerRadius(vertical_tabs_bottom_corner_size);
       shadow_frame->SetShadowOpacity(vertical_tabs_bottom_corner_amount);
       shadow_frame->SetShadowVisible(true);
@@ -1917,14 +1974,15 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
 
     CustomCornersBackground::Outline vertical_tabs_outline;
     vertical_tabs_outline.color = {
-        .color = kColorVerticalTabStripShadow,
-        // Vertical tabs outline fades partially during expand-on-hover to be
-        // replaced with shadow. Note that the glass alpha will affect the
-        // entire paint operation, so no need to re-multiply it in here.
-        .opacity =
-            ShadowFrameView::ExpandOnHoverOutlineOpacity(
-                vertical_tabs_bottom_corner_amount) *
-            ((companion || opaque_peek) ? 1.0f : frame_color.opacity),
+        .color = use_page_card_line ? kColorMagicanFrameLine
+                                    : kColorVerticalTabStripShadow,
+        // Stock tabs fade their outline as the hover shadow takes over.
+        .opacity = use_page_card_line
+                       ? 1.0f
+                       : ShadowFrameView::ExpandOnHoverOutlineOpacity(
+                             vertical_tabs_bottom_corner_amount) *
+                             ((companion || opaque_peek) ? 1.0f
+                                                         : frame_color.opacity),
     };
     // Vertical tab strip always draws trailing edge.
     vertical_tabs_outline.trailing = true;
@@ -1938,6 +1996,16 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
       vertical_tabs_outline.bottom = true;
     }
     if (companion) {
+      vertical_tabs_outline.top = true;
+      vertical_tabs_outline.leading = true;
+      vertical_tabs_outline.bottom = true;
+    }
+    // Alignment can place the strip below the toolbar while the corner
+    // animation still says it is flush with the window. Draw the Loom's
+    // border on every side, unless an organizer blend is using the strip.
+    if (views().vertical_tab_strip_region_view->bounds().y() >
+            params.visual_client_area.y() &&
+        !layout_data_->organizer_panel_animation.blend_with_vertical_tabs) {
       vertical_tabs_outline.top = true;
       vertical_tabs_outline.leading = true;
       vertical_tabs_outline.bottom = true;

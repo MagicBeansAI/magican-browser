@@ -75,7 +75,7 @@ struct BrowserViewLayoutViews {
   raw_ptr<views::View> left_loom_rail = nullptr;
   raw_ptr<views::View> left_loom_resize = nullptr;
   raw_ptr<views::View> left_loom_move_panel = nullptr;
-  raw_ptr<const magican::LeftLoomCoordinator> left_loom_coordinator = nullptr;
+  raw_ptr<magican::LeftLoomCoordinator> left_loom_coordinator = nullptr;
   raw_ptr<VerticalTabStripRegionView> vertical_tab_strip_region_view = nullptr;
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop = nullptr;
@@ -83,6 +83,7 @@ struct BrowserViewLayoutViews {
   raw_ptr<CustomFloatingCorner> vertical_tab_strip_top_corner = nullptr;
   raw_ptr<OrganizerTrayView> organizer_tray = nullptr;
   raw_ptr<views::View> toolbar = nullptr;
+  raw_ptr<views::View> status_strips = nullptr;
   raw_ptr<views::View> composer = nullptr;
   bool composer_at_top = false;
   raw_ptr<InfoBarContainerView> infobar_container = nullptr;

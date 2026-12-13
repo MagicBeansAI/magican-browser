@@ -36,9 +36,9 @@
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
-#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -68,6 +68,7 @@
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
+#include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -129,6 +130,7 @@ enum class Command {
   kGetSelectedEngineState,
   kOpenSharedSettings,
   kOpenThisMacSettings,
+  kOpenSkillsEnvironment,
   kGetEdgeClientStatus,
   kEnrollEdgeClient,
   kRevokeEdgeClient,
@@ -177,6 +179,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"getSelectedEngineState", Command::kGetSelectedEngineState},
       {"openSharedSettings", Command::kOpenSharedSettings},
       {"openThisMacSettings", Command::kOpenThisMacSettings},
+      {"openSkillsEnvironment", Command::kOpenSkillsEnvironment},
       {"getEdgeClientStatus", Command::kGetEdgeClientStatus},
       {"enrollEdgeClient", Command::kEnrollEdgeClient},
       {"revokeEdgeClient", Command::kRevokeEdgeClient},
@@ -285,7 +288,8 @@ bool IsCuaDriverSetup(Command command) {
 }
 
 bool AllowsCommand(SettingsSurface surface, Command command) {
-  if (IsSetupTokenChange(command) || IsCuaDriverSetup(command)) {
+  if (IsSetupTokenChange(command) || IsCuaDriverSetup(command) ||
+      command == Command::kOpenSkillsEnvironment) {
     return surface == SettingsSurface::kThisMac;
   }
   if (command == Command::kAndroidAuthorityStatus ||
@@ -992,7 +996,9 @@ base::DictValue RunAndroidEnrollment(
     return SettingsUiError("Verify the Android owner identity on this Mac first");
   }
   if (response->status >= 300) {
-    return SettingsUiError("Magican could not complete the Android owner request");
+    return SettingsUiError(
+        "The Android owner request did not finish. Review the owner status and "
+        "retry it.");
   }
   auto reply = base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   if (reply &&
@@ -1290,18 +1296,25 @@ base::DictValue RunBlocking(Command command,
       return ReadEngineState(selected, browser_edge_origin, connected_caller,
                              profile_path, custody_ticket);
     }
-    if (command == Command::kOpenSharedSettings) {
+    if (command == Command::kOpenSharedSettings ||
+        command == Command::kOpenSkillsEnvironment) {
       if (!selected ||
           (!connected_caller &&
            !EngineConnected(
                *selected, *HealthTransport(*selected, browser_edge_origin)))) {
         return SettingsUiError(kEngineUnavailable);
       }
-      // The stored value is the page to open, not the engine origin. A
-      // loopback engine does not serve /settings.
+      // Resolve the UI separately from the engine port used for health.
+      GURL page = SharedSettingsPageUrl(*selected);
+      if (command == Command::kOpenSkillsEnvironment) {
+        GURL::Replacements destination;
+        destination.SetPathStr("/skills");
+        destination.SetQueryStr("tab=environment");
+        page = page.ReplaceComponents(destination);
+      }
       return base::DictValue()
           .Set("ok", true)
-          .Set("origin", SharedSettingsPageUrl(*selected).spec());
+          .Set("origin", page.spec());
     }
     if (!selected) {
       return SettingsUiError(kEngineUnavailable);
@@ -1763,13 +1776,6 @@ class VibeDevOpenRequest
 
 DOCUMENT_USER_DATA_KEY_IMPL(VibeDevOpenRequest);
 
-bool IsVibeDevSelector(const std::string& value) {
-  return !value.empty() && value.size() <= 128 &&
-         std::ranges::all_of(value, [](char c) {
-           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
-         });
-}
-
 void VerifyAndOpenVibeDevProject(
     content::RenderFrameHost& frame,
     BrowserWindowInterface& window,
@@ -1830,7 +1836,8 @@ void VerifyAndOpenVibeDevProject(
               document, std::move(window_ref), source_url, session, project,
               task, request, std::move(replies.first)))) {
     Finish(false, std::move(replies.second),
-           SettingsUiError("Could not check the project"));
+           SettingsUiError("Project status could not be checked. Refresh the "
+                           "project details to try again."));
   }
 }
 
@@ -1972,7 +1979,8 @@ void AuthorizeWorkspaceSyncCode(
                          profile_id, endpoint_generation, std::move(*code),
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
-           SettingsUiError("Could not check local sync."));
+           SettingsUiError("Local sync status could not be checked. Refresh "
+                           "this sign-in set to try again."));
   }
 }
 
@@ -2094,7 +2102,9 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
               frame.GetWeakDocumentPtr(), session, *id, endpoint_generation,
               read, open_tabs, std::move(change), std::move(replies.first)))) {
     --Pending().normal;
-    std::move(replies.second).Run(SettingsUiError("Could not check local sync."));
+    std::move(replies.second)
+        .Run(SettingsUiError("Local sync status could not be checked. Refresh "
+                             "this sign-in set to try again."));
   }
 }
 
@@ -2200,7 +2210,8 @@ bool IsServerSettingsUrl(const GURL& url) {
 
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
-  if (composer::IsLoomConversationHost(frame)) {
+  if (composer::IsLoomConversationHost(frame) ||
+      composer::IsPanelSearchConversationHost(frame)) {
     std::move(reply).Run(true);
     return;
   }
@@ -2432,7 +2443,25 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
         "Select an Edge action in Settings while the browser owns Edge"));
     return;
   }
-  if (*command == Command::kOpenThisMacSettings ||
+  if (*command == Command::kOpenSkillsEnvironment) {
+    if (frame.GetLastCommittedURL().path() != "/" ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError(kUnavailable));
+      return;
+    }
+    reply = base::BindOnce(
+        [](content::WeakDocumentPtr document, uint64_t route_revision,
+           SettingsReply reply, base::DictValue result) {
+          if (settings::EngineRouteRevision() != route_revision) {
+            std::move(reply).Run(SettingsUiError(kUnavailable));
+            return;
+          }
+          OpenSettingsIfCurrent(std::move(document), {}, std::move(reply),
+                                std::move(result));
+        },
+        frame.GetWeakDocumentPtr(), settings::EngineRouteRevision(),
+        std::move(reply));
+  } else if (*command == Command::kOpenThisMacSettings ||
       *command == Command::kOpenSharedSettings) {
     const auto* section = args.FindString("section");
     reply =
@@ -2495,10 +2524,11 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       return;
     }
     if (*command == Command::kGetHotkeyMapping) {
-      Finish(false, std::move(reply),
-             base::DictValue()
-                 .Set("ok", true)
-                 .Set("mapping", supervisor->GetGestureMapping()));
+      auto mapping = supervisor->GetGestureMapping();
+      shell::AddComposerShortcutMapping(mapping);
+      Finish(
+          false, std::move(reply),
+          base::DictValue().Set("ok", true).Set("mapping", std::move(mapping)));
       return;
     }
     if (supervisor->RecordingTestInFlight()) {

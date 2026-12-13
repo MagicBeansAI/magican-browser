@@ -53,6 +53,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
+#include "chrome/browser/ui/views/tabs/purpose_chip_row.h"
 #include "chrome/browser/ui/views/tabs/shared/drop_arrow.h"
 #include "chrome/browser/ui/views/tabs/vertical/top_container_button.h"
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
@@ -301,6 +302,11 @@ void VerticalTabStripRegionView::SetMagicanTabOverviewAction(
       content_area_view_->GetIndexOf(top_button_separator_).value();
   magican_tab_overview_button_ =
       content_area_view_->AddChildViewAt(std::move(button), index + 1);
+  purpose_chips_ = content_area_view_->AddChildViewAt(
+      std::make_unique<magican::PurposeChipRow>(browser_view(),
+                                                /*vertical=*/true),
+      index + 2);
+  purpose_chips_->SetProperty(views::kMarginsKey, gfx::Insets::VH(0, padding));
 }
 
 void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
@@ -504,6 +510,16 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
 }
 
 void VerticalTabStripRegionView::Layout(PassKey) {
+  if (purpose_chips_) {
+    const int accessory_height =
+        purpose_chips_->GetPreferredSize().height() +
+        bottom_button_container_->GetMinimumSize().height() +
+        top_button_container_->GetPreferredSize().height();
+    purpose_chips_->SetPlacementAvailable(
+        width() >= tabs::kVerticalTabStripUncollapsedMinWidth &&
+        height() >=
+            accessory_height + GetLayoutConstant(LayoutConstant::kTabHeight));
+  }
   LayoutSuperclass<BaseTabStripRegionView>(this);
 
   // Manually position the resize area as it overlaps views handled by the flex
@@ -759,7 +775,9 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
 
   tabs::VerticalTabStripState new_state;
   new_state.collapsed =
-      proposed_width <= tabs::kVerticalTabStripCollapseSnapWidth;
+      proposed_width <= tabs::kVerticalTabStripCollapseSnapWidth ||
+      (previously_collapsed &&
+       state_controller_->GetCompanionRailPinWidthShortfall() > 0);
   new_state.uncollapsed_width = target_collapse_state_.uncollapsed_width;
   if (!new_state.collapsed) {
     new_state.uncollapsed_width =
@@ -937,7 +955,9 @@ void VerticalTabStripRegionView::AddTabStripView(
   views::View* const content_parent =
       content_area_view_ ? content_area_view_.get() : this;
   const views::View* preceding_view = top_button_separator_.get();
-  if (magican_tab_overview_button_) {
+  if (purpose_chips_) {
+    preceding_view = purpose_chips_.get();
+  } else if (magican_tab_overview_button_) {
     preceding_view = magican_tab_overview_button_.get();
   }
   const size_t index = content_parent->GetIndexOf(preceding_view).value();

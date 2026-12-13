@@ -13,19 +13,19 @@
 
 namespace magican::wheel {
 
-// What the status.wheel strip offers. Take over, Hand back, and Resume are
-// the only actions. The strip does not release a hold itself.
-enum class WheelStripAction { kNone, kTakeOver, kHandBack, kResume };
+// Review opens the existing approval surface. It does not release a hold.
+enum class WheelStripAction { kNone, kTakeOver, kHandBack, kResume, kReview };
 
 // Which existing controller call an enabled action makes. A disabled action
 // makes none: Take over is not invoked when its preconditions fail.
-enum class WheelStripCall { kNone, kTakeOver, kResume };
+enum class WheelStripCall { kNone, kTakeOver, kResume, kReview };
 
 struct WheelStripTarget {
   automation::TabKey tab;
   uint64_t revision;
   std::string lane;
   std::string execution_id;
+  std::optional<std::string> submission_request_id;
 
   bool operator==(const WheelStripTarget&) const = default;
 };
@@ -42,6 +42,7 @@ struct WheelStripInput {
   bool resume_available = false;
   bool resume_pending = false;
   bool sign_in_handoff = false;
+  bool review_available = false;
   // Set only when the current lane status carries a submission request id.
   // needs_user and browser_handoff do not set this.
   std::optional<std::string> submission_request_id;
@@ -56,6 +57,8 @@ struct WheelStripDecision {
   bool action_enabled = false;
   std::string disabled_reason;
   std::string message;
+  // The second line under the title. Empty when this state has one line.
+  std::string detail;
 };
 
 // Phase 3 enables the strip. Foreign control is an independent notice.
@@ -72,6 +75,8 @@ inline WheelStripCall CallFor(const WheelStripDecision& decision) {
     case WheelStripAction::kHandBack:
     case WheelStripAction::kResume:
       return WheelStripCall::kResume;
+    case WheelStripAction::kReview:
+      return WheelStripCall::kReview;
     case WheelStripAction::kNone:
       return WheelStripCall::kNone;
   }

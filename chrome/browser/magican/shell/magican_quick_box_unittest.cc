@@ -4,9 +4,19 @@
 
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 
+#include "build/build_config.h"
 #include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/common/magican/composer.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "base/time/time.h"
+#include "components/input/native_web_keyboard_event.h"
+#include "content/public/browser/keyboard_event_processing_result.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/test/test_renderer_host.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#endif
 
 namespace magican::shell {
 namespace {
@@ -69,6 +79,34 @@ TEST(MagicanQuickBoxTest, ToggleReportsWhenAnotherHudScopeOwnsTheSession) {
 }
 
 }  // namespace
+
+#if BUILDFLAG(IS_MAC)
+class ComposerPanelKeyTest : public content::RenderViewHostTestHarness {};
+
+TEST_F(ComposerPanelKeyTest, EscapeRepeatStaysNative) {
+  using Event = blink::WebInputEvent;
+  using Result = content::KeyboardEventProcessingResult;
+  MagicanQuickBox box(nullptr);
+  box.composer_mode_ = true;
+  box.web_contents_ = CreateTestWebContents();
+  auto* panel = box.web_contents_.get();
+
+  input::NativeWebKeyboardEvent escape(Event::Type::kRawKeyDown, 0,
+                                      base::TimeTicks());
+  escape.windows_key_code = ui::VKEY_ESCAPE;
+  EXPECT_EQ(Result::NOT_HANDLED, box.PreHandleKeyboardEvent(panel, escape));
+
+  input::NativeWebKeyboardEvent repeat(Event::Type::kRawKeyDown,
+                                      Event::kIsAutoRepeat, base::TimeTicks());
+  repeat.windows_key_code = ui::VKEY_ESCAPE;
+  EXPECT_EQ(Result::HANDLED, box.PreHandleKeyboardEvent(panel, repeat));
+  EXPECT_EQ(Result::NOT_HANDLED,
+            box.PreHandleKeyboardEvent(web_contents(), repeat));
+
+  box.OnFileChooserOpened();
+  EXPECT_EQ(Result::NOT_HANDLED, box.PreHandleKeyboardEvent(panel, repeat));
+}
+#endif
 
 TEST(MagicanQuickBoxTest, AcceptsPackagedHudDocument) {
   EXPECT_TRUE(MagicanQuickBox::IsHudPath(

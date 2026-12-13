@@ -166,6 +166,24 @@ BrowserInitState::magican_workspace_restore_identity() const {
                                        magican_workspace_restore_hint());
 }
 
+bool BrowserInitState::RestoreImportedMagicanWorkspace(
+    MagicanWorkspaceRestoreIdentity identity) {
+  if (RequiresMagicanWorkspaceSession() || !IsValidRestoreIdentity(identity)) {
+    return false;
+  }
+  auto reference = base::WriteJson(base::DictValue()
+                                       .Set("principal", identity.principal)
+                                       .Set("workspace", identity.workspace_id)
+                                       .Set("sign_in_set", identity.sign_in_set_id)
+                                       .Set("generation", identity.generation));
+  if (!reference || reference->size() > 512) {
+    return false;
+  }
+  imported_workspace_hint_ = std::move(identity.workspace_id);
+  imported_workspace_reference_ = std::move(*reference);
+  return true;
+}
+
 bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     WorkspaceBinding binding,
     base::UnguessableToken session_key) {

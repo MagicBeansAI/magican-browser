@@ -77,6 +77,9 @@ class VerticalTabStripStateController {
   virtual void SetCollapseRequestCallback(
       CollapseRequestCallback callback) = 0;
   virtual void SetCompanionRailCollapsed(bool collapsed) = 0;
+  // Additional width the companion layout requires to pin the Tabs rail.
+  virtual void SetCompanionRailPinWidthShortfall(int shortfall) = 0;
+  virtual int GetCompanionRailPinWidthShortfall() const = 0;
   virtual bool GetPreferredCollapsed() const = 0;
 
   virtual int GetUncollapsedWidth() const = 0;

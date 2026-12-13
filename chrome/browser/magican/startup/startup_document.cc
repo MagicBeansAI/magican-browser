@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/startup/startup_document.h"
 
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/location.h"
@@ -19,7 +20,12 @@
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/webui_url_constants.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/render_frame_host.h"
@@ -79,6 +85,22 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
   document.path = std::string(url.path());
   document.query = std::string(url.query());
   return document;
+}
+
+// Blank, the new-tab page, or another welcome feed. Any other page stays.
+bool IsSpareWelcomeTab(const content::WebContents& contents) {
+  const GURL& url = contents.GetLastCommittedURL();
+  if (!url.is_valid()) {
+    return false;
+  }
+  if (url.IsAboutBlank()) {
+    return true;
+  }
+  if (url == GURL(chrome::kChromeUINewTabURL) ||
+      url == GURL(chrome::kChromeUINewTabPageURL)) {
+    return true;
+  }
+  return chrome::IsMagicanFeedFirstUrl(url, /*allow_dev=*/false);
 }
 
 class FeedFirstDocument final
@@ -235,6 +257,7 @@ class FeedFirstDocument final
           chrome::IsPackagedMagicanUiUrl(
               render_frame_host().GetLastCommittedURL()) &&
           window->CanReplyFromComposer(*contents);
+      document.native_composer = native_composer;
     }
     if (kind == FeedReadKind::kReservation) {
       std::move(reply).Run(
@@ -475,6 +498,16 @@ class FeedFirstDocument final
   }
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
+  void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
+  void ReturnToWelcomeStage(ReturnToWelcomeStageCallback reply) override;
+
+  struct WelcomeTabGate {
+    bool allowed = false;
+    BrowserWindow* window = nullptr;
+  };
+  // Closes spare welcome tabs when every other tab is one. A page that is
+  // already open stays, and nothing closes in that case.
+  WelcomeTabGate CollapseSpareWelcomeTabs();
 
   const uintptr_t profile_key_;
 #if BUILDFLAG(IS_MAC)
@@ -514,6 +547,75 @@ void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
   }
   window->SetFocusToLocationBar(/*is_user_initiated=*/true);
   std::move(reply).Run(true);
+}
+
+FeedFirstDocument::WelcomeTabGate FeedFirstDocument::CollapseSpareWelcomeTabs() {
+  WelcomeTabGate gate;
+  auto& frame = render_frame_host();
+  const StartupDocument document = Current();
+  if (!IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+      !document.visible || !frame.IsActive()) {
+    return gate;
+  }
+  content::WebContents* contents =
+      content::WebContents::FromRenderFrameHost(&frame);
+  tabs::TabInterface* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (!tab || !tab->IsActivated()) {
+    return gate;
+  }
+  BrowserWindow* window =
+      BrowserWindow::FindBrowserWindowWithWebContents(contents);
+  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
+  TabStripModel* strip = browser ? browser->GetTabStripModel() : nullptr;
+  if (!window || !strip || !window->IsActive() ||
+      !window->IsLocationBarVisible() || strip->closing_all() ||
+      strip->GetActiveWebContents() != contents ||
+      !frame.ConsumeTransientUserActivation()) {
+    return gate;
+  }
+  std::vector<content::WebContents*> spare;
+  bool blocked = false;
+  for (int index = 0; index < strip->count(); ++index) {
+    content::WebContents* other = strip->GetWebContentsAt(index);
+    if (!other || other == contents) {
+      continue;
+    }
+    tabs::TabInterface* other_tab =
+        tabs::TabInterface::MaybeGetFromContents(other);
+    if (!other_tab || !strip->IsTabClosable(other_tab) ||
+        !IsSpareWelcomeTab(*other)) {
+      blocked = true;
+      break;
+    }
+    spare.push_back(other);
+  }
+  if (!blocked) {
+    for (auto it = spare.rbegin(); it != spare.rend(); ++it) {
+      strip->CloseWebContents(
+          *it, TabCloseTypes::CLOSE_USER_GESTURE |
+                   TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+    }
+  }
+  gate.allowed = true;
+  gate.window = window;
+  return gate;
+}
+
+void FeedFirstDocument::BrowseWelcomeTab(BrowseWelcomeTabCallback reply) {
+  const WelcomeTabGate gate = CollapseSpareWelcomeTabs();
+  if (!gate.allowed || !gate.window) {
+    std::move(reply).Run(false);
+    return;
+  }
+  gate.window->SetFocusToLocationBar(/*is_user_initiated=*/true);
+  std::move(reply).Run(true);
+}
+
+void FeedFirstDocument::ReturnToWelcomeStage(
+    ReturnToWelcomeStageCallback reply) {
+  const WelcomeTabGate gate = CollapseSpareWelcomeTabs();
+  std::move(reply).Run(gate.allowed);
 }
 
 }  // namespace

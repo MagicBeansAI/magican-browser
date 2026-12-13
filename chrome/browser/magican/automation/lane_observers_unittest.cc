@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
@@ -112,6 +113,49 @@ class StatusLog : public LaneStatusObserver {
   std::vector<std::string> seen;
 };
 
+TEST(MagicanLaneObserversTest, PendingItemObserverHearsOnlyShownChanges) {
+  LaneObservers observers;
+  int heard = 0;
+  auto subscription = observers.AddPendingItemObserver(
+      base::BindRepeating([](int* count) { ++*count; }, &heard));
+  auto status = [](LaneRunStatus run, std::optional<std::string> item) {
+    LaneStatus s;
+    s.lane = "a";
+    s.execution_id = "e1";
+    s.status = run;
+    s.pending_item_id = std::move(item);
+    return s;
+  };
+  // No item, or an item the run is not waiting on, is nothing to show.
+  observers.SetStatus(status(LaneRunStatus::kRunning, std::nullopt));
+  observers.SetStatus(status(LaneRunStatus::kRunning, "item-1"));
+  EXPECT_EQ(heard, 0);
+  // A paused escalation carries the engine's current id and is shown too.
+  observers.SetStatus(status(LaneRunStatus::kPaused, "item-p"));
+  EXPECT_EQ(heard, 1);
+  EXPECT_EQ(LaneObservers::ShownPendingItem(observers.GetStatus("a")),
+            std::optional<std::string>("item-p"));
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 2);
+  heard = 0;
+  // Waiting with an item appears, a new item replaces it, the same one is quiet.
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-1"));
+  EXPECT_EQ(heard, 1);
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-1"));
+  EXPECT_EQ(heard, 1);
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-2"));
+  EXPECT_EQ(heard, 2);
+  // Clearing the status removes the shown item.
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 3);
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 3);
+  // A dropped subscription stops hearing.
+  subscription = {};
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-3"));
+  EXPECT_EQ(heard, 3);
+}
+
 TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   LaneObservers observers;
   StatusLog log;
@@ -143,6 +187,16 @@ TEST(MagicanLaneObserversTest, ExecutionControlParams) {
   EXPECT_EQ("e1", *params.FindString("executionId"));
   EXPECT_EQ("keep_trying", *params.FindString("action"));
   EXPECT_EQ(4u, params.size());
+  EXPECT_FALSE(ExecutionControlParams("r-2", "thread-1", "e1",
+                                     ExecutionControlAction::kResume)
+                   .contains("humanWheelHandoff"));
+  EXPECT_FALSE(ExecutionControlParams("r-3", "thread-1", "e1",
+                                     ExecutionControlAction::kPause, true)
+                   .contains("humanWheelHandoff"));
+  EXPECT_EQ(ExecutionControlParams("r-4", "thread-1", "e1",
+                                  ExecutionControlAction::kResume, true)
+                .FindBool("humanWheelHandoff"),
+            true);
   EXPECT_EQ("stop", ExecutionControlActionName(ExecutionControlAction::kStop));
   EXPECT_EQ("cancel",
             ExecutionControlActionName(ExecutionControlAction::kCancel));

@@ -31,7 +31,7 @@ PurposeTab Tab(int32_t id,
   return tab;
 }
 
-TEST(PurposeStripTest, TwoPurposesPaintOneBackgroundChip) {
+TEST(PurposeStripTest, TwoThreadsStaySeparateGroups) {
   const PurposeTab tabs[] = {
       Tab(1, TabGroupPurposeKind::kThread, /*active=*/true),
       Tab(2, TabGroupPurposeKind::kThread, /*active=*/false),
@@ -40,14 +40,46 @@ TEST(PurposeStripTest, TwoPurposesPaintOneBackgroundChip) {
   };
   const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
   EXPECT_EQ(layout.expanded, TabGroupPurposeKind::kThread);
+  EXPECT_EQ(layout.expanded_purpose_id, "purpose-1");
+  EXPECT_EQ(layout.current_group_id, "purpose-1");
   EXPECT_FALSE(BackgroundGroupCollapsed(layout.expanded,
                                         TabGroupPurposeKind::kThread));
   EXPECT_TRUE(BackgroundGroupCollapsed(layout.expanded,
                                        TabGroupPurposeKind::kTask));
-  ASSERT_EQ(layout.chips.size(), 1u);
-  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kTask);
+  EXPECT_FALSE(BackgroundPurposeCollapsed(layout.expanded_purpose_id,
+                                          "purpose-1"));
+  EXPECT_TRUE(BackgroundPurposeCollapsed(layout.expanded_purpose_id,
+                                         "purpose-2"));
+  ASSERT_EQ(layout.chips.size(), 2u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kThread);
   EXPECT_EQ(layout.chips[0].count, 1);
-  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1, 2, 4}));
+  EXPECT_EQ(layout.chips[1].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.chips[1].count, 1);
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1, 4}));
+  ASSERT_EQ(layout.groups.size(), 4u);
+  EXPECT_EQ(layout.groups[0].id, "purpose-1");
+  EXPECT_EQ(layout.groups[0].label, "Label 1");
+  EXPECT_EQ(layout.groups[0].count, 1);
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[1].id, "purpose-2");
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.groups[1].session_ids, (std::vector<int32_t>{2}));
+  EXPECT_EQ(layout.groups[3].count, 1);
+  EXPECT_EQ(layout.groups[3].session_ids, (std::vector<int32_t>{4}));
+}
+
+TEST(PurposeStripTest, TwoThreadsFoldTheBackgroundPurpose) {
+  const PurposeTab tabs[] = {
+      Tab(1, TabGroupPurposeKind::kThread, /*active=*/true),
+      Tab(2, TabGroupPurposeKind::kThread, /*active=*/false),
+  };
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "purpose-1"));
+  EXPECT_FALSE(layout.IsExpanded(TabGroupPurposeKind::kThread, "purpose-2"));
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.chips[0].count, 1);
 }
 
 TEST(PurposeStripTest, DiscardKeepsSessionIdAndPinnedIsNotDiscarded) {
@@ -75,6 +107,36 @@ TEST(PurposeStripTest, DiscardKeepsSessionIdAndPinnedIsNotDiscarded) {
   ASSERT_EQ(layout.chips.size(), 1u);
   EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kResting);
   EXPECT_EQ(layout.chips[0].count, 1);
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_EQ(layout.groups[0].id, "purpose-8");
+  EXPECT_EQ(layout.groups[0].count, 1);
+  EXPECT_FALSE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[1].id, "resting");
+  EXPECT_EQ(layout.groups[1].label, "Resting");
+  EXPECT_EQ(layout.groups[1].count, 1);
+  EXPECT_EQ(layout.groups[1].session_ids, (std::vector<int32_t>{9}));
+}
+
+TEST(PurposeStripTest, OverviewCopiesOnlyCurrentNativeDriverAndCapture) {
+  PurposeTab tabs[] = {
+      Tab(12, TabGroupPurposeKind::kLoose, /*active=*/true),
+      Tab(13, TabGroupPurposeKind::kThread, /*active=*/false),
+  };
+  tabs[0].driver = wheel::WheelDriver::kMagican;
+  tabs[0].live_media_capture = true;
+  const auto json = OverviewSnapshotJson(OverviewDocumentUrl(tabs, {}).ref());
+  ASSERT_TRUE(json);
+  const auto parsed = base::JSONReader::ReadDict(*json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  const auto* listed = parsed->FindList("tabs");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 2u);
+  const auto* driver = (*listed)[0].GetDict().FindString("driver");
+  ASSERT_TRUE(driver);
+  EXPECT_EQ(*driver, "magican");
+  EXPECT_EQ((*listed)[0].GetDict().FindBool("liveMediaCapture"), true);
+  EXPECT_FALSE((*listed)[1].GetDict().Find("driver"));
+  EXPECT_EQ((*listed)[1].GetDict().FindBool("liveMediaCapture"), false);
 }
 
 TEST(PurposeStripTest, OpeningTheOverviewIsNotLooseConfirm) {
@@ -175,6 +237,126 @@ TEST(PurposeStripTest, SnapshotKeepsTwoPurposesAndTheFilingOffer) {
   ASSERT_EQ(still->size(), 3u);
   EXPECT_EQ(*(*still)[0].GetDict().FindString("purposeId"), "conv-kyoto");
   EXPECT_EQ(*(*still)[1].GetDict().FindString("purposeId"), "conv-books");
+  const base::ListValue* groups = second->FindList("groups");
+  ASSERT_TRUE(groups);
+  ASSERT_EQ(groups->size(), 3u);
+  EXPECT_EQ(*(*groups)[1].GetDict().FindString("id"), "conv-books");
+  EXPECT_EQ(*(*groups)[1].GetDict().FindString("label"), "November books");
+  EXPECT_TRUE((*groups)[1].GetDict().FindBool("current").value_or(false));
+  EXPECT_EQ(*(*groups)[2].GetDict().FindString("id"), "resting");
+  EXPECT_EQ(*(*groups)[2].GetDict().FindString("label"), "Resting");
+  EXPECT_EQ(*(*groups)[2].GetDict().FindString("kind"), "resting");
+  EXPECT_EQ(second->FindString("ticket"), nullptr);
+  EXPECT_EQ(second->FindList("askAcross"), nullptr);
+}
+
+TEST(PurposeStripTest, NamedGroupsUseTheSavedLabelAndKeepRestingLast) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  kyoto.purpose_label = "Kyoto \xC2\xB7 March";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  temple.purpose_label = "Kyoto \xC2\xB7 March";
+  PurposeTab loose = Tab(3, TabGroupPurposeKind::kLoose, /*active=*/false);
+  loose.purpose_id = "loose";
+  loose.purpose_label = "Loose";
+  PurposeTab resting =
+      Tab(4, TabGroupPurposeKind::kLesson, /*active=*/false, /*pinned=*/false,
+          /*discarded=*/true);
+  resting.purpose_id = "lesson-1";
+  resting.purpose_label = "Budget alerts";
+
+  const PurposeTab tabs[] = {kyoto, temple, loose, resting};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  ASSERT_EQ(layout.groups.size(), 3u);
+  EXPECT_EQ(layout.groups[0].label, "Kyoto \xC2\xB7 March");
+  EXPECT_EQ(layout.groups[0].count, 2);
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].session_ids, (std::vector<int32_t>{1, 2}));
+  EXPECT_EQ(layout.groups[1].id, "loose");
+  EXPECT_EQ(layout.groups[1].label, "Loose");
+  EXPECT_EQ(layout.groups[1].count, 1);
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.groups[2].id, "resting");
+  EXPECT_EQ(layout.groups[2].label, "Resting");
+  EXPECT_EQ(layout.groups[2].count, 1);
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1, 2}));
+}
+
+TEST(PurposeStripTest, SameStoredIdKeepsDifferentKindsApart) {
+  PurposeTab thread = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  thread.purpose_id = "shared";
+  thread.purpose_label = "Thread shared";
+  PurposeTab task = Tab(2, TabGroupPurposeKind::kTask, /*active=*/false);
+  task.purpose_id = "shared";
+  task.purpose_label = "Task shared";
+  const PurposeTab tabs[] = {thread, task};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "shared"));
+  EXPECT_FALSE(layout.IsExpanded(TabGroupPurposeKind::kTask, "shared"));
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_EQ(layout.groups[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.groups[0].id, "shared");
+  EXPECT_EQ(layout.groups[0].label, "Thread shared");
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].session_ids, (std::vector<int32_t>{1}));
+  EXPECT_EQ(layout.groups[1].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.groups[1].id, "shared");
+  EXPECT_EQ(layout.groups[1].label, "Task shared");
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.groups[1].session_ids, (std::vector<int32_t>{2}));
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+  ASSERT_EQ(layout.chips.size(), 1u);
+  EXPECT_EQ(layout.chips[0].kind, PurposeChipKind::kTask);
+  EXPECT_EQ(layout.chips[0].count, 1);
+}
+
+TEST(PurposeStripTest, LivePurposeIdRestingStaysCurrent) {
+  PurposeTab live = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  live.purpose_id = "resting";
+  live.purpose_label = "Resting thread";
+  PurposeTab discarded =
+      Tab(2, TabGroupPurposeKind::kLesson, /*active=*/false, /*pinned=*/false,
+          /*discarded=*/true);
+  discarded.purpose_id = "lesson-1";
+  discarded.purpose_label = "Budget alerts";
+  const PurposeTab tabs[] = {live, discarded};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_EQ(layout.expanded_purpose_id, "resting");
+  EXPECT_EQ(layout.current_group_id, "resting");
+  EXPECT_TRUE(layout.IsExpanded(TabGroupPurposeKind::kThread, "resting"));
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_EQ(layout.groups[0].kind, PurposeChipKind::kThread);
+  EXPECT_EQ(layout.groups[0].id, "resting");
+  EXPECT_EQ(layout.groups[0].label, "Resting thread");
+  EXPECT_TRUE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].session_ids, (std::vector<int32_t>{1}));
+  EXPECT_EQ(layout.groups[1].kind, PurposeChipKind::kResting);
+  EXPECT_EQ(layout.groups[1].id, "resting");
+  EXPECT_EQ(layout.groups[1].label, "Resting");
+  EXPECT_FALSE(layout.groups[1].current);
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{1}));
+}
+
+TEST(PurposeStripTest, DiscardedActiveTabMakesRestingCurrent) {
+  PurposeTab live = Tab(1, TabGroupPurposeKind::kThread, /*active=*/false);
+  live.purpose_id = "conv-kyoto";
+  live.purpose_label = "Kyoto March";
+  PurposeTab resting =
+      Tab(2, TabGroupPurposeKind::kThread, /*active=*/true, /*pinned=*/false,
+          /*discarded=*/true);
+  resting.purpose_id = "conv-kyoto";
+  resting.purpose_label = "Kyoto March";
+  const PurposeTab tabs[] = {live, resting};
+  const PurposeStripLayout layout = LayoutPurposeStrip(base::span(tabs));
+  EXPECT_EQ(layout.expanded_purpose_id, "conv-kyoto");
+  EXPECT_EQ(layout.current_group_id, "resting");
+  ASSERT_EQ(layout.groups.size(), 2u);
+  EXPECT_FALSE(layout.groups[0].current);
+  EXPECT_EQ(layout.groups[0].count, 1);
+  EXPECT_TRUE(layout.groups[1].current);
+  EXPECT_EQ(layout.groups[1].label, "Resting");
+  EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{2}));
 }
 
 }  // namespace

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -44,6 +45,7 @@ struct Registration {
   OpenDesktopPath open GUARDED_BY(lock);
   base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open_composer
       GUARDED_BY(lock);
+  AssistComposerOpener open_assist_composer GUARDED_BY(lock);
   bool composer_dictate GUARDED_BY(lock) = false;
   bool composer_voice_active GUARDED_BY(lock) = false;
   bool composer_speaking GUARDED_BY(lock) = false;
@@ -92,6 +94,8 @@ void DesktopDutyQueue::SetOrbTrayStatus(const base::DictValue* snapshot,
       .lease = orb_lease_,
       .status = *status,
       .visible = snapshot->FindBool("visible").value_or(false),
+      .visibility_locked =
+          snapshot->FindBool("visibility_locked").value_or(false),
       .paused = snapshot->FindBool("paused").value_or(false),
       .armed = snapshot->FindBool("armed").value_or(false),
       .can_talk = talk_ready && snapshot->FindBool("can_talk").value_or(false),
@@ -264,6 +268,22 @@ bool DesktopDutyQueue::PushBrowserAssist(base::DictValue params,
       base::TimeTicks::Now() >= deadline) {
     return false;
   }
+  const auto* menu = params.FindDict("body");
+  const auto* app = menu ? menu->FindString("app") : nullptr;
+  const auto* state = menu ? menu->FindString("state") : nullptr;
+  const auto* excluded_apps = params.FindList("excluded_apps");
+  if (!probe.empty() && app && state && *state != "secure" && excluded_apps &&
+      std::ranges::any_of(*excluded_apps, [&](const base::Value& entry) {
+        return entry.is_string() &&
+               base::EqualsCaseInsensitiveASCII(entry.GetString(), *app);
+      })) {
+    // The explicit menu can summon the Composer without giving the helper or
+    // the acknowledged presentation access to the excluded browser context.
+    params.Set("body", base::DictValue());
+    params.Set("excluded_app_handoff", true);
+    probe = base::DictValue();
+    publish_document = base::DoNothing();
+  }
   StagedBrowserAssist candidate{
       base::Uuid::GenerateRandomV4().AsLowercaseString(), std::move(probe),
       std::move(publish_document)};
@@ -277,7 +297,8 @@ void DesktopDutyQueue::OnBrowserAssistReply(StagedBrowserAssist candidate,
                                            DesktopRouteCallback reply,
                                            DesktopRouteReply result) {
   bool publish = false;
-  if (result.status == 200 && result.body.FindBool("ok").value_or(false)) {
+  if (result.status == 200 && result.body.FindBool("ok").value_or(false) &&
+      !result.body.FindBool("deferred").value_or(false)) {
     base::AutoLock lock(lock_);
     // The queue deadline gates dispatch. A matching success means the
     // helper has already replaced the visible presentation.
@@ -360,6 +381,16 @@ bool DesktopDutyQueue::IsAssistCurrent(std::string_view presentation) {
          assist_probe_.has_value();
 }
 
+std::optional<base::DictValue> DesktopDutyQueue::CurrentAssistProbe(
+    std::string_view presentation) {
+  base::AutoLock lock(lock_);
+  if (!connected_ || presentation.empty() ||
+      assist_presentation_ != presentation || !assist_probe_) {
+    return std::nullopt;
+  }
+  return assist_probe_->Clone();
+}
+
 std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
     const Message& event) {
   const auto& body = event.payload;
@@ -380,6 +411,10 @@ std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
   base::AutoLock lock(lock_);
   if (!connected_ || assist_presentation_ != *presentation || !assist_probe_ ||
       assist_busy_) {
+    return std::nullopt;
+  }
+  if (const auto* state = assist_probe_->FindString("state");
+      state && *state == "secure") {
     return std::nullopt;
   }
   assist_busy_ = true;
@@ -567,6 +602,29 @@ void RegisterDesktopComposer(
   registration.composer_speaking = false;
 }
 
+void RegisterAssistComposer(AssistComposerOpener open) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.open_assist_composer = std::move(open);
+}
+
+void OpenAssistComposer(const base::FilePath& profile_path,
+                        AssistValidity current,
+                        base::OnceCallback<void(bool)> reply) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  AssistComposerOpener open;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    open = registration.open_assist_composer;
+  }
+  if (!open || !current.Run()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  open.Run(profile_path, std::move(current), std::move(reply));
+}
+
 base::DictValue OrbComposerPresentation() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
@@ -673,7 +731,9 @@ bool TriggerOrbTrayAction(OrbTrayAction action,
   const char* command = nullptr;
   switch (action) {
     case OrbTrayAction::kToggleVisibility:
-      command = status->visible == expected ? "toggle" : nullptr;
+      command = !status->visibility_locked && status->visible == expected
+                    ? "toggle"
+                    : nullptr;
       break;
     case OrbTrayAction::kTalk:
       command = status->can_talk ? "talk" : nullptr;
@@ -875,25 +935,48 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                                     std::string presentation, std::string id,
                                     bool started,
                                     std::optional<AssistOutcome> outcome) {
-    if (started) {
-      queue->FinishAssistRequest(presentation);
-    }
     auto payload = base::DictValue()
                        .Set("lease", queue->SurfaceLease(true))
                        .Set("presentation", presentation)
                        .Set("id", std::move(id));
     base::OnceClosure acknowledge;
+    std::optional<base::DictValue> refreshed_probe;
+    AssistValidity authorize;
     if (outcome && queue->IsAssistCurrent(presentation)) {
       payload.Set("result", std::move(outcome->result));
       acknowledge = std::move(outcome->acknowledge_delivery);
+      refreshed_probe = std::move(outcome->refreshed_probe);
+      authorize = std::move(outcome->authorize_delivery);
     }
     Message check{Message::Kind::kRequest, 1, kAssistComplete, payload.Clone()};
     if (!Encode(check)) {
       payload.Remove("result");
       acknowledge.Reset();
+      refreshed_probe.reset();
+      authorize.Reset();
+    }
+    const bool awaiting_retry_ack = refreshed_probe.has_value();
+    if (started && !awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
     }
     DesktopRouteCallback reply;
-    if (acknowledge) {
+    if (awaiting_retry_ack) {
+      // Continue on the old probe unless the signed surface accepted the
+      // refreshed target. The supervisor handles this reply before later
+      // Generate events from that surface.
+      reply = base::BindOnce(
+          [](scoped_refptr<DesktopDutyQueue> queue, std::string presentation,
+             std::optional<base::DictValue> refreshed_probe,
+             DesktopRouteReply accepted) {
+            if (accepted.status == 200 &&
+                accepted.body.FindBool("accepted").value_or(false)) {
+              queue->InstallAssistProbe(presentation,
+                                        std::move(refreshed_probe));
+            }
+            queue->FinishAssistRequest(presentation);
+          },
+          queue, presentation, std::move(refreshed_probe));
+    } else if (acknowledge) {
       reply = base::BindOnce(
           [](base::OnceClosure acknowledge, DesktopRouteReply accepted) {
             if (accepted.status == 200 &&
@@ -905,22 +988,37 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
           },
           std::move(acknowledge));
     }
-    queue->Push({kAssistComplete, std::move(payload),
-                 base::TimeTicks::Now() + base::Seconds(2), std::move(reply)});
+    if (!queue->Push({kAssistComplete, std::move(payload),
+                      base::TimeTicks::Now() + base::Seconds(2),
+                      std::move(reply), std::nullopt, std::move(authorize)}) &&
+        awaiting_retry_ack) {
+      queue->FinishAssistRequest(presentation);
+    }
   });
   auto probe = queue->TakeAssistRequest(event);
   if (!probe) {
     std::move(complete).Run(queue, *presentation, *id, false, std::nullopt);
     return;
   }
+  auto current = base::BindRepeating(
+      [](scoped_refptr<DesktopDutyQueue> queue,
+         const std::string& presentation) {
+        auto& registration = GetRegistration();
+        {
+          base::AutoLock lock(registration.lock);
+          if (registration.queue != queue) {
+            return false;
+          }
+        }
+        return queue->IsAssistCurrent(presentation);
+      },
+      queue, *presentation);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(run), std::move(*probe),
                      *event.payload.FindString("action"),
                      *event.payload.FindString("personality"),
-                     *event.payload.FindString("prompt"),
-                     base::BindRepeating(&DesktopDutyQueue::IsAssistCurrent,
-                                         queue, *presentation),
+                     *event.payload.FindString("prompt"), std::move(current),
                      base::BindOnce(std::move(complete), queue, *presentation,
                                     *id, true)));
 }
@@ -1041,10 +1139,12 @@ bool QueueOpenedAssist(bool enabled,
   params.Set("enabled", enabled);
   params.Set("excluded_apps", excluded_apps.Clone());
   params.Set("display", "menu");
-  return queue->Push(
-      {"desktop.assist_open", std::move(params),
-       base::TimeTicks::Now() + base::Seconds(3),
-       base::BindOnce([](DesktopRouteReply) {})});
+  // The explicit hotkey can summon the Composer without a browser probe.
+  // An empty probe can never authorize capture or generation.
+  return queue->PushBrowserAssist(std::move(params), base::DictValue(),
+                                  base::DoNothing(),
+                                  base::TimeTicks::Now() + base::Seconds(3),
+                                  base::BindOnce([](DesktopRouteReply) {}));
 }
 
 void PushAdmittedAssist(bool enabled,
@@ -1272,7 +1372,8 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
     return;
   }
   const bool save = *operation == "save_selection";
-  if (save ? (!selection || payload.size() != 5)
+  const auto* presentation = payload.FindString("presentation");
+  if (save ? (!selection || payload.size() != (presentation ? 6u : 5u))
            : (*operation != "personalities" || payload.size() != 4)) {
     return;
   }
@@ -1286,8 +1387,11 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
        base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, std::string id,
-             std::string label, std::string lease,
+             std::string label, std::string lease, std::string presentation,
              std::optional<base::DictValue> selection) {
+            auto probe = queue->CurrentAssistProbe(presentation);
+            const auto* probe_state = probe ? probe->FindString("state") : nullptr;
+            const bool secure = probe_state && *probe_state == "secure";
             auto scope = queue->PinNotchDelivery();
             auto current = base::BindRepeating(
                 [](scoped_refptr<DesktopDutyQueue> queue,
@@ -1298,7 +1402,7 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                 },
                 queue, lease, scope);
             std::optional<base::DictValue> data;
-            if (current.Run()) {
+            if (current.Run() && !(selection && secure)) {
               data = selection
                          ? SaveAssistSelection(std::move(*selection), current)
                          : FetchAssistPersonalities(current);
@@ -1308,6 +1412,23 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                              .Set("label", label)
                              .Set("lease", lease);
             if (data && current.Run()) {
+              const auto* excerpt_id = data->FindString("drop_id");
+              if (probe && excerpt_id) {
+                content::GetUIThreadTaskRunner({})->PostTask(
+                    FROM_HERE,
+                    base::BindOnce(
+                        [](scoped_refptr<DesktopDutyQueue> queue,
+                           std::string presentation, AssistValidity current,
+                           base::DictValue probe, std::string excerpt_id) {
+                          if (current.Run() &&
+                              queue->IsAssistCurrent(presentation)) {
+                            NotifyBrowserAssistExcerptSaved(probe, excerpt_id);
+                          }
+                        },
+                        queue, std::move(presentation), current,
+                        std::move(*probe), *excerpt_id));
+              }
+              data->Remove("drop_id");
               reply.Set("data", std::move(*data));
               if (!Encode({Message::Kind::kRequest, 1, kAssistDataResultEvent,
                            reply.Clone()})) {
@@ -1318,6 +1439,7 @@ void DispatchDesktopAssistData(const base::DictValue& payload) {
                             std::move(scope));
           },
           std::move(queue), std::move(id), std::move(label), std::move(lease),
+          presentation ? *presentation : std::string(),
           selection ? std::optional<base::DictValue>(selection->Clone())
                     : std::nullopt));
 }

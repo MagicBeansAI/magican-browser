@@ -66,7 +66,7 @@ void RegisterComposerContents(
     base::RepeatingCallback<void(std::vector<mojom::ComposerDockRegionPtr>)>
         dock_regions,
     base::RepeatingCallback<uint32_t()> dock_room,
-    base::RepeatingClosure focus_dock,
+    base::RepeatingCallback<bool()> focus_dock,
     base::RepeatingClosure show_page_info);
 // The browser-owned quick box can run with no regular tab target. It still
 // uses its regular profile for typed navigation and the existing engine UI.
@@ -104,13 +104,38 @@ void RegisterLoomConversationHost(content::WebContents& contents,
                                   BrowserWindowInterface& browser,
                                   base::RepeatingCallback<bool()> is_drawn);
 bool IsLoomConversationHost(content::RenderFrameHost& source);
-void SelectLoomConversation(content::RenderFrameHost& source,
-                            const std::string& kind,
-                            const std::string& id,
-                            base::OnceCallback<void(bool)> reply);
+void RegisterPanelSearchConversationHost(
+    content::WebContents& contents,
+    BrowserWindowInterface& browser,
+    base::RepeatingCallback<bool()> is_drawn);
+bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+void SelectHostedConversation(content::RenderFrameHost& source,
+                              const std::string& kind,
+                              const std::string& id,
+                              base::OnceCallback<void(bool)> reply);
+// An admitted feed page asks its window's floor bar to open in `mode` (Go, Do
+// or Teach). `reply` is true when the request was handed to the Composer.
+void RequestComposerMode(content::RenderFrameHost& source,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
+// Focus the matched window's floor bar from a current Feed or Loom click.
+bool FocusComposerBarFromHost(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+void OfferCapturedAsk(BrowserWindowInterface& window,
+                      content::WebContents& source,
+                      uint64_t capture_request,
+                      base::OnceCallback<void(bool)> reply);
+void OpenFeedQuickStart(content::RenderFrameHost& source,
+                        const std::string& mode,
+                        bool blank,
+                        base::OnceCallback<void(bool)> reply);
+// Hand an exact typed draft to the active Feed window's floor composer. This
+// only fills the draft, and shares the lease and consumed acknowledgement.
+void OpenFeedDraft(content::RenderFrameHost& source,
+                   const std::string& text,
+                   base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 void BindComposer(content::RenderFrameHost* frame,

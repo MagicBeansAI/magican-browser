@@ -26,6 +26,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/views/view_tracker.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -104,6 +105,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // `--magican-ui-dev-url` wins, then the `--magican-ui-origin` alias.
   // Official builds ignore both switches.
   static GURL GetUiOrigin();
+  // The packaged Composer owns chat when its floor bar is enabled.
+  static bool UsesFloorChat();
 
   // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
   // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
@@ -112,9 +115,11 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 
   // True iff `IsAllowedNavigationUrl(ui_origin, url)` holds, or
   // `allow_offline_ui` is true and `url` is chrome://magican-offline/.
+  // The packaged floor restricts /thread to a browser-owned Ask fallback.
   static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
                                           const GURL& url,
-                                          bool allow_offline_ui);
+                                          bool allow_offline_ui,
+                                          bool allow_captured_thread = false);
 
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
@@ -220,6 +225,21 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                            const std::string& workspace,
                            bool live);
 
+  // Called only by the registered Composer document service after its
+  // browser-issued floor offer has been acknowledged.
+  chrome::mojom::ThreadActionPtr ClaimFloorAsk(
+      content::RenderFrameHost& frame,
+      uint64_t capture_request);
+  void ReportFloorAskPurpose(content::RenderFrameHost& frame,
+                             const std::string& generation,
+                             const std::string& purpose_id,
+                             const std::string& principal,
+                             const std::string& workspace,
+                             bool live);
+  chrome::mojom::ThreadBindingSnapshotPtr ReadFloorAsk(
+      content::RenderFrameHost& frame,
+      const std::string& generation);
+
   void OnEntryShown(SidePanelEntry* entry) override;
   void OnEntryWillHide(SidePanelEntry* entry,
                        SidePanelEntryHideReason reason) override;
@@ -235,11 +255,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
-  // Doors, trusted Work or Power only. When this window's Left Loom can
-  // show, expands that rail and does not load /loom here. Otherwise shows
-  // this panel on /loom. A Doors document that has not reached that response
-  // does not call it.
-  void FocusLoom();
+  // Focus the shared Loom destination list. When this window's Left Loom can
+  // show, expands that rail and does not load /loom here. Otherwise shows this
+  // panel on /loom, including when the old toolbar fallback calls it. Returns
+  // false when no target can handle it or an existing non-Loom panel owns state.
+  bool FocusLoom();
+  // Close only a visible packaged /loom fallback and restore its prior focus.
+  bool CloseLoom();
 
   // The Left Loom's "Search conversation history" opens this panel on
   // /search. Posted from that document; never called inside its navigation.
@@ -301,9 +323,22 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       content::RenderFrameHost& panel_frame,
       uint64_t generation,
       chrome::mojom::ThreadActionKind kind,
-      scoped_refptr<RetainedThreadCapture> capture);
+      scoped_refptr<RetainedThreadCapture> capture,
+      bool floor = false);
   chrome::mojom::ThreadActionPtr ClaimAskPurpose(
-      content::RenderFrameHost& panel_frame);
+      content::RenderFrameHost& panel_frame,
+      bool floor = false);
+  void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
+  void ClearPendingCapturedAsk();
+  void ResetCachedThreadToTools();
+  bool MatchesFloorAskSource() const;
+  bool CanOpenCapturedAskFallback() const;
+  void ApplyThreadPurpose(content::RenderFrameHost& frame,
+                          const std::string& generation,
+                          const std::string& purpose_id,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          bool live);
   void RemoveDeliveredThreadAction(uint64_t generation);
   bool IsThreadDocument(content::RenderFrameHost& frame) const;
   bool HasAvailableThreadAction() const;
@@ -353,7 +388,14 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::map<uint64_t, std::unique_ptr<DeliveredThreadAction>>
       delivered_thread_actions_;
   std::map<int, scoped_refptr<RetainedThreadCapture>> thread_bindings_;
-  std::optional<int> ask_purpose_tab_id_;
+  // The one-shot Ask belongs to its captured document, independently of the
+  // binding currently shown for that tab.
+  scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
+  std::optional<uint64_t> pending_ask_request_;
+  std::optional<uint64_t> offered_floor_ask_;
+  // Only this browser-owned Thread load can fail an opening recovery. A
+  // superseded tools load can finish after this recovery was requested.
+  std::optional<int64_t> ask_fallback_navigation_;
   base::RepeatingClosureList thread_binding_observers_;
   bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
@@ -365,6 +407,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
   // reads it when the panel is not up yet.
   bool focus_loom_ = false;
+  views::ViewTracker loom_fallback_focus_;
   // Set by ShowConversationSearch until the panel document is /search.
   bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

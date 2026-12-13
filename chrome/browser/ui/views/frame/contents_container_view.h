@@ -21,6 +21,7 @@ class BrowserView;
 class ContentsCaptureBorderView;
 class ContentsContainerOutline;
 class ContentsWebView;
+class MagicanPageMarksView;
 class MultiContentsViewMiniToolbar;
 class ScrimView;
 class ActorOverlayWebView;
@@ -175,6 +176,7 @@ class ContentsContainerView : public views::View,
   raw_ptr<views::View> toast_anchor_view_ = nullptr;
 
   raw_ptr<ContentsWebView> contents_view_ = nullptr;
+  raw_ptr<MagicanPageMarksView> automation_marks_ = nullptr;
 
   TabModalDialogHost web_contents_modal_dialog_host_;
 

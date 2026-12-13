@@ -119,12 +119,15 @@ TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
   }
 }
 
-TEST(MagicanFramePalette, NativeInteractiveAccentsReserveDriverHues) {
+TEST(MagicanFramePalette, NativeFrameRolesReserveDriverHues) {
   ASSERT_EQ(AllFramePalettes().size(), 24u);
   for (const FramePalette& baked : AllFramePalettes()) {
     SCOPED_TRACE(baked.id);
     const FramePalette native = GetNativeFramePalette(baked);
-    for (const auto color : {native.accent, native.accent_ink}) {
+    for (const SkColor color :
+         {native.frame, native.surface, native.text, native.secondary_text,
+          native.raised, native.control, native.tab, native.accent,
+          native.accent_ink, native.border}) {
       SCOPED_TRACE(color);
       color_utils::HSL role;
       color_utils::SkColorToHSL(color, &role);

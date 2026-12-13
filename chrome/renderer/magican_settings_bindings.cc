@@ -45,8 +45,16 @@ constexpr char kCreateBridge[] = R"js(
     if (workspaceMenu) {
       return Object.freeze({
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
+        workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
+      });
+    }
+    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+      return Object.freeze({
+        selectSearchConversation: (kind, id) =>
+          invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
@@ -56,12 +64,32 @@ constexpr char kCreateBridge[] = R"js(
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
       if (welcomeCandidate) host.openSetupWindow = () => invoke('openSetupWindow', {});
+      if (welcomeCandidate) {
+        host.focusBar = (context = {}) =>
+          invoke('focusBar', context).then(reply => reply.ok === true);
+        host.feedQuickStart = mode =>
+          invoke('feedQuickStart', {mode}).then(reply => reply.ok === true);
+        host.feedOpenDraft = text =>
+          invoke('feedOpenDraft', {text}).then(reply => reply.ok === true);
+        host.feedComposeRequest = () =>
+          invoke('feedComposeRequest', {}).then(reply => reply.ok === true);
+      }
       if (welcomeCandidate || workspaceCandidate) {
+        host.openLoomRoom = (session, thread) => {
+          const args = {};
+          if (typeof session === 'string' && session) args.session = session;
+          if (typeof thread === 'string' && thread) args.thread = thread;
+          return invoke('openLoomRoom', args).then(reply => reply.ok === true);
+        };
         host.feedReplyConversation = sessionId =>
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+        host.feedOpenComposerMode = mode =>
+          invoke('feedOpenComposerMode', {mode}).then(reply => reply.ok === true);
       }
       if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
           globalThis.location.search === '?left-loom=1') {
+        host.focusBar = (context = {}) =>
+          invoke('focusBar', context).then(reply => reply.ok === true);
         host.loomSelectConversation = (kind, id) =>
           invoke('loomSelectConversation', {kind, id}).then(reply => reply.ok === true);
       }

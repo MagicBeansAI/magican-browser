@@ -307,6 +307,11 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
                   .remove_if(is_pwa ||
                              !base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) ||
                              !base::FeatureList::IsEnabled(chrome::features::kMagicanThemePicker)),
+              Item(IDS_MAGICAN_NOTCH_RUNS)
+                  .tag(IDC_MAGICAN_NOTCH_RUNS)
+                  .target(app_delegate)
+                  .action(@selector(showMagicanNotchRuns:))
+                  .remove_if(is_pwa),
               Item(IDS_BOOKMARK_BAR_ALWAYS_SHOW_MAC)
                   .command_id(IDC_SHOW_BOOKMARK_BAR)
                   .remove_if(is_pwa),

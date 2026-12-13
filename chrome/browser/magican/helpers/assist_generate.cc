@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/magican/helpers/wire.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
@@ -497,7 +498,22 @@ std::optional<base::DictValue> SaveAssistSelection(
   if (!path || path->empty() || path->size() > kMaxAssistMetadataBytes) {
     return std::nullopt;
   }
-  return base::DictValue().Set("path", *path);
+  auto result = base::DictValue().Set("path", *path);
+  const auto* confirmed_id = response->FindString("capture_id");
+  const auto* excerpt_id = response->FindString("drop_id");
+  if (confirmed_id && *confirmed_id == *capture_id && excerpt_id &&
+      *excerpt_id == "excerpt:" + *capture_id) {
+    result.Set("drop_id", *excerpt_id);
+  }
+  return result;
+}
+
+void NotifyBrowserAssistExcerptSaved(const base::DictValue& probe,
+                                     const std::string& excerpt_id) {
+  if (auto target = CaptureTarget(probe)) {
+    menus::NotifyContextualAssistExcerptSaved(
+        ProfileManager::GetLastUsedProfileIfLoaded(), *target, excerpt_id);
+  }
 }
 
 void RunBrowserAssistGenerate(base::DictValue probe,
@@ -508,6 +524,101 @@ void RunBrowserAssistGenerate(base::DictValue probe,
                               AssistGenerateReply reply) {
   auto* profile = ProfileManager::GetLastUsedProfileIfLoaded();
   if (!profile) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
+  const auto* state = probe.FindString("state");
+  if (action_id == "open_hud") {
+    const auto target = CaptureTarget(probe);
+    if (!probe.empty() &&
+        (!state || *state == "secure" || *state == "admission-failed" ||
+         !target ||
+         !menus::HasCurrentContextualAssistProbe(profile, *target))) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    // This action only summons the signed Composer. It does not pass prompt,
+    // selection, page metadata or image data to the panel or to generation.
+    auto current = base::BindRepeating(
+        [](const AssistValidity& presentation, base::WeakPtr<Profile> owner,
+           const std::optional<ContextualAssistCaptureTarget>& target) {
+          return presentation.Run() && owner &&
+                 (!target ||
+                  menus::HasCurrentContextualAssistProbe(owner.get(), *target));
+        },
+        std::move(still_current), profile->GetWeakPtr(), target);
+    OpenAssistComposer(profile->GetPath(), std::move(current),
+                       base::BindOnce(
+                           [](AssistGenerateReply reply, bool opened) {
+                             if (!opened) {
+                               std::move(reply).Run(std::nullopt);
+                               return;
+                             }
+                             std::move(reply).Run(AssistOutcome{
+                                 base::DictValue()
+                                     .Set("status", "composer_opened")
+                                     .Set("message", "Composer opened."),
+                                 {}});
+                           },
+                           std::move(reply)));
+    return;
+  }
+  if (action_id == kAssistRetryAction) {
+    auto target = CaptureTarget(probe);
+    auto editable = probe.FindBool("retryEditable");
+    const auto* original_action = probe.FindString("retryAction");
+    if (!target || !state || *state != "admission-failed" || !editable ||
+        !original_action || !prompt.empty()) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    std::string retained_action = *original_action;
+    menus::RetryContextualAssistMenuProbe(
+        profile, *target, *editable, std::move(still_current),
+        base::BindOnce(
+            [](base::DictValue probe, std::string retained_action,
+               AssistGenerateReply reply,
+               std::optional<base::DictValue> refreshed,
+               AssistValidity authorize) {
+              const auto* state =
+                  refreshed ? refreshed->FindString("state") : nullptr;
+              if (!state || !authorize || !authorize.Run()) {
+                std::move(reply).Run(std::nullopt);
+                return;
+              }
+              base::DictValue target;
+              target.Set("state", *state);
+              if (const auto* text = refreshed->FindString("contextText")) {
+                target.Set("context_text", *text);
+                probe.Set("contextText", *text);
+              }
+              if (*state != "secure" && !retained_action.empty()) {
+                target.Set("action_id", std::move(retained_action));
+              }
+              if (*state != "secure") {
+                for (const auto& [from, to] :
+                     {std::pair{"tabTitle", "window_title"},
+                      std::pair{"tabUrl", "url"},
+                      std::pair{"frameUrl", "frame_url"}}) {
+                  if (const auto* value = probe.FindString(from)) {
+                    target.Set(to, *value);
+                  }
+                }
+                target.Set("app", "Magican");
+              }
+              probe.Set("state", *state);
+              probe.Remove("retryAction");
+              probe.Remove("retryEditable");
+              std::move(reply).Run(AssistOutcome{
+                  base::DictValue().Set("retry_target", std::move(target)),
+                  {},
+                  std::move(probe),
+                  std::move(authorize)});
+            },
+            std::move(probe), std::move(retained_action), std::move(reply)));
+    return;
+  }
+  if (!state || *state == "admission-failed" || *state == "secure") {
     std::move(reply).Run(std::nullopt);
     return;
   }

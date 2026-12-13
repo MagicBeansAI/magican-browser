@@ -157,6 +157,7 @@ TEST(MagicanMenusTest, AskRefusesSecureFieldAndNoState) {
   base::DictValue secure;
   secure.Set("ok", true);
   secure.Set("secure", true);
+  secure.Set("contextText", "secret-selection");
   EXPECT_FALSE(BuildAskPayload(click, &secure));
 
   MenuClick nothing = Click();

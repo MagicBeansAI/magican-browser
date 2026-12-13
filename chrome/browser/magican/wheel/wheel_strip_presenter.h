@@ -10,13 +10,13 @@
 #include <string>
 
 #include "base/callback_list.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/wheel/wheel_strip_model.h"
-#include "ui/gfx/geometry/rect.h"
-#include "ui/views/widget/widget_delegate.h"
+#include "ui/views/view_tracker.h"
 
 class BrowserWindowInterface;
 
@@ -26,29 +26,25 @@ class WebContents;
 
 namespace views {
 class View;
-class Widget;
 }  // namespace views
 
 namespace magican::wheel {
 
-class WheelStripView;
-
-// Owns the status.wheel strip. The strip is not a toolbar child: the toolbar
-// layout manager would place it in the button row. A child popup follows the
-// toolbar's screen bounds instead. It does not approve, deny, or release a
-// hold.
-class WheelStripPresenter : public views::WidgetDelegate,
-                            public automation::LaneStatusObserver {
+// Presents the page's Wheel and Capture status under the toolbar. The
+// browser layout owns the band's geometry and reserves its full height.
+class WheelStripPresenter : public automation::LaneStatusObserver {
  public:
-  WheelStripPresenter(BrowserWindowInterface* browser, views::View* anchor);
+  WheelStripPresenter(BrowserWindowInterface* browser, views::View* parent);
   WheelStripPresenter(const WheelStripPresenter&) = delete;
   WheelStripPresenter& operator=(const WheelStripPresenter&) = delete;
   ~WheelStripPresenter() override;
 
   void OnToolbarLaidOut();
-
-  // views::WidgetDelegate:
-  bool CanActivate() const override;
+  void SetCaptureStatus(std::u16string status, std::u16string scope);
+  void SetCaptureControls(bool paused,
+                          base::RepeatingClosure toggle,
+                          base::RepeatingClosure stop);
+  views::View* strip_view() { return strip_.view(); }
 
   // automation::LaneStatusObserver:
   void OnLaneStatusChanged(const automation::LaneStatus& status) override;
@@ -58,18 +54,21 @@ class WheelStripPresenter : public views::WidgetDelegate,
 
  private:
   void Refresh();
-  void EnsureWidget();
   void EnsureStatusObserver();
   void WatchTab(automation::TabKey tab);
   bool WatchForeignControl(content::WebContents* contents);
   void OnWheelChanged();
   void OnStripCall(WheelStripCall call);
-  gfx::Rect StripBounds() const;
 
   const raw_ptr<BrowserWindowInterface> browser_;
-  const raw_ptr<views::View> anchor_;
-  std::unique_ptr<views::Widget> widget_;
-  raw_ptr<WheelStripView> strip_ = nullptr;
+  views::ViewTracker strip_;
+  std::optional<automation::TabKey> capture_tab_;
+  std::u16string capture_status_;
+  std::u16string capture_scope_;
+  bool capture_paused_ = false;
+  base::RepeatingClosure capture_toggle_;
+  base::RepeatingClosure capture_stop_;
+  base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;
   WheelStripDecision decision_;
@@ -82,6 +81,7 @@ class WheelStripPresenter : public views::WidgetDelegate,
   base::CallbackListSubscription foreign_subscription_;
   bool refreshing_ = false;
   bool observing_status_ = false;
+  base::WeakPtrFactory<WheelStripPresenter> weak_factory_{this};
 };
 
 }  // namespace magican::wheel

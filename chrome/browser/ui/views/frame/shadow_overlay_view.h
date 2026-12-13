@@ -22,7 +22,7 @@ class ShadowOverlayView : public views::View, public views::LayoutDelegate {
   METADATA_HEADER(ShadowOverlayView, views::View)
 
  public:
-  explicit ShadowOverlayView(BrowserView& browser_view);
+  ShadowOverlayView(BrowserView& browser_view, bool suppress_drop_shadow);
   ~ShadowOverlayView() override;
 
   class CornerView;
@@ -42,6 +42,7 @@ class ShadowOverlayView : public views::View, public views::LayoutDelegate {
   double GetShadowValue() const;
 
   raw_ref<BrowserView> browser_view_;
+  const bool suppress_drop_shadow_;
   raw_ptr<ShadowFrameView> shadow_box_ = nullptr;
   raw_ptr<CornerView> top_leading_corner_ = nullptr;
   raw_ptr<CornerView> top_trailing_corner_ = nullptr;

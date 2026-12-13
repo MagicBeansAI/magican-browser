@@ -149,8 +149,10 @@ using CornerView = ShadowOverlayView::CornerView;
 BEGIN_METADATA(CornerView)
 END_METADATA
 
-ShadowOverlayView::ShadowOverlayView(BrowserView& browser_view)
-    : browser_view_(browser_view) {
+ShadowOverlayView::ShadowOverlayView(BrowserView& browser_view,
+                                     bool suppress_drop_shadow)
+    : browser_view_(browser_view),
+      suppress_drop_shadow_(suppress_drop_shadow) {
   SetCanProcessEventsWithinSubtree(false);
   top_leading_corner_ = AddChildView(std::make_unique<CornerView>(
       CornerView::Corner::kTopLeading, browser_view));
@@ -202,7 +204,7 @@ ShadowOverlayView::~ShadowOverlayView() = default;
 
 void ShadowOverlayView::VisibilityChanged(View* starting_from, bool visible) {
   if (starting_from == this) {
-    shadow_box_->SetShadowVisible(visible);
+    shadow_box_->SetShadowVisible(visible && !suppress_drop_shadow_);
 
     // Ensure the opacity matches the current animation value in cases where the
     // panel should not animate but is open such as swapping between tabs.
@@ -267,6 +269,9 @@ views::ProposedLayout ShadowOverlayView::CalculateProposedLayout(
 }
 
 double ShadowOverlayView::GetShadowValue() const {
+  if (suppress_drop_shadow_) {
+    return 0.0;
+  }
   // Get the current animation value (if any).
   const auto animation_value =
       BrowserAnimationController::From(browser_view_->browser())

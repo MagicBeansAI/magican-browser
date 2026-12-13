@@ -78,6 +78,7 @@
 #include "chrome/browser/ui/lens/lens_overlay_controller.h"
 #include "chrome/browser/ui/managed_ui.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
+#include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/page_info/page_info_dialog.h"
 #include "chrome/browser/ui/passwords/ui_utils.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
@@ -1363,6 +1364,23 @@ void BrowserCommandController::HandleCommandWithDisposition(
     case IDC_MAGICAN_SETTINGS:
       ShowMagicanSettings(webui::GetBrowserForOpeningWebUi(browser_));
       break;
+    case IDC_MAGICAN_ABILITIES: {
+      NavigateParams params(browser_, GURL("magican://abilities"),
+                            ui::PAGE_TRANSITION_LINK);
+      params.disposition = WindowOpenDisposition::kNewForegroundTab;
+      Navigate(&params);
+      break;
+    }
+    case IDC_MAGICAN_ROUTINES: {
+      // Keep the collection and its existing actions in the invoking
+      // workspace. Only navigation is performed by this browser command.
+      NavigateParams params(browser_, GURL("magican://work/routines"),
+                            ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+      params.disposition = WindowOpenDisposition::kSingletonTab;
+      params.user_gesture = true;
+      Navigate(&params);
+      break;
+    }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     case IDC_MAGICAN_THEME_PICKER:
       if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
@@ -2219,6 +2237,14 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
 
   UpdateSharedCommandsForIncognitoAvailability(command_updater_.get(),
                                                profile());
+  const bool show_magican_workflows =
+      IsShowingMainUI() &&
+      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      profile()->IsRegularProfile() && !profile()->IsOffTheRecord();
+  command_updater_->UpdateCommandEnabled(IDC_MAGICAN_ABILITIES,
+                                         show_magican_workflows);
+  command_updater_->UpdateCommandEnabled(IDC_MAGICAN_ROUTINES,
+                                         show_magican_workflows);
   // Update the new incognito window ActionItem enabled state. Note, this cannot
   // be done in UpdateSharedCommandsForIncognitoAvailability as the method is
   // static to also handle states for NSApplication where no browser window are
