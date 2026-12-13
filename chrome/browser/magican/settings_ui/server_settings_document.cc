@@ -343,6 +343,28 @@ class ServerSettingsDocument final
       std::move(finish).Run(base::DictValue().Set("ok", opened));
       return;
     }
+    if (command == "feedOpenComposerMode") {
+      const auto* mode = args->FindString("mode");
+      using Mode = magican::mojom::ComposerMode;
+      const std::optional<Mode> parsed =
+          !mode ? std::nullopt
+          : *mode == "go"    ? std::optional<Mode>(Mode::kGo)
+          : *mode == "do"    ? std::optional<Mode>(Mode::kDo)
+          : *mode == "teach" ? std::optional<Mode>(Mode::kTeach)
+                             : std::nullopt;
+      if (!parsed || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::RequestComposerMode(
+          render_frame_host(), *parsed,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
     if (command == "feedReplyConversation" || command == "feedQuickStart") {
       const bool starter = command == "feedQuickStart";
       const auto* value = args->FindString(starter ? "mode" : "sessionId");

@@ -75,6 +75,8 @@ constexpr char kCreateBridge[] = R"js(
         };
         host.feedReplyConversation = sessionId =>
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+        host.feedOpenComposerMode = mode =>
+          invoke('feedOpenComposerMode', {mode}).then(reply => reply.ok === true);
       }
       if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
           globalThis.location.search === '?left-loom=1') {
