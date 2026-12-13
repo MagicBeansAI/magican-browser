@@ -238,6 +238,7 @@ MultiContentsView::~MultiContentsView() {
   resize_area_ = nullptr;
   contents_separators_.Reset();
   background_view_ = nullptr;
+  page_card_line_ = nullptr;
   RemoveAllChildViews();
 }
 
