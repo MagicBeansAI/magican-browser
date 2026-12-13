@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/values.h"
 #include "chrome/browser/magican/helpers/shortcut_suspension.h"
@@ -21,6 +22,8 @@ class Supervisor {
   static std::unique_ptr<Supervisor> MaybeStart();
   // The UI sequence's live supervisor. Null when no helper attempt exists.
   static Supervisor* Get();
+  // Fixed bundled wake-model location, independent of whether wake is armed.
+  static base::FilePath PackagedWakeModelDirectory();
   // macOS only. An empty accelerator clears the binding, while nullopt
   // reports a malformed saved chord. Recording suspends every composer chord.
   using ComposerShortcutObserver =
