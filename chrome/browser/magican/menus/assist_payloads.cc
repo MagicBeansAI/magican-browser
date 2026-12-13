@@ -287,6 +287,28 @@ std::optional<base::DictValue> BuildAskPagePayload(const MenuClick& click) {
   return payload;
 }
 
+std::optional<base::DictValue> BuildAdmissionFailurePayload(
+    const MenuClick& click) {
+  if (!click.tab_id) {
+    return std::nullopt;
+  }
+  base::DictValue payload;
+  payload.Set("source", kSource);
+  payload.Set("state", "admission-failed");
+  payload.Set("app", kApp);
+  SetStringOrNull(payload, "windowTitle", base::UTF16ToUTF8(click.tab_title));
+  SetStringOrNull(payload, "url", PageUrl(click));
+  // The menu probe reads this as a string. An empty frame URL stays a
+  // string so that read does not see a missing value.
+  payload.Set("frameUrl", UrlOrEmpty(click.frame_url));
+  payload.Set("hasSelection", false);
+  payload.Set("selectedTextLength", 0);
+  SetIntOrNull(payload, "tabId", click.tab_id);
+  SetIntOrNull(payload, "windowId", click.window_id);
+  SetAnchor(payload, click);
+  return payload;
+}
+
 std::optional<base::DictValue> BuildNotesPayload(
     const MenuClick& click,
     const std::string& capture_id) {
