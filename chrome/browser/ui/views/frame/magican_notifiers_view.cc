@@ -692,7 +692,21 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
     }
   }
   hit_regions_ = std::move(clipped);
+  const bool had_sheet_backdrop = sheet_backdrop_;
   sheet_backdrop_ = sheet_backdrop && !presentation_ && !hit_regions_.empty();
+  if (had_sheet_backdrop && !sheet_backdrop_) {
+    // A close inside the sheet does not send a native dismiss command. Return
+    // focus to the opener of a native-command sheet if the overlay still owns
+    // focus. An outside press already clears the opener before dispatch.
+    auto* opener = return_focus_.view();
+    return_focus_.SetView(nullptr);
+    auto* focus_manager = GetFocusManager();
+    if (opener && opener->IsDrawn() && focus_manager &&
+        opener->GetFocusManager() == focus_manager &&
+        Contains(focus_manager->GetFocusedView())) {
+      opener->RequestFocus();
+    }
+  }
   SetVisible(!hit_regions_.empty());
   if (std::exchange(focus_on_report_, false) && GetVisible()) {
     RequestFocus();
