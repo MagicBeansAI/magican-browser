@@ -40,6 +40,8 @@ source_set("startup") {
       "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
+      "vibedev_reduced_fade.h",
+      "vibedev_reduced_fade.mm",
       "vibedev_tab_history.cc",
       "vibedev_tab_history.h",
       "vibedev_terminal_focus.cc",
@@ -53,14 +55,23 @@ source_set("startup") {
       "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/edge:selected_engine",
       "//chrome/browser/magican/settings",
+      "//chrome/browser/magican/theme:motion",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:constants",
       "//chrome/common:magican_features",
+      "//components/prefs",
+      "//components/viz/common",
       "//net",
+      "//skia",
       "//ui/base",
       "//ui/events",
+      "//ui/gfx",
+      "//ui/gfx/animation",
+      "//ui/gfx/geometry",
     ]
+    frameworks = [ "AppKit.framework" ]
   }
 }
 
