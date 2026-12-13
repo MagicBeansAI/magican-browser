@@ -121,15 +121,6 @@ bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
 }
 
-bool PackagedFloorOwnsChat(const GURL& ui_origin) {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  return chrome::IsPackagedMagicanUiUrl(ui_origin) &&
-         base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar);
-#else
-  return false;
-#endif
-}
-
 bool IsBindTicketPath(std::string_view path) {
   return path == kSidePanelPath || path == "/side-panel/" ||
          (ThreadBindingEnabled() && path == kThreadPath);
@@ -351,11 +342,11 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& ui_origin,
     const GURL& url,
     bool allow_offline_ui) {
-  if (PackagedFloorOwnsChat(ui_origin) &&
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
       (url.path() == kThreadPath || url.path() == "/thread/")) {
     return false;
   }
-  if (PackagedFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -930,7 +921,7 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() {
 
 // static
 bool MagicanSidePanelCoordinator::UsesFloorChat() {
-  return PackagedFloorOwnsChat(GetUiOrigin());
+  return chrome::PackagedMagicanFloorOwnsChat(GetUiOrigin());
 }
 
 GURL MagicanSidePanelCoordinator::LoomUrl() const {
