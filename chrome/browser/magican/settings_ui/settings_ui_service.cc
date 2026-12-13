@@ -1954,31 +1954,86 @@ std::optional<std::string> ActiveLocalSyncProfile(
   return active->sync_profile_id;
 }
 
-bool VerifyLocalSyncMembership(
+std::optional<base::DictValue> ReadLocalSyncProfile(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     const std::string& profile_id) {
   const auto reply = session->Request(
       "GET", "/api/magician/v2/settings/browser-sync", {});
   if (!reply || reply->status != 200) {
-    return false;
+    return std::nullopt;
   }
   const auto result =
       base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
   const auto* local = result ? result->FindDict("local") : nullptr;
   const auto* profiles = result ? result->FindList("profiles") : nullptr;
-  return local && local->FindBool("enabled").value_or(false) && profiles &&
-         std::ranges::any_of(*profiles, [&](const base::Value& value) {
-           const auto* profile = value.GetIfDict();
-           const auto* id = profile ? profile->FindString("id") : nullptr;
-           const auto* members = profile ? profile->FindList("members") : nullptr;
-           return id && *id == profile_id && members &&
-                  std::ranges::any_of(*members, [](const base::Value& entry) {
-                    const auto* member = entry.GetIfDict();
-                    const auto* name =
-                        member ? member->FindString("member") : nullptr;
-                    return name && *name == "local";
-                  });
-         });
+  if (!local || !local->FindBool("enabled").value_or(false) || !profiles) {
+    return std::nullopt;
+  }
+  const auto selected =
+      std::ranges::find_if(*profiles, [&](const base::Value& value) {
+        const auto* profile = value.GetIfDict();
+        const auto* id = profile ? profile->FindString("id") : nullptr;
+        const auto* members = profile ? profile->FindList("members") : nullptr;
+        return id && *id == profile_id && members &&
+               std::ranges::any_of(*members, [](const base::Value& entry) {
+                 const auto* member = entry.GetIfDict();
+                 const auto* name =
+                     member ? member->FindString("member") : nullptr;
+                 return name && *name == "local";
+               });
+      });
+  return selected == profiles->end()
+             ? std::nullopt
+             : std::optional(selected->GetDict().Clone());
+}
+
+bool VerifyLocalSyncMembership(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id) {
+  return ReadLocalSyncProfile(std::move(session), profile_id).has_value();
+}
+
+bool SetWorkspaceHistoryMemory(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    base::DictValue binding,
+    bool enabled) {
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("binding", std::move(binding))
+                                  .Set("enabled", enabled));
+  if (!body) {
+    return false;
+  }
+  auto reply = session->Request(
+      "PUT",
+      base::StrCat({"/api/magician/v2/settings/browser-sync/profiles/",
+                    profile_id, "/history-memory"}),
+      std::move(*body));
+  auto result =
+      reply && reply->status == 200
+          ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  return result && result->FindBool("enabled") == enabled;
+}
+
+void FinishWorkspaceHistoryMemory(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    SettingsReply reply,
+    bool applied) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  const bool current =
+      window && startup::WorkspaceSessionForWindow(*window) == session &&
+      sync::GetLocalSyncEndpointGeneration() == endpoint_generation &&
+      ActiveLocalSyncProfile(*window->GetProfile(), *session) == profile_id;
+  Finish(false, std::move(reply),
+         applied && current
+             ? base::DictValue().Set("ok", true)
+             : SettingsUiError(
+                   "Could not change this sign-in set's History permission."));
 }
 
 struct WorkspaceSyncType {
@@ -2104,6 +2159,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   const auto* type = args.FindString("type");
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
+  const bool memory_write = command == "workspaceSyncSetHistoryMemory";
   const bool open_tabs = command == "workspaceSyncOpenTabs";
   const bool show_code = command == "workspaceSyncShowCode";
   const auto enabled = args.FindBool("on");
@@ -2111,10 +2167,12 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
       kWorkspaceSyncTypes, type ? std::string_view(*type) : std::string_view(),
       &WorkspaceSyncType::name);
   if (!session || !set || *set != session->workspace().sign_in_set ||
-      (!read && !write && !open_tabs && !show_code) ||
-      args.size() != (write ? 3u : 1u) ||
+      (!read && !write && !memory_write && !open_tabs && !show_code) ||
+      args.size() != (write          ? 3u
+                      : memory_write ? 2u
+                                     : 1u) ||
       (write && (selection == std::end(kWorkspaceSyncTypes) || !enabled)) ||
-      Pending().normal >= kMaxPendingOperations) {
+      (memory_write && !enabled) || Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("Open Settings in this sign-in set's workspace."));
     return;
@@ -2149,20 +2207,23 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
-          base::BindOnce(&VerifyLocalSyncMembership, session, *id),
+          base::BindOnce(&ReadLocalSyncProfile, session, *id),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
                  std::string id, uint64_t endpoint_generation, bool read,
-                 bool open_tabs,
-                 base::DictValue change, SettingsReply reply, bool authorized) {
+                 bool open_tabs, std::optional<bool> memory_choice,
+                 base::DictValue change, SettingsReply reply,
+                 std::optional<base::DictValue> profile_row) {
                 --Pending().normal;
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
-                if (!authorized || !window ||
+                if (!profile_row || !window ||
                     startup::WorkspaceSessionForWindow(*window) != session ||
-                    sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
-                    ActiveLocalSyncProfile(*window->GetProfile(), *session) != id) {
+                    sync::GetLocalSyncEndpointGeneration() !=
+                        endpoint_generation ||
+                    ActiveLocalSyncProfile(*window->GetProfile(), *session) !=
+                        id) {
                   std::move(reply).Run(SettingsUiError(
                       "This sign-in set's sync profile could not be verified."));
                   return;
@@ -2180,6 +2241,40 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                   : syncer::DataTypeSet(),
                     unlocked,
                     prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory));
+                const bool memory_supported =
+                    profile_row->FindBool("history_memory_supported")
+                        .value_or(false);
+                if (memory_choice) {
+                  const auto* binding =
+                      profile_row->FindDict("sign_in_binding");
+                  const auto* binding_set =
+                      binding ? binding->FindString("sign_in_set") : nullptr;
+                  if (!memory_supported || !binding_set ||
+                      *binding_set != session->workspace().sign_in_set ||
+                      (*memory_choice && !history.enabled)) {
+                    std::move(reply).Run(
+                        SettingsUiError("Encrypted History memory is "
+                                        "unavailable for this sign-in set."));
+                    return;
+                  }
+                  auto [task_reply, refused_reply] =
+                      base::SplitOnceCallback(std::move(reply));
+                  ++Pending().normal;
+                  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+                          FROM_HERE,
+                          {base::MayBlock(), base::WithBaseSyncPrimitives()},
+                          base::BindOnce(&SetWorkspaceHistoryMemory, session,
+                                         id, binding->Clone(), *memory_choice),
+                          base::BindOnce(&FinishWorkspaceHistoryMemory,
+                                         document, session, id,
+                                         endpoint_generation,
+                                         std::move(task_reply)))) {
+                    Finish(false, std::move(refused_reply),
+                           SettingsUiError("Could not change this sign-in "
+                                           "set's History permission."));
+                  }
+                  return;
+                }
                 if (read) {
                   base::ListValue supported;
                   base::ListValue enabled;
@@ -2193,15 +2288,19 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                       enabled.Append(type.name);
                     }
                   }
-                  std::move(reply).Run(base::DictValue()
-                                           .Set("ok", true)
-                                           .Set("set", session->workspace().sign_in_set)
-                                           .Set("supported", std::move(supported))
-                                           .Set("enabled", std::move(enabled))
-                                           .Set("locked", !unlocked)
-                                           .Set("preferencesOnly", true)
-                                           .Set("historyIntoMemory", false)
-                                           .Set("historyIntoMemorySupported", false));
+                  std::move(reply).Run(
+                      base::DictValue()
+                          .Set("ok", true)
+                          .Set("set", session->workspace().sign_in_set)
+                          .Set("supported", std::move(supported))
+                          .Set("enabled", std::move(enabled))
+                          .Set("locked", !unlocked)
+                          .Set("preferencesOnly", true)
+                          .Set("historyIntoMemory",
+                               memory_supported &&
+                                   profile_row->FindBool("history_into_memory")
+                                       .value_or(false))
+                          .Set("historyIntoMemorySupported", memory_supported));
                   return;
                 }
                 if (const auto history_enabled = change.FindBool("history")) {
@@ -2230,7 +2329,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                           std::move(change), std::move(reply));
               },
               frame.GetWeakDocumentPtr(), session, *id, endpoint_generation,
-              read, open_tabs, std::move(change), std::move(replies.first)))) {
+              read, open_tabs, memory_write ? enabled : std::nullopt,
+              std::move(change), std::move(replies.first)))) {
     --Pending().normal;
     std::move(replies.second)
         .Run(SettingsUiError("Local sync status could not be checked. Refresh "

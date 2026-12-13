@@ -104,7 +104,12 @@ class MagicanSyncRoutes
   // `/api/magician/v2/browser-sync/` (the registry and the long-poll). A path
   // outside that allowlist is nullopt and does not try the other route. The
   // sync profile id in `settings()` is not put on the wire: `path` is.
-  std::optional<Request> TakeRequestForPath(std::string_view path);
+  std::optional<Request> TakeRequestForPath(
+      std::string_view path,
+      std::optional<uint64_t> expected_revision = std::nullopt);
+
+  // Pin a multi-request native exchange to the same endpoint and credentials.
+  uint64_t route_revision() const;
 
   // Any thread: the outcome of a request, and a Refresh() after a failure.
   void ReportHttpStatus(int http_status);
@@ -148,6 +153,7 @@ class MagicanSyncRoutes
   mutable base::Lock lock_;
   // The resolved route; replaced on the UI thread only, read under lock_.
   std::unique_ptr<Route> route_ GUARDED_BY(lock_);
+  uint64_t route_revision_ GUARDED_BY(lock_) = 0;
   Status status_ GUARDED_BY(lock_) = Status::kStarting;
   bool refresh_posted_ GUARDED_BY(lock_) = false;
 

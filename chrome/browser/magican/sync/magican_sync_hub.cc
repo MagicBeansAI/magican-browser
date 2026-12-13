@@ -222,11 +222,12 @@ std::unique_ptr<HubRequest> StartHubRequest(
     std::string body,
     base::TimeDelta timeout,
     base::OnceCallback<void(HubResponse)> done,
-    bool update_route_status) {
+    bool update_route_status,
+    std::optional<uint64_t> expected_route_revision) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   DCHECK(routes);
   std::optional<MagicanSyncRoutes::Request> request =
-      routes->TakeRequestForPath(path);
+      routes->TakeRequestForPath(path, expected_route_revision);
   if (!request || !request->factory) {
     // The callback owns the caller's reply. Run it here so a missing route
     // still answers, and does not try the other route.

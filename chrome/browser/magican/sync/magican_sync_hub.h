@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_HUB_H_
 #define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_HUB_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,7 +57,8 @@ std::unique_ptr<HubRequest> StartHubRequest(
     std::string body,
     base::TimeDelta timeout,
     base::OnceCallback<void(HubResponse)> done,
-    bool update_route_status = true);
+    bool update_route_status = true,
+    std::optional<uint64_t> expected_route_revision = std::nullopt);
 
 }  // namespace magican::sync
 
