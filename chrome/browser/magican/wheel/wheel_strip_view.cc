@@ -4,8 +4,6 @@
 
 #include "chrome/browser/magican/wheel/wheel_strip_view.h"
 
-#include <utility>
-
 #include <cmath>
 #include <utility>
 
