@@ -1297,7 +1297,8 @@ class TabStripModel {
                             int index,
                             std::optional<tab_groups::TabGroupId> group,
                             bool pin,
-                            bool active);
+                            bool active,
+                            bool magican_arrival);
 
   // Updates the `contents_data_` and sends out observer notifications for
   // removing an existing tab in  the tabstrip.
