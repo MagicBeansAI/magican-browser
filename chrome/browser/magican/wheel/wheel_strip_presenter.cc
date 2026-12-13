@@ -19,6 +19,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/browser/ui/tabs/alert/tab_alert_controller.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
@@ -50,6 +51,7 @@ WheelStripPresenter::WheelStripPresenter(BrowserWindowInterface* browser,
 
 WheelStripPresenter::~WheelStripPresenter() {
   active_tab_subscription_ = {};
+  live_media_capture_ = {};
   window_activated_ = {};
   window_deactivated_ = {};
   control_connection_ = {};
@@ -136,9 +138,15 @@ void WheelStripPresenter::OnWheelChanged() {
 
 void WheelStripPresenter::SetCaptureStatus(std::u16string status,
                                            std::u16string scope) {
-  if (capture_status_ == status && capture_scope_ == scope) {
+  auto* tab = browser_ ? browser_->GetActiveTabInterface() : nullptr;
+  const auto key = tab ? std::optional<automation::TabKey>(
+                             tab->GetHandle().raw_value())
+                       : std::nullopt;
+  if (capture_tab_ == key && capture_status_ == status &&
+      capture_scope_ == scope) {
     return;
   }
+  capture_tab_ = key;
   capture_status_ = std::move(status);
   capture_scope_ = std::move(scope);
   Refresh();
@@ -147,9 +155,10 @@ void WheelStripPresenter::SetCaptureStatus(std::u16string status,
 void WheelStripPresenter::SetCaptureControls(bool paused,
                                              base::RepeatingClosure toggle,
                                              base::RepeatingClosure stop) {
-  if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
-    strip->SetCaptureControls(paused, std::move(toggle), std::move(stop));
-  }
+  capture_paused_ = paused;
+  capture_toggle_ = std::move(toggle);
+  capture_stop_ = std::move(stop);
+  Refresh();
 }
 
 void WheelStripPresenter::Refresh() {
@@ -167,10 +176,25 @@ void WheelStripPresenter::Refresh() {
       browser_ ? browser_->GetActiveTabInterface() : nullptr;
   input.foreign_control = WatchForeignControl(
       input.wheel_ui_enabled && tab ? tab->GetContents() : nullptr);
+  bool live_capture = false;
   if (tab) {
     const automation::TabKey key = tab->GetHandle().raw_value();
     input.window_active = browser_->IsActive();
     input.tab_visible = tab->IsVisible();
+    if (auto* alerts = tabs::TabAlertController::From(tab)) {
+      if (tab_key_ != key || !live_media_capture_) {
+        live_media_capture_ = alerts->ObserveLiveMediaCapture(base::BindRepeating(
+            [](base::WeakPtr<WheelStripPresenter> presenter, bool) {
+              if (presenter) {
+                presenter->Refresh();
+              }
+            },
+            weak_factory_.GetWeakPtr()));
+      }
+      live_capture = alerts->HasLiveMediaCapture();
+    } else {
+      live_media_capture_ = {};
+    }
     WatchTab(key);
     tab_key_ = key;
     const WheelSnapshot snapshot = ReadWheelState(key);
@@ -212,6 +236,7 @@ void WheelStripPresenter::Refresh() {
     }
   } else {
     wheel_watch_.reset();
+    live_media_capture_ = {};
     tab_key_.reset();
   }
 
@@ -220,7 +245,17 @@ void WheelStripPresenter::Refresh() {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
     strip->SetMotionLevel(
         motion::MotionLevelFor(profile ? profile->GetPrefs() : nullptr));
-    strip->SetBands(decision_, capture_status_, capture_scope_);
+    if (live_capture) {
+      strip->SetBands(decision_, u"This tab · Capturing",
+                      u"Live audio, camera or screen sharing", true);
+      strip->SetCaptureControls(false, {}, {});
+    } else if (tab_key_ && tab_key_ == capture_tab_) {
+      strip->SetBands(decision_, capture_status_, capture_scope_, false);
+      strip->SetCaptureControls(capture_paused_, capture_toggle_, capture_stop_);
+    } else {
+      strip->SetBands(decision_, {}, {}, false);
+      strip->SetCaptureControls(false, {}, {});
+    }
   }
   refreshing_ = false;
 }

@@ -756,8 +756,9 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, LogsTabCloseMetrics_RecordingIndicator) {
 
   TabCollectionNode* tab_node = unpinned_collection_node()->GetNodeForHandle(
       tab_strip_model()->GetActiveTab()->GetHandle());
-  TabCloseButton* close_button =
-      views::AsViewClass<TabView>(tab_node->view())->close_button_for_testing();
+  auto* view = views::AsViewClass<TabView>(tab_node->view());
+  EXPECT_TRUE(view->data().live_media_capture);
+  TabCloseButton* close_button = view->close_button_for_testing();
   ASSERT_TRUE(close_button->GetVisible());
 
   close_button->button_controller()->NotifyClick();

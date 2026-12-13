@@ -238,7 +238,7 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
     }
     // The wheel chip takes the title's end, or the tab paints a dot instead.
     if (!tab || !tab->IsMagicanOwned() ||
-        (TabView().data().ear_listening && !TabView().data().wheel_driver) ||
+        (TabView().data().live_media_capture && !TabView().data().wheel_driver) ||
         TabView().data().wheel_driver ==
             magican::wheel::WheelDriver::kNeedsYou) {
       wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(

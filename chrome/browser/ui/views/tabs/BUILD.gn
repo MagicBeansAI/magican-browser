@@ -656,6 +656,7 @@ source_set("purpose_chips") {
     "//chrome/browser/tab_list",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/tabs:tab_strip",
+    "//chrome/browser/ui/tabs/alert:tab_alert",
     "//chrome/browser/ui/views/frame:browser_view_header",
     "//chrome/common:magican_ui_origin",
     "//components/sessions",

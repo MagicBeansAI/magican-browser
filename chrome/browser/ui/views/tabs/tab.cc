@@ -662,7 +662,7 @@ void Tab::Layout(PassKey) {
     // The wheel chip takes the title's end, or the tab paints a dot instead.
     const auto* tab = tab_handle_.Get();
     if (!tab || !tab->IsMagicanOwned() ||
-        (data_.ear_listening && !data_.wheel_driver) ||
+        (data_.live_media_capture && !data_.wheel_driver) ||
         data_.wheel_driver == magican::wheel::WheelDriver::kNeedsYou) {
       wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(width(), height(),
                                                        title_left, title_right);
@@ -989,7 +989,7 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
         *canvas, width(), data_.has_foreign_devtools,
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
-  if (data_.ear_listening && !wheel_chip_->ShowsRecordingLabel() &&
+  if (data_.live_media_capture && !wheel_chip_->ShowsRecordingLabel() &&
       icon_->GetVisible() && GetColorProvider()) {
     magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
                                         *GetColorProvider());
@@ -1666,7 +1666,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   tabs::TabData old(std::move(data_));
   data_ = tab_data;
   PushWheelMotionLevel(wheel_chip_, controller_->GetBrowserWindowInterface());
-  wheel_chip_->SetRecording(data_.ear_listening);
+  wheel_chip_->SetRecording(data_.live_media_capture);
   wheel_chip_->SetDriver(data_.wheel_driver);
   icon_->SetData(data_);
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());

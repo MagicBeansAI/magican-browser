@@ -117,6 +117,28 @@ TEST(PurposeStripTest, DiscardKeepsSessionIdAndPinnedIsNotDiscarded) {
   EXPECT_EQ(layout.groups[1].session_ids, (std::vector<int32_t>{9}));
 }
 
+TEST(PurposeStripTest, OverviewCopiesOnlyCurrentNativeDriverAndCapture) {
+  PurposeTab tabs[] = {
+      Tab(12, TabGroupPurposeKind::kLoose, /*active=*/true),
+      Tab(13, TabGroupPurposeKind::kThread, /*active=*/false),
+  };
+  tabs[0].driver = wheel::WheelDriver::kMagican;
+  tabs[0].live_media_capture = true;
+  const auto json = OverviewSnapshotJson(OverviewDocumentUrl(tabs, {}).ref());
+  ASSERT_TRUE(json);
+  const auto parsed = base::JSONReader::ReadDict(*json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  const auto* listed = parsed->FindList("tabs");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 2u);
+  const auto* driver = (*listed)[0].GetDict().FindString("driver");
+  ASSERT_TRUE(driver);
+  EXPECT_EQ(*driver, "magican");
+  EXPECT_EQ((*listed)[0].GetDict().FindBool("liveMediaCapture"), true);
+  EXPECT_FALSE((*listed)[1].GetDict().Find("driver"));
+  EXPECT_EQ((*listed)[1].GetDict().FindBool("liveMediaCapture"), false);
+}
+
 TEST(PurposeStripTest, OpeningTheOverviewIsNotLooseConfirm) {
   const PurposeTab tabs[] = {
       Tab(12, TabGroupPurposeKind::kLoose, /*active=*/true),

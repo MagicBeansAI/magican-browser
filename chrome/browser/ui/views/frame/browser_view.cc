@@ -3901,11 +3901,11 @@ void BrowserView::UpdateNotifiersCapture() {
       break;
     case magican::em::TabCaptureState::kRecording:
       notifiers_->SetEarCaptureState(Capture::kRecording);
-      capture_status = u"Listening";
+      capture_status = u"Everyday Magic · Listening";
       break;
     case magican::em::TabCaptureState::kOwnTab: {
       notifiers_->SetEarCaptureState(Capture::kOwnTab);
-      capture_status = u"Listening";
+      capture_status = u"Everyday Magic · Listening";
       if (auto* contents = GetActiveWebContents()) {
         std::u16string title = gfx::TruncateString(
             base::CollapseWhitespace(contents->GetTitle(), false), 60,
@@ -3920,7 +3920,7 @@ void BrowserView::UpdateNotifiersCapture() {
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
-      capture_status = u"Listening paused";
+      capture_status = u"Everyday Magic · Paused";
       capture_scope = u"This tab";
       break;
   }

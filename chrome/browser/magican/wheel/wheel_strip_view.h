@@ -42,7 +42,8 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
 
   void SetBands(const WheelStripDecision& decision,
                 const std::u16string& capture_status,
-                const std::u16string& capture_scope);
+                const std::u16string& capture_scope,
+                bool live_capture);
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
@@ -88,6 +89,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   raw_ptr<views::LabelButton> capture_stop_ = nullptr;
   base::RepeatingClosure toggle_capture_;
   base::RepeatingClosure stop_capture_;
+  bool live_capture_ = false;
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;
   raw_ptr<WheelRow> wheel_row_ = nullptr;

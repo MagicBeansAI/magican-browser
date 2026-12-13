@@ -929,7 +929,7 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
         *canvas, width(), foreign_compact_badge,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
-  if (tab_data_.ear_listening && !wheel_chip_->ShowsRecordingLabel() &&
+  if (tab_data_.live_media_capture && !wheel_chip_->ShowsRecordingLabel() &&
       icon_->GetVisible() && GetColorProvider()) {
     magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
                                         *GetColorProvider());
@@ -1313,8 +1313,8 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
-  if (old_data.ear_listening != tab_data_.ear_listening) {
-    wheel_chip_->SetRecording(tab_data_.ear_listening);
+  if (old_data.live_media_capture != tab_data_.live_media_capture) {
+    wheel_chip_->SetRecording(tab_data_.live_media_capture);
     InvalidateLayout();
     SchedulePaint();
   }
