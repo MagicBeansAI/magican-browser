@@ -1473,7 +1473,8 @@ std::pair<URLID, VisitID> HistoryBackend::AddPageVisit(
     std::optional<VisitID> originator_visit_id,
     std::optional<VisitID> originator_referring_visit,
     std::optional<VisitID> originator_opener_visit,
-    bool is_known_to_sync) {
+    bool is_known_to_sync,
+    std::optional<EncryptedHistoryVersion> encrypted_sync_version) {
   DCHECK(url.is_valid());
 
   // See if this URL is already in the DB.
@@ -1586,8 +1587,10 @@ std::pair<URLID, VisitID> HistoryBackend::AddPageVisit(
 
   if (visit_info.visit_id) {
     // Broadcast a notification of the visit.
-    NotifyURLVisited(VisitedURLInfo(
-        url_info, visit_info, response_code_category, local_navigation_id));
+    VisitedURLInfo info(url_info, visit_info, response_code_category,
+                        local_navigation_id);
+    info.encrypted_sync_version = std::move(encrypted_sync_version);
+    NotifyURLVisited(std::move(info));
   } else {
     DLOG(ERROR) << "Failed to build visit insert statement:  "
                 << "url_id = " << url_id;
@@ -1832,7 +1835,8 @@ VisitID HistoryBackend::AddSyncedVisit(
     bool hidden,
     const VisitRow& visit,
     const std::optional<VisitContextAnnotations>& context_annotations,
-    const std::optional<VisitContentAnnotations>& content_annotations) {
+    const std::optional<VisitContentAnnotations>& content_annotations,
+    std::optional<EncryptedHistoryVersion> encrypted_sync_version) {
   DCHECK_EQ(visit.visit_id, kInvalidVisitID);
   DCHECK_EQ(visit.url_id, 0);
   DCHECK(!visit.visit_time.is_null());
@@ -1865,7 +1869,8 @@ VisitID HistoryBackend::AddSyncedVisit(
       /*top_level_url=*/std::nullopt, /*frame_url=*/std::nullopt, visit.app_id,
       visit.visit_duration, visit.originator_cache_guid,
       visit.originator_visit_id, visit.originator_referring_visit,
-      visit.originator_opener_visit, visit.is_known_to_sync);
+      visit.originator_opener_visit, visit.is_known_to_sync,
+      std::move(encrypted_sync_version));
 
   if (visit_id == kInvalidVisitID) {
     // Adding the page visit failed, do not continue.
