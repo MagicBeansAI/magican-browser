@@ -71,6 +71,7 @@
 #include "chrome/common/chrome_paths.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // Magican
+#include "chrome/browser/magican/sync/magican_history_batcher.h"  // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_nudge.h"  // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"  // nogncheck
 #include "chrome/browser/magican/sync/magican_sync_service.h"  // nogncheck
@@ -509,6 +510,10 @@ std::unique_ptr<KeyedService> BuildSyncService(
   if (magican_sync_enabled) {
     magican::sync::AttachPassphraseGlue(*profile, sync_service.get());
     magican::sync::StartNudge(*profile, sync_service.get());
+    magican::sync::StartHistoryBatcher(
+        *profile, sync_service.get(),
+        HistoryServiceFactory::GetForProfile(
+            profile, ServiceAccessType::IMPLICIT_ACCESS));
   }
 #endif
 
