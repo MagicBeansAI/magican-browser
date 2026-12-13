@@ -2148,6 +2148,8 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     if (!epoch.empty()) {
       result.Set("workActionEpoch", std::move(epoch));
     }
+  } else {
+    registry.ClearWorkActionReceipts(*lane);
   }
 
   host_->SetLanePresentation(*lane, presentation);

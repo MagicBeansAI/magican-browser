@@ -374,6 +374,10 @@ std::string LaneRegistry::BindWorkActionReceipts(
   if (!fresh_grant &&
       (current == work_action_receipt_sinks_.end() ||
        current->second.execution_id != execution_id)) {
+    // The existing capability may be returned to this caller for an
+    // ordinary lane refresh. With two claimed executions, it proves
+    // neither receipt owner until the lane receives a new token.
+    ClearWorkActionReceipts(lane);
     return {};
   }
 
@@ -381,6 +385,10 @@ std::string LaneRegistry::BindWorkActionReceipts(
   work_action_receipt_sinks_.insert_or_assign(
       lane, WorkActionReceiptSink{execution_id, epoch, std::move(send)});
   return epoch;
+}
+
+void LaneRegistry::ClearWorkActionReceipts(const std::string& lane) {
+  work_action_receipt_sinks_.erase(lane);
 }
 
 std::string LaneRegistry::WorkActionReceiptEpoch(const std::string& lane) const {
@@ -408,7 +416,7 @@ void LaneRegistry::SendWorkActionReceipt(const LaneCommand& command) {
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {
-  work_action_receipt_sinks_.erase(lane);
+  ClearWorkActionReceipts(lane);
   revoked_lanes_.insert(lane);
   ended_runs_.erase(lane);
   if (lane_tokens_.erase(lane) == 0) {
@@ -432,7 +440,7 @@ void LaneRegistry::AdvanceGrantGeneration(const std::string& lane) {
 }
 
 void LaneRegistry::EndRun(const std::string& lane, bool keep_tabs) {
-  work_action_receipt_sinks_.erase(lane);
+  ClearWorkActionReceipts(lane);
   if (ended_runs_.try_emplace(lane, keep_tabs).second) {
     observers_.NotifyLaneRunEnded(lane);
   }

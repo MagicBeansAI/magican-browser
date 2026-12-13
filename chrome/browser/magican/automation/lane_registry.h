@@ -162,6 +162,7 @@ class LaneRegistry {
       const std::string& execution_id,
       bool fresh_grant,
       base::RepeatingCallback<void(const base::DictValue&)> send);
+  void ClearWorkActionReceipts(const std::string& lane);
   std::string WorkActionReceiptEpoch(const std::string& lane) const;
   void SendWorkActionReceipt(const LaneCommand& command);
 
