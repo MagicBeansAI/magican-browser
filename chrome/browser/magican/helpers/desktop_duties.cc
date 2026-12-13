@@ -39,6 +39,15 @@ constexpr auto kDesktopRequestLimit = 16u;
 constexpr size_t kAssistDraftDeltaLimit = 16'000;
 constexpr char kAssistDraftDeltaEvent[] = "contextual-assist-draft-delta";
 
+size_t AssistDeltaPrefixSize(std::string_view delta, size_t byte_limit) {
+  size_t size = std::min(delta.size(), byte_limit);
+  while (size > 0 && size < delta.size() &&
+         (static_cast<unsigned char>(delta[size]) & 0xC0) == 0x80) {
+    --size;
+  }
+  return size;
+}
+
 struct Registration {
   base::Lock lock;
   scoped_refptr<DesktopDutyQueue> queue GUARDED_BY(lock);
@@ -452,7 +461,8 @@ bool DesktopDutyQueue::PublishAssistDraftDelta(
   const size_t remaining = kAssistDraftDeltaLimit -
                            std::min(assist_delta_bytes_,
                                     kAssistDraftDeltaLimit);
-  const std::string_view accepted = delta.substr(0, remaining);
+  const std::string_view accepted =
+      delta.substr(0, AssistDeltaPrefixSize(delta, remaining));
   if (accepted.empty()) {
     return true;
   }
