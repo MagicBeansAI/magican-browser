@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/tabs/common/tab_collection_animating_layout_manager.h"
 
 #include <algorithm>
+#include <utility>
 #include <vector>
 
 #include "base/auto_reset.h"
@@ -95,11 +96,22 @@ bool TabCollectionAnimatingLayoutManager::Delegate::ShouldAnimateLayout() {
 }
 
 TabCollectionAnimatingLayoutManager::AnimationCoordinator::AnimationCoordinator(
-    views::View& view)
-    : views::AnimationDelegateViews(&view) {
-  animation_.SetSlideDuration(
-      gfx::Animation::RichAnimationDuration(base::Milliseconds(200)));
+    views::View& view,
+    base::RepeatingCallback<base::TimeDelta()> duration)
+    : views::AnimationDelegateViews(&view), duration_(std::move(duration)) {
   animation_.SetTweenType(gfx::Tween::EASE_IN_OUT);
+}
+
+bool TabCollectionAnimatingLayoutManager::AnimationCoordinator::ShouldSnap()
+    const {
+  return duration_ && GetDuration().is_zero();
+}
+
+base::TimeDelta
+TabCollectionAnimatingLayoutManager::AnimationCoordinator::GetDuration() const {
+  return duration_ ? duration_.Run()
+                   : gfx::Animation::RichAnimationDuration(
+                         base::Milliseconds(200));
 }
 
 TabCollectionAnimatingLayoutManager::AnimationCoordinator::
@@ -153,8 +165,7 @@ void TabCollectionAnimatingLayoutManager::AnimationCoordinator::
       }
     }
     animation_.Reset(0.0);
-    animation_.SetSlideDuration(
-        gfx::Animation::RichAnimationDuration(base::Milliseconds(200)));
+    animation_.SetSlideDuration(GetDuration());
     animation_.Show();
   } else {
     // We are still early in the animation. Simply update the starting offset
@@ -256,7 +267,8 @@ bool TabCollectionAnimatingLayoutManager::OnViewAdded(views::View* host,
                                                       views::View* view) {
   // Do not attempt to animate opacity for views reparented from another
   // collection.
-  if (!view->GetProperty(kPreviousCollectionBounds) &&
+  if (!animation_coordinator_->ShouldSnap() &&
+      !view->GetProperty(kPreviousCollectionBounds) &&
       !delegate_->IsViewDragging(*view) &&
       delegate_->ShouldAnimateOpacityForAddAndRemove(*view)) {
     // Added views should animate opacity from invisible to fully opaque.
@@ -600,7 +612,7 @@ bool TabCollectionAnimatingLayoutManager::RecalculateTarget() {
       is_animating_ && animation_coordinator_->current_offset() ==
                            animation_coordinator_->starting_offset();
   if ((!delegate_->ShouldAnimateLayout() && !started_in_current_turn) ||
-      cross_axis_changed) {
+      animation_coordinator_->ShouldSnap() || cross_axis_changed) {
     current_layout_ = new_target;
     SetStartingLayout(new_target);
     SetTargetLayout(new_target);
@@ -639,7 +651,8 @@ void TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView(
   child_view->SetFocusBehavior(views::View::FocusBehavior::NEVER);
   child_view->SetProperty(kPendingDeletion, true);
 
-  if (delegate_->ShouldAnimateOpacityForAddAndRemove(*child_view)) {
+  if (!animation_coordinator_->ShouldSnap() &&
+      delegate_->ShouldAnimateOpacityForAddAndRemove(*child_view)) {
     // Removed views should animate opacity from fully opaque to invisible.
     child_view->SetPaintToLayer();
     child_view->layer()->SetFillsBoundsOpaquely(false);

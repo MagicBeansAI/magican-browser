@@ -10,10 +10,11 @@
 
 #include "base/containers/flat_map.h"
 #include "base/containers/flat_set.h"
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/time/time.h"
 #include "ui/gfx/animation/slide_animation.h"
 #include "ui/gfx/geometry/vector2d.h"
 #include "ui/views/animation/animation_delegate_views.h"
@@ -30,7 +31,9 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
   // instances in a tab strip in lockstep using a single `gfx::SlideAnimation`.
   class AnimationCoordinator : public views::AnimationDelegateViews {
    public:
-    explicit AnimationCoordinator(views::View& view);
+    explicit AnimationCoordinator(
+        views::View& view,
+        base::RepeatingCallback<base::TimeDelta()> duration = {});
     AnimationCoordinator(const AnimationCoordinator&) = delete;
     AnimationCoordinator& operator=(const AnimationCoordinator&) = delete;
     ~AnimationCoordinator() override;
@@ -51,6 +54,8 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
     double current_offset() const { return current_offset_; }
     double starting_offset() const { return starting_offset_; }
     double GetCurrentProgress() const;
+    // Only an explicit host policy opts out of the animation transaction.
+    bool ShouldSnap() const;
 
     // views::AnimationDelegateViews:
     void AnimationProgressed(const gfx::Animation* animation) override;
@@ -58,7 +63,9 @@ class TabCollectionAnimatingLayoutManager : public views::LayoutManagerBase {
 
    private:
     bool HasAnimatingManagers() const;
+    base::TimeDelta GetDuration() const;
 
+    const base::RepeatingCallback<base::TimeDelta()> duration_;
     gfx::SlideAnimation animation_{this};
     std::vector<raw_ptr<TabCollectionAnimatingLayoutManager>> managers_;
     // Where in the animation the last layout recalculation happened.
