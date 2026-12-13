@@ -105,6 +105,8 @@ constexpr char kCreateBridge[] = R"js(
           invoke('loomSelectConversation', {kind, id}).then(reply => reply.ok === true);
       }
       if (workspaceCandidate) {
+        host.profileRecoveryAvailable = () => invoke('profileRecoveryAvailable', {});
+        host.openProfileRecovery = () => invoke('openProfileRecovery', {});
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceIdentity = () => invoke('workspaceIdentity', {});
