@@ -28,7 +28,12 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
     int target,
     base::TimeDelta duration) {
   const auto now = base::TimeTicks::Now();
-  if (magican_deck_target_ != target) {
+  // Rebase a running transition when the motion policy changes as well as
+  // when the target changes. In particular, Still must settle immediately
+  // even if the requested deck height has not changed.
+  if (magican_deck_target_ != target ||
+      (magican_deck_timer_.IsRunning() &&
+       magican_deck_duration_ != duration)) {
     magican_deck_from_ = MagicanDeckHeightAt(now);
     magican_deck_target_ = target;
     magican_deck_duration_ = duration;

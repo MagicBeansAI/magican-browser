@@ -17,12 +17,18 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+#include "components/tabs/public/tab_interface.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/view_utils.h"
 
 namespace {
 constexpr int kIconDesignWidth = 16;
+// Ungrouped rows are inset 12 DIP from the strip edge. The design's 40-DIP
+// track begins 8 DIP from that edge, so 28 DIP remains to reserve after the
+// row's own 8-DIP content inset. Its icon center is 16 DIP into the row.
+constexpr int kIconTrackReservation = 28;
+constexpr int kCollapsedRowWidth = 32;
 constexpr int kTitleMinWidth = 10;
 constexpr int kHorizontalInset = 8;
 constexpr int kDefaultPadding = 4;
@@ -71,10 +77,23 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
                            !TabView().IsInExpandOnHover(width);
 
   const bool foreign = TabView().tab_data_.has_foreign_devtools;
+  const auto* tab = TabView().GetTabInterface();
   gfx::Rect label_bounds;
   std::optional<gfx::Rect> wheel_chip_bounds;
+  bool fixed_track = false;
   int placed_children = 0;
-  for (const auto& child : tab_children_configs_) {
+  for (const auto& original_child : tab_children_configs_) {
+    auto child = original_child;
+    if (child.view == TabView().icon_ && tab && !tab->GetGroup() &&
+        !TabView().pinned_ &&
+        !TabView().tab_styling()->UsesTerminalLook() &&
+        width >= kCollapsedRowWidth &&
+        (is_centered || bounds_remaining.width() > kIconTrackReservation)) {
+      // Pinned, grouped, terminal and constrained rows retain their geometry.
+      child.min_width = kIconTrackReservation;
+      child.padding = 0;
+      fixed_track = true;
+    }
     if (foreign && child.view == TabView().title_ && !is_centered) {
       const gfx::Size badge_size =
           TabView().foreign_automation_label_->GetPreferredSize();
@@ -109,9 +128,15 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
               bounds_remaining.right() - title_right + kHalo));
         }
       }
-      layouts.child_layouts.emplace_back(
-          child.view.get(), is_child_visible,
-          GetChildBounds(bounds_remaining, child, is_centered));
+      gfx::Rect child_bounds =
+          GetChildBounds(bounds_remaining, child, is_centered);
+      if (child.view == TabView().icon_ && fixed_track) {
+        // Keep the actual icon centered at strip x=28, including during fold.
+        child_bounds.set_x(TabView().tab_styling()->GetContentsInsets().left() +
+                           (kIconDesignWidth - child_bounds.width()) / 2);
+      }
+      layouts.child_layouts.emplace_back(child.view.get(), is_child_visible,
+                                         child_bounds);
 
       if (!is_centered) {
         bounds_remaining.Inset(

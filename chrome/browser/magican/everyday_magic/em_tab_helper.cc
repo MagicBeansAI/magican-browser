@@ -672,6 +672,10 @@ void EmTabHelper::PauseListening() {
   RetireForeground();
 }
 
+TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
+  return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
+}
+
 bool EmTabHelper::IsListeningPaused() const {
   auto* paused = paused_document_.AsRenderFrameHostIfValid();
   return paused && web_contents() &&

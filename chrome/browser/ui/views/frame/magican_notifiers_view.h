@@ -57,9 +57,11 @@ class MagicanNotifiersView : public views::WebView,
                    int window_height,
                    bool presentation);
   void InvalidatePage();
+  void SetStartupPublishersSuspended(bool suspended);
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
+  void SetEarCaptureState(mojom::NotifiersCaptureState state);
   void SetEarControls(
       base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
       base::RepeatingClosure pause);
@@ -76,7 +78,9 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
-  bool profile_publishers_allowed() const { return profile_publishers_allowed_; }
+  bool profile_publishers_allowed() const {
+    return profile_publishers_allowed_ && !startup_publishers_suspended_;
+  }
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
@@ -107,9 +111,11 @@ class MagicanNotifiersView : public views::WebView,
                        const base::RepeatingCallback<bool()>& open);
 
   const bool profile_publishers_allowed_;
+  bool startup_publishers_suspended_ = false;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
+  mojom::NotifiersCaptureState capture_state_ = mojom::NotifiersCaptureState::kStopped;
   mojom::NotifiersEarLoudness ear_loudness_ = mojom::NotifiersEarLoudness::kGraded;
   base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_ear_loudness_;
   base::RepeatingClosure pause_ear_;

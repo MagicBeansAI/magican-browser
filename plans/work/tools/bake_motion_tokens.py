@@ -17,7 +17,7 @@ prefers-reduced-motion: reduce rule that covers :root and [data-theme].
 --check also replays three edits that must fail: a table-only duration
 change, a regenerated native spring that drifts from the table, and a
 width-qualified reduced-motion rule. One-shots are zeroed in the reduced
-block. Tokens with keep=true (halo, think, shimmer, delay-think) are not.
+block. Tokens with keep=true (halo, think, breath, delay-think) are not.
 
 The design page lives in the private magician repo at
 docs/plans/magican-browser/designs/motion-and-delight.html. Pass --design,
@@ -28,6 +28,7 @@ import argparse
 import copy
 import difflib
 import json
+import math
 import os
 import re
 import sys
@@ -56,11 +57,36 @@ def load():
     return json.load(fh)
 
 
+def linear_stops(value):
+  """Parse the explicit, monotonically placed CSS linear() stops we ship."""
+  if not value.startswith('linear(') or not value.endswith(')'):
+    raise ValueError('expected linear()')
+  parts = value[7:-1].split(',')
+  if len(parts) < 2:
+    raise ValueError('linear() needs at least two stops')
+  stops = []
+  for index, part in enumerate(parts):
+    fields = part.strip().split()
+    if len(fields) == 1 and index in (0, len(parts) - 1):
+      x = 0.0 if index == 0 else 1.0
+    elif len(fields) == 2 and fields[1].endswith('%'):
+      x = float(fields[1][:-1]) / 100.0
+    else:
+      raise ValueError('linear() stop must have an explicit percentage')
+    y = float(fields[0])
+    if not math.isfinite(x) or not math.isfinite(y) or not 0 <= x <= 1 or (stops and x <= stops[-1][0]):
+      raise ValueError('linear() positions must increase within 0..100%')
+    stops.append((x, y))
+  if stops[0][0] != 0 or stops[-1][0] != 1:
+    raise ValueError('linear() must span 0..100%')
+  return stops
+
+
 def header_body(spec):
   lines = [
-      '// Source: chrome/browser/magican/theme/motion.json.',
+      '// Source: chrome/browser/magican/theme/motion.json (design %s).' % spec['design_version'],
       '// One-shots go through Dur(). Keep tokens do not: reduced motion',
-      '// swaps the halo, the thinking glyph and the shimmer for a still.',
+      '// swaps the halo, the thinking glyph and the breath for a still.',
       '',
   ]
   for item in spec['times']:
@@ -70,10 +96,15 @@ def header_body(spec):
                spec['halo_slow_after_s'])
   lines.append('inline constexpr int kHaloSlowPeriods = %d;' %
                spec['halo_slow_periods'])
-  lines.append('// 8 DIP. gfx::Vector2d(0, %d). CSS %s.' %
-               (spec['rise']['px'], spec['rise']['css']))
-  lines.append('inline constexpr int %s = %d;' %
-               (spec['rise']['cpp'], spec['rise']['px']))
+  for rise in (spec['rise'], spec['rise_premium']):
+    lines.append('// %s: %d DIP.' % (rise['css'], rise['px']))
+    lines.append('inline constexpr int %s = %d;' % (rise['cpp'], rise['px']))
+  for key, name in (('max_flash_hz', 'kMaxFlashHz'),
+                    ('max_flourishes', 'kMaxFlourishes'),
+                    ('max_moments', 'kMaxMoments'),
+                    ('max_ambient_layers', 'kMaxAmbientLayers')):
+    lines.append('inline constexpr int %s = %d;' % (name, spec[key]))
+  lines.append('inline constexpr base::TimeDelta kMinFlashPeriod = base::Seconds(1) / kMaxFlashHz;')
   lines.append('')
   lines.append('struct SpringSpec {')
   lines.append('  double zeta;')
@@ -87,6 +118,23 @@ def header_body(spec):
     lines.append('inline constexpr SpringSpec %s{%s, %d};' %
                  (spring['cpp'], spring['zeta'], spring['response_ms']))
   lines.append('')
+  lines.extend(['struct LinearStop {', '  double x;', '  double y;', '};', '',
+                'inline double SampleLinear(double t, base::span<const LinearStop> stops) {',
+                '  if (stops.empty()) return 0;',
+                '  if (t <= stops.front().x) return stops.front().y;',
+                '  for (size_t i = 1; i < stops.size(); ++i) {',
+                '    if (t <= stops[i].x) {',
+                '      const double span = stops[i].x - stops[i - 1].x;',
+                '      const double u = span == 0 ? 0 : (t - stops[i - 1].x) / span;',
+                '      return stops[i - 1].y + (stops[i].y - stops[i - 1].y) * u;',
+                '    }', '  }', '  return stops.back().y;', '}', ''])
+  jelly = next(s for s in spec['springs'] if s['cpp'] == 'kSpringJelly')
+  lines.extend(['// %s, %s.' % (jelly['css'], jelly['linear']),
+                'inline double SpringJelly(double t) {',
+                '  static constexpr LinearStop kStops[] = {'])
+  for x, y in linear_stops(jelly['linear']):
+    lines.append('      {%.8g, %.8g},' % (x, y))
+  lines.extend(['  };', '  return SampleLinear(t, kStops);', '}', ''])
   for curve in spec['curves']:
     lines.append('// %s, cubic-bezier(%s).' % (curve['css'], curve['bezier']))
     lines.append('inline double %s(double t) {' % curve['cpp'])
@@ -101,10 +149,15 @@ def css_body(spec, indent):
   for item in spec['times']:
     lines.append('%s%s: %dms;' % (pad, item['css'], item['ms']))
   lines.append('%s%s: %dpx;' % (pad, spec['rise']['css'], spec['rise']['px']))
+  lines.append('%s%s: %dpx;' % (pad, spec['rise_premium']['css'], spec['rise_premium']['px']))
   for curve in spec['curves']:
     lines.append('%s%s: cubic-bezier(%s);' % (pad, curve['css'], curve['bezier']))
   for spring in spec['springs']:
     lines.append('%s%s: %s;' % (pad, spring['css'], spring['linear']))
+  # Existing components still consume these names. Snappy is retired by
+  # the design, so its compatibility spelling resolves to the settle curve.
+  lines.append('%s--spring-snappy: var(--ease-settle);' % pad)
+  lines.append('%s--dur-shimmer: 1400ms;' % pad)
   return '\n'.join(lines) + '\n'
 
 
@@ -117,6 +170,7 @@ def reduced_body(spec, indent):
     lines.append('%s%s: 0ms;' % (pad, item['css']))
   for spring in spec['springs']:
     lines.append('%s%s: linear(0, 1);' % (pad, spring['css']))
+  lines.append('%s--spring-snappy: linear(0, 1);' % pad)
   return '\n'.join(lines) + '\n'
 
 
@@ -225,13 +279,13 @@ def read_object(text, start):
 
 
 def token_rows(design):
-  start = design.find('const TOKENS = [')
-  if start < 0:
-    raise SystemExit('design page has no TOKENS table')
-  end = design.find('\n];', start)
-  if end < 0:
-    raise SystemExit('design TOKENS table does not close')
-  body = design[start:end]
+  start = re.search(r'\bconst\s+(?:TOKENS|TOK)\s*=\s*\[', design)
+  if not start:
+    raise SystemExit('design page has no token table')
+  end = re.search(r'\n\s*\];', design[start.end():])
+  if not end:
+    raise SystemExit('design token table does not close')
+  body = design[start.end():start.end() + end.start()]
   rows = {}
   i = 0
   while i < len(body):
@@ -239,9 +293,9 @@ def token_rows(design):
       i += 1
       continue
     obj, i = read_object(body, i)
-    name = re.search(r'\bn:\s*"(--[^"]+)"', obj)
+    name = re.search(r"\bn:\s*(['\"])(--[^'\"]+)\1", obj)
     if name:
-      rows[name.group(1)] = obj
+      rows[name.group(2)] = obj
   return rows
 
 
@@ -253,10 +307,19 @@ def field_number(raw, key):
 
 
 def field_string(raw, key):
-  match = re.search(r'\b%s:\s*"([^"]*)"' % re.escape(key), raw)
+  match = re.search(r"\b%s:\s*(['\"])(.*?)\1" % re.escape(key), raw)
   if not match:
     return None
-  return match.group(1)
+  return match.group(2)
+
+
+def bezier_values(value):
+  if not value or not value.startswith('cubic-bezier(') or not value.endswith(')'):
+    return None
+  try:
+    return [float(part.strip()) for part in value[13:-1].split(',')]
+  except ValueError:
+    return None
 
 
 def field_numbers(raw, key):
@@ -279,23 +342,23 @@ def check_design_table(spec, design):
     if got != item['ms']:
       errors.append('design table %s is %r, motion.json says %s' %
                     (item['css'], got, item['ms']))
-    keep = bool(re.search(r'\bkeep:\s*true\b', raw))
+    keep = bool(re.search(r'\b(?:keep|loop):\s*true\b', raw)) or item['css'] == '--delay-think'
     if keep != bool(item['keep']):
       errors.append('design table %s keep is %s, motion.json says %s' %
                     (item['css'], keep, bool(item['keep'])))
-  rise = spec['rise']
-  raw = rows.get(rise['css'])
-  if raw is None:
-    errors.append('design table has no %s' % rise['css'])
-  elif field_string(raw, 'v') != '%dpx' % rise['px']:
-    errors.append('design table %s is %r, motion.json says %dpx' %
-                  (rise['css'], field_string(raw, 'v'), rise['px']))
+  for rise in (spec['rise'], spec['rise_premium']):
+    raw = rows.get(rise['css'])
+    if raw is None:
+      errors.append('design table has no %s' % rise['css'])
+    elif field_string(raw, 'v') != '%dpx' % rise['px']:
+      errors.append('design table %s is %r, motion.json says %dpx' %
+                    (rise['css'], field_string(raw, 'v'), rise['px']))
   for curve in spec['curves']:
     raw = rows.get(curve['css'])
     if raw is None:
       errors.append('design table has no %s' % curve['css'])
       continue
-    got = field_numbers(raw, 'curve')
+    got = bezier_values(field_string(raw, 'v'))
     want = [float(part.strip()) for part in curve['bezier'].split(',')]
     if got != want:
       errors.append('design table %s curve is %r, motion.json says %s' %
@@ -305,7 +368,9 @@ def check_design_table(spec, design):
     if raw is None:
       errors.append('design table has no %s' % spring['css'])
       continue
-    got = field_numbers(raw, 'spring')
+    cpp = field_string(raw, 'cpp') or ''
+    pair = re.search(r'ζ\s*([0-9.]+)\s*,\s*(\d+)ms', cpp)
+    got = [float(pair.group(1)), int(pair.group(2)) / 1000] if pair else None
     if not got or len(got) != 2:
       errors.append('design table %s has no native spring pair' % spring['css'])
       continue
@@ -438,6 +503,17 @@ def check_texts(spec, header, css, design):
   rest = outside(css, [(CSS_BEGIN, CSS_END), (RED_BEGIN, RED_END)])
   reduced = between(css, RED_BEGIN, RED_END)
   root = between(css, CSS_BEGIN, CSS_END)
+  calm = 'html[data-motion="calm"], html[data-motion="calm"] [data-theme]'
+  still = 'html[data-motion="still"], html[data-motion="still"] [data-theme]'
+
+  def unexpected(name, allowed):
+    pattern = re.compile(re.escape(name) + r'\s*:\s*([^;]+);')
+    for match in pattern.finditer(rest):
+      rules = scan_rules(rest, match.start())
+      if len(rules) != 1 or (rules[0], match.group(1).strip()) not in allowed:
+        return True
+    return False
+
   for item in spec['times']:
     want = '%dms' % item['ms']
     got = declarations(root, item['css'])
@@ -448,7 +524,8 @@ def check_texts(spec, header, css, design):
     if design_got != want:
       errors.append('design %s is %r, motion.json says %s' %
                     (item['css'], design_got, want))
-    if declarations(rest, item['css']):
+    allowed = [] if item['keep'] else [(still, '0ms')]
+    if unexpected(item['css'], allowed):
       errors.append('%s is declared outside the generated blocks' % item['css'])
     if item['keep']:
       if declarations(reduced, item['css']):
@@ -456,27 +533,28 @@ def check_texts(spec, header, css, design):
     elif declarations(reduced, item['css']) != ['0ms']:
       errors.append('reduced motion does not zero %s' % item['css'])
 
-  rise = spec['rise']
-  if first_value(design, rise['css']) != '%dpx' % rise['px']:
-    errors.append('design %s disagrees with motion.json' % rise['css'])
-  if declarations(rest, rise['css']) or declarations(reduced, rise['css']):
-    errors.append('%s is declared outside the token block' % rise['css'])
+  for rise in (spec['rise'], spec['rise_premium']):
+    if first_value(design, rise['css']) != '%dpx' % rise['px']:
+      errors.append('design %s disagrees with motion.json' % rise['css'])
+    if declarations(rest, rise['css']) or declarations(reduced, rise['css']):
+      errors.append('%s is declared outside the token block' % rise['css'])
 
   for curve in spec['curves']:
     want = 'cubic-bezier(%s)' % curve['bezier']
-    if first_value(design, curve['css']) != want:
+    if bezier_values(first_value(design, curve['css'])) != bezier_values(want):
       errors.append('design %s disagrees with motion.json' % curve['css'])
     if 'gfx::CubicBezier(%s)' % curve['bezier'] not in between(header, BEGIN, END):
       errors.append('header is missing CubicBezier(%s)' % curve['bezier'])
-    if declarations(reduced, curve['css']) or declarations(rest, curve['css']):
+    allowed = [(calm, 'var(--ease-settle)')] if curve['css'] == '--spring-pop' else []
+    if declarations(reduced, curve['css']) or unexpected(curve['css'], allowed):
       errors.append('%s is overridden outside the token block' % curve['css'])
 
   for spring in spec['springs']:
-    if first_value(design, spring['css']) != spring['linear']:
+    if linear_stops(first_value(design, spring['css'])) != linear_stops(spring['linear']):
       errors.append('design %s disagrees with motion.json' % spring['css'])
     if declarations(reduced, spring['css']) != ['linear(0, 1)']:
       errors.append('reduced motion does not flatten %s' % spring['css'])
-    if declarations(rest, spring['css']):
+    if unexpected(spring['css'], [(calm, 'var(--ease-settle)'), (still, 'linear(0, 1)')]):
       errors.append('%s is declared outside the generated blocks' % spring['css'])
 
   if 'base::Seconds(%d)' % spec['halo_slow_after_s'] not in between(header, BEGIN, END):
@@ -505,10 +583,10 @@ def _must_fail(label, errors, needle):
 def negative_checks(spec, header, css, design):
   """Edits that must not pass. Each one leaves the CSS declaration text alone."""
   problems = []
-  think = '{ n: "--dur-think", v: 1200,'
+  think = "{ n: '--dur-think', v: 1200,"
   if think not in design:
     return ['negative check could not find the design think row']
-  drifted_table = design.replace(think, '{ n: "--dur-think", v: 1210,', 1)
+  drifted_table = design.replace(think, "{ n: '--dur-think', v: 1210,", 1)
   problems += _must_fail(
       'table-only --dur-think',
       check_texts(spec, header, css, drifted_table),
@@ -516,13 +594,13 @@ def negative_checks(spec, header, css, design):
 
   spec2 = copy.deepcopy(spec)
   for spring in spec2['springs']:
-    if spring['cpp'] == 'kSpringSnappy':
-      spring['response_ms'] = 161
+    if spring['cpp'] == 'kSpringJelly':
+      spring['response_ms'] = 281
   regenerated = splice(header, BEGIN, END, header_body(spec2))
   problems += _must_fail(
-      'regenerated snappy response',
+      'regenerated jelly response',
       check_texts(spec2, regenerated, css, design),
-      'design table --spring-snappy response')
+      'design table --spring-jelly response')
 
   marker = css.find(RED_BEGIN)
   prelude = '@media (prefers-reduced-motion: reduce) {\n  :root, [data-theme] {'

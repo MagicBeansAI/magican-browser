@@ -56,6 +56,13 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_EQ(initial_revision, overlay.revision());
   overlay.SetEarListening(false);
   EXPECT_FALSE(overlay.GetGeometry()->ear_listening);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kStopped);
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(overlay.GetGeometry()->capture_state,
+            magican::mojom::NotifiersCaptureState::kPaused);
+  EXPECT_EQ(initial_revision, overlay.revision());
+  overlay.SetEarCaptureState(magican::mojom::NotifiersCaptureState::kStopped);
   overlay.SetPageArea(gfx::Rect(210, 90, 650, 200), 800,
                       /*presentation=*/false);
   EXPECT_EQ(gfx::Rect(210, 100, 650, 190), overlay.bounds());
@@ -66,6 +73,33 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
                       /*presentation=*/true);
   EXPECT_NE(revision_before_presentation, overlay.revision());
   EXPECT_FALSE(overlay.GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
+                       StartupConnectingPausesProfilePublishers) {
+  magican::MagicanNotifiersView personal(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/true);
+  personal.SetEarListening(true);
+  EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
+  const uint32_t ready_revision = personal.revision();
+
+  personal.SetStartupPublishersSuspended(true);
+  EXPECT_FALSE(personal.GetGeometry()->profile_publishers_allowed);
+  EXPECT_TRUE(personal.GetGeometry()->ear_listening);
+  EXPECT_NE(ready_revision, personal.revision());
+  const uint32_t connecting_revision = personal.revision();
+  personal.SetStartupPublishersSuspended(true);
+  EXPECT_EQ(connecting_revision, personal.revision());
+
+  personal.SetStartupPublishersSuspended(false);
+  EXPECT_TRUE(personal.GetGeometry()->profile_publishers_allowed);
+  EXPECT_NE(connecting_revision, personal.revision());
+
+  magican::MagicanNotifiersView workspace(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/false);
+  workspace.SetStartupPublishersSuspended(true);
+  workspace.SetStartupPublishersSuspended(false);
+  EXPECT_FALSE(workspace.GetGeometry()->profile_publishers_allowed);
 }
 
 #if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)

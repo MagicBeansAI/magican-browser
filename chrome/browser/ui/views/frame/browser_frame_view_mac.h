@@ -17,6 +17,7 @@
 #include "chrome/browser/web_applications/web_app_registrar_observer.h"
 #include "components/prefs/pref_member.h"
 #include "ui/gfx/geometry/rect_f.h"
+#include "ui/views/view_tracker.h"
 
 namespace base {
 class OneShotTimer;
@@ -99,6 +100,7 @@ class BrowserFrameViewMac : public BrowserFrameView,
   // slide down menu bar at the very top in full screen.
   int TopUIFullscreenYOffset() const;
   void LayoutWindowControlsOverlay();
+  void UpdateWorkspaceLine();
 
   void UpdateCaptionButtonPlaceholderContainerBackground();
 
@@ -138,7 +140,7 @@ class BrowserFrameViewMac : public BrowserFrameView,
       current_toolbar_style_;
 
   // Created only for a verified normal workspace window.
-  raw_ptr<views::View> workspace_line_ = nullptr;
+  views::ViewTracker workspace_line_;
 
   bool is_glass_frame_eligible_ = false;
 

@@ -38,6 +38,7 @@ const setup = Object.freeze({
   plan: request => invoke('plan', request),
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
+  enableReach: request => invoke('enableReach', request),
   watch(setupId, after, onSnapshot, onReset) {
     let active = true;
     let timer;

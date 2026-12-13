@@ -237,6 +237,20 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("presentation", geometry->presentation);
   state.Set("earListening", geometry->ear_listening);
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
+  switch (geometry->capture_state) {
+    case mojom::NotifiersCaptureState::kStopped:
+      state.Set("earCapture", "stopped");
+      break;
+    case mojom::NotifiersCaptureState::kRecording:
+      state.Set("earCapture", "recording");
+      break;
+    case mojom::NotifiersCaptureState::kOwnTab:
+      state.Set("earCapture", "own-tab");
+      break;
+    case mojom::NotifiersCaptureState::kPaused:
+      state.Set("earCapture", "paused");
+      break;
+  }
   switch (geometry->ear_loudness) {
     case mojom::NotifiersEarLoudness::kQuiet:
       state.Set("earLoudness", "quiet");

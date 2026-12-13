@@ -89,6 +89,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
   bool OpenLiveWork(std::string_view item_id);
+  void AddComposerShortcutMapping(base::DictValue& mapping) const;
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
   // Launch Services. Opens it now when the shell has its profile; during
@@ -159,6 +160,10 @@ class MagicanShellController : public ProfileManagerObserver,
 
  private:
   class HotkeyRegistrar;
+#if BUILDFLAG(IS_MAC)
+  void ApplySavedComposerShortcut(std::optional<ui::Accelerator> accelerator,
+                                  bool recording);
+#endif
 
   // Pins `profile` (the first regular profile, as C2 pins its automation
   // profile) and brings up the item, the box and the optional hotkey.
@@ -350,6 +355,10 @@ class MagicanShellController : public ProfileManagerObserver,
   bool status_refresh_again_ = false;
   bool rebuild_pending_ = false;
   ui::Accelerator hotkey_;
+#if BUILDFLAG(IS_MAC)
+  const char* composer_shortcut_note_ = nullptr;
+#endif
+
   PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
 
@@ -370,6 +379,7 @@ class MagicanShellController : public ProfileManagerObserver,
 bool OpenAppPath(std::string_view path);
 // Signed Orb requests only. Opens the existing notch drawer in its own window.
 bool OpenLiveWork(std::string_view item_id);
+void AddComposerShortcutMapping(base::DictValue& mapping);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
 // helper, which forwards the notify overlay's set_pending_approval_count.

@@ -44,9 +44,12 @@ class ComposerBindings final : public content::RenderFrameObserver,
 
   void OnTabState(mojom::ComposerTabStatePtr state) override;
   void OnGoChrome(mojom::ComposerGoChromePtr chrome) override;
-  void OnSelection(const std::optional<std::string>& text) override;
+  void OnSelection(const std::optional<std::string>& text,
+                   bool trimmed) override;
   void OnFocusRequest(mojom::ComposerFocusReason reason) override;
   void OnGlance(const std::string& tab_revision, uint32_t idea) override;
+  void OnModeRequest(const std::string& tab_revision,
+                     mojom::ComposerMode mode) override;
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
   void OnPageInteraction(const std::string& tab_revision,
                          bool is_scroll) override;
@@ -76,6 +79,8 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
+  void ResolveTabCapture(v8::Global<v8::Function> reply,
+                         mojom::ComposerTabCapturePtr capture);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::ComposerPageContextPtr context);
   void ResolveThreadTab(v8::Global<v8::Function> reply,

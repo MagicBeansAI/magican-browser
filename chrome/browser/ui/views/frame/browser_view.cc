@@ -2539,6 +2539,12 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
     controller->SetCompanionRailCollapsed(
         (!IsFullscreen() || IsToolbarVisible()) &&
         left_loom_coordinator_->ShouldFoldTabs());
+    controller->SetCompanionRailPinWidthShortfall(
+        (!IsFullscreen() || IsToolbarVisible())
+            ? left_loom_coordinator_->TabsPinWidthShortfall(
+                  page_budget_width, tabs::kVerticalTabStripCollapsedWidth,
+                  tabs::kVerticalTabStripUncollapsedMaxWidth)
+            : 0);
   }
 }
 
@@ -3717,6 +3723,24 @@ void BrowserView::UpdateNotifiersCapture() {
                       ? magican::em::EmProfileService::Get(GetProfile())
                       : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
+  // The helper is the active tab's, so a listening Ear is on the tab the person
+  // is looking at. A scoped window has no helper here and reads as stopped.
+  using Capture = magican::mojom::NotifiersCaptureState;
+  switch (helper ? helper->CaptureState(/*active_tab=*/true)
+                 : magican::em::TabCaptureState::kStopped) {
+    case magican::em::TabCaptureState::kStopped:
+      notifiers_->SetEarCaptureState(Capture::kStopped);
+      break;
+    case magican::em::TabCaptureState::kRecording:
+      notifiers_->SetEarCaptureState(Capture::kRecording);
+      break;
+    case magican::em::TabCaptureState::kOwnTab:
+      notifiers_->SetEarCaptureState(Capture::kOwnTab);
+      break;
+    case magican::em::TabCaptureState::kPaused:
+      notifiers_->SetEarCaptureState(Capture::kPaused);
+      break;
+  }
   if (!service) {
     notifiers_->SetEarListening(false);
     return;
@@ -4461,6 +4485,10 @@ void BrowserView::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (notifiers_ && navigation_handle->IsInPrimaryMainFrame()) {
+    // A pause belongs to the document it was made on. Read the Ear again
+    // first, so the geometry InvalidatePage sends does not carry a pause the
+    // new document never had.
+    UpdateNotifiersCapture();
     notifiers_->InvalidatePage();
   }
 #endif
@@ -6725,6 +6753,7 @@ void BrowserView::AddedToWidget() {
   layout_views.left_loom_rail = left_loom_rail_;
   layout_views.left_loom_resize = left_loom_resize_;
   layout_views.left_loom_move_panel = left_loom_move_panel_;
+  // Post-layout records the applied rail reservation on this coordinator.
   layout_views.left_loom_coordinator = left_loom_coordinator_.get();
   layout_views.vertical_tab_strip_region_view = vertical_tab_strip_region_view_;
   layout_views.vertical_tab_strip_background_blur_backdrop =
@@ -6860,10 +6889,15 @@ void BrowserView::UpdateMagicanAccountChrome() {
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   using State = magican::startup::StartupSession::AcquisitionState;
   const State state = startup.acquisition_state(key);
-  const bool hidden =
+  const bool awaiting_custody =
       !magican::startup::RequiresWorkspaceWindowSession(*browser_) &&
-      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key) &&
-      (state == State::kSignIn || state == State::kSignInAgain);
+      startup.RequiresNativeCustody(key) && !startup.VerifiedScope(key);
+  const bool hidden = awaiting_custody &&
+                      (state == State::kSignIn || state == State::kSignInAgain);
+  if (notifiers_) {
+    notifiers_->SetStartupPublishersSuspended(
+        hidden || (awaiting_custody && state == State::kConnecting));
+  }
   if (magican_account_chrome_hidden_ == hidden) {
     return;
   }

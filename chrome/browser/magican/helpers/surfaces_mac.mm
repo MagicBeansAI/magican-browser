@@ -2675,8 +2675,9 @@ void NoteAssistMenuOpen(bool open);
     payload.Set("verb", "count");
     payload.Set("count", value.intValue);
   }
-  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-  NSString* key = base::SysUTF8ToNSString(id);
+  const std::string request_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  NSString* key = base::SysUTF8ToNSString(request_id);
   if (runsOpen) {
     const double clicked_at = NotchRunNowMs();
     const uint64_t owner_revision = _notchRunsOwnerRevision;
@@ -2694,7 +2695,7 @@ void NoteAssistMenuOpen(bool open);
   } else {
     _shellReplies[key] = [reply copy];
   }
-  payload.Set("id", id);
+  payload.Set("id", request_id);
   _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
                   "desktop.shell.request", std::move(payload)});
   __weak MagicanDesktopSurface* weak = self;

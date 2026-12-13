@@ -49,6 +49,12 @@ constexpr char kCreateBridge[] = R"js(
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
     }
+    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+      return Object.freeze({
+        selectSearchConversation: (kind, id) =>
+          invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
+      });
+    }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
     if (terminalOnly) return Object.freeze({vibeTerminalFocus});
     function withStartup(host) {
@@ -63,6 +69,8 @@ constexpr char kCreateBridge[] = R"js(
       if (welcomeCandidate || workspaceCandidate) {
         host.feedReplyConversation = sessionId =>
           invoke('feedReplyConversation', {sessionId}).then(reply => reply.ok === true);
+        host.feedOpenComposerMode = mode =>
+          invoke('feedOpenComposerMode', {mode}).then(reply => reply.ok === true);
       }
       if (workspaceCandidate && globalThis.location.pathname === '/loom' &&
           globalThis.location.search === '?left-loom=1') {

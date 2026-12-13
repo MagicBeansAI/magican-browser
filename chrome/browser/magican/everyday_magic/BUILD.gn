@@ -43,6 +43,7 @@ source_set("everyday_magic") {
   sources = [
     "em_profile_service.cc",
     "em_profile_service.h",
+    "em_capture_state.h",
     "em_tab_helper.cc",
     "em_tab_helper.h",
   ]
@@ -109,7 +110,10 @@ source_set("enabled_unit_tests") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "everyday_magic_unittest.cc" ]
+  sources = [
+    "em_capture_state_unittest.cc",
+    "everyday_magic_unittest.cc",
+  ]
   deps = [
     ":core",
     "//base",

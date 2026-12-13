@@ -212,7 +212,31 @@ bool IsSpeechId(const std::string* id) {
   return id && id->size() == 36 && base::Uuid::ParseLowercase(*id).is_valid();
 }
 
+bool IsRelayName(const std::string* name) {
+  return name && !name->empty() && name->size() <= 63 && name->front() != '-' &&
+         name->back() != '-' &&
+         std::ranges::all_of(*name, [](char c) {
+           return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-';
+         });
+}
+
+bool IsReachRequest(const base::DictValue& args) {
+  const auto* setup = args.FindDict("setup");
+  const auto* relay_name = args.Find("relay_name");
+  return args.size() == (relay_name ? 3u : 2u) &&
+         args.FindBool("accept_certificate_terms") == true &&
+         setup && setup->size() == 3 &&
+         IsSetupIdentifier(setup->Find("engine_id")) &&
+         IsSetupIdentifier(setup->Find("setup_id")) &&
+         IsSequence(setup->Find("expected_revision")) &&
+         (!relay_name ||
+          (relay_name->is_string() && IsRelayName(&relay_name->GetString())));
+}
+
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (operation == "enableReach") {
+    return IsReachRequest(args);
+  }
   if (operation == "speechAttach" || operation == "speechDetach" ||
       operation == "speechStart") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
@@ -293,6 +317,71 @@ base::DictValue SetupError(std::string_view code, std::string_view message) {
            base::DictValue().Set("code", code).Set("message", message));
 }
 
+base::DictValue ReachReply(int status,
+                           const base::DictValue* payload,
+                           const base::DictValue& request) {
+  if (status == 401 || status == 403) {
+    return SetupError(status == 401 ? "unauthorized" : "forbidden",
+                      "Sign in as an administrator on the selected engine.");
+  }
+  const auto* code = payload ? payload->Find("error") : nullptr;
+  if (IsOneOf(code, {"stale_setup", "admin_password_required",
+                    "relay_already_assigned", "invalid_relay_name",
+                    "certificate_terms_required",
+                    "remote_access_config_conflict"})) {
+    return SetupError(code->GetString(), "Couldn’t finish Reach setup.");
+  }
+  const auto* setup = payload ? payload->FindDict("setup") : nullptr;
+  if (!setup || *setup != *request.FindDict("setup")) {
+    return SetupError("setup_outcome_unknown",
+                      "Couldn’t confirm Reach on this setup.");
+  }
+  if (status == 202 && payload->FindBool("restart_required") == true) {
+    const auto* address = payload->FindString("origin");
+    const GURL origin(address ? *address : std::string());
+    if (origin.SchemeIs("https") && origin.has_host() &&
+        !origin.has_username() && !origin.has_password() &&
+        !origin.has_query() && !origin.has_ref() && origin.path() == "/") {
+      return base::DictValue().Set("ok", true).Set(
+          "value", base::DictValue()
+                       .Set("state", "staged")
+                       .Set("origin", *address)
+                       .Set("restart_required", true)
+                       .Set("setup", setup->Clone()));
+    }
+  } else if (status == 409 && IsOneOf(code, {"relay_name_taken"})) {
+    const auto* requested = request.FindString("relay_name");
+    const auto* name = payload->FindString("relay_name");
+    const auto* zone = payload->FindString("zone");
+    const auto* hostname = payload->FindString("hostname");
+    const auto* candidates = payload->FindList("suggestions");
+    if (requested && name && *name == *requested && zone && !zone->empty() &&
+        zone->size() <= 253 && hostname && *hostname == *name + "." + *zone &&
+        candidates && candidates->size() <= 3) {
+      const GURL url("https://" + *hostname);
+      if (url.is_valid() && url.host() == *hostname && url.path() == "/") {
+        base::ListValue suggestions;
+        for (const auto& candidate : *candidates) {
+          if (candidate.is_string() && IsRelayName(&candidate.GetString()) &&
+              candidate.GetString() != *name) {
+            suggestions.Append(candidate.Clone());
+          }
+        }
+        return base::DictValue().Set("ok", true).Set(
+            "value", base::DictValue()
+                         .Set("state", "name_taken")
+                         .Set("relay_name", *name)
+                         .Set("zone", *zone)
+                         .Set("hostname", *hostname)
+                         .Set("suggestions", std::move(suggestions))
+                         .Set("setup", setup->Clone()));
+      }
+    }
+  }
+  return SetupError("setup_outcome_unknown",
+                    "Couldn’t confirm Reach on this setup.");
+}
+
 base::DictValue ReadWelcomePermissions() {
   auto states = base::DictValue().Set("mic", "idle").Set("disk", "idle");
   const auto helper = helpers::ReadHelperPermissions();
@@ -342,7 +431,9 @@ base::DictValue FetchSetup(std::string operation,
 
   std::string path = "/api/magician/v2/server/setup";
   const bool write = operation != "getSnapshot";
-  if (operation == "plan") {
+  if (operation == "enableReach") {
+    path += "/remote-access";
+  } else if (operation == "plan") {
     path += "/plans";
   } else if (operation == "command") {
     path += "/" + *args.FindString("setup_id") + "/commands";
@@ -385,6 +476,9 @@ base::DictValue FetchSetup(std::string operation,
   auto payload = body && body->size() <= 64 * 1024
                      ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
                      : std::nullopt;
+  if (operation == "enableReach") {
+    return ReachReply(status, payload ? &*payload : nullptr, args);
+  }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
       IsSequence(payload->Find("event_sequence")) &&
@@ -677,7 +771,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       account_intent = std::move(intent);
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
-         operation == "command") &&
+         operation == "command" || operation == "enableReach") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");
