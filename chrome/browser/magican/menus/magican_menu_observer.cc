@@ -409,8 +409,9 @@ struct MagicanMenuObserver::PageDrop {
     auto* frame = document.AsRenderFrameHostIfValid();
     auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
     auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
-    const gfx::Rect source_bounds = image.has_value() && view
-                                        ? view->GetViewBounds()
+    const gfx::Rect source_bounds = image.has_value() && view &&
+                                    view->GetViewBounds() == capture_bounds
+                                        ? capture_bounds
                                         : gfx::Rect();
     const gfx::Rect window_bounds = window && window->GetWindow()
                                         ? window->GetWindow()->GetBounds()
@@ -462,6 +463,9 @@ struct MagicanMenuObserver::PageDrop {
     auto attempt = std::make_shared<PageDrop>(*this);
     body.clear();
     auto* frame = attempt->document.AsRenderFrameHostIfValid();
+    auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    auto* view = contents ? contents->GetRenderWidgetHostView() : nullptr;
+    attempt->capture_bounds = view ? view->GetViewBounds() : gfx::Rect();
     attempt->cancellation =
         base::MakeRefCounted<VisibleTabCaptureCancellation>();
     attempt->timeout = std::make_shared<base::OneShotTimer>();
@@ -494,6 +498,7 @@ struct MagicanMenuObserver::PageDrop {
   std::string capture_id;
   std::string body;
   bool completed = false;
+  gfx::Rect capture_bounds;
   scoped_refptr<VisibleTabCaptureCancellation> cancellation;
   std::shared_ptr<base::OneShotTimer> timeout;
 };
