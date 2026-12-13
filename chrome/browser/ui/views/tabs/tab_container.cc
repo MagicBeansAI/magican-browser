@@ -5,7 +5,6 @@
 #include "chrome/browser/ui/views/tabs/tab_container.h"
 
 #include <algorithm>
-#include <cmath>
 #include <memory>
 
 #include "base/check.h"
@@ -77,29 +76,37 @@ magican::motion::Level GetTabMotionLevel(
 
 namespace {
 
-class SpringSlideAnimation final : public gfx::SlideAnimation {
+class TabMotionSlideAnimation final : public gfx::SlideAnimation {
  public:
-  explicit SpringSlideAnimation(gfx::AnimationDelegate* delegate)
-      : gfx::SlideAnimation(delegate) {}
+  TabMotionSlideAnimation(gfx::AnimationDelegate* delegate,
+                          magican::motion::Level level)
+      : gfx::SlideAnimation(delegate), level_(level) {}
 
   double GetCurrentValue() const override {
     const double progress = gfx::LinearAnimation::GetCurrentValue();
     if (progress <= 0.0 || progress >= 1.0) {
       return progress;
     }
+    if (level_ == magican::motion::Level::kCalm) {
+      return magican::motion::EaseSettle(progress);
+    }
+    if (level_ == magican::motion::Level::kStill) {
+      return progress;
+    }
 
-    // D1 uses the 560 ms spring-bouncy preset. This damped spring has a modest
-    // overshoot and reaches its exact endpoint when the animation completes.
-    constexpr double kDampingRatio = 0.64;
-    constexpr double kNaturalFrequency = 11.0;
-    constexpr double kDurationSeconds = 0.56;
-    const double root = std::sqrt(1.0 - kDampingRatio * kDampingRatio);
-    const double elapsed = progress * kDurationSeconds;
-    const double phase = kNaturalFrequency * root * elapsed;
-    return 1.0 - std::exp(-kDampingRatio * kNaturalFrequency * elapsed) *
-                     (std::cos(phase) +
-                      kDampingRatio / root * std::sin(phase));
+    // D1's --spring-bouncy curve and the shared 560 ms slow duration.
+    static constexpr magican::motion::LinearStop kSpringBouncy[] = {
+        {0.00, 0.00}, {0.05, 0.25}, {0.13, 0.75}, {0.22, 1.08},
+        {0.28, 1.12}, {0.40, 1.02}, {0.50, 0.98}, {0.62, 1.01},
+        {1.00, 1.00},
+    };
+    return magican::motion::SampleLinear(
+        progress, base::span<const magican::motion::LinearStop>(
+                      kSpringBouncy));
   }
+
+ private:
+  const magican::motion::Level level_;
 };
 
 }  // namespace
@@ -110,13 +117,15 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
       : views::BoundsAnimator(parent) {}
 
   void SetSpringEnabled(bool enabled) { spring_enabled_ = enabled; }
+  void SetMotionLevel(magican::motion::Level level) { motion_level_ = level; }
 
  protected:
   std::unique_ptr<gfx::SlideAnimation> CreateAnimation() override {
     if (!spring_enabled_) {
       return views::BoundsAnimator::CreateAnimation();
     }
-    auto animation = std::make_unique<SpringSlideAnimation>(this);
+    auto animation =
+        std::make_unique<TabMotionSlideAnimation>(this, motion_level_);
     animation->SetContainer(container());
     animation->SetSlideDuration(GetAnimationDuration());
     animation->SetTweenType(gfx::Tween::LINEAR);
@@ -125,6 +134,7 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
 
  private:
   bool spring_enabled_ = false;
+  magican::motion::Level motion_level_ = magican::motion::Level::kFull;
 };
 
 namespace {
@@ -1403,12 +1413,14 @@ void TabContainer::AnimateViewTo(
       tween = gfx::Tween::LINEAR;
       break;
   }
-  duration = magican::motion::DurationFor(
-      GetTabMotionLevel(*tab_slot_controller_), duration);
+  const magican::motion::Level motion_level =
+      GetTabMotionLevel(*tab_slot_controller_);
+  duration = magican::motion::DurationFor(motion_level, duration);
   bounds_animator_->SetSpringEnabled(
       style == TabAnimationStyle::kOpen ||
       style == TabAnimationStyle::kReorder ||
       style == TabAnimationStyle::kActiveIndicator);
+  bounds_animator_->SetMotionLevel(motion_level);
   bounds_animator_->SetAnimationDuration(duration);
   bounds_animator_->set_tween_type(tween);
   bounds_animator_->AnimateViewTo(view, target, std::move(delegate));
