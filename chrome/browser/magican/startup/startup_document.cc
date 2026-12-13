@@ -470,6 +470,9 @@ class FeedFirstDocument final
         document.navigation_id);
     if (decision.send != QueueClaimSend::kPost) {
       if (decision.send == QueueClaimSend::kDirectDev) {
+        if (stage == "queued") {
+          queue_source_navigations_.insert(decision.navigation_id);
+        }
         inflight_claim_navigation_ = decision.navigation_id;
         claim_post_started_ = false;
         direct_dev_claim_ = true;

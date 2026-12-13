@@ -52,6 +52,10 @@ constexpr char kInstall[] = R"js(
       readRecovery() {
         return new Promise(resolve => invoke('readRecovery', resolve));
       },
+      queueStartupDev(tabRevision, principal, workspace, projectId, text) {
+        return new Promise(resolve =>
+          invoke('queueStartupDev', tabRevision, principal, workspace, projectId, text, resolve));
+      },
       retryRecovery(ticket) {
         return new Promise(resolve => invoke('retryRecovery', ticket, resolve));
       },
@@ -339,6 +343,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dropMicAvailable", state->drop_mic_available);
   value.Set("dropMicRecording", state->drop_mic_recording);
   value.Set("runsAttention", state->runs_attention);
+  value.Set("startupDevQueueAvailable", state->startup_dev_queue_available);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -513,6 +518,20 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           std::string()));
+    }
+  } else if (method == "queueStartupDev") {
+    std::string revision, principal, workspace, project, text;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&principal) &&
+        args->GetNext(&workspace) && args->GetNext(&project) &&
+        args->GetNext(&text) && args->GetNext(&callback)) {
+      host_->QueueStartupDev(
+          revision, principal, workspace, project, text,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "retryRecovery") {
     std::string ticket;

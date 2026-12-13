@@ -21,6 +21,8 @@ struct StartupQueueRow {
   std::string id;
   std::string kind;
   std::string dev_project_id;
+  // The active Composer admitted this Dev intent before a Feed could claim it.
+  bool from_floor = false;
   std::string text;
   std::string authority;
   std::optional<Scope> scope;
