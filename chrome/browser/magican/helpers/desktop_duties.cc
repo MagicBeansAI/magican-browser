@@ -49,6 +49,7 @@ struct Registration {
   bool composer_dictate GUARDED_BY(lock) = false;
   bool composer_voice_active GUARDED_BY(lock) = false;
   bool composer_speaking GUARDED_BY(lock) = false;
+  std::string composer_resting_face GUARDED_BY(lock) = "chat";
   PublishPendingApprovalCount count GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
@@ -600,6 +601,7 @@ void RegisterDesktopComposer(
   registration.composer_dictate = false;
   registration.composer_voice_active = false;
   registration.composer_speaking = false;
+  registration.composer_resting_face = "chat";
 }
 
 void RegisterAssistComposer(AssistComposerOpener open) {
@@ -632,7 +634,8 @@ base::DictValue OrbComposerPresentation() {
       .Set("enabled", static_cast<bool>(registration.open_composer))
       .Set("dictate", registration.composer_dictate)
       .Set("active", registration.composer_voice_active)
-      .Set("speaking", registration.composer_speaking);
+      .Set("speaking", registration.composer_speaking)
+      .Set("resting_face", registration.composer_resting_face);
 }
 
 void DispatchDesktopComposerVoice(const base::DictValue& request) {
@@ -694,7 +697,10 @@ void ToggleDesktopComposerVoice() {
   }
 }
 
-void SetOrbComposerVoice(bool dictate, bool active, bool speaking) {
+void SetOrbComposerVoice(bool dictate,
+                         bool active,
+                         bool speaking,
+                         std::string_view resting_face) {
   auto& registration = GetRegistration();
   {
     base::AutoLock lock(registration.lock);
@@ -703,12 +709,14 @@ void SetOrbComposerVoice(bool dictate, bool active, bool speaking) {
     }
     if (registration.composer_dictate == dictate &&
         registration.composer_voice_active == active &&
-        registration.composer_speaking == speaking) {
+        registration.composer_speaking == speaking &&
+        registration.composer_resting_face == resting_face) {
       return;
     }
     registration.composer_dictate = dictate;
     registration.composer_voice_active = active;
     registration.composer_speaking = speaking;
+    registration.composer_resting_face = resting_face;
   }
   if (const auto queue = OrbTrayQueue(); queue && queue->connected()) {
     queue->Push({"surface.orb.composer",

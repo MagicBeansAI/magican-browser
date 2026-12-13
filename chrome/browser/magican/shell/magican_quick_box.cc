@@ -210,7 +210,8 @@ MagicanQuickBox::MagicanQuickBox(Profile* profile)
                         profile && profile->IsRegularProfile() &&
                         !profile->IsOffTheRecord()),
       composer_mode_(composer_enabled_),
-      composer_motion_(mojom::ComposerMotion::kFull) {}
+      composer_motion_(mojom::ComposerMotion::kFull),
+      composer_ear_face_(mojom::ComposerPanelFace::kChat) {}
 
 // static
 MagicanQuickBox* MagicanQuickBox::FromWebContents(
@@ -256,7 +257,7 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
 }
 
 MagicanQuickBox::~MagicanQuickBox() {
-  PublishComposerVoice(composer_dictate_, false, false);
+  PublishComposerVoice(composer_dictate_, false, false, composer_ear_face_);
   weak_factory_.InvalidateWeakPtrs();
   widget_observation_.Reset();
   if (web_view_) {
@@ -761,7 +762,7 @@ void MagicanQuickBox::DidStartNavigation(content::NavigationHandle* handle) {
     composer_pending_ = true;
     composer::SetPanelComposerVisible(*web_contents_, false);
     composer_pointer_timer_.Stop();
-    PublishComposerVoice(composer_dictate_, false, false);
+    PublishComposerVoice(composer_dictate_, false, false, composer_ear_face_);
     widget_->Hide();
     composer_ready_timeout_.Start(FROM_HERE, kComposerReadyTimeout, this,
                                   &MagicanQuickBox::OnHudLoadFailure);
@@ -1077,13 +1078,20 @@ bool MagicanQuickBox::SendComposerGesture(mojom::ComposerFocusReason reason) {
          composer::RequestComposerFocus(*web_contents_, reason);
 }
 
-void MagicanQuickBox::PublishComposerVoice(bool dictate,
-                                           bool active,
-                                           bool speaking) {
+void MagicanQuickBox::PublishComposerVoice(
+    bool dictate,
+    bool active,
+    bool speaking,
+    mojom::ComposerPanelFace resting_face) {
   composer_dictate_ = dictate;
   composer_voice_active_ = active;
+  composer_ear_face_ = resting_face;
 #if BUILDFLAG(IS_MAC)
-  helpers::SetOrbComposerVoice(dictate, active, speaking);
+  using Face = mojom::ComposerPanelFace;
+  const char* face = resting_face == Face::kGlobe   ? "globe"
+                     : resting_face == Face::kTutor ? "tutor"
+                                                    : "chat";
+  helpers::SetOrbComposerVoice(dictate, active, speaking, face);
 #endif
 }
 
@@ -1486,7 +1494,7 @@ void MagicanQuickBox::ClearComposerPresentation(bool preserve_draft) {
   composer_pointer_timer_.Stop();
   composer_drag_.reset();
   pending_composer_gesture_.reset();
-  PublishComposerVoice(composer_dictate_, false, false);
+  PublishComposerVoice(composer_dictate_, false, false, composer_ear_face_);
   composer_pending_ = false;
   composer_quick_chat_open_ = false;
   composer_kept_open_on_blur_ = false;

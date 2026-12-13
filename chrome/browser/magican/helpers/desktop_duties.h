@@ -127,7 +127,10 @@ void OpenAssistComposer(const base::FilePath& profile_path,
                         base::OnceCallback<void(bool)> reply);
 base::DictValue OrbComposerPresentation();
 void DispatchDesktopComposerVoice(const base::DictValue& request);
-void SetOrbComposerVoice(bool dictate, bool active, bool speaking);
+void SetOrbComposerVoice(bool dictate,
+                         bool active,
+                         bool speaking,
+                         std::string_view resting_face);
 bool TriggerOrbTrayAction(OrbTrayAction action,
                           std::string_view rendered_lease,
                           bool expected);
