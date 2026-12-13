@@ -745,7 +745,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
                        callback_id.Clone(), begin, std::move(*access));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
             std::move(fetch), std::move(reply))) {
       join_approval_pending_ = false;
       ReplyError(callback_id, "join_unavailable",
