@@ -3568,6 +3568,11 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
+    // Retain the snapshot even when no presented Orb exists. The caller needs
+    // an explicit refusal so its notification fallback does not disappear.
+    if (!orb || !orb.browserPresented) {
+      return false;
+    }
     [orb updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
                     count:PublishedNotchCount()];
   }
