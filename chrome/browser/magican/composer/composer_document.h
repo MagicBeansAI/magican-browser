@@ -90,6 +90,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
 // A visible panel follows the front browser in its own profile.
 void SetPanelComposerVisible(content::WebContents& contents, bool visible);
+// Publishes a cue to the current authenticated floor, never to the Mac panel.
+void SetFloorRunsAttention(content::WebContents& contents, bool active);
 void PublishPanelRoom(content::WebContents& contents,
                       mojom::ComposerPanelRoomPtr room);
 using ToolbarModeCallback = base::RepeatingCallback<

@@ -84,6 +84,12 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
+      setRunsAttention(revision, active) {
+        if (Number.isSafeInteger(revision) && revision >= 0 &&
+            revision <= 0xffffffff && typeof active === 'boolean') {
+          invoke('setRunsAttention', revision, active);
+        }
+      },
       supportsSheetBackdrop: true,
       supportsSavedExcerptDraft: true,
       setHitRegions(revision, rects, sheetBackdrop = false) {
@@ -278,6 +284,12 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     uint32_t revision;
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
+    }
+  } else if (method == "setRunsAttention") {
+    uint32_t revision;
+    bool active;
+    if (args->GetNext(&revision) && args->GetNext(&active)) {
+      host_->SetRunsAttention(revision, active);
     }
   } else if (method == "setHitRegions") {
     uint32_t revision;

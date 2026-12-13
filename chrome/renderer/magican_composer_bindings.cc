@@ -318,6 +318,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   }
   value.Set("dropMicAvailable", state->drop_mic_available);
   value.Set("dropMicRecording", state->drop_mic_recording);
+  value.Set("runsAttention", state->runs_attention);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }

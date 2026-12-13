@@ -174,6 +174,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
   bool panel_visible = false;
   base::RepeatingClosure panel_visibility_changed;
+  base::RepeatingCallback<void(bool)> runs_attention;
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
   base::RepeatingCallback<bool(uint32_t)> glance;
@@ -585,6 +586,7 @@ class ComposerDocument final
       const std::optional<FeedAuthority>& authority);
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
+  void SetRunsAttention(bool active);
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
                         base::OnceCallback<void(bool)> reply);
@@ -969,6 +971,7 @@ class ComposerDocument final
   base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
   base::CallbackListSubscription drop_mic_subscription_;
 #endif
+  std::optional<FeedAuthority> runs_attention_authority_;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -1126,6 +1129,8 @@ void ComposerDocument::SetClient(
       },
       weak_factory_.GetWeakPtr());
   if (!session->IsPanel()) {
+    session->runs_attention = base::BindRepeating(
+        &ComposerDocument::SetRunsAttention, weak_factory_.GetWeakPtr());
     session->glance = base::BindRepeating(
         [](base::WeakPtr<ComposerDocument> document, uint32_t idea) {
           return document && document->SendGlance(idea);
@@ -1220,6 +1225,7 @@ void ComposerDocument::DisconnectClient() {
   const bool active =
       client_.is_bound() && session && generation_ == session->generation;
   client_.reset();
+  runs_attention_authority_.reset();
   browsers_.Reset();
   if (tabs_) {
     std::exchange(tabs_, nullptr)->RemoveObserver(this);
@@ -1236,6 +1242,7 @@ void ComposerDocument::DisconnectClient() {
     }
     session->focus.Reset();
     session->glance.Reset();
+    session->runs_attention.Reset();
     session->select_conversation.Reset();
     session->offer_captured_ask.Reset();
     session->request_mode.Reset();
@@ -1402,6 +1409,9 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
     preview_project = committed_preview_->proof.project;
   }
 #endif
+  const bool runs_attention =
+      runs_attention_authority_ && !session->IsPanel() && session->browser &&
+      runs_attention_authority_ == LiveFeedAuthority(*session->browser);
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1429,7 +1439,24 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       !session->IsPanel() && CanSharePageContext(*tab) &&
           CanCaptureThreadBinding(*tab),
       std::move(policy), drop_mic_available, drop_mic_recording,
-      std::move(preview_project));
+      std::move(preview_project), runs_attention);
+}
+
+void ComposerDocument::SetRunsAttention(bool active) {
+  auto* session = CurrentSession();
+  if (!session || session->IsPanel() || !session->browser) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // The packaged Notifiers publisher uses the profile grant. A separately
+  // scoped workspace floor cannot receive a cue from that publisher.
+  active = active && !startup::RequiresWorkspaceWindowSession(*session->browser);
+#endif
+  auto authority = active ? LiveFeedAuthority(*session->browser) : std::nullopt;
+  if (runs_attention_authority_ != authority) {
+    runs_attention_authority_ = std::move(authority);
+    client_->OnTabState(ReadState());
+  }
 }
 
 void ComposerDocument::CaptureThreadTab(bool follow,
@@ -4150,6 +4177,13 @@ void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   session->panel_visible = visible;
   if (session->panel_visibility_changed) {
     session->panel_visibility_changed.Run();
+  }
+}
+
+void SetFloorRunsAttention(content::WebContents& contents, bool active) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  if (session && !session->IsPanel() && session->runs_attention) {
+    session->runs_attention.Run(active);
   }
 }
 
