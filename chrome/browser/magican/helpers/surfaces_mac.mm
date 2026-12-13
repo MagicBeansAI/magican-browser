@@ -30,6 +30,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/base64.h"
 #include "base/check.h"
+#include "base/time/time.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -698,6 +699,7 @@ void NoteAssistMenuOpen(bool open);
   uint64_t _notchRunsOwnerRevision;
   MagicanSurfacePanel* _notchCompletionPanel;
   NSDictionary* _notchCompletionRun;
+  base::TimeTicks _notchCompletionStarted;
   NSSet<NSString*>* _notchWorkingRuns;
   NSMutableOrderedSet<NSString*>* _notchSeenCompletions;
   NSNumber* _notchCompletionScopeRevision;
@@ -1355,6 +1357,7 @@ void NoteAssistMenuOpen(bool open);
   [panel.contentView addSubview:label];
   _notchCompletionPanel = panel;
   _notchCompletionRun = run;
+  _notchCompletionStarted = base::TimeTicks::Now();
 
   const bool still = [self notchCompletionUsesStill];
   const bool calm = [_notchCompletionMotion isEqualToString:@"calm"];
@@ -1408,11 +1411,16 @@ void NoteAssistMenuOpen(bool open);
 - (void)publishNotchCompletionBadge:(BOOL)visible {
   if (!_emitEvent || _spec->kind != Kind::kOrb || !_browserPresented ||
       !_committed || _disposed || !_lease.length) return;
+  auto payload = base::DictValue()
+                     .Set("lease", base::SysNSStringToUTF8(_lease))
+                     .Set("visible", visible == YES);
+  if (visible) {
+    if (_notchCompletionStarted.is_null()) return;
+    payload.Set("startedTicksUs", static_cast<double>(
+        _notchCompletionStarted.since_origin().InMicroseconds()));
+  }
   _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
-                  "desktop.notch.badge",
-                  base::DictValue()
-                      .Set("lease", base::SysNSStringToUTF8(_lease))
-                      .Set("visible", visible == YES)});
+                  "desktop.notch.badge", std::move(payload)});
 }
 
 - (void)closeNotchCompletion {
@@ -1422,6 +1430,7 @@ void NoteAssistMenuOpen(bool open);
     _notchCompletionPanel = nil;
   }
   _notchCompletionRun = nil;
+  _notchCompletionStarted = base::TimeTicks();
 }
 
 - (BOOL)notchCompletionUsesStill {
