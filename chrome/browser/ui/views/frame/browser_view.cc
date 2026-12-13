@@ -3773,14 +3773,49 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_status += u" · this tab’s audio only";
+      capture_status += u" · this tab’s page activity";
       break;
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
+      capture_status = u"Listening paused · this tab";
       break;
   }
   if (toolbar_) {
+    base::RepeatingClosure toggle;
+    base::RepeatingClosure stop;
+    auto* contents = GetActiveWebContents();
+    auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+    const bool paused = capture == magican::em::TabCaptureState::kPaused;
+    if (frame && !capture_status.empty()) {
+      auto act = [](base::WeakPtr<BrowserView> view,
+                    content::WeakDocumentPtr document,
+                    magican::em::TabCaptureState expected, bool stopping) {
+        if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
+          return;
+        }
+        auto* contents = view->GetActiveWebContents();
+        auto* source = document.AsRenderFrameHostIfValid();
+        auto* current_helper = view->ActiveNotifiersEar();
+        if (!contents || !source || contents->GetPrimaryMainFrame() != source ||
+            contents->GetController().GetPendingEntry() || !current_helper ||
+            current_helper->CaptureState(/*active_tab=*/true) != expected) {
+          return;
+        }
+        if (stopping) {
+          current_helper->StopListening();
+        } else if (expected == magican::em::TabCaptureState::kPaused) {
+          current_helper->ResumeListening();
+        } else {
+          current_helper->PauseListening();
+        }
+      };
+      toggle = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
+                                   frame->GetWeakDocumentPtr(), capture, false);
+      stop = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
+                                 frame->GetWeakDocumentPtr(), capture, true);
+    }
+    toolbar_->SetWheelCaptureControls(paused, std::move(toggle), std::move(stop));
     toolbar_->SetWheelCaptureStatus(std::move(capture_status));
   }
   if (!service) {
