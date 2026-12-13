@@ -451,6 +451,45 @@ std::u16string BuildContextualAssistScript(AssistScript which) {
         };
       )JS";
       break;
+    case AssistScript::kGlanceRouteEvidence:
+      call = R"JS(
+        const hasType = (value, type) => {
+          const raw = value?.['@type'];
+          const types = Array.isArray(raw) ? raw : [raw];
+          return types.length <= 8 && types.some(value => value === type ||
+            value === 'https://schema.org/' + type);
+        };
+        const stop = row => {
+          const place = hasType(row, 'ListItem') ? row.item || row : row;
+          return place && typeof place === 'object' && !Array.isArray(place) &&
+            typeof place.name === 'string' && place.name.trim().length > 0;
+        };
+        let routeStops;
+        const blocks = document.head?.querySelectorAll(
+          'script[type="application/ld+json"]') || [];
+        for (let i = 0; i < Math.min(blocks.length, 8); ++i) {
+          const node = blocks[i].firstChild;
+          if (!node || node.nodeType !== Node.TEXT_NODE || node.nextSibling ||
+              node.length > 32768) continue;
+          let value;
+          try { value = JSON.parse(node.data); } catch { continue; }
+          const objects = Array.isArray(value) ? value :
+            Array.isArray(value?.['@graph']) ? value['@graph'] : [value];
+          for (let j = 0; j < Math.min(objects.length, 32); ++j) {
+            const route = objects[j];
+            if (!hasType(route, 'TouristTrip') && !hasType(route, 'Trip')) continue;
+            const itinerary = route.itinerary;
+            const rows = Array.isArray(itinerary) ? itinerary :
+              hasType(itinerary, 'ItemList') ? itinerary.itemListElement : null;
+            if (!Array.isArray(rows) || rows.length < 2 || rows.length > 100 ||
+                !rows.every(stop)) continue;
+            if (routeStops !== undefined) return {ok: true};
+            routeStops = rows.length;
+          }
+        }
+        return routeStops === undefined ? {ok: true} : {ok: true, routeStops};
+      )JS";
+      break;
   }
   return base::UTF8ToUTF16(
       base::StrCat({"(() => {\n'use strict';\n", kHelpers, call, "})()"}));
