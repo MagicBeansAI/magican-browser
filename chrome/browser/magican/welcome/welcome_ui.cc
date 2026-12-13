@@ -21,6 +21,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
@@ -28,6 +29,7 @@
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/helper_permissions.h"
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -280,7 +282,11 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
            IsSpeechId(args.FindString("captureId"));
   }
-  if (operation == "getAppearance" || operation == "findJoinEngine") {
+  if (operation == "confirmPairedSyncOffer") {
+    return args.size() == 1 && IsShortString(args.Find("offerId"), 36);
+  }
+  if (operation == "getAppearance" || operation == "findJoinEngine" ||
+      operation == "readPairedSyncOffer") {
     return args.empty();
   }
   if (operation == "setAppearance") {
@@ -449,6 +455,84 @@ GURL WelcomePermissionPane(std::string_view permission) {
   return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
 
+constexpr size_t kMaxPairedSyncOfferBytes = 4096;
+
+std::optional<base::DictValue> FetchPairedSyncOffer(
+    edge::EdgeSyncPipeAccess access,
+    std::optional<base::DictValue> offered) {
+  const auto& origin = access.lease->effective_origin();
+  if (!access.lease->IsLive() || !origin.SchemeIs("http") ||
+      origin.host() != "127.0.0.1") {
+    return std::nullopt;
+  }
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  auto request = [&](std::string method, std::string path) {
+    credential::OutboundHttp outbound;
+    outbound.method = std::move(method);
+    outbound.url = origin.Resolve(path).spec();
+    outbound.headers = {{"Authorization", "Bearer " + access.bearer},
+                        {"X-Magician-Device-Id", access.device_id}};
+    return outbound;
+  };
+
+  constexpr char kOffersPath[] = "/api/magician/v2/browser-sync/join-offer";
+  if (offered) {
+    const auto* profile = offered->FindDict("profile");
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    const auto* label = profile ? profile->FindString("label") : nullptr;
+    const auto* workspace = offered->FindString("workspace_label");
+    const auto* binding = offered->FindDict("binding");
+    if (!id || id->size() != 35 || !id->starts_with("sp_") ||
+        !std::ranges::all_of(std::string_view(*id).substr(3),
+                             [](char c) {
+                               return base::IsAsciiDigit(c) ||
+                                      (c >= 'a' && c <= 'f');
+                             }) ||
+        !label || !workspace || !binding) {
+      return std::nullopt;
+    }
+    auto body = base::WriteJson(base::DictValue()
+                                    .Set("binding", binding->Clone())
+                                    .Set("profile_label", *label)
+                                    .Set("workspace_label", *workspace));
+    if (!body) {
+      return std::nullopt;
+    }
+    auto write = request(
+        "POST", "/api/magician/v2/browser-sync/" + *id + "/confirm-binding");
+    write.headers.emplace_back("Content-Type", "application/json");
+    write.has_body = true;
+    write.body = std::move(*body);
+    auto reply = transport->Send(write);
+    if (!reply.has_value() || reply->status != 204 || !access.lease->IsLive()) {
+      return std::nullopt;
+    }
+  }
+  auto reply = transport->Send(request("GET", kOffersPath));
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > kMaxPairedSyncOfferBytes ||
+      !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  auto current = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  if (offered && current) {
+    const auto* original = offered->FindDict("profile");
+    const auto* saved = current->FindDict("profile");
+    const auto* original_binding = offered->FindDict("binding");
+    const auto* saved_binding = current->FindDict("binding");
+    const auto* original_id = original ? original->FindString("id") : nullptr;
+    const auto* saved_id = saved ? saved->FindString("id") : nullptr;
+    if (!original_id || !saved_id || *original_id != *saved_id ||
+        !original_binding || !saved_binding ||
+        *original_binding != *saved_binding ||
+        !saved->FindBool("confirmed").value_or(false)) {
+      return std::nullopt;
+    }
+  }
+  return current;
+}
+
 base::DictValue FetchSetup(std::string operation,
                            base::DictValue args,
                            uint64_t route_revision) {
@@ -612,6 +696,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     setup_read_pending_ = false;
     setup_write_pending_ = false;
     permission_read_pending_ = false;
+    paired_offer_pending_ = false;
+    paired_offer_.reset();
+    paired_offer_access_.reset();
+    paired_offer_id_.clear();
     permission_document_->data.store(false);
     permission_document_ =
         base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -704,6 +792,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "readPairedSyncOffer" ||
+        operation == "confirmPairedSyncOffer") {
+      HandlePairedSyncOffer(values[0],
+                            values[2].GetDict().FindString("offerId"), *profile,
+                            *frame, *contents);
+      return;
+    }
     if (operation == "findJoinEngine") {
       if (url != GURL(kWelcomeUrl) ||
           contents->GetController().GetPendingEntry()) {
@@ -899,6 +994,111 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
                        values[0].Clone(), write, open_credit_approval,
                        std::move(account_intent), route_revision));
+  }
+
+  static bool SamePairedAccess(const edge::EdgeSyncPipeAccess& a,
+                               const edge::EdgeSyncPipeAccess& b) {
+    return a.lease && a.lease == b.lease && a.lease->IsLive() &&
+           a.device_id == b.device_id && a.bearer == b.bearer;
+  }
+
+  void HandlePairedSyncOffer(const base::Value& callback_id,
+                             const std::string* offer_id,
+                             Profile& profile,
+                             content::RenderFrameHost& frame,
+                             content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to join this Mac.");
+      return;
+    }
+    if (paired_offer_pending_) {
+      ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!access ||
+        (offer_id && (*offer_id != paired_offer_id_ || !paired_offer_ ||
+                      !paired_offer_access_ ||
+                      !SamePairedAccess(*access, *paired_offer_access_)))) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    if (offer_id && !frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Confirm in Welcome.");
+      return;
+    }
+    paired_offer_pending_ = true;
+    auto confirmed_offer =
+        offer_id ? std::optional(paired_offer_->Clone()) : std::nullopt;
+    paired_offer_.reset();
+    paired_offer_access_.reset();
+    paired_offer_id_.clear();
+    auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access,
+                                std::move(confirmed_offer));
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishPairedSyncOffer,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), std::move(*access));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+    }
+  }
+
+  void FinishPairedSyncOffer(content::WeakDocumentPtr document,
+                             base::Value callback_id,
+                             edge::EdgeSyncPipeAccess requested,
+                             std::optional<base::DictValue> offer) {
+    paired_offer_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* service = edge::GetEdgeSettingsService(*profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SamePairedAccess(requested, *current) || !offer) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+      return;
+    }
+    const auto* workspace = offer->FindString("workspace_label");
+    const auto* sync_profile = offer->FindDict("profile");
+    const auto* label =
+        sync_profile ? sync_profile->FindString("label") : nullptr;
+    if (!workspace || !label) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", base::Value()));
+      return;
+    }
+    paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    auto display =
+        base::DictValue()
+            .Set("offerId", paired_offer_id_)
+            .Set("workspaceLabel", *workspace)
+            .Set("profileLabel", *label)
+            .Set("confirmed",
+                 sync_profile->FindBool("confirmed").value_or(false));
+    paired_offer_ = std::move(offer);
+    paired_offer_access_ = std::move(current);
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(display)));
   }
 
   void FinishPermissionRead(content::WeakDocumentPtr document,
@@ -1110,6 +1310,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
+  bool paired_offer_pending_ = false;
+  std::optional<base::DictValue> paired_offer_;
+  std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
+  std::string paired_offer_id_;
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;

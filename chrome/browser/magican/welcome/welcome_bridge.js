@@ -139,6 +139,10 @@ Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
     join: Object.freeze({findEngine: () => invoke('findJoinEngine')}),
+    pairedSyncBinding: Object.freeze({
+      read: () => invoke('readPairedSyncOffer'),
+      confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
+    }),
     speech,
     voicePreview,
     getAppearance: () => invoke('getAppearance'),
