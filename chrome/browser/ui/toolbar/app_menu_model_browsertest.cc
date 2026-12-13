@@ -72,7 +72,9 @@
 #include "components/skills/features.h"
 #include "components/sync/base/features.h"
 #include "components/sync/test/test_sync_service.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
+#include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/actions/actions.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -1277,6 +1279,30 @@ IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanSettingsFollowsSettings) {
   EXPECT_EQ(options_index + 1, magican_index);
   EXPECT_EQ(l10n_util::GetStringUTF16(IDS_MAGICAN_SETTINGS),
             model.GetLabelAt(magican_index));
+}
+
+IN_PROC_BROWSER_TEST_F(AppMenuModelTest, MagicanAbilitiesOpensSeparateTab) {
+  AppMenuModel model(this, browser());
+  model.Init();
+  const auto index = model.GetIndexOfCommandId(IDC_MAGICAN_ABILITIES);
+  ASSERT_TRUE(index);
+  EXPECT_EQ(l10n_util::GetStringUTF16(IDS_MAGICAN_ABILITIES),
+            model.GetLabelAt(*index));
+  ASSERT_TRUE(model.IsEnabledAt(*index));
+
+  auto* tabs = browser()->tab_strip_model();
+  auto* original = tabs->GetActiveWebContents();
+  const GURL original_url = original->GetLastCommittedURL();
+  const int original_count = tabs->count();
+  ui_test_utils::TabAddedWaiter added(browser());
+  model.ActivatedAt(*index);
+  auto* abilities = added.Wait();
+  ASSERT_TRUE(abilities);
+  ASSERT_TRUE(content::WaitForLoadStop(abilities));
+  EXPECT_EQ(tabs->GetActiveWebContents(), abilities);
+  EXPECT_EQ(tabs->count(), original_count + 1);
+  EXPECT_EQ(abilities->GetLastCommittedURL(), GURL("magican://abilities"));
+  EXPECT_EQ(original->GetLastCommittedURL(), original_url);
 }
 
 class TestAppMenuModelSafetyHubTest : public AppMenuModelTest {

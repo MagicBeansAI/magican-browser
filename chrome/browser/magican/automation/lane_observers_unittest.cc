@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
@@ -111,6 +112,49 @@ class StatusLog : public LaneStatusObserver {
 
   std::vector<std::string> seen;
 };
+
+TEST(MagicanLaneObserversTest, PendingItemObserverHearsOnlyShownChanges) {
+  LaneObservers observers;
+  int heard = 0;
+  auto subscription = observers.AddPendingItemObserver(
+      base::BindRepeating([](int* count) { ++*count; }, &heard));
+  auto status = [](LaneRunStatus run, std::optional<std::string> item) {
+    LaneStatus s;
+    s.lane = "a";
+    s.execution_id = "e1";
+    s.status = run;
+    s.pending_item_id = std::move(item);
+    return s;
+  };
+  // No item, or an item the run is not waiting on, is nothing to show.
+  observers.SetStatus(status(LaneRunStatus::kRunning, std::nullopt));
+  observers.SetStatus(status(LaneRunStatus::kRunning, "item-1"));
+  EXPECT_EQ(heard, 0);
+  // A paused escalation carries the engine's current id and is shown too.
+  observers.SetStatus(status(LaneRunStatus::kPaused, "item-p"));
+  EXPECT_EQ(heard, 1);
+  EXPECT_EQ(LaneObservers::ShownPendingItem(observers.GetStatus("a")),
+            std::optional<std::string>("item-p"));
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 2);
+  heard = 0;
+  // Waiting with an item appears, a new item replaces it, the same one is quiet.
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-1"));
+  EXPECT_EQ(heard, 1);
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-1"));
+  EXPECT_EQ(heard, 1);
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-2"));
+  EXPECT_EQ(heard, 2);
+  // Clearing the status removes the shown item.
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 3);
+  observers.ClearStatus("a");
+  EXPECT_EQ(heard, 3);
+  // A dropped subscription stops hearing.
+  subscription = {};
+  observers.SetStatus(status(LaneRunStatus::kWaitingUser, "item-3"));
+  EXPECT_EQ(heard, 3);
+}
 
 TEST(MagicanLaneObserversTest, NewExecutionReplacesStatus) {
   LaneObservers observers;

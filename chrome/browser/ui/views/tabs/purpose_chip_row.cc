@@ -12,6 +12,7 @@
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/tab_overview_host.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -159,14 +160,16 @@ void FoldBackgroundPurposeGroups(TabStripModel& model) {
   }
 }
 
-PurposeChipRow::PurposeChipRow(BrowserView* browser_view)
+PurposeChipRow::PurposeChipRow(BrowserView* browser_view, bool vertical)
     : browser_view_(browser_view),
       model_(browser_view && browser_view->browser()
                  ? browser_view->browser()->GetTabStripModel()
-                 : nullptr) {
+                 : nullptr),
+      vertical_(vertical) {
   SetID(kPurposeChipRowViewId);
   SetLayoutManager(std::make_unique<views::FlexLayout>())
-      ->SetOrientation(views::LayoutOrientation::kHorizontal);
+      ->SetOrientation(vertical_ ? views::LayoutOrientation::kVertical
+                                 : views::LayoutOrientation::kHorizontal);
   if (model_) {
     model_->AddObserver(this);
     Rebuild();
@@ -186,12 +189,26 @@ void PurposeChipRow::OnTabStripModelChanged(
   Rebuild();
 }
 
+void PurposeChipRow::SetPlacementAvailable(bool available) {
+  if (placement_available_ == available) {
+    return;
+  }
+  placement_available_ = available;
+  SetVisible(placement_available_ && !children().empty());
+}
+
 void PurposeChipRow::Rebuild() {
   if (updating_ || !model_) {
     return;
   }
   updating_ = true;
-  FoldBackgroundPurposeGroups(*model_);
+  const auto* controller =
+      tabs::VerticalTabStripStateController::From(browser_view_->browser());
+  const bool vertical_active =
+      controller && controller->ShouldDisplayVerticalTabs();
+  if (vertical_active == vertical_) {
+    FoldBackgroundPurposeGroups(*model_);
+  }
   const purposes::PurposeStripLayout layout =
       purposes::LayoutPurposeStrip(CollectPurposeTabs(*model_));
   RemoveAllChildViews();
@@ -202,7 +219,7 @@ void PurposeChipRow::Rebuild() {
         ChipText(chip)));
     button->SetAccessibleName(ChipText(chip));
   }
-  SetVisible(!layout.chips.empty());
+  SetVisible(placement_available_ && !layout.chips.empty());
   updating_ = false;
   PreferredSizeChanged();
 }

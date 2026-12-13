@@ -699,6 +699,22 @@ TEST(SettingsDocumentTest, EmptyVoiceDocumentStaysSpeechOnly) {
   EXPECT_EQ(*comments, VoiceArming());
 }
 
+TEST(SettingsDocumentTest, OrbShortcutRespectsSavedValueAndExplicitClear) {
+  const auto defaults = ReadVoiceArming("");
+  ASSERT_TRUE(defaults);
+  EXPECT_EQ(defaults->orb_shortcut, "Alt+O");
+  const auto section = ReadVoiceArming("[orb]\nhotkey = 'Control+O'\n");
+  ASSERT_TRUE(section);
+  EXPECT_EQ(section->orb_shortcut, "Control+O");
+  const auto empty = ReadVoiceArming("orb = { hotkey = '' }\n");
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->orb_shortcut.empty());
+  const auto invalid = ReadVoiceArming("orb.hotkey = false\n");
+  ASSERT_TRUE(invalid);
+  EXPECT_TRUE(invalid->orb_shortcut.empty());
+  EXPECT_EQ(invalid->duty, "note");
+}
+
 TEST(SettingsDocumentTest, SavedDocumentUsesDesktopVoiceDefaults) {
   const auto arming = ReadVoiceArming("[network]\nmagician_port = 3002\n");
   ASSERT_TRUE(arming.has_value());
@@ -768,6 +784,27 @@ TEST(SettingsDocumentTest, ATooLongWakePhraseDoesNotReplaceTheHold) {
   EXPECT_EQ(arming->duty, "ptt");
   EXPECT_TRUE(arming->wake_phrase.empty());
   EXPECT_TRUE(arming->gesture);
+}
+
+TEST(SettingsDocumentTest, VoiceArmingReadsTheSavedComposerChord) {
+  const auto absent = ReadVoiceArming("# Existing settings\n");
+  ASSERT_TRUE(absent);
+  EXPECT_EQ(absent->composer_shortcut, "Alt+Space");
+
+  const auto custom = ReadVoiceArming(
+      "[general]\nquick_overlay_shortcut = 'CmdOrCtrl+Shift+Y'\n");
+  ASSERT_TRUE(custom);
+  EXPECT_EQ(custom->composer_shortcut, "CmdOrCtrl+Shift+Y");
+
+  const auto cleared =
+      ReadVoiceArming("general = { quick_overlay_shortcut = '' }\n");
+  ASSERT_TRUE(cleared);
+  EXPECT_EQ(cleared->composer_shortcut, "");
+
+  const auto invalid =
+      ReadVoiceArming("general.quick_overlay_shortcut = false\n");
+  ASSERT_TRUE(invalid);
+  EXPECT_FALSE(invalid->composer_shortcut.has_value());
 }
 
 TEST(SettingsDocumentTest, VoiceArmingRejectsAMalformedDocument) {

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -27,6 +28,7 @@
 #include "chrome/browser/magican/helpers/helper_permissions.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
@@ -210,7 +212,47 @@ bool IsSpeechId(const std::string* id) {
   return id && id->size() == 36 && base::Uuid::ParseLowercase(*id).is_valid();
 }
 
+bool IsRelayName(const std::string* name) {
+  return name && !name->empty() && name->size() <= 63 && name->front() != '-' &&
+         name->back() != '-' &&
+         std::ranges::all_of(*name, [](char c) {
+           return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-';
+         });
+}
+
+bool IsReachRequest(const base::DictValue& args) {
+  const auto* setup = args.FindDict("setup");
+  const auto* relay_name = args.Find("relay_name");
+  return args.size() == (relay_name ? 3u : 2u) &&
+         args.FindBool("accept_certificate_terms") == true &&
+         setup && setup->size() == 3 &&
+         IsSetupIdentifier(setup->Find("engine_id")) &&
+         IsSetupIdentifier(setup->Find("setup_id")) &&
+         IsSequence(setup->Find("expected_revision")) &&
+         (!relay_name ||
+          (relay_name->is_string() && IsRelayName(&relay_name->GetString())));
+}
+
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (operation == "enableReach") {
+    return IsReachRequest(args);
+  }
+  if (operation == "readRegistrarZone") {
+    const auto* token = args.FindString("token");
+    const auto* domain = args.FindString("zone_name");
+    return args.size() == 2 && token && token->size() >= 16 &&
+           token->size() <= 512 &&
+           std::ranges::all_of(*token, [](char c) {
+             return base::IsAsciiAlpha(c) || base::IsAsciiDigit(c) ||
+                    c == '_' || c == '-' || c == '.';
+           }) &&
+           domain && domain->size() <= 253 &&
+           domain->find('.') != std::string::npos &&
+           std::ranges::all_of(*domain, [](char c) {
+             return base::IsAsciiLower(c) || base::IsAsciiDigit(c) ||
+                    c == '-' || c == '.';
+           });
+  }
   if (operation == "speechAttach" || operation == "speechDetach" ||
       operation == "speechStart") {
     return args.size() == 1 && IsSpeechId(args.FindString("targetId"));
@@ -291,6 +333,71 @@ base::DictValue SetupError(std::string_view code, std::string_view message) {
            base::DictValue().Set("code", code).Set("message", message));
 }
 
+base::DictValue ReachReply(int status,
+                           const base::DictValue* payload,
+                           const base::DictValue& request) {
+  if (status == 401 || status == 403) {
+    return SetupError(status == 401 ? "unauthorized" : "forbidden",
+                      "Sign in as an administrator on the selected engine.");
+  }
+  const auto* code = payload ? payload->Find("error") : nullptr;
+  if (IsOneOf(code, {"stale_setup", "admin_password_required",
+                    "relay_already_assigned", "invalid_relay_name",
+                    "certificate_terms_required",
+                    "remote_access_config_conflict"})) {
+    return SetupError(code->GetString(), "Couldn’t finish Reach setup.");
+  }
+  const auto* setup = payload ? payload->FindDict("setup") : nullptr;
+  if (!setup || *setup != *request.FindDict("setup")) {
+    return SetupError("setup_outcome_unknown",
+                      "Couldn’t confirm Reach on this setup.");
+  }
+  if (status == 202 && payload->FindBool("restart_required") == true) {
+    const auto* address = payload->FindString("origin");
+    const GURL origin(address ? *address : std::string());
+    if (origin.SchemeIs("https") && origin.has_host() &&
+        !origin.has_username() && !origin.has_password() &&
+        !origin.has_query() && !origin.has_ref() && origin.path() == "/") {
+      return base::DictValue().Set("ok", true).Set(
+          "value", base::DictValue()
+                       .Set("state", "staged")
+                       .Set("origin", *address)
+                       .Set("restart_required", true)
+                       .Set("setup", setup->Clone()));
+    }
+  } else if (status == 409 && IsOneOf(code, {"relay_name_taken"})) {
+    const auto* requested = request.FindString("relay_name");
+    const auto* name = payload->FindString("relay_name");
+    const auto* zone = payload->FindString("zone");
+    const auto* hostname = payload->FindString("hostname");
+    const auto* candidates = payload->FindList("suggestions");
+    if (requested && name && *name == *requested && zone && !zone->empty() &&
+        zone->size() <= 253 && hostname && *hostname == *name + "." + *zone &&
+        candidates && candidates->size() <= 3) {
+      const GURL url("https://" + *hostname);
+      if (url.is_valid() && url.host() == *hostname && url.path() == "/") {
+        base::ListValue suggestions;
+        for (const auto& candidate : *candidates) {
+          if (candidate.is_string() && IsRelayName(&candidate.GetString()) &&
+              candidate.GetString() != *name) {
+            suggestions.Append(candidate.Clone());
+          }
+        }
+        return base::DictValue().Set("ok", true).Set(
+            "value", base::DictValue()
+                         .Set("state", "name_taken")
+                         .Set("relay_name", *name)
+                         .Set("zone", *zone)
+                         .Set("hostname", *hostname)
+                         .Set("suggestions", std::move(suggestions))
+                         .Set("setup", setup->Clone()));
+      }
+    }
+  }
+  return SetupError("setup_outcome_unknown",
+                    "Couldn’t confirm Reach on this setup.");
+}
+
 base::DictValue ReadWelcomePermissions() {
   auto states = base::DictValue().Set("mic", "idle").Set("disk", "idle");
   const auto helper = helpers::ReadHelperPermissions();
@@ -323,19 +430,28 @@ GURL WelcomePermissionPane(std::string_view permission) {
   return GURL(std::string(kPrivacy) + "Privacy_AllFiles");
 }
 
-base::DictValue FetchSetup(std::string operation, base::DictValue args) {
-  const auto selected = edge::ReadSelectedSettingsEngine();
+base::DictValue FetchSetup(std::string operation,
+                           base::DictValue args,
+                           uint64_t route_revision) {
+  const auto selected = edge::ReadSelectedSettingsEngineRoute();
   const auto origin =
-      selected ? credential::ParseApiOrigin(selected->spec()) : std::nullopt;
+      selected ? credential::ParseApiOrigin(selected->url.spec()) : std::nullopt;
   if (!origin || (origin->host != "127.0.0.1" && origin->host != "[::1]" &&
                   origin->host != "::1" && origin->host != "localhost")) {
     return SetupError("setup_target_not_admitted",
                       "Choose a local engine in browser Settings.");
   }
+  if (selected->revision != route_revision) {
+    return SetupError("wrong_engine", "Setup changed. Review the current plan.");
+  }
 
   std::string path = "/api/magician/v2/server/setup";
   const bool write = operation != "getSnapshot";
-  if (operation == "plan") {
+  if (operation == "enableReach") {
+    path += "/remote-access";
+  } else if (operation == "readRegistrarZone") {
+    path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+  } else if (operation == "plan") {
     path += "/plans";
   } else if (operation == "command") {
     path += "/" + *args.FindString("setup_id") + "/commands";
@@ -345,7 +461,7 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
   }
 
   base::DictValue request = base::DictValue()
-                                .Set("url", selected->Resolve(path).spec())
+                                .Set("url", selected->url.Resolve(path).spec())
                                 .Set("method", write ? "POST" : "GET")
                                 .Set("read_session", true);
   if (write) {
@@ -364,8 +480,12 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
       base::JSONReader::ReadDict(credential::HandlePageBrokerFetch(
                                      request, *origin, *sessions, *transport),
                                  base::JSON_PARSE_RFC);
-  if (!reply || !reply->FindBool("ok").value_or(false) ||
-      edge::ReadSelectedSettingsEngine() != selected) {
+  const auto current = edge::ReadSelectedSettingsEngineRoute();
+  if (!current || current->revision != route_revision ||
+      current->url != selected->url) {
+    return SetupError("wrong_engine", "Setup changed. Review the current plan.");
+  }
+  if (!reply || !reply->FindBool("ok").value_or(false)) {
     return SetupError("setup_outcome_unknown",
                       "Couldn’t confirm setup on the current engine.");
   }
@@ -374,6 +494,22 @@ base::DictValue FetchSetup(std::string operation, base::DictValue args) {
   auto payload = body && body->size() <= 64 * 1024
                      ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
                      : std::nullopt;
+  if (operation == "enableReach") {
+    return ReachReply(status, payload ? &*payload : nullptr, args);
+  }
+  if (operation == "readRegistrarZone") {
+    if (status == 200 && payload && payload->FindList("zones") &&
+        payload->FindList("checked_permissions")) {
+      return base::DictValue().Set("ok", true).Set("value", std::move(*payload));
+    }
+    const std::string* code = payload ? payload->FindString("code") : nullptr;
+    if (code && (*code == "cloudflare_token_rejected" ||
+                 *code == "cloudflare_zone_read_required")) {
+      return SetupError(*code, "Couldn’t read this domain with that token.");
+    }
+    return SetupError("registrar_zone_unavailable",
+                      "Couldn’t read this domain from Cloudflare.");
+  }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
       IsSequence(payload->Find("event_sequence")) &&
@@ -537,7 +673,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto& permission = *values[2].GetDict().FindString("permission");
       if (!os::BrowserUrlHandler().Open(WelcomePermissionPane(permission))) {
         ReplyError(values[0], "permission_settings_unavailable",
-                   "Could not open System Settings.");
+                   "System Settings did not open. Open it from the Dock and "
+                   "choose the requested permission.");
         return;
       }
       ResolveJavascriptCallback(values[0], base::DictValue().Set("ok", true));
@@ -598,7 +735,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                              std::move(permission)))) {
         permission_read_pending_ = false;
         ReplyError(values[0], "permission_check_unavailable",
-                   "Could not check permissions.");
+                   "Permission status could not be checked. Open System "
+                   "Settings to review it, then check again.");
       }
       return;
     }
@@ -623,7 +761,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           !theme::SaveAppearance(*profile, *args.FindString("theme"),
                                  *args.FindString("autoFamily"))) {
         ReplyError(values[0], "appearance_unavailable",
-                   "Could not save browser appearance.");
+                   "Browser appearance was not saved. Choose the appearance "
+                   "again and select Save.");
         return;
       }
       ResolveJavascriptCallback(
@@ -642,7 +781,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       if (!os::BrowserUrlHandler().Open(
               GURL("x-apple.systempreferences:com.apple.settings.Storage"))) {
         ReplyError(values[0], "storage_settings_unavailable",
-                   "Could not open Storage settings.");
+                   "Storage settings did not open. Open System Settings and "
+                   "review Storage.");
         return;
       }
       ResolveJavascriptCallback(values[0],
@@ -666,7 +806,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       account_intent = std::move(intent);
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
-         operation == "command") &&
+         operation == "command" || operation == "enableReach" ||
+         operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");
@@ -687,16 +828,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto* step = request_args.FindString("step_id");
     const bool open_credit_approval =
         operation == "continueStep" && step && *step == "account";
+    const uint64_t route_revision = settings::EngineRouteRevision();
     pending = true;
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&FetchSetup, operation, std::move(request_args)),
+        base::BindOnce(&FetchSetup, operation, std::move(request_args),
+                       route_revision),
         base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
                        values[0].Clone(), write, open_credit_approval,
-                       std::move(account_intent)));
+                       std::move(account_intent), route_revision));
   }
 
   void FinishPermissionRead(content::WeakDocumentPtr document,
@@ -725,7 +868,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto* state = states.FindString(permission);
     if (!state || *state == "idle") {
       ReplyError(callback_id, "permission_check_unavailable",
-                 "Could not verify this permission.");
+                 "This permission could not be verified. Open System Settings "
+                 "to review it, then check again.");
       return;
     }
     ResolveJavascriptCallback(
@@ -737,6 +881,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                    bool write,
                    bool open_credit_approval,
                    std::optional<AccountIntent> account_intent,
+                   uint64_t route_revision,
                    base::DictValue result) {
     auto* frame = document.AsRenderFrameHostIfValid();
     auto* contents = web_ui()->GetWebContents();
@@ -749,6 +894,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         welcome_document &&
         (frame->GetLastCommittedURL() == GURL(kWelcomeUrl) ||
          frame->GetLastCommittedURL() == GURL(kWelcomeImportResumeUrl));
+    if (settings::EngineRouteRevision() != route_revision) {
+      result = SetupError("wrong_engine", "Setup changed. Review the current plan.");
+    }
     if (welcome_url && account_intent &&
         PlanAdmitsAccount(result, account_intent->engine_id)) {
       const auto& value = *result.FindDict("value");
@@ -765,11 +913,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&FetchSetup, std::string("continueStep"),
-                         std::move(account)),
+                         std::move(account), route_revision),
           base::BindOnce(&WelcomeMessageHandler::FinishSetup,
                          weak_factory_.GetWeakPtr(), std::move(document),
                          std::move(callback_id), write, true,
-                         std::optional<AccountIntent>()));
+                         std::optional<AccountIntent>(), route_revision));
       return;
     }
     (write ? setup_write_pending_ : setup_read_pending_) = false;
@@ -796,15 +944,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       if (auto* value = result.FindDict("value");
           value && value->FindBool("credit_restart_required").value_or(false)) {
-        if (!credit_restart_requested_ ||
+        if (credit_restart_route_ != route_revision ||
             (open_credit_approval && credit_restart_failed_)) {
-          credit_restart_requested_ = true;
+          credit_restart_route_ = route_revision;
           credit_restart_failed_ = false;
           using Service = runtime::RuntimeLifecycleService;
           Service::GetInstance().RunBackendService(
               Service::BackendServiceAction::kRestart,
               base::BindOnce(&WelcomeMessageHandler::OnCreditRestart,
-                             weak_factory_.GetWeakPtr()));
+                             weak_factory_.GetWeakPtr(), route_revision));
         }
         if (credit_restart_failed_) {
           value->Set("credit_restart_failed", true);
@@ -819,8 +967,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
   }
 
-  void OnCreditRestart(runtime::RuntimeLifecycleService::Reply result) {
-    credit_restart_failed_ = !result.result.has_value();
+  void OnCreditRestart(uint64_t route_revision,
+                       runtime::RuntimeLifecycleService::Reply result) {
+    if (credit_restart_route_ == route_revision &&
+        settings::EngineRouteRevision() == route_revision) {
+      credit_restart_failed_ = !result.result.has_value();
+    }
   }
 
   void HandleSpeech(const base::Value& callback_id,
@@ -895,7 +1047,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
   bool setup_read_pending_ = false;
-  bool credit_restart_requested_ = false;
+  std::optional<uint64_t> credit_restart_route_;
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;

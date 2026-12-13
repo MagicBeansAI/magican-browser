@@ -621,7 +621,8 @@ void ChromeAdapter::PublishState() {
                kComposerCopyAddressAnchor);
   }
   if (!panel_) {
-    const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+    const auto* browser_view =
+        BrowserView::GetBrowserViewForBrowser(browser_.get());
     if (browser_view && browser_view->HasNotifiersOverlay()) {
       AddControl(Kind::kThisPage, std::string(), u"¶", u"This page", true,
                  false, kComposerThisPageAnchor);
@@ -778,7 +779,8 @@ void ChromeAdapter::Activate(const std::string& presentation,
   RememberOwner();
   const bool pointer = trigger == mojom::ComposerGoTrigger::kPointer;
   if (control.display->kind == Kind::kThisPage) {
-    if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    if (auto* browser_view =
+            BrowserView::GetBrowserViewForBrowser(browser_.get())) {
       browser_view->OpenThisPageNotifiers(anchors_.at(id)->GetScreenBounds());
     }
   } else if (control.display->kind == Kind::kShare &&

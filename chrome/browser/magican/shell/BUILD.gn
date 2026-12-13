@@ -241,8 +241,10 @@ source_set("shell") {
   if (is_linux) {
     # P7-linux L13: the desktop notification and the tray watcher probe.
     deps += [
+      "//cc/paint",
       "//chrome/browser/magican/os/linux:desktop_bus",
       "//chrome/browser/magican/os/linux:notifications",
+      "//chrome/browser/magican/theme:driver_colors",
       "//components/keep_alive_registry",
     ]
   }

@@ -214,7 +214,7 @@ class LocationBarView
                          bool title,
                          base::RepeatingClosure open_address,
                          base::RepeatingCallback<void(uint32_t)> open_glance);
-  void SetComposerPageAxis(int screen_x);
+  void SetComposerPageAxis(std::optional<int> screen_x);
   views::Button* composer_identity_button();
   views::View* composer_share_button();
   gfx::Rect ComposerTopRowHostBounds() const;
@@ -704,6 +704,7 @@ class LocationBarView
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;
   content::WeakDocumentPtr composer_glance_target_;
+  std::string composer_glance_url_;
   raw_ptr<views::LabelButton> composer_share_ = nullptr;
   SkColor background_color_ = gfx::kPlaceholderColor;
 

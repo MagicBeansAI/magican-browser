@@ -32,16 +32,20 @@ if (is_mac) {
     ]
     deps = [
       "//chrome/browser:browser_process",
+      "//chrome/browser/magican/settings:core",
       "//chrome/browser/profiles",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",
       "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:magican_features",
+      "//chrome/common:magican_ui_origin",
       "//components/prefs",
+      "//content/public/browser",
       "//ui/base",
       "//ui/events",
       "//url",
@@ -353,6 +357,20 @@ if (toolkit_views) {
       "//ui/native_theme",
       "//ui/views",
     ]
+    if (is_mac) {
+      deps += [
+        ":magican_workspace_switcher",
+        "//cc/paint",
+        "//chrome/browser:magican_url",
+        "//chrome/browser/magican/startup",
+        "//chrome/browser/ui/navigator",
+        "//chrome/browser/ui/tabs:tab_strip",
+        "//chrome/common:magican_features",
+        "//chrome/common:magican_ui_origin",
+        "//content/public/browser",
+        "//url",
+      ]
+    }
   }
 
   source_set("avatar_toolbar_button_browser_tests") {

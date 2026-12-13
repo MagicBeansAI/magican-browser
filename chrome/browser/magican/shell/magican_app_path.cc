@@ -151,7 +151,7 @@ GURL AttentionWindowUrl(std::string_view item_id) {
 
 GURL LiveWorkWindowUrl(std::string_view item_id) {
   std::string spec =
-      "magican://coding-runs?native_attention=1&notch_attention=1";
+      "magican://notch-runs?native_attention=1&notch_attention=1";
   // Desktop used bare IDs for coding runs before work items had prefixes.
   const bool coding_run =
       !item_id.starts_with("crew:") && !item_id.starts_with("task:");
@@ -170,7 +170,7 @@ bool IsLiveWorkWindowUrl(const GURL& url, const GURL& ui_origin) {
   std::string notch;
   return url.is_valid() && !url.has_username() && !url.has_password() &&
          url::IsSameOriginWith(ui_origin, url) &&
-         url.path() == "/coding-runs" &&
+         url.path() == "/notch-runs" &&
          net::GetValueForKeyInQuery(url, "native_attention", &native) &&
          native == "1" &&
          net::GetValueForKeyInQuery(url, "notch_attention", &notch) &&
@@ -275,14 +275,15 @@ AttentionPopupCheck DecideAttentionPopupCheck(bool popup_blocking_disabled,
 }
 
 gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
-                                       const gfx::Size& frame) {
+                                       const gfx::Size& frame,
+                                       gfx::Size initial,
+                                       gfx::Size minimum) {
   const int page_width = std::max(
-      kAttentionPageMinSize.width(),
-      std::min(kAttentionPageSize.width(), work_area.width() - frame.width()));
+      minimum.width(),
+      std::min(initial.width(), work_area.width() - frame.width()));
   const int page_height =
-      std::max(kAttentionPageMinSize.height(),
-               std::min(kAttentionPageSize.height(),
-                        work_area.height() - frame.height()));
+      std::max(minimum.height(),
+               std::min(initial.height(), work_area.height() - frame.height()));
   const int width = page_width + frame.width();
   const int height = page_height + frame.height();
   // On a work area smaller than the minimum, keep the title bar on screen.
@@ -290,6 +291,20 @@ gfx::Rect ComputeAttentionWindowBounds(const gfx::Rect& work_area,
       work_area.x() + std::max(0, (work_area.width() - width) / 2),
       work_area.y() + std::max(0, (work_area.height() - height) / 2), width,
       height);
+}
+
+gfx::Rect AnchorNotchRunsWindow(gfx::Rect bounds,
+                               const gfx::Rect& work_area,
+                               gfx::Point ear_top_right) {
+  constexpr int kEarWidth = 40;
+  constexpr int kGap = 8;
+  const int left = ear_top_right.x() - kEarWidth - kGap - bounds.width();
+  const int right = ear_top_right.x() + kGap;
+  const bool fits_on_right = right + bounds.width() <= work_area.right();
+  const int x = left < work_area.x() && fits_on_right ? right : left;
+  bounds.set_origin(gfx::Point(x, ear_top_right.y()));
+  bounds.AdjustToFit(work_area);
+  return bounds;
 }
 
 }  // namespace magican::shell

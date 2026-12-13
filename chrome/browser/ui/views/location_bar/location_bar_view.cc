@@ -80,6 +80,7 @@
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
+#include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_context_menu.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_aim_presenter.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
@@ -97,6 +98,7 @@
 #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_chip_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/user_education/browser_help_bubble.h"
@@ -1037,6 +1039,8 @@ void LocationBarView::SetComposerTopRow(
     bool title,
     base::RepeatingClosure open_address,
     base::RepeatingCallback<void(uint32_t)> open_glance) {
+  const bool had_identity =
+      composer_identity_ && composer_identity_->GetVisible();
   if (identity && !composer_identity_) {
     composer_identity_ = AddChildView(
         std::make_unique<ComposerIdentityButton>(std::move(open_address)));
@@ -1086,8 +1090,11 @@ void LocationBarView::SetComposerTopRow(
                 auto* frame =
                     contents ? contents->GetPrimaryMainFrame() : nullptr;
                 if (frame && bar->composer_glance_->IsDrawn() &&
+                    !contents->GetController().GetPendingEntry() &&
                     frame == bar->composer_glance_target_
-                                 .AsRenderFrameHostIfValid()) {
+                                 .AsRenderFrameHostIfValid() &&
+                    frame->GetLastCommittedURL().spec() ==
+                        bar->composer_glance_url_) {
                   activate.Run(index);
                 }
               },
@@ -1121,6 +1128,14 @@ void LocationBarView::SetComposerTopRow(
   if (composer_identity_) {
     composer_identity_->SetVisible(identity);
   }
+  if (had_identity != identity && page_action_container_) {
+    if (auto* star =
+            page_action_container_->GetPageActionView(kActionBookmarkThisTab)) {
+      star->SetIconAccentOverride(
+          identity ? std::optional<ui::ColorId>(kColorMagicanDriverNeedsYou)
+                   : std::nullopt);
+    }
+  }
   if (composer_share_) {
     composer_share_->SetVisible(identity);
   }
@@ -1129,9 +1144,13 @@ void LocationBarView::SetComposerTopRow(
   }
 }
 
-void LocationBarView::SetComposerPageAxis(int screen_x) {
-  const int axis = GetMirroredXInView(
-      views::View::ConvertPointFromScreen(this, gfx::Point(screen_x, 0)).x());
+void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
+  std::optional<int> axis;
+  if (screen_x) {
+    axis = GetMirroredXInView(views::View::ConvertPointFromScreen(
+                                  this, gfx::Point(*screen_x, 0))
+                                  .x());
+  }
   if (composer_page_axis_ != axis) {
     composer_page_axis_ = axis;
     if (composer_active_) {
@@ -1465,9 +1484,9 @@ void LocationBarView::Layout(PassKey) {
     const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
     doors_button_->SetVisible(
         !ShouldShowKeywordBubble() &&
-        (!browser_view || !browser_view->IsLeftLoomRailReserved()));
+        (!browser_view || !browser_view->HasReadyLeftLoom()));
     if (doors_button_->GetVisible()) {
-      // Doors is the fallback when a narrow window cannot reserve Loom.
+      // Doors remains available when there is no ready Loom document.
       leading_decorations.AddDecoration(
           vertical_padding, location_height, /*auto_collapse=*/false,
           /*max_fraction=*/0, /*intra_item_padding=*/0, icon_left,
@@ -1656,6 +1675,8 @@ void LocationBarView::Layout(PassKey) {
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
     composer_glance_target_ =
         frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+    composer_glance_url_ =
+        frame ? frame->GetLastCommittedURL().spec() : std::string();
     const std::u16string title =
         contents ? base::CollapseWhitespace(contents->GetTitle(), false)
                        .substr(0, 100)
@@ -2971,6 +2992,10 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
 }
 
 void LocationBarView::OnDoorsPressed() {
+  auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_);
+  if (coordinator && coordinator->FocusLoom()) {
+    return;
+  }
   magican::DoorsHost::Show(browser_);
 }
 

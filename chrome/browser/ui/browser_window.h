@@ -343,6 +343,16 @@ class BrowserWindow : public ui::BaseWindow {
   virtual bool CanReplyFromComposer(const content::WebContents& contents)
       const = 0;
 
+  // Opens the window's native Left Loom rail and focuses the conversation
+  // `session` or, failing that, the room `thread` in it. Both are Loom ids
+  // ([A-Za-z0-9._:-], up to 128 characters); both empty just opens the rail. Returns
+  // false when this window has no native rail or cannot show it now, so the
+  // caller keeps its own page (the standalone /loom stays for that case).
+  virtual bool OpenLoomRoom(const std::string& session,
+                            const std::string& thread) {
+    return false;
+  }
+
   // Shows the Update Recommended dialog box.
   virtual void ShowUpdateChromeDialog() = 0;
 

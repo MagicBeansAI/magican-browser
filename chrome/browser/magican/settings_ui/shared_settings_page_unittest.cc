@@ -9,6 +9,7 @@
 #include "base/command_line.h"
 #include "base/test/scoped_command_line.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -128,6 +129,24 @@ TEST(SharedSettingsPageUrlTest, DevUrlWinsOverTheOriginSwitch) {
       SharedSettingsPageUrl(GURL(chrome::kMagicianEngineOrigin)),
       GURL("http://localhost:4173/settings?embed=1&host=browser&device=Mac"));
 #endif
+}
+
+TEST(SharedSettingsPageUrlTest, OnlyPackagedSetupCanResumeWelcome) {
+  EXPECT_TRUE(chrome::IsPackagedWelcomeResumeUrl(
+      GURL("chrome-untrusted://magican-app/setup")));
+  EXPECT_TRUE(chrome::IsPackagedWelcomeResumeUrl(
+      GURL("chrome-untrusted://magican-app/setup?mode=managed")));
+  EXPECT_TRUE(chrome::IsPackagedWelcomeResumeUrl(
+      GURL("chrome-untrusted://magican-app/setup/?mode=mine")));
+  for (const char* refused : {
+           "https://magican-app/setup?mode=managed",
+           "chrome-untrusted://magican-app.evil/setup?mode=managed",
+           "chrome-untrusted://magican-app/setup/other",
+           "chrome-untrusted://magican-app/setup?identity=agentmail",
+           "chrome-untrusted://magican-app/setup?mode=mine&mode=managed",
+       }) {
+    EXPECT_FALSE(chrome::IsPackagedWelcomeResumeUrl(GURL(refused))) << refused;
+  }
 }
 
 TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {

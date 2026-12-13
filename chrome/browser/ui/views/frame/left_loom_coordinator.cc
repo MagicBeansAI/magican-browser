@@ -112,15 +112,56 @@ bool LeftLoomCoordinator::IsLoomDocked() const {
 }
 
 int LeftLoomCoordinator::PageBudgetForFoldedRails(int folded_tabs_width) const {
-  return kPreferredPageWidth + kFoldedWidth +
+  return kPreferredPageWidth + kFoldedWidth + kCompanionRailGap +
          (tabs_enabled_ ? folded_tabs_width + kCompanionRailGap : 0);
 }
 
+std::optional<int> LeftLoomCoordinator::LoomPinWidthShortfall(
+    int available_width,
+    int maximum_tabs_width) const {
+  if (!loom_available_ || thread_on_left_) {
+    return std::nullopt;
+  }
+  return PinWidthShortfall(available_width, maximum_tabs_width);
+}
+
+int LeftLoomCoordinator::MinDockableWidth(int folded_tabs_width) const {
+  return PageBudgetForFoldedRails(folded_tabs_width);
+}
+
+bool LeftLoomCoordinator::CanDockAnything(int available_width,
+                                          int folded_tabs_width) const {
+  return available_width >= MinDockableWidth(folded_tabs_width);
+}
+
+int LeftLoomCoordinator::MaxTabsWidthForPage(
+    int width_after_side_panel) const {
+  return width_after_side_panel - kPreferredPageWidth - kFoldedWidth -
+         2 * kCompanionRailGap;
+}
+
 bool LeftLoomCoordinator::CanOpenLoom(int available_width,
-                                      int folded_tabs_width) const {
-  return loom_available_ && !thread_on_left_ &&
-         available_width >= PageBudgetForFoldedRails(folded_tabs_width) +
-                                kMaxOpenWidth - kFoldedWidth;
+                                      int maximum_tabs_width) const {
+  return LoomPinWidthShortfall(available_width, maximum_tabs_width) == 0;
+}
+
+int LeftLoomCoordinator::TabsPinWidthShortfall(int available_width,
+                                               int maximum_tabs_width) const {
+  if (!loom_available_ || !tabs_enabled_ || available_width <= 0) {
+    return 0;
+  }
+  return PinWidthShortfall(available_width, maximum_tabs_width);
+}
+
+int LeftLoomCoordinator::PinWidthShortfall(int available_width,
+                                           int maximum_tabs_width) const {
+  // With Thread on the left, the Loom is only an icon strip.
+  const int loom_width = thread_on_left_ ? kFoldedWidth : kMaxOpenWidth;
+  const int tabs_width =
+      tabs_enabled_ ? maximum_tabs_width + kCompanionRailGap : 0;
+  const int required_width =
+      kPreferredPageWidth + loom_width + kCompanionRailGap + tabs_width;
+  return std::max(0, required_width - available_width);
 }
 
 void LeftLoomCoordinator::UpdatePageBudget(int available_width,
@@ -187,6 +228,11 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
 
 int LeftLoomCoordinator::PaintedWidth(int reserved_width,
                                       int available_width) const {
+  if (loom_available_ && !thread_on_left_ && reserved_width == 0 &&
+      available_width > 0 && (loom_peeking_ || peek_progress_ > 0.0)) {
+    const int maximum = std::min(available_width, preferred_width_);
+    return std::max(1, static_cast<int>(std::lround(maximum * peek_progress_)));
+  }
   if (peek_progress_ > 0.0 && !thread_on_left_ &&
       reserved_width >= kFoldedWidth && reserved_width < preferred_width_) {
     const int end =

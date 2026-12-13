@@ -270,8 +270,11 @@ MagicanQuickBox::~MagicanQuickBox() {
 }
 
 bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
+  if (IsShowing() && composer_dismiss_timer_.IsRunning()) {
+    return Show();
+  }
   if (IsShowing() || composer_pending_) {
-    Hide();
+    DismissComposer();
     return true;
   }
   if (!last_auto_hide_.is_null() &&
@@ -353,6 +356,7 @@ bool MagicanQuickBox::ShowBox() {
     if (IsShowing()) {
       if (composer_dismiss_timer_.IsRunning()) {
         composer_dismiss_timer_.Stop();
+        ApplyBounds();
         AnimateComposer(/*opening=*/true);
 #if BUILDFLAG(IS_MAC)
         composer_pointer_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
@@ -407,6 +411,10 @@ void MagicanQuickBox::Hide() {
   HideWithDraft(/*preserve_draft=*/false);
 }
 
+void MagicanQuickBox::HidePreservingComposerDraft() {
+  HideWithDraft(/*preserve_draft=*/composer_mode_);
+}
+
 void MagicanQuickBox::HideWithDraft(bool preserve_draft) {
   composer_dismiss_timer_.Stop();
   ClearComposerPresentation(preserve_draft);
@@ -431,7 +439,7 @@ bool MagicanQuickBox::IsShowing() const {
 }
 
 void MagicanQuickBox::OpenInBrowser(const GURL& url) {
-  Hide();
+  HidePreservingComposerDraft();
   if (!url.is_valid()) {
     return;
   }
@@ -597,14 +605,24 @@ content::KeyboardEventProcessingResult MagicanQuickBox::PreHandleKeyboardEvent(
 bool MagicanQuickBox::HandleKeyboardEvent(
     content::WebContents* source,
     const input::NativeWebKeyboardEvent& event) {
-  // Escape the page did not handle (for example on an error page) hides the
-  // box. /hud handles its own Escape and asks to be dismissed.
-  if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
-      event.windows_key_code == ui::VKEY_ESCAPE) {
-    DismissComposer();
+  if (source != web_contents_.get() ||
+      event.GetType() != blink::WebInputEvent::Type::kRawKeyDown ||
+      event.windows_key_code != ui::VKEY_ESCAPE) {
+    return false;
+  }
+  if (composer_mode_ && FileChooserBlocksHide()) {
+    return false;
+  }
+  // Quick Chat gets the first unhandled Escape too. Holding Escape must not
+  // fold it and then immediately close the composer when the envelope updates.
+  if (composer_mode_ &&
+      (event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat)) {
     return true;
   }
-  return false;
+  if (!FoldComposerQuickChat()) {
+    DismissComposer();
+  }
+  return true;
 }
 
 bool MagicanQuickBox::HandleContextMenu(
@@ -811,7 +829,7 @@ void MagicanQuickBox::OnWidgetDestroying(views::Widget* widget) {
     return;
   }
   composer_dismiss_timer_.Stop();
-  ClearComposerPresentation();
+  ClearComposerPresentation(/*preserve_draft=*/composer_mode_);
   on_load_failure_.Reset();
   if (hud_session_) {
     hud_session_->Hide();
@@ -1050,21 +1068,23 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
     return;
   }
   const auto duration = ComposerAnimationDuration(composer_motion_);
-  if (duration.is_zero()) {
-    return;
-  }
   // Keep the native bounds and the document's layout steady. Animate only
   // the admitted panel's presentation, including its transparent edges.
   constexpr std::u16string_view kAnimation =
       uR"JS(
-    (opening => {
+    ((opening, duration) => {
       const root = document.documentElement;
+      const current = root.getAnimations().find(a => a.id === 'magican-composer-panel');
+      if (!duration) {
+        current?.cancel();
+        root.style.removeProperty('transform-origin');
+        return;
+      }
       const expanded = {opacity: 1, transform: 'none'};
       const tucked = {
         opacity: 0,
         transform: 'translateY(6px) scale(.94)',
       };
-      const current = root.getAnimations().find(a => a.id === 'magican-composer-panel');
       let first = opening ? tucked : expanded;
       if (current) {
         const style = getComputedStyle(root);
@@ -1073,12 +1093,12 @@ void MagicanQuickBox::AnimateComposer(bool opening) {
       }
       root.style.transformOrigin = '50% __ANCHOR__px';
       const animation = root.animate([first, opening ? expanded : tucked], {
-        duration: __DURATION__,
+        duration,
         easing: '__EASING__',
         fill: opening ? 'none' : 'forwards',
       });
       animation.id = 'magican-composer-panel';
-    })(__OPEN__)
+    })(__OPEN__, __DURATION__)
   )JS";
   std::u16string script(kAnimation);
   script.replace(script.find(u"__OPEN__"), 8, opening ? u"true" : u"false");
@@ -1103,13 +1123,14 @@ void MagicanQuickBox::DismissComposer() {
       composer_drag_.reset();
       SetComposerPanelIgnoresMouse(*widget_, true);
       AnimateComposer(/*opening=*/false);
-      composer_dismiss_timer_.Start(FROM_HERE, duration, this,
-                                    &MagicanQuickBox::Hide);
+      composer_dismiss_timer_.Start(
+          FROM_HERE, duration, this,
+          &MagicanQuickBox::HidePreservingComposerDraft);
     }
     return;
   }
 #endif
-  Hide();
+  HidePreservingComposerDraft();
 }
 
 void MagicanQuickBox::OnComposerConnected(bool ready) {
@@ -1301,6 +1322,7 @@ void MagicanQuickBox::OnComposerRegions(
 void MagicanQuickBox::UpdateComposerPointer() {
 #if BUILDFLAG(IS_MAC)
   if (!composer_mode_ || !IsShowing() || FileChooserBlocksHide() ||
+      composer_dismiss_timer_.IsRunning() ||
       (web_contents_ && composer::IsComposerMenuShowing(*web_contents_))) {
     return;
   }
@@ -1355,7 +1377,10 @@ int MagicanQuickBox::ComposerTargetWidth() const {
 }
 
 void MagicanQuickBox::ApplyBounds() {
-  if (!widget_ || widget_->IsClosed() || FileChooserBlocksHide()) {
+  // Keep the fading window fixed. The latest envelope is still recorded and
+  // will be applied if the person reopens the panel.
+  if (!widget_ || widget_->IsClosed() || FileChooserBlocksHide() ||
+      composer_dismiss_timer_.IsRunning()) {
     return;
   }
   const gfx::Rect bounds = ComputeBounds();
@@ -1396,7 +1421,7 @@ void MagicanQuickBox::ShowComposerPageInfo(content::WebContents& tab) {
     return;
   }
   browser->GetWindow()->Activate();
-  Hide();
+  HidePreservingComposerDraft();
   ShowPageInfoDialog(&tab, base::DoNothing(),
                      bubble_anchor_util::Anchor::kLocationBar);
 }
@@ -1426,15 +1451,22 @@ void MagicanQuickBox::ClearComposerPresentation(bool preserve_draft) {
   composer_kept_open_on_blur_ = false;
   if (composer_mode_ && web_contents_) {
     composer::SetPanelComposerVisible(*web_contents_, false);
-    composer::RequestComposerFocus(
-        *web_contents_, preserve_draft ? mojom::ComposerFocusReason::kBlur
-                                       : mojom::ComposerFocusReason::kDismiss);
+    const auto reason = preserve_draft ? mojom::ComposerFocusReason::kPanelHidden
+                                       : mojom::ComposerFocusReason::kDismiss;
+    composer::RequestComposerFocus(*web_contents_, reason);
   }
 }
 
 bool MagicanQuickBox::FileChooserBlocksHide() const {
   return file_chooser_open_ ||
          (hud_session_ && hud_session_->file_picker_open());
+}
+
+bool MagicanQuickBox::FoldComposerQuickChat() {
+  return composer_mode_ && IsShowing() && !composer_dismiss_timer_.IsRunning() &&
+         composer_quick_chat_open_ && web_contents_ &&
+         composer::RequestComposerFocus(
+             *web_contents_, mojom::ComposerFocusReason::kFoldQuickChat);
 }
 
 void MagicanQuickBox::HideIfInactive() {
@@ -1465,14 +1497,12 @@ void MagicanQuickBox::HideIfInactive() {
   }
   // The first outside interaction folds Quick Chat. The inactive panel keeps
   // its input and draft, and a subsequent activation starts a new blur cycle.
-  if (composer_mode_ && composer_quick_chat_open_ && web_contents_ &&
-      composer::RequestComposerFocus(*web_contents_,
-                                     mojom::ComposerFocusReason::kBlur)) {
+  if (FoldComposerQuickChat()) {
     composer_kept_open_on_blur_ = true;
     return;
   }
   last_auto_hide_ = base::TimeTicks::Now();
-  HideWithDraft(/*preserve_draft=*/composer_mode_);
+  HidePreservingComposerDraft();
 }
 
 void MagicanQuickBox::OnComposerMenuClosed() {

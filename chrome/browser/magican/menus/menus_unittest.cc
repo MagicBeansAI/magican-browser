@@ -133,6 +133,24 @@ TEST(MagicanMenusTest, AskPayloadEmptyFieldHasNoContextText) {
   EXPECT_FALSE(payload->Find("contextText"));
 }
 
+TEST(MagicanMenusTest, AdmissionFailureHasNoContextText) {
+  MenuClick click = Click();
+  click.selection_text = u"secret selection";
+  click.frame_url = GURL("https://example.com/a");
+  std::optional<base::DictValue> payload = BuildAdmissionFailurePayload(click);
+  ASSERT_TRUE(payload);
+  EXPECT_EQ(*Str(*payload, "state"), "admission-failed");
+  EXPECT_FALSE(payload->Find("contextText"));
+  EXPECT_EQ(payload->FindBool("hasSelection"), false);
+  EXPECT_EQ(payload->FindInt("selectedTextLength"), 0);
+  EXPECT_EQ(payload->FindInt("tabId"), 7);
+  EXPECT_EQ(*Str(*payload, "frameUrl"), "https://example.com/a");
+
+  MenuClick no_tab = Click();
+  no_tab.tab_id.reset();
+  EXPECT_FALSE(BuildAdmissionFailurePayload(no_tab));
+}
+
 TEST(MagicanMenusTest, AskRefusesSecureFieldAndNoState) {
   MenuClick click = Click();
   click.editable = true;

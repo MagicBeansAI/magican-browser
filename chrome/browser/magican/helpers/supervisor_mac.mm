@@ -35,6 +35,7 @@
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/process.h"
 #include "base/strings/strcat.h"
@@ -87,6 +88,31 @@ constexpr base::TimeDelta kMaxBackoff = base::Seconds(30);
 constexpr base::TimeDelta kRecordingTestTimeout = base::Seconds(8);
 
 Supervisor* g_ui_supervisor = nullptr;
+
+struct ComposerShortcutState {
+  Supervisor::ComposerShortcutObserver observer;
+  std::optional<ui::Accelerator> accelerator =
+      ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN);
+  bool recording = false;
+};
+
+ComposerShortcutState& GetComposerShortcutState() {
+  static base::NoDestructor<ComposerShortcutState> state;
+  return *state;
+}
+
+void PublishComposerShortcut(std::optional<ui::Accelerator> accelerator,
+                             bool recording) {
+  auto& state = GetComposerShortcutState();
+  if (state.accelerator == accelerator && state.recording == recording) {
+    return;
+  }
+  state.accelerator = accelerator;
+  state.recording = recording;
+  if (state.observer) {
+    state.observer.Run(state.accelerator, state.recording);
+  }
+}
 
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
@@ -1020,10 +1046,15 @@ bool Supervise(Channel& channel,
               !host::HostGatewayServing()) {
             request->body.Set("running", false);
           }
-          if (request->authorize_data_reply &&
-              (!duty_queue->NotchScopeReady() ||
-               !request->authorize_data_reply.Run())) {
-            request->body.Remove("data");
+          if (request->authorize_data_reply) {
+            if (request->method == kAssistComplete) {
+              if (!request->authorize_data_reply.Run()) {
+                request->body.Remove("result");
+              }
+            } else if (!duty_queue->NotchScopeReady() ||
+                       !request->authorize_data_reply.Run()) {
+              request->body.Remove("data");
+            }
           }
           const bool orb_tray = request->method == "surface.orb.tray";
           bool enable_saved_wake = false;
@@ -1268,7 +1299,7 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
   return saved;
 }
 
-ui::Accelerator ScreenAccelerator(std::string_view chord) {
+ui::Accelerator SavedAccelerator(std::string_view chord) {
   std::string normalized;
   for (const auto part : base::SplitStringPiece(
            chord, "+", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
@@ -1282,7 +1313,7 @@ ui::Accelerator ScreenAccelerator(std::string_view chord) {
     if (lower == "alt" || lower == "option") {
       normalized.append("Alt");
     } else if (lower == "cmd" || lower == "command" || lower == "super" ||
-               lower == "meta") {
+               lower == "meta" || lower == "cmdorctrl") {
       normalized.append("Command");
     } else if (lower == "ctrl" || lower == "control") {
       normalized.append("Ctrl");
@@ -1320,7 +1351,7 @@ class ScreenShortcutObserver final
       if (shortcuts[i].empty()) {
         continue;
       }
-      const auto accelerator = ScreenAccelerator(shortcuts[i]);
+      const auto accelerator = SavedAccelerator(shortcuts[i]);
       if (!accelerator.IsEmpty() &&
           listener->RegisterAccelerator(accelerator, this)) {
         accelerators_[i] = accelerator;
@@ -1345,6 +1376,62 @@ class ScreenShortcutObserver final
   settings::ScreenShortcuts shortcuts_;
   std::array<ui::Accelerator, 4> accelerators_;
   bool has_failed_binding_ = false;
+};
+
+class OrbShortcutObserver final
+    : public ui::GlobalAcceleratorListener::Observer {
+ public:
+  ~OrbShortcutObserver() override { Update(""); }
+
+  void Update(std::string_view chord) {
+    auto* listener = ui::GlobalAcceleratorListener::GetInstance();
+    if (!listener || chord == chord_) {
+      return;
+    }
+    listener->UnregisterAccelerators(this);
+    chord_ = chord;
+    pressed_ = false;
+    active_ = false;
+    if (chord.empty()) {
+      return;
+    }
+    if (listener->IsShortcutHandlingSuspended()) {
+      chord_.clear();
+      return;
+    }
+    const auto accelerator = SavedAccelerator(chord);
+    // Option-Space belongs to the composer, including on older installs
+    // whose Orb preference was saved with the former default.
+    if (accelerator.IsEmpty() ||
+        !(accelerator.IsAltDown() || accelerator.IsCtrlDown() ||
+          accelerator.IsCmdDown()) ||
+        accelerator == ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN)) {
+      return;
+    }
+    active_ = listener->RegisterAccelerator(accelerator, this);
+  }
+
+  bool failed() const { return !chord_.empty() && !active_; }
+
+  void OnKeyPressed(const ui::Accelerator&) override {
+    if (pressed_) {
+      return;
+    }
+    pressed_ = true;
+    if (const auto status = GetOrbTrayStatus()) {
+      TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility, status->lease,
+                           status->visible);
+    }
+  }
+
+  void OnKeyReleased(const ui::Accelerator&) override { pressed_ = false; }
+
+  void ExecuteCommand(const std::string&, const std::string&) override {}
+
+ private:
+  std::string chord_;
+  bool active_ = false;
+  bool pressed_ = false;
 };
 
 class SupervisorMac final : public Supervisor {
@@ -1412,6 +1499,8 @@ class SupervisorMac final : public Supervisor {
 
   ~SupervisorMac() override {
     g_ui_supervisor = nullptr;
+    PublishComposerShortcut(GetComposerShortcutState().accelerator,
+                            /*recording=*/false);
     test_timer_.Stop();
     refresh_.Stop();
     watch_refresh_.Stop();
@@ -1472,6 +1561,11 @@ class SupervisorMac final : public Supervisor {
     if (!GetOrbTrayStatus()) {
       item.Set("orb_unavailable_reason", OrbUnavailableReason());
     }
+    if (orb_shortcut_.failed()) {
+      item.Set("orb_shortcut_note",
+               "This Orb shortcut is invalid or in use. Choose a different "
+               "chord.");
+    }
     if (!signed_helper_identity_) {
       item.Set("screen_shortcuts_note",
                "Use the signed Magican app for Screen shortcuts.");
@@ -1510,9 +1604,13 @@ class SupervisorMac final : public Supervisor {
       return;
     }
     recording_ = shortcut_suspensions_.suspended();
+    PublishComposerShortcut(GetComposerShortcutState().accelerator, recording_);
     screen_shortcut_recording_ = recording_;
     if (recording_) {
       screen_shortcuts_.Update({});
+      orb_shortcut_.Update("");
+    } else if (from_preferences_ || desktop_duties_) {
+      PostArmingRead();
     }
     if (gesture_tap_) {
       gesture_tap_->SetRecording(recording_);
@@ -1624,6 +1722,22 @@ class SupervisorMac final : public Supervisor {
     const bool allow_shortcuts =
         !saved.malformed && (!from_preferences_ || saved.production);
     ApplySavedScreenShortcuts(saved.screen_shortcuts, allow_shortcuts);
+    const bool allow_orb_shortcut = allow_shortcuts && !recording_ &&
+                                    signed_helper_identity_ && GetOrbTrayStatus();
+    orb_shortcut_.Update(allow_orb_shortcut ? saved.arming.orb_shortcut
+                                            : std::string_view());
+    // Restore the other saved registrations before attempting a Composer
+    // replacement so a conflict cannot take an existing Orb or screen key.
+    if (!saved.malformed) {
+      std::optional<ui::Accelerator> accelerator;
+      if (const auto& chord = saved.arming.composer_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (chord->empty() || !parsed.IsEmpty()) {
+          accelerator = parsed;
+        }
+      }
+      PublishComposerShortcut(accelerator, recording_);
+    }
     if (!from_preferences_) {
       return;
     }
@@ -1854,6 +1968,7 @@ class SupervisorMac final : public Supervisor {
       base::MakeRefCounted<HostSpeechWake>();
   std::unique_ptr<VoiceGestureTap> gesture_tap_;
   ScreenShortcutObserver screen_shortcuts_;
+  OrbShortcutObserver orb_shortcut_;
   bool screen_shortcut_recording_ = false;
   ShortcutSuspensions shortcut_suspensions_;
   bool gesture_enabled_ = false;
@@ -1878,6 +1993,15 @@ class SupervisorMac final : public Supervisor {
 
 Supervisor* Supervisor::Get() {
   return g_ui_supervisor;
+}
+
+void Supervisor::SetComposerShortcutObserver(
+    ComposerShortcutObserver observer) {
+  auto& state = GetComposerShortcutState();
+  state.observer = std::move(observer);
+  if (state.observer) {
+    state.observer.Run(state.accelerator, state.recording);
+  }
 }
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {

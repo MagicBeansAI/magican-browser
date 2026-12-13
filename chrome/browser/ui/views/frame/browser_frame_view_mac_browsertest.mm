@@ -93,6 +93,7 @@ using WorkspaceFrameBrowserTest = InProcessBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
                        SharedProfileWindowsKeepIndependentWorkspaceLines) {
+  ui::test::ScopedFakeNSWindowFullscreen fake_fullscreen;
   auto* profile = browser()->GetProfile();
   BrowserWindowCreateParams personal(*profile, /*from_user_gesture=*/false);
   personal.should_trigger_session_restore = false;
@@ -102,6 +103,7 @@ IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
           .workspace_id = "personal",
           .sign_in_set_id = "shared",
           .color_rgb = 0xe2655a,
+          .generation = "2026-12-12T11:00:00Z",
       };
   auto project = personal.Clone();
   project.magican_workspace->workspace_id = "side-project";
@@ -125,17 +127,27 @@ IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
   };
   auto* personal_frame = frame_for(personal_window);
   auto* project_frame = frame_for(project_window);
-  ASSERT_TRUE(personal_frame->workspace_line_);
-  ASSERT_TRUE(project_frame->workspace_line_);
-  EXPECT_EQ(0xffe2655au, personal_frame->workspace_line_->layer()
-                             ->AsSolidColor()
-                             ->background_color()
-                             .toSkColor());
-  EXPECT_EQ(0xff2b6cb0u, project_frame->workspace_line_->layer()
-                             ->AsSolidColor()
-                             ->background_color()
-                             .toSkColor());
-  EXPECT_EQ(2, personal_frame->workspace_line_->height());
+  auto* personal_line = personal_frame->workspace_line_.view();
+  auto* project_line = project_frame->workspace_line_.view();
+  ASSERT_TRUE(personal_line);
+  ASSERT_TRUE(project_line);
+  EXPECT_EQ(
+      0xffe2655au,
+      personal_line->layer()->AsSolidColor()->background_color().toSkColor());
+  EXPECT_EQ(
+      0xff2b6cb0u,
+      project_line->layer()->AsSolidColor()->background_color().toSkColor());
+  EXPECT_EQ(2, personal_line->height());
+
+  profile->GetPrefs()->SetBoolean(prefs::kShowFullscreenToolbar, true);
+  chrome::ToggleFullscreenMode(personal_window);
+  ASSERT_TRUE(
+      BrowserView::GetBrowserViewForBrowser(personal_window)->IsFullscreen());
+  frame_for(personal_window);
+  EXPECT_TRUE(personal_line->GetVisible());
+  chrome::ToggleFullscreenMode(personal_window);
+  EXPECT_EQ(personal_frame, personal_line->parent());
+  EXPECT_TRUE(personal_line->GetVisible());
 
   BrowserWindowCreateParams restore(*profile, /*from_user_gesture=*/false);
   restore.should_trigger_session_restore = false;
@@ -145,9 +157,56 @@ IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
   auto* restored = CreateBrowserWindow(std::move(restore));
   ASSERT_TRUE(restored);
   EXPECT_FALSE(BrowserInitState::From(restored)->magican_workspace());
+  EXPECT_FALSE(
+      BrowserInitState::From(restored)->magican_workspace_restore_identity());
   EXPECT_EQ("side-project",
             BrowserInitState::From(restored)->magican_workspace_restore_hint());
-  EXPECT_FALSE(frame_for(restored)->workspace_line_);
+  EXPECT_FALSE(frame_for(restored)->workspace_line_.view());
+}
+
+IN_PROC_BROWSER_TEST_F(WorkspaceFrameBrowserTest,
+                       WorkspaceRestoreReferenceNeedsFreshAuthority) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams restore(*profile, /*from_user_gesture=*/false);
+  restore.should_trigger_session_restore = false;
+  restore.creation_source =
+      BrowserWindowCreateParams::CreationSource::kSessionRestore;
+  restore.magican_workspace_restore_hint = "side-project";
+  restore.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"side-project","sign_in_set":"shared","generation":"2026-12-12T11:00:00Z"})";
+  auto mismatched = restore.Clone();
+  mismatched.magican_workspace_restore_hint = "other-project";
+
+  auto* window = CreateBrowserWindow(std::move(restore));
+  ASSERT_TRUE(window);
+  auto* init = BrowserInitState::From(window);
+  auto identity = init->magican_workspace_restore_identity();
+  ASSERT_TRUE(identity);
+  EXPECT_EQ("owner", identity->principal);
+  EXPECT_EQ("side-project", identity->workspace_id);
+  EXPECT_EQ("shared", identity->sign_in_set_id);
+  EXPECT_EQ("2026-12-12T11:00:00Z", identity->generation);
+  EXPECT_FALSE(init->magican_workspace());
+  EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+
+  const BrowserWindowCreateParams::MagicanWorkspaceBinding stale{
+      .principal = identity->principal,
+      .workspace_id = identity->workspace_id,
+      .sign_in_set_id = identity->sign_in_set_id,
+      .color_rgb = 0xe2655a,
+      .generation = "2026-12-12T12:00:00Z",
+  };
+  EXPECT_FALSE(init->AdoptRestoredMagicanWorkspace(
+      stale, base::UnguessableToken::Create()));
+  EXPECT_FALSE(init->magican_workspace());
+  EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+
+  auto* mismatched_window = CreateBrowserWindow(std::move(mismatched));
+  ASSERT_TRUE(mismatched_window);
+  EXPECT_FALSE(BrowserInitState::From(mismatched_window)
+                   ->magican_workspace_restore_identity());
+  EXPECT_EQ("other-project", BrowserInitState::From(mismatched_window)
+                                 ->magican_workspace_restore_hint());
 }
 
 enum class PrefixTitles { kEnabled, kDisabled };

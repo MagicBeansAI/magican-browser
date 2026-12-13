@@ -4,9 +4,12 @@
 
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "base/containers/span.h"
+#include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -358,7 +361,49 @@ const FramePalette kPalettes[] = {
 };
 // END GENERATED
 
+SkColor ReserveDriverHue(SkColor color) {
+  color_utils::HSL role;
+  color_utils::SkColorToHSL(color, &role);
+  if (role.s < 0.2) {
+    return color;
+  }
+  const bool reserved =
+      std::ranges::any_of(kDriverSwatches, [&](const DriverSwatch& driver) {
+        color_utils::HSL swatch;
+        color_utils::SkColorToHSL(driver.hue, &swatch);
+        const double distance = std::abs(role.h - swatch.h);
+        return std::min(distance, 1.0 - distance) <= 18.0 / 360.0;
+      });
+  if (!reserved) {
+    return color;
+  }
+
+  // Themes 3 reserves neighboring driver hues in the frame only. Match the
+  // original relative luminance so frame roles keep their contrast.
+  const double linear = color_utils::GetRelativeLuminance(color);
+  const double srgb = linear <= 0.0031308
+                          ? linear * 12.92
+                          : 1.055 * std::pow(linear, 1.0 / 2.4) - 0.055;
+  const auto gray = static_cast<uint8_t>(std::round(255.0 * srgb));
+  return SkColorSetRGB(gray, gray, gray);
+}
+
 }  // namespace
+
+FramePalette GetNativeFramePalette(const FramePalette& palette) {
+  FramePalette native = palette;
+  native.frame = ReserveDriverHue(palette.frame);
+  native.surface = ReserveDriverHue(palette.surface);
+  native.text = ReserveDriverHue(palette.text);
+  native.secondary_text = ReserveDriverHue(palette.secondary_text);
+  native.raised = ReserveDriverHue(palette.raised);
+  native.control = ReserveDriverHue(palette.control);
+  native.tab = ReserveDriverHue(palette.tab);
+  native.accent = ReserveDriverHue(palette.accent);
+  native.accent_ink = ReserveDriverHue(palette.accent_ink);
+  native.border = ReserveDriverHue(palette.border);
+  return native;
+}
 
 FrameToolbarColors GetFrameToolbarColors(const FramePalette& palette) {
   const SkColor divider = color_utils::BlendForMinContrast(

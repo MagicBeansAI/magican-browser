@@ -78,10 +78,17 @@
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/font.h"
+#include "ui/gfx/font_list.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/image/canvas_image_source.h"
 #endif
 
 namespace magican::shell {
@@ -107,10 +114,50 @@ constexpr char kHomeUrl[] = "magican://feed";
 // and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
 constexpr int kIconDipSize = 22;
 constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
+
+class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
+ public:
+  LinuxTrayBadgeImage(gfx::ImageSkia icon, int count)
+      : gfx::CanvasImageSource(icon.size()),
+        icon_(std::move(icon)),
+        label_(count > 99 ? u"99+" : base::NumberToString16(count)) {}
+
+ private:
+  void Draw(gfx::Canvas* canvas) override {
+    canvas->DrawImageInt(icon_, 0, 0);
+    constexpr int kBadgeHeight = 12;
+    const int width = 6 + static_cast<int>(label_.size()) * 4;
+    const gfx::Rect badge(size().width() - width,
+                          size().height() - kBadgeHeight, width, kBadgeHeight);
+    cc::PaintFlags background;
+    background.setAntiAlias(true);
+    background.setColor(theme::kDriverNeedsYou.hue);
+    canvas->DrawRoundRect(badge, kBadgeHeight / 2, background);
+    const auto font = gfx::FontList()
+                          .DeriveWithHeightUpperBound(kBadgeHeight - 1)
+                          .DeriveWithWeight(gfx::Font::Weight::BOLD);
+    canvas->DrawStringRectWithFlags(label_, font, SK_ColorBLACK, badge,
+                                    gfx::Canvas::TEXT_ALIGN_CENTER);
+  }
+
+  const gfx::ImageSkia icon_;
+  const std::u16string label_;
+};
 #else
 constexpr int kIconDipSize = 16;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
+
+gfx::ImageSkia TrayIconImage([[maybe_unused]] int pending_approvals) {
+  auto icon = gfx::CreateVectorIcon(kMagicanStarIcon, kIconDipSize, kIconColor);
+#if BUILDFLAG(IS_LINUX)
+  if (pending_approvals > 0) {
+    return gfx::CanvasImageSource::MakeImageSkia<LinuxTrayBadgeImage>(
+        std::move(icon), pending_approvals);
+  }
+#endif
+  return icon;
+}
 
 TrayItem DisabledLabel(TraySlot slot, std::u16string label) {
   TrayItem item(slot, std::move(label), base::DoNothing());
@@ -241,6 +288,9 @@ class MagicanShellController::HotkeyRegistrar
   HotkeyRegistrar& operator=(const HotkeyRegistrar&) = delete;
 
   ~HotkeyRegistrar() override {
+#if BUILDFLAG(IS_MAC)
+    FinishDictation();
+#endif
     if (!registered_) {
       return;
     }
@@ -255,8 +305,7 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
-    if (accelerator.key_code() == ui::VKEY_SPACE &&
-        accelerator.modifiers() == ui::EF_ALT_DOWN && controller_->quick_box_ &&
+    if (controller_->quick_box_ &&
         controller_->quick_box_->IsComposerAvailable()) {
       if (!pressed_) {
         pressed_ = true;
@@ -299,6 +348,7 @@ class MagicanShellController::HotkeyRegistrar
     if (auto* box = controller_->quick_box_.get();
         box &&
         box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStart)) {
+      dictating_ = true;
       // Losing the physical release cannot leave a capture held indefinitely.
       release_watchdog_.Start(FROM_HERE, base::Seconds(30), this,
                               &HotkeyRegistrar::FinishDictation);
@@ -307,6 +357,9 @@ class MagicanShellController::HotkeyRegistrar
 
   void FinishDictation() {
     release_watchdog_.Stop();
+    if (!std::exchange(dictating_, false)) {
+      return;
+    }
     if (auto* box = controller_->quick_box_.get()) {
       box->SendComposerGesture(mojom::ComposerFocusReason::kDictateStop);
     }
@@ -314,6 +367,7 @@ class MagicanShellController::HotkeyRegistrar
 
   bool pressed_ = false;
   bool held_ = false;
+  bool dictating_ = false;
   base::OneShotTimer hold_;
   base::OneShotTimer release_watchdog_;
 #endif
@@ -606,13 +660,15 @@ void MagicanShellController::Start(Profile* profile) {
   if (!hotkey_.IsEmpty()) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
   }
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetComposerShortcutObserver(
+      base::BindRepeating(&MagicanShellController::ApplySavedComposerShortcut,
+                          weak_factory_.GetWeakPtr()));
+#endif
   TrayItem quick_automate(
       TraySlot::kQuickAutomate, kQuickAutomateLabel,
       base::BindRepeating(&MagicanShellController::ShowQuickBox,
                           base::Unretained(this)));
-  if (hotkey_registrar_ && hotkey_registrar_->registered()) {
-    quick_automate.accelerator = hotkey_;
-  }
   std::vector<TrayItem> shell_items;
   shell_items.push_back(std::move(quick_automate));
   shell_items.emplace_back(
@@ -803,9 +859,13 @@ void MagicanShellController::Stop() {
   surface_duty_ = TrayMenu::DutyId();
   status_command_id_ = 0;
   runtime_command_id_ = 0;
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetComposerShortcutObserver({});
+  helpers::RegisterDesktopComposer({});
+#endif
   hotkey_registrar_.reset();
 #if BUILDFLAG(IS_MAC)
-  helpers::RegisterDesktopComposer({});
+  composer_shortcut_note_ = nullptr;
 #endif
   if (quick_box_) {
     quick_box_->Hide();
@@ -844,10 +904,9 @@ void MagicanShellController::ShowStatusIcon() {
   if (!status_tray) {
     return;
   }
-  const gfx::ImageSkia icon = gfx::CreateVectorIcon(
-      kMagicanStarIcon, kIconDipSize, kIconColor);
   status_icon_ = status_tray->CreateStatusIcon(
-      StatusTray::OTHER_ICON, icon, TrayToolTip(pending_approval_count_));
+      StatusTray::OTHER_ICON, TrayIconImage(pending_approval_count_),
+      TrayToolTip(pending_approval_count_));
   if (!status_icon_) {
     return;
   }
@@ -856,9 +915,77 @@ void MagicanShellController::ShowStatusIcon() {
   status_icon_->SetOpenMenuWithSecondaryClick(true);
   status_icon_->SetImageTemplate(true);
   RebuildMenu();
+#if !BUILDFLAG(IS_LINUX)
   if (pending_approval_count_ > 0) {
     ApplyPendingApprovalCount();
   }
+#endif
+}
+
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::ApplySavedComposerShortcut(
+    std::optional<ui::Accelerator> accelerator,
+    bool recording) {
+  composer_shortcut_note_ = nullptr;
+  if (recording) {
+    hotkey_registrar_.reset();
+    composer_shortcut_note_ = "Finish editing the shortcut to resume it.";
+    RebuildMenu();
+    return;
+  }
+
+  const bool launch_override =
+      base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch);
+  if (!launch_override && !chrome::features::IsMagicanComposerPanelEnabled()) {
+    return;
+  }
+  if (launch_override) {
+    accelerator = HotkeyFromCommandLine();
+    composer_shortcut_note_ = "The launch switch sets this shortcut.";
+  }
+  if (!accelerator ||
+      (!accelerator->IsEmpty() && !accelerator->IsAltDown() &&
+       !accelerator->IsCtrlDown() && !accelerator->IsCmdDown())) {
+    composer_shortcut_note_ = "Use a shortcut with Control, Option or Command.";
+  } else if (accelerator->IsEmpty()) {
+    hotkey_ = *accelerator;
+    hotkey_registrar_.reset();
+  } else if (*accelerator != hotkey_ || !hotkey_registrar_ ||
+             !hotkey_registrar_->registered()) {
+    auto next = std::make_unique<HotkeyRegistrar>(this, *accelerator);
+    if (next->registered()) {
+      hotkey_ = *accelerator;
+      hotkey_registrar_ = std::move(next);
+    } else {
+      composer_shortcut_note_ = "That shortcut is unavailable or in use.";
+    }
+  }
+  if (!hotkey_registrar_ && !hotkey_.IsEmpty()) {
+    // Ending shortcut recording first restores the previous registration
+    // if the replacement could not be acquired.
+    hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
+  }
+  RebuildMenu();
+}
+#endif
+
+void MagicanShellController::AddComposerShortcutMapping(
+    base::DictValue& mapping) const {
+  const bool active = hotkey_registrar_ && hotkey_registrar_->registered();
+  mapping.Set("composer_shortcut_active", active);
+#if BUILDFLAG(IS_MAC)
+  mapping.Set("composer_shortcut_hold",
+              active && quick_box_ && quick_box_->IsComposerAvailable());
+#endif
+  if (active) {
+    mapping.Set("composer_shortcut_binding",
+                base::UTF16ToUTF8(hotkey_.GetShortcutText()));
+  }
+#if BUILDFLAG(IS_MAC)
+  if (composer_shortcut_note_) {
+    mapping.Set("composer_shortcut_note", composer_shortcut_note_);
+  }
+#endif
 }
 
 void MagicanShellController::RebuildMenu() {
@@ -903,9 +1030,14 @@ void MagicanShellController::RebuildMenu() {
     }
 #endif
     section->AddItem(command_id, item->label);
-    if (item->accelerator) {
-      section->SetAcceleratorForCommandId(command_id,
-                                          &item->accelerator.value());
+    const auto accelerator =
+        item->slot == TraySlot::kQuickAutomate
+            ? hotkey_registrar_ && hotkey_registrar_->registered()
+                  ? std::optional(hotkey_)
+                  : std::nullopt
+            : item->accelerator;
+    if (accelerator) {
+      section->SetAcceleratorForCommandId(command_id, &*accelerator);
       section->SetForceShowAcceleratorForItemAt(section->GetItemCount() - 1,
                                                 true);
     }
@@ -943,9 +1075,13 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   if (!status_icon_) {
     return;
   }
-  // The title is a bare number; the tooltip, which VoiceOver reads as the
-  // item's help, spells the count out.
+#if BUILDFLAG(IS_LINUX)
+  // StatusNotifierItem presents the image. Linux StatusIcon does not render
+  // SetTitle as a badge.
+  status_icon_->SetImage(TrayIconImage(pending_approval_count_));
+#else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
+#endif
   status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
 }
 
@@ -1373,12 +1509,16 @@ void MagicanShellController::RefreshTraySurfaceActions() {
                         : "Magican Desktop Helper is unavailable");
   changed |=
       tray_menu_.SetLabel(tray_orb_status_id_, base::UTF8ToUTF16(orb_status));
-  set_enabled(TrayAction::kOrbToggle, orb.has_value());
+  const bool visibility_locked = orb && orb->visibility_locked;
+  set_enabled(TrayAction::kOrbToggle, orb && !visibility_locked);
   set_enabled(TrayAction::kOrbTalk, orb && orb->can_talk);
   set_enabled(TrayAction::kOrbPause, orb && orb->can_pause);
   set_enabled(TrayAction::kOrbArm, orb && orb->can_arm);
-  set_label(TrayAction::kOrbToggle,
-            orb && orb->visible ? u"Hide Orb" : u"Show Orb");
+  const auto legacy_visibility_label =
+      orb && orb->visible ? u"Hide Orb" : u"Show Orb";
+  set_label(TrayAction::kOrbToggle, visibility_locked
+                                        ? u"Voice ear stays visible"
+                                        : legacy_visibility_label);
   set_label(TrayAction::kOrbPause,
             orb && orb->paused ? u"Resume Listening" : u"Pause for 1 Hour");
   set_label(TrayAction::kOrbArm,
@@ -1501,6 +1641,12 @@ bool MagicanShellController::OpenAppPath(std::string_view path) {
   NOTREACHED();
 }
 
+bool MagicanShellController::CanOpenNotchRuns(
+    const Profile* launch_profile) const {
+  return launch_profile && profile_.get() == launch_profile &&
+         profile_->IsRegularProfile() && !profile_->IsOffTheRecord();
+}
+
 bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (!profile_) {
@@ -1510,7 +1656,12 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
     live_work_window_ = std::make_unique<MagicanAttentionWindow>(
         profile_, MagicanAttentionWindow::Page::kLiveWork);
   }
-  live_work_window_->Open(LiveWorkWindowUrl(item_id));
+  std::optional<gfx::Point> ear_anchor;
+  if (const auto orb = helpers::GetOrbTrayStatus();
+      orb && orb->visible && orb->composer_anchor) {
+    ear_anchor.emplace(orb->composer_anchor->x, orb->composer_anchor->y);
+  }
+  live_work_window_->Open(LiveWorkWindowUrl(item_id), ear_anchor);
   return true;
 }
 
@@ -1616,6 +1767,12 @@ void MagicanShellController::OpenInTab(const GURL& url) {
   ::Navigate(&params);
 }
 
+void AddComposerShortcutMapping(base::DictValue& mapping) {
+  if (auto* controller = GetShellController()) {
+    controller->AddComposerShortcutMapping(mapping);
+  }
+}
+
 bool OpenAppPath(std::string_view path) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenAppPath(path);
@@ -1624,6 +1781,17 @@ bool OpenAppPath(std::string_view path) {
 bool OpenLiveWork(std::string_view item_id) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenLiveWork(item_id);
+}
+
+bool CanOpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile);
+}
+
+bool OpenNotchRuns(const Profile* launch_profile) {
+  auto* controller = GetShellController();
+  return controller && controller->CanOpenNotchRuns(launch_profile) &&
+         controller->OpenLiveWork({});
 }
 
 bool SetPendingApprovalCount(uint32_t count) {

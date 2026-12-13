@@ -44,20 +44,60 @@ class ComposerBindings final : public content::RenderFrameObserver,
 
   void OnTabState(mojom::ComposerTabStatePtr state) override;
   void OnGoChrome(mojom::ComposerGoChromePtr chrome) override;
-  void OnSelection(const std::optional<std::string>& text) override;
+  void OnSelection(const std::optional<std::string>& text,
+                   bool trimmed) override;
   void OnFocusRequest(mojom::ComposerFocusReason reason) override;
   void OnGlance(const std::string& tab_revision, uint32_t idea) override;
+  void OnModeRequest(const std::string& tab_revision,
+                     mojom::ComposerMode mode) override;
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
   void OnPageInteraction(const std::string& tab_revision,
                          bool is_scroll) override;
+  void OnFeedConversation(const std::string& request_id,
+                          const std::string& session_id,
+                          const std::string& tab_revision,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          int64_t expires_at_ms) override;
+  void OnFeedConversationCancelled(const std::string& request_id) override;
+  void OnCapturedAsk(const std::string& request_id,
+                     const std::string& tab_revision,
+                     const std::string& principal,
+                     const std::string& workspace,
+                     int64_t expires_at_ms) override;
+  void OnLoomConversation(const std::string& request_id,
+                          const std::string& kind,
+                          const std::string& id,
+                          const std::string& tab_revision,
+                          const std::string& principal,
+                          const std::string& workspace,
+                          int64_t expires_at_ms) override;
+  void OnFeedQuickStart(const std::string& request_id,
+                        mojom::ComposerMode mode,
+                        const std::string& tab_revision,
+                        const std::string& principal,
+                        const std::string& workspace,
+                        int64_t expires_at_ms) override;
+
+  void OnFeedDraft(const std::string& request_id,
+                   mojom::ComposerMode mode,
+                   const std::string& text,
+                   const std::string& tab_revision,
+                   const std::string& principal,
+                   const std::string& workspace,
+                   int64_t expires_at_ms) override;
 
   void Reset();
   void Probe();
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
+  void ResolveTabCapture(v8::Global<v8::Function> reply,
+                         mojom::ComposerTabCapturePtr capture);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::ComposerPageContextPtr context);
+  void ResolveCapturedAsk(v8::Global<v8::Function> reply,
+                          mojom::ComposerCapturedAskPreviewPtr preview);
   void ResolveThreadTab(v8::Global<v8::Function> reply,
                         mojom::ComposerThreadBindingPtr binding);
   void ResolveThreadFollow(v8::Global<v8::Function> reply, bool applied);

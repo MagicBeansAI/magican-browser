@@ -87,7 +87,8 @@ TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
 }
 
 TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
-  for (const FramePalette& row : AllFramePalettes()) {
+  for (const FramePalette& palette : AllFramePalettes()) {
+    const FramePalette row = GetNativeFramePalette(palette);
     SCOPED_TRACE(row.id);
     const auto toolbar = GetFrameToolbarColors(row);
     const SkColor address_hover = color_utils::GetResultingPaintColor(
@@ -115,6 +116,31 @@ TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
               color_utils::kMinimumVisibleContrastRatio);
     EXPECT_EQ(SkColorSetA(toolbar.thread_ink_drop, SK_AlphaOPAQUE),
               row.accent_ink);
+  }
+}
+
+TEST(MagicanFramePalette, NativeFrameRolesReserveDriverHues) {
+  ASSERT_EQ(AllFramePalettes().size(), 24u);
+  for (const FramePalette& baked : AllFramePalettes()) {
+    SCOPED_TRACE(baked.id);
+    const FramePalette native = GetNativeFramePalette(baked);
+    for (const SkColor color :
+         {native.frame, native.surface, native.text, native.secondary_text,
+          native.raised, native.control, native.tab, native.accent,
+          native.accent_ink, native.border}) {
+      SCOPED_TRACE(color);
+      color_utils::HSL role;
+      color_utils::SkColorToHSL(color, &role);
+      if (role.s < 0.2) {
+        continue;
+      }
+      for (const auto& driver : kDriverSwatches) {
+        color_utils::HSL swatch;
+        color_utils::SkColorToHSL(driver.hue, &swatch);
+        const double degrees = 360.0 * std::abs(role.h - swatch.h);
+        EXPECT_GT(std::min(degrees, 360.0 - degrees), 18.0);
+      }
+    }
   }
 }
 

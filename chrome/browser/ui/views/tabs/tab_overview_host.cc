@@ -250,13 +250,14 @@ void TabOverviewHost::HandleRequest(const GURL& url) {
       Publish();
       return;
     case purposes::OverviewRequestKind::kFocus:
-      ApplyFocus(request.session_id);
-      Publish();
+      if (ApplyFocus(request.session_id)) {
+        ScheduleCloseFromDocument();
+      } else {
+        Publish();
+      }
       return;
     case purposes::OverviewRequestKind::kClose:
-      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-          FROM_HERE, base::BindOnce(&TabOverviewHost::CloseFromDocument,
-                                    base::Unretained(this)));
+      ScheduleCloseFromDocument();
       return;
   }
 }
@@ -284,19 +285,31 @@ void TabOverviewHost::ApplyRest(int32_t session_id) {
   }
 }
 
-void TabOverviewHost::ApplyFocus(int32_t session_id) {
+bool TabOverviewHost::ApplyFocus(int32_t session_id) {
   TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
   if (!model) {
-    return;
+    return false;
   }
   tabs::TabInterface* tab = FindSessionTab(*model, session_id);
   if (!tab) {
-    return;
+    return false;
   }
   const int index = model->GetIndexOfTab(tab);
-  if (index != TabStripModel::kNoTab) {
-    model->ActivateTabAt(index);
+  if (index == TabStripModel::kNoTab) {
+    return false;
   }
+  // Let the browser restore focus for the selected tab when it reactivates.
+  focus_.SetView(nullptr);
+  model->ActivateTabAt(index);
+  return true;
+}
+
+void TabOverviewHost::ScheduleCloseFromDocument() {
+  // Closing destroys the document's WebContents. Leave its navigation callback
+  // first, and allow the browser to close or replace this host in the meantime.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(&TabOverviewHost::CloseFromDocument,
+                                weak_factory_.GetWeakPtr()));
 }
 
 void TabOverviewHost::CloseFromDocument() {

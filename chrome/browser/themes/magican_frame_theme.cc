@@ -28,17 +28,18 @@ using ThemeType =
 class MagicanFrameSupplier : public CustomThemeSupplier {
  public:
   explicit MagicanFrameSupplier(const magican::theme::FramePalette& palette)
-      : CustomThemeSupplier(ThemeType::kNativeX11), palette_(palette) {
-    SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette.frame);
-    SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette.frame);
-    SetColor(ThemeProperties::COLOR_TOOLBAR, palette.surface);
-    SetColor(ThemeProperties::COLOR_OMNIBOX_BACKGROUND, palette.surface);
-    SetColor(ThemeProperties::COLOR_TOOLBAR_TEXT, palette.text);
-    SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette.text);
+      : CustomThemeSupplier(ThemeType::kNativeX11),
+        palette_(magican::theme::GetNativeFramePalette(palette)) {
+    SetColor(ThemeProperties::COLOR_FRAME_ACTIVE, palette_.frame);
+    SetColor(ThemeProperties::COLOR_FRAME_INACTIVE, palette_.frame);
+    SetColor(ThemeProperties::COLOR_TOOLBAR, palette_.surface);
+    SetColor(ThemeProperties::COLOR_OMNIBOX_BACKGROUND, palette_.surface);
+    SetColor(ThemeProperties::COLOR_TOOLBAR_TEXT, palette_.text);
+    SetColor(ThemeProperties::COLOR_OMNIBOX_TEXT, palette_.text);
     SetColor(ThemeProperties::COLOR_TAB_FOREGROUND_ACTIVE_FRAME_ACTIVE,
-             palette.text);
+             palette_.text);
     // Generic icons take the frame's text colour.
-    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette.text);
+    SetColor(ThemeProperties::COLOR_TOOLBAR_BUTTON_ICON, palette_.text);
     SetFrameAndToolbarRelatedColors();
   }
 
@@ -53,6 +54,12 @@ class MagicanFrameSupplier : public CustomThemeSupplier {
     ui::ColorMixer& mixer = provider->AddMixer();
     const auto toolbar = magican::theme::GetFrameToolbarColors(palette_);
     mixer[kColorMagicanComposerAccent] = {palette_.accent};
+    // The guarded accent ink the hosted web surfaces read as one value.
+    mixer[kColorMagicanComposerAccentInk] = {palette_.accent_ink};
+    // The page card's edge is the same 1 px hairline in the frame line
+    // colour, with no shadow, whether or not the card is the active one.
+    mixer[kColorMultiContentsViewActiveContentOutline] = {palette_.border};
+    mixer[kColorMultiContentsViewInactiveContentOutline] = {palette_.border};
     mixer[kColorMagicanThreadInkDrop] = {toolbar.thread_ink_drop};
     mixer[kColorToolbarExtensionSeparatorEnabled] = {toolbar.divider};
     mixer[kColorToolbarContentAreaSeparator] = {palette_.border};

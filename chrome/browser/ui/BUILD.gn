@@ -321,6 +321,7 @@ if (!is_android) {
       "//chrome/browser/history_clusters",
       "//chrome/browser/indigo",
       "//chrome/browser/indigo/resources:indigo_strings",
+      "//chrome/browser/magican/common:brand_mark",
       "//chrome/browser/media/router:media_router_feature",
       "//chrome/browser/multistep_filter/ui",
       "//chrome/browser/prefs",
@@ -398,7 +399,6 @@ if (!is_android) {
       "//components/undo",
       "//extensions/buildflags",
       "//ui/color",
-      "//ui/gfx:color_utils",
     ]
     if (enable_extensions) {
       deps += [ "//chrome/browser/ui/extensions" ]
@@ -1006,7 +1006,10 @@ if (!is_android) {
       "//ui/gfx/geometry",
     ]
     if (is_mac) {
-      deps += [ "//chrome/browser/magican/welcome" ]
+      deps += [
+        "//chrome/browser/magican/welcome",
+        "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
+      ]
     }
     if (is_win || is_mac || is_linux) {
       deps += [ "//chrome/browser/ui/views/scheduled_restart" ]
@@ -1540,6 +1543,7 @@ source_set("layout_constants") {
     "//base",
     "//chrome/browser/ui:ui_features",
     "//chrome/common:chrome_features",
+    "//chrome/common:magican_features",
     "//components/omnibox/common",
     "//ui/base",
     "//ui/base:features",
@@ -1933,6 +1937,7 @@ if (!is_android) {
     if (is_mac) {
       sources += [ "fullscreen_util_mac_browsertest.cc" ]
       deps += [
+        ":browser_init_state",
         ":fullscreen_util_mac",
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",

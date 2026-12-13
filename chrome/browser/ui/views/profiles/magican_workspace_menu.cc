@@ -88,6 +88,8 @@ base::DictValue Snapshot(const MenuOwner& owner,
       .Set("current", owner.session ? owner.session->workspace().id : "default")
       .Set("canGuest",
            profiles::IsGuestModeEnabled(*owner.window->GetProfile()))
+      // Only published after a successful CanUseRoster check.
+      .Set("canCircle", true)
       .Set("rows", std::move(rows));
 }
 
@@ -124,9 +126,10 @@ void FinishCreate(MenuOwner owner,
                   startup::WorkspaceMenuCreation created) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
       created.status != 201 || created.generation.empty()) {
-    std::move(reply).Run(Failed(created.status == 409
-                                    ? "That workspace name is unavailable."
-                                    : "Could not create the workspace."));
+    std::move(reply).Run(Failed(
+        created.status == 409
+            ? "That workspace name is unavailable."
+            : "Workspace creation failed. Check the name and try again."));
     return;
   }
   auto window = owner.window;
@@ -156,7 +159,9 @@ void StartCreate(MenuOwner owner,
                          std::move(body)),
           base::BindOnce(&FinishCreate, std::move(owner), document,
                          std::move(id), std::move(task_reply)))) {
-    std::move(refused_reply).Run(Failed("Could not queue workspace creation."));
+    std::move(refused_reply)
+        .Run(Failed("Workspace creation could not start. Try creating the "
+                    "workspace again."));
   }
 }
 
@@ -180,7 +185,9 @@ void InvokeMenu(MenuOwner owner,
                std::optional<WorkspaceRoster> roster) {
               if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
                   !roster || !CanUseRoster(owner, *roster)) {
-                std::move(reply).Run(Failed("Could not load workspaces."));
+                std::move(reply).Run(
+                    Failed("Workspaces could not load. Refresh the menu to try "
+                           "again."));
                 return;
               }
               std::move(reply).Run(Snapshot(owner, *roster));
@@ -237,10 +244,38 @@ void InvokeMenu(MenuOwner owner,
   }
   if (args.size() != 1 ||
       (*action != "close" && *action != "you" && *action != "devices-sync" &&
-       *action != "guest") ||
+       *action != "circle" && *action != "guest") ||
       (*action == "guest" &&
        !profiles::IsGuestModeEnabled(*owner.window->GetProfile()))) {
     std::move(reply).Run(Failed("That workspace action is unavailable."));
+    return;
+  }
+  if (*action == "circle") {
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window,
+        base::BindOnce(
+            [](MenuOwner owner, content::WeakDocumentPtr document,
+               WorkspaceMenuReply reply,
+               std::optional<WorkspaceRoster> roster) {
+              if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+                  !roster || !CanUseRoster(owner, *roster)) {
+                std::move(reply).Run(
+                    Failed("Workspace authorization is unavailable."));
+                return;
+              }
+              auto window = owner.window;
+              std::move(reply).Run(Success());
+              if (owner.widget) {
+                owner.widget->Close();
+              }
+              if (window) {
+                chrome::ShowMagicanWorkspaceSettings(
+                    window.get(),
+                    chrome::MagicanWorkspaceSettingsSection::kCircle);
+              }
+            },
+            std::move(owner), document, std::move(reply)));
     return;
   }
   const std::string selected = *action;
@@ -249,10 +284,12 @@ void InvokeMenu(MenuOwner owner,
   if (selected == "guest") {
     profiles::SwitchToGuestProfile();
   } else if (owner.window && selected != "close") {
-    chrome::ShowMagicanWorkspaceSettings(
-        owner.window.get(),
-        selected == "you" ? chrome::MagicanWorkspaceSettingsSection::kYou
-                          : chrome::MagicanWorkspaceSettingsSection::kDevices);
+    using Section = chrome::MagicanWorkspaceSettingsSection;
+    Section section = Section::kDevices;
+    if (selected == "you") {
+      section = Section::kYou;
+    }
+    chrome::ShowMagicanWorkspaceSettings(owner.window.get(), section);
   }
 }
 

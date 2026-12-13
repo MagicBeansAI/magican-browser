@@ -10,12 +10,12 @@
 #include "base/feature_list.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/magican/common/brand_mark.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/grit/chrome_unscaled_resources.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/renderer_context_menu/render_view_context_menu_proxy.h"
 #include "components/sessions/content/session_tab_helper.h"
@@ -23,16 +23,11 @@
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
-#include "skia/ext/image_operations.h"
 #include "ui/base/base_window.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
-#include "ui/base/resource/resource_bundle.h"
 #include "ui/color/color_id.h"
 #include "ui/gfx/geometry/rect.h"
-#include "ui/gfx/geometry/size.h"
-#include "ui/gfx/image/image_skia.h"
-#include "ui/gfx/image/image_skia_operations.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
@@ -45,16 +40,7 @@ namespace magican::menus {
 
 namespace {
 
-constexpr int kStarDip = 16;
-
-ui::ImageModel StarIcon() {
-  // Cocoa's legacy context-menu scheme only shows raster icons.
-  return ui::ImageModel::FromImageSkia(
-      gfx::ImageSkiaOperations::CreateResizedImage(
-          *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
-              IDR_MAGICAN_THREAD_STAR_LIGHT),
-          skia::ImageOperations::RESIZE_BEST, gfx::Size(kStarDip, kStarDip)));
-}
+constexpr int kActionIconSize = 16;
 
 bool UsableProfile(content::BrowserContext* context) {
   const auto* profile = Profile::FromBrowserContext(context);
@@ -159,7 +145,8 @@ ui::ImageModel ActionIconFor(ContextMenuRow row) {
     case ContextMenuRow::kSeparator:
       return {};
   }
-  return ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon, kStarDip);
+  return ui::ImageModel::FromVectorIcon(*icon, ui::kColorMenuIcon,
+                                        kActionIconSize);
 }
 
 void FillTabFields(content::WebContents* contents, MenuClick& click) {
@@ -295,7 +282,7 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
       ask_document_ = frame->GetWeakDocumentPtr();
     }
   }
-  const ui::ImageModel star = StarIcon();
+  const ui::ImageModel star = MakeFrameBrandMark();
   if (layout.top_level_ask) {
     top_level_ask_ = true;
     proxy_->AddMenuItemWithIcon(

@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -18,8 +19,10 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -76,16 +79,47 @@ class AdmittedSettingsDocument final
 
 DOCUMENT_USER_DATA_KEY_IMPL(AdmittedSettingsDocument);
 
+#if BUILDFLAG(IS_MAC)
+// The standalone /loom page (not the rail document, which carries
+// `left-loom=1`) in a normal window. Checked after the workspace surfaces, so a
+// workspace window keeps its own admission.
+bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/loom" &&
+         url.query() != "left-loom=1" && !url.has_username() &&
+         !url.has_password() &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
+#endif
+
 std::optional<SettingsSurface> GetDocumentSurface(
     content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
   const auto& url = frame.GetLastCommittedURL();
+  if (chrome::IsPackagedWelcomeResumeUrl(url) &&
+      IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+      frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return SettingsSurface::kWelcomeResume;
+  }
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
     return startup::GetWorkspaceMenu(frame)
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
   }
-  return GetSettingsSurface(frame);
+  if (composer::IsLoomConversationHost(frame)) {
+    return SettingsSurface::kLoomConversation;
+  }
+  if (composer::IsPanelSearchConversationHost(frame)) {
+    return SettingsSurface::kPanelSearchConversation;
+  }
+  if (const auto surface = GetSettingsSurface(frame)) {
+    return surface;
+  }
+  if (IsLoomHandoffPage(frame)) {
+    return SettingsSurface::kLoomHandoff;
+  }
+  return std::nullopt;
 #else
   // Packaged Home can follow login or setup in the same document. Only
   // the drop-only object is admitted here. Its commands still recheck
@@ -143,10 +177,11 @@ class SettingsNavigationObserver final
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
 
 #if BUILDFLAG(IS_MAC)
-bool ResumeWelcomeForFeed(content::RenderFrameHost& frame) {
+bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
-      !chrome::IsPackagedMagicanUiUrl(url) || !chrome::IsMagicanFeedPath(url) ||
+      (!chrome::IsPackagedWelcomeResumeUrl(url) &&
+       !(chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url))) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return false;
   }
@@ -162,6 +197,33 @@ bool ResumeWelcomeForFeed(content::RenderFrameHost& frame) {
   }
   return welcome::ResumePackagedWelcomeWindow(
       *Profile::FromBrowserContext(frame.GetBrowserContext()));
+}
+
+// A packaged app page in the window's active tab asks the native Left Loom rail
+// to open on a conversation or room (the standalone /loom handing over to the
+// rail). No gesture is required, because the page asks as it loads, so the
+// request is limited to the active tab of an active normal window, never the
+// rail itself, and the window decides whether it has a rail to show.
+bool OpenLoomRoomFromPage(content::RenderFrameHost& frame,
+                          const std::string& session,
+                          const std::string& thread) {
+  const GURL& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
+      (url.path() == "/loom" && url.query() == "left-loom=1")) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      browser->IsDeleteScheduled() || !browser->GetWindow() ||
+      !browser->GetWindow()->IsActive() || !browser->GetTabStripModel() ||
+      browser->GetTabStripModel()->GetActiveWebContents() != contents) {
+    return false;
+  }
+  auto* window = BrowserWindow::FindBrowserWindowWithWebContents(contents);
+  return window && window->OpenLoomRoom(session, thread);
 }
 #endif
 
@@ -188,8 +250,11 @@ class ServerSettingsDocument final
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kWorkspaceMenu) {
+    const auto surface = GetDocumentSurface(render_frame_host());
+    if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kWelcomeResume ||
+        surface == SettingsSurface::kLoomHandoff ||
+        surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
     }
@@ -229,10 +294,101 @@ class ServerSettingsDocument final
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    const auto source = GetDocumentSurface(render_frame_host());
+    if (source == SettingsSurface::kLoomHandoff &&
+        command != "openLoomRoom") {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
+    if (source == SettingsSurface::kLoomConversation ||
+        source == SettingsSurface::kPanelSearchConversation) {
+      const std::string_view allowed_command =
+          source == SettingsSurface::kLoomConversation
+              ? "loomSelectConversation"
+              : "searchSelectConversation";
+      const auto* kind = args->FindString("kind");
+      const auto* id = args->FindString("id");
+      if (command != allowed_command || !kind || !id ||
+          args->size() != 2) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::SelectHostedConversation(
+          render_frame_host(), *kind, *id,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
     if (command == "openSetupWindow") {
-      const bool opened =
-          args->empty() && ResumeWelcomeForFeed(render_frame_host());
+      const bool opened = args->empty() &&
+                          ResumeWelcomeFromSetupSurface(render_frame_host());
       std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (source == SettingsSurface::kWelcomeResume) {
+      std::move(finish).Run(base::DictValue().Set("ok", false));
+      return;
+    }
+    if (command == "openLoomRoom") {
+      const auto* session = args->FindString("session");
+      const auto* thread = args->FindString("thread");
+      const bool shaped = args->size() == (session ? 1u : 0u) + (thread ? 1u : 0u);
+      const bool opened =
+          shaped && OpenLoomRoomFromPage(render_frame_host(),
+                                         session ? *session : std::string(),
+                                         thread ? *thread : std::string());
+      std::move(finish).Run(base::DictValue().Set("ok", opened));
+      return;
+    }
+    if (command == "feedOpenComposerMode") {
+      const auto* mode = args->FindString("mode");
+      using Mode = magican::mojom::ComposerMode;
+      const std::optional<Mode> parsed =
+          !mode ? std::nullopt
+          : *mode == "go"    ? std::optional<Mode>(Mode::kGo)
+          : *mode == "do"    ? std::optional<Mode>(Mode::kDo)
+          : *mode == "teach" ? std::optional<Mode>(Mode::kTeach)
+                             : std::nullopt;
+      if (!parsed || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::RequestComposerMode(
+          render_frame_host(), *parsed,
+          base::BindOnce(
+              [](SettingsReply reply, bool accepted) {
+                std::move(reply).Run(base::DictValue().Set("ok", accepted));
+              },
+              std::move(finish)));
+      return;
+    }
+    if (command == "feedReplyConversation" || command == "feedQuickStart" ||
+        command == "feedOpenDraft") {
+      const bool starter = command == "feedQuickStart";
+      const bool draft = command == "feedOpenDraft";
+      const auto* value =
+          args->FindString(draft ? "text" : starter ? "mode" : "sessionId");
+      if (!value || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      auto complete = base::BindOnce(
+          [](SettingsReply reply, bool accepted) {
+            std::move(reply).Run(base::DictValue().Set("ok", accepted));
+          },
+          std::move(finish));
+      if (draft) {
+        composer::OpenFeedDraft(render_frame_host(), *value, std::move(complete));
+      } else if (starter) {
+        composer::OpenFeedQuickStart(render_frame_host(), *value,
+                                     std::move(complete));
+      } else {
+        composer::ReplyToFeedConversation(render_frame_host(), *value,
+                                          std::move(complete));
+      }
       return;
     }
 #endif

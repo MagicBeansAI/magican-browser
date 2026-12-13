@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_BROWSER_VIEW_H_
 
+#include <stdint.h>
+
 #include <map>
 #include <memory>
 #include <optional>
@@ -116,6 +118,7 @@ class MagicanNotifiersView;
 class LeftLoomCoordinator;
 enum class LeftLoomDocumentEvent;
 namespace em {
+class EmTabHelper;
 class MagicanSelectionControls;
 }
 }
@@ -292,7 +295,6 @@ class BrowserView : public BrowserWindow,
   enum class LeftLoomFocusResult {
     kShown,
     kHostUnavailable,
-    kNoReservedRail,
     kCannotShowNow,
   };
   LeftLoomFocusResult FocusLeftLoom();
@@ -300,7 +302,10 @@ class BrowserView : public BrowserWindow,
   bool OpenThisPageNotifiers(const gfx::Rect& anchor_in_screen);
   static bool ShouldUseLoomFallback(LeftLoomFocusResult result);
   bool IsLeftLoomRailReserved() const override;
+  bool HasReadyLeftLoom() const;
   bool CanReplyFromComposer(const content::WebContents& contents) const override;
+  bool OpenLoomRoom(const std::string& session,
+                    const std::string& thread) override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();
@@ -757,6 +762,10 @@ class BrowserView : public BrowserWindow,
 
   // content::WebContentsObserver:
   void TitleWasSet(content::NavigationEntry* entry) override;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void DidStartNavigation(
+      content::NavigationHandle* navigation_handle) override;
+#endif
   void DidFinishNavigation(
       content::NavigationHandle* navigation_handle) override;
 
@@ -940,6 +949,8 @@ class BrowserView : public BrowserWindow,
   // as to what tabs are affected.
   void RevealTopContainerIfNeeded();
 
+  bool CanOpenMagicanTabOverview() const;
+  void OpenMagicanTabOverview();
   void OnVerticalTabStripModeChanged(
       tabs::VerticalTabStripStateController* controller);
 
@@ -977,13 +988,19 @@ class BrowserView : public BrowserWindow,
   void ShowComposerPageInfo();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
+  magican::em::EmTabHelper* ActiveNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
 #endif
 #endif
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
+#if BUILDFLAG(IS_MAC)
+  void OnMagicanStartupStateChanged(uintptr_t profile_key, bool auth_lost);
+  void UpdateMagicanAccountChrome();
+#endif
   bool DismissLeftRailPeekForEscape();
   void ApplyLeftLoomDefault(const GURL& active_url);
+  void MaybeHandoffStandaloneLoom();
   bool RestoreLeftLoomDock();
   void RememberLeftLoomDock();
   bool IsMagicanPanelOnLeft() const;
@@ -1309,6 +1326,8 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
+  base::CallbackListSubscription notifiers_excerpt_subscription_;
+  base::CallbackListSubscription notifiers_ear_prefs_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;
@@ -1335,6 +1354,10 @@ class BrowserView : public BrowserWindow,
   std::optional<int> left_loom_resize_start_;
   bool left_loom_dock_chosen_ = false;
   bool left_loom_lite_mode_ = false;
+#if BUILDFLAG(IS_MAC)
+  uint64_t magican_startup_listener_ = 0;
+  bool magican_account_chrome_hidden_ = false;
+#endif
   raw_ptr<VerticalTabStripBackgroundBlurBackdrop>
       vertical_tab_strip_background_blur_backdrop_ = nullptr;
 

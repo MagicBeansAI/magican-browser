@@ -4,6 +4,21 @@
 
 module magican.mojom;
 
+enum NotifiersEarLoudness {
+  kQuiet,
+  kGraded,
+  kBold,
+};
+
+// What the Ear is doing on the active tab. The composer's capture strip reads
+// it; the Ear helper owns the state and no one here records anything.
+enum NotifiersCaptureState {
+  kStopped,
+  kRecording,
+  kOwnTab,
+  kPaused,
+};
+
 struct NotifiersGeometry {
   uint32 revision;
   int32 width;
@@ -11,6 +26,10 @@ struct NotifiersGeometry {
   int32 max_dropdown_height;
   bool presentation;
   bool ear_listening;
+  NotifiersEarLoudness ear_loudness = kGraded;
+  // Bound or restoring Workspace windows cannot use the shared profile grant.
+  bool profile_publishers_allowed;
+  NotifiersCaptureState capture_state = kStopped;
 };
 
 enum NotifiersCommand {
@@ -19,9 +38,30 @@ enum NotifiersCommand {
   kDismiss,
 };
 
+// Optional point in the Notifiers document's viewport DIP space. It is valid
+// only with the geometry revision carried by this save receipt.
+struct NotifiersExcerptOrigin {
+  int32 x;
+  int32 y;
+};
+
+// Only returned to the admitted Notifiers document after a user action.
+// Callers must validate the lease before and after any scoped request.
+struct NotifiersPageContext {
+  uint32 revision;
+  string lease;
+  string url;
+  string canonical_url;
+  string og_url;
+};
+
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
   OnCommand(NotifiersCommand command, int32 anchor_x);
+  OnExcerptSaved(string excerpt_id,
+                 int32 source_tab,
+                 uint32 revision,
+                 NotifiersExcerptOrigin? origin);
 };
 
 interface NotifiersHost {
@@ -29,4 +69,10 @@ interface NotifiersHost {
   Subscribe(pending_remote<NotifiersClient> client);
   SetHitRegions(uint32 revision, array<int32> coordinates);
   OpenReader(uint32 revision);
+  OpenPageInfo(uint32 revision);
+  OpenAppPath(uint32 revision, string path);
+  SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
+  PauseEar(uint32 revision);
+  ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
+  ValidatePageContext(uint32 revision, string lease) => (bool current);
 };

@@ -70,6 +70,14 @@ TEST(DesktopDutiesTest, OrbTrayUsesTheSignedWindowAndItsCapabilities) {
   EXPECT_EQ(*request->body.FindString("lease"), "orb-lease");
   EXPECT_EQ(request->body.FindBool("expected"), true);
 
+  auto composer_snapshot = snapshot.Clone();
+  composer_snapshot.Set("visibility_locked", true);
+  queue->SetOrbTrayStatus(&composer_snapshot, /*talk_ready=*/false,
+                          /*wake_owned=*/true,
+                          /*can_change_wake_preference=*/true);
+  EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
+                                    "orb-lease", true));
+
   queue->Disconnect();
   EXPECT_FALSE(GetOrbTrayStatus());
   EXPECT_FALSE(TriggerOrbTrayAction(OrbTrayAction::kToggleVisibility,
@@ -273,6 +281,54 @@ TEST(DesktopDutiesTest, RefusedBrowserAssistPreservesPreviousGenerate) {
   ASSERT_TRUE(probe);
   ASSERT_TRUE(probe->FindString("contextText"));
   EXPECT_EQ("previous context", *probe->FindString("contextText"));
+}
+
+TEST(DesktopDutiesTest, AssistRetryReplacesProbeOnlyAfterCurrentHelperAck) {
+  content::BrowserTaskEnvironment tasks;
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  PublishDesktopDutyQueue(queue);
+  base::ScopedClosureRunner cleanup(
+      base::BindOnce(&PublishDesktopDutyQueue, nullptr));
+  const std::string presentation = queue->BeginAssistPresentation();
+  ASSERT_TRUE(queue->InstallAssistProbe(
+      presentation, base::DictValue().Set("state", "admission-failed")));
+
+  for (bool accepted : {false, true}) {
+    const auto retry = MakeAssistGenerateEvent(
+        "invoke_contextual_assist_action", queue->SurfaceLease(true),
+        presentation, base::Uuid::GenerateRandomV4().AsLowercaseString(),
+        kAssistRetryAction, "active", "");
+    ASSERT_TRUE(retry);
+    DispatchDesktopAssistEvent(
+        *retry,
+        base::BindOnce([](base::DictValue probe, std::string action,
+                          std::string, std::string, AssistValidity current,
+                          AssistGenerateReply reply) {
+          const auto* state = probe.FindString("state");
+          ASSERT_TRUE(state);
+          EXPECT_EQ(*state, "admission-failed");
+          EXPECT_EQ(action, kAssistRetryAction);
+          ASSERT_TRUE(current.Run());
+          std::move(reply).Run(AssistOutcome{
+              base::DictValue().Set("retry_target", base::DictValue()),
+              {},
+              base::DictValue().Set("state", "selection"),
+              std::move(current)});
+        }));
+    tasks.RunUntilIdle();
+
+    auto complete = queue->Take();
+    ASSERT_TRUE(complete);
+    EXPECT_EQ(complete->method, kAssistComplete);
+    ASSERT_TRUE(complete->authorize_data_reply.Run());
+    EXPECT_FALSE(queue->TakeAssistRequest(*retry));
+    std::move(complete->reply)
+        .Run({200, base::DictValue().Set("accepted", accepted)});
+    auto current = queue->CurrentAssistProbe(presentation);
+    ASSERT_TRUE(current && current->FindString("state"));
+    EXPECT_EQ(*current->FindString("state"),
+              accepted ? "selection" : "admission-failed");
+  }
 }
 
 TEST(DesktopDutiesTest, BrowserAssistCanSucceedAfterItsQueueDeadline) {

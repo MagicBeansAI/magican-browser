@@ -203,6 +203,15 @@ std::pair<std::string, std::string> TraceRequestKey(
   return {session_id, request_id ? *request_id : std::string()};
 }
 
+// An attention item id is an opaque token; anything else is no link.
+bool IsPendingItemId(std::string_view value) {
+  return !value.empty() && value.size() <= 128 &&
+         std::ranges::all_of(value, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' ||
+                  c == '.' || c == ':';
+         });
+}
+
 }  // namespace
 
 LanePresentation::LanePresentation() = default;
@@ -2200,7 +2209,14 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
       FindOptional(params, "handoffTargetId");
   const base::Value* submission_request_id =
       FindOptional(params, "submissionRequestId");
-  if ((escalation && !escalation->is_string()) ||
+  // X2 names the field pending_item_id; the other fields are camelCase, so
+  // both spellings are read and an empty or unsafe id is simply no link.
+  const base::Value* pending_item_id = FindOptional(params, "pendingItemId");
+  if (!pending_item_id) {
+    pending_item_id = FindOptional(params, "pending_item_id");
+  }
+  if ((pending_item_id && !pending_item_id->is_string()) ||
+      (escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string()) ||
       (control_request_id && !control_request_id->is_string()) ||
       (handoff_target_id && !handoff_target_id->is_string()) ||
@@ -2235,6 +2251,9 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
         !submission_request_id->GetString().empty()) {
       lane_status.submission_request_id =
           submission_request_id->GetString();
+    }
+    if (pending_item_id && IsPendingItemId(pending_item_id->GetString())) {
+      lane_status.pending_item_id = pending_item_id->GetString();
     }
     if (host_->AcceptsLaneStatus(lane_status)) {
       host_->registry().observers().SetStatus(std::move(lane_status));

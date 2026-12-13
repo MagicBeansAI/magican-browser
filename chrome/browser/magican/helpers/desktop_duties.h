@@ -105,6 +105,7 @@ struct OrbTrayStatus {
   std::string lease;
   std::string status;
   bool visible = false;
+  bool visibility_locked = false;
   bool paused = false;
   bool armed = false;
   bool can_talk = false;
@@ -202,6 +203,8 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool InstallAssistProbe(std::string_view presentation,
                           std::optional<base::DictValue> probe);
   bool IsAssistCurrent(std::string_view presentation);
+  std::optional<base::DictValue> CurrentAssistProbe(
+      std::string_view presentation);
   std::optional<base::DictValue> TakeAssistRequest(const Message& event);
   void FinishAssistRequest(std::string_view presentation);
   void DismissAssist(std::string_view presentation);

@@ -385,6 +385,12 @@ void MultiContentsView::OnSwap() {
   delegate_->ReverseWebContents();
 }
 
+void MultiContentsView::OnResetResize() {
+  CHECK(IsInSplitView());
+  delegate_->ResizeWebContents(split_tabs::SplitTabVisualData().split_ratio(),
+                               /*done_resizing=*/true);
+}
+
 void MultiContentsView::SetTargetContentBounds(
     std::optional<TargetContentBounds> target_content_bounds) {
   if (target_content_bounds_ == target_content_bounds) {

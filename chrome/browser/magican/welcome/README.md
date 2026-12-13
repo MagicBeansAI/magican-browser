@@ -78,3 +78,9 @@ For the Decision Engine setup step, `continueStep` may carry the bounded
 loopback engine with the browser-owned setup session. The selected engine
 authorizes the setup revision and provider. Replies expose status and
 provider choices without key values.
+
+The Own Reach registrar guide can read the selected Cloudflare zone through
+`setup.readRegistrarZone({ token, zone_name })`. This is a gesture-bound POST to
+the selected loopback engine's administrator-only Cloudflare token preflight.
+It sends only the zone and the candidate read token, holds neither in the
+browser broker, and uses the same document and engine-route fence as setup.

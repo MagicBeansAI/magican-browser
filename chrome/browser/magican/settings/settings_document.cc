@@ -1389,6 +1389,18 @@ std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk) {
 
   VoiceArming arming;
   arming.armed_on_battery = armed_on_battery;
+  std::string composer_shortcut = *arming.composer_shortcut;
+  if (ApplyString(*doc, &composer_shortcut, "general",
+                  "quick_overlay_shortcut") &&
+      composer_shortcut.size() <= 128) {
+    arming.composer_shortcut = std::move(composer_shortcut);
+  } else {
+    arming.composer_shortcut.reset();
+  }
+  if (!ApplyString(*doc, &arming.orb_shortcut, "orb", "hotkey") ||
+      arming.orb_shortcut.size() > 128) {
+    arming.orb_shortcut.clear();
+  }
   const bool gesture_on =
       hand == OptionHand::kLeft || hand == OptionHand::kRight;
   if (wake_enabled && !phrase.empty()) {
