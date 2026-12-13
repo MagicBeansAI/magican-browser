@@ -110,6 +110,10 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
@@ -589,6 +593,8 @@ class ComposerDocument final
                           SetThreadTabFollowCallback reply) override;
   void ReleaseThreadTab(const std::string& id) override;
   void ReadPageContext(ReadPageContextCallback reply) override;
+  void ReadTapeExecution(const std::string& tab_revision,
+                         ReadTapeExecutionCallback reply) override;
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -1484,6 +1490,34 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
       *source, base::BindOnce(&ComposerDocument::SamplePageMetadata,
                               weak_factory_.GetWeakPtr(), std::move(reply),
                               tab_revision_.ToString(), std::move(authority)));
+}
+
+void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
+                                         ReadTapeExecutionCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (session && !session->IsPanel() && session->IsInteractive() &&
+      session->browser && !session->browser->IsDeleteScheduled() && source &&
+      tab_revision == tab_revision_.ToString() &&
+      CanSharePageContext(*source) &&
+      LiveFeedAuthority(*session->browser).has_value()) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
+    auto* host = automation::GetBrowserAutomationHost();
+    if (tab && tab->IsVisible() && host && host->HasControlConnection()) {
+      auto& registry = host->registry();
+      const auto lane = registry.LaneOf(tab->GetHandle().raw_value());
+      if (lane && registry.RunIsOpen(*lane)) {
+        const auto* status = registry.observers().GetStatus(*lane);
+        if (status && !status->execution_id.empty()) {
+          std::move(reply).Run(status->execution_id);
+          return;
+        }
+      }
+    }
+  }
+#endif
+  std::move(reply).Run(std::string());
 }
 
 void ComposerDocument::ArmSelection(const std::string& tab_revision,
