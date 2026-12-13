@@ -285,6 +285,54 @@ static syncer::UniquePosition MakeRandomPosition() {
 
 }  // namespace
 
+TEST(BookmarkModelMergerTest, StagesReadableReplacementWithoutEditingLocal) {
+  TestBookmarkModelView model;
+  const GURL local_url("https://local.example/");
+  const base::Uuid local_uuid =
+      model.underlying_model()
+          ->AddURL(model.bookmark_bar_node(), 0, u"Local", local_url)
+          ->uuid();
+  const auto check_staged = [&](bool include_bookmark, bool missing_root,
+                                bool orphan) {
+    syncer::UpdateResponseDataList updates;
+    updates.push_back(CreateBookmarkBarNodeUpdateData());
+    auto other = CreateBookmarkBarNodeUpdateData();
+    other.entity.id = "other";
+    other.entity.server_defined_unique_tag = syncer::kOtherBookmarksTag;
+    updates.push_back(std::move(other));
+    if (!missing_root) {
+      auto mobile = CreateBookmarkBarNodeUpdateData();
+      mobile.entity.id = "mobile";
+      mobile.entity.server_defined_unique_tag = syncer::kSyncedBookmarksTag;
+      updates.push_back(std::move(mobile));
+    }
+    if (include_bookmark) {
+      updates.push_back(CreateUpdateResponseData(
+          local_uuid, orphan ? base::Uuid::GenerateRandomV4() : BookmarkBarUuid(),
+          "Remote", "https://remote.example/", /*is_folder=*/false,
+          MakeRandomPosition()));
+    }
+    testing::NiceMock<favicon::MockFaviconService> favicon_service;
+    auto tracker = SyncedBookmarkTracker::CreateEmpty(sync_pb::DataTypeState());
+    BookmarkModelMerger staged(std::move(updates), &model, &favicon_service,
+                               tracker.get());
+    return staged.HasReadableStagedSnapshot(/*require_bookmarks=*/true);
+  };
+
+  EXPECT_TRUE(check_staged(/*include_bookmark=*/true, /*missing_root=*/false,
+                           /*orphan=*/false));
+  EXPECT_FALSE(check_staged(/*include_bookmark=*/false, /*missing_root=*/false,
+                            /*orphan=*/false));
+  EXPECT_FALSE(check_staged(/*include_bookmark=*/true, /*missing_root=*/true,
+                            /*orphan=*/false));
+  EXPECT_FALSE(check_staged(/*include_bookmark=*/true, /*missing_root=*/false,
+                            /*orphan=*/true));
+  const bookmarks::BookmarkNode* local = model.GetNodeByUuid(local_uuid);
+  ASSERT_TRUE(local);
+  EXPECT_EQ(local_url, local->url());
+  EXPECT_EQ(u"Local", local->GetTitle());
+}
+
 TEST(BookmarkModelMergerTest, ShouldMergeLocalAndRemoteModels) {
   const std::u16string kFolder1Title = u"folder1";
   const std::u16string kFolder2Title = u"folder2";

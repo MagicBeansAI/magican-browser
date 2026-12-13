@@ -61,6 +61,15 @@ class BookmarkSyncService : public KeyedService {
   virtual base::WeakPtr<syncer::DataTypeControllerDelegate>
   GetBookmarkSyncControllerDelegate(favicon::FaviconService* favicon_service);
 
+  using JoinDisposition = BookmarkDataTypeProcessor::JoinDisposition;
+  using JoinResult = BookmarkDataTypeProcessor::JoinResult;
+
+  // Called by the native join owner before enabling the bookmarks datatype.
+  bool PrepareInitialBookmarkJoin(
+      JoinDisposition disposition,
+      base::RepeatingCallback<bool()> is_current,
+      base::OnceCallback<void(JoinResult)> result);
+
   // Returns true if sync metadata is being tracked. This means sync is enabled
   // and the initial download of data is completed, which implies that the
   // relevant BookmarkModel already reflects remote data. Note however that this

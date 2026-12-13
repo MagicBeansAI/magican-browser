@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include "base/logging.h"
@@ -498,16 +500,16 @@ BookmarkModelMerger::BookmarkModelMerger(
       favicon_service_(favicon_service),
       bookmark_tracker_(bookmark_tracker),
       remote_updates_size_(updates.size()),
-      remote_forest_(BuildRemoteForest(std::move(updates), bookmark_tracker)),
-      uuid_to_match_map_(
-          FindGuidMatchesOrReassignLocal(remote_forest_, bookmark_model_)) {
+      expected_staged_nodes_(std::ranges::count_if(
+          updates, [](const UpdateResponseData& update) {
+            return !update.entity.is_deleted() &&
+                   update.entity.server_defined_unique_tag !=
+                       syncer::DataTypeToProtocolRootTag(syncer::BOOKMARKS);
+          })),
+      remote_forest_(BuildRemoteForest(std::move(updates), bookmark_tracker)) {
   CHECK(bookmark_tracker_->IsEmpty());
   CHECK(favicon_service);
   CHECK(bookmark_model);
-  CHECK(bookmark_model->bookmark_bar_node());
-  CHECK(bookmark_model->mobile_node());
-  CHECK(bookmark_model->other_node());
-
   int num_updates_in_forest = 0;
   for (const auto& [server_defined_unique_tag, root] : remote_forest_) {
     num_updates_in_forest += 1 + CountRemoteTreeNodeDescendantsForUma(root);
@@ -518,8 +520,42 @@ BookmarkModelMerger::BookmarkModelMerger(
 
 BookmarkModelMerger::~BookmarkModelMerger() = default;
 
-void BookmarkModelMerger::Merge() {
+bool BookmarkModelMerger::HasReadableStagedSnapshot(
+    bool require_bookmarks) const {
+  if (remote_forest_.size() != 3 ||
+      !remote_forest_.contains(syncer::kBookmarkBarTag) ||
+      !remote_forest_.contains(syncer::kOtherBookmarksTag) ||
+      !remote_forest_.contains(syncer::kSyncedBookmarksTag) ||
+      (require_bookmarks && expected_staged_nodes_ <= remote_forest_.size())) {
+    return false;
+  }
+
+  std::vector<const RemoteTreeNode*> pending;
+  for (const auto& entry : remote_forest_) {
+    pending.push_back(&entry.second);
+  }
+  std::unordered_set<std::string_view> ids;
+  while (!pending.empty()) {
+    const RemoteTreeNode* node = pending.back();
+    pending.pop_back();
+    const std::string& id = node->entity().id;
+    if (id.empty() || !ids.insert(id).second) {
+      return false;
+    }
+    for (const auto& child : node->children()) {
+      pending.push_back(&child);
+    }
+  }
+  return ids.size() == expected_staged_nodes_;
+}
+
+void BookmarkModelMerger::Merge(bool migrate_legacy_bookmarks) {
   TRACE_EVENT0("sync", "BookmarkModelMerger::Merge");
+  CHECK(bookmark_model_->bookmark_bar_node());
+  CHECK(bookmark_model_->mobile_node());
+  CHECK(bookmark_model_->other_node());
+  uuid_to_match_map_ =
+      FindGuidMatchesOrReassignLocal(remote_forest_, bookmark_model_);
 
   // Algorithm description:
   // Match up the roots and recursively do the following:
@@ -572,7 +608,8 @@ void BookmarkModelMerger::Merge() {
     bookmark_tracker_->SetBookmarksReuploaded();
   }
 
-  if (base::FeatureList::IsEnabled(
+  if (migrate_legacy_bookmarks &&
+      base::FeatureList::IsEnabled(
           switches::kSyncMigrateBookmarksWithoutClientTagHash)) {
     for (const auto& [server_defined_unique_tag, root] : remote_forest_) {
       const bookmarks::BookmarkNode* permanent_folder =

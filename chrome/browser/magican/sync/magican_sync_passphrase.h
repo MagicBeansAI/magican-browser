@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
+#include "chrome/browser/magican/sync/magican_sync_key.h"
 
 class Profile;
 
@@ -45,6 +46,17 @@ void CreateSyncKey(Profile& profile,
                    base::OnceCallback<void(std::optional<std::string>)> reply);
 // Stores the key from a sync code typed on another Mac. False for a malformed
 // code, or when this Mac already holds a key for the sync profile.
+// Paired Welcome only. Persist the already verified key without enabling
+// user types. An existing, identical key can be reused but never replaced.
+void InstallVerifiedPairedSyncKey(Profile& profile,
+                                  std::string_view sync_profile_id,
+                                  const SyncKey& key,
+                                  base::OnceCallback<void(bool)> reply);
+
+// Temporarily admit BOOKMARKS after the bookmark processor has been armed.
+// The durable pending-join pref keeps user types off on restart.
+void AllowStagedBookmarkSync(Profile& profile, bool allow);
+
 void JoinWithSyncCode(Profile& profile,
                       std::string_view code,
                       base::OnceCallback<void(bool)> reply);

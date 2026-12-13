@@ -1,0 +1,314 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/welcome/paired_sync_join.h"
+
+#include <algorithm>
+#include <utility>
+
+#include "base/base64.h"
+#include "base/files/file_path.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/time/time.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/magican/credential/credential_mac.h"
+#include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/browser/magican/iroh/pipe_supervisor.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
+#include "components/sync/model/crypto/key_derivation_params.h"
+#include "components/sync/nigori/required_passphrase_verifier_impl.h"
+#include "components/sync/protocol/sync.pb.h"
+
+namespace magican::welcome {
+namespace {
+
+constexpr size_t kMaxPairedSyncOfferBytes = 4096;
+constexpr size_t kMaxPairedNigoriBytes = 512 * 1024;
+constexpr char kPairedSyncPath[] = "/api/magician/v2/browser-sync/";
+
+credential::OutboundHttp PairedSyncRequest(
+    const edge::EdgeSyncPipeAccess& access,
+    std::string method,
+    std::string path) {
+  credential::OutboundHttp request;
+  request.method = std::move(method);
+  request.url = access.lease->effective_origin().Resolve(path).spec();
+  request.headers = {{"Authorization", "Bearer " + access.bearer},
+                     {"X-Magician-Device-Id", access.device_id}};
+  return request;
+}
+
+bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
+  return access.lease && access.lease->IsLive() &&
+         access.lease->effective_origin().SchemeIs("http") &&
+         access.lease->effective_origin().host() == "127.0.0.1";
+}
+
+}  // namespace
+
+std::optional<base::DictValue> FetchPairedSyncOffer(
+    edge::EdgeSyncPipeAccess access,
+    std::optional<base::DictValue> offered) {
+  if (!HasLivePairedOrigin(access)) {
+    return std::nullopt;
+  }
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  constexpr char kOffersPath[] = "/api/magician/v2/browser-sync/join-offer";
+  if (offered) {
+    const auto* profile = offered->FindDict("profile");
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    const auto* label = profile ? profile->FindString("label") : nullptr;
+    const auto* workspace = offered->FindString("workspace_label");
+    const auto* binding = offered->FindDict("binding");
+    if (!id || !sync::IsValidSyncProfileId(*id) || !label || !workspace ||
+        !binding) {
+      return std::nullopt;
+    }
+    auto body = base::WriteJson(base::DictValue()
+                                    .Set("binding", binding->Clone())
+                                    .Set("profile_label", *label)
+                                    .Set("workspace_label", *workspace));
+    if (!body) {
+      return std::nullopt;
+    }
+    auto write = PairedSyncRequest(access, "POST",
+                                   kPairedSyncPath + *id + "/confirm-binding");
+    write.headers.emplace_back("Content-Type", "application/json");
+    write.has_body = true;
+    write.body = std::move(*body);
+    auto reply = transport->Send(write);
+    if (!reply.has_value() || reply->status != 204 || !access.lease->IsLive()) {
+      return std::nullopt;
+    }
+  }
+  auto reply = transport->Send(PairedSyncRequest(access, "GET", kOffersPath));
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > kMaxPairedSyncOfferBytes ||
+      !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  auto current = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  if (offered && current) {
+    const auto* original = offered->FindDict("profile");
+    const auto* saved = current->FindDict("profile");
+    const auto* original_binding = offered->FindDict("binding");
+    const auto* saved_binding = current->FindDict("binding");
+    const auto* original_id = original ? original->FindString("id") : nullptr;
+    const auto* saved_id = saved ? saved->FindString("id") : nullptr;
+    if (!original_id || !saved_id || *original_id != *saved_id ||
+        !original_binding || !saved_binding ||
+        *original_binding != *saved_binding ||
+        !saved->FindBool("confirmed").value_or(false)) {
+      return std::nullopt;
+    }
+  }
+  return current;
+}
+
+std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
+    const Profile& owner,
+    const base::DictValue& offer,
+    const edge::EdgeSyncPipeAccess& access) {
+  const auto* principal = offer.FindString("principal");
+  const auto* workspace = offer.FindString("workspace_id");
+  const auto* binding = offer.FindDict("binding");
+  const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+  const auto* slot = offer.FindDict("profile");
+  const auto* id = slot ? slot->FindString("id") : nullptr;
+  if (!g_browser_process || !g_browser_process->local_state() ||
+      !g_browser_process->profile_manager() || !principal ||
+      principal->empty() || principal->find('/') != std::string::npos ||
+      !workspace || !set || set->empty() ||
+      set->find('/') != std::string::npos || !id ||
+      !sync::IsValidSyncProfileId(*id) ||
+      !slot->FindBool("confirmed").value_or(false)) {
+    return std::nullopt;
+  }
+  auto* manager = g_browser_process->profile_manager();
+  const auto& mappings = g_browser_process->local_state()->GetDict(
+      prefs::kMagicanWorkspaceProfiles);
+  const auto owner_directory = owner.GetPath().BaseName().AsUTF8Unsafe();
+  const std::string personal_key = *principal + "/personal";
+  const auto* mapped_owner = mappings.FindString(personal_key);
+  const auto* owner_entry =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+          owner.GetPath());
+  if (owner.GetPath().DirName() != manager->user_data_dir() || !owner_entry ||
+      owner_entry->IsMagicanSignInSet() || owner_entry->IsSigninRequired() ||
+      (mapped_owner && *mapped_owner != owner_directory)) {
+    return std::nullopt;
+  }
+  const bool personal = *set == "personal";
+  const std::string key = *principal + "/" + *set;
+  const auto* mapped = mappings.FindString(key);
+  if (!personal && (!mapped || !mapped_owner)) {
+    return std::nullopt;
+  }
+  const auto directory = mapped ? *mapped : owner_directory;
+  const auto relative = base::FilePath::FromUTF8Unsafe(directory);
+  if (relative.empty() || relative != relative.BaseName() ||
+      relative.ReferencesParent() || directory == "." ||
+      std::ranges::any_of(mappings, [&](const auto& entry) {
+        return entry.second.is_string() &&
+               ((entry.first != key && entry.second.GetString() == directory) ||
+                (entry.first != personal_key &&
+                 entry.second.GetString() == owner_directory));
+      })) {
+    return std::nullopt;
+  }
+  const auto* target_entry =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+          manager->user_data_dir().Append(relative));
+  const auto* imported = g_browser_process->local_state()
+                             ->GetDict(prefs::kMagicanLegacyWorkspaceImports)
+                             .FindDict(directory);
+  const auto* imported_key =
+      imported ? imported->FindString("mapping_key") : nullptr;
+  const bool dedicated =
+      target_entry && (target_entry->IsMagicanSignInSet() ||
+                       (imported_key && *imported_key == key));
+  if (!target_entry || target_entry->IsSigninRequired() ||
+      dedicated == personal) {
+    return std::nullopt;
+  }
+
+  return PairedBookmarkTarget{*id, key, directory, personal,
+                              base::DictValue()
+                                  .Set("server", access.lease->server_id())
+                                  .Set("peer", access.lease->peer_node_id())
+                                  .Set("device", access.device_id)
+                                  .Set("workspace", *workspace)
+                                  .Set("mapping", key)
+                                  .Set("binding", binding->Clone())
+                                  .Set("sync_profile", *id)};
+}
+
+namespace {
+
+// This operation authorizes membership for the exact confirmed slot. It does
+// not touch local sync settings or send the passphrase to the engine.
+bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
+                         const base::DictValue& offered) {
+  const auto* profile = offered.FindDict("profile");
+  const auto* id = profile ? profile->FindString("id") : nullptr;
+  const auto* binding = offered.FindDict("binding");
+  if (!id || !sync::IsValidSyncProfileId(*id) || !binding ||
+      !profile->FindBool("confirmed").value_or(false) ||
+      !HasLivePairedOrigin(access)) {
+    return false;
+  }
+  auto body = base::WriteJson(*binding);
+  if (!body) {
+    return false;
+  }
+  auto request = PairedSyncRequest(access, "POST",
+                                   kPairedSyncPath + *id + "/join-verified");
+  request.has_body = true;
+  request.headers.emplace_back("Content-Type", "application/json");
+  request.body = std::move(*body);
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  const auto reply = transport->Send(request);
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > kMaxPairedSyncOfferBytes ||
+      !HasLivePairedOrigin(access)) {
+    return false;
+  }
+  const auto joined =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* joined_id = joined ? joined->FindString("id") : nullptr;
+  const auto* joined_binding =
+      joined ? joined->FindDict("sign_in_binding") : nullptr;
+  return joined_id && *joined_id == *id && joined_binding &&
+         *joined_binding == *binding &&
+         joined->FindBool("joined").value_or(false);
+}
+
+}  // namespace
+
+VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
+                                            base::DictValue offered,
+                                            sync::SyncKey key) {
+  using State = VerifiedPairedSyncCode::State;
+  if (!AdmitPairedSyncJoin(access, offered)) {
+    return {};
+  }
+
+  // A fresh NIGORI-only read obtains exactly the encrypted keybag Chromium
+  // checks on sync startup. No bookmark or other user data is requested.
+  sync_pb::ClientToServerMessage message;
+  message.set_share("");
+  message.set_message_contents(sync_pb::ClientToServerMessage::GET_UPDATES);
+  auto* updates = message.mutable_get_updates();
+  updates->set_need_encryption_key(false);
+  auto* marker = updates->add_from_progress_marker();
+  marker->set_data_type_id(
+      syncer::GetSpecificsFieldNumberFromDataType(syncer::NIGORI));
+  marker->set_token("");
+  const auto& profile_id = *offered.FindDict("profile")->FindString("id");
+  auto request = PairedSyncRequest(access, "POST",
+                                   kPairedSyncPath + profile_id + "/command/");
+  request.has_body = true;
+  request.headers.emplace_back("Content-Type", "application/octet-stream");
+  if (!message.SerializeToString(&request.body)) {
+    return {};
+  }
+
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  const auto reply = transport->Send(request);
+  sync_pb::ClientToServerResponse response;
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > kMaxPairedNigoriBytes ||
+      !HasLivePairedOrigin(access) || !response.ParseFromString(reply->body) ||
+      response.error_code() != sync_pb::SyncEnums::SUCCESS ||
+      !response.has_get_updates() ||
+      response.get_updates().entries_size() != 1 ||
+      response.get_updates().changes_remaining() != 0) {
+    return {};
+  }
+  const auto& entry = response.get_updates().entries(0);
+  const auto& specifics = entry.specifics().nigori();
+  if (entry.deleted() || !entry.specifics().has_nigori() ||
+      specifics.passphrase_type() !=
+          sync_pb::NigoriSpecifics::CUSTOM_PASSPHRASE ||
+      !specifics.has_encryption_keybag()) {
+    return {};
+  }
+  auto derivation = syncer::KeyDerivationParams::CreateForPbkdf2();
+  switch (specifics.custom_passphrase_key_derivation_method()) {
+    case sync_pb::NigoriSpecifics::UNSPECIFIED:
+    case sync_pb::NigoriSpecifics::PBKDF2_HMAC_SHA1_1003:
+      break;
+    case sync_pb::NigoriSpecifics::SCRYPT_8192_8_11: {
+      std::string salt;
+      if (!base::Base64Decode(specifics.custom_passphrase_key_derivation_salt(),
+                              &salt) ||
+          salt.empty() || salt.size() > 64) {
+        return {};
+      }
+      derivation =
+          syncer::KeyDerivationParams::CreateForScrypt(std::move(salt));
+      break;
+    }
+    default:
+      return {};
+  }
+  syncer::RequiredPassphraseVerifierImpl verifier(
+      std::move(derivation), specifics.encryption_keybag());
+  return verifier.IsValidDecryptionPassphrase(sync::SyncKeyToPassphrase(key))
+             ? VerifiedPairedSyncCode{State::kVerified, key}
+             : VerifiedPairedSyncCode{State::kWrongCode, std::nullopt};
+}
+
+}  // namespace magican::welcome

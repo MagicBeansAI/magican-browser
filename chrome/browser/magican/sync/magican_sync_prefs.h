@@ -40,6 +40,12 @@ inline constexpr char kSyncBookmarksPref[] = "magican.sync.bookmarks";
 inline constexpr char kSyncTabsPref[] = "magican.sync.tabs";
 inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
 
+// An exact paired join waiting for an explicit, staged bookmark merge.
+inline constexpr char kPairedBookmarkJoinPref[] =
+    "magican.sync.paired_bookmark_join";
+inline constexpr char kResumePairedBookmarkJoinPref[] =
+    "magican.sync.resume_paired_bookmark_join";
+
 inline constexpr char kRouteLocal[] = "local";
 inline constexpr char kRoutePipe[] = "pipe";
 
