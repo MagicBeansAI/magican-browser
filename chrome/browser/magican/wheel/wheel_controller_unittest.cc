@@ -538,6 +538,34 @@ TEST_F(WheelControllerTest, RunningWithoutResumeEchoRepausesOnce) {
   EXPECT_FALSE(controller_.AgentRevision(kTab));
 }
 
+TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
+  OpenLane();
+  connected_ = true;
+  LaneStatus peer;
+  peer.lane = kLane;
+  peer.execution_id = "execution";
+  peer.status = LaneRunStatus::kRunning;
+  peer.peer = "Asha's MacBook";
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
+
+  // The owner's ask outranks the peer.
+  peer.status = LaneRunStatus::kWaitingUser;
+  peer.escalation = "loop_detected";
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
+
+  // Taking over wins too, and clears the name with the peer's driver.
+  peer.status = LaneRunStatus::kRunning;
+  peer.escalation = std::nullopt;
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  controller_.TakeWheelOnUserInput(kTab);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kYou);
+  EXPECT_EQ(Read(kTab).peer_name, std::string());
+}
+
 TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {
   OpenLane();
   connected_ = true;

@@ -19,6 +19,16 @@ WheelStripInput Driving() {
   return input;
 }
 
+TEST(WheelStripModelTest, PeerHoldsTheWheelAndOffersTakeOver) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "A peer has the wheel");
+  EXPECT_EQ(decision.detail, "Another device or person drives this tab.");
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_EQ(decision.action_enabled, decision.disabled_reason.empty());
+}
+
 TEST(WheelStripModelTest, HiddenWithoutPhase3OrAProvider) {
   WheelStripInput input = Driving();
   input.wheel_ui_enabled = false;

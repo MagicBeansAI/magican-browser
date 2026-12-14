@@ -165,6 +165,11 @@ class WheelStripView::PositionView : public views::LabelButton {
       case WheelDriver::kNeedsYou:
         target_position_ = 0.5f;
         break;
+      case WheelDriver::kPeer:
+        // Another driver at the far end, like Magican: the wheel is held
+        // away from the person watching.
+        target_position_ = 1.f;
+        break;
     }
     start_position_ = displayed_position_;
     settle_.Stop();

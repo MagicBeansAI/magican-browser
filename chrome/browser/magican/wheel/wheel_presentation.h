@@ -146,6 +146,11 @@ class WheelChipView : public views::View,
   void SetPurpose(std::optional<TabPurposeLabel> purpose);
   const std::optional<TabPurposeLabel>& purpose() const { return purpose_; }
 
+  // The peer's name while a peer drives: it replaces the static Peer label
+  // so the chip shows who drives, not an icon alone. Empty restores the
+  // static label.
+  void SetPeerName(const std::u16string& peer_name);
+
   // The label the visible chip paints, or empty when it paints none.
   std::u16string GetLabelForTesting() const;
 
@@ -252,6 +257,7 @@ class WheelChipView : public views::View,
   std::optional<WheelDriver> driver_;
   bool recording_ = false;
   std::optional<TabPurposeLabel> purpose_;
+  std::u16string peer_name_;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   // Measured once per driver change; layout asks for it often.
