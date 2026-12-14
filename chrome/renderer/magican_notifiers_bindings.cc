@@ -194,6 +194,7 @@ void NotifiersBindings::OnDestruct() {
 void NotifiersBindings::Reset() {
   weak_factory_.InvalidateWeakPtrs();
   listener_.Reset();
+  geometry_revision_.reset();
   client_.reset();
   host_.reset();
   context_.Reset();
@@ -253,6 +254,7 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> listener;
     if (args->GetNext(&listener)) {
       listener_.Reset(args->isolate(), listener);
+      geometry_revision_.reset();
       client_.reset();
       host_->Subscribe(client_.BindNewPipeAndPassRemote());
     }
@@ -398,6 +400,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   }
   base::DictValue state;
   state.Set("type", "geometry");
+  geometry_revision_ = geometry->revision;
   state.Set("revision", static_cast<double>(geometry->revision));
   state.Set("width", geometry->width);
   state.Set("height", geometry->height);
@@ -464,7 +467,12 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
   event.Set("type", "command");
   switch (command) {
     case mojom::NotifiersCommand::kOpenThisPage:
+      // The native Glance control opens only the page it addressed.
+      if (geometry_revision_ != revision) {
+        return;
+      }
       event.Set("command", "openThisPage");
+      event.Set("revision", static_cast<double>(revision));
       break;
     case mojom::NotifiersCommand::kOpenUrgent:
       event.Set("command", "openUrgent");

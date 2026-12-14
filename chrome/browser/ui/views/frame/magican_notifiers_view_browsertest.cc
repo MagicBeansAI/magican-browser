@@ -143,6 +143,13 @@ class MagicanNotifiersViewTestApi {
   static void Click(MagicanNotifiersView& view, const gfx::Point& point) {
     view.OnMousePressAt(point);
   }
+
+  static void DeliverThisPageCommand(MagicanNotifiersView& view,
+                                     int anchor_x,
+                                     uint32_t revision) {
+    view.command_observers_.Notify(mojom::NotifiersCommand::kOpenThisPage,
+                                   anchor_x, revision, std::string());
+  }
 };
 
 }  // namespace magican
@@ -264,7 +271,8 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           if (state.type === 'command') {
             window.resolveNotifiersCommand(state.command === 'openRunsItem'
               ? state.pendingItemId + ':' + state.revision
-              : state.command === 'openEar' || state.command === 'openRuns'
+              : state.command === 'openEar' || state.command === 'openRuns' ||
+                  state.command === 'openThisPage'
                 ? state.command + ':' + state.anchorX + ':' + state.revision
                 : state.command + ':' + state.anchorX);
             return;
@@ -282,9 +290,14 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(560, 10)));
 
+  // A delayed Glance command from a previous page cannot win over the
+  // current revision; both messages pass through the real renderer binding.
+  ASSERT_GT(overlay.revision(), 0u);
+  magican::MagicanNotifiersViewTestApi::DeliverThisPageCommand(
+      overlay, 590, overlay.revision() - 1);
   ASSERT_TRUE(overlay.SendCommand(
       magican::mojom::NotifiersCommand::kOpenThisPage, 600));
-  EXPECT_EQ("openThisPage:600",
+  EXPECT_EQ("openThisPage:600:" + std::to_string(overlay.revision()),
             content::EvalJs(contents, "window.notifiersCommand",
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
