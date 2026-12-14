@@ -28,6 +28,10 @@ class Supervisor {
   // Empty for an unpackaged run. The bundled copy stays the install source;
   // Keep/Uninstall acts on the managed copy and never edits the bundle.
   static base::FilePath DeviceWakeModelDirectory();
+  // True only for a complete, plain (link-free inside and on every
+  // ancestor) wake model directory. Shared by inventory, runtime and
+  // removal so a partial or linked tree is never armed or deleted.
+  static bool IsUsableWakeModelDirectory(const base::FilePath& model);
   // The directory the wake detector runs: the managed copy while a complete
   // one is installed, else the packaged bundle directory.
   static base::FilePath EffectiveWakeModelDirectory();

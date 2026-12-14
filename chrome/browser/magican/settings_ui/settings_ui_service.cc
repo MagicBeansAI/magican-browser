@@ -3497,10 +3497,12 @@ base::DictValue UninstallWakeModel() {
 
 void RunVoiceSettingsVerb(content::RenderFrameHost& frame,
                           base::DictValue args,
+                          bool require_activation,
                           base::OnceCallback<base::DictValue()> verb,
                           SettingsReply reply) {
   if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
-      Pending().normal >= kMaxPendingOperations) {
+      Pending().normal >= kMaxPendingOperations ||
+      (require_activation && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
@@ -3682,19 +3684,19 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           base::DictValue args,
                           SettingsReply reply) {
   if (name == "getWakeModelInventory") {
-    RunVoiceSettingsVerb(frame, std::move(args),
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/false,
                          base::BindOnce(&ReadWakeModelInventory),
                          std::move(reply));
     return;
   }
   if (name == "installWakeModel") {
-    RunVoiceSettingsVerb(frame, std::move(args),
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/true,
                          base::BindOnce(&InstallWakeModel),
                          std::move(reply));
     return;
   }
   if (name == "uninstallWakeModel") {
-    RunVoiceSettingsVerb(frame, std::move(args),
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/true,
                          base::BindOnce(&UninstallWakeModel),
                          std::move(reply));
     return;

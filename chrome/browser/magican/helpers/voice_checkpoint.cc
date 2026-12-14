@@ -368,7 +368,7 @@ bool VoiceCheckpoint::ArmWake(const Request& request) {
   if (!managed.empty()) {
     base::ScopedBlockingCall blocking(FROM_HERE,
                                       base::BlockingType::MAY_BLOCK);
-    if (base::PathExists(managed)) {
+    if (Supervisor::IsUsableWakeModelDirectory(managed)) {
       params.Set("model_dir", managed.AsUTF8Unsafe());
     }
   }

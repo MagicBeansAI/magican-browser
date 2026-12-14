@@ -68,13 +68,21 @@ bool UsableManagedWakeModel(std::string_view directory) {
       directory.find('\0') != std::string_view::npos) {
     return false;
   }
-  const base::FilePath model(std::string(directory));
-  if (!model.IsAbsolute() || model.ReferencesParent() || base::IsLink(model) ||
+  const base::FilePath model{std::string(directory)};
+  if (!model.IsAbsolute() || model.ReferencesParent() ||
       !base::DirectoryExists(model)) {
     return false;
   }
-  return base::PathExists(model.Append("am").Append("final.mdl")) &&
-         base::PathExists(model.Append("conf").Append("model.conf"));
+  for (base::FilePath parent = model; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+  }
+  const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
+  const base::FilePath model_config = model.Append("conf").Append("model.conf");
+  return !base::IsLink(acoustic_model) && !base::IsLink(model_config) &&
+         base::PathExists(acoustic_model) && base::PathExists(model_config);
 }
 
 bool ValidLease(std::string_view lease) {

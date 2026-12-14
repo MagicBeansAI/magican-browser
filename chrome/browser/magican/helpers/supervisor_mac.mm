@@ -2228,6 +2228,10 @@ base::FilePath Supervisor::DeviceWakeModelDirectory() {
   return user_data.Append("WakeModel");
 }
 
+bool Supervisor::IsUsableWakeModelDirectory(const base::FilePath& model) {
+  return WakeModelTreeUsable(model);
+}
+
 base::FilePath Supervisor::EffectiveWakeModelDirectory() {
   const base::FilePath managed = DeviceWakeModelDirectory();
   if (!managed.empty() && WakeModelTreeUsable(managed)) {
@@ -2268,10 +2272,16 @@ bool Supervisor::InstallDeviceWakeModel() {
 bool Supervisor::UninstallDeviceWakeModel() {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const base::FilePath managed = DeviceWakeModelDirectory();
-  // Refuse a link so the recursive delete cannot escape into user data.
-  if (managed.empty() || base::IsLink(managed) ||
-      !base::PathExists(managed)) {
+  // Only remove the validated plain managed directory, never a linked leaf
+  // or a tree reached through a linked ancestor.
+  if (managed.empty() || !base::DirectoryExists(managed)) {
     return false;
+  }
+  for (base::FilePath parent = managed; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
   }
   return base::DeletePathRecursively(managed) &&
          !base::PathExists(managed);
