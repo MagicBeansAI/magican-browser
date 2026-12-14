@@ -99,7 +99,6 @@ class MagicanShellController : public ProfileManagerObserver,
   bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
   void AddVoiceChordMapping(base::DictValue& mapping) const;
-  void AddVoiceChordMapping(base::DictValue& mapping) const;
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
   // Launch Services. Opens it now when the shell has its profile; during
@@ -411,7 +410,6 @@ bool OpenOrbTool(helpers::DesktopOrbTool tool);
 bool CanOpenNotchRuns(const Profile* launch_profile);
 bool OpenNotchRuns(const Profile* launch_profile);
 void AddComposerShortcutMapping(base::DictValue& mapping);
-void AddVoiceChordMapping(base::DictValue& mapping);
 void AddVoiceChordMapping(base::DictValue& mapping);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's

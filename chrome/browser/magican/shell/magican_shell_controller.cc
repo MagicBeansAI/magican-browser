@@ -451,6 +451,7 @@ class MagicanShellController::HotkeyRegistrar
   base::OneShotTimer hold_;
   base::OneShotTimer release_watchdog_;
 #endif
+  Kind kind_ = Kind::kComposer;
   const raw_ptr<MagicanShellController> controller_;
   bool registered_ = false;
 #if BUILDFLAG(IS_LINUX)
@@ -773,6 +774,11 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(&MagicanShellController::ApplySavedComposerShortcut,
                           weak_factory_.GetWeakPtr()));
 #endif
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetVoiceChordsObserver(base::BindRepeating(
+      &MagicanShellController::ApplySavedVoiceChords,
+      weak_factory_.GetWeakPtr()));
+#endif
   TrayItem quick_automate(
       TraySlot::kQuickAutomate, kQuickAutomateLabel,
       base::BindRepeating(&MagicanShellController::ShowQuickBox,
@@ -1080,6 +1086,38 @@ void MagicanShellController::ApplySavedComposerShortcut(
 }
 #endif
 
+void MagicanShellController::ApplySavedVoiceChords(
+    std::optional<ui::Accelerator> voice_note,
+    std::optional<ui::Accelerator> live_ptt) {
+  // The hold-to-talk chord needs a key release the global accelerator
+  // listener does not deliver; its registration lands with the bar
+  // gesture channel, so only the Voice note press is registered today.
+  voice_note_dictating_ = false;
+  voice_note_registrar_ =
+      voice_note && !voice_note->IsEmpty()
+          ? std::make_unique<HotkeyRegistrar>(
+                this, *voice_note, HotkeyRegistrar::Kind::kVoiceNote)
+          : nullptr;
+}
+
+void MagicanShellController::OnVoiceNoteChord() {
+  if (!quick_box_) {
+    return;
+  }
+  // The Voice note is the panel's own dictate (a decision of 14 Dec):
+  // press opens the panel and starts recording, pressing again stops it
+  // and leaves the transcription in the quick chat as a draft, never
+  // sent.
+  if (!quick_box_->IsShowing()) {
+    quick_box_->Show();
+  }
+  quick_box_->SendComposerGesture(
+      voice_note_dictating_ ? mojom::ComposerFocusReason::kDictateStop
+                            : mojom::ComposerFocusReason::kDictateStart);
+  voice_note_dictating_ = !voice_note_dictating_;
+}
+#endif
+
 void MagicanShellController::AddComposerShortcutMapping(
     base::DictValue& mapping) const {
   const bool active = hotkey_registrar_ && hotkey_registrar_->registered();
@@ -1097,6 +1135,22 @@ void MagicanShellController::AddComposerShortcutMapping(
     mapping.Set("composer_shortcut_note", composer_shortcut_note_);
   }
 #endif
+}
+
+void MagicanShellController::AddVoiceChordMapping(
+    base::DictValue& mapping) const {
+  const bool voice_note_active =
+      voice_note_registrar_ && voice_note_registrar_->registered();
+  mapping.Set("voice_note_active", voice_note_active);
+  if (voice_note_active) {
+    mapping.Set(
+        "voice_note_binding",
+        base::UTF16ToUTF8(voice_note_chord_.GetShortcutText()));
+  }
+  // The live hold-to-talk chord registers with the bar gesture channel
+  // (a decision of 14 Dec); until it lands, the row reports the saved
+  // chord from the config and no active binding.
+  mapping.Set("live_ptt_active", false);
 }
 
 void MagicanShellController::RebuildMenu() {
@@ -1929,6 +1983,12 @@ void MagicanShellController::OpenInTab(const GURL& url) {
 void AddComposerShortcutMapping(base::DictValue& mapping) {
   if (auto* controller = GetShellController()) {
     controller->AddComposerShortcutMapping(mapping);
+  }
+}
+
+void AddVoiceChordMapping(base::DictValue& mapping) {
+  if (auto* controller = GetShellController()) {
+    controller->AddVoiceChordMapping(mapping);
   }
 }
 
