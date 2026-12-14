@@ -1054,12 +1054,42 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
                              from_wheel));
 }
 
+void BrowserAutomationHost::SetLessonTapeScope(
+    const std::string& execution_id,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  if (!wheel_controller_) {
+    return;
+  }
+  std::optional<TabKey> lesson_tab;
+  if (const auto lane = wheel_controller_->LaneForExecution(execution_id)) {
+    for (TabKey tab : registry_.OwnedTabs(*lane)) {
+      auto* contents = ContentsFor(tab);
+      auto* tab_iface = contents ? tabs::TabInterface::MaybeGetFromContents(
+                                       contents)
+                                 : nullptr;
+      if (tab_iface && tab_iface->IsActive() && tab_iface->IsVisible() &&
+          !magican::NoAiTab(contents)) {
+        lesson_tab = tab;
+        break;
+      }
+    }
+  }
+  if (!lesson_tab) {
+    wheel_controller_->SetLessonTapeScope(std::nullopt);
+    return;
+  }
+  wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
+      *lesson_tab, execution_id, lesson_id, tab_revision});
+}
+
 bool BrowserAutomationHost::RecordLessonClick(
     const wheel::LessonTapeScope& scope,
     const std::string& lane,
     const std::string& request_id) {
-  if (!HasControlConnection() || request_id.empty() || lane.empty() ||
-      lane.size() > 128 || scope.execution_id.empty() ||
+  if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
+      !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
+      lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
       scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
       scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
       scope.tab_revision.size() > 256) {

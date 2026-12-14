@@ -611,13 +611,18 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
   EXPECT_TRUE(clicks.empty());
 
   controller_.SetLessonTapeScope(
-      LessonTapeScope{"execution", "lesson-1", "rev-7"});
+      LessonTapeScope{kTab, "execution", "lesson-1", "rev-7"});
   controller_.NotifyLessonUserClick(kTab, start);
   ASSERT_EQ(1u, clicks.size());
   EXPECT_EQ("lane", clicks[0].lane);
   EXPECT_EQ("lesson-1", clicks[0].scope.lesson_id);
   EXPECT_EQ("rev-7", clicks[0].scope.tab_revision);
+  EXPECT_EQ(kTab, clicks[0].scope.tab);
   EXPECT_FALSE(clicks[0].request_id.empty());
+
+  // A sibling tab owned by the same execution is not the lesson tab.
+  controller_.NotifyLessonUserClick(kOtherTab, start + base::Milliseconds(50));
+  EXPECT_EQ(1u, clicks.size());
 
   // Repeat clicks inside the 250 ms window collapse to one frame.
   controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(100));
@@ -626,20 +631,30 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
   ASSERT_EQ(2u, clicks.size());
   EXPECT_NE(clicks[0].request_id, clicks[1].request_id);
 
+  // A primary-document navigation invalidates the lesson scope until the
+  // shell binds the new document revision.
+  controller_.TabDocumentChanged(kTab);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(400));
+  EXPECT_EQ(2u, clicks.size());
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{kTab, "execution", "lesson-1", "rev-8"});
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(400));
+  ASSERT_EQ(3u, clicks.size());
+
   // A new execution on the lane is not the scoped lesson.
   Push("next-execution", LaneRunStatus::kRunning);
-  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(600));
-  EXPECT_EQ(2u, clicks.size());
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(700));
+  EXPECT_EQ(3u, clicks.size());
 
   // Setting the new scope resets the throttle window.
   controller_.SetLessonTapeScope(
-      LessonTapeScope{"next-execution", "lesson-1", "rev-7"});
-  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(600));
-  EXPECT_EQ(3u, clicks.size());
+      LessonTapeScope{kTab, "next-execution", "lesson-1", "rev-8"});
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(700));
+  EXPECT_EQ(4u, clicks.size());
 
   controller_.SetLessonTapeScope(std::nullopt);
-  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(1000));
-  EXPECT_EQ(3u, clicks.size());
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(1100));
+  EXPECT_EQ(4u, clicks.size());
 }
 
 }  // namespace

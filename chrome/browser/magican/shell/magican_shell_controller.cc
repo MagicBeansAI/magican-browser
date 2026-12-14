@@ -28,6 +28,7 @@
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
@@ -1930,11 +1931,11 @@ void MagicanShellController::SyncLessonTapeScope(
     return;
   }
   if (!step) {
-    host->wheel_controller()->SetLessonTapeScope(std::nullopt);
+    host->SetLessonTapeScope("", "", "");
     return;
   }
-  host->wheel_controller()->SetLessonTapeScope(wheel::LessonTapeScope{
-      step->execution_id, step->lesson_id, step->tab_revision});
+  host->SetLessonTapeScope(step->execution_id, step->lesson_id,
+                           step->tab_revision);
 }
 
 void AddComposerShortcutMapping(base::DictValue& mapping) {

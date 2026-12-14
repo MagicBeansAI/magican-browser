@@ -36,6 +36,7 @@ struct WheelController::Entry : base::RefCounted<Entry> {
   bool available = false;
   bool user_hold = false;
   uint64_t run_epoch = 0;
+  uint64_t document_generation = 0;
   WheelSnapshot snapshot;
   base::RepeatingCallbackList<void(WheelSnapshot)> changed;
 
@@ -94,6 +95,12 @@ void WheelController::TabAvailable(TabKey tab) {
 
 void WheelController::TabDocumentChanged(TabKey tab, bool replaced_contents) {
   InvalidateResumeForTab(tab);
+  if (auto it = tabs_.find(tab); it != tabs_.end()) {
+    ++it->second->document_generation;
+  }
+  if (lesson_scope_ && lesson_scope_->tab == tab) {
+    lesson_scope_.reset();
+  }
   if (replaced_contents) {
     ClearHandoffForTab(tab);
   }
@@ -106,6 +113,9 @@ void WheelController::TabClosed(TabKey tab) {
   if (it == tabs_.end()) {
     return;
   }
+  if (lesson_scope_ && lesson_scope_->tab == tab) {
+    lesson_scope_.reset();
+  }
   it->second->available = false;
   InvalidateResumeForTab(tab);
   ClearHandoffForTab(tab);
@@ -115,6 +125,7 @@ void WheelController::TabClosed(TabKey tab) {
 }
 
 void WheelController::ClearTabs() {
+  lesson_scope_.reset();
   for (auto& [lane, run] : runs_) {
     run.RetireExecution();
     run.terminal = true;
@@ -272,6 +283,14 @@ bool WheelController::HasUserHold(TabKey tab) const {
 
 void WheelController::SetLessonTapeScope(
     std::optional<LessonTapeScope> scope) {
+  if (scope) {
+    const auto it = tabs_.find(scope->tab);
+    if (scope->tab == 0 || it == tabs_.end()) {
+      scope.reset();
+    } else {
+      scope->document_generation = it->second->document_generation;
+    }
+  }
   if (scope == lesson_scope_) {
     return;
   }
@@ -279,12 +298,28 @@ void WheelController::SetLessonTapeScope(
   last_lesson_click_at_ = base::TimeTicks();
 }
 
+std::optional<std::string> WheelController::LaneForExecution(
+    std::string_view execution_id) const {
+  for (const auto& [lane, run] : runs_) {
+    if (run.execution_id == execution_id) {
+      return lane;
+    }
+  }
+  return std::nullopt;
+}
+
 void WheelController::SetLessonClickCallback(LessonClickCallback callback) {
   lesson_click_callback_ = std::move(callback);
 }
 
 void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
-  if (!lesson_scope_ || lesson_click_callback_.is_null()) {
+  if (!lesson_scope_ || lesson_scope_->tab != tab ||
+      lesson_click_callback_.is_null()) {
+    return;
+  }
+  const auto it = tabs_.find(tab);
+  if (it == tabs_.end() ||
+      it->second->document_generation != lesson_scope_->document_generation) {
     return;
   }
   const auto lane = registry_->LaneOf(tab);
@@ -460,6 +495,9 @@ void WheelController::OnLaneRunOpened(const std::string& lane) {
 void WheelController::OnLaneRunEnded(const std::string& lane) {
   if (auto it = runs_.find(lane); it != runs_.end()) {
     it->second.RetireExecution();
+  }
+  if (lesson_scope_ && registry_->LaneOf(lesson_scope_->tab) == lane) {
+    lesson_scope_.reset();
   }
   RefreshLane(lane);
 }

@@ -137,6 +137,9 @@ class BrowserAutomationHost : public AutomationHost,
   wheel::WheelController* wheel_controller() {
     return wheel_controller_.get();
   }
+  void SetLessonTapeScope(const std::string& execution_id,
+                          const std::string& lesson_id,
+                          const std::string& tab_revision);
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   bool IsTabVisible(TabKey tab) const override;
   int ComposerBottomInset(TabKey tab) const override;

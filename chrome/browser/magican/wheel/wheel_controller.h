@@ -32,9 +32,11 @@ namespace magican::wheel {
 // matching execution are recorded as redacted Tape rows (no coordinates,
 // page text, or screenshots).
 struct LessonTapeScope {
+  automation::TabKey tab = 0;
   std::string execution_id;
   std::string lesson_id;
   std::string tab_revision;
+  uint64_t document_generation = 0;
 
   bool operator==(const LessonTapeScope&) const = default;
 };
@@ -96,6 +98,8 @@ class WheelController final : public WheelStateProvider,
       const std::string& lane,
       const std::string& request_id)>;
   void SetLessonTapeScope(std::optional<LessonTapeScope> scope);
+  std::optional<std::string> LaneForExecution(
+      std::string_view execution_id) const;
   void SetLessonClickCallback(LessonClickCallback callback);
   // Records one owner click on an owned tab of the scoped lesson execution,
   // coalescing repeat clicks within 250 ms.
