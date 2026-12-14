@@ -575,6 +575,19 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kNone, /*has_pending_action=*/false));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, true, true));
+  // A user-gesture commit followed by a passive document, entry or URL change
+  // before the posted task runs must not spend the earlier gesture.
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(false, true, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, false, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, true, false));
+}
+
 TEST(MagicanSidePanelCoordinatorTest, EarSettingsFallbackUsesAdmittedSurface) {
 #if BUILDFLAG(IS_MAC)
   EXPECT_EQ(GURL("chrome://magican-settings/#browser"),

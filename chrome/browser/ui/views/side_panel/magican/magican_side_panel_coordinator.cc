@@ -885,11 +885,19 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // Steer before the fragment restore so a #focus-left-loom request is seen
   // before UpdateTabFragment clears it. Neither task loads from inside this
   // callback.
+  content::RenderFrameHost* committed_frame =
+      navigation_handle->GetRenderFrameHost();
+  const auto* committed_entry =
+      web_contents()->GetController().GetLastCommittedEntry();
+  const GURL committed_url = web_contents()->GetLastCommittedURL();
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
                      weak_factory_.GetWeakPtr(),
-                     navigation_handle->HasUserGesture()));
+                     committed_frame ? committed_frame->GetWeakDocumentPtr()
+                                     : content::WeakDocumentPtr(),
+                     committed_entry ? committed_entry->GetUniqueID() : 0,
+                     committed_url, navigation_handle->HasUserGesture()));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
@@ -1262,14 +1270,32 @@ bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
          !has_pending_action;
 }
 
+// static
+bool MagicanSidePanelCoordinator::IsCurrentPanelCommit(bool same_document,
+                                                       bool same_entry,
+                                                       bool same_url) {
+  return same_document && same_entry && same_url;
+}
+
 void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
+    content::WeakDocumentPtr document,
+    int entry_unique_id,
+    const GURL& committed_url,
     bool user_initiated) {
   content::WebContents* contents = web_contents();
   if (!UsesFloorChat() || !contents) {
     return;
   }
+  const auto* frame = contents->GetPrimaryMainFrame();
+  const auto* entry = contents->GetController().GetLastCommittedEntry();
+  if (!IsCurrentPanelCommit(
+          frame && document.AsRenderFrameHostIfValid() == frame,
+          entry && entry->GetUniqueID() == entry_unique_id,
+          contents->GetLastCommittedURL() == committed_url)) {
+    return;
+  }
   const RetiredPanelSurface surface =
-      RetiredPanelSurfaceForUrl(GetUiOrigin(), contents->GetLastCommittedURL());
+      RetiredPanelSurfaceForUrl(GetUiOrigin(), committed_url);
   const bool has_pending_action =
       pending_ask_capture_ || pending_thread_action_ || omnibox_thread_draft_;
   if (!ShouldSteerRetiredPanelSurface(surface, has_pending_action)) {
@@ -1294,9 +1320,8 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   if (surface == RetiredPanelSurface::kFullPage) {
-    const GURL target = contents->GetLastCommittedURL();
-    if (IsAllowedNavigationUrl(GetUiOrigin(), target) &&
-        chrome::AddSelectedTabWithURL(browser_, target,
+    if (IsAllowedNavigationUrl(GetUiOrigin(), committed_url) &&
+        chrome::AddSelectedTabWithURL(browser_, committed_url,
                                       ui::PAGE_TRANSITION_LINK)) {
       panel->Close();
     }
