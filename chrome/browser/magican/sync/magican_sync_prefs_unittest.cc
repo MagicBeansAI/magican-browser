@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
+#include "base/functional/bind.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/sync/base/data_type.h"
@@ -61,7 +62,7 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   std::set<std::string> admitted;
   sync_preferences::TestingPrefServiceSyncable prefs;
   prefs.registry()->SetSyncableRegistrationCallback(base::BindRepeating(
-      [](std::set<std::string>* paths, std::string_view path) {
+      [](std::set<std::string>* paths, std::string_view path, uint32_t) {
         paths->insert(std::string(path));
       },
       &admitted));
