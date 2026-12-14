@@ -29,6 +29,14 @@ class Supervisor {
   using ComposerShortcutObserver =
       base::RepeatingCallback<void(std::optional<ui::Accelerator>, bool)>;
   static void SetComposerShortcutObserver(ComposerShortcutObserver observer);
+  // The Voice note and live hold-to-talk chords, observed the same way: an
+  // empty accelerator registers nothing, and nullopt reports a malformed
+  // saved chord (a decision of 14 Dec — the browser's own accelerator
+  // listener is their only consumer).
+  using VoiceChordsObserver = base::RepeatingCallback<
+      void(std::optional<ui::Accelerator> voice_note,
+           std::optional<ui::Accelerator> live_ptt)>;
+  static void SetVoiceChordsObserver(VoiceChordsObserver observer);
   virtual ~Supervisor() = default;
 
   // UI-sequence surface for the trusted This Mac hotkey settings.
