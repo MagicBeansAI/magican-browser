@@ -321,9 +321,7 @@ class MagicanPageMarksView : public views::View,
   void OnEvent(const ui::Event& event) override { SchedulePaint(); }
 
   void RefreshHumanMonitor() {
-    const bool human = wheel_driver_ &&
-        (*wheel_driver_ == magican::wheel::WheelDriver::kYou ||
-         *wheel_driver_ == magican::wheel::WheelDriver::kNeedsYou);
+    const bool human = wheel_driver_ == magican::wheel::WheelDriver::kYou;
     auto* widget = GetWidget();
     auto* contents = page_->web_contents();
     if (!human || !widget || !widget->IsActive() || !IsDrawn() ||
@@ -357,9 +355,7 @@ class MagicanPageMarksView : public views::View,
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
     auto* contents = page_->web_contents();
-    if (!wheel_driver_ ||
-        (*wheel_driver_ != magican::wheel::WheelDriver::kYou &&
-         *wheel_driver_ != magican::wheel::WheelDriver::kNeedsYou) ||
+    if (wheel_driver_ != magican::wheel::WheelDriver::kYou ||
         !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE ||
         !GetWidget() || !GetWidget()->IsActive() || !display::Screen::Get())
