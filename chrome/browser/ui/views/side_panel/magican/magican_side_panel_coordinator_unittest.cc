@@ -518,8 +518,8 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   for (const auto* path :
        {"/everyday-magic/ear?x=1", "/everyday-magic/earnest",
         "/everyday-magic", "/side-panel/thread", "/chat", "/live-work",
-        "/loom/"}) {
-    EXPECT_EQ(Surface::kNone,
+        "/loom/", "/settings"}) {
+    EXPECT_EQ(Surface::kFullPage,
               MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                   origin, origin.Resolve(path)))
         << path;
@@ -529,12 +529,21 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
                 origin, GURL("chrome-untrusted://other/side-panel")));
 
   const GURL development("http://localhost:5173");
-  EXPECT_EQ(Surface::kNone,
+  EXPECT_EQ(Surface::kEar,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 development, development.Resolve("/everyday-magic/ear")));
-  EXPECT_EQ(Surface::kNone,
+  EXPECT_EQ(Surface::kRuns,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 development, development.Resolve("/side-panel")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/loom")));
+  EXPECT_EQ(Surface::kFullPage,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/settings")));
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, GURL("http://localhost:5174/settings")));
 
   base::test::ScopedFeatureList disabled;
   disabled.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
@@ -555,6 +564,11 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kRuns, /*has_pending_action=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
       Surface::kEar, /*has_pending_action=*/true));
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kFullPage, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kFullPage, /*has_pending_action=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
       Surface::kLoom, /*has_pending_action=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(

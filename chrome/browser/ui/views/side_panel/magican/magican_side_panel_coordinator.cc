@@ -407,7 +407,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurface
 MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
     const GURL& ui_origin,
     const GURL& url) {
-  if (!chrome::PackagedMagicanFloorOwnsChat(ui_origin) ||
+  if (!chrome::MagicanFloorOwnsChat(ui_origin) ||
       !IsAllowedNavigationUrl(ui_origin, url)) {
     return RetiredPanelSurface::kNone;
   }
@@ -421,7 +421,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
   if (url.path() == kSidePanelPath || url.path() == "/side-panel/") {
     return RetiredPanelSurface::kRuns;
   }
-  return RetiredPanelSurface::kNone;
+  return RetiredPanelSurface::kFullPage;
 }
 
 // static
@@ -1257,7 +1257,8 @@ bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
     RetiredPanelSurface surface,
     bool has_pending_action) {
   return (surface == RetiredPanelSurface::kEar ||
-          surface == RetiredPanelSurface::kRuns) &&
+          surface == RetiredPanelSurface::kRuns ||
+          surface == RetiredPanelSurface::kFullPage) &&
          !has_pending_action;
 }
 
@@ -1280,8 +1281,9 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   explicit_ear_open_ = false;
-  // A restored or programmatically opened Runs/Ear panel gives its width back
-  // without popping a notifier at startup; the toolbar pills stay available.
+  // A restored or programmatically opened floor panel gives its width back
+  // without popping a notifier or tab at startup; the toolbar pills stay
+  // available.
   if (!user_initiated) {
     panel->Close();
     return;
@@ -1289,6 +1291,15 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
   if (surface == RetiredPanelSurface::kEar) {
     // As with Runs, do not discard the old view unless its replacement opens.
     if (ShowEverydayMagicEar()) panel->Close();
+    return;
+  }
+  if (surface == RetiredPanelSurface::kFullPage) {
+    const GURL target = contents->GetLastCommittedURL();
+    if (IsAllowedNavigationUrl(GetUiOrigin(), target) &&
+        chrome::AddSelectedTabWithURL(browser_, target,
+                                      ui::PAGE_TRANSITION_LINK)) {
+      panel->Close();
+    }
     return;
   }
   // Keep the existing Runs view until its replacement is actually open.

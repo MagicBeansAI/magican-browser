@@ -128,16 +128,23 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                           const GURL& url,
                                           bool allow_offline_ui);
 
-  enum class RetiredPanelSurface { kNone, kLoom, kEar, kRuns };
+  enum class RetiredPanelSurface {
+    kNone,
+    kLoom,
+    kEar,
+    kRuns,
+    kFullPage,
+  };
 
-  // On the packaged floor, classifies the Loom, Ear and Runs/Ambient surfaces
-  // whose home is outside the right panel. Non-floor hosts return kNone.
+  // On any floor host (packaged or development), classifies the Loom, Ear,
+  // Runs/Ambient and other full-page surfaces whose home is outside the right
+  // panel. Non-floor hosts return kNone.
   static RetiredPanelSurface RetiredPanelSurfaceForUrl(const GURL& ui_origin,
                                                        const GURL& url);
 
-  // On the packaged floor, Ear and Runs surfaces live in the floating
-  // notifiers (or a tab), including after a session restore. A pending Ask
-  // or Thread action keeps the panel open.
+  // On a floor host, Ear, Runs and other full-page surfaces live outside the
+  // right panel (in a notifier or a tab), including after a session restore.
+  // A pending Ask or Thread action keeps the panel open.
   static bool ShouldSteerRetiredPanelSurface(RetiredPanelSurface surface,
                                              bool has_pending_action);
 
@@ -306,8 +313,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // when that rail is reserved. Posted, never called from inside
   // DidFinishNavigation.
   void SteerPanelLoomToLeftRail();
-  // Closes a committed Ear or Runs/Ambient document out of the packaged right
-  // panel and, for an explicit gesture, hands it to its notifier or tab home.
+  // Closes a committed Ear, Runs/Ambient or other full-page document out of
+  // the floor right panel and, for an explicit gesture, hands it to its
+  // notifier or tab home.
   void SteerRetiredPanelSurface(bool user_initiated);
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
