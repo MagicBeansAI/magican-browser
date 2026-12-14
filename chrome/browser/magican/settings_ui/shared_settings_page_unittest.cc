@@ -149,6 +149,81 @@ TEST(SharedSettingsPageUrlTest, OnlyPackagedSetupCanResumeWelcome) {
   }
 }
 
+TEST(SharedSettingsPageUrlTest, FloorFocusAdmitsFeedAndChatFamilyOnly) {
+  // AU1.shell.F7 (focusBar): the packaged page's floor-focus request is
+  // admitted on the feed paths and the chat family, nowhere else. The path
+  // predicate is origin-independent, so the wrong-origin case exercises the
+  // full window gate (IsPackagedMagicanUiUrl + admitted path), matching
+  // ForegroundPackagedWindow. The feature gate is separate
+  // (PackagedMagicanFloorOwnsChat).
+  auto admitted_window = [](const GURL& url) {
+    return chrome::IsPackagedMagicanUiUrl(url) &&
+           chrome::IsMagicanFloorFocusPath(url);
+  };
+  for (const char* admitted : {
+           "chrome-untrusted://magican-app/",
+           "chrome-untrusted://magican-app/chat",
+           "chrome-untrusted://magican-app/chat/",
+           "chrome-untrusted://magican-app/t/team/chat",
+           "chrome-untrusted://magican-app/t/team/chat/",
+           "chrome-untrusted://magican-app/home",
+           "chrome-untrusted://magican-app/feed",
+       }) {
+    EXPECT_TRUE(admitted_window(GURL(admitted))) << admitted;
+  }
+  for (const char* refused : {
+           "chrome-untrusted://magican-app/settings",
+           "chrome-untrusted://magican-app/vibe",
+           "chrome-untrusted://magican-app/thread",
+           "chrome-untrusted://magican-app/t/team",
+           "chrome-untrusted://magican-app/t/team/other",
+           "chrome-untrusted://magican-app/t/team/extra/chat",
+           "chrome-untrusted://magican-app/t//chat",
+           "https://magican-app/chat",
+       }) {
+    EXPECT_FALSE(admitted_window(GURL(refused))) << refused;
+  }
+}
+
+TEST(SharedSettingsPageUrlTest, FeedToChatSameDocumentMoveKeepsFloorAdmission) {
+  // AU1.shell.F7: the packaged app is one document. The native feed-first
+  // focusBar survives the Feed install and the same-document move to /chat
+  // (the welcome copy no longer shadows it), so the frozen host keeps an
+  // admission that covers the chat family. The server fallback from the
+  // shadowed-settings route remains as defense; this predicate pair is its
+  // gate and must hold on every post-transition chat path.
+  const GURL feed("chrome-untrusted://magican-app/home");
+  EXPECT_TRUE(chrome::IsMagicanFeedPath(feed));
+  for (const char* chat : {
+           "chrome-untrusted://magican-app/chat",
+           "chrome-untrusted://magican-app/t/team/chat",
+       }) {
+    const GURL url(chat);
+    EXPECT_FALSE(chrome::IsMagicanFeedPath(url)) << chat;
+    EXPECT_TRUE(chrome::IsMagicanFloorFocusPath(url)) << chat;
+  }
+}
+
+TEST(SharedSettingsPageUrlTest,
+     NativeFocusBarCoversEveryPathTheWelcomeShadowServed) {
+  // AU1.shell.F7 r3: the welcome (feed) settings install preserves the
+  // feed-first host's native focusBar instead of overwriting it, which is
+  // only safe because every path the shadowed settings route used to serve
+  // (the feed paths) is also one the native admission admits. Pin that
+  // containment so a future feed-path change cannot silently drop a page
+  // the preserved native binding no longer reaches.
+  for (const char* feed : {
+           "chrome-untrusted://magican-app/home",
+           "chrome-untrusted://magican-app/home/",
+           "chrome-untrusted://magican-app/feed",
+           "chrome-untrusted://magican-app/feed/",
+       }) {
+    const GURL url(feed);
+    EXPECT_TRUE(chrome::IsMagicanFeedPath(url)) << feed;
+    EXPECT_TRUE(chrome::IsMagicanFloorFocusPath(url)) << feed;
+  }
+}
+
 TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {
   EXPECT_FALSE(SharedSettingsPageUrl(GURL()).is_valid());
 }

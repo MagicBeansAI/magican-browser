@@ -63,6 +63,8 @@ source_set("apps_owner") {
     "owner_store.h",
     "private_cua_daemon.cc",
     "private_cua_daemon.h",
+    "spend_confirmation_key_mac.h",
+    "spend_confirmation_key_mac.mm",
   ]
   public_deps = [
     "//base",
@@ -76,6 +78,8 @@ source_set("apps_owner") {
   ]
   frameworks = [
     "AppKit.framework",
+    "Foundation.framework",
+    "LocalAuthentication.framework",
     "Security.framework",
   ]
 }

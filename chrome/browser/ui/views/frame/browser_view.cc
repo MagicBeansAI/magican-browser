@@ -3628,6 +3628,14 @@ bool BrowserView::FocusComposerCommand() {
          composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
 }
 
+bool BrowserView::FocusComposerBarEntry() {
+  // The Go location entry delegates to the bar's own focus path (the same
+  // SendFocus plumbing the window's focus commands use). A hidden bar
+  // declines, so the caller keeps the existing location fallback.
+  return composer_bar_ && composer_bar_->SendFocus(
+      magican::mojom::ComposerFocusReason::kAddress);
+}
+
 void BrowserView::FocusComposerForNewTab(content::WebContents& contents) {
   if (composer_bar_ && composer_bar_->GetVisible() &&
       GetActiveWebContents() == &contents &&
@@ -4153,6 +4161,8 @@ void BrowserView::UpdateNotifiersCapture() {
     case magican::em::TabCaptureState::kRecording:
       notifiers_->SetEarCaptureState(Capture::kRecording);
       capture_status = u"Listening";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
     case magican::em::TabCaptureState::kOwnTab: {
       notifiers_->SetEarCaptureState(Capture::kOwnTab);
@@ -4166,13 +4176,15 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_scope = u"this tab's audio only";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
       capture_status = u"Listening paused";
-      capture_scope = u"This tab";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
   }
   if (toolbar_) {
@@ -4316,6 +4328,22 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
       if (auto* contents = GetActiveWebContents()) {
         contents->Focus();
       }
+      return;
+    }
+    // A Go presentation owns the location entry: the admitted-bar delegate
+    // serves this command directly — the same single route the entry's own
+    // focus request uses (ChromeAdapter::OnFocusRequested) — rather than a
+    // raw SendFocus here that the entry's delegate would only repeat after
+    // this first attempt declined.
+    if (magican::composer::GetGoLocationBar(*browser_)) {
+      if (magican::composer::FocusGoLocationEntryInComposerBar(*browser_)) {
+        return;
+      }
+      // Declined (bar has no live composer session or the page declined).
+      // Falling through would re-send the identical request through the
+      // entry's delegate, so keep focus in the page, mirroring the
+      // tab-restore branch above. The not-admitted/hidden bar never enters
+      // this branch; it keeps the entry fallback below.
       return;
     }
     if (composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
