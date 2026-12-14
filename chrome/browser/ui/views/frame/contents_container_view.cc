@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
 #include "base/memory/raw_ref.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -68,6 +69,8 @@
 #include "ui/gfx/animation/linear_animation.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/display/screen.h"
+#include "ui/events/event_observer.h"
+#include "ui/events/types/event_type.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/color_utils.h"
 #include "ui/gfx/font_list.h"
@@ -80,6 +83,7 @@
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
+#include "ui/views/event_monitor.h"
 #include "ui/views/layout/delegating_layout_manager.h"
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/layout/proposed_layout.h"
@@ -87,6 +91,7 @@
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 
 #if BUILDFLAG(IS_WIN)
 #include "ui/views/widget/native_widget_aura.h"
@@ -98,7 +103,10 @@ constexpr int kNewTabFooterSeparatorHeight = 1;
 constexpr int kNewTabFooterHeight = 56;
 }  // namespace
 
-class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
+class MagicanPageMarksView : public views::View,
+                             public gfx::AnimationDelegate,
+                             public ui::EventObserver,
+                             public views::WidgetObserver {
  public:
   MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
       : page_(page), prefs_(prefs), glide_(this), handoff_(this) {
@@ -124,6 +132,7 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
           view->wheel_watch_.reset();
           view->wheel_initialized_ = false;
           view->wheel_driver_.reset();
+          view->RefreshHumanMonitor();
           view->handoff_.Stop();
           view->Clear();
         },
@@ -138,6 +147,7 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     wheel_watch_.reset();
     wheel_initialized_ = false;
     wheel_driver_.reset();
+    RefreshHumanMonitor();
     handoff_.Stop();
     Clear();
     auto* contents = page_->web_contents();
@@ -152,11 +162,15 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     if (!wheel_initialized_) {
       wheel_initialized_ = true;
       wheel_driver_ = snapshot.driver;
+      RefreshHumanMonitor();
+      SchedulePaint();
       return;
     }
     if (wheel_driver_ == snapshot.driver) return;
     const auto previous = wheel_driver_;
     wheel_driver_ = snapshot.driver;
+    RefreshHumanMonitor();
+    SchedulePaint();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (snapshot.driver == magican::wheel::WheelDriver::kMagican && coach_) {
       coach_.reset();
@@ -263,6 +277,49 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
       handoff_.Stop();
       Clear();
     }
+    RefreshHumanMonitor();
+    SchedulePaint();
+  }
+
+  void AddedToWidget() override {
+    views::View::AddedToWidget();
+    widget_observation_.Observe(GetWidget());
+    RefreshHumanMonitor();
+  }
+
+  void RemovedFromWidget() override {
+    human_monitor_.reset();
+    widget_observation_.Reset();
+    views::View::RemovedFromWidget();
+  }
+
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
+    RefreshHumanMonitor();
+    SchedulePaint();
+  }
+
+  void OnWidgetDestroying(views::Widget* widget) override {
+    human_monitor_.reset();
+    widget_observation_.Reset();
+  }
+
+  void OnEvent(const ui::Event& event) override { SchedulePaint(); }
+
+  void RefreshHumanMonitor() {
+    const bool human = wheel_driver_ &&
+        (*wheel_driver_ == magican::wheel::WheelDriver::kYou ||
+         *wheel_driver_ == magican::wheel::WheelDriver::kNeedsYou);
+    auto* widget = GetWidget();
+    if (!human || !widget || !widget->IsActive() || !IsDrawn()) {
+      human_monitor_.reset();
+      return;
+    }
+    if (!human_monitor_) {
+      human_monitor_ = views::EventMonitor::CreateWindowMonitor(
+          this, widget->GetNativeWindow(),
+          {ui::EventType::kMouseMoved, ui::EventType::kMouseDragged,
+           ui::EventType::kMouseEntered, ui::EventType::kMouseExited});
+    }
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
@@ -281,8 +338,12 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
   }
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
-    if (!handoff_.is_animating() || !outgoing_driver_ || !wheel_driver_ ||
-        *wheel_driver_ == magican::wheel::WheelDriver::kMagican ||
+    auto* contents = page_->web_contents();
+    if (!wheel_driver_ ||
+        (*wheel_driver_ != magican::wheel::WheelDriver::kYou &&
+         *wheel_driver_ != magican::wheel::WheelDriver::kNeedsYou) ||
+        !IsDrawn() || !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
         !GetWidget() || !GetWidget()->IsActive() || !display::Screen::Get())
       return;
     gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
@@ -290,14 +351,17 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
     if (!GetLocalBounds().Contains(at)) return;
     const gfx::PointF center(at.x(), at.y());
     constexpr float radius = 11.f;
-    const float progress = static_cast<float>(
-        magican::motion::EaseSettle(handoff_.GetCurrentValue()));
+    const bool wiping = handoff_.is_animating() && outgoing_driver_;
+    const float progress = wiping ? static_cast<float>(
+        magican::motion::EaseSettle(handoff_.GetCurrentValue())) : 1.f;
     cc::PaintFlags ring;
     ring.setAntiAlias(true);
     ring.setStyle(cc::PaintFlags::kStroke_Style);
     ring.setStrokeWidth(3.f);
-    ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*outgoing_driver_)));
-    canvas->DrawCircle(center, radius, ring);
+    if (wiping) {
+      ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*outgoing_driver_)));
+      canvas->DrawCircle(center, radius, ring);
+    }
     gfx::ScopedCanvas clip(canvas);
     const float span = (radius + 2.f) * 2.f * progress;
     const float left = at.x() - radius - 2.f;
@@ -518,6 +582,9 @@ class MagicanPageMarksView : public views::View, public gfx::AnimationDelegate {
   bool wheel_initialized_ = false;
   std::optional<magican::wheel::WheelDriver> wheel_driver_;
   std::optional<magican::wheel::WheelDriver> outgoing_driver_;
+  std::unique_ptr<views::EventMonitor> human_monitor_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      widget_observation_{this};
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_watch_;
   base::OneShotTimer hide_;
   base::CallbackListSubscription marks_;
