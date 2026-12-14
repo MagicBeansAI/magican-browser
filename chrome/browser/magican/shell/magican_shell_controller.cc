@@ -1947,7 +1947,7 @@ void MagicanShellController::SyncLessonTapeScope(
     return;
   }
   if (!step) {
-    lesson_producer_document_.reset();
+    lesson_producer_document_ = content::WeakDocumentPtr();
     host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
     return;
   }

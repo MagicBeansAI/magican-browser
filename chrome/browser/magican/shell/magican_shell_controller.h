@@ -175,6 +175,12 @@ class MagicanShellController : public ProfileManagerObserver,
   // StatusIconMenuModel::Delegate:
   void ExecuteCommand(int command_id, int event_flags) override;
 
+  // Lesson-step ingress for the engine lesson stream: captures the exact
+  // producer tab and live primary document before drawing the step and
+  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  bool PresentLessonStep(content::WebContents* producer,
+                         LessonStepTarget step);
+
  private:
   class HotkeyRegistrar;
 #if BUILDFLAG(IS_MAC)
@@ -289,11 +295,6 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
-  // Lesson-step ingress for the engine lesson stream: captures the exact
-  // producer tab and live primary document before drawing the step and
-  // arming redacted Tape clicks. Dormant until the stream adapter lands.
-  bool PresentLessonStep(content::WebContents* producer,
-                         LessonStepTarget step);
   void SyncLessonTapeScope(const std::optional<LessonStepTarget>& step);
 
   raw_ptr<Profile> profile_ = nullptr;
