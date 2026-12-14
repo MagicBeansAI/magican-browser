@@ -19,14 +19,23 @@
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/common/magican_feed_first_url.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/url_constants.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "url/origin.h"
 #endif
 
 namespace {
+
+#if BUILDFLAG(IS_MAC)
+bool IsMagicanAppNavigationUrl(const GURL& url) {
+  return url.SchemeIs(chrome::kMagicanScheme) ||
+         chrome::IsPackagedMagicanUiUrl(url);
+}
+#endif
 
 bool IsMagicanScopeId(std::string_view id) {
   // Match the auth workspace registry's slug grammar.
@@ -181,17 +190,24 @@ bool BrowserInitState::CanReuseMagicanWorkspaceTabs(
 bool BrowserInitState::CanTransferMagicanAppTab(
     const BrowserWindowInterface* source,
     const BrowserWindowInterface* target,
-    const content::WebContents& contents) {
+    content::WebContents& contents) {
 #if BUILDFLAG(IS_MAC)
   if (source && source == target) {
     return true;
   }
-  const auto& url = contents.GetLastCommittedURL();
+  const auto& committed_url = contents.GetLastCommittedURL();
   const auto* frame = contents.GetPrimaryMainFrame();
-  if (!url.SchemeIs(chrome::kMagicanScheme) &&
-      !chrome::IsPackagedMagicanUiUrl(url) &&
-      (!frame || !chrome::IsPackagedMagicanUiUrl(
-                     frame->GetLastCommittedOrigin().GetURL()))) {
+  const auto* committed = contents.GetController().GetLastCommittedEntry();
+  const auto* pending = contents.GetController().GetPendingEntry();
+  // The live renderer may still show an ordinary page while a packaged
+  // navigation is in flight. Keep that navigation in its original window too.
+  const bool pending_app =
+      pending && (IsMagicanAppNavigationUrl(pending->GetURL()) ||
+                  IsMagicanAppNavigationUrl(pending->GetVirtualURL()));
+  if (!pending_app && !IsMagicanAppNavigationUrl(committed_url) &&
+      (!frame ||
+       !IsMagicanAppNavigationUrl(frame->GetLastCommittedOrigin().GetURL())) &&
+      (!committed || !IsMagicanAppNavigationUrl(committed->GetVirtualURL()))) {
     return true;
   }
   const auto* source_state = source ? From(source) : nullptr;

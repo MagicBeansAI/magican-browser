@@ -63,6 +63,9 @@
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
 #endif
 
@@ -373,6 +376,57 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
 }
 
 #if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       PendingPackagedTabKeepsWorkspaceCustody) {
+  auto* personal = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(personal);
+  const GURL blank("about:blank");
+  ASSERT_TRUE(content::NavigateToURL(personal, blank));
+
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* workspace = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(workspace);
+  AddTabAt(workspace, blank, -1, /*foreground=*/false);
+  AddTabAt(workspace, blank, -1, /*foreground=*/true);
+  auto* scoped = workspace->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(scoped);
+  ASSERT_TRUE(content::NavigateToURL(scoped, blank));
+
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(browser(), workspace,
+                                                         *personal));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(workspace, browser(),
+                                                         *scoped));
+
+  const GURL app = GURL(kPackagedMagicanUiOrigin).Resolve("/work");
+  for (auto* tab : {personal, scoped}) {
+    ASSERT_TRUE(tab->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(app)));
+    // No message loop runs between LoadURLWithParams and these checks, so
+    // the renderer has yet to commit the queued navigation.
+    ASSERT_EQ(tab->GetLastCommittedURL(), blank);
+    const auto* pending = tab->GetController().GetPendingEntry();
+    ASSERT_TRUE(pending);
+    ASSERT_TRUE(IsPackagedMagicanUiUrl(pending->GetURL()));
+  }
+
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(), workspace,
+                                                          *personal));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(workspace, browser(),
+                                                          *scoped));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(workspace, workspace,
+                                                         *scoped));
+  auto* strip = workspace->GetTabStripModel();
+  const auto browser_count = GlobalBrowserCollection::GetInstance()->GetSize();
+  MoveTabsToNewWindow(workspace, {strip->active_index()});
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browser_count);
+  EXPECT_EQ(strip->GetActiveWebContents(), scoped);
+  personal->Stop();
+  scoped->Stop();
+}
+
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
   auto* profile = browser()->GetProfile();
   constexpr char kReference[] =

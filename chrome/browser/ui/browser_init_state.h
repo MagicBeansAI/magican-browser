@@ -54,12 +54,12 @@ class BrowserInitState {
       const BrowserWindowInterface* source,
       const BrowserWindowInterface& candidate);
 
-  // A packaged document can keep its live renderer only inside its current
-  // Workspace window or between two Personal windows. A null destination
-  // represents a new window whose custody has not yet been established.
+  // A packaged document or pending app navigation stays in its current
+  // Workspace window, or can transfer between Personal windows. A null
+  // destination is a new window whose custody has yet to be established.
   static bool CanTransferMagicanAppTab(const BrowserWindowInterface* source,
                                        const BrowserWindowInterface* target,
-                                       const content::WebContents& contents);
+                                       content::WebContents& contents);
 
   const BrowserWindowCreateParams& create_params() const {
     return browser_window_create_params_;
