@@ -2293,14 +2293,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     // A resumed finish can reach here only with the enrolled route already
     // active (a restart handled above). A retained verified key still
-    // installs and settles directly; without one the staged join cannot be
-    // proven settled (the resume pref cannot restore an in-memory key
-    // across a relaunch), so the finish must stay retryable instead of
-    // reporting applied.
+    // installs and settles directly. The verified code-free finish also
+    // completes here, but only at the exact staged join: membership for this
+    // offer's binding was re-verified in this very call (the
+    // ContinueJoinEnrollment admission above) and the active route is the
+    // staged pipe this handler's earlier call enrolled. The passphrase glue
+    // keeps the encrypted sync types off without a key, so there is no
+    // encrypted settlement to prove; anything else (no staged record, a
+    // drifted one, a different or inactive route) cannot be proven settled
+    // and stays the retryable refusal below.
     if (join_key) {
       InstallJoinFinishKey(std::move(callback_id), document,
                            target->GetWeakPtr(), scoped.pending.Clone(),
                            scoped.sync_id, *join_key, /*restart=*/false);
+      return;
+    }
+    if (pending == scoped.pending && same_pipe(active)) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", "applied"));
       return;
     }
     ReplyError(callback_id, "sync_unavailable",

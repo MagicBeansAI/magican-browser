@@ -129,8 +129,13 @@ reports `applied` without that settlement: a lost target profile replies
 `sync_unavailable`, a pending record that drifted from the staged join replies
 `wrong_sign_in_set`, an unreadable bookmark model replies
 `bookmark_sets_unavailable`, a target still holding local bookmarks
-replies `bookmark_choice_required`, and a resumed finish with no retained
-verified key replies `sync_unavailable` — each retryable, none completion. Workspace listing
+replies `bookmark_choice_required`. The verified code-free finish is the
+one membership-only completion: resumed after the restart, it reports
+`applied` only at the exact staged join (pending record intact, enrolled
+route is the staged pipe), because the passphrase glue keeps the encrypted
+types off until a code joins later. A resumed finish that cannot be matched
+to the staged join exactly replies `sync_unavailable` — each refusal
+retryable, never completion. Workspace listing
 (`loadWorkspaces`) asks the engine for the principal's workspace rows
 (`GET /api/magician/v2/browser-sync/join-workspaces`) and fails closed until
 the engine serves them.
