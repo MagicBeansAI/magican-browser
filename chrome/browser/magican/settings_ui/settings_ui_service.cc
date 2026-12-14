@@ -3020,6 +3020,10 @@ bool IsPackagedWorkspaceIdentityFrame(content::RenderFrameHost& frame) {
 }
 
 base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetController().GetPendingEntry()) {
+    return SettingsUiError("Workspace authority is unavailable");
+  }
   auto* window = PackagedAppTabWindow(frame);
   if (!window) {
     window = composer::HostedConversationWindow(frame);
@@ -3027,11 +3031,21 @@ base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
   if (!window) {
     window = startup::DoorsOwnerForDocument(frame);
   }
+  if (!window) {
+    window = startup::WorkspaceHostedViewOwner(frame);
+  }
+  if (!window) {
+    window = composer::HostedComposerWindow(frame);
+  }
+  if (!window && composer::IsProfileComposerPanel(frame)) {
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("required", false)
+        .Set("bound", false);
+  }
   if (!window || window->IsDeleteScheduled() ||
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
-      content::WebContents::FromRenderFrameHost(&frame)
-          ->GetController()
-          .GetPendingEntry()) {
+      !BrowserInitState::From(window)) {
     return SettingsUiError("Workspace authority is unavailable");
   }
   if (!startup::RequiresWorkspaceWindowSession(*window)) {

@@ -25,6 +25,11 @@
 
 class BrowserWindowInterface;
 
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
 namespace magican::em {
 class EmProfileService;
 }
@@ -338,6 +343,14 @@ void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+// Browser-owned WebViews register before navigation. An ordinary tab at the
+// same URL cannot obtain their owning window from this registration.
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser);
+void UnregisterWorkspaceHostedView(content::WebContents& contents);
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame);
 
 // The native authority a long-lived native hold binds to: the bound
 // workspace window session's roster scope plus the exact credential behind

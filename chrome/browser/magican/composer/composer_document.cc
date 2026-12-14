@@ -4908,6 +4908,18 @@ BrowserWindowInterface* HostedConversationWindow(
   return host ? host->browser.get() : nullptr;
 }
 
+BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  return session && !session->IsPanel() ? session->browser.get() : nullptr;
+}
+
+bool IsProfileComposerPanel(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  // The floating panel signs in for its own profile. Page context from its
+  // current navigation target still needs PanelContextAuthority.
+  return session && session->IsPanel();
+}
+
 namespace {
 
 void SelectFloorConversation(content::RenderFrameHost& source,

@@ -132,6 +132,8 @@ bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
 // the same address cannot claim the native registration.
 BrowserWindowInterface* HostedConversationWindow(
     content::RenderFrameHost& source);
+BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source);
+bool IsProfileComposerPanel(content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
