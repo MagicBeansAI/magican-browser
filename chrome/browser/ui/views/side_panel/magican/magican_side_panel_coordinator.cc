@@ -885,19 +885,23 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // Steer before the fragment restore so a #focus-left-loom request is seen
   // before UpdateTabFragment clears it. Neither task loads from inside this
   // callback.
-  content::RenderFrameHost* committed_frame =
-      navigation_handle->GetRenderFrameHost();
-  const auto* committed_entry =
-      web_contents()->GetController().GetLastCommittedEntry();
-  const GURL committed_url = web_contents()->GetLastCommittedURL();
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
-                     weak_factory_.GetWeakPtr(),
-                     committed_frame ? committed_frame->GetWeakDocumentPtr()
-                                     : content::WeakDocumentPtr(),
-                     committed_entry ? committed_entry->GetUniqueID() : 0,
-                     committed_url, navigation_handle->HasUserGesture()));
+  // A cancelled own push may finish before a frame is selected; only a
+  // committed navigation has a frame to pin the deferred steering task to.
+  if (navigation_handle->HasCommitted()) {
+    content::RenderFrameHost* committed_frame =
+        navigation_handle->GetRenderFrameHost();
+    const auto* committed_entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    const GURL committed_url = web_contents()->GetLastCommittedURL();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
+                       weak_factory_.GetWeakPtr(),
+                       committed_frame ? committed_frame->GetWeakDocumentPtr()
+                                       : content::WeakDocumentPtr(),
+                       committed_entry ? committed_entry->GetUniqueID() : 0,
+                       committed_url, navigation_handle->HasUserGesture()));
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
