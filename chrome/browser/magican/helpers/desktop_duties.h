@@ -70,10 +70,20 @@ void PostAssistWatch(bool running, bool paused);
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
 using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
+enum class DesktopOrbTool { kAssist, kQuickAutomate };
+using OpenDesktopOrbTool = base::RepeatingCallback<bool(DesktopOrbTool)>;
+// The Orb's Assist tool opens the one Composer bar first when the packaged
+// floor owns chat and a shell opener is registered; if the bar is
+// unavailable or declines, the desktop Assist panel remains the fallback.
+constexpr bool ShouldRouteOrbAssistToFloor(bool floor_owns_chat,
+                                           bool tool_opener_bound) {
+  return floor_owns_chat && tool_opener_bound;
+}
 // open_live_work takes a selected work item ID, or an empty ID for the list.
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
-                          OpenDesktopPath open_live_work = {});
+                          OpenDesktopPath open_live_work = {},
+                          OpenDesktopOrbTool open_orb_tool = {});
 // A scoped notch completion is reflected by the browser-owned menu-bar item.
 using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
 void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
@@ -95,6 +105,10 @@ ScreenCaptureStager GetScreenCaptureStager();
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
+// A composer-owned, local-only region image. The caller pins its document and
+// posts the reply back to the UI sequence before consuming the preview.
+bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+                                 DesktopRouteCallback reply);
 bool DesktopScreenActionsAvailable();
 bool DesktopScreenActionAvailable(ScreenAction action);
 
@@ -162,6 +176,7 @@ struct DesktopRequest {
   std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
   // Assist data is scoped. The supervisor checks this again before delivery.
   base::RepeatingCallback<bool()> authorize_data_reply = {};
+  base::RepeatingCallback<bool()> authorize_screen_capture = {};
 };
 
 using NotchEngineReader =

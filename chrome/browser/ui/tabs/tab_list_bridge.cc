@@ -12,6 +12,7 @@
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_external.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/tab_list/constants.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
@@ -524,6 +525,12 @@ void TabListBridge::MoveTabToWindow(tabs::TabHandle tab,
   BrowserWindowInterface* target_window =
       GetBrowserWithSessionId(destination_window_id, tab_strip_->profile());
   CHECK(target_window);
+  auto* source_tab = tab_strip_->GetTabAtIndex(source_index);
+  if (!BrowserInitState::CanTransferMagicanAppTab(
+          source_tab->GetBrowserWindowInterface(), target_window,
+          *source_tab->GetContents())) {
+    return;
+  }
   TabListInterface* target_list_interface =
       TabListInterface::From(target_window);
   CHECK(target_list_interface);
@@ -566,7 +573,16 @@ bool TabListBridge::MoveTabGroupToWindow(tab_groups::TabGroupId group_id,
 
   TabGroup* tab_group = tab_strip_->group_model()->GetTabGroup(group_id);
   CHECK(tab_group) << "Tab group does not exist";
-  CHECK_GT(tab_group->ListTabs().length(), 0u) << "Tab group is empty";
+  const auto tabs = tab_group->ListTabs();
+  CHECK_GT(tabs.length(), 0u) << "Tab group is empty";
+  for (size_t index = tabs.start(); index < tabs.end(); ++index) {
+    auto* source_tab = tab_strip_->GetTabAtIndex(index);
+    if (!BrowserInitState::CanTransferMagicanAppTab(
+            source_tab->GetBrowserWindowInterface(), target_window,
+            *source_tab->GetContents())) {
+      return false;
+    }
+  }
 
   // Clamp the index for the destination window so that the tab group will be
   // after the pinned tabs.

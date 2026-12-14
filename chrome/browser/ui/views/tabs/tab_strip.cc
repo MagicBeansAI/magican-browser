@@ -1336,7 +1336,8 @@ void TabStrip::AddTabsAt(const std::vector<AddTabData>& tabs_data) {
         << "Attempted to add a tab with an invalid model index.";
     TabContainer::TabInsertionParams param(
         std::make_unique<Tab>(tab_data.handle, this), tab_data.index,
-        tab_data.is_pinned ? TabPinned::kPinned : TabPinned::kUnpinned);
+        tab_data.is_pinned ? TabPinned::kPinned : TabPinned::kUnpinned,
+        tab_data.magican_arrival);
     tabs_params.push_back(std::move(param));
   }
 

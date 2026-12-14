@@ -105,13 +105,11 @@ bool ValidAppRoute(std::string_view path) {
       ValidInstallationId);
 }
 
-std::optional<InstallationLaunch> ReadLaunch(
-    const WorkspaceWindowSession& session,
+std::optional<InstallationLaunch> ParseLaunchReply(
     const std::string& installation_id,
     const std::string& app_route,
-    bool scripted = false) {
-  auto reply = session.Request(
-      "GET", base::StrCat({kAppPath, installation_id, "/native-launch"}), {});
+    bool scripted,
+    const std::optional<credential::InboundHttp>& reply) {
   auto data =
       reply && reply->status == 200 && reply->body.size() <= 4096
           ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
@@ -146,6 +144,18 @@ std::optional<InstallationLaunch> ReadLaunch(
       *package,
       *surface,
       *grant};
+}
+
+std::optional<InstallationLaunch> ReadLaunch(
+    const WorkspaceWindowSession& session,
+    const std::string& installation_id,
+    const std::string& app_route,
+    bool scripted = false) {
+  return ParseLaunchReply(
+      installation_id, app_route, scripted,
+      session.Request("GET",
+                      base::StrCat({kAppPath, installation_id, "/native-launch"}),
+                      {}));
 }
 
 std::string EscapeValue(const base::Value& value) {
@@ -260,6 +270,20 @@ class AppTab final : public content::WebContentsObserver,
                : nullptr;
   }
 
+  // The live launch no longer matches this tab (the grant revision rolled or
+  // the installation was quarantined): retire the tab so nothing further is
+  // served to it, and close it.
+  void Revoke() {
+    retired_ = true;
+    if (auto* owner = owner_.get()) {
+      auto* strip = owner->GetTabStripModel();
+      const int index = strip->GetIndexOfWebContents(web_contents());
+      if (index != TabStripModel::kNoTab) {
+        strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+      }
+    }
+  }
+
   bool ClaimScriptedDocument(content::RenderFrameHost& frame) {
     if (scripted_document_.AsRenderFrameHostIfValid() == &frame) {
       return false;
@@ -314,6 +338,91 @@ class AppTab final : public content::WebContentsObserver,
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
+
+// The live launch state behind a failed serve or relay. kDrifted is a
+// positive re-read that no longer matches (rolled grant revision, changed
+// package/surface); kInactive is the engine's typed authoritative-inactive
+// reply — app_native_launch_disabled (a disabled, quarantined or purged
+// installation) or app_native_launch_revoked (a binding-intact grant the
+// owner revoked). Both retire the tab. kUnknown is a transport failure,
+// the engine's typed app_native_launch_store_error (scoped-storage read
+// failure, launch state indeterminate), the legacy
+// app_native_launch_unavailable — engines predating the typed codes used
+// that same code for scoped read errors, so it is never authority to
+// close — or any code-less or unrecognized 404 body: it deliberately
+// never closes the tab, which is left to the error-page retirement in
+// DidFinishNavigation.
+enum class LaunchDrift { kNone, kDrifted, kInactive, kUnknown };
+
+LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
+                             const InstallationLaunch& launch) {
+  const auto reply = session.Request(
+      "GET", base::StrCat({kAppPath, launch.installation_id, "/native-launch"}),
+      {});
+  if (!reply) {
+    return LaunchDrift::kUnknown;
+  }
+  if (reply->status == 404) {
+    const auto body =
+        reply->body.size() <= 4096
+            ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+            : std::nullopt;
+    const auto* error = body ? body->FindString("error") : nullptr;
+    // Only the engine's typed authoritative-inactive codes may close the
+    // tab. app_native_launch_store_error (scoped-storage read failure) and
+    // app_native_launch_unavailable are ambiguous — engines predating the
+    // typed codes used the latter for scoped read errors too — and a
+    // code-less or unrecognized 404 is a transport-level unknown. All of
+    // those keep the tab open.
+    if (!error) {
+      return LaunchDrift::kUnknown;
+    }
+    return *error == "app_native_launch_disabled" ||
+                   *error == "app_native_launch_revoked"
+               ? LaunchDrift::kInactive
+               : LaunchDrift::kUnknown;
+  }
+  const auto fresh = ParseLaunchReply(
+      launch.installation_id, launch.app_route,
+      /*scripted=*/launch.url.query() == kScriptedQuery, reply);
+  if (!fresh) {
+    return LaunchDrift::kUnknown;
+  }
+  return *fresh == launch ? LaunchDrift::kNone : LaunchDrift::kDrifted;
+}
+
+// A failed serve or relay can be a transport error, a typed grant
+// revocation/quarantine, or a genuine launch drift; only the latter two may
+// close the tab. The browser reply is fenced to the originating app document
+// (captured when the check was armed): if the owner navigated away or the tab
+// reloaded before the worker reply lands, the pending check is retired
+// instead of closing whatever the tab now shows.
+void ConfirmRevokeOnDrift(content::WeakDocumentPtr document,
+                          scoped_refptr<WorkspaceWindowSession> session,
+                          const InstallationLaunch& launch) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(&ProbeLaunchDrift, std::move(session), launch),
+      base::BindOnce(
+          [](content::WeakDocumentPtr document, InstallationLaunch launch,
+             LaunchDrift drift) {
+            if (drift == LaunchDrift::kNone || drift == LaunchDrift::kUnknown) {
+              return;
+            }
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* contents =
+                frame ? content::WebContents::FromRenderFrameHost(frame)
+                      : nullptr;
+            auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+            if (tab && contents->GetPrimaryMainFrame() == frame &&
+                tab->launch() == launch && tab->Current(launch.url)) {
+              tab->Revoke();
+            }
+          },
+          std::move(document), launch));
+}
 
 constexpr std::string_view kScriptedPath = "/custom-surface-v1";
 constexpr size_t kMaxBridgeBody = 256 * 1024;
@@ -669,6 +778,14 @@ class ScriptedHost final
       auto& frame = render_frame_host();
       AppTab::FromWebContents(content::WebContents::FromRenderFrameHost(&frame))
           ->ArmScriptedEntry(frame, plan_->entry);
+    } else if (current) {
+      // The plan fetch failed with the tab still current: confirm whether the
+      // launch drifted or the installation was disabled/quarantined/purged or
+      // its grant revoked (the engine's typed authoritative-inactive replies)
+      // before the tab is closed. A transport error or an ambiguous reply
+      // must not close it.
+      ConfirmRevokeOnDrift(render_frame_host().GetWeakDocumentPtr(), session_,
+                           launch_);
     }
     std::move(reply).Run(plan_ ? std::make_optional(plan_->entry.spec())
                                : std::nullopt);
@@ -703,7 +820,17 @@ class ScriptedHost final
                std::optional<credential::InboundHttp> response) {
     in_flight_ = false;
     if (!response || !Current() || response->body.size() > kMaxBridgeBody) {
+      // No response with the tab still current means the worker's launch
+      // re-read no longer matches: possibly revocation, possibly the engine
+      // being down. Confirm the drift kind before closing anything; the
+      // check is fenced to this document so a late reply cannot close a
+      // tab whose owner already navigated away.
+      const bool maybe_revoked = !response && Current();
       std::move(reply).Run(409, "");
+      if (maybe_revoked) {
+        ConfirmRevokeOnDrift(render_frame_host().GetWeakDocumentPtr(), session_,
+                             launch_);
+      }
       return;
     }
     std::move(reply).Run(response->status, std::move(response->body));
@@ -793,6 +920,10 @@ class AppOriginSource final : public content::URLDataSource {
       return;
     }
     auto callbacks = base::SplitOnceCallback(std::move(reply));
+    // The pending retire check below is armed for this document; capture it
+    // now so a late worker reply cannot close the tab after a reload or a
+    // navigation away committed a different document.
+    const auto document = contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
     const bool queued = base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -805,18 +936,29 @@ class AppOriginSource final : public content::URLDataSource {
             tab->session(), tab->launch()),
         base::BindOnce(
             [](content::WebContents::Getter getter, GURL url,
-               GotDataCallback reply, std::optional<std::string> html) {
+               content::WeakDocumentPtr document, GotDataCallback reply,
+               std::optional<std::string> html) {
               auto* contents = getter.Run();
               auto* current =
                   contents ? AppTab::FromWebContents(contents) : nullptr;
               if (!current || !current->Current(url) || !html) {
+                // A refused serve on a still-current tab may be the grant
+                // going away; ConfirmRevokeOnDrift distinguishes the typed
+                // disabled/revoked replies from a transport error or an
+                // ambiguous legacy code before anything is closed, and only
+                // closes while the armed document is still the tab's primary
+                // app document.
+                if (current && current->Current(url) && !html) {
+                  ConfirmRevokeOnDrift(document, current->session(),
+                                       current->launch());
+                }
                 std::move(reply).Run(nullptr);
                 return;
               }
               std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
                   std::move(*html)));
             },
-            getter, url, std::move(callbacks.first)));
+            getter, url, std::move(document), std::move(callbacks.first)));
     if (!queued) {
       std::move(callbacks.second).Run(nullptr);
     }

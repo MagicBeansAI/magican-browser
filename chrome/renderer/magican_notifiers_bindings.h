@@ -5,6 +5,8 @@
 #ifndef CHROME_RENDERER_MAGICAN_NOTIFIERS_BINDINGS_H_
 #define CHROME_RENDERER_MAGICAN_NOTIFIERS_BINDINGS_H_
 
+#include <optional>
+
 #include "base/memory/weak_ptr.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -54,12 +56,12 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void Emit(base::Value event);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::NotifiersPageContextPtr context);
-  void ResolvePageValidation(v8::Global<v8::Function> reply, bool current);
-  void ResolveWorkspaceRuns(v8::Global<v8::Function> reply,
-                            const std::string& json);
+  void ResolveBool(v8::Global<v8::Function> reply, bool value);
+  void ResolveJson(v8::Global<v8::Function> reply, const std::string& json);
   void Call(v8::Global<v8::Function>& reply, base::Value value);
 
   bool installed_ = false;
+  std::optional<uint32_t> geometry_revision_;
   mojo::Remote<mojom::NotifiersHost> host_;
   mojo::Receiver<mojom::NotifiersClient> client_{this};
   v8::Global<v8::Context> context_;

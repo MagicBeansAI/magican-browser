@@ -4,11 +4,28 @@
 
 #import "chrome/browser/magican/helpers/surface_panel_mac.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/test/scoped_fake_nswindow_focus.h"
 
 namespace magican::helpers {
 namespace {
+
+TEST(SurfacePanelMacTest, CompletionNotchRoundsOnlyItsLowerCorners) {
+  [NSApplication sharedApplication];
+  MagicanSurfacePanel* panel = [MagicanSurfacePanel
+      nonactivatingPanelWithContentRect:NSMakeRect(0, 0, 200, 34)];
+  [panel configureNotchCompletionShape];
+  EXPECT_FALSE(panel.opaque);
+  EXPECT_FALSE(panel.canBecomeKeyWindow);
+  EXPECT_TRUE(panel.contentView.wantsLayer);
+  EXPECT_TRUE(panel.contentView.layer.masksToBounds);
+  EXPECT_EQ(17.0, panel.contentView.layer.cornerRadius);
+  EXPECT_EQ(kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner,
+            panel.contentView.layer.maskedCorners);
+  [panel close];
+}
 
 TEST(SurfacePanelMacTest, ExpandingAssistLeavesTheSourceWindowKey) {
   [NSApplication sharedApplication];

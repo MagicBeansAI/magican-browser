@@ -599,6 +599,9 @@ if (!is_android) {
       "//ui/base",
       "//ui/base/mojom:ui_base_types",
     ]
+    if (is_mac) {
+      deps += [ "//chrome/common:magican_ui_origin" ]
+    }
   }
 
   source_set("browser_tab_restorer") {
@@ -1632,6 +1635,12 @@ if (!is_android) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
     ]
+    if (is_mac) {
+      deps += [
+        "//chrome/common:magican_ui_origin",
+        "//content/public/browser",
+      ]
+    }
   }
 
   source_set("browser_tab_strip") {
@@ -1943,6 +1952,7 @@ if (!is_android) {
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",
         "//chrome/browser/ui/cocoa/test:test_support",
+        "//chrome/common:magican_ui_origin",
         "//ui/accelerated_widget_mac",
         "//ui/base:test_support",
       ]

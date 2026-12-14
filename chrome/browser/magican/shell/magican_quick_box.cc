@@ -204,9 +204,11 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(QuickBoxTag);
 
 }  // namespace
 
-MagicanQuickBox::MagicanQuickBox(Profile* profile)
+MagicanQuickBox::MagicanQuickBox(Profile* profile, Surface surface)
     : profile_(profile),
-      composer_enabled_(chrome::features::IsMagicanComposerPanelEnabled() &&
+      surface_(surface),
+      composer_enabled_(surface == Surface::kDefault &&
+                        chrome::features::IsMagicanComposerPanelEnabled() &&
                         profile && profile->IsRegularProfile() &&
                         !profile->IsOffTheRecord()),
       composer_mode_(composer_enabled_),
@@ -228,8 +230,8 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
     return handle.IsInPrimaryMainFrame() && IsComposerPath(url);
   }
   if (!handle.IsRendererInitiated()) {
-    // The box's own loads: about:blank to go quiet, and magican://hud, whose
-    // URL here is already the alias's resolution and so fixes the UI origin.
+    // The box's own loads: about:blank to go quiet, and the HUD document
+    // (after alias resolution, if used) to fix the UI origin.
     if (url.IsAboutBlank()) {
       return true;
     }
@@ -295,7 +297,7 @@ bool MagicanQuickBox::Toggle(base::OnceClosure on_load_failure) {
 
 bool MagicanQuickBox::Show() {
 #if BUILDFLAG(IS_MAC)
-  if (!composer_enabled_) {
+  if (!composer_enabled_ && surface_ != Surface::kQuickAutomate) {
     return false;
   }
 #endif
@@ -799,8 +801,8 @@ void MagicanQuickBox::DidFinishNavigation(
     return;
   }
   const GURL& url = navigation_handle->GetURL();
-  // The box's own (browser-initiated) load of magican://hud, resolved by the
-  // alias, fixes the UI origin; renderer-initiated loads never do.
+  // The box's own browser-initiated HUD load fixes the UI origin.
+  // Renderer-initiated loads never do.
   if (!hud_origin_ && !navigation_handle->IsRendererInitiated() &&
       IsHudPath(url)) {
     hud_origin_ = url::Origin::Create(url);
@@ -884,7 +886,7 @@ void MagicanQuickBox::EnsureWebContents() {
     return;
   }
   content::WebContents::CreateParams params(profile_.get());
-  // The non-Mac HUD detects its floating host by window.name.
+  // The HUD detects its floating host by window.name.
   if (!composer_mode_) {
     params.main_frame_name = kFrameName;
   }
@@ -1001,6 +1003,17 @@ void MagicanQuickBox::EnsureWidget() {
   }
 }
 
+GURL MagicanQuickBox::BoxDocumentUrl() const {
+  if (surface_ == Surface::kQuickAutomate) {
+    return GURL("chrome-untrusted://magican-app/hud");
+  }
+#if BUILDFLAG(IS_MAC)
+  return GURL(composer::kComposerUrl);
+#else
+  return GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl);
+#endif
+}
+
 void MagicanQuickBox::LoadBoxDocument() {
   composer_expanded_ = false;
   composer_command_key_down_ = false;
@@ -1008,12 +1021,7 @@ void MagicanQuickBox::LoadBoxDocument() {
   composer_ready_ = false;
   ResetComposerGeometry();
   composer_height_ = 0;
-#if BUILDFLAG(IS_MAC)
-  const GURL url(composer::kComposerUrl);
-#else
-  const GURL url(composer_mode_ ? composer::kComposerUrl : kHudUrl);
-#endif
-  content::NavigationController::LoadURLParams load_params(url);
+  content::NavigationController::LoadURLParams load_params(BoxDocumentUrl());
   load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   web_contents_->GetController().LoadURLWithParams(load_params);
 }
@@ -1087,6 +1095,9 @@ void MagicanQuickBox::PublishComposerVoice(
   composer_voice_active_ = active;
   composer_ear_face_ = resting_face;
 #if BUILDFLAG(IS_MAC)
+  if (surface_ == Surface::kQuickAutomate) {
+    return;
+  }
   using Face = mojom::ComposerPanelFace;
   const char* face = resting_face == Face::kGlobe   ? "globe"
                      : resting_face == Face::kTutor ? "tutor"
@@ -1542,6 +1553,12 @@ void MagicanQuickBox::HideIfInactive() {
     }
   }
   if (composer_mode_) {
+#if BUILDFLAG(IS_MAC)
+    if (web_contents_ &&
+        composer::IsComposerRegionPreviewPending(*web_contents_)) {
+      return;
+    }
+#endif
     if (web_contents_ && composer::IsComposerMenuShowing(*web_contents_)) {
       return;
     }

@@ -12,15 +12,18 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/simple_test_tick_clock.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/global_routing_id.h"
@@ -200,6 +203,41 @@ IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
   EXPECT_EQ(opener->GetGroup(), late_tab->GetGroup());
   EXPECT_TRUE(base::test::RunUntil([&] { return !late; }));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
+                       LaneGroupKeepsAnAddedPackagedTabInItsWorkspace) {
+  auto* opener = OpenTab();
+  auto* work = OpenTab();
+  ASSERT_TRUE(opener && work);
+  ASSERT_NO_FATAL_FAILURE(OwnOpener(*opener));
+  SetUpGroupedSurface(*opener, /*in_owner_window=*/true);
+  auto* window = opener->GetBrowserWindowInterface();
+  auto* strip = window->GetTabStripModel();
+  const auto group = opener->GetGroup();
+  ASSERT_TRUE(group);
+  strip->AddToExistingGroup({strip->GetIndexOfTab(work)}, *group);
+  ASSERT_TRUE(content::NavigateToURL(
+      work->GetContents(),
+      GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work")));
+  ASSERT_TRUE(chrome::IsPackagedMagicanUiUrl(
+      work->GetContents()->GetLastCommittedURL()));
+
+  auto* init = BrowserInitState::From(window);
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+
+  MoveLaneToOwnWindow();
+  EXPECT_EQ(window, opener->GetBrowserWindowInterface());
+  EXPECT_EQ(window, work->GetBrowserWindowInterface());
+  EXPECT_EQ(group, opener->GetGroup());
+  EXPECT_EQ(group, work->GetGroup());
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(LatePopupBrowserTest,
                        ReusedAppTabIsNeverClaimedOrClosedAsAPopup) {

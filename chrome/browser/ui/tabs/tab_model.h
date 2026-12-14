@@ -68,9 +68,7 @@ class TabModel final : public TabInterface,
   void SetGroup(std::optional<tab_groups::TabGroupId> group);
 
   void SetBlocked(bool blocked);
-  void set_split(std::optional<split_tabs::SplitTabId> split) {
-    split_ = split;
-  }
+  void SetSplit(std::optional<split_tabs::SplitTabId> split);
 
   void set_will_be_detaching_for_testing(bool will_be_detaching) {
     will_be_detaching_ = will_be_detaching;
@@ -150,6 +148,8 @@ class TabModel final : public TabInterface,
       TabInterface::PinnedStateChangedCallback callback) override;
   base::CallbackListSubscription RegisterGroupChanged(
       TabInterface::GroupChangedCallback callback) override;
+  base::CallbackListSubscription RegisterSplitChanged(
+      base::RepeatingClosure callback) override;
   base::CallbackListSubscription RegisterBlockedStateChanged(
       TabInterface::BlockedStateChangedCallback callback) override;
 
@@ -166,6 +166,9 @@ class TabModel final : public TabInterface,
   bool IsMagicanOwned() const override;
   bool IsMagicanTabFinished() const override;
   bool IsMagicanTabHandOffShowing() const override;
+  bool SkipsArrivalRise() const override;
+  bool AdmitsArrivalRise() const override;
+  bool HasEnteredStrip() const;
   void MarkMagicanTabFinished(bool finished) override;
   base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback) override;
@@ -173,6 +176,9 @@ class TabModel final : public TabInterface,
 
   void SetMagicanOwned(bool owned, base::PassKey<TabStripModel>);
   void NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>);
+  void SetSkipsArrivalRise(bool skip, base::PassKey<TabStripModel>);
+  void SetAdmitsArrivalRise(bool admit, base::PassKey<TabStripModel>);
+  void MarkEnteredStrip(base::PassKey<TabStripModel>);
   bool IsBlocked() const override;
   bool IsSplit() const override;
   std::optional<tab_groups::TabGroupId> GetGroup() const override;
@@ -249,6 +255,9 @@ class TabModel final : public TabInterface,
   bool reset_opener_on_active_tab_change_ = false;
   bool magican_owned_ = false;
   bool magican_finished_ = false;
+  bool skips_arrival_rise_ = false;
+  bool admits_arrival_rise_ = false;
+  bool entered_strip_ = false;
   base::OneShotTimer magican_rest_timer_;
   base::OneShotTimer magican_handoff_timer_;
   base::RepeatingClosureList magican_ownership_changed_;
@@ -298,6 +307,7 @@ class TabModel final : public TabInterface,
   using GroupChangedCallbackList = base::RepeatingCallbackList<
       void(TabInterface*, std::optional<tab_groups::TabGroupId> new_group)>;
   GroupChangedCallbackList group_changed_callback_list_;
+  base::RepeatingClosureList split_changed_callback_list_;
 
   using BlockedStateChangedCallbackList =
       base::RepeatingCallbackList<void(TabInterface*, bool new_blocked_state)>;

@@ -349,11 +349,23 @@ IN_PROC_BROWSER_TEST_F(LocationBarViewBrowserTest,
   bar->SetComposerTopRow(true, false, false, base::DoNothing(), {});
   bar->SetComposerPageAxis(bar->GetBoundsInScreen().x() + 60);
 
-  ASSERT_TRUE(bar->composer_identity_button());
-  EXPECT_NE(bar->ComposerTopRowHost().find(u"example.com"), std::u16string::npos);
-  EXPECT_EQ(bar->ComposerTopRowHost().find(u"a-very-long-subdomain"),
+  auto* identity = bar->composer_identity_button();
+  ASSERT_TRUE(identity);
+  EXPECT_EQ(bar->ComposerTopRowHost(), u"example.com");
+  EXPECT_NE(identity->GetTooltipText().find(u"a-very-long-subdomain"),
             std::u16string::npos);
-  EXPECT_NE(bar->composer_identity_button()->GetTooltipText().find(
+  EXPECT_NE(identity->GetViewAccessibility().GetCachedName().find(
+                u"a-very-long-subdomain"),
+            std::u16string::npos);
+
+  // Below the registrable domain's width, only the site icon and security
+  // glyph remain, and the full host stays in the tooltip and accessible name.
+  identity->SetSize(gfx::Size(40, 28));
+  views::test::RunScheduledLayout(identity);
+  EXPECT_TRUE(bar->ComposerTopRowHost().empty());
+  EXPECT_NE(identity->GetTooltipText().find(u"a-very-long-subdomain"),
+            std::u16string::npos);
+  EXPECT_NE(identity->GetViewAccessibility().GetCachedName().find(
                 u"a-very-long-subdomain"),
             std::u16string::npos);
 }

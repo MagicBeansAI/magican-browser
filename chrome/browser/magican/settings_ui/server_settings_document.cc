@@ -5,14 +5,19 @@
 #include "chrome/browser/magican/settings_ui/server_settings_document.h"
 
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/unguessable_token.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -20,13 +25,17 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
+#include "chrome/browser/magican/startup/doors_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/base/base_window.h"
 #endif
 #include "chrome/browser/profiles/profile.h"
@@ -91,6 +100,11 @@ bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
          !url.has_password() &&
          frame.GetLastCommittedOrigin().IsSameOriginWith(url);
 }
+
+bool IsOverviewPresentationFrame(content::RenderFrameHost& frame) {
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         purposes::IsOwnedOverviewDocument(frame);
+}
 #endif
 
 std::optional<SettingsSurface> GetDocumentSurface(
@@ -102,10 +116,19 @@ std::optional<SettingsSurface> GetDocumentSurface(
       frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return SettingsSurface::kWelcomeResume;
   }
+  if (url == GURL(startup::kTapeKeepSheetUrl)) {
+    return startup::GetTapeKeepSheetChannel(frame)
+               ? std::make_optional(SettingsSurface::kTapeKeepSheet)
+               : std::nullopt;
+  }
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
     return startup::GetWorkspaceMenu(frame)
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
+  }
+  if (IsOverviewPresentationFrame(frame) ||
+      startup::DoorsOwnerForDocument(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
   }
   if (composer::IsLoomConversationHost(frame)) {
     return SettingsSurface::kLoomConversation;
@@ -118,6 +141,10 @@ std::optional<SettingsSurface> GetDocumentSurface(
   }
   if (IsLoomHandoffPage(frame)) {
     return SettingsSurface::kLoomHandoff;
+  }
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+      IsPackagedWorkspaceIdentityFrame(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
   }
   return std::nullopt;
 #else
@@ -137,7 +164,8 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
   const auto surface = GetDocumentSurface(frame);
   const auto* document =
       AdmittedSettingsDocument::GetForCurrentDocument(&frame);
-  if (!surface || !document || document->surface() != *surface) {
+  if (!surface || *surface == SettingsSurface::kVoiceSettings || !document ||
+      document->surface() != *surface) {
     return false;
   }
 #if BUILDFLAG(IS_MAC)
@@ -175,6 +203,44 @@ class SettingsNavigationObserver final
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SettingsNavigationObserver);
+
+#if BUILDFLAG(IS_MAC)
+// A packaged Settings document can reach Voice through the app router. Use
+// its commit-time stamp only for the wake inventory and recheck the live path.
+bool CanReadWakeInventory(content::RenderFrameHost& frame) {
+  if (!IsPackagedVoiceSettingsFrame(frame)) {
+    return false;
+  }
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  return document &&
+         (document->surface() == SettingsSurface::kServerSettings ||
+          document->surface() == SettingsSurface::kVoiceSettings ||
+          (document->surface() == SettingsSurface::kWorkspace &&
+           CanUseServerSettings(frame)));
+}
+#endif
+
+bool CanBindSettingsDocument(content::RenderFrameHost& frame) {
+#if BUILDFLAG(IS_MAC)
+  if (CanReadWakeInventory(frame)) {
+    return true;
+  }
+#endif
+  return CanUseServerSettings(frame);
+}
+
+bool CanInvokeSettingsCommand(content::RenderFrameHost& frame,
+                              bool wake_inventory) {
+  if (wake_inventory) {
+#if BUILDFLAG(IS_MAC)
+    return CanReadWakeInventory(frame);
+#else
+    return false;
+#endif
+  }
+  return CanUseServerSettings(frame);
+}
 
 #if BUILDFLAG(IS_MAC)
 bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
@@ -246,14 +312,16 @@ class ServerSettingsDocument final
 
   void Probe(ProbeCallback reply) override {
     if (!CanUseServerSettings(render_frame_host())) {
-      std::move(reply).Run(false);
+      FinishProbe(std::move(reply), false);
       return;
     }
 #if BUILDFLAG(IS_MAC)
     const auto surface = GetDocumentSurface(render_frame_host());
     if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kTapeKeepSheet ||
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
+        surface == SettingsSurface::kWorkspaceIdentityOnly ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
@@ -268,15 +336,167 @@ class ServerSettingsDocument final
   }
 
   void FinishProbe(ProbeCallback reply, bool allowed) {
-    const bool current = allowed && CanUseServerSettings(render_frame_host());
-    admitted_ |= current;
-    std::move(reply).Run(current);
+    const bool settings = allowed && CanUseServerSettings(render_frame_host());
+#if BUILDFLAG(IS_MAC)
+    const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+    const auto surface = settings ? GetDocumentSurface(render_frame_host())
+                                  : std::nullopt;
+    const bool workspace_identity_only =
+        surface == SettingsSurface::kWorkspaceIdentityOnly;
+    const bool panel_search =
+        surface == SettingsSurface::kPanelSearchConversation;
+#else
+    const bool wake_inventory = false;
+    const bool workspace_identity_only = false;
+    const bool panel_search = false;
+#endif
+    settings_admitted_ |= settings;
+    wake_inventory_admitted_ |= wake_inventory;
+    std::move(reply).Run(settings, wake_inventory, workspace_identity_only,
+                         panel_search);
   }
+
+#if BUILDFLAG(IS_MAC)
+  struct TapeSheetClaim {
+    std::string ticket;
+    std::string task;
+    std::string execution;
+    base::ScopedClosureRunner slot;
+    SettingsReply closed;
+    base::WeakPtr<BrowserWindowInterface> owner;
+    bool presented = false;
+  };
+
+  void ReleaseTapeSheet() {
+    auto claim = std::exchange(tape_sheet_, std::nullopt);
+    if (!claim) {
+      return;
+    }
+    claim->slot.RunAndReset();
+    if (claim->closed) {
+      std::move(claim->closed).Run(base::DictValue().Set("ok", true));
+    }
+  }
+
+  bool IsTapeSheetSource() {
+    auto& frame = render_frame_host();
+    const GURL& url = frame.GetLastCommittedURL();
+    return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+           chrome::IsPackagedMagicanUiUrl(url) &&
+           frame.GetLastCommittedOrigin().IsSameOriginWith(url) &&
+           (url.path() == "/work" || url.path() == "/work/" ||
+            url.path() == "/chat" || url.path() == "/chat/");
+  }
+
+  void RunTapeSheetCommand(std::string_view command,
+                           const base::DictValue& args,
+                           SettingsReply reply) {
+    const auto* ticket = args.FindString("ticket");
+    const auto* task = args.FindString("task");
+    const auto* execution = args.FindString("execution");
+    if (args.size() != 3 || !ticket || ticket->size() != 36 ||
+        !base::Uuid::ParseLowercase(*ticket).is_valid() || !task ||
+        task->empty() || task->size() > 512 || !execution ||
+        execution->empty() || execution->size() > 512) {
+      std::move(reply).Run(SettingsUiError("Invalid Tape sheet identity"));
+      return;
+    }
+
+    if (command != "beginTapeSheet") {
+      if (!tape_sheet_ || *ticket != tape_sheet_->ticket ||
+          *task != tape_sheet_->task || *execution != tape_sheet_->execution) {
+        std::move(reply).Run(SettingsUiError("The Tape sheet is closed"));
+      } else if (command == "presentTapeSheet") {
+        auto* contents =
+            content::WebContents::FromRenderFrameHost(&render_frame_host());
+        auto owner = tape_sheet_->owner;
+        auto* window =
+            contents && owner && !owner->IsDeleteScheduled() &&
+                    GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                        contents) == owner.get() &&
+                    owner->GetWindow() && owner->GetWindow()->IsActive() &&
+                    IsTapeSheetSource() &&
+                    !contents->GetController().GetPendingEntry()
+                ? BrowserWindow::FindBrowserWindowWithWebContents(contents)
+                : nullptr;
+        const std::string channel = base::UnguessableToken::Create().ToString();
+        if (tape_sheet_->presented || !window ||
+            !window->ShowMagicanTapeSheet(*contents, channel)) {
+          std::move(reply).Run(SettingsUiError("The Tape sheet cannot open"));
+          return;
+        }
+        tape_sheet_->presented = true;
+        std::move(reply).Run(
+            base::DictValue().Set("ok", true).Set("channel", channel));
+      } else if (command == "endTapeSheet") {
+        ReleaseTapeSheet();
+        std::move(reply).Run(base::DictValue().Set("ok", true));
+      } else if (tape_sheet_->closed) {
+        std::move(reply).Run(
+            SettingsUiError("Tape sheet observer already set"));
+      } else {
+        tape_sheet_->closed = std::move(reply);
+      }
+      return;
+    }
+
+    auto& frame = render_frame_host();
+    if (tape_sheet_ || !IsTapeSheetSource()) {
+      std::move(reply).Run(SettingsUiError("Tape sheet is unavailable"));
+      return;
+    }
+
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* browser =
+        GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+    if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+        browser->IsDeleteScheduled() || !browser->GetWindow() ||
+        !browser->GetWindow()->IsActive() ||
+        contents->GetController().GetPendingEntry() ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError("Open Keep from the active Tape"));
+      return;
+    }
+
+    auto* window = BrowserWindow::FindBrowserWindowWithWebContents(contents);
+    auto slot =
+        window ? window->AcquireMagicanTapeSheet(
+                     *contents,
+                     base::BindOnce(&ServerSettingsDocument::ReleaseTapeSheet,
+                                    weak_factory_.GetWeakPtr()))
+               : base::OnceClosure();
+    if (!slot) {
+      std::move(reply).Run(
+          SettingsUiError("Close the other sheet to open Keep"));
+      return;
+    }
+
+    tape_sheet_.emplace(TapeSheetClaim{
+        .ticket = *ticket,
+        .task = *task,
+        .execution = *execution,
+        .slot = base::ScopedClosureRunner(std::move(slot)),
+        .closed = {},
+        .owner = browser->GetWeakPtr(),
+    });
+    std::move(reply).Run(base::DictValue().Set("ok", true));
+  }
+#endif
 
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
-    if (!admitted_ || !CanUseServerSettings(render_frame_host())) {
+    const bool wake_inventory = command == "getWakeModelInventory";
+    const bool admitted = settings_admitted_ ||
+                          (wake_inventory && wake_inventory_admitted_);
+    bool can_invoke =
+        CanInvokeSettingsCommand(render_frame_host(), wake_inventory);
+#if BUILDFLAG(IS_MAC)
+    // The same document can release its exact existing claim after a
+    // same-document route change. This never admits a new claim.
+    can_invoke |= tape_sheet_.has_value() && command == "endTapeSheet";
+#endif
+    if (!admitted || !can_invoke) {
       std::move(reply).Run(kUnavailable);
       return;
     }
@@ -292,9 +512,58 @@ class ServerSettingsDocument final
       return;
     }
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
-                                 weak_factory_.GetWeakPtr(), std::move(reply));
+                                 weak_factory_.GetWeakPtr(), wake_inventory,
+                                 std::move(reply));
 #if BUILDFLAG(IS_MAC)
+    if (wake_inventory) {
+      RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
+                           std::move(finish));
+      return;
+    }
     const auto source = GetDocumentSurface(render_frame_host());
+    if (source == SettingsSurface::kTapeKeepSheet) {
+      const auto* channel =
+          startup::GetTapeKeepSheetChannel(render_frame_host());
+      if (command == "attachTapeKeepSheet" && args->empty() && channel) {
+        std::move(finish).Run(
+            base::DictValue().Set("ok", true).Set("channel", *channel));
+      } else {
+        std::move(finish).Run(
+            SettingsUiError("Only the Tape sheet is available"));
+      }
+      return;
+    }
+    if (command == "beginTapeSheet" || command == "presentTapeSheet" ||
+        command == "waitForTapeSheetClose" || command == "endTapeSheet") {
+      RunTapeSheetCommand(command, *args, std::move(finish));
+      return;
+    }
+    if (command == "workspaceIdentity" && args->empty()) {
+      auto& frame = render_frame_host();
+      const char* native_view = nullptr;
+      if (source == SettingsSurface::kWorkspaceMenu) {
+        native_view = "workspace-menu";
+      } else if (IsOverviewPresentationFrame(frame)) {
+        native_view = "tab-overview";
+      }
+      if (native_view) {
+        // These native views render without either window credentials or
+        // shared Personal credentials.
+        std::move(finish).Run(base::DictValue()
+                                  .Set("ok", true)
+                                  .Set("required", true)
+                                  .Set("bound", false)
+                                  .Set("nativeView", native_view));
+      } else {
+        std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
+      }
+      return;
+    }
+    if (source == SettingsSurface::kWorkspaceIdentityOnly) {
+      std::move(finish).Run(
+          SettingsUiError("Only workspace identity is available"));
+      return;
+    }
     if (source == SettingsSurface::kLoomHandoff &&
         command != "openLoomRoom") {
       std::move(finish).Run(base::DictValue().Set("ok", false));
@@ -306,8 +575,17 @@ class ServerSettingsDocument final
       const bool valid =
           args->empty() ||
           (args->size() == 1 && lane && lane->size() <= 800);
+      // The packaged app is one document: this settings host binding
+      // installed on /home or /feed survives the same-document move to
+      // /chat, where the host route's feed admission refuses. Fall back to
+      // the page admission for the chat family (AU1.shell.F7).
+      auto& frame = render_frame_host();
+      const bool chat_path =
+          chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL()) &&
+          !chrome::IsMagicanFeedPath(frame.GetLastCommittedURL());
       const bool focused =
-          valid && composer::FocusComposerBarFromHost(render_frame_host());
+          valid && (composer::FocusComposerBarFromHost(frame) ||
+                    (chat_path && composer::FocusComposerBarFromPage(frame)));
       std::move(finish).Run(base::DictValue().Set("ok", focused));
       return;
     }
@@ -451,16 +729,22 @@ class ServerSettingsDocument final
 #endif
   }
 
-  void Reply(InvokeCallback reply, base::DictValue result) {
-    if (!CanUseServerSettings(render_frame_host())) {
+  void Reply(bool wake_inventory,
+             InvokeCallback reply,
+             base::DictValue result) {
+    if (!CanInvokeSettingsCommand(render_frame_host(), wake_inventory)) {
       std::move(reply).Run(kUnavailable);
       return;
     }
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
 
-  bool admitted_ = false;
+  bool settings_admitted_ = false;
+  bool wake_inventory_admitted_ = false;
   base::WeakPtr<drop_lite::DropLiteDocument> drop_document_;
+#if BUILDFLAG(IS_MAC)
+  std::optional<TapeSheetClaim> tape_sheet_;
+#endif
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };
 
@@ -476,7 +760,7 @@ void ObserveSettingsNavigation(content::WebContents* contents) {
 void BindServerSettings(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<chrome::mojom::MagicanSettings> receiver) {
-  if (frame && CanUseServerSettings(*frame)) {
+  if (frame && CanBindSettingsDocument(*frame)) {
     base::MakeSelfDeleting<ServerSettingsDocument>(*frame, std::move(receiver));
   }
 }

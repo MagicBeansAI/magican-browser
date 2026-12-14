@@ -67,12 +67,15 @@ void ProfileMenuCoordinator::Show(
     base::RepeatingCallback<views::BubbleAnchor()> anchor_provider) {
   if ((anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton())
           .IsNull() ||
-      IsShowing()) {
+      !CanShow()) {
     return;
   }
 
 #if BUILDFLAG(IS_MAC)
-  if (!from_avatar_promo && magican::WorkspaceSwitcherEnabled(*GetBrowser())) {
+  const bool show_workspace_menu =
+      from_avatar_promo ? magican::WorkspaceOwnsAvatarPromo(*GetBrowser())
+                        : magican::WorkspaceSwitcherEnabled(*GetBrowser());
+  if (show_workspace_menu) {
     if (workspace_menu_loading_) {
       return;
     }
@@ -92,7 +95,7 @@ void ProfileMenuCoordinator::Show(
                                       ? anchor_provider.Run()
                                       : menu->GetAvatarToolbarButton();
               auto* browser = menu->GetBrowser();
-              if (menu->IsShowing() || anchor.IsNull() ||
+              if (!menu->CanShow() || anchor.IsNull() ||
                   !browser->GetWindow() || !browser->GetWindow()->IsActive()) {
                 return;
               }
@@ -249,12 +252,21 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
     signin::ProfileMenuAvatarButtonPromoInfo promo_info
 #endif
 ) {
+#if BUILDFLAG(IS_MAC)
+  // A Workspace can take over the avatar while the promo lookup is pending.
+  // Show rechecks the anchor and open menu before starting the Workspace read.
+  if (from_avatar_promo && magican::WorkspaceOwnsAvatarPromo(*GetBrowser())) {
+    Show(is_source_accelerator, from_avatar_promo,
+         std::move(keep_anchor_visible), std::move(anchor_provider));
+    return;
+  }
+#endif  // BUILDFLAG(IS_MAC)
   // Results are asynchronous, which can cause the menu to be already shown
   // before receiving them. If this happens, ignore the second request as the
   // menu is already shown.
   auto avatar_toolbar_button =
       anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton();
-  if (IsShowing() || avatar_toolbar_button.IsNull()) {
+  if (!CanShow() || avatar_toolbar_button.IsNull()) {
     return;
   }
 
@@ -379,6 +391,16 @@ void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
   web_view->RequestFocus();
 }
 #endif
+
+bool ProfileMenuCoordinator::CanShow() {
+#if BUILDFLAG(IS_MAC)
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(GetBrowser());
+      view && view->HasMagicanTapeSheet()) {
+    return false;
+  }
+#endif
+  return !IsShowing();
+}
 
 bool ProfileMenuCoordinator::IsShowing() const {
   return bubble_tracker_.view() != nullptr;

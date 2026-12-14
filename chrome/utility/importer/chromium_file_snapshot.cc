@@ -57,14 +57,18 @@ base::expected<void, ChromiumFileSnapshot::Error> CopyCapped(
     const base::FilePath& source,
     const base::FilePath& destination,
     int64_t max_bytes) {
-  if (!base::PathExists(source)) {
-    return base::unexpected(ChromiumFileSnapshot::Error::kMissing);
+  base::File file(source, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid()) {
+    return base::unexpected(file.error_details() ==
+                                    base::File::FILE_ERROR_NOT_FOUND
+                                ? ChromiumFileSnapshot::Error::kMissing
+                                : ChromiumFileSnapshot::Error::kUnreadable);
   }
-  std::optional<int64_t> size = base::GetFileSize(source);
-  if (!size) {
+  const int64_t size = file.GetLength();
+  if (size < 0) {
     return base::unexpected(ChromiumFileSnapshot::Error::kUnreadable);
   }
-  if (*size > max_bytes) {
+  if (size > max_bytes) {
     return base::unexpected(ChromiumFileSnapshot::Error::kTooLarge);
   }
   if (!base::CopyFile(source, destination)) {
@@ -185,14 +189,18 @@ ChromiumFileSnapshot::ReadSmallFile(std::string_view name, size_t max_bytes) {
   base::ScopedBlockingCall scoped_blocking_call(FROM_HERE,
                                                 base::BlockingType::MAY_BLOCK);
   const base::FilePath path = profile_path_.AppendASCII(name);
-  if (!base::PathExists(path)) {
-    return base::unexpected(Error::kMissing);
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid()) {
+    return base::unexpected(file.error_details() ==
+                                    base::File::FILE_ERROR_NOT_FOUND
+                                ? Error::kMissing
+                                : Error::kUnreadable);
   }
-  std::optional<int64_t> size = base::GetFileSize(path);
-  if (!size) {
+  const int64_t size = file.GetLength();
+  if (size < 0) {
     return base::unexpected(Error::kUnreadable);
   }
-  if (*size < 0 || static_cast<uint64_t>(*size) > max_bytes) {
+  if (static_cast<uint64_t>(size) > max_bytes) {
     return base::unexpected(Error::kTooLarge);
   }
   std::string contents;

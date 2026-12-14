@@ -16,6 +16,7 @@ source_set("desktop_tab_drag_impl") {
     "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser:global_features",
+    "//chrome/browser/ui:browser_init_state",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/tabs:tab_model",

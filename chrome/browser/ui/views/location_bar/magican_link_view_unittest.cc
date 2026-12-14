@@ -30,6 +30,11 @@ std::vector<LinkViewControl> DesignRow() {
 // Six icons and six gaps.
 constexpr int kAdornments = 6 * kIcon + 6 * kLinkViewGap;
 
+TEST(MagicanLinkView, HostFontMatchesTheTravelCopy) {
+  static_assert(kLinkViewHostFontSize == 13);
+  EXPECT_EQ(kLinkViewHostFontSize, 13);
+}
+
 TEST(MagicanLinkView, SplitsHostFromPath) {
   const auto plain = SplitLinkViewAddress(u"fares.example/kyoto?d=1#top");
   EXPECT_EQ(plain.host, u"fares.example");
@@ -47,6 +52,16 @@ TEST(MagicanLinkView, SplitsHostFromPath) {
   const auto settings = SplitLinkViewAddress(u"chrome://settings/people");
   EXPECT_EQ(settings.host, u"chrome://settings");
   EXPECT_EQ(settings.path, u"/people");
+
+  // The magican app alias keeps the app in the host: it is the identity the
+  // capsule never truncates, and only the route/query/ref elide.
+  const auto app = SplitLinkViewAddress(u"magican://apps/install_9f/watch?d=1");
+  EXPECT_EQ(app.host, u"magican://apps/install_9f");
+  EXPECT_EQ(app.path, u"/watch?d=1");
+
+  const auto app_root = SplitLinkViewAddress(u"magican://apps/install_9f");
+  EXPECT_EQ(app_root.host, u"magican://apps/install_9f");
+  EXPECT_TRUE(app_root.path.empty());
 
   const auto empty = SplitLinkViewAddress(u"");
   EXPECT_TRUE(empty.host.empty());

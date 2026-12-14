@@ -114,6 +114,30 @@ void PublishComposerShortcut(std::optional<ui::Accelerator> accelerator,
   }
 }
 
+struct VoiceChordsState {
+  Supervisor::VoiceChordsObserver observer;
+  std::optional<ui::Accelerator> voice_note;
+  std::optional<ui::Accelerator> live_ptt;
+};
+
+VoiceChordsState& GetVoiceChordsState() {
+  static base::NoDestructor<VoiceChordsState> state;
+  return *state;
+}
+
+void PublishVoiceChords(std::optional<ui::Accelerator> voice_note,
+                        std::optional<ui::Accelerator> live_ptt) {
+  auto& state = GetVoiceChordsState();
+  if (state.voice_note == voice_note && state.live_ptt == live_ptt) {
+    return;
+  }
+  state.voice_note = voice_note;
+  state.live_ptt = live_ptt;
+  if (state.observer) {
+    state.observer.Run(state.voice_note, state.live_ptt);
+  }
+}
+
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
 
@@ -213,6 +237,10 @@ void DispatchEvent(const Message& message,
   if (capture && (message.name == "hud.capture.chunk" ||
                   message.name == "screen.capture.chunk")) {
     capture->OnChunk(message.payload, message.name == "screen.capture.chunk");
+    return;
+  }
+  if (capture && message.name == "screen.capture.selected") {
+    capture->OnRegionSelected(message.payload);
     return;
   }
   if (capture && message.name == "screen.capture.failed") {
@@ -808,19 +836,36 @@ bool Supervise(Channel& channel,
 
   auto next_ping = base::TimeTicks::Now() + kPingInterval;
   bool assist_watch_down = false;
-  const auto dispatch_screen_action = [&](base::DictValue body) {
-    const auto choice = body.FindInt("action");
+  const auto dispatch_screen_action = [&](base::DictValue body,
+                                          DesktopRouteCallback preview = {},
+                                          base::RepeatingCallback<bool()>
+                                              authorize_region = {}) {
+    const auto choice =
+        preview ? std::make_optional(static_cast<int>(ScreenAction::kRegion))
+                : body.FindInt("action");
     if (!screen_action || !choice || *choice < 0 ||
         *choice > static_cast<int>(ScreenAction::kWatch)) {
+      if (preview) {
+        std::move(preview).Run(
+            {503,
+             base::DictValue().Set("error", "screen_preview_unavailable")});
+      }
       return true;
     }
     const auto action = static_cast<ScreenAction>(*choice);
     if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
       if (capture_lease.empty()) {
+        if (preview) {
+          std::move(preview).Run(
+              {503,
+               base::DictValue().Set("error", "screen_preview_unavailable")});
+        }
         return true;
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-      capture.ArmScreenCapture(capture_id);
+      const bool local_preview = !preview.is_null();
+      capture.ArmScreenCapture(capture_id, std::move(preview),
+                               std::move(authorize_region));
       const auto reply = request_voice.Run(
           action == ScreenAction::kRegion ? "desktop.screen_picker_open"
                                           : "desktop.screen_capture_ask",
@@ -829,7 +874,8 @@ bool Supervise(Channel& channel,
                                 ? duty_queue->ScreenLease(true)
                                 : capture_lease)
               .Set("capture_lease", capture_lease)
-              .Set("capture_id", capture_id));
+              .Set("capture_id", capture_id)
+              .Set("local_preview", local_preview));
       if (reply && reply->kind == Message::Kind::kError) {
         capture.TakeScreenCaptureResult(capture_id);
         const auto* code = reply->payload.FindString("code");
@@ -963,6 +1009,19 @@ bool Supervise(Channel& channel,
     return result;
   };
   while (connected && !ControlClosed(control_fd)) {
+    if (auto decision = capture.NextRegionDecision()) {
+      auto reply = request_voice.Run("desktop.screen_picker_settle",
+                                     base::DictValue()
+                                         .Set("capture_id", decision->id)
+                                         .Set("lease", capture_lease)
+                                         .Set("allow", decision->allow));
+      if (!reply) {
+        break;
+      }
+      if (decision->allow && reply->kind != Message::Kind::kResult) {
+        capture.TakeScreenCaptureResult(decision->id);
+      }
+    }
     if (!deliver_appearance()) {
       break;
     }
@@ -1033,6 +1092,20 @@ bool Supervise(Channel& channel,
           // surface requests can run between fragments of a large snapshot.
           if (notch_replies.size() < 3) {
             notch_replies.push_back({std::move(*request)});
+          }
+        } else if (request->method == "screen.capture.preview") {
+          if (!request->reply) {
+            continue;
+          }
+          if (!request->authorize_screen_capture ||
+              !request->authorize_screen_capture.Run()) {
+            std::move(request->reply)
+                .Run({503, base::DictValue().Set("error",
+                                                 "screen_preview_cancelled")});
+          } else if (!dispatch_screen_action(
+                         std::move(request->body), std::move(request->reply),
+                         std::move(request->authorize_screen_capture))) {
+            break;
           }
         } else if (request->method == "screen.capture.action") {
           if (!dispatch_screen_action(std::move(request->body))) {
@@ -1741,6 +1814,24 @@ class SupervisorMac final : public Supervisor {
         }
       }
       PublishComposerShortcut(accelerator, recording_);
+      // The Voice note and live hold-to-talk chords register the same
+      // way (a decision of 14 Dec: the browser's own accelerator
+      // listener is their only consumer).
+      std::optional<ui::Accelerator> voice_note_chord;
+      std::optional<ui::Accelerator> live_ptt_chord;
+      if (const auto& chord = saved.arming.voice_note_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (!chord->empty() && !parsed.IsEmpty()) {
+          voice_note_chord = parsed;
+        }
+      }
+      if (const auto& chord = saved.arming.live_ptt_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (!chord->empty() && !parsed.IsEmpty()) {
+          live_ptt_chord = parsed;
+        }
+      }
+      PublishVoiceChords(voice_note_chord, live_ptt_chord);
     }
     if (!from_preferences_) {
       return;
@@ -2008,6 +2099,35 @@ void Supervisor::SetComposerShortcutObserver(
   }
 }
 
+void Supervisor::SetVoiceChordsObserver(VoiceChordsObserver observer) {
+  auto& state = GetVoiceChordsState();
+  state.observer = std::move(observer);
+  if (state.observer) {
+    state.observer.Run(state.voice_note, state.live_ptt);
+  }
+}
+
+namespace {
+
+base::FilePath PackagedHelperBundle() {
+  return base::apple::OuterBundlePath()
+      .Append("Contents")
+      .Append("Helpers")
+      .Append(kHelperBundleName);
+}
+
+}  // namespace
+
+base::FilePath Supervisor::PackagedWakeModelDirectory() {
+  if (!base::apple::AmIBundled()) {
+    return {};
+  }
+  return PackagedHelperBundle()
+      .Append("Contents")
+      .Append("Resources")
+      .Append("vosk-model");
+}
+
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
   if (!base::apple::AmIBundled()) {
@@ -2018,10 +2138,7 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   if (SkipDesktopSingletonWhenHeadless("helpers supervisor")) {
     return nullptr;
   }
-  const base::FilePath bundle_path = base::apple::OuterBundlePath()
-                                         .Append("Contents")
-                                         .Append("Helpers")
-                                         .Append(kHelperBundleName);
+  const base::FilePath bundle_path = PackagedHelperBundle();
   if (!command_line.HasSwitch(kEnableHelperSwitch)) {
     if (command_line.HasSwitch(switches::kTestType)) {
       return nullptr;

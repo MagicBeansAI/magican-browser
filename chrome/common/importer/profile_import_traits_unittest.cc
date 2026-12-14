@@ -26,6 +26,7 @@ TEST(ProfileImportTraitsTest, ChromiumSourceProfileRoundTrip) {
   in.browser_id = "chrome";
   in.profile_dir = "Profile 3";
   in.account_label = u"a@example.com";
+  in.require_complete_copy = true;
   in.bookmarks_watermark = base::Time::FromSecondsSinceUnixEpoch(1'700'000'000);
   in.history_watermark = base::Time::FromSecondsSinceUnixEpoch(1'700'000'100);
   in.snapshot_dir =
@@ -46,6 +47,7 @@ TEST(ProfileImportTraitsTest, ChromiumSourceProfileRoundTrip) {
   EXPECT_EQ("Profile 3", out.profile_dir);
   EXPECT_EQ(in.account_label, out.account_label);
   EXPECT_EQ(in.bookmarks_watermark, out.bookmarks_watermark);
+  EXPECT_EQ(in.require_complete_copy, out.require_complete_copy);
   EXPECT_EQ(in.history_watermark, out.history_watermark);
   EXPECT_EQ(in.snapshot_dir, out.snapshot_dir);
   EXPECT_FALSE(out.last_used);

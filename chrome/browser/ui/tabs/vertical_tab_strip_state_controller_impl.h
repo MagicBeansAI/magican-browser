@@ -61,6 +61,10 @@ class VerticalTabStripStateControllerImpl
   void SetCompanionRailCollapsed(bool collapsed) override;
   void SetCompanionRailPinWidthShortfall(int shortfall) override;
   int GetCompanionRailPinWidthShortfall() const override;
+  void SetCompanionRailMaxWidth(int max_width) override;
+  int GetCompanionRailMaxWidth() const override {
+    return companion_rail_max_width_;
+  }
   bool GetPreferredCollapsed() const override;
 
   int GetUncollapsedWidth() const override;
@@ -129,6 +133,7 @@ class VerticalTabStripStateControllerImpl
   CollapseRequestCallback collapse_request_callback_;
   bool companion_rail_collapsed_ = false;
   int companion_rail_pin_width_shortfall_ = 0;
+  int companion_rail_max_width_ = 0;
   bool handling_collapse_request_ = false;
 
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver>

@@ -37,6 +37,10 @@ class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
+namespace magican::startup {
+class WorkspaceWindowSession;
+}  // namespace magican::startup
+
 namespace magican {
 
 void MaybeAddNotifiersNavigationThrottle(
@@ -63,9 +67,11 @@ class MagicanNotifiersView : public views::WebView,
   void InvalidatePage();
   void SetStartupPublishersSuspended(bool suspended);
   void SetStartupPeerExpected(bool expected);
+  void SetDisplayedRunId(const std::string& id);
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
+  void SetEarAvailable(bool available);
   void SetEarCaptureState(mojom::NotifiersCaptureState state);
   void SetEarControls(
       base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
@@ -74,6 +80,8 @@ class MagicanNotifiersView : public views::WebView,
                       uint32_t revision,
                       mojom::NotifiersEarLoudness loudness);
   void PauseEar(content::RenderFrameHost& frame, uint32_t revision);
+  void SetListenToTabCallback(base::RepeatingClosure listen_to_tab);
+  void ListenToTab(content::RenderFrameHost& frame, uint32_t revision);
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
   void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
@@ -86,10 +94,15 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
-  void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
-  bool SetRunsAttention(const content::RenderFrameHost& frame,
-                        uint32_t revision,
-                        bool active);
+  using RunsAttentionCallback =
+      base::RepeatingCallback<void(bool,
+                                   const startup::WorkspaceWindowSession*)>;
+  void SetRunsAttentionCallback(RunsAttentionCallback callback);
+  bool SetRunsAttention(
+      const content::RenderFrameHost& frame,
+      uint32_t revision,
+      bool active,
+      const startup::WorkspaceWindowSession* workspace_session = nullptr);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
@@ -137,25 +150,30 @@ class MagicanNotifiersView : public views::WebView,
   const bool profile_publishers_allowed_;
   bool startup_publishers_suspended_ = false;
   bool startup_peer_expected_ = false;
+  std::string displayed_run_id_;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
+  bool ear_available_ = false;
   mojom::NotifiersCaptureState capture_state_ = mojom::NotifiersCaptureState::kStopped;
   mojom::NotifiersEarLoudness ear_loudness_ = mojom::NotifiersEarLoudness::kGraded;
   base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_ear_loudness_;
   base::RepeatingClosure pause_ear_;
+  base::RepeatingClosure listen_to_tab_;
   bool focus_on_report_ = false;
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
   bool sheet_backdrop_ = false;
+  // Revision-bound one-shot /live-work fallback armed only by kOpenRuns.
+  std::optional<uint32_t> runs_fallback_revision_;
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;
   base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
-  base::RepeatingCallback<void(bool)> runs_attention_;
+  RunsAttentionCallback runs_attention_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
                                    const std::string&)>

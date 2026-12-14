@@ -15,9 +15,9 @@
 #include "base/containers/span.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "url/gurl.h"
 
 class BrowserWindowInterface;
-class GURL;
 class Profile;
 
 namespace magican::startup {
@@ -70,10 +70,26 @@ bool CanOpenVibeDevProject(const startup::WorkspaceWindowSession& session,
                            std::string_view project_id,
                            std::string_view task_id);
 
-// Blocking. Returns an empty URL unless the engine reports a ready local
-// preview for this project under the original workspace session.
-GURL ReadVibeDevLocalPreview(const startup::WorkspaceWindowSession& session,
-                            std::string_view project_id);
+namespace internal {
+// Parses the registered preview URL only when the engine's listener proof
+// agrees with the advertised endpoint.
+GURL ParseVerifiedVibeDevPreviewUrl(std::string_view response,
+                                    int engine_port,
+                                    base::Uuid* verified_generation = nullptr);
+}  // namespace internal
+
+struct VerifiedVibeDevPreview {
+  GURL url;
+  base::Uuid generation;
+  uint32_t engine_pid;
+  bool operator==(const VerifiedVibeDevPreview&) const = default;
+};
+
+// Blocking. Returns a ready, verified localhost endpoint only while the
+// original workspace session and the installed native engine are current.
+std::optional<VerifiedVibeDevPreview> ReadVibeDevLocalPreview(
+    const startup::WorkspaceWindowSession& session,
+    std::string_view project_id);
 
 struct CommittedVibeDevPreviewProof {
   std::string project;
@@ -103,7 +119,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            std::string_view project_id,
                            std::string_view task_id,
                            bool show_preview = false,
-                           std::string_view diff_request_id = {});
+                           std::string_view diff_request_id = {},
+                           std::string_view terminal_thread = {});
 
 }  // namespace magican
 

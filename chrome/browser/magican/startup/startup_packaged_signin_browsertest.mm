@@ -34,6 +34,7 @@
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
@@ -145,7 +146,9 @@ class PackagedTestDocuments : public content::URLDataSource {
   void StartDataRequest(const GURL& url,
                         const content::WebContents::Getter& wc_getter,
                         GotDataCallback reply) override {
-    if (url.path() != "/login" && url.path() != "/feed") {
+    if (url.path() != "/login" && url.path() != "/feed" &&
+        url.path() != "/work" && url.path() != "/setup" &&
+        url.path() != "/search") {
       std::move(reply).Run(nullptr);
       return;
     }
@@ -193,7 +196,8 @@ class TemporaryKeychain {
 class PackagedSignInBrowserTest : public InProcessBrowserTest {
  public:
   PackagedSignInBrowserTest() {
-    feature_list_.InitWithFeatures({chrome::features::kMagicanEverydayMagic},
+    feature_list_.InitWithFeatures({chrome::features::kMagicanEverydayMagic,
+                                    chrome::features::kMagicanWorkspaces},
                                    {::features::kInitialWebUI});
   }
 
@@ -446,6 +450,80 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   })) << "Closing the Feed left its profile connecting";
   EXPECT_EQ(AcquisitionState::kRetry, acquisition_state());
   EXPECT_FALSE(GetStartupSession().VerifiedScope(profile_key()));
+
+  auto* work = tabs->GetActiveWebContents();
+  const GURL work_url = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work");
+  ASSERT_TRUE(content::NavigateToURL(work, work_url));
+  auto* other_window = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(other_window);
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                         other_window, *work));
+  auto* other_init = BrowserInitState::From(other_window);
+  ASSERT_TRUE(other_init);
+  ASSERT_TRUE(other_init->RestoreImportedMagicanWorkspace(
+      {kPrincipal, kWorkspace, "personal", "2026-12-14T00:00:00Z"}));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                          other_window, *work));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(other_window,
+                                                          browser(), *work));
+  EXPECT_FALSE(
+      BrowserInitState::CanTransferMagicanAppTab(other_window, nullptr, *work));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(other_window,
+                                                         other_window, *work));
+  constexpr char kReadAuthority[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound,
+                   typeof host.workspaceFetch, typeof host.credentialStatus].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )JS";
+  EXPECT_EQ("true,false,false,undefined,undefined",
+            content::EvalJs(work, kReadAuthority));
+
+  const GURL setup_url = work_url.Resolve("/setup?mode=managed");
+  ASSERT_TRUE(content::NavigateToURL(work, setup_url));
+  EXPECT_EQ("true,false,false,undefined,undefined",
+            content::EvalJs(work, kReadAuthority));
+  EXPECT_EQ("function",
+            content::EvalJs(work, "typeof window.magicanHost.openSetupWindow"));
+
+  // A saved reference is inert. The next committed document can see that it
+  // requires an independent workspace session, but receives no credential.
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(init->RestoreImportedMagicanWorkspace(
+      {kPrincipal, kWorkspace, "personal", "2026-12-14T00:00:00Z"}));
+  ASSERT_TRUE(content::NavigateToURL(work, work_url.Resolve("/setup?mode=mine")));
+  EXPECT_EQ("true,true,false,undefined,undefined",
+            content::EvalJs(work, kReadAuthority));
+  ASSERT_TRUE(
+      content::NavigateToURL(work, work_url.Resolve("/work?restored=1")));
+  EXPECT_EQ("true,true,false,function,function",
+            content::EvalJs(work, kReadAuthority));
+  EXPECT_EQ(false, content::EvalJs(work, R"JS(
+    Promise.all([
+      window.magicanHost.workspaceFetch({
+        method: 'GET', path: '/api/magician/v2/auth/session'
+      }),
+      window.magicanHost.credentialStatus()
+    ]).then(replies => replies.some(reply => reply.ok))
+  )JS"));
+
+  // A full-page Search tab is not the browser-owned panel search host. It
+  // still needs its window's workspace authority and scoped request bridge.
+  ASSERT_TRUE(content::NavigateToURL(work, work_url.Resolve("/search")));
+  EXPECT_EQ("true,true,false,function,function",
+            content::EvalJs(work, kReadAuthority));
+  EXPECT_EQ("undefined",
+            content::EvalJs(
+                work, "typeof window.magicanHost.selectSearchConversation"));
 }
 
 }  // namespace

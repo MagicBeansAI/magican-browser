@@ -49,8 +49,10 @@ bool CanReparentWebContentsIntoBrowser(BrowserWindowInterface* target_browser,
 // and the all session restore logic is correctly updated. `contents` is not
 // required to be the active web contents in `source_browser`.
 //
-// Note: This will CHECK-fail if `contents` is not in `source_browser`.
-void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
+// Returns false if the live packaged document cannot move between these
+// Workspace windows. A refusal leaves the original tab and session intact.
+// CHECK-fails if an admitted `contents` is not in `source_browser`.
+bool ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
                                         content::WebContents* contents,
                                         BrowserWindowInterface* target_browser,
                                         bool insert_as_pinned_home_tab = false);

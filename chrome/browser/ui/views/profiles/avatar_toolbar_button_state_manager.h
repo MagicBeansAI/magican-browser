@@ -9,9 +9,11 @@
 #include <string>
 
 #include "base/auto_reset.h"
+#include "base/callback_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_types.h"
@@ -244,6 +246,10 @@ class AvatarToolbarButtonStateManager
   StateProvider* GetActiveStateProvider() const;
   ::AvatarToolbarButtonState GetActiveState() const;
 
+#if BUILDFLAG(IS_MAC)
+  void RefreshWorkspaceState();
+#endif
+
   // Methods to register or remove observers of the button.
   void AddObserver(AvatarToolbarButtonInterface::Observer* observer);
   void RemoveObserver(AvatarToolbarButtonInterface::Observer* observer);
@@ -386,6 +392,10 @@ class AvatarToolbarButtonStateManager
   GaiaId gaia_id_for_signin_choice_remembered_;
 
   std::vector<raw_ref<Observer>> state_manager_observers_;
+
+#if BUILDFLAG(IS_MAC)
+  base::CallbackListSubscription workspace_fence_subscription_;
+#endif
 
   base::WeakPtrFactory<AvatarToolbarButtonStateManager> weak_ptr_factory_{this};
 };

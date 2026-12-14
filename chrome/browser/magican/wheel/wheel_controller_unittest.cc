@@ -538,6 +538,36 @@ TEST_F(WheelControllerTest, RunningWithoutResumeEchoRepausesOnce) {
   EXPECT_FALSE(controller_.AgentRevision(kTab));
 }
 
+TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
+  OpenLane();
+  connected_ = true;
+  LaneStatus peer;
+  peer.lane = kLane;
+  peer.execution_id = "execution";
+  peer.status = LaneRunStatus::kRunning;
+  peer.peer = "Asha's MacBook";
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
+
+  // The owner's ask outranks the peer.
+  peer.status = LaneRunStatus::kWaitingUser;
+  peer.escalation = "loop_detected";
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
+
+  // Back to the peer driving: the take-over attempt must still refuse,
+  // because retiring the peer needs its admitted authority.
+  peer.status = LaneRunStatus::kRunning;
+  peer.escalation = std::nullopt;
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
+  controller_.TakeWheelOnUserInput(kTab);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
+}
+
 TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {
   OpenLane();
   connected_ = true;
@@ -589,6 +619,72 @@ TEST_F(WheelControllerTest, OnlyTheExactLiveHandoffTabNeedsTheUser) {
   Push("execution", LaneRunStatus::kRunning);
   EXPECT_TRUE(controller_.AgentRevision(kTab));
   EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
+}
+
+TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
+  OpenLane();
+  struct Click {
+    LessonTapeScope scope;
+    std::string lane;
+    std::string request_id;
+  };
+  std::vector<Click> clicks;
+  controller_.SetLessonClickCallback(base::BindRepeating(
+      [](std::vector<Click>* out, const LessonTapeScope& scope,
+         const std::string& lane, const std::string& request_id) {
+        out->push_back({scope, lane, request_id});
+      },
+      &clicks));
+
+  const base::TimeTicks start = task_environment_.NowTicks();
+  controller_.NotifyLessonUserClick(kTab, start);
+  EXPECT_TRUE(clicks.empty());
+
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{kTab, "execution", "lesson-1", "rev-7"});
+  controller_.NotifyLessonUserClick(kTab, start);
+  ASSERT_EQ(1u, clicks.size());
+  EXPECT_EQ("lane", clicks[0].lane);
+  EXPECT_EQ("lesson-1", clicks[0].scope.lesson_id);
+  EXPECT_EQ("rev-7", clicks[0].scope.tab_revision);
+  EXPECT_EQ(kTab, clicks[0].scope.tab);
+  EXPECT_FALSE(clicks[0].request_id.empty());
+
+  // A sibling tab owned by the same execution is not the lesson tab.
+  controller_.NotifyLessonUserClick(kOtherTab, start + base::Milliseconds(50));
+  EXPECT_EQ(1u, clicks.size());
+
+  // Repeat clicks inside the 250 ms window collapse to one frame.
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(100));
+  EXPECT_EQ(1u, clicks.size());
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(300));
+  ASSERT_EQ(2u, clicks.size());
+  EXPECT_NE(clicks[0].request_id, clicks[1].request_id);
+
+  // A primary-document navigation invalidates the lesson scope until the
+  // shell binds the new document revision.
+  controller_.TabDocumentChanged(kTab);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(400));
+  EXPECT_EQ(2u, clicks.size());
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{kTab, "execution", "lesson-1", "rev-8"});
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(400));
+  ASSERT_EQ(3u, clicks.size());
+
+  // A new execution on the lane is not the scoped lesson.
+  Push("next-execution", LaneRunStatus::kRunning);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(700));
+  EXPECT_EQ(3u, clicks.size());
+
+  // Setting the new scope resets the throttle window.
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{kTab, "next-execution", "lesson-1", "rev-8"});
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(700));
+  EXPECT_EQ(4u, clicks.size());
+
+  controller_.SetLessonTapeScope(std::nullopt);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(1100));
+  EXPECT_EQ(4u, clicks.size());
 }
 
 }  // namespace

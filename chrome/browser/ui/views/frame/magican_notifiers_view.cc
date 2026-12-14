@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -24,8 +26,8 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
-#include "base/values.h"
 #include "base/uuid.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
@@ -70,6 +72,24 @@ constexpr int kPresentationDotCorner = 40;
 constexpr size_t kMaxRegions = 12;
 constexpr int kCoordinateLimit = 32768;
 constexpr size_t kMaxAppPathBytes = 4096;
+#if BUILDFLAG(IS_MAC)
+// A snapshot may last through the next five-second renderer poll and its
+// bounded read. A suspended or disconnected renderer cannot leave amber set.
+constexpr base::TimeDelta kWorkspaceRunsAttentionLifetime = base::Seconds(12);
+
+struct WorkspaceRunsSnapshot {
+  std::string json;
+  std::set<std::string> pending_item_ids;
+};
+
+bool IsWorkspaceRunsPendingItemId(std::string_view id) {
+  return !id.empty() && id.size() <= 128 && id != "." && id != ".." &&
+         std::ranges::all_of(id, [](char character) {
+           return base::IsAsciiAlphaNumeric(character) || character == '-' ||
+                  character == '_' || character == '.' || character == ':';
+         });
+}
+#endif
 
 GURL NotifierDestination(std::string_view path) {
   // The settings footer is one fixed browser action. Other app paths still
@@ -102,6 +122,24 @@ GURL NotifierDestination(std::string_view path) {
              .is_valid()) {
       return GURL();
     }
+  } else if (route == "/lessons") {
+    constexpr std::string_view kPlayLesson = "/lessons?play=";
+    constexpr size_t kMaxLessonIdChars = 120;
+    if (!path.starts_with(kPlayLesson)) {
+      return GURL();
+    }
+    // The scoped Stage package key is the only admitted argument. The engine's
+    // form encoder escapes the colon allowed in a package key.
+    std::string lesson(path.substr(kPlayLesson.size()));
+    base::ReplaceSubstringsAfterOffset(&lesson, 0, "%3A", ":");
+    if (lesson.empty() || lesson.size() > kMaxLessonIdChars ||
+        lesson == "." || lesson == ".." ||
+        !std::ranges::all_of(lesson, [](char c) {
+          return base::IsAsciiAlphaNumeric(c) || c == '_' || c == '-' ||
+                 c == '.' || c == ':';
+        })) {
+      return GURL();
+    }
   } else if (path != kLeftLoomRunsPath &&
              !std::ranges::contains(kDestinations, route)) {
     return GURL();
@@ -109,6 +147,15 @@ GURL NotifierDestination(std::string_view path) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, path}));
   return chrome::IsPackagedMagicanUiUrl(url) && url.path() == route ? url
                                                                   : GURL();
+}
+
+bool IsWorkspaceRunsDestination(std::string_view path) {
+  constexpr std::string_view kWorkspaceRunsDestinations[] = {
+      "/attention",
+      "/live-work",
+      kLeftLoomRunsPath,
+  };
+  return std::ranges::contains(kWorkspaceRunsDestinations, path);
 }
 
 class NotifiersContents
@@ -154,6 +201,114 @@ class NotifiersNavigationThrottle : public content::NavigationThrottle {
   }
 };
 
+#if BUILDFLAG(IS_MAC)
+std::string ReadWorkspaceEarHistory(
+    scoped_refptr<startup::WorkspaceWindowSession> session) {
+  constexpr size_t kMaxEarResponseBytes = 32 * 1024;
+  const auto read = [&session](std::string_view path)
+      -> std::optional<base::DictValue> {
+    auto response = session->Request("GET", path, {});
+    if (!response || response->status != 200 ||
+        response->body.size() > kMaxEarResponseBytes) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  };
+
+  const auto heard = read("/api/magician/v2/media/voice/saved-tasks");
+  // The owner-gated ideas read checks that Everyday Magic is still on.
+  // Run it last, and never return the receipts alone if it refuses.
+  const auto offered = read("/api/magician/v2/magic/ear/ideas");
+  const auto* ideas = offered ? offered->FindList("ideas") : nullptr;
+  if (!ideas) {
+    return std::string();
+  }
+  base::DictValue history;
+  history.Set("ideas", ideas->Clone());
+  if (const auto* receipts = heard ? heard->FindList("receipts") : nullptr) {
+    history.Set("receipts", receipts->Clone());
+  }
+  return base::WriteJson(history).value_or(std::string());
+}
+
+constexpr base::TimeDelta kWorkspacePageLeaseDuration = base::Seconds(30);
+constexpr size_t kMaxWorkspaceNoteTextBytes = 4000 * 4;
+
+base::DictValue WorkspacePageAddress(const PageContextLease::Address& page) {
+  base::DictValue address;
+  address.Set("url", page.url);
+  if (!page.canonical_url.empty()) {
+    address.Set("canonicalUrl", page.canonical_url);
+  }
+  if (!page.og_url.empty()) {
+    address.Set("ogUrl", page.og_url);
+  }
+  return address;
+}
+
+std::optional<base::DictValue> RequestWorkspacePageData(
+    const startup::WorkspaceWindowSession& session,
+    std::string_view path,
+    const base::DictValue& body) {
+  auto encoded = base::WriteJson(body);
+  if (!encoded) {
+    return std::nullopt;
+  }
+  auto response = session.Request("POST", path, std::move(*encoded));
+  constexpr size_t kMaxResponseBytes = 512 * 1024;
+  if (!response || response->status != 200 ||
+      response->body.size() > kMaxResponseBytes) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+}
+
+base::DictValue ReadWorkspacePageMemoryForAddress(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    PageContextLease::Address page) {
+  auto address = WorkspacePageAddress(page);
+  base::DictValue projection;
+  if (auto notes = RequestWorkspacePageData(
+          *session, "/api/magician/v2/notes/page", address)) {
+    projection.Set("notes", std::move(*notes));
+  }
+  if (auto threads = RequestWorkspacePageData(
+          *session, "/api/magician/v2/chat/page-thread",
+          base::DictValue()
+              .Set("address", std::move(address))
+              .Set("start", false))) {
+    projection.Set("threads", std::move(*threads));
+  }
+  return projection;
+}
+
+bool SaveWorkspacePageNoteForAddress(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    PageContextLease::Address page,
+    const std::string& text,
+    const std::string& capture_id) {
+  auto result =
+      RequestWorkspacePageData(*session, "/api/magician/v2/notes/by-page/add",
+                               base::DictValue()
+                                   .Set("address", WorkspacePageAddress(page))
+                                   .Set("kind", "note")
+                                   .Set("text", text)
+                                   .Set("captureId", capture_id));
+  const auto* note = result ? result->FindDict("note") : nullptr;
+  const auto* path = note ? note->FindString("path") : nullptr;
+  return path && !path->empty();
+}
+
+struct WorkspacePageNoteTarget {
+  uint32_t revision;
+  base::WeakPtr<content::WebContents> source;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  base::TimeTicks expiry;
+  std::unique_ptr<PageContextLease> lease;
+  std::string token;
+};
+#endif
+
 class NotifiersDocument
     : public content::DocumentService<mojom::NotifiersHost> {
  public:
@@ -165,7 +320,11 @@ class NotifiersDocument
         view_(std::move(view)) {}
 
  private:
-  ~NotifiersDocument() override = default;
+  ~NotifiersDocument() override {
+#if BUILDFLAG(IS_MAC)
+    ClearWorkspaceRunsAttention();
+#endif
+  }
 
   void Probe(ProbeCallback reply) override {
     std::move(reply).Run(IsCurrent());
@@ -211,9 +370,19 @@ class NotifiersDocument
   }
 
   void SetRunsAttention(uint32_t revision, bool active) override {
-    if (view_) {
-      view_->SetRunsAttention(render_frame_host(), revision, active);
+    if (!view_) {
+      return;
     }
+    if (view_->profile_publishers_allowed()) {
+      view_->SetRunsAttention(render_frame_host(), revision, active);
+      return;
+    }
+#if BUILDFLAG(IS_MAC)
+    if (auto session = CurrentWorkspaceRunsSnapshot(revision)) {
+      view_->SetRunsAttention(render_frame_host(), revision, active,
+                              session.get());
+    }
+#endif
   }
 
   void OpenReader(uint32_t revision) override {
@@ -244,6 +413,12 @@ class NotifiersDocument
   void PauseEar(uint32_t revision) override {
     if (view_) {
       view_->PauseEar(render_frame_host(), revision);
+    }
+  }
+
+  void ListenToTab(uint32_t revision) override {
+    if (view_) {
+      view_->ListenToTab(render_frame_host(), revision);
     }
   }
 
@@ -288,8 +463,14 @@ class NotifiersDocument
                          ReadWorkspaceRunsCallback reply) override {
 #if BUILDFLAG(IS_MAC)
     auto session = CurrentRunsSession(revision);
-    if (!session || runs_read_pending_ ||
-        base::TimeTicks::Now() < next_runs_read_) {
+    if (!session) {
+      if (workspace_runs_attention_revision_ == revision) {
+        ClearWorkspaceRunsAttention();
+      }
+      std::move(reply).Run(std::string());
+      return;
+    }
+    if (runs_read_pending_ || base::TimeTicks::Now() < next_runs_read_) {
       std::move(reply).Run(std::string());
       return;
     }
@@ -304,13 +485,40 @@ class NotifiersDocument
                       session->Request("GET", "/api/magician/v2/work/live", {});
                   if (!response || response->status != 200 ||
                       response->body.size() > 512 * 1024) {
-                    return std::string();
+                    return WorkspaceRunsSnapshot();
                   }
                   const auto snapshot = base::JSONReader::ReadDict(
                       response->body, base::JSON_PARSE_RFC);
-                  return snapshot && snapshot->FindList("items")
-                             ? std::move(response->body)
-                             : std::string();
+                  const auto* items =
+                      snapshot ? snapshot->FindList("items") : nullptr;
+                  if (!items) {
+                    return WorkspaceRunsSnapshot();
+                  }
+                  WorkspaceRunsSnapshot result;
+                  result.json = std::move(response->body);
+                  for (const auto& item : *items) {
+                    const auto* row = item.GetIfDict();
+                    const auto* state =
+                        row ? row->FindString("state") : nullptr;
+                    if (!state ||
+                        (*state != "needs_you" && *state != "paused")) {
+                      continue;
+                    }
+                    const auto* id = row->FindString("pending_item_id");
+                    if (!id || !IsWorkspaceRunsPendingItemId(*id)) {
+                      const auto* action = row->FindDict("action");
+                      const auto* kind =
+                          action ? action->FindString("kind") : nullptr;
+                      id =
+                          kind && (*kind == "answer" || *kind == "approve_diff")
+                              ? action->FindString("id")
+                              : nullptr;
+                    }
+                    if (id && IsWorkspaceRunsPendingItemId(*id)) {
+                      result.pending_item_ids.insert(*id);
+                    }
+                  }
+                  return result;
                 },
                 session),
             base::BindOnce(&NotifiersDocument::FinishWorkspaceRuns,
@@ -325,7 +533,265 @@ class NotifiersDocument
 #endif
   }
 
+  void ReadWorkspaceRunsQuestion(
+      uint32_t revision,
+      const std::string& item_id,
+      ReadWorkspaceRunsQuestionCallback reply) override {
 #if BUILDFLAG(IS_MAC)
+    auto session = CurrentWorkspaceRunsSnapshot(revision);
+    if (!session || !IsWorkspaceRunsPendingItemId(item_id) ||
+        !workspace_runs_pending_items_.contains(item_id) ||
+        runs_question_read_pending_ ||
+        base::TimeTicks::Now() < next_runs_question_read_) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    runs_question_read_pending_ = true;
+    next_runs_question_read_ = base::TimeTicks::Now() + base::Seconds(2);
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                   const std::string& item_id) {
+                  auto response = session->Request(
+                      "GET",
+                      base::StrCat(
+                          {"/api/magician/v2/feed/attention/", item_id}),
+                      {});
+                  if (!response || response->status != 200 ||
+                      response->body.size() > 64 * 1024 ||
+                      !base::JSONReader::ReadDict(response->body,
+                                                  base::JSON_PARSE_RFC)) {
+                    return std::string();
+                  }
+                  return std::move(response->body);
+                },
+                session, item_id),
+            base::BindOnce(&NotifiersDocument::FinishWorkspaceRunsQuestion,
+                           weak_factory_.GetWeakPtr(), revision, session,
+                           item_id, std::move(posted)))) {
+      return;
+    }
+    runs_question_read_pending_ = false;
+    std::move(rejected).Run(std::string());
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+  void ReadWorkspacePageMemory(uint32_t revision,
+                               ReadWorkspacePageMemoryCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    auto session = CurrentWorkspacePageSession(revision);
+    if (!session || workspace_page_memory_pending_ ||
+        !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    auto* source = view_->PageContextSource();
+    if (!source) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_page_note_expiry_.Stop();
+    workspace_page_note_target_.reset();
+    workspace_page_memory_pending_ = true;
+    PageContextLease::Capture(
+        *source,
+        base::BindOnce(&NotifiersDocument::ReadCapturedWorkspacePage,
+                       weak_factory_.GetWeakPtr(), revision,
+                       source->GetWeakPtr(), session,
+                       base::TimeTicks::Now() + kWorkspacePageLeaseDuration,
+                       std::move(reply)));
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+  void ReadWorkspaceEar(uint32_t revision,
+                        ReadWorkspaceEarCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    auto session = CurrentWorkspacePageSession(revision);
+    auto* source = session ? view_->PageContextSource() : nullptr;
+    if (!source || workspace_ear_pending_ ||
+        !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_ear_pending_ = true;
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&ReadWorkspaceEarHistory, session),
+            base::BindOnce(&NotifiersDocument::FinishWorkspaceEar,
+                           weak_factory_.GetWeakPtr(), revision,
+                           source->GetWeakPtr(), session,
+                           base::TimeTicks::Now() + base::Seconds(8),
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_ear_pending_ = false;
+    std::move(rejected).Run(std::string());
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+  void SaveWorkspacePageNote(uint32_t revision,
+                             const std::string& token,
+                             const std::string& text,
+                             const std::string& capture_id,
+                             SaveWorkspacePageNoteCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    if (workspace_page_note_pending_ || text.empty() ||
+        text.size() > kMaxWorkspaceNoteTextBytes || !base::IsStringUTF8(text) ||
+        capture_id.size() != 32 ||
+        !base::ContainsOnlyChars(capture_id, "0123456789abcdef")) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto address = CurrentWorkspaceNoteAddress(revision, token);
+    if (!address || !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    // Retries from the same draft keep the same capture ID. The workspace
+    // Notes writer checks that the ID did not name a different entry.
+    workspace_page_note_pending_ = true;
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&SaveWorkspacePageNoteForAddress,
+                           workspace_page_note_target_->session,
+                           std::move(*address), text, capture_id),
+            base::BindOnce(&NotifiersDocument::FinishWorkspacePageNote,
+                           weak_factory_.GetWeakPtr(), revision, token,
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_page_note_pending_ = false;
+    std::move(rejected).Run(false);
+#else
+    std::move(reply).Run(false);
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  void FinishWorkspaceEar(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks deadline,
+      ReadWorkspaceEarCallback reply,
+      std::string json) {
+    workspace_ear_pending_ = false;
+    if (!source || base::TimeTicks::Now() >= deadline ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get()) {
+      json.clear();
+    }
+    std::move(reply).Run(std::move(json));
+  }
+
+  std::optional<PageContextLease::Address> CurrentWorkspaceNoteAddress(
+      uint32_t revision,
+      const std::string& token) {
+    if (!workspace_page_note_target_) {
+      return std::nullopt;
+    }
+    const auto& target = *workspace_page_note_target_;
+    if (token != target.token || revision != target.revision ||
+        base::TimeTicks::Now() >= target.expiry || !target.source ||
+        CurrentWorkspacePageSession(revision) != target.session ||
+        view_->PageContextSource() != target.source.get()) {
+      return std::nullopt;
+    }
+    return target.lease->ReadCurrent();
+  }
+
+  void FinishWorkspacePageNote(uint32_t revision,
+                               const std::string& token,
+                               SaveWorkspacePageNoteCallback reply,
+                               bool saved) {
+    workspace_page_note_pending_ = false;
+    std::move(reply).Run(
+        saved && CurrentWorkspaceNoteAddress(revision, token).has_value());
+  }
+
+  scoped_refptr<startup::WorkspaceWindowSession> CurrentWorkspacePageSession(
+      uint32_t revision) {
+    if (!IsCurrent() || view_->profile_publishers_allowed() ||
+        !view_->IsDrawn()) {
+      return nullptr;
+    }
+    return CurrentRunsSession(revision);
+  }
+
+  void ReadCapturedWorkspacePage(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks expiry,
+      ReadWorkspacePageMemoryCallback reply,
+      std::unique_ptr<PageContextLease> lease) {
+    auto address = lease ? lease->ReadCurrent() : std::nullopt;
+    if (!address || !source || base::TimeTicks::Now() >= expiry ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get()) {
+      workspace_page_memory_pending_ = false;
+      std::move(reply).Run(std::string());
+      return;
+    }
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&ReadWorkspacePageMemoryForAddress, session,
+                           std::move(*address)),
+            base::BindOnce(&NotifiersDocument::FinishWorkspacePageMemory,
+                           weak_factory_.GetWeakPtr(), revision, source,
+                           session, expiry, std::move(lease),
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_page_memory_pending_ = false;
+    std::move(rejected).Run(std::string());
+  }
+
+  void FinishWorkspacePageMemory(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks expiry,
+      std::unique_ptr<PageContextLease> lease,
+      ReadWorkspacePageMemoryCallback reply,
+      base::DictValue projection) {
+    workspace_page_memory_pending_ = false;
+    const auto remaining = expiry - base::TimeTicks::Now();
+    if (projection.empty() || !source || !remaining.is_positive() ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get() || !lease->ReadCurrent()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    auto token = base::UnguessableToken::Create().ToString();
+    projection.Set("noteLease", token);
+    auto json = base::WriteJson(projection);
+    if (!json) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_page_note_target_.emplace(WorkspacePageNoteTarget{
+        revision, source, session, expiry, std::move(lease), std::move(token)});
+    workspace_page_note_expiry_.Start(
+        FROM_HERE, remaining,
+        base::BindOnce(&NotifiersDocument::ExpireWorkspacePageNote,
+                       weak_factory_.GetWeakPtr()));
+    std::move(reply).Run(std::move(*json));
+  }
+
+  void ExpireWorkspacePageNote() { workspace_page_note_target_.reset(); }
+
   scoped_refptr<startup::WorkspaceWindowSession> CurrentRunsSession(
       uint32_t revision) {
     if (!IsCurrent() || revision != view_->revision() ||
@@ -345,16 +811,64 @@ class NotifiersDocument
     return startup::WorkspaceSessionForWindow(*window);
   }
 
+  scoped_refptr<startup::WorkspaceWindowSession> CurrentWorkspaceRunsSnapshot(
+      uint32_t revision) {
+    if (workspace_runs_attention_revision_ != revision ||
+        !workspace_runs_attention_session_ ||
+        CurrentRunsSession(revision) != workspace_runs_attention_session_ ||
+        view_->profile_publishers_allowed()) {
+      return nullptr;
+    }
+    return workspace_runs_attention_session_;
+  }
+
   void FinishWorkspaceRuns(
       uint32_t revision,
       scoped_refptr<startup::WorkspaceWindowSession> session,
       ReadWorkspaceRunsCallback reply,
-      std::string json) {
+      WorkspaceRunsSnapshot snapshot) {
     runs_read_pending_ = false;
     if (CurrentRunsSession(revision) != session) {
+      snapshot.json.clear();
+    }
+    if (snapshot.json.empty()) {
+      ClearWorkspaceRunsAttention();
+    } else if (!view_->profile_publishers_allowed()) {
+      workspace_runs_attention_revision_ = revision;
+      workspace_runs_attention_session_ = std::move(session);
+      workspace_runs_pending_items_ = std::move(snapshot.pending_item_ids);
+      workspace_runs_attention_timer_.Start(
+          FROM_HERE, kWorkspaceRunsAttentionLifetime,
+          base::BindOnce(&NotifiersDocument::ClearWorkspaceRunsAttention,
+                         weak_factory_.GetWeakPtr()));
+    }
+    std::move(reply).Run(std::move(snapshot.json));
+  }
+
+  void FinishWorkspaceRunsQuestion(
+      uint32_t revision,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      const std::string& item_id,
+      ReadWorkspaceRunsQuestionCallback reply,
+      std::string json) {
+    runs_question_read_pending_ = false;
+    if (CurrentWorkspaceRunsSnapshot(revision) != session ||
+        !workspace_runs_pending_items_.contains(item_id)) {
       json.clear();
     }
     std::move(reply).Run(std::move(json));
+  }
+
+  void ClearWorkspaceRunsAttention() {
+    workspace_runs_pending_items_.clear();
+    auto session = std::move(workspace_runs_attention_session_);
+    workspace_runs_attention_timer_.Stop();
+    const auto revision =
+        std::exchange(workspace_runs_attention_revision_, std::nullopt);
+    if (view_ && revision && session) {
+      view_->SetRunsAttention(render_frame_host(), *revision, false,
+                              session.get());
+    }
   }
 #endif
 
@@ -415,7 +929,13 @@ class NotifiersDocument
 
   void NotifyGeometry() {
     if (client_.is_bound() && IsCurrent()) {
-      client_->OnGeometry(view_->GetGeometry());
+      auto geometry = view_->GetGeometry();
+#if BUILDFLAG(IS_MAC)
+      geometry->workspace_ear_available =
+          !geometry->profile_publishers_allowed &&
+          CurrentRunsSession(geometry->revision) != nullptr;
+#endif
+      client_->OnGeometry(std::move(geometry));
     }
   }
 
@@ -456,7 +976,19 @@ class NotifiersDocument
   std::string page_token_;
 #if BUILDFLAG(IS_MAC)
   bool runs_read_pending_ = false;
+  bool runs_question_read_pending_ = false;
+  bool workspace_page_memory_pending_ = false;
+  bool workspace_ear_pending_ = false;
+  bool workspace_page_note_pending_ = false;
+  std::optional<WorkspacePageNoteTarget> workspace_page_note_target_;
+  base::OneShotTimer workspace_page_note_expiry_;
   base::TimeTicks next_runs_read_;
+  base::TimeTicks next_runs_question_read_;
+  std::set<std::string> workspace_runs_pending_items_;
+  std::optional<uint32_t> workspace_runs_attention_revision_;
+  scoped_refptr<startup::WorkspaceWindowSession>
+      workspace_runs_attention_session_;
+  base::OneShotTimer workspace_runs_attention_timer_;
 #endif
   base::WeakPtrFactory<NotifiersDocument> weak_factory_{this};
 };
@@ -606,12 +1138,24 @@ void MagicanNotifiersView::SetOpenAppPathCallback(
 void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
-  if (!profile_publishers_allowed() || !CanBind(frame) ||
-      revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
+  const bool ear_settings = path == "/settings/this-mac#browser";
+  const bool runs_fallback =
+      path == "/live-work" && runs_fallback_revision_ &&
+      *runs_fallback_revision_ == revision_ && revision == revision_;
+  const bool workspace_runs_destination =
+      !profile_publishers_allowed_ && IsWorkspaceRunsDestination(path);
+  if (runs_fallback) {
+    runs_fallback_revision_.reset();
+  }
+  if ((!profile_publishers_allowed() && !ear_settings &&
+       !workspace_runs_destination) ||
+      !CanBind(frame) || revision != revision_ || presentation_ ||
+      (!IsDrawn() && !runs_fallback) || !open_app_path_) {
     return;
   }
   const GURL destination = NotifierDestination(path);
-  if (destination.is_valid() && frame.ConsumeTransientUserActivation() &&
+  if (destination.is_valid() &&
+      (runs_fallback || frame.ConsumeTransientUserActivation()) &&
       open_app_path_.Run(destination)) {
     DismissWithoutRestoringFocus();
   }
@@ -633,6 +1177,9 @@ void MagicanNotifiersView::InvalidatePage() {
 void MagicanNotifiersView::SetStartupPublishersSuspended(bool suspended) {
   const bool was_allowed = profile_publishers_allowed();
   startup_publishers_suspended_ = suspended;
+  if (suspended) {
+    displayed_run_id_.clear();
+  }
   if (was_allowed == profile_publishers_allowed()) {
     return;
   }
@@ -647,6 +1194,13 @@ void MagicanNotifiersView::SetStartupPeerExpected(bool expected) {
   startup_peer_expected_ = expected;
   DismissWithoutRestoringFocus();
   ResetHitRegions();
+}
+
+void MagicanNotifiersView::SetDisplayedRunId(const std::string& id) {
+  if (displayed_run_id_ != id) {
+    displayed_run_id_ = id;
+    geometry_observers_.Notify();
+  }
 }
 
 void MagicanNotifiersView::SetEarListening(
@@ -675,8 +1229,8 @@ void MagicanNotifiersView::SetEarControls(
 
 bool MagicanNotifiersView::CanControlEar(const content::RenderFrameHost& frame,
                                         uint32_t revision) const {
-  return profile_publishers_allowed_ && CanBind(frame) &&
-         revision == revision_ && ear_listening_ && !presentation_ && IsDrawn();
+  return CanBind(frame) && revision == revision_ && ear_listening_ &&
+         !presentation_ && IsDrawn();
 }
 
 void MagicanNotifiersView::SetEarLoudness(
@@ -697,12 +1251,40 @@ void MagicanNotifiersView::PauseEar(content::RenderFrameHost& frame,
   }
 }
 
+void MagicanNotifiersView::SetListenToTabCallback(
+    base::RepeatingClosure listen_to_tab) {
+  listen_to_tab_ = std::move(listen_to_tab);
+}
+
+void MagicanNotifiersView::ListenToTab(content::RenderFrameHost& frame,
+                                       uint32_t revision) {
+  // Deliberately not gated on ear_listening_: starting capture is the action
+  // an idle or paused Ear takes. Still requires the current bound document
+  // and a fresh user gesture.
+  if (CanBind(frame) && revision == revision_ && !presentation_ && IsDrawn() &&
+      listen_to_tab_ && frame.ConsumeTransientUserActivation()) {
+    listen_to_tab_.Run();
+  }
+}
+
+void MagicanNotifiersView::SetEarAvailable(bool available) {
+  if (ear_available_ != available) {
+    ear_available_ = available;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
-  return mojom::NotifiersGeometry::New(revision_, width(), height(),
-                                       max_dropdown_height_, presentation_,
-                                       ear_listening_, ear_loudness_,
-                                       profile_publishers_allowed(),
-                                       capture_state_, startup_peer_expected_);
+  std::optional<std::string> current_run_id;
+  if (profile_publishers_allowed() && !presentation_ &&
+      !displayed_run_id_.empty()) {
+    current_run_id = displayed_run_id_;
+  }
+  return mojom::NotifiersGeometry::New(
+      revision_, width(), height(), max_dropdown_height_, presentation_,
+      ear_listening_, ear_loudness_, profile_publishers_allowed(),
+      capture_state_, startup_peer_expected_, /*workspace_ear_available=*/false,
+      std::move(current_run_id), ear_available_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
@@ -731,6 +1313,11 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
+  if (command == mojom::NotifiersCommand::kOpenRuns) {
+    runs_fallback_revision_ = revision_;
+  } else if (command == mojom::NotifiersCommand::kDismiss) {
+    runs_fallback_revision_.reset();
+  }
   if (focus_on_report_ && GetFocusManager()) {
     auto* focused = GetFocusManager()->GetFocusedView();
     if (!focused || !Contains(focused)) {
@@ -797,19 +1384,22 @@ bool MagicanNotifiersView::CanBind(
 }
 
 void MagicanNotifiersView::SetRunsAttentionCallback(
-    base::RepeatingCallback<void(bool)> callback) {
+    RunsAttentionCallback callback) {
   runs_attention_ = std::move(callback);
 }
 
 bool MagicanNotifiersView::SetRunsAttention(
     const content::RenderFrameHost& frame,
     uint32_t revision,
-    bool active) {
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session) {
+  const bool profile_source = !workspace_session;
   if (!runs_attention_ || revision != revision_ || !CanBind(frame) ||
-      !profile_publishers_allowed() || presentation_ || bounds().IsEmpty()) {
+      profile_source != profile_publishers_allowed() || presentation_ ||
+      bounds().IsEmpty()) {
     return false;
   }
-  runs_attention_.Run(active);
+  runs_attention_.Run(active, workspace_session);
   return true;
 }
 
@@ -905,13 +1495,14 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 
 void MagicanNotifiersView::ResetHitRegions() {
   ++revision_;
+  runs_fallback_revision_.reset();
   focus_on_report_ = false;
   return_focus_.SetView(nullptr);
   hit_regions_.clear();
   sheet_backdrop_ = false;
   SetVisible(false);
   if (runs_attention_) {
-    runs_attention_.Run(false);
+    runs_attention_.Run(false, nullptr);
   }
   geometry_observers_.Notify();
 }

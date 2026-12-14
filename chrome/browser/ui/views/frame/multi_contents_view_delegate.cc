@@ -6,6 +6,7 @@
 
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -147,6 +148,15 @@ void MultiContentsViewDelegateImpl::HandleTabDrop(
     MultiContentsDropTargetView::DropSide side,
     TabDragTarget::DragController& drag_controller) {
   CHECK(!tab_strip_model_->GetActiveTab()->IsSplit());
+
+  auto* contents = drag_controller.GetSessionData().source_dragged_contents();
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (!tab ||
+      !BrowserInitState::CanTransferMagicanAppTab(
+          tab->GetBrowserWindowInterface(), &browser_.get(), *contents)) {
+    return;
+  }
 
   const split_tabs::SplitTabVisualData split_data(
       side == MultiContentsDropTargetView::DropSide::BOTTOM

@@ -2,12 +2,16 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "base/test/run_until.h"
+#include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/views/location_bar/doors_button.h"
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
-
-#include "base/test/run_until.h"
-#include "base/test/scoped_feature_list.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/doors_document.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#endif
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
@@ -161,5 +165,61 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeRouteKeepsActiveBrowserTab) {
       browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
       page);
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeUsesTheNativeDoorsOwner) {
+  constexpr char kReadIdentity[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (typeof host?.workspaceIdentity !== 'function') return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply => resolve(
+            [reply.ok, reply.required, reply.bound,
+             typeof host.workspaceFetch, typeof host.credentialStatus].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    })
+  )JS";
+
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      tab, GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home")));
+  ASSERT_TRUE(content::ExecJs(tab, "window.name = 'magican-doors';"));
+  EXPECT_EQ(nullptr, magican::startup::DoorsOwnerForDocument(
+                         *tab->GetPrimaryMainFrame()));
+
+  magican::DoorsHost::Show(browser());
+  auto* host = magican::DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(host);
+  auto* contents = host->web_contents_for_testing();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  EXPECT_EQ(browser(), magican::startup::DoorsOwnerForDocument(
+                           *contents->GetPrimaryMainFrame()));
+  EXPECT_EQ("true,false,false,undefined,undefined",
+            content::EvalJs(contents, kReadIdentity));
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+  ASSERT_TRUE(base::test::RunUntil(
+      [this] { return !magican::DoorsHost::GetForTesting(browser()); }));
+
+  magican::DoorsHost::Show(browser());
+  auto* fenced_host = magican::DoorsHost::GetForTesting(browser());
+  ASSERT_TRUE(fenced_host);
+  auto* fenced_contents = fenced_host->web_contents_for_testing();
+  ASSERT_TRUE(fenced_contents);
+  ASSERT_TRUE(content::WaitForLoadStop(fenced_contents));
+  EXPECT_EQ("true,true,false,undefined,undefined",
+            content::EvalJs(fenced_contents, kReadIdentity));
+}
+#endif
 
 }  // namespace

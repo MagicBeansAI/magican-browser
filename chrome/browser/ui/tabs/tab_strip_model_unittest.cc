@@ -6352,6 +6352,61 @@ TEST_F(TabStripModelTest, TabBlockedState) {
   strip_src.CloseAllTabs();
 }
 
+// A new tab rises. A saved-session restore stays still. A tab that already
+// entered a strip stays still when it is moved to another strip.
+TEST_F(TabStripModelTest, ArrivalRiseIsFirstInsertionOnly) {
+  class ArrivalObserver : public TabStripModelObserver {
+   public:
+    void OnTabStripModelChanged(
+        TabStripModel*,
+        const TabStripModelChange& change,
+        const TabStripSelectionChange&) override {
+      if (change.type() != TabStripModelChange::kInserted) {
+        return;
+      }
+      for (const auto& contents : change.GetInsert()->contents) {
+        arrivals.push_back(contents.magican_arrival);
+        during.push_back(contents.tab->AdmitsArrivalRise());
+      }
+    }
+
+    std::vector<bool> arrivals;
+    std::vector<bool> during;
+  };
+
+  TestTabStripModelDelegate delegate;
+  TabStripModel source(&delegate, profile());
+  TabStripModel destination(&delegate, profile());
+  ArrivalObserver source_observer;
+  ArrivalObserver destination_observer;
+  source.AddObserver(&source_observer);
+  destination.AddObserver(&destination_observer);
+
+  source.AppendWebContents(CreateWebContents(), true);
+  ASSERT_EQ(1u, source_observer.arrivals.size());
+  EXPECT_TRUE(source_observer.arrivals[0]);
+  EXPECT_TRUE(source_observer.during[0]);
+  EXPECT_FALSE(source.GetTabAtIndex(0)->AdmitsArrivalRise());
+
+  source.InsertWebContentsAt(source.count(), CreateWebContents(),
+                             AddTabTypes::ADD_SESSION_RESTORE);
+  ASSERT_EQ(2u, source_observer.arrivals.size());
+  EXPECT_FALSE(source_observer.arrivals[1]);
+  EXPECT_FALSE(source_observer.during[1]);
+
+  std::unique_ptr<tabs::TabModel> moved = source.DetachTabAtForInsertion(0);
+  destination.InsertDetachedTabAt(0, std::move(moved), AddTabTypes::ADD_NONE);
+  ASSERT_EQ(1u, destination_observer.arrivals.size());
+  EXPECT_FALSE(destination_observer.arrivals[0]);
+  EXPECT_FALSE(destination_observer.during[0]);
+  EXPECT_FALSE(destination.GetTabAtIndex(0)->AdmitsArrivalRise());
+
+  destination.RemoveObserver(&destination_observer);
+  source.RemoveObserver(&source_observer);
+  destination.CloseAllTabs();
+  source.CloseAllTabs();
+}
+
 // Verifies ordering of tabs opened via a link from a pinned tab with a
 // subsequent pinned tab.
 TEST_F(TabStripModelTest, LinkClicksWithPinnedTabOrdering) {

@@ -105,8 +105,16 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // `--magican-ui-dev-url` wins, then the `--magican-ui-origin` alias.
   // Official builds ignore both switches.
   static GURL GetUiOrigin();
-  // The packaged Composer owns chat when its floor bar is enabled.
+  // The Composer floor owns chat wherever the bar reaches: the packaged app
+  // and the development origin.
   static bool UsesFloorChat();
+
+  // The retired host column drops only when floor chat is on and the visible
+  // entry is the Magican host. Bookmarks and the other tools keep a column.
+  static constexpr bool RetiredHostDropsColumn(bool floor_chat,
+                                               bool magican_host_showing) {
+    return floor_chat && magican_host_showing;
+  }
 
   // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
   // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
@@ -119,6 +127,23 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
                                           const GURL& url,
                                           bool allow_offline_ui);
+
+  enum class RetiredPanelSurface { kNone, kLoom, kEar, kRuns };
+
+  // On the packaged floor, classifies the Loom, Ear and Runs/Ambient surfaces
+  // whose home is outside the right panel. Non-floor hosts return kNone.
+  static RetiredPanelSurface RetiredPanelSurfaceForUrl(const GURL& ui_origin,
+                                                       const GURL& url);
+
+  // On the packaged floor, Ear and Runs surfaces live in the floating
+  // notifiers (or a tab), including after a session restore. A pending Ask
+  // or Thread action keeps the panel open.
+  static bool ShouldSteerRetiredPanelSurface(RetiredPanelSurface surface,
+                                             bool has_pending_action);
+
+  // Full-page Ear fallback when the floating Ear notifier is not showing:
+  // native Magican Settings on Mac, the frameless Everyday Magic page on Linux.
+  static GURL EarSettingsUrlForOrigin(const GURL& ui_origin);
 
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
@@ -207,22 +232,11 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Read by the document service, with the same gate at bind and delivery.
   chrome::mojom::ThreadBindingUpdatePtr ReadThreadBinding(
       content::RenderFrameHost& frame, bool notify) const;
-  base::CallbackListSubscription ObserveThreadBinding(
-      base::RepeatingClosure callback);
 
   void BeginOmniboxThreadAction(content::WebContents* source,
                                 chrome::mojom::ThreadActionKind kind);
   void CancelOmniboxThreadEdit();
   bool SubmitOmniboxThreadAction(std::string prompt);
-  chrome::mojom::ThreadActionPtr TakeThreadAction(
-      content::RenderFrameHost& panel_frame,
-      bool claim_ask = false);
-  void ReportThreadPurpose(content::RenderFrameHost& panel_frame,
-                           const std::string& generation,
-                           const std::string& purpose_id,
-                           const std::string& principal,
-                           const std::string& workspace,
-                           bool live);
 
   // Called only by the registered Composer document service after its
   // browser-issued floor offer has been acknowledged.
@@ -292,6 +306,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // when that rail is reserved. Posted, never called from inside
   // DidFinishNavigation.
   void SteerPanelLoomToLeftRail();
+  // Closes a committed Ear or Runs/Ambient document out of the packaged right
+  // panel and, for an explicit gesture, hands it to its notifier or tab home.
+  void SteerRetiredPanelSurface(bool user_initiated);
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
@@ -334,7 +351,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
   void ClearPendingCapturedAsk();
   bool MatchesFloorAskSource() const;
-  bool CanOpenCapturedAskFallback() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
                           const std::string& generation,
                           const std::string& purpose_id,
@@ -342,23 +358,12 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                           const std::string& workspace,
                           bool live);
   void RemoveDeliveredThreadAction(uint64_t generation);
-  bool IsThreadDocument(content::RenderFrameHost& frame) const;
-  bool HasAvailableThreadAction() const;
-  void OnOmniboxThreadCapture(
-      uint64_t generation,
-      std::unique_ptr<magican::ThreadBindingCapture> capture);
-  void MaybePresentThreadAction();
-  void PresentThreadAction(uint64_t generation);
-  bool IsThreadPanelShowing() const;
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
                               bool require_selection);
-  void CaptureActiveThreadTab();
   void AcceptThreadCapture(
       uint64_t action,
-      std::optional<uint64_t> ask_navigation,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
-  void UpdateThreadDocument(content::NavigationHandle& navigation);
   void NotifyThreadBindingChanged();
   void ClearThreadBindings();
 #endif
@@ -384,22 +389,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   base::ScopedObservation<SidePanelEntry, SidePanelEntryObserver>
       entry_observation_{this};
   std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;
-  content::WeakDocumentPtr thread_document_;
   std::unique_ptr<PendingThreadAction> omnibox_thread_draft_;
   std::unique_ptr<PendingThreadAction> pending_thread_action_;
   std::map<uint64_t, std::unique_ptr<DeliveredThreadAction>>
       delivered_thread_actions_;
-  std::map<int, scoped_refptr<RetainedThreadCapture>> thread_bindings_;
   // The one-shot Ask belongs to its captured document, independently of the
   // binding currently shown for that tab.
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
-  base::RepeatingClosureList thread_binding_observers_;
-  bool thread_panel_open_ = false;
   uint64_t thread_action_ = 0;
   uint64_t thread_capture_request_ = 0;
-  uint64_t thread_panel_navigation_ = 0;
   uint64_t thread_revision_ = 0;
 #endif
   bool side_panel_marked_ = false;

@@ -999,9 +999,16 @@ bool HandleMagicanImportSettingsRewrite(GURL* url, content::BrowserContext*) {
 #endif
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
+  if (!url->SchemeIs(chrome::kMagicanScheme)) {
+    const GURL retired_thread = chrome::RetiredPackagedThreadDestination(*url);
+    if (!retired_thread.is_valid()) {
+      return false;
+    }
+    *url = retired_thread;
+    return true;
+  }
   // Desktop actions use the native or external protocol route.
-  if (!url->SchemeIs(chrome::kMagicanScheme) ||
-      chrome::IsMagicanDesktopLink(*url)) {
+  if (chrome::IsMagicanDesktopLink(*url)) {
     return false;
   }
 
@@ -1024,20 +1031,12 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 #endif
 #endif
 
-  const std::string path = chrome::MagicanAppPathForAlias(*url);
-  if (path.empty()) {
+  const GURL destination =
+      chrome::MagicanAppDestinationForAlias(*url, GetMagicanUiOrigin());
+  if (!destination.is_valid()) {
     return false;
   }
-
-  GURL::Replacements replacements;
-  replacements.SetPathStr(path);
-  if (url->has_query()) {
-    replacements.SetQueryStr(url->query());
-  }
-  if (url->has_ref()) {
-    replacements.SetRefStr(url->ref());
-  }
-  *url = GetMagicanUiOrigin().ReplaceComponents(replacements);
+  *url = destination;
   return true;
 }
 

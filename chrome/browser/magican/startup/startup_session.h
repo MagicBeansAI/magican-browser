@@ -205,12 +205,21 @@ class StartupSession {
   std::string NativeRetireBody(uintptr_t profile_key) const;
 
   std::string ReadStartupQueue(const StartupDocument& document, bool allow_dev);
+  // Metadata only, for the same verified profile floor that can enqueue Dev.
+  std::string ReadStartupFloorDevQueue(uintptr_t profile_key,
+                                       const Scope& scope) const;
   bool EnqueueStartupRequest(const StartupDocument& document,
                              bool allow_dev,
                              std::string_view kind,
                              std::string_view text,
                              std::string_view authority,
-                             std::optional<Scope> scope);
+                             std::optional<Scope> scope,
+                             std::string_view dev_project_id = {});
+  // Only the registered, interactive Composer floor can authorize this call.
+  bool EnqueueStartupFloorDev(const StartupDocument& document,
+                              const Scope& scope,
+                              std::string_view project_id,
+                              std::string_view text);
   std::optional<std::string> InspectStartupRequest(
       const StartupDocument& document,
       bool allow_dev,
@@ -251,6 +260,9 @@ class StartupSession {
   // retiredNavigationId stays unset.
   void DiscardUnsentQueueClaim(uintptr_t profile_key, std::string_view id);
   // Moves a sending row to checking. Does not record retiredNavigationId.
+  // A Dev draft whose source ended before its first claim needs a fresh
+  // source. The request and project identities survive this transition.
+  void RetireQueuedDevSource(uintptr_t profile_key, int64_t navigation_id);
   void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
 
   // Empty when the document may not see the session. Otherwise a

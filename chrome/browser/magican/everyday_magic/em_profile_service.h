@@ -19,11 +19,12 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
-#include "base/supports_user_data.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/everyday_magic/em_admit.h"
 #include "chrome/browser/magican/everyday_magic/em_denylist.h"
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
@@ -34,7 +35,12 @@
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "services/network/public/cpp/simple_url_loader_stream_consumer.h"
 
+class BrowserWindowInterface;
 class Profile;
+
+namespace magican::startup {
+class WorkspaceWindowSession;
+}
 
 namespace base {
 class FilePath;
@@ -46,7 +52,7 @@ class SharedURLLoaderFactory;
 
 namespace magican::em {
 
-// Profile-bound broker for Everyday Magic's browser ingress.
+// Broker for one admitted Personal profile or Workspace-window session.
 //
 // Reads GET /api/magician/v2/magic/settings. Sends
 // POST /api/magician/v2/magic/browser/moments and
@@ -66,11 +72,17 @@ namespace magican::em {
 // starting a settings read, drops the queue at once. The stream is how
 // app-host Off reaches this broker. Only projected selection results for
 // admitted dispatches leave the stream parser.
-// UI thread. One per regular, non-guest, non-automation profile.
-class EmProfileService : public base::SupportsUserData::Data,
+// UI thread. Workspace windows use separate transport, pages, and events.
+class EmProfileService : public base::RefCounted<EmProfileService>,
                          public network::SimpleURLLoaderStreamConsumer {
  public:
   static EmProfileService* Get(Profile* profile);
+#if BUILDFLAG(IS_MAC)
+  static scoped_refptr<EmProfileService> GetForWorkspace(
+      Profile* profile,
+      const BrowserWindowInterface& window);
+#endif
+  bool OwnsWindow(const BrowserWindowInterface& window) const;
 
   EmProfileService(const EmProfileService&) = delete;
   EmProfileService& operator=(const EmProfileService&) = delete;
@@ -81,6 +93,11 @@ class EmProfileService : public base::SupportsUserData::Data,
   // read is in flight.
   bool CaptureEnabled() const;
   std::string_view CaptureStatus() const;
+
+  // Verified loopback caller for a consented per-tab audio session. Empty
+  // unless the caller is current and names a loopback engine.
+  std::optional<Caller> CaptureCaller() const;
+  scoped_refptr<network::SharedURLLoaderFactory> CaptureFactory() const;
 
   // True during a settings read. Capture is off, and a tab keeps its dwell
   // across that read. Definite off is capture off without this hold and
@@ -159,6 +176,7 @@ class EmProfileService : public base::SupportsUserData::Data,
 
  private:
   explicit EmProfileService(Profile* profile);
+  void Start();
 
   struct ReadContext {
     ReadContext(std::string authority,
@@ -191,6 +209,11 @@ class EmProfileService : public base::SupportsUserData::Data,
   static BearerRead ReadLoopbackBearer(const base::FilePath& profile_path,
                                        uint64_t route_revision,
                                        bool native_custody);
+#if BUILDFLAG(IS_MAC)
+  static BearerRead ReadWorkspaceBearer(
+      scoped_refptr<startup::WorkspaceWindowSession> session);
+#endif
+  std::optional<ReadContext> CurrentReadContext() const;
   bool ReadContextCurrent(const ReadContext& context) const;
   bool CallerCurrent() const;
 
@@ -260,6 +283,9 @@ class EmProfileService : public base::SupportsUserData::Data,
   raw_ptr<Profile> profile_;
   uintptr_t profile_key_ = 0;
   uint64_t startup_listener_ = 0;
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<startup::WorkspaceWindowSession> workspace_session_;
+#endif
 
   struct LivePage {
     int generation = -1;

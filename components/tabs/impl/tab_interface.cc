@@ -20,6 +20,11 @@ base::CallbackListSubscription TabInterface::RegisterMagicanOwnershipChanged(
   return {};
 }
 
+base::CallbackListSubscription TabInterface::RegisterSplitChanged(
+    base::RepeatingClosure callback) {
+  return {};
+}
+
 void TabInterface::DeleteSelf() {
   delete this;
 }
@@ -75,6 +80,14 @@ bool TabInterface::IsMagicanTabFinished() const {
 }
 
 bool TabInterface::IsMagicanTabHandOffShowing() const {
+  return false;
+}
+
+bool TabInterface::SkipsArrivalRise() const {
+  return false;
+}
+
+bool TabInterface::AdmitsArrivalRise() const {
   return false;
 }
 

@@ -121,7 +121,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     if (!profile_ || !service_ || !PipeLease(*profile_)) {
       return std::nullopt;
     }
-    return service_->GetSyncPipeAccess();
+    auto access = service_->GetSyncPipeAccess();
+    if (access) {
+      access->owner_profile_path = profile_->GetPath();
+    }
+    return access;
   }
 
   scoped_refptr<iroh::VerifiedPipeLease> PipeLease(Profile& profile) const {

@@ -62,6 +62,10 @@
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/common/content_switches.h"
 #endif
 
@@ -372,6 +376,57 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
 }
 
 #if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       PendingPackagedTabKeepsWorkspaceCustody) {
+  auto* personal = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(personal);
+  const GURL blank("about:blank");
+  ASSERT_TRUE(content::NavigateToURL(personal, blank));
+
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* workspace = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(workspace);
+  AddTabAt(workspace, blank, -1, /*foreground=*/false);
+  AddTabAt(workspace, blank, -1, /*foreground=*/true);
+  auto* scoped = workspace->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(scoped);
+  ASSERT_TRUE(content::NavigateToURL(scoped, blank));
+
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(browser(), workspace,
+                                                         *personal));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(workspace, browser(),
+                                                         *scoped));
+
+  const GURL app = GURL(kPackagedMagicanUiOrigin).Resolve("/work");
+  for (auto* tab : {personal, scoped}) {
+    ASSERT_TRUE(tab->GetController().LoadURLWithParams(
+        content::NavigationController::LoadURLParams(app)));
+    // No message loop runs between LoadURLWithParams and these checks, so
+    // the renderer has yet to commit the queued navigation.
+    ASSERT_EQ(tab->GetLastCommittedURL(), blank);
+    const auto* pending = tab->GetController().GetPendingEntry();
+    ASSERT_TRUE(pending);
+    ASSERT_TRUE(IsPackagedMagicanUiUrl(pending->GetURL()));
+  }
+
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(), workspace,
+                                                          *personal));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(workspace, browser(),
+                                                          *scoped));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(workspace, workspace,
+                                                         *scoped));
+  auto* strip = workspace->GetTabStripModel();
+  const auto browser_count = GlobalBrowserCollection::GetInstance()->GetSize();
+  MoveTabsToNewWindow(workspace, {strip->active_index()});
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browser_count);
+  EXPECT_EQ(strip->GetActiveWebContents(), scoped);
+  personal->Stop();
+  scoped->Stop();
+}
+
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
   auto* profile = browser()->GetProfile();
   constexpr char kReference[] =
@@ -883,6 +938,95 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
   ConvertPopupToTabbedBrowser(popup_browser);
   EXPECT_EQ(false, browser_shutdown::HasShutdownStarted());
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       MalformedWorkspaceRestoreDoesNotBecomePersonal) {
+  ASSERT_FALSE(
+      BrowserInitState::From(browser())->RequiresMagicanWorkspaceSession());
+
+  // Even a well-shaped reference naming the replacement hint must not be
+  // adopted when the original hint was missing or malformed.
+  constexpr char kReference[] =
+      R"({"principal":"owner","workspace":"restore-unavailable","sign_in_set":"personal","generation":"current"})";
+  for (const char* saved_hint : {"", "invalid/workspace"}) {
+    SCOPED_TRACE(saved_hint);
+    BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                     /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    params.creation_source =
+        BrowserWindowCreateParams::CreationSource::kSessionRestore;
+    params.magican_workspace_restore_hint = saved_hint;
+    params.magican_workspace_restore_reference = kReference;
+    auto* restored = CreateBrowserWindow(std::move(params));
+    ASSERT_TRUE(restored);
+    const auto* init = BrowserInitState::From(restored);
+    ASSERT_TRUE(init);
+    EXPECT_TRUE(init->RequiresMagicanWorkspaceSession());
+    EXPECT_FALSE(init->magican_workspace());
+    EXPECT_FALSE(init->magican_workspace_restore_identity());
+    EXPECT_TRUE(init->magican_workspace_restore_reference().empty());
+    EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+    EXPECT_FALSE(
+        BrowserInitState::CanReuseMagicanWorkspaceTabs(browser(), *restored));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       ConvertPopupKeepsAWorkspaceAppDocumentAttached) {
+  auto* popup = CreateBrowserForPopup(browser()->GetProfile());
+  auto* tab = popup->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  ASSERT_TRUE(content::NavigateToURL(
+      tab, GURL(kPackagedMagicanUiOrigin).Resolve("/work")));
+  ASSERT_TRUE(IsPackagedMagicanUiUrl(tab->GetLastCommittedURL()));
+  auto* init = BrowserInitState::From(popup);
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+  const auto browsers = GlobalBrowserCollection::GetInstance()->GetSize();
+  const auto popup_weak = popup->GetWeakPtr();
+  const auto tab_weak = tab->GetWeakPtr();
+
+  ConvertPopupToTabbedBrowser(popup);
+
+  ASSERT_TRUE(popup_weak && tab_weak);
+  EXPECT_EQ(popup_weak->GetTabStripModel()->GetActiveWebContents(),
+            tab_weak.get());
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browsers);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       DuplicatePopupPreservesWorkspaceFence) {
+  auto* popup = CreateBrowserForPopup(browser()->GetProfile());
+  auto* contents = popup->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, GURL(kPackagedMagicanUiOrigin).Resolve("/work")));
+  const BrowserInitState::MagicanWorkspaceRestoreIdentity identity = {
+      "owner", "review", "personal", "current"};
+  ASSERT_TRUE(
+      BrowserInitState::From(popup)->RestoreImportedMagicanWorkspace(identity));
+
+  auto* duplicate =
+      chrome::DuplicateTabAt(popup, popup->GetTabStripModel()->active_index());
+  ASSERT_TRUE(duplicate);
+  auto* destination =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(duplicate);
+  ASSERT_TRUE(destination);
+  ASSERT_NE(popup, destination);
+  EXPECT_EQ(popup->GetType(), destination->GetType());
+  const auto* init = BrowserInitState::From(destination);
+  ASSERT_TRUE(init);
+  EXPECT_TRUE(init->RequiresMagicanWorkspaceSession());
+  EXPECT_EQ(init->magican_workspace_restore_identity(), identity);
+  EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+  EXPECT_EQ(contents, popup->GetTabStripModel()->GetActiveWebContents());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, AddingToReadingListOpensToast) {
   GURL main_url(https_server_.GetURL("a.test", "/iframe.html"));

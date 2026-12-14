@@ -27,6 +27,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
@@ -37,6 +39,7 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/magican/shell/orb_session.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -109,13 +112,14 @@ constexpr char16_t kThisMacLabel[] = u"This Mac…";
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://feed";
 
-// A template image: macOS tints it for the menu bar. Placeholder glyph until
-// lane A supplies the Magican menu-bar icon.
+// Menu-bar template. macOS tints the black image. The glyph is the orbital
+// cutout at 18 DIP (magican_star.icon, canvas 18). Painting at that size
+// yields the 18 px representation at 1x and the 36 px representation at 2x.
 #if BUILDFLAG(IS_LINUX)
-// A StatusNotifierItem is drawn at the panel's size (usually 22 to 24 px),
-// and no host tints it, so the glyph is a mid grey that reads on both light
-// and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
-constexpr int kIconDipSize = 22;
+// The panel is usually 22 to 24 px and does not tint the image, so the glyph
+// stays a mid grey that reads on light and dark panels. The mark is the same
+// 18 DIP template. The packaging symbolic icon (P7-linux L15) replaces it.
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
 
 class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
@@ -147,7 +151,7 @@ class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
   const std::u16string label_;
 };
 #else
-constexpr int kIconDipSize = 16;
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
 
@@ -310,16 +314,20 @@ MagicanShellController* GetShellController() {
 class MagicanShellController::HotkeyRegistrar
     : public ui::GlobalAcceleratorListener::Observer {
  public:
+  enum class Kind { kComposer, kVoiceNote };
+
   HotkeyRegistrar(MagicanShellController* controller,
-                  const ui::Accelerator& hotkey)
-      : controller_(controller) {
+                  const ui::Accelerator& hotkey,
+                  Kind kind = Kind::kComposer)
+      : kind_(kind), controller_(controller) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
     if (!listener || hotkey.IsEmpty()) {
       return;
     }
 #if BUILDFLAG(IS_LINUX)
-    if (listener->IsRegistrationHandledExternally()) {
+    if (kind_ == Kind::kComposer &&
+        listener->IsRegistrationHandledExternally()) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
       command.set_accelerator(hotkey);
@@ -370,6 +378,10 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
+    if (kind_ == Kind::kVoiceNote) {
+      controller_->OnVoiceNoteChord();
+      return;
+    }
     if (controller_->quick_box_ &&
         controller_->quick_box_->IsComposerAvailable()) {
       if (!pressed_) {
@@ -443,6 +455,7 @@ class MagicanShellController::HotkeyRegistrar
   base::OneShotTimer hold_;
   base::OneShotTimer release_watchdog_;
 #endif
+  Kind kind_ = Kind::kComposer;
   const raw_ptr<MagicanShellController> controller_;
   bool registered_ = false;
 #if BUILDFLAG(IS_LINUX)
@@ -717,6 +730,9 @@ void MagicanShellController::Start(Profile* profile) {
   auto* draw_engine = draw_engine_.get();
   draw_tutor_ = std::make_unique<DrawTutorSession>(draw_window, draw_engine);
   draw_tutor_->SetHudSession(hud_session_.get());
+  draw_tutor_->SetLessonStepCallback(base::BindRepeating(
+      &MagicanShellController::SyncLessonTapeScope,
+      weak_factory_.GetWeakPtr()));
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -764,6 +780,11 @@ void MagicanShellController::Start(Profile* profile) {
   helpers::Supervisor::SetComposerShortcutObserver(
       base::BindRepeating(&MagicanShellController::ApplySavedComposerShortcut,
                           weak_factory_.GetWeakPtr()));
+#endif
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetVoiceChordsObserver(base::BindRepeating(
+      &MagicanShellController::ApplySavedVoiceChords,
+      weak_factory_.GetWeakPtr()));
 #endif
   TrayItem quick_automate(
       TraySlot::kQuickAutomate, kQuickAutomateLabel,
@@ -968,6 +989,7 @@ void MagicanShellController::Stop() {
   hotkey_registrar_.reset();
 #if BUILDFLAG(IS_MAC)
   composer_shortcut_note_ = nullptr;
+  orb_quick_automate_box_.reset();
 #endif
   if (quick_box_) {
     quick_box_->Hide();
@@ -1069,6 +1091,56 @@ void MagicanShellController::ApplySavedComposerShortcut(
   }
   RebuildMenu();
 }
+
+void MagicanShellController::ApplySavedVoiceChords(
+    std::optional<ui::Accelerator> voice_note,
+    std::optional<ui::Accelerator> live_ptt) {
+  // The Voice note press registers now. The live hold-to-talk chord
+  // waits for the bar gesture channel (a decision of 14 Dec), so its
+  // row reports the saved chord without an active binding until then.
+  voice_note_dictating_ = false;
+  if (!voice_note || voice_note->IsEmpty()) {
+    voice_note_registrar_.reset();
+    voice_note_chord_ = ui::Accelerator();
+    voice_note_conflict_ = false;
+    return;
+  }
+  if (voice_note_registrar_ && voice_note_registrar_->registered() &&
+      voice_note_chord_ == *voice_note) {
+    // Unchanged and still registered: rebuilding the registrar would
+    // drop the chord — RegisterAccelerator refuses a duplicate.
+    return;
+  }
+  auto next = std::make_unique<HotkeyRegistrar>(
+      this, *voice_note, HotkeyRegistrar::Kind::kVoiceNote);
+  if (next->registered()) {
+    voice_note_chord_ = *voice_note;
+    voice_note_registrar_ = std::move(next);
+    voice_note_conflict_ = false;
+  } else {
+    // Keep the still-live previous registration (if any) and record the
+    // refusal so the mapping can surface the conflict.
+    voice_note_conflict_ = true;
+  }
+}
+
+void MagicanShellController::OnVoiceNoteChord() {
+  if (!quick_box_) {
+    return;
+  }
+  // The Voice note is the panel's own dictate (a decision of 14 Dec):
+  // press opens the panel and starts recording, pressing again stops it
+  // and leaves the transcription in the quick chat as a draft, never
+  // sent.
+  if (!quick_box_->IsShowing()) {
+    quick_box_->Show();
+  }
+  if (quick_box_->SendComposerGesture(
+          voice_note_dictating_ ? mojom::ComposerFocusReason::kDictateStop
+                                : mojom::ComposerFocusReason::kDictateStart)) {
+    voice_note_dictating_ = !voice_note_dictating_;
+  }
+}
 #endif
 
 void MagicanShellController::AddComposerShortcutMapping(
@@ -1088,6 +1160,25 @@ void MagicanShellController::AddComposerShortcutMapping(
     mapping.Set("composer_shortcut_note", composer_shortcut_note_);
   }
 #endif
+}
+
+void MagicanShellController::AddVoiceChordMapping(
+    base::DictValue& mapping) const {
+  const bool voice_note_active =
+      voice_note_registrar_ && voice_note_registrar_->registered();
+  mapping.Set("voice_note_active", voice_note_active);
+  if (voice_note_active) {
+    mapping.Set(
+        "voice_note_binding",
+        base::UTF16ToUTF8(voice_note_chord_.GetShortcutText()));
+  }
+  if (voice_note_conflict_) {
+    mapping.Set("voice_note_note", "Shortcut in use by another app");
+  }
+  // The live hold-to-talk chord registers with the bar gesture channel
+  // (a decision of 14 Dec); until it lands, the row reports the saved
+  // chord from the config and no active binding.
+  mapping.Set("live_ptt_active", false);
 }
 
 void MagicanShellController::RebuildMenu() {
@@ -1794,6 +1885,30 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
   return true;
 }
 
+#if BUILDFLAG(IS_MAC)
+bool MagicanShellController::OpenOrbTool(helpers::DesktopOrbTool tool) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!profile_ || !profile_->IsRegularProfile() ||
+      profile_->IsOffTheRecord()) {
+    return false;
+  }
+  switch (tool) {
+    case helpers::DesktopOrbTool::kAssist:
+      if (!quick_box_ || !quick_box_->IsComposerAvailable()) {
+        return false;
+      }
+      return quick_box_->Show();
+    case helpers::DesktopOrbTool::kQuickAutomate:
+      if (!orb_quick_automate_box_) {
+        orb_quick_automate_box_ = std::make_unique<MagicanQuickBox>(
+            profile_.get(), MagicanQuickBox::Surface::kQuickAutomate);
+      }
+      return orb_quick_automate_box_->Show();
+  }
+  NOTREACHED();
+}
+#endif
+
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
                                                      std::string_view path,
                                                      Profile* launch_profile) {
@@ -1896,9 +2011,47 @@ void MagicanShellController::OpenInTab(const GURL& url) {
   ::Navigate(&params);
 }
 
+bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
+                                               LessonStepTarget step) {
+  if (!producer || !draw_tutor_) {
+    return false;
+  }
+  auto* frame = producer->GetPrimaryMainFrame();
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
+  if (!frame || !tab) {
+    return false;
+  }
+  lesson_producer_tab_ = tab->GetHandle().raw_value();
+  lesson_producer_document_ = frame->GetWeakDocumentPtr();
+  step.producer_tab = lesson_producer_tab_;
+  return draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk;
+}
+
+void MagicanShellController::SyncLessonTapeScope(
+    const std::optional<LessonStepTarget>& step) {
+  auto* host = automation::GetBrowserAutomationHost();
+  if (!host || !host->wheel_controller()) {
+    return;
+  }
+  if (!step) {
+    lesson_producer_document_ = content::WeakDocumentPtr();
+    host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
+    return;
+  }
+  host->SetLessonTapeScope(step->producer_tab, lesson_producer_document_,
+                           step->execution_id, step->lesson_id,
+                           step->tab_revision);
+}
+
 void AddComposerShortcutMapping(base::DictValue& mapping) {
   if (auto* controller = GetShellController()) {
     controller->AddComposerShortcutMapping(mapping);
+  }
+}
+
+void AddVoiceChordMapping(base::DictValue& mapping) {
+  if (auto* controller = GetShellController()) {
+    controller->AddVoiceChordMapping(mapping);
   }
 }
 
@@ -1911,6 +2064,13 @@ bool OpenLiveWork(std::string_view item_id) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenLiveWork(item_id);
 }
+
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool) {
+  auto* controller = GetShellController();
+  return controller && controller->OpenOrbTool(tool);
+}
+#endif
 
 bool CanOpenNotchRuns(const Profile* launch_profile) {
   auto* controller = GetShellController();

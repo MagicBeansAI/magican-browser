@@ -111,6 +111,30 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
   EXPECT_FALSE(workspace.GetGeometry()->profile_publishers_allowed);
 }
 
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersViewBrowserTest,
+                       PublishedRunIdRespectsOverlayAdmission) {
+  magican::MagicanNotifiersView overlay(
+      browser()->GetProfile(), /*profile_publishers_allowed=*/true);
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/false);
+  const auto revision = overlay.revision();
+  overlay.SetDisplayedRunId("run-123");
+  EXPECT_EQ(overlay.GetGeometry()->current_run_id, "run-123");
+  EXPECT_EQ(overlay.revision(), revision);
+  overlay.SetStartupPublishersSuspended(true);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetStartupPublishersSuspended(false);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetDisplayedRunId("run-123");
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/true);
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+  overlay.SetPageArea(gfx::Rect(0, 60, 400, 280), 500,
+                      /*presentation=*/false);
+  overlay.SetDisplayedRunId("");
+  EXPECT_FALSE(overlay.GetGeometry()->current_run_id);
+}
+
 #if defined(MAGICAN_HAS_PACKAGED_UI_TEST_ASSETS)
 namespace magican {
 
@@ -118,6 +142,13 @@ class MagicanNotifiersViewTestApi {
  public:
   static void Click(MagicanNotifiersView& view, const gfx::Point& point) {
     view.OnMousePressAt(point);
+  }
+
+  static void DeliverThisPageCommand(MagicanNotifiersView& view,
+                                     int anchor_x,
+                                     uint32_t revision) {
+    view.command_observers_.Notify(mojom::NotifiersCommand::kOpenThisPage,
+                                   anchor_x, revision, std::string());
   }
 };
 
@@ -152,7 +183,11 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(ordinary_tab);
   ASSERT_TRUE(ordinary_tab->GetPrimaryMainFrame());
   overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
-      [&attention](bool active) { attention.push_back(active); }));
+      [&attention](bool active,
+                   const magican::startup::WorkspaceWindowSession* session) {
+        EXPECT_FALSE(session);
+        attention.push_back(active);
+      }));
 
   const auto revision = overlay.revision();
   EXPECT_FALSE(overlay.SetRunsAttention(*ordinary_tab->GetPrimaryMainFrame(),
@@ -168,6 +203,42 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_FALSE(overlay.SetRunsAttention(*frame, revision, true));
   EXPECT_EQ(attention, std::vector<bool>({true, false, false}));
 
+  overlay.SetRunsAttentionCallback({});
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       WorkspaceRunsAttentionRequiresSnapshot) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  std::vector<bool> attention;
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/false));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
+      [&attention](bool active,
+                   const magican::startup::WorkspaceWindowSession* session) {
+        EXPECT_FALSE(session);
+        attention.push_back(active);
+      }));
+  const auto revision = overlay.revision();
+
+  EXPECT_EQ(true,
+            content::EvalJs(contents,
+                            content::JsReplace(R"js(
+    (async () => {
+      magican.notifiers.setRunsAttention($1, true);
+      const runs = await magican.notifiers.readWorkspaceRuns($1);
+      const question = await magican.notifiers.readWorkspaceRunsQuestion(
+          $1, 'pending:unknown');
+      return runs === null && question === null;
+    })()
+  )js",
+                                               static_cast<double>(revision))));
+  EXPECT_TRUE(attention.empty());
   overlay.SetRunsAttentionCallback({});
 }
 
@@ -200,7 +271,10 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           if (state.type === 'command') {
             window.resolveNotifiersCommand(state.command === 'openRunsItem'
               ? state.pendingItemId + ':' + state.revision
-              : state.command + ':' + state.anchorX);
+              : state.command === 'openEar' || state.command === 'openRuns' ||
+                  state.command === 'openThisPage'
+                ? state.command + ':' + state.anchorX + ':' + state.revision
+                : state.command + ':' + state.anchorX);
             return;
           }
           window.magican.notifiers.setHitRegions(state.revision, [
@@ -216,13 +290,38 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_FALSE(overlay.HitTestPoint(gfx::Point(540, 10)));
   EXPECT_TRUE(overlay.HitTestPoint(gfx::Point(560, 10)));
 
+  // A delayed Glance command from a previous page cannot win over the
+  // current revision; both messages pass through the real renderer binding.
+  ASSERT_GT(overlay.revision(), 0u);
+  magican::MagicanNotifiersViewTestApi::DeliverThisPageCommand(
+      overlay, 590, overlay.revision() - 1);
   ASSERT_TRUE(overlay.SendCommand(
       magican::mojom::NotifiersCommand::kOpenThisPage, 600));
-  EXPECT_EQ("openThisPage:600",
+  EXPECT_EQ("openThisPage:600:" + std::to_string(overlay.revision()),
             content::EvalJs(contents, "window.notifiersCommand",
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenEar, 480));
+  EXPECT_EQ("openEar:480:" + std::to_string(overlay.revision()),
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenRuns, 320));
+  EXPECT_EQ("openRuns:320:" + std::to_string(overlay.revision()),
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenRunsItem, 0, "invalid/id"));
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     window.notifiersCommand = new Promise(resolve => {
@@ -285,6 +384,22 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_EQ(1, pauses);
 
+  int listens = 0;
+  overlay.SetListenToTabCallback(base::BindLambdaForTesting([&] { ++listens; }));
+  EXPECT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(0, listens);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, stale);
+  EXPECT_EQ(0, listens);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, listens);
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, listens);
+
   overlay.OpenPageInfo(stale);
   EXPECT_EQ(0, page_info_opens);
   overlay.OpenPageInfo(overlay.revision());
@@ -346,6 +461,11 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
     magican.notifiers.openAppPath(appPathRevision + 1, '/feed');
     magican.notifiers.openAppPath(appPathRevision, '/settings');
     magican.notifiers.openAppPath(appPathRevision, '/live-work/other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=..');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg-one&here=pkg-other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg-one#other');
+    magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%2Fother');
     magican.notifiers.openAppPath(appPathRevision, '/live-work?selected=run-1');
   )js"));
   ASSERT_TRUE(base::test::RunUntil([&] { return !destinations.empty(); }));
@@ -394,6 +514,88 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ(GURL("chrome-untrusted://magican-app/chat?"
                  "excerpt_draft=6f4f930e-3fd1-451b-b2eb-1f39545d8150"),
             destinations.back());
+
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%3Aone')",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/lessons?play=pkg%3Aone')"));
+  ASSERT_TRUE(base::test::RunUntil([&] { return destinations.size() >= 5; }));
+  EXPECT_EQ(5u, destinations.size());
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/lessons?play=pkg%3Aone"),
+            destinations.back());
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       WorkspaceRunsDestinationsKeepRouteAndGestureFences) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/false));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        magican.notifiers.subscribe(state => {
+          if (state.type === 'geometry') {
+            window.appPathRevision = state.revision;
+            magican.notifiers.setHitRegions(state.revision, [
+              {x: 500, y: 0, width: 36, height: 36},
+            ]);
+          }
+        });
+        return true;
+      })()
+    )js",
+                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  EXPECT_FALSE(overlay.GetGeometry()->profile_publishers_allowed);
+
+  std::vector<GURL> destinations;
+  overlay.SetOpenAppPathCallback(
+      base::BindLambdaForTesting([&](const GURL& url) {
+        destinations.push_back(url);
+        return false;
+      }));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "magican.notifiers.openAppPath(appPathRevision, '/attention')",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision + 1, '/attention')"));
+  ASSERT_TRUE(content::ExecJs(
+      contents, "magican.notifiers.openAppPath(appPathRevision, '/feed')"));
+  EXPECT_TRUE(destinations.empty());
+
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/attention')"));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/live-work')"));
+  ASSERT_TRUE(content::ExecJs(contents,
+                              "magican.notifiers.openAppPath(appPathRevision, "
+                              "'/loom#loom-running-heading')"));
+  EXPECT_EQ(
+      (std::vector{
+          GURL("chrome-untrusted://magican-app/attention"),
+          GURL("chrome-untrusted://magican-app/live-work"),
+          GURL("chrome-untrusted://magican-app/loom#loom-running-heading"),
+      }),
+      destinations);
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
@@ -446,6 +648,19 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   EXPECT_EQ("", content::EvalJs(contents, kCaptureFirstPage,
                                content::EXECUTE_SCRIPT_NO_USER_GESTURE));
   ASSERT_EQ(first.spec(), content::EvalJs(contents, kCaptureFirstPage));
+  // The scoped reader must not fall back to the profile-owned publisher.
+  EXPECT_EQ(true, content::EvalJs(contents, R"js(
+    (async () =>
+      await magican.notifiers.readWorkspacePageMemory(pageRevision) === null
+    )()
+  )js"));
+  // Even with a real gesture, the shared-profile overlay cannot save through
+  // the bound workspace method or mint a write lease.
+  EXPECT_EQ(false, content::EvalJs(contents, R"js(
+    magican.notifiers.saveWorkspacePageNote(
+        pageRevision, firstPage.lease, 'Workspace-only note',
+        '2d58a156a68d423c8708812139ba1651')
+  )js"));
   constexpr char kValidateFirstPage[] =
       "magican.notifiers.validatePageContext(firstPage.revision, "
       "firstPage.lease)";

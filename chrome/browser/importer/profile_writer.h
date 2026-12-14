@@ -50,6 +50,8 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
   virtual bool BookmarkModelIsLoaded() const;
   virtual bool TemplateURLServiceIsLoaded() const;
 
+  void CommitImportedBookmarks(base::OnceCallback<void(bool)> done);
+
   // Helper methods for adding data to local stores.
   virtual void AddPasswordForm(const password_manager::PasswordForm& form);
 
@@ -112,11 +114,14 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
   //
   // Bookmarks the user deleted come back only if the importer sends them
   // again; it sends only entries newer than the ledger watermark.
+  // A complete workspace copy reuses only an exact bookmark at its source
+  // path. A changed title, URL or path is copied alongside the previous one.
   // Returns the number of nodes added.
   virtual size_t AddBookmarksUnderImportRoot(
       const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
       const std::u16string& root_folder_name,
-      const std::string& source_key);
+      const std::string& source_key,
+      bool require_complete_copy = false);
 
   // Folds a finished Chromium-family import into the target profile's import
   // ledger (chromium_import_ledger.h). Holds no URLs.

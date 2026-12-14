@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -19,6 +20,10 @@
 #include "ui/views/masked_targeter_delegate.h"
 
 class BrowserWindowInterface;
+
+namespace magican::startup {
+class WorkspaceWindowSession;
+}  // namespace magican::startup
 
 namespace magican {
 
@@ -38,10 +43,15 @@ class ComposerBarView : public views::WebView,
                   base::RepeatingClosure toolbar_changed);
   ~ComposerBarView() override;
 
+  void SetDisplayedRunPublisher(
+      base::RepeatingCallback<void(const std::string&)> publish);
+
   void Load();
   bool SendFocus(mojom::ComposerFocusReason reason);
   bool SendGlance(uint32_t idea);
-  void SetRunsAttention(bool active);
+  void SetRunsAttention(
+      bool active,
+      const startup::WorkspaceWindowSession* workspace_session);
   bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
   bool shows_identity_above() const {
     return mode_ == mojom::ComposerMode::kDo ||

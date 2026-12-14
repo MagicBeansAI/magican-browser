@@ -8,6 +8,7 @@
 #include "base/scoped_observation.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -284,6 +285,22 @@ TabDragWindowAdapterImpl::MigrateTabs(
     return base::unexpected(mojo_base::mojom::Error::New(
         mojo_base::mojom::Code::kFailedPrecondition,
         "Target tab strip model is null"));
+  }
+
+  // Check custody for the whole selection before any tab is detached.
+  for (const auto& node_id : tab_ids) {
+    if (node_id.Type() != tabs_api::NodeId::Type::kContent) {
+      continue;
+    }
+    auto handle = node_id.ToTabHandle();
+    auto* tab = handle ? handle->Get() : nullptr;
+    if (tab && source_model->GetIndexOfTab(tab) != TabStripModel::kNoTab &&
+        !BrowserInitState::CanTransferMagicanAppTab(
+            source_window, target_window, *tab->GetContents())) {
+      return base::unexpected(mojo_base::mojom::Error::New(
+          mojo_base::mojom::Code::kFailedPrecondition,
+          "A Magican app tab must stay in its Workspace window"));
+    }
   }
 
   for (const auto& node_id : tab_ids) {

@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_MENU_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_MENU_DOCUMENT_H_
 
+#include <string>
 #include <string_view>
 
 #include "base/functional/callback.h"
@@ -30,8 +31,16 @@ using WorkspaceMenuInvoke =
 
 // Only the native toolbar bubble registers this surface.
 void RegisterWorkspaceMenu(content::WebContents& contents,
-                           WorkspaceMenuInvoke invoke);
+                           WorkspaceMenuInvoke invoke,
+                           base::RepeatingClosure clear_sheet);
 const WorkspaceMenuInvoke* GetWorkspaceMenu(content::RenderFrameHost& frame);
+inline constexpr char kTapeKeepSheetUrl[] =
+    "chrome-untrusted://magican-app/tape-keep-sheet";
+void RegisterTapeKeepSheet(content::WebContents& contents,
+                           std::string channel,
+                           base::OnceClosure dismiss);
+const std::string* GetTapeKeepSheetChannel(content::RenderFrameHost& frame);
+
 void MaybeAddWorkspaceMenuThrottle(
     content::NavigationThrottleRegistry& registry);
 

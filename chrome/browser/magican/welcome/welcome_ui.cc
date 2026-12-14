@@ -46,9 +46,12 @@
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
+#include "chrome/browser/magican/welcome/welcome_first_drop.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
+#include "chrome/browser/magican/welcome/welcome_tab_offers.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/magican_bookmark_join.h"
@@ -330,6 +333,9 @@ bool IsReachRequest(const base::DictValue& args) {
 }
 
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
+  if (first_drop::IsOperation(operation)) {
+    return first_drop::IsValidRequest(operation, args);
+  }
   if (operation == "enableReach") {
     return IsReachRequest(args);
   }
@@ -700,6 +706,61 @@ base::DictValue FetchSetup(std::string operation,
                     "Couldn’t confirm setup on the current engine.");
 }
 
+// The First Drop port uses setup's loopback engine, stored browser session
+// and route fence. `std::nullopt` means no engine reply was read.
+std::optional<first_drop::EngineReply> FetchFirstDrop(
+    std::string path,
+    std::optional<std::string> body,
+    uint64_t route_revision) {
+  const auto selected = edge::ReadSelectedSettingsEngineRoute();
+  const auto origin =
+      selected ? credential::ParseApiOrigin(selected->url.spec()) : std::nullopt;
+  if (!origin ||
+      (origin->host != "127.0.0.1" && origin->host != "[::1]" &&
+       origin->host != "::1" && origin->host != "localhost") ||
+      selected->revision != route_revision) {
+    return std::nullopt;
+  }
+  base::DictValue request = base::DictValue()
+                                .Set("url", selected->url.Resolve(path).spec())
+                                .Set("method", body ? "POST" : "GET")
+                                .Set("read_session", true);
+  if (body) {
+    request.Set("body", *body);
+    request.Set("headers",
+                base::DictValue().Set("content-type", "application/json"));
+  }
+  auto sessions = credential::CreateLoginKeychain();
+  auto transport = credential::CreateDirectLoopbackUrlSessionTransport();
+  const auto reply =
+      base::JSONReader::ReadDict(credential::HandlePageBrokerFetch(
+                                     request, *origin, *sessions, *transport),
+                                 base::JSON_PARSE_RFC);
+  const auto current = edge::ReadSelectedSettingsEngineRoute();
+  if (!current || current->revision != route_revision ||
+      current->url != selected->url || !reply ||
+      !reply->FindBool("ok").value_or(false)) {
+    return std::nullopt;
+  }
+  const auto* text = reply->FindString("body");
+  return first_drop::EngineReply(
+      reply->FindInt("status").value_or(0),
+      text && text->size() <= 64 * 1024
+          ? base::JSONReader::ReadDict(*text, base::JSON_PARSE_RFC)
+          : std::nullopt);
+}
+
+// Which First Drop reply the engine read feeds.
+enum class FirstDropStep {
+  kStatus,
+  kSubmit,
+  // The browser refused to bind a page. A status read decides whether the
+  // request was already admitted before the refusal is reported.
+  kRefusedSubmit,
+  kOpen,
+  kConnectedApps,
+};
+
 class WelcomeMessageHandler : public content::WebUIMessageHandler {
  public:
   WelcomeMessageHandler();
@@ -726,6 +787,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     join_approval_access_.reset();
     setup_read_pending_ = false;
     setup_write_pending_ = false;
+    first_drop_read_pending_ = false;
+    first_drop_write_pending_ = false;
+    tab_offers_.Reset();
     permission_read_pending_ = false;
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
@@ -940,6 +1004,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (first_drop::IsOperation(operation)) {
+      HandleFirstDrop(values[0], operation, values[2].GetDict(), *frame,
+                      *profile);
+      return;
+    }
     if (operation == "readPairedSyncOffer" ||
         operation == "confirmPairedSyncOffer") {
       HandlePairedSyncOffer(values[0],
@@ -1895,7 +1964,141 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::DictValue().Set("ok", true).Set("value", base::Value()));
   }
 
+  void HandleFirstDrop(const base::Value& callback_id,
+                       std::string_view operation,
+                       const base::DictValue& args,
+                       content::RenderFrameHost& frame,
+                       Profile& profile) {
+    const bool submit = operation == first_drop::kSubmit;
+    // Starting or opening a Drop takes a fresh click in this document.
+    if ((submit || operation == first_drop::kOpen) &&
+        !frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select that action in Welcome to continue.");
+      return;
+    }
+    bool& pending =
+        submit ? first_drop_write_pending_ : first_drop_read_pending_;
+    if (pending) {
+      ReplyError(callback_id, "setup_busy",
+                 "Wait for the current Drop request.");
+      return;
+    }
+    // Open re-admits the receipt through a status read for its request.
+    FirstDropStep step = operation == first_drop::kOpen
+                             ? FirstDropStep::kOpen
+                             : FirstDropStep::kStatus;
+    std::string path = first_drop::StatusPath(args);
+    std::optional<std::string> body;
+    std::string refusal;
+    if (operation == first_drop::kConnectedApps) {
+      step = FirstDropStep::kConnectedApps;
+      path = first_drop::ConnectedAppsPath(args);
+    } else if (submit) {
+      // Page data leaves the browser only for the exact offered documents.
+      auto pages =
+          tab_offers_.Bind(profile, first_drop::RequestedOfferIds(args));
+      if (pages.has_value()) {
+        auto json = base::WriteJson(
+            first_drop::SubmitBody(args, std::move(pages).value()));
+        if (!json) {
+          ReplyError(callback_id, "invalid_request",
+                     "Invalid Welcome request.");
+          return;
+        }
+        step = FirstDropStep::kSubmit;
+        path = first_drop::SubmitPath(args);
+        body = std::move(*json);
+      } else {
+        step = FirstDropStep::kRefusedSubmit;
+        refusal = std::move(pages).error();
+      }
+    }
+    const uint64_t route_revision = settings::EngineRouteRevision();
+    pending = true;
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&FetchFirstDrop, std::move(path), std::move(body),
+                       route_revision),
+        base::BindOnce(&WelcomeMessageHandler::FinishFirstDrop,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), step, args.Clone(),
+                       std::move(refusal), route_revision));
+  }
+
+  void FinishFirstDrop(content::WeakDocumentPtr document,
+                       base::Value callback_id,
+                       FirstDropStep step,
+                       base::DictValue args,
+                       std::string refusal,
+                       uint64_t route_revision,
+                       std::optional<first_drop::EngineReply> reply) {
+    (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit
+         ? first_drop_write_pending_
+         : first_drop_read_pending_) = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !frame || !contents ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext()) ||
+        (frame->GetLastCommittedURL() != GURL(kWelcomeUrl) &&
+         frame->GetLastCommittedURL() != GURL(kWelcomeImportResumeUrl))) {
+      return;
+    }
+    if (settings::EngineRouteRevision() != route_revision) {
+      reply.reset();
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    base::DictValue result;
+    switch (step) {
+      case FirstDropStep::kStatus:
+        result = first_drop::StatusReply(reply, args);
+        // Offers are read when the status is answered, so every id names a
+        // tab document that is current for this reply.
+        if (auto* value = result.FindDict("value")) {
+          auto offers = tab_offers_.Refresh(*profile);
+          if (!offers.selected.empty()) {
+            value->Set("page_offer_id", offers.selected);
+          }
+          value->Set("tab_offers", std::move(offers.tabs));
+        }
+        break;
+      case FirstDropStep::kSubmit:
+        result = first_drop::SubmitReply(reply, args);
+        break;
+      case FirstDropStep::kRefusedSubmit:
+        result = first_drop::RefusedSubmitReply(reply, args, refusal);
+        break;
+      case FirstDropStep::kConnectedApps:
+        result = first_drop::ConnectedAppsReply(reply, args);
+        break;
+      case FirstDropStep::kOpen: {
+        const auto target = first_drop::OpenTarget(reply, args);
+        if (!target) {
+          ReplyError(callback_id, "first_drop_open_unavailable",
+                     "Couldn’t open this Drop. Try again.");
+          return;
+        }
+        NavigateParams params(profile, chrome::PublicMagicanAppUrl(*target),
+                              ui::PAGE_TRANSITION_LINK);
+        params.disposition = WindowOpenDisposition::kNewForegroundTab;
+        params.window_action = NavigateParams::WindowAction::kShowWindow;
+        params.user_gesture = true;
+        Navigate(&params);
+        result = base::DictValue().Set("ok", true).Set("value", base::Value());
+        break;
+      }
+    }
+    ResolveJavascriptCallback(callback_id, std::move(result));
+  }
+
   bool setup_read_pending_ = false;
+  bool first_drop_read_pending_ = false;
+  bool first_drop_write_pending_ = false;
+  WelcomeTabOffers tab_offers_;
   std::optional<uint64_t> credit_restart_route_;
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;

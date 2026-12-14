@@ -64,6 +64,8 @@ struct SourceProfile {
   // visited after these times are read again. Null on a first import.
   base::Time bookmarks_watermark;
   base::Time history_watermark;
+  // Native workspace profile moves refuse incomplete source snapshots.
+  bool require_complete_copy = false;
   // A private, browser-owned directory the import process copies source
   // files into; the browser deletes it when the import ends.
   base::FilePath snapshot_dir;

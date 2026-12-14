@@ -242,7 +242,8 @@ void CaptureHelperDisplay(CGDirectDisplayID display,
                           CGRect display_bounds,
                           CGRect source,
                           double scale,
-                          os::Capture::WindowReply reply) {
+                          os::Capture::WindowReply reply,
+                          base::RepeatingCallback<bool()> may_capture) {
   if (@available(macOS 14.0, *)) {
     if (HasScreenRecordingGrant() && display != kCGNullDirectDisplay &&
         CGRectEqualToRect(CGDisplayBounds(display), display_bounds) &&
@@ -265,7 +266,7 @@ void CaptureHelperDisplay(CGDirectDisplayID display,
         }
         if (error || !target ||
             !CGRectEqualToRect(CGDisplayBounds(display), display_bounds) ||
-            !HasScreenRecordingGrant()) {
+            !HasScreenRecordingGrant() || (may_capture && !may_capture.Run())) {
           std::move(completion->data).Run(
               base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
           return;
@@ -293,30 +294,45 @@ void CaptureHelperDisplay(CGDirectDisplayID display,
         configuration.height = static_cast<size_t>(
             std::max(1.0, std::floor(height * output_scale)));
         configuration.showsCursor = NO;
-        [SCScreenshotManager captureImageWithFilter:filter
-                                      configuration:configuration
-                                  completionHandler:^(CGImageRef image,
-                                                      NSError* failure) {
-          auto png = failure ? std::nullopt : EncodePng(image);
-          if (!png || !HasScreenRecordingGrant() ||
-              !CGRectEqualToRect(CGDisplayBounds(display), display_bounds)) {
-            std::move(completion->data).Run(
-                base::unexpected(os::OsFailure{os::OsError::kUnavailable, {}}));
-            return;
-          }
-          const CGRect global = CGRectIntegral(CGRectMake(
-              (display_bounds.origin.x + source.origin.x) * scale,
-              (display_bounds.origin.y + source.origin.y) * scale,
-              width * scale, height * scale));
-          auto rect = base::DictValue()
-                          .Set("x", static_cast<int>(CGRectGetMinX(global)))
-                          .Set("y", static_cast<int>(CGRectGetMinY(global)))
-                          .Set("width", static_cast<int>(CGRectGetWidth(global)))
-                          .Set("height", static_cast<int>(CGRectGetHeight(global)));
-          std::move(completion->data).Run(os::WindowCapture{
-              base::DictValue().Set("region_rect", std::move(rect)),
-              std::move(*png)});
-        }];
+        if (may_capture && !may_capture.Run()) {
+          std::move(completion->data)
+              .Run(base::unexpected(
+                  os::OsFailure{os::OsError::kUnavailable, {}}));
+          return;
+        }
+        [SCScreenshotManager
+            captureImageWithFilter:filter
+                     configuration:configuration
+                 completionHandler:^(CGImageRef image, NSError* failure) {
+                   auto png = failure || (may_capture && !may_capture.Run())
+                                  ? std::nullopt
+                                  : EncodePng(image);
+                   if (!png || !HasScreenRecordingGrant() ||
+                       !CGRectEqualToRect(CGDisplayBounds(display),
+                                          display_bounds)) {
+                     std::move(completion->data)
+                         .Run(base::unexpected(
+                             os::OsFailure{os::OsError::kUnavailable, {}}));
+                     return;
+                   }
+                   const CGRect global = CGRectIntegral(CGRectMake(
+                       (display_bounds.origin.x + source.origin.x) * scale,
+                       (display_bounds.origin.y + source.origin.y) * scale,
+                       width * scale, height * scale));
+                   auto rect =
+                       base::DictValue()
+                           .Set("x", static_cast<int>(CGRectGetMinX(global)))
+                           .Set("y", static_cast<int>(CGRectGetMinY(global)))
+                           .Set("width",
+                                static_cast<int>(CGRectGetWidth(global)))
+                           .Set("height",
+                                static_cast<int>(CGRectGetHeight(global)));
+                   std::move(completion->data)
+                       .Run(os::WindowCapture{
+                           base::DictValue().Set("region_rect",
+                                                 std::move(rect)),
+                           std::move(*png)});
+                 }];
       }];
       return;
     }
