@@ -35,6 +35,9 @@ struct NotifiersGeometry {
   bool workspace_ear_available = false;
   // The exact run displayed by the current same-window Composer, if known.
   string? current_run_id;
+  // The active tab is an eligible HTTP(S) tab with a live Everyday Magic
+  // scope, so the overlay may offer the explicit Listen to this tab entry.
+  bool ear_available = false;
 };
 
 enum NotifiersCommand {
@@ -85,6 +88,8 @@ interface NotifiersHost {
   OpenAppPath(uint32 revision, string path);
   SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
   PauseEar(uint32 revision);
+  // Explicit consented per-WebContents tab-audio capture on the active tab.
+  ListenToTab(uint32 revision);
   ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
   ValidatePageContext(uint32 revision, string lease) => (bool current);
   // Fixed read of Work for the native window's bound workspace session.

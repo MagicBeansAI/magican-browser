@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@
 #include "content/public/browser/permission_result.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/identifier/typed_identifier.h"
@@ -317,6 +319,10 @@ class BrowserView : public BrowserWindow,
   bool FocusComposerCommand();
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
+  bool StartListeningToActiveTab();
+  void ConfirmPendingTabAudioDisclosure();
+  void CancelPendingTabAudioDisclosure();
+  void ClearPendingTabAudioDisclosure();
   bool OpenEarNotifier();
   bool OpenRunsNotifier();
 #endif
@@ -1336,6 +1342,13 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
+  // Origins disclosed for per-tab audio capture in this window session, and
+  // the origin currently awaiting first-use strip confirmation.
+  std::set<std::string> tab_audio_disclosed_origins_;
+  std::optional<std::string> pending_tab_audio_origin_;
+  raw_ptr<content::WebContents> pending_tab_audio_contents_ = nullptr;
+  content::WeakDocumentPtr pending_tab_audio_document_;
+  int64_t pending_tab_audio_navigation_id_ = 0;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;

@@ -416,6 +416,12 @@ class NotifiersDocument
     }
   }
 
+  void ListenToTab(uint32_t revision) override {
+    if (view_) {
+      view_->ListenToTab(render_frame_host(), revision);
+    }
+  }
+
   void ReadPageContext(uint32_t revision,
                        ReadPageContextCallback reply) override {
     auto* source = CurrentPageSource(revision);
@@ -1245,6 +1251,29 @@ void MagicanNotifiersView::PauseEar(content::RenderFrameHost& frame,
   }
 }
 
+void MagicanNotifiersView::SetListenToTabCallback(
+    base::RepeatingClosure listen_to_tab) {
+  listen_to_tab_ = std::move(listen_to_tab);
+}
+
+void MagicanNotifiersView::ListenToTab(content::RenderFrameHost& frame,
+                                       uint32_t revision) {
+  // Deliberately not gated on ear_listening_: starting capture is the action
+  // an idle or paused Ear takes. Still requires the current bound document
+  // and a fresh user gesture.
+  if (CanBind(frame) && revision == revision_ && !presentation_ && IsDrawn() &&
+      listen_to_tab_ && frame.ConsumeTransientUserActivation()) {
+    listen_to_tab_.Run();
+  }
+}
+
+void MagicanNotifiersView::SetEarAvailable(bool available) {
+  if (ear_available_ != available) {
+    ear_available_ = available;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   std::optional<std::string> current_run_id;
   if (profile_publishers_allowed() && !presentation_ &&
@@ -1255,7 +1284,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
       revision_, width(), height(), max_dropdown_height_, presentation_,
       ear_listening_, ear_loudness_, profile_publishers_allowed(),
       capture_state_, startup_peer_expected_, /*workspace_ear_available=*/false,
-      std::move(current_run_id));
+      std::move(current_run_id), ear_available_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

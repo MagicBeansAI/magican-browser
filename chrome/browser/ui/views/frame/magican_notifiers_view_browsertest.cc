@@ -371,6 +371,22 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   overlay.PauseEar(notifiers_frame, overlay.revision());
   EXPECT_EQ(1, pauses);
 
+  int listens = 0;
+  overlay.SetListenToTabCallback(base::BindLambdaForTesting([&] { ++listens; }));
+  EXPECT_FALSE(notifiers_frame.HasTransientUserActivation());
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(0, listens);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, stale);
+  EXPECT_EQ(0, listens);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, listens);
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650, /*presentation=*/true);
+  ASSERT_TRUE(content::ExecJs(contents, "true"));
+  overlay.ListenToTab(notifiers_frame, overlay.revision());
+  EXPECT_EQ(1, listens);
+
   overlay.OpenPageInfo(stale);
   EXPECT_EQ(0, page_info_opens);
   overlay.OpenPageInfo(overlay.revision());
