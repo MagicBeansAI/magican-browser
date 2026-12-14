@@ -30,6 +30,7 @@
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 #endif
 #include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/theme/window_motion_lease.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
@@ -140,7 +141,7 @@ class MagicanPageMarksView : public views::View,
           view->wheel_initialized_ = false;
           view->wheel_driver_.reset();
           view->RefreshHumanMonitor();
-          view->handoff_.Stop();
+          view->StopHandoff();
           view->Clear();
         },
         base::Unretained(this)));
@@ -156,7 +157,7 @@ class MagicanPageMarksView : public views::View,
     wheel_initialized_ = false;
     wheel_driver_.reset();
     RefreshHumanMonitor();
-    handoff_.Stop();
+    StopHandoff();
     Clear();
     auto* contents = page_->web_contents();
     Observe(contents);
@@ -192,8 +193,7 @@ class MagicanPageMarksView : public views::View,
       SchedulePaint();
     }
 #endif
-    handoff_.Stop();
-    outgoing_driver_.reset();
+    StopHandoff();
     // Keep the agent's last point only as a short-lived outgoing mark. The
     // person's ring follows the real pointer, never this captured point.
     const std::optional<gfx::PointF> yielding_agent =
@@ -208,7 +208,14 @@ class MagicanPageMarksView : public views::View,
         contents->GetVisibility() != content::Visibility::VISIBLE) return;
     const auto duration = magican::motion::DurationFor(
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
-    if (!duration.is_zero()) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+    auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (!duration.is_zero() && window && GetWidget() &&
+        GetWidget()->IsActive()) {
+      handoff_moment_ = magican::motion::AcquireWindowMoment(*window);
+      if (!handoff_moment_) {
+        return;
+      }
       outgoing_driver_ = previous;
       retiring_agent_ = yielding_agent;
       handoff_.SetDuration(duration);
@@ -375,7 +382,7 @@ class MagicanPageMarksView : public views::View,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
       coach_.reset();
 #endif
-      handoff_.Stop();
+      StopHandoff();
       Clear();
     }
     RefreshHumanMonitor();
@@ -389,27 +396,31 @@ class MagicanPageMarksView : public views::View,
   }
 
   void RemovedFromWidget() override {
+    StopHandoff();
     human_monitor_.reset();
     widget_observation_.Reset();
     views::View::RemovedFromWidget();
   }
 
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
-    if (!active) retiring_agent_.reset();
+    if (!active) {
+      StopHandoff();
+    }
     RefreshHumanMonitor();
     SchedulePaint();
   }
 
   void OnWidgetDestroying(views::Widget* widget) override {
+    StopHandoff();
     human_monitor_.reset();
     widget_observation_.Reset();
   }
 
   void OnVisibilityChanged(content::Visibility visibility) override {
     if (visibility != content::Visibility::VISIBLE) {
+      StopHandoff();
       human_monitor_.reset();
       ClearPeerPointer();
-      retiring_agent_.reset();
     } else {
       RefreshHumanMonitor();
     }
@@ -417,9 +428,9 @@ class MagicanPageMarksView : public views::View,
   }
 
   void WebContentsDestroyed() override {
+    StopHandoff();
     ClearPeerPointer();
     human_monitor_.reset();
-    retiring_agent_.reset();
     SchedulePaint();
   }
 
@@ -451,12 +462,12 @@ class MagicanPageMarksView : public views::View,
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
+    auto* contents = page_->web_contents();
     if (animation == &handoff_ &&
-        magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
-                                     magican::motion::kDurHandoff).is_zero()) {
-      handoff_.Stop();
-      outgoing_driver_.reset();
-      retiring_agent_.reset();
+        (!contents || contents->GetVisibility() != content::Visibility::VISIBLE ||
+         magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
+                                      magican::motion::kDurHandoff).is_zero())) {
+      StopHandoff();
       RefreshHumanMonitor();
     }
     SchedulePaint();
@@ -464,11 +475,19 @@ class MagicanPageMarksView : public views::View,
 
   void AnimationEnded(const gfx::Animation* animation) override {
     if (animation == &handoff_) {
+      handoff_moment_.RunAndReset();
       outgoing_driver_.reset();
       retiring_agent_.reset();
       RefreshHumanMonitor();
     }
     SchedulePaint();
+  }
+
+  void StopHandoff() {
+    handoff_.Stop();
+    handoff_moment_.RunAndReset();
+    outgoing_driver_.reset();
+    retiring_agent_.reset();
   }
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
@@ -830,6 +849,7 @@ class MagicanPageMarksView : public views::View,
   bool click_ring_ = false;
   gfx::LinearAnimation glide_;
   gfx::LinearAnimation handoff_;
+  base::ScopedClosureRunner handoff_moment_;
   bool wheel_initialized_ = false;
   std::optional<magican::wheel::WheelDriver> wheel_driver_;
   std::optional<magican::wheel::WheelDriver> outgoing_driver_;
