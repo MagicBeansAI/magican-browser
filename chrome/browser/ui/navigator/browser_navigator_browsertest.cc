@@ -544,6 +544,48 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, Disposition_NewPopup) {
   EXPECT_EQ(1, params.browser->GetTabStripModel()->count());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       OpenedWindowsRetainSourceWorkspaceIdentity) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams source_params(*profile, /*from_user_gesture=*/true);
+  source_params.should_trigger_session_restore = false;
+  source_params.magican_workspace_restore_hint = "review";
+  source_params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"generation-1"})";
+  auto* source = CreateBrowserWindow(std::move(source_params));
+  ASSERT_TRUE(source);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  auto* opener = source->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(opener);
+  const auto reference =
+      BrowserInitState::From(source)->magican_workspace_restore_identity();
+  ASSERT_TRUE(reference);
+
+  for (auto disposition :
+       {WindowOpenDisposition::kNewWindow, WindowOpenDisposition::kNewPopup}) {
+    // Exercise an opener supplied as contents without a destination browser.
+    NavigateParams params(profile, GURL("about:blank"),
+                          ui::PAGE_TRANSITION_LINK);
+    params.source_contents = opener;
+    params.disposition = disposition;
+    params.window_features.bounds = gfx::Rect(50, 50, 240, 240);
+    params.should_trigger_session_restore = true;
+    Navigate(&params);
+
+    ASSERT_TRUE(params.browser);
+    EXPECT_NE(params.browser, source);
+    const auto* state = BrowserInitState::From(params.browser);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(params.browser->GetProfile(), profile);
+    EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+    EXPECT_TRUE(state->RequiresMagicanWorkspaceSession());
+    EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+    EXPECT_FALSE(state->create_params().should_trigger_session_restore);
+  }
+}
+#endif
+
 // This test verifies that navigating with WindowOpenDisposition = NEW_POPUP
 // from a (kind of app) Browser results in a new Browser with TYPE_APP_POPUP.
 IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, Disposition_NewPopup_ExtensionId) {

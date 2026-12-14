@@ -300,6 +300,35 @@ split_tabs::SplitTabVisualData GetWindowOpenSplitTabVisualData(
       layout, new_tab_first ? new_tab_ratio : 1.0 - new_tab_ratio);
 }
 
+#if BUILDFLAG(IS_MAC)
+void PreserveWorkspaceForOpenedWindow(const NavigateParams& navigation,
+                                      BrowserWindowCreateParams& destination) {
+  const BrowserWindowInterface* opener = navigation.browser;
+  if (navigation.source_contents) {
+    const auto* tab =
+        tabs::TabInterface::MaybeGetFromContents(navigation.source_contents);
+    opener = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  }
+  if (!opener || opener->IsDeleteScheduled() ||
+      opener->GetProfile() != navigation.initiating_profile) {
+    return;
+  }
+  const auto* state = BrowserInitState::From(opener);
+  if (!state || state->magican_workspace_restore_hint().empty()) {
+    return;
+  }
+  // A new window keeps the opener's inert identity and sign-in profile.
+  // Normal windows obtain a fresh native session through workspace restore.
+  destination.magican_workspace_restore_hint =
+      state->magican_workspace_restore_hint();
+  if (state->magican_workspace_restore_identity()) {
+    destination.magican_workspace_restore_reference =
+        state->magican_workspace_restore_reference();
+  }
+  destination.should_trigger_session_restore = false;
+}
+#endif
+
 // Returns a Browser and tab index. The browser can host the navigation or
 // tab addition specified in |params|.  This might just return the same
 // Browser specified in |params|, or some other if that Browser is deemed
@@ -451,6 +480,9 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
         browser_params.can_fullscreen = !additional_params.tab_modal_popup;
         browser_params.should_trigger_session_restore =
             should_trigger_session_restore;
+#if BUILDFLAG(IS_MAC)
+        PreserveWorkspaceForOpenedWindow(params, browser_params);
+#endif
         return {CreateBrowserWindow(std::move(browser_params)), -1};
       }
       BrowserWindowCreateParams browser_params =
@@ -460,6 +492,9 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
       browser_params.initial_origin_specified = GetOriginSpecified(params);
       browser_params.should_trigger_session_restore =
           should_trigger_session_restore;
+#if BUILDFLAG(IS_MAC)
+      PreserveWorkspaceForOpenedWindow(params, browser_params);
+#endif
       return {CreateBrowserWindow(std::move(browser_params)), -1};
     }
     case WindowOpenDisposition::kNewWindow: {
@@ -470,6 +505,9 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
         BrowserWindowCreateParams browser_params(profile, params.user_gesture);
         browser_params.should_trigger_session_restore =
             should_trigger_session_restore;
+#if BUILDFLAG(IS_MAC)
+        PreserveWorkspaceForOpenedWindow(params, browser_params);
+#endif
         browser = CreateBrowserWindow(std::move(browser_params));
       }
       return {browser, -1};
