@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_MENUS_MENU_ACTIONS_H_
 
 #include <optional>
+#include <string_view>
 
 #include "chrome/browser/magican/menus/assist_payloads.h"
 #include "content/public/browser/global_routing_id.h"
@@ -31,7 +32,10 @@ void RunAskFromMenu(MenuClick click,
 // Same floor routing as RunAskFromMenu.
 void RunAskAboutPage(MenuClick click, bool open_menu = false);
 
-// A writing item. `action_id` is the catalog id. The payload carries
+// A writing item. `action_id` is the catalog id. On the packaged floor the
+// item routes to the one Composer bar through the captured Ask, carrying
+// WritingActionDraftPrompt(action_id) into the draft; selection actions
+// require a live selection. On an explicit legacy host the payload carries
 // actionId and display "menu". A page action does not read the field and
 // does not open Thread. A selection action uses the same secure-field
 // script as Ask.
@@ -39,6 +43,10 @@ void RunMenuWritingAction(MenuClick click,
                           content::GlobalRenderFrameHostId frame,
                           std::string action_id,
                           bool page);
+
+// The reviewed Composer draft prompt for a catalog writing action, or ""
+// when the id is not a known writing action.
+const char* WritingActionDraftPrompt(std::string_view action_id);
 
 // "Save selection to Magican Notes". The same secure-field admission as Ask
 // runs first. A bound window uses its verified Workspace Notes route. The

@@ -210,6 +210,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   base::RepeatingClosure revalidate_meeting_quick_chat;
   base::RepeatingCallback<void(content::WebContents&,
                                uint64_t,
+                               const std::string&,
                                base::OnceCallback<void(bool)>)>
       offer_captured_ask;
   // AU3.first-days.8: a finished Drop Lite dictation asks the floor for the
@@ -657,6 +658,7 @@ class ComposerDocument final
       const startup::WorkspaceWindowSession* workspace_session);
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
+                        const std::string& draft_prompt,
                         base::OnceCallback<void(bool)> reply);
   void BeginOmniboxDraft(content::WebContents& source,
                          std::string text,
@@ -3357,6 +3359,7 @@ void ComposerDocument::BeginOmniboxDraft(
 void ComposerDocument::BeginCapturedAsk(
     content::WebContents& source,
     uint64_t capture_request,
+    const std::string& draft_prompt,
     base::OnceCallback<void(bool)> reply) {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
@@ -3386,7 +3389,7 @@ void ComposerDocument::BeginCapturedAsk(
   client_->OnCapturedAsk(
       pending.id.ToString(), tab_revision_.ToString(),
       pending.authority.principal, pending.authority.workspace,
-      pending.deadline.InMillisecondsSinceUnixEpoch());
+      pending.deadline.InMillisecondsSinceUnixEpoch(), draft_prompt);
 }
 
 void ComposerDocument::ClaimCapturedAsk(const std::string& id,
@@ -5250,13 +5253,15 @@ void SelectHostedConversation(content::RenderFrameHost& source,
 void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
+                      const std::string& draft_prompt,
                       base::OnceCallback<void(bool)> reply) {
   const auto owner = FloorOwners().find(window.GetSessionID().id());
   if (owner == FloorOwners().end() || !owner->second->offer_captured_ask) {
     std::move(reply).Run(false);
     return;
   }
-  owner->second->offer_captured_ask.Run(source, capture_request, std::move(reply));
+  owner->second->offer_captured_ask.Run(source, capture_request, draft_prompt,
+                                        std::move(reply));
 }
 
 void OpenOmniboxFloorDraft(BrowserWindowInterface& window,

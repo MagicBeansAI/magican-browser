@@ -239,8 +239,10 @@ interface ComposerClient {
   OnFeedConversation(string request_id, string session_id, string tab_revision,
                      string principal, string workspace, int64 expires_at_ms);
   OnFeedConversationCancelled(string request_id);
+  // `draft_prompt` is a reviewed native prompt for a menu writing action;
+  // empty for a plain page or selection Ask. It only fills the draft.
   OnCapturedAsk(string request_id, string tab_revision, string principal,
-                string workspace, int64 expires_at_ms);
+                string workspace, int64 expires_at_ms, string draft_prompt);
   OnLoomConversation(string request_id, string kind, string id,
                      string tab_revision, string principal, string workspace,
                      int64 expires_at_ms);

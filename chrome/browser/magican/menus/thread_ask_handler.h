@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_THREAD_ASK_HANDLER_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_THREAD_ASK_HANDLER_H_
 
+#include <string>
+
 #include "base/functional/callback.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 
@@ -21,15 +23,19 @@ namespace magican::menus {
 // dependency. Returning true claims the action, including a later refusal.
 class ThreadAskHandler {
  public:
-  using Handler = base::RepeatingCallback<
-      bool(content::WebContents&, content::RenderFrameHost*, bool)>;
+  using Handler = base::RepeatingCallback<bool(
+      content::WebContents&,
+      content::RenderFrameHost*,
+      bool,
+      const std::string&)>;
 
   ThreadAskHandler(BrowserWindowInterface& browser, Handler handler);
   ~ThreadAskHandler();
 
   static bool TryOpen(content::WebContents* contents,
                       content::RenderFrameHost* selection_frame,
-                      bool require_selection);
+                      bool require_selection,
+                      const std::string& draft_prompt = {});
 
   DECLARE_USER_DATA(ThreadAskHandler);
 

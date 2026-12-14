@@ -65,6 +65,15 @@ The packaged app and the configured local UI route old `/thread` and
 `/side-panel/thread` addresses to the full Chat page with their query and
 fragment. Chat uses its in-page composer when the browser bar is disabled.
 Other websites keep their own routes.
+
+When the packaged Composer floor owns chat, the context menu's writing
+actions (Summarize, Rewrite, Shorten, Clarify, Reply and Summarize page)
+use the same captured Ask as Ask about selection. The capture goes to the
+one Composer bar with a fixed reviewed prompt for that action, such as
+"Rewrite this selection", which only fills the draft and is never sent on
+its own. Selection actions need a live selection. The prompt is at most
+512 bytes with no NUL. The separate desktop Assist panel and its `actionId`
+payload remain only on explicit legacy hosts.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
 A video-frame may load the YouTube no-cookie embed for its own video ID.
