@@ -116,6 +116,11 @@ TabAudioCaptureSession::~TabAudioCaptureSession() {
   Stop();
 }
 
+// static
+scoped_refptr<TabAudioCaptureSession> TabAudioCaptureSession::Create() {
+  return base::MakeRefCounted<TabAudioCaptureSession>();
+}
+
 bool TabAudioCaptureSession::Start(
     content::WebContents* contents,
     scoped_refptr<EmProfileService> service,
@@ -170,10 +175,12 @@ void TabAudioCaptureSession::Pause() {
     return;
   }
   capturing_.store(false, std::memory_order_release);
-  audio_generation_.fetch_add(1, std::memory_order_acq_rel);
+  ++generation_;
+  audio_generation_.store(generation_, std::memory_order_release);
   if (device_) {
     device_->Stop();
   }
+  audio_thread_pcm_.clear();
   queued_chunks_.clear();
   state_ = State::kPaused;
   if (!session_id_.empty()) {
@@ -187,6 +194,7 @@ void TabAudioCaptureSession::Resume() {
   if (state_ != State::kPaused || !device_) {
     return;
   }
+  ++generation_;
   state_ = State::kRecording;
   audio_generation_.store(generation_, std::memory_order_release);
   capturing_.store(true, std::memory_order_release);
@@ -248,16 +256,17 @@ void TabAudioCaptureSession::OnCaptureError(
   if (!capturing_.load(std::memory_order_acquire) || !ui_runner_) {
     return;
   }
+  const uint64_t generation = audio_generation_.load(std::memory_order_acquire);
   ui_runner_->PostTask(FROM_HERE,
                        base::BindOnce(&TabAudioCaptureSession::OnAudioError,
-                                      ui_weak_self_));
+                                      ui_weak_self_, generation));
 }
 
 void TabAudioCaptureSession::OnCaptureMuted(bool is_muted) {}
 
-void TabAudioCaptureSession::OnAudioError() {
+void TabAudioCaptureSession::OnAudioError(uint64_t generation) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (IsActive()) {
+  if (generation == generation_ && IsActive()) {
     Fail();
   }
 }
@@ -331,10 +340,13 @@ void TabAudioCaptureSession::StartMeetingSession() {
                                 "application/json");
   network::SimpleURLLoader* raw = loader.get();
   loaders_.push_back(std::move(loader));
+  // A strong ref keeps the start-and-cancel handshake alive if Stop or tab
+  // close drops the owner's handle before the engine answers /listen.
+  scoped_refptr<TabAudioCaptureSession> keep_alive = this;
   raw->DownloadToString(
       factory.get(),
       base::BindOnce(&TabAudioCaptureSession::OnMeetingStarted,
-                     weak_factory_.GetWeakPtr(), generation_, raw),
+                     std::move(keep_alive), generation_, raw),
       kMaxStartResponseBytes);
 }
 

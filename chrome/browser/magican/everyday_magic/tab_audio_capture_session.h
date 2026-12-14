@@ -37,17 +37,19 @@ class EmProfileService;
 // transcript flows through meeting_transcript_sink.rs into Quick chat.
 // UI thread owns lifecycle; CaptureCallback fires on the audio thread.
 class TabAudioCaptureSession final
-    : public media::AudioCapturerSource::CaptureCallback {
+    : public base::RefCounted<TabAudioCaptureSession>,
+      public media::AudioCapturerSource::CaptureCallback {
  public:
   enum class State { kStarting, kRecording, kPaused, kStopped };
 
   using StateCallback = base::RepeatingCallback<void(State)>;
 
   TabAudioCaptureSession();
-  ~TabAudioCaptureSession() override;
-
   TabAudioCaptureSession(const TabAudioCaptureSession&) = delete;
   TabAudioCaptureSession& operator=(const TabAudioCaptureSession&) = delete;
+
+  // Starts a pending /listen request that can outlive EmTabHelper's handle.
+  static scoped_refptr<TabAudioCaptureSession> Create();
 
   // Requires an HTTP(S) tab and a current loopback caller on `service`.
   // Returns false without starting anything when admission fails.
@@ -71,7 +73,7 @@ class TabAudioCaptureSession final
 
  private:
   void OnPcmChunk(uint64_t generation, std::vector<uint8_t> chunk);
-  void OnAudioError();
+  void OnAudioError(uint64_t generation);
   void FlushChunks();
   void StartMeetingSession();
   void OnMeetingStarted(uint64_t generation,
@@ -83,6 +85,10 @@ class TabAudioCaptureSession final
   void PostControl(const char* suffix);
   void Fail();
   void EraseLoader(network::SimpleURLLoader* loader);
+
+ private:
+  friend class base::RefCounted<TabAudioCaptureSession>;
+  ~TabAudioCaptureSession() override;
 
   SEQUENCE_CHECKER(sequence_checker_);
   scoped_refptr<base::SequencedTaskRunner> ui_runner_;

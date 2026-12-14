@@ -673,11 +673,11 @@ void Tab::Layout(PassKey) {
       // Allow the title to overlay the close button's empty border padding.
       title_right = close_x - after_title_padding;
     }
-    // The horizontal strip keeps only the Needs you chip, so titles stay
-    // readable (tabs-two-kinds.html). REC keeps its slot when nothing drives.
-    // Other drivers paint the compact dot; the ring and outline carry the
-    // rest.
-    if ((data_.ShowsRec() && !data_.wheel_driver) ||
+    // The horizontal strip keeps the Needs you chip and an active REC chip,
+    // even while a driver is active, so a recording tab never loses its
+    // persistent indicator. Other drivers paint the compact dot; the ring and
+    // outline carry the rest.
+    if (data_.ShowsRec() ||
         data_.wheel_driver == magican::wheel::WheelDriver::kNeedsYou) {
       wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(width(), height(),
                                                        title_left, title_right);

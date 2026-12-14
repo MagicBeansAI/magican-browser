@@ -85,20 +85,25 @@ can play without providing playback signals.
 ### Consented per-tab audio capture
 
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear
-drop-down's **Listen to this tab** action, after the first-use disclosure
-"this tab's audio only · notes go to the conversation, then to Notes") starts
-one `TabAudioCaptureSession` on the active tab's `EmTabHelper`. It loops back
-only that WebContents' audio group through the Audio Service
+drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
+then shows the first-use per-site disclosure in the native capture strip
+("This tab's audio only. Notes go to the conversation, then to Notes", with
+**Start listening** and **Cancel**) before starting one
+`TabAudioCaptureSession` on that origin in this window session. The session
+loops back only that WebContents' audio group through the Audio Service
 (`CreateLoopbackStream`, never desktop audio or ScreenCaptureKit, and without
 muting the tab), at 16 kHz mono PCM16, delivering chunks to the UI thread on
-its captured task runner. It starts a `capture: "client"` meeting session via
+its captured task runner behind a monotonic generation counter bumped on
+every Pause/Resume/Stop. It starts a `capture: "client"` meeting session via
 `POST /api/magician/v2/meetings/listen` (refusing `reused` sessions owned by
 another tab) and pushes chunks to
 `POST /api/magician/v2/meetings/{id}/audio?channel=primary&seq=…`, which feeds
 the engine's meeting transcript sink. Start and Resume enforce the profile
 grant, No-AI tab/site rules, and the Everyday Magic denylist; revocation stops
-the tap. Pause drops queued audio; Stop, cross-document navigation, tab
-discard/detach, or tab close stops the stream and ends the engine session even
-if `/listen` was still in flight. The tab's REC chip follows active recording
-(not paused state), while the native capture strip and Ear notifier reflect
-the same `EmTabHelper` state.
+the tap even while paused. Pause drops queued audio and the partial PCM
+buffer; Stop, cross-document navigation, tab discard/detach, or tab close
+stops the stream and keeps the start-and-cancel handshake alive until any
+in-flight `/listen` reply is answered and stopped. The tab's REC chip follows
+active recording (not paused state) and keeps its slot beside a competing
+driver, while the native capture strip and Ear notifier reflect the same
+`EmTabHelper` state.

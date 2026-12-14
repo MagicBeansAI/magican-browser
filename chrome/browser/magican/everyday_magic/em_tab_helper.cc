@@ -373,6 +373,12 @@ void EmTabHelper::Recheck() {
   WatchFrame();
   UpdateCaptureService();
   if (IsListeningPaused() || IsListeningStopped()) {
+    if (!service_ || !service_->CaptureEnabled() ||
+        ExcludePage(FactsFor(web_contents(), profile_,
+                             NetworkEvidenceCurrent()),
+                    service_->CurrentDenylist()) != Exclusion::kNone) {
+      StopTabAudioCaptureForLifecycle();
+    }
     Disarm();
     return;
   }
@@ -737,18 +743,24 @@ EmProfileService* EmTabHelper::capture_service() const {
              : nullptr;
 }
 
-bool EmTabHelper::StartTabAudioCapture() {
+bool EmTabHelper::CanStartTabAudioCapture() const {
   content::WebContents* contents = web_contents();
   auto* owner = capture_service();
-  if (!contents || !owner || IsTabAudioCapturing() ||
-      !base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) ||
-      !everyday_magic::IsEnabled(profile_) || !service_ ||
-      !service_->CaptureEnabled() ||
-      ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
-                  service_->CurrentDenylist()) != Exclusion::kNone) {
+  return contents && owner && !IsTabAudioCapturing() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) &&
+         everyday_magic::IsEnabled(profile_) && service_ &&
+         service_->CaptureEnabled() &&
+         ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                     service_->CurrentDenylist()) == Exclusion::kNone;
+}
+
+bool EmTabHelper::StartTabAudioCapture() {
+  if (!CanStartTabAudioCapture()) {
     return false;
   }
-  auto session = std::make_unique<TabAudioCaptureSession>();
+  content::WebContents* contents = web_contents();
+  auto* owner = capture_service();
+  auto session = TabAudioCaptureSession::Create();
   base::WeakPtr<EmTabHelper> weak_self = weak_factory_.GetWeakPtr();
   if (!session->Start(
           contents, owner,

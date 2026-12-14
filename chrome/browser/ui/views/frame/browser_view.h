@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -318,6 +319,7 @@ class BrowserView : public BrowserWindow,
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
   bool StartListeningToActiveTab();
+  void ClearPendingTabAudioDisclosure();
 #endif
   void OpenLeftLoomPeekForTesting();
   void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);
@@ -1335,6 +1337,10 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
+  // Origins disclosed for per-tab audio capture in this window session, and
+  // the origin currently awaiting first-use strip confirmation.
+  std::set<std::string> tab_audio_disclosed_origins_;
+  std::optional<std::string> pending_tab_audio_origin_;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;

@@ -74,6 +74,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   // Explicit "Listen to this tab" consent: starts per-WebContents loopback
   // audio capture for the current HTTP(S) document. Never called by polling.
+  bool CanStartTabAudioCapture() const;
   bool StartTabAudioCapture();
   void StopTabAudioCapture();
   bool IsTabAudioCapturing() const;
@@ -231,7 +232,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
-  std::unique_ptr<TabAudioCaptureSession> tab_audio_;
+  scoped_refptr<TabAudioCaptureSession> tab_audio_;
   base::RepeatingTimer tick_;
   base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};
