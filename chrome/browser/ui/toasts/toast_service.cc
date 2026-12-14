@@ -11,6 +11,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/values.h"
 #include "build/branding_buildflags.h"
+#include "build/build_config.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/autofill/entity_suppression_manager_factory.h"
 #include "chrome/browser/dictation/features.h"
@@ -65,6 +66,10 @@
 #include "ui/base/ui_base_features.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/menus/simple_menu_model.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#endif
 
 #if BUILDFLAG(ENTERPRISE_CONTENT_ANALYSIS)
 #include "chrome/browser/enterprise/connectors/analysis/copy_warning_delegate_tracker.h"
@@ -166,6 +171,26 @@ void ToastService::RegisterToasts() {
           .AddGlobalScoped()
           .AddCloseButton()
           .Build());
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  toast_registry_->RegisterToast(
+      ToastId::kMagicanAskRetry,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? vector_icons::kErrorIcon
+                                      : vector_icons::kErrorOldIcon,
+                                  IDS_MAGICAN_ASK_RETRY_BODY)
+          .AddActionButton(
+              IDS_MAGICAN_ASK_RETRY_ACTION,
+              base::BindRepeating([](BrowserWindowInterface* window,
+                                     const base::Value& value) {
+                const auto* request = value.GetIfString();
+                auto* coordinator = MagicanSidePanelCoordinator::From(window);
+                if (coordinator && request) {
+                  coordinator->RetryCapturedAsk(*request);
+                }
+              }))
+          .AddCloseButton()
+          .Build());
+#endif
   toast_registry_->RegisterToast(
       ToastId::kMagicanAskUnavailable,
       ToastSpecification::Builder(features::IsRoundedIconsEnabled()

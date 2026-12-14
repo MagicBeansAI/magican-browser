@@ -602,6 +602,11 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   return std::nullopt;
 }
 
+std::optional<FeedAuthority> LiveFloorAskAuthority(
+    BrowserWindowInterface& window) {
+  return LiveFeedAuthority(window, /*admit_linux_profile=*/true);
+}
+
 std::optional<FeedAuthority> LiveTutorPageAuthority(
     BrowserWindowInterface& window) {
 #if BUILDFLAG(IS_MAC)
@@ -3658,7 +3663,7 @@ void ComposerDocument::BeginCapturedAsk(
     std::move(reply).Run(false);
     return;
   }
-  auto authority = LiveFeedAuthority(*session->browser);
+  auto authority = LiveFloorAskAuthority(*session->browser);
   if (!authority) {
     std::move(reply).Run(false);
     return;
@@ -3684,17 +3689,37 @@ void ComposerDocument::BeginCapturedAsk(
 void ComposerDocument::ClaimCapturedAsk(const std::string& id,
                                        ClaimCapturedAskCallback reply) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (pending_feed_ && pending_feed_->ask_capture_request &&
-      pending_feed_->id.ToString() == id) {
+  auto eligible_session = [&]() -> ComposerSession* {
+    if (!pending_feed_ || !pending_feed_->ask_capture_request ||
+        pending_feed_->id.ToString() != id) {
+      return nullptr;
+    }
     auto* session = CurrentSession();
     auto* tab = ActiveTab();
-    if (session && !session->IsPanel() && session->IsInteractive() && tab &&
-        tab->GetPrimaryMainFrame() ==
-            pending_feed_->source.AsRenderFrameHostIfValid() &&
-        !tab->GetController().GetPendingEntry() && CanSharePageContext(*tab) &&
-        pending_feed_->tab_revision == tab_revision_ &&
-        base::Time::Now() < pending_feed_->deadline &&
-        LiveFeedAuthority(*session->browser) == pending_feed_->authority) {
+    return session && session->browser && !session->IsPanel() &&
+                   session->IsInteractive() && session->focus_dock && tab &&
+                   tab->GetPrimaryMainFrame() ==
+                       pending_feed_->source.AsRenderFrameHostIfValid() &&
+                   !tab->GetController().GetPendingEntry() &&
+                   CanSharePageContext(*tab) &&
+                   pending_feed_->tab_revision == tab_revision_ &&
+                   base::Time::Now() < pending_feed_->deadline &&
+                   LiveFloorAskAuthority(*session->browser) ==
+                       pending_feed_->authority
+               ? session
+               : nullptr;
+  };
+  if (auto* session = eligible_session()) {
+    // Keep the capture in the coordinator until the actual native focus
+    // succeeds. Focus may run UI callbacks, so revalidate before claiming.
+    auto focus = session->focus_dock;
+    auto current = weak_factory_.GetWeakPtr();
+    const bool focused = focus.Run();
+    if (!current) {
+      std::move(reply).Run(nullptr);
+      return;
+    }
+    if (focused && eligible_session() == session) {
       auto* coordinator =
           MagicanSidePanelCoordinator::From(session->browser.get());
       auto claim = coordinator
@@ -3716,15 +3741,14 @@ void ComposerDocument::ClaimCapturedAsk(const std::string& id,
         }
         auto preview = mojom::ComposerCapturedAskPreview::New(
             std::move(selection), claim->binding->selected_text_length);
-        auto focus = session->focus_dock;
         ResolveFeedConversation(true);
         std::move(reply).Run(std::move(preview));
-        if (focus) {
-          focus.Run();
-        }
         return;
       }
     }
+  }
+  if (pending_feed_ && pending_feed_->ask_capture_request &&
+      pending_feed_->id.ToString() == id) {
     ResolveFeedConversation(false);
   }
 #endif
@@ -3737,12 +3761,11 @@ void ComposerDocument::ReadCapturedAsk(const std::string& id,
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (captured_ask_ && !captured_ask_->read && captured_ask_->id == id &&
-      session && tab &&
-      session->IsInteractive() && !session->IsPanel() &&
+      session && tab && session->IsInteractive() && !session->IsPanel() &&
       mode_ == mojom::ComposerMode::kDo && CanSharePageContext(*tab) &&
       !tab->GetController().GetPendingEntry() &&
       session->browser.get() == captured_ask_->browser.get() &&
-      LiveFeedAuthority(*session->browser) == captured_ask_->authority) {
+      LiveFloorAskAuthority(*session->browser) == captured_ask_->authority) {
     auto* coordinator =
         MagicanSidePanelCoordinator::From(session->browser.get());
     auto snapshot = coordinator ? coordinator->ReadFloorAsk(
@@ -3775,7 +3798,7 @@ void ComposerDocument::ReportCapturedAsk(const std::string& id,
   auto* session = CurrentSession();
   if (session_id.empty() || !session || !session->browser ||
       session->browser.get() != captured_ask_->browser.get() ||
-      LiveFeedAuthority(*session->browser) != captured_ask_->authority) {
+      LiveFloorAskAuthority(*session->browser) != captured_ask_->authority) {
     ReleaseCapturedAsk();
     return;
   }
@@ -5696,6 +5719,21 @@ void SelectHostedConversation(content::RenderFrameHost& source,
   }
   SelectFloorConversation(source, ForegroundConversationWindow(source), kind,
                           id, std::move(reply));
+}
+
+base::RepeatingCallback<bool()> PinFloorAskAuthority(
+    BrowserWindowInterface& window) {
+  auto authority = LiveFloorAskAuthority(window);
+  if (!authority) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](base::WeakPtr<BrowserWindowInterface> window,
+         const FeedAuthority& expected) {
+        return window && !window->IsDeleteScheduled() &&
+               LiveFloorAskAuthority(*window) == expected;
+      },
+      window.GetWeakPtr(), std::move(*authority));
 }
 
 void OfferCapturedAsk(BrowserWindowInterface& window,

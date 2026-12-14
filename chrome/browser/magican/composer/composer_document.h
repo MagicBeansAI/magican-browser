@@ -161,6 +161,9 @@ bool FocusComposerBarFromPage(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+// A native Ask must keep the same window credential from capture to claim.
+base::RepeatingCallback<bool()> PinFloorAskAuthority(
+    BrowserWindowInterface& window);
 void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,

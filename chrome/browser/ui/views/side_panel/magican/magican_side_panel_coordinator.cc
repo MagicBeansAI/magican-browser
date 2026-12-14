@@ -32,7 +32,6 @@
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican_url.h"
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
@@ -80,6 +79,7 @@
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
@@ -823,15 +823,10 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     }
     if (selection.active_tab_changed()) {
       ++thread_capture_request_;
-      // An explicit Ask keeps its original document across activation changes.
-      // An offered floor lease, however, cannot follow the newly active tab.
-      if (offered_floor_ask_) {
-        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-            FROM_HERE,
-            base::BindOnce(
-                &MagicanSidePanelCoordinator::ShowCapturedAskFallback,
-                weak_factory_.GetWeakPtr(), *offered_floor_ask_,
-                /*accepted=*/false));
+      // An outstanding floor offer and its Retry belong to the original
+      // active tab. The newly active tab has no right to either.
+      if (offered_floor_ask_ || retry_ask_timer_.IsRunning()) {
+        ClearPendingCapturedAsk();
       }
       CancelOmniboxThreadEdit();
       pending_thread_action_.reset();
@@ -1880,7 +1875,10 @@ bool MagicanSidePanelCoordinator::MatchesFloorAskSource() const {
   auto* source =
       pending_ask_capture_ ? pending_ask_capture_->data->SourceIfCurrent()
                            : nullptr;
-  return source && !source->GetController().GetPendingEntry() &&
+  return source && browser_->IsActive() && pending_ask_authority_ &&
+         pending_ask_authority_.Run() &&
+         magican::CanCaptureThreadBinding(*source) &&
+         !source->GetController().GetPendingEntry() &&
          source == browser_->GetTabStripModel()->GetActiveWebContents();
 }
 
@@ -2104,6 +2102,7 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
   ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
   pending_ask_request_ = action;
+  pending_ask_authority_ = magican::composer::PinFloorAskAuthority(*browser_);
   pending_ask_draft_prompt_ = draft_prompt;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
@@ -2136,16 +2135,21 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
       weak_factory_.GetWeakPtr()));
   pending_ask_capture_ =
       base::MakeRefCounted<RetainedThreadCapture>(std::move(capture));
-  offered_floor_ask_ = action;
+  OfferPendingCapturedAsk(action);
+}
+
+void MagicanSidePanelCoordinator::OfferPendingCapturedAsk(
+    uint64_t capture_request) {
+  offered_floor_ask_ = capture_request;
   if (!MatchesFloorAskSource()) {
-    ShowCapturedAskFallback(action, false);
+    ShowCapturedAskFallback(capture_request, false);
     return;
   }
   auto* source = pending_ask_capture_->data->SourceIfCurrent();
   magican::composer::OfferCapturedAsk(
-      *browser_, *source, action, pending_ask_draft_prompt_,
+      *browser_, *source, capture_request, pending_ask_draft_prompt_,
       base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
-                     weak_factory_.GetWeakPtr(), action));
+                     weak_factory_.GetWeakPtr(), capture_request));
   NotifyThreadBindingChanged();
 }
 
@@ -2157,17 +2161,51 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
-  // The floor is the only Ask recipient. A decline clears the capture and
-  // surfaces the refusal toast without opening the side panel.
-  ClearPendingCapturedAsk();
-  if (!accepted) {
-    if (auto* toasts = ToastController::From(browser_)) {
-      toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+  auto* toasts = ToastController::From(browser_);
+  if (!accepted && !retried_ask_ && MatchesFloorAskSource() && toasts) {
+    retry_ask_timer_.Start(
+        FROM_HERE, base::Seconds(10),
+        base::BindOnce(&MagicanSidePanelCoordinator::ExpireCapturedAskRetry,
+                       weak_factory_.GetWeakPtr(), capture_request));
+    ToastParams retry(ToastId::kMagicanAskRetry);
+    retry.action_button_callback_data =
+        base::Value(base::NumberToString(capture_request));
+    retry.toast_close_callback = base::ScopedClosureRunner(
+        base::BindOnce(&MagicanSidePanelCoordinator::ExpireCapturedAskRetry,
+                       weak_factory_.GetWeakPtr(), capture_request));
+    if (toasts->MaybeShowToast(std::move(retry))) {
+      return;
     }
+  }
+  ClearPendingCapturedAsk();
+  if (!accepted && toasts) {
+    toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+  }
+}
+
+void MagicanSidePanelCoordinator::RetryCapturedAsk(const std::string& request) {
+  uint64_t id = 0;
+  if (!base::StringToUint64(request, &id) || pending_ask_request_ != id ||
+      !retry_ask_timer_.IsRunning()) {
+    return;
+  }
+  retry_ask_timer_.Stop();
+  retried_ask_ = true;
+  OfferPendingCapturedAsk(id);
+}
+
+void MagicanSidePanelCoordinator::ExpireCapturedAskRetry(
+    uint64_t capture_request) {
+  if (pending_ask_request_ == capture_request && !retried_ask_ &&
+      !offered_floor_ask_) {
+    ClearPendingCapturedAsk();
   }
 }
 
 void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
+  retry_ask_timer_.Stop();
+  retried_ask_ = false;
+  pending_ask_authority_.Reset();
   pending_ask_capture_.reset();
   pending_ask_draft_prompt_.clear();
   pending_ask_request_.reset();
