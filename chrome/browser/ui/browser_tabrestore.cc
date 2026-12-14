@@ -166,6 +166,9 @@ WebContents* AddRestoredTabImpl(std::unique_ptr<WebContents> web_contents,
         std::min(tab_index, tab_strip_model->IndexOfFirstNonPinnedTab());
     add_types |= AddTabTypes::ADD_PINNED;
   }
+  if (from_session_restore) {
+    add_types |= AddTabTypes::ADD_SESSION_RESTORE;
+  }
 
   if (tab_strip_model->group_model()) {
     const std::optional<tab_groups::TabGroupId> surrounding_group =
@@ -340,10 +343,12 @@ WebContents* ReplaceRestoredTab(
     position = RestoredTabPosition{active_index + 1,
                                    tab_strip->GetTabGroupForTab(active_index)};
   }
-  tab_strip->InsertWebContentsAt(
-      position->index, std::move(web_contents),
-      AddTabTypes::ADD_ACTIVE | AddTabTypes::ADD_INHERIT_OPENER,
-      position->group);
+  int add_types = AddTabTypes::ADD_ACTIVE | AddTabTypes::ADD_INHERIT_OPENER;
+  if (from_session_restore) {
+    add_types |= AddTabTypes::ADD_SESSION_RESTORE;
+  }
+  tab_strip->InsertWebContentsAt(position->index, std::move(web_contents),
+                                 add_types, position->group);
 
   if (from_session_restore) {
     // Indicate that the tab is created by session restore. This is used to hide

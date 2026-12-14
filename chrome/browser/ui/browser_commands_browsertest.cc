@@ -941,6 +941,38 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
 
 #if BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       MalformedWorkspaceRestoreDoesNotBecomePersonal) {
+  ASSERT_FALSE(
+      BrowserInitState::From(browser())->RequiresMagicanWorkspaceSession());
+
+  // Even a well-shaped reference naming the replacement hint must not be
+  // adopted when the original hint was missing or malformed.
+  constexpr char kReference[] =
+      R"({"principal":"owner","workspace":"restore-unavailable","sign_in_set":"personal","generation":"current"})";
+  for (const char* saved_hint : {"", "invalid/workspace"}) {
+    SCOPED_TRACE(saved_hint);
+    BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                     /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    params.creation_source =
+        BrowserWindowCreateParams::CreationSource::kSessionRestore;
+    params.magican_workspace_restore_hint = saved_hint;
+    params.magican_workspace_restore_reference = kReference;
+    auto* restored = CreateBrowserWindow(std::move(params));
+    ASSERT_TRUE(restored);
+    const auto* init = BrowserInitState::From(restored);
+    ASSERT_TRUE(init);
+    EXPECT_TRUE(init->RequiresMagicanWorkspaceSession());
+    EXPECT_FALSE(init->magican_workspace());
+    EXPECT_FALSE(init->magican_workspace_restore_identity());
+    EXPECT_TRUE(init->magican_workspace_restore_reference().empty());
+    EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+    EXPECT_FALSE(
+        BrowserInitState::CanReuseMagicanWorkspaceTabs(browser(), *restored));
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
                        ConvertPopupKeepsAWorkspaceAppDocumentAttached) {
   auto* popup = CreateBrowserForPopup(browser()->GetProfile());
   auto* tab = popup->GetTabStripModel()->GetActiveWebContents();
