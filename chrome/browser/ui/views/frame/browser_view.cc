@@ -4222,6 +4222,22 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
       }
       return;
     }
+    // A Go presentation owns the location entry: the admitted-bar delegate
+    // serves this command directly — the same single route the entry's own
+    // focus request uses (ChromeAdapter::OnFocusRequested) — rather than a
+    // raw SendFocus here that the entry's delegate would only repeat after
+    // this first attempt declined.
+    if (magican::composer::GetGoLocationBar(*browser_)) {
+      if (magican::composer::FocusGoLocationEntryInComposerBar(*browser_)) {
+        return;
+      }
+      // Declined (bar has no live composer session or the page declined).
+      // Falling through would re-send the identical request through the
+      // entry's delegate, so keep focus in the page, mirroring the
+      // tab-restore branch above. The not-admitted/hidden bar never enters
+      // this branch; it keeps the entry fallback below.
+      return;
+    }
     if (composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
       return;
     }
