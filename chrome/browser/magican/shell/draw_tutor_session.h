@@ -53,6 +53,7 @@ struct DrawControls {
 // navigation or lesson change must clear it before a stale target is shown.
 struct LessonStepTarget {
   std::string lesson_id;
+  std::string execution_id;
   std::string tab_revision;
   std::string step_id;
   size_t step_index = 0;  // 1-based N in "step N of M".
@@ -271,8 +272,10 @@ class DrawTutorSession {
   const std::optional<WheelLoan>& active_wheel_loan() const {
     return wheel_loan_;
   }
-  bool WheelLoanCoversStep(std::string_view lesson_id,
+  bool WheelLoanCoversStep(std::string_view execution_id,
+                           std::string_view lesson_id,
                            std::string_view tab_revision,
+                           std::string_view step_id,
                            size_t step_index) const;
 
   // Queues one shape for TakeDrawShapes. A coordinate space other than
@@ -312,10 +315,13 @@ class DrawTutorSession {
                                   std::string* execution_id);
   // Submits a pause answer. A confirmed answer carrying a `scope` of
   // "one_step" or "rest_of_lesson" is refused unless an active lesson
-  // step matches `tab_revision` (and `step_id`, when non-empty). The
-  // loan is recorded only after the engine accepts the resume.
+  // step matches `execution_id`, `tab_revision`, and `step_id`. The
+  // loan is recorded only after the engine accepts the resume. A cancel
+  // revokes the matching loan immediately, even if the engine declines.
   DrawTutorResult SubmitResume(ResumeRequest request);
   DrawTutorResult TutorActive(std::vector<TutorRun>* runs);
+  // Stops Tutor and revokes any active wheel loan immediately, even if
+  // the engine is unavailable.
   DrawTutorResult StopTutor(size_t* stopped);
 
   bool window_wanted() const { return window_wanted_; }

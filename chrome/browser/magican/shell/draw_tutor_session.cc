@@ -93,6 +93,7 @@ bool FiniteControls(const DrawControls& controls) {
 
 bool ValidLessonStep(const LessonStepTarget& step) {
   return !Trimmed(step.lesson_id).empty() &&
+         !Trimmed(step.execution_id).empty() &&
          !Trimmed(step.tab_revision).empty() && step.step_count > 0 &&
          step.step_index >= 1 && step.step_index <= step.step_count &&
          FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
@@ -285,11 +286,16 @@ void DrawTutorSession::SetWheelLoan(std::optional<WheelLoan> loan) {
 }
 
 bool DrawTutorSession::WheelLoanCoversStep(
+    std::string_view execution_id,
     std::string_view lesson_id,
     std::string_view tab_revision,
+    std::string_view step_id,
     size_t step_index) const {
-  if (!wheel_loan_ || wheel_loan_->lesson_id != Trimmed(lesson_id) ||
-      wheel_loan_->tab_revision != Trimmed(tab_revision)) {
+  if (!wheel_loan_ ||
+      wheel_loan_->execution_id != Trimmed(execution_id) ||
+      wheel_loan_->lesson_id != Trimmed(lesson_id) ||
+      wheel_loan_->tab_revision != Trimmed(tab_revision) ||
+      wheel_loan_->step_id != Trimmed(step_id)) {
     return false;
   }
   return wheel_loan_->scope == WheelLoanScope::kRestOfLesson ||
@@ -402,6 +408,7 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
     return DrawTutorResult::kRefused;
   }
   step.lesson_id = Trimmed(step.lesson_id);
+  step.execution_id = Trimmed(step.execution_id);
   step.tab_revision = Trimmed(step.tab_revision);
   step.step_id = Trimmed(step.step_id);
   step.title = TakeCodePoints(Trimmed(step.title), kDetailCodePoints);
@@ -413,10 +420,12 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
     PushClearLessonShape(&pending_, *lesson_step_);
   }
   if (wheel_loan_ &&
-      (wheel_loan_->lesson_id != step.lesson_id ||
+      (wheel_loan_->execution_id != step.execution_id ||
+       wheel_loan_->lesson_id != step.lesson_id ||
        wheel_loan_->tab_revision != step.tab_revision ||
        (wheel_loan_->scope == WheelLoanScope::kOneStep &&
-        wheel_loan_->granted_at_step != step.step_index))) {
+        (wheel_loan_->granted_at_step != step.step_index ||
+         wheel_loan_->step_id != step.step_id)))) {
     SetWheelLoan(std::nullopt);
   }
   if (pending_.size() + 3 <= kMaxPendingShapes) {
@@ -539,12 +548,17 @@ DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   }
   ClassifiedResume resume;
   resume.route = RouteFor(request);
+  if (resume.route == ResumeRoute::kCancel && wheel_loan_ &&
+      wheel_loan_->execution_id == request.execution_id) {
+    SetWheelLoan(std::nullopt);
+  }
   resume.loan_scope = LoanScopeFor(request);
   if (resume.loan_scope != WheelLoanScope::kNone) {
     if (!lesson_step_ || request.tab_revision.empty() ||
+        request.execution_id != lesson_step_->execution_id ||
         request.tab_revision != lesson_step_->tab_revision ||
-        (!Trimmed(request.step_id).empty() &&
-         Trimmed(request.step_id) != lesson_step_->step_id)) {
+        Trimmed(request.step_id).empty() ||
+        Trimmed(request.step_id) != lesson_step_->step_id) {
       return DrawTutorResult::kRefused;
     }
   }
@@ -562,11 +576,7 @@ DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   if (!engine_->Submit(resume)) {
     return DrawTutorResult::kUnavailable;
   }
-  if (resume.route == ResumeRoute::kCancel) {
-    if (wheel_loan_ && wheel_loan_->execution_id == resume.execution_id) {
-      SetWheelLoan(std::nullopt);
-    }
-  } else if (resume.loan_scope != WheelLoanScope::kNone) {
+  if (resume.loan_scope != WheelLoanScope::kNone) {
     SetWheelLoan(WheelLoan{lesson_step_->lesson_id,
                            lesson_step_->tab_revision, resume.execution_id,
                            lesson_step_->step_id, resume.loan_scope,
@@ -587,6 +597,7 @@ DrawTutorResult DrawTutorSession::TutorActive(std::vector<TutorRun>* runs) {
 
 DrawTutorResult DrawTutorSession::StopTutor(size_t* stopped) {
   CHECK(stopped);
+  SetWheelLoan(std::nullopt);
   size_t count = 0;
   if (!engine_->Stop(&count)) {
     return DrawTutorResult::kUnavailable;

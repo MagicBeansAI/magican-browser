@@ -555,6 +555,7 @@ TEST(DrawTutorSessionTest, DecliningEngineDoesNotInventAnId) {
 LessonStepTarget SampleStep() {
   LessonStepTarget step;
   step.lesson_id = "run-1";
+  step.execution_id = "exec-1";
   step.tab_revision = "rev-7";
   step.step_id = "core";
   step.step_index = 2;
@@ -619,6 +620,10 @@ TEST(DrawTutorSessionTest, LessonStepRejectsBadTargetsWithoutMutatingState) {
   no_tab.tab_revision = " ";
   EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(no_tab));
 
+  auto no_execution = SampleStep();
+  no_execution.execution_id = " ";
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(no_execution));
+
   auto off_target = SampleStep();
   off_target.cursor_x = 400;
   EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(off_target));
@@ -668,6 +673,7 @@ base::DictValue LoanAnswer(const char* scope) {
 
 ResumeRequest LoanAsk(const char* scope, const char* tab_revision) {
   ResumeRequest request = Ask("manual", LoanAnswer(scope));
+  request.step_id = " core ";
   request.tab_revision = tab_revision;
   return request;
 }
@@ -692,8 +698,14 @@ TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
   EXPECT_EQ("exec-1", session.active_wheel_loan()->execution_id);
   EXPECT_EQ("core", session.active_wheel_loan()->step_id);
   EXPECT_EQ(2u, session.active_wheel_loan()->granted_at_step);
-  EXPECT_TRUE(session.WheelLoanCoversStep("run-1", "rev-7", 2));
-  EXPECT_FALSE(session.WheelLoanCoversStep("run-1", "rev-7", 3));
+  EXPECT_TRUE(
+      session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "core", 2));
+  EXPECT_FALSE(
+      session.WheelLoanCoversStep("exec-2", "run-1", "rev-7", "core", 2));
+  EXPECT_FALSE(
+      session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "other", 2));
+  EXPECT_FALSE(
+      session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "core", 3));
   ASSERT_EQ(1u, events.size());
   ASSERT_TRUE(events[0].has_value());
 
@@ -703,13 +715,23 @@ TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(moved));
   EXPECT_EQ(1u, events.size());
 
-  auto next = SampleStep();
+  // A different step id at the same ordinal ends the one-step loan.
+  auto same_ordinal = SampleStep();
+  same_ordinal.step_id = "other-step";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(same_ordinal));
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+  ASSERT_EQ(2u, events.size());
+  EXPECT_FALSE(events[1].has_value());
+
+  ASSERT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(LoanAsk("one_step", "rev-7")));
+  auto next = same_ordinal;
   next.step_index = 3;
   next.step_id = "submit";
   ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(next));
   EXPECT_FALSE(session.active_wheel_loan().has_value());
-  ASSERT_EQ(2u, events.size());
-  EXPECT_FALSE(events[1].has_value());
+  ASSERT_EQ(4u, events.size());
+  EXPECT_FALSE(events[3].has_value());
 }
 
 TEST(DrawTutorSessionTest, CopilotLessonLoanSurvivesStepsAndEndsWithLesson) {
@@ -733,8 +755,10 @@ TEST(DrawTutorSessionTest, CopilotLessonLoanSurvivesStepsAndEndsWithLesson) {
     next.step_id = "submit";
     ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(next));
     ASSERT_TRUE(session.active_wheel_loan().has_value());
-    EXPECT_TRUE(session.WheelLoanCoversStep("run-1", "rev-7", 3));
-    EXPECT_FALSE(session.WheelLoanCoversStep("run-1", "rev-old", 3));
+    EXPECT_TRUE(
+        session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "submit", 3));
+    EXPECT_FALSE(
+        session.WheelLoanCoversStep("exec-1", "run-1", "rev-old", "submit", 3));
     EXPECT_EQ(1u, events.size());
 
     ASSERT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
@@ -777,9 +801,15 @@ TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
             session.SubmitResume(LoanAsk("rest_of_lesson", "rev-old")));
   EXPECT_EQ(DrawTutorResult::kRefused,
             session.SubmitResume(LoanAsk("one_step", " ")));
+  auto wrong_execution = LoanAsk("one_step", "rev-7");
+  wrong_execution.execution_id = "exec-other";
+  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(wrong_execution));
   auto wrong_step = LoanAsk("one_step", "rev-7");
   wrong_step.step_id = "other-step";
   EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(wrong_step));
+  auto blank_step = LoanAsk("one_step", "rev-7");
+  blank_step.step_id = " ";
+  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(blank_step));
   EXPECT_EQ(0, engine.submits);
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 
@@ -800,13 +830,23 @@ TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
             session.SubmitResume(LoanAsk("one_step", "rev-7")));
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 
-  // Cancelling the execution that holds the loan returns the wheel.
+  // Cancelling the execution that holds the loan returns the wheel
+  // immediately, even when the engine is unavailable.
   engine.allow = true;
   ASSERT_EQ(DrawTutorResult::kOk,
             session.SubmitResume(LoanAsk("one_step", "rev-7")));
   ASSERT_TRUE(session.active_wheel_loan().has_value());
-  ASSERT_EQ(DrawTutorResult::kOk,
+  engine.allow = false;
+  EXPECT_EQ(DrawTutorResult::kUnavailable,
             session.SubmitResume(Ask("manual", Answer("aborted"))));
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+
+  // StopTutor also revokes local wheel authority when the engine is down.
+  ASSERT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(LoanAsk("rest_of_lesson", "rev-7")));
+  ASSERT_TRUE(session.active_wheel_loan().has_value());
+  size_t stopped = 0;
+  EXPECT_EQ(DrawTutorResult::kUnavailable, session.StopTutor(&stopped));
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 }
 
