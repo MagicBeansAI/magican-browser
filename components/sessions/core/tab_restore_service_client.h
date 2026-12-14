@@ -7,6 +7,7 @@
 
 #include <map>
 #include <memory>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -68,6 +69,14 @@ class SESSIONS_EXPORT TabRestoreServiceClient {
       LiveTabContext* candidate,
       const tab_restore::Tab& tab,
       const tab_restore::Tab* companion) {
+    return nullptr;
+  }
+
+  // Resolve a single destination before restoring any member of a bundle.
+  // Embedders without scoped tab custody use the normal group behavior.
+  virtual LiveTabContext* ResolveScopedTabBundleRestoreContext(
+      LiveTabContext* candidate,
+      const std::vector<const tab_restore::Tab*>& tabs) {
     return nullptr;
   }
 

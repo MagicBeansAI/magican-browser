@@ -64,8 +64,17 @@ ChromeTabRestoreServiceClient::ResolveScopedTabRestoreContext(
     sessions::LiveTabContext* candidate,
     const sessions::tab_restore::Tab& tab,
     const sessions::tab_restore::Tab* companion) {
+  const std::vector<const sessions::tab_restore::Tab*> tabs{&tab, companion};
   return BrowserLiveTabContext::ResolveWorkspaceTabRestore(profile_, candidate,
-                                                           tab, companion);
+                                                           tabs);
+}
+
+sessions::LiveTabContext*
+ChromeTabRestoreServiceClient::ResolveScopedTabBundleRestoreContext(
+    sessions::LiveTabContext* candidate,
+    const std::vector<const sessions::tab_restore::Tab*>& tabs) {
+  return BrowserLiveTabContext::ResolveWorkspaceTabRestore(profile_, candidate,
+                                                           tabs);
 }
 #endif
 
