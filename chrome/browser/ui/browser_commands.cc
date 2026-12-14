@@ -292,24 +292,45 @@ namespace {
 const char kOsOverrideForTabletSite[] = "Linux; Android 9; Chrome tablet";
 const char kChPlatformOverrideForTabletSite[] = "Android";
 
+#if BUILDFLAG(IS_MAC)
+void CopyWorkspaceFenceForNewWindow(const BrowserWindowInterface& source,
+                                    BrowserWindowCreateParams& destination) {
+  const auto* init = BrowserInitState::From(&source);
+  if (!init || init->magican_workspace_restore_hint().empty()) {
+    return;
+  }
+  // Only the destination's restore owner can acquire its independent session.
+  destination.magican_workspace_restore_hint =
+      init->magican_workspace_restore_hint();
+  if (init->magican_workspace_restore_identity()) {
+    destination.magican_workspace_restore_reference =
+        init->magican_workspace_restore_reference();
+  }
+  destination.should_trigger_session_restore = false;
+}
+#endif
+
 // Creates a new tabbed browser window, with the same size, type and profile as
 // |original_browser|'s window, inserts |contents| into it, and shows it.
 void CreateAndShowNewWindowWithContents(
     std::unique_ptr<content::WebContents> contents,
     BrowserWindowInterface* original_browser) {
-  BrowserWindowInterface* new_browser = nullptr;
   CHECK_NE(original_browser->GetType(), BrowserWindowInterface::TYPE_APP_POPUP);
   CHECK_NE(original_browser->GetType(), BrowserWindowInterface::TYPE_DEVTOOLS);
+  auto params = BrowserWindowCreateParams(original_browser->GetType(),
+                                          original_browser->GetProfile(),
+                                          /*from_user_gesture=*/true);
   if (original_browser->GetType() == BrowserWindowInterface::TYPE_APP) {
     const bool is_trusted_source =
         WindowFeatureController::From(original_browser)->IsTrustedSource();
-    new_browser = CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
+    params = BrowserWindowCreateParams::CreateForApp(
         BrowserInitState::From(original_browser)->create_params().app_name,
-        is_trusted_source, gfx::Rect(), original_browser->GetProfile(), true));
-  } else {
-    new_browser = CreateBrowserWindow(BrowserWindowCreateParams(
-        original_browser->GetType(), original_browser->GetProfile(), true));
+        is_trusted_source, gfx::Rect(), original_browser->GetProfile(), true);
   }
+#if BUILDFLAG(IS_MAC)
+  CopyWorkspaceFenceForNewWindow(*original_browser, params);
+#endif
+  BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   // Preserve the size of the original window. The new window has already
   // been given an offset by the OS, so we shouldn't copy the old bounds.
   ui::BaseWindow* new_window = new_browser->GetWindow();
@@ -571,18 +592,7 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
   base::TimeTicks now = base::TimeTicks::Now();
   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
 #if BUILDFLAG(IS_MAC)
-  const auto* source_init = BrowserInitState::From(browser);
-  if (source_init && !source_init->magican_workspace_restore_hint().empty()) {
-    // Copy the inert identity, never the source window's live session.
-    // Restore checks the destination profile and mints its own session.
-    params.magican_workspace_restore_hint =
-        source_init->magican_workspace_restore_hint();
-    if (source_init->magican_workspace_restore_identity()) {
-      params.magican_workspace_restore_reference =
-          source_init->magican_workspace_restore_reference();
-    }
-    params.should_trigger_session_restore = false;
-  }
+  CopyWorkspaceFenceForNewWindow(*browser, params);
 #endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   if (auto* manager = InitialWebUIWindowMetricsManager::From(new_browser)) {

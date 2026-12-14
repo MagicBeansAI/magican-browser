@@ -912,6 +912,34 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
             tab_weak.get());
   EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browsers);
 }
+
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       DuplicatePopupPreservesWorkspaceFence) {
+  auto* popup = CreateBrowserForPopup(browser()->GetProfile());
+  auto* contents = popup->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, GURL(kPackagedMagicanUiOrigin).Resolve("/work")));
+  const BrowserInitState::MagicanWorkspaceRestoreIdentity identity = {
+      "owner", "review", "personal", "current"};
+  ASSERT_TRUE(
+      BrowserInitState::From(popup)->RestoreImportedMagicanWorkspace(identity));
+
+  auto* duplicate =
+      chrome::DuplicateTabAt(popup, popup->GetTabStripModel()->active_index());
+  ASSERT_TRUE(duplicate);
+  auto* destination =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(duplicate);
+  ASSERT_TRUE(destination);
+  ASSERT_NE(popup, destination);
+  EXPECT_EQ(popup->GetType(), destination->GetType());
+  const auto* init = BrowserInitState::From(destination);
+  ASSERT_TRUE(init);
+  EXPECT_TRUE(init->RequiresMagicanWorkspaceSession());
+  EXPECT_EQ(init->magican_workspace_restore_identity(), identity);
+  EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+  EXPECT_EQ(contents, popup->GetTabStripModel()->GetActiveWebContents());
+}
 #endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, AddingToReadingListOpensToast) {
