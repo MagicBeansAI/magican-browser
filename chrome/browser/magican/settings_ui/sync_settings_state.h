@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_UI_SYNC_SETTINGS_STATE_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_UI_SYNC_SETTINGS_STATE_H_
 
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -23,6 +24,14 @@ class FilePath;
 namespace magican::settings_ui {
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state);
+
+// Maps (principal, sign_in_set) to its Chromium profile directory in
+// prefs::kMagicanWorkspaceProfiles. Returns nullopt when unmapped or when the
+// stored value is not a safe single path component.
+std::optional<std::string> ResolveSignInSetProfileDirectory(
+    const base::DictValue& mappings,
+    std::string_view principal,
+    std::string_view sign_in_set);
 
 bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
                                  const base::DictValue& profile,
