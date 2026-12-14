@@ -268,7 +268,13 @@ class MagicanPageMarksView : public views::View,
     const gfx::PointF point(fraction.x() * width(), fraction.y() * height());
     const SkColor color = colors.GetColor(
         magican::wheel::DriverHueColorId(magican::wheel::WheelDriver::kPeer));
-    const std::u16string label = base::UTF8ToUTF16(snapshot.peer_name);
+    // Use only the peer name admitted by the exact Wheel revision above; an
+    // unnamed peer keeps the localized label instead of exposing a device or
+    // lane key as identity.
+    const std::u16string label =
+        snapshot.peer_name.empty()
+            ? l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_PEER)
+            : base::UTF8ToUTF16(snapshot.peer_name);
     const gfx::FontList font;
     const gfx::Point badge_origin = gfx::ToRoundedPoint(point);
     gfx::Rect badge(badge_origin.x() + 14, badge_origin.y() + 17,
