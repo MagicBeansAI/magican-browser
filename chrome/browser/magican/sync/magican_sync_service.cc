@@ -26,16 +26,19 @@ namespace {
 const char kRoutesKey[] = "magican.sync.routes";
 
 struct RoutesData : public base::SupportsUserData::Data {
-  explicit RoutesData(scoped_refptr<MagicanSyncRoutes> routes)
-      : routes(std::move(routes)) {}
+  RoutesData(scoped_refptr<MagicanSyncRoutes> routes,
+             scoped_refptr<MagicanSyncCycleReporter> reporter)
+      : routes(std::move(routes)), reporter(std::move(reporter)) {}
   scoped_refptr<MagicanSyncRoutes> routes;
+  scoped_refptr<MagicanSyncCycleReporter> reporter;
 };
 
 std::unique_ptr<syncer::MagicanSyncTransport> MakeTransport(
     scoped_refptr<MagicanSyncRoutes> routes,
-    const std::string& user_agent) {
-  return std::make_unique<MagicanSyncTransportImpl>(std::move(routes),
-                                                    user_agent);
+    const std::string& user_agent,
+    base::RepeatingClosure cycle_succeeded) {
+  return std::make_unique<MagicanSyncTransportImpl>(
+      std::move(routes), user_agent, std::move(cycle_succeeded));
 }
 
 }  // namespace
@@ -49,10 +52,18 @@ syncer::CreateMagicanSyncTransport CreateTransportFactory(
   }
   auto routes = base::MakeRefCounted<MagicanSyncRoutes>(std::move(*settings));
   routes->Refresh();
-  profile.SetUserData(kRoutesKey, std::make_unique<RoutesData>(routes));
+  // The cycle reporter rides the profile with the routes: once per
+  // completed sync cycle it records last_synced_ms on this Mac's Desktop
+  // device record (best effort, on the UI sequence, never blocking sync).
+  auto reporter = base::MakeRefCounted<MagicanSyncCycleReporter>(
+      routes, base::SequencedTaskRunner::GetCurrentDefault());
+  profile.SetUserData(kRoutesKey,
+                      std::make_unique<RoutesData>(routes, reporter));
   // Run on the sync engine's sequence, once per engine start. The routes are
-  // thread-safe where the transport uses them.
-  return base::BindRepeating(&MakeTransport, std::move(routes), user_agent);
+  // thread-safe where the transport uses them; the reporter closure carries
+  // its own reference and hops to the UI sequence.
+  return base::BindRepeating(&MakeTransport, std::move(routes), user_agent,
+                             reporter->cycle_succeeded_closure());
 }
 
 scoped_refptr<MagicanSyncRoutes> RoutesFor(Profile& profile) {
