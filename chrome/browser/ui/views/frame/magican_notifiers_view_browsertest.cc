@@ -297,6 +297,16 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
             content::EvalJs(contents, "window.notifiersCommand",
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenRuns, 320));
+  EXPECT_EQ("openRuns:320",
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenRunsItem, 0, "invalid/id"));
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     window.notifiersCommand = new Promise(resolve => {

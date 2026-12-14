@@ -897,8 +897,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
                      weak_factory_.GetWeakPtr(),
-                     navigation_handle->HasUserGesture() ||
-                         navigation_handle->IsRendererInitiated()));
+                     navigation_handle->HasUserGesture()));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
@@ -1275,6 +1274,13 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
       surface != RetiredPanelSurface::kRuns) {
     return;
   }
+  // Preserve a restored or programmatically navigated panel, and never close
+  // a panel that still holds an unclaimed Ask or Thread capture. Only an
+  // explicit user gesture in the panel hands its surface to the new home.
+  if (!user_initiated || pending_ask_capture_ || pending_thread_action_ ||
+      omnibox_thread_draft_) {
+    return;
+  }
   SidePanelUI* panel = SidePanelUI::From(browser_);
   if (!panel || !panel->IsSidePanelEntryShowing(
                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
@@ -1282,11 +1288,6 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
   }
   explicit_ear_open_ = false;
   panel->Close();
-  // A restored legacy panel closes without opening a tab. An explicit panel
-  // gesture hands off to the floating notifier or the full-page tab home.
-  if (!user_initiated) {
-    return;
-  }
   if (surface == RetiredPanelSurface::kEar) {
     ShowEverydayMagicEar();
     return;
@@ -1321,6 +1322,14 @@ void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
       !view || BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom());
   if (!fallback) {
     if (!panel_loom) {
+      return;
+    }
+    if (UsesFloorChat()) {
+      // The Left Loom now owns this Loom request; close the duplicate panel
+      // rather than replacing it with the retired Runs document.
+      if (auto* panel = SidePanelUI::From(browser_)) {
+        panel->Close();
+      }
       return;
     }
     const GURL panel = BuildSidePanelUrl(CurrentTabFragment());
