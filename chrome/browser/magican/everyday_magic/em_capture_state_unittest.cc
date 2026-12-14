@@ -25,5 +25,26 @@ TEST(EmCaptureStateTest, PauseWinsAndIsNotStopped) {
   EXPECT_EQ(DeriveTabCaptureState(true, true, false), TabCaptureState::kPaused);
 }
 
+TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromMicrophone) {
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kOwnTab,
+                                 /*tab_audio_capturing=*/true),
+            u"this tab's audio only");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kOwnTab,
+                                 /*tab_audio_capturing=*/false),
+            u"microphone on this tab");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kPaused,
+                                 /*tab_audio_capturing=*/true),
+            u"this tab's audio paused");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kPaused,
+                                 /*tab_audio_capturing=*/false),
+            u"microphone paused on this tab");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
+                                 /*tab_audio_capturing=*/true),
+            u"another tab");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kStopped,
+                                 /*tab_audio_capturing=*/false),
+            u"");
+}
+
 }  // namespace
 }  // namespace magican::em

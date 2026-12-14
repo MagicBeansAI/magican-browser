@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_CAPTURE_STATE_H_
 #define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_CAPTURE_STATE_H_
 
+#include <string_view>
+
 namespace magican::em {
 
 // What the Ear is doing on one tab, for the composer's capture strip. It is
@@ -32,6 +34,27 @@ constexpr TabCaptureState DeriveTabCaptureState(bool listening,
     return TabCaptureState::kStopped;
   }
   return active_tab ? TabCaptureState::kOwnTab : TabCaptureState::kRecording;
+}
+
+// The scope copy shown on the capture strip for `state`. Microphone-only Ear
+// listening on the active tab must never claim "this tab's audio only";
+// that copy is reserved for an active tab-audio capture session.
+inline constexpr std::u16string_view TabCaptureScopeLabel(
+    TabCaptureState state,
+    bool tab_audio_capturing) {
+  switch (state) {
+    case TabCaptureState::kStopped:
+      return u"";
+    case TabCaptureState::kRecording:
+      return u"another tab";
+    case TabCaptureState::kOwnTab:
+      return tab_audio_capturing ? u"this tab's audio only"
+                                 : u"microphone on this tab";
+    case TabCaptureState::kPaused:
+      return tab_audio_capturing ? u"this tab's audio paused"
+                                 : u"microphone paused on this tab";
+  }
+  return u"";
 }
 
 }  // namespace magican::em
