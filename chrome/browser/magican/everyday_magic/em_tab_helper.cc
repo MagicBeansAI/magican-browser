@@ -12,6 +12,8 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/everyday_magic/em_page.h"
@@ -40,8 +42,7 @@ namespace {
 
 bool PersonalCaptureWindow(const BrowserWindowInterface* window) {
   const auto* init = window ? BrowserInitState::From(window) : nullptr;
-  // The helper still uses the Personal profile broker. A bound or restoring
-  // workspace must never send input through that broker.
+  // A bound or restoring workspace must not use the Personal broker.
   return init && !init->RequiresMagicanWorkspaceSession();
 }
 
@@ -216,19 +217,13 @@ EmTabHelper::EmTabHelper(tabs::TabInterface& tab)
       &EmTabHelper::OnDidInsert, base::Unretained(this)));
   no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
       &EmTabHelper::OnNoAiTabChanged, base::Unretained(this)));
-  if (profile_) {
-    service_ = EmProfileService::Get(profile_);
-  }
-  if (service_) {
-    capture_subscription_ = service_->AddListener(base::BindRepeating(
-        &EmTabHelper::Recheck, base::Unretained(this)));
-  }
   BindWindow();
   tick_.Start(FROM_HERE, base::Seconds(1), this, &EmTabHelper::OnTick);
   Recheck();
 }
 
 EmTabHelper::~EmTabHelper() {
+  capture_subscription_ = {};
   Unwatch();
   Revoke("tab_closed");
 }
@@ -317,17 +312,59 @@ void EmTabHelper::RetireForeground() {
   ResetDetectors();
 }
 
+bool EmTabHelper::UpdateCaptureService() {
+  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  if (window && service_ && service_->OwnsWindow(*window)) {
+    return false;
+  }
+
+  scoped_refptr<EmProfileService> workspace_service;
+  EmProfileService* next = nullptr;
+  if (PersonalCaptureWindow(window)) {
+    next = EmProfileService::Get(profile_);
+#if BUILDFLAG(IS_MAC)
+  } else if (window) {
+    workspace_service = EmProfileService::GetForWorkspace(profile_, *window);
+    next = workspace_service.get();
+#endif
+  }
+  if (next == service_.get()) {
+    return false;
+  }
+
+  // Retire queued and rendered state with the old broker before dropping the
+  // last reference to it. The new broker starts without a page identity.
+  capture_subscription_ = {};
+  RetireForeground();
+  if (has_identity_) {
+    Revoke("scope_change");
+  }
+  service_ = next;
+  workspace_service_ = std::move(workspace_service);
+  if (service_) {
+    auto update = base::BindRepeating(
+        [](base::WeakPtr<EmTabHelper> helper) {
+          if (helper) {
+            helper->Recheck();
+          }
+          if (helper) {
+            helper->listening_observers_.Notify();
+          }
+        },
+        weak_factory_.GetWeakPtr());
+    // A settings update can withdraw a workspace grant. Release its broker
+    // after the notification returns, so the publisher remains alive.
+    if (workspace_service_) {
+      update = base::BindPostTaskToCurrentDefault(std::move(update));
+    }
+    capture_subscription_ = service_->AddListener(std::move(update));
+  }
+  return true;
+}
+
 void EmTabHelper::Recheck() {
   WatchFrame();
-  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
-  if (!PersonalCaptureWindow(window)) {
-    if (has_identity_) {
-      Revoke("scope_change");
-    } else {
-      Disarm();
-    }
-    return;
-  }
+  UpdateCaptureService();
   if (IsListeningPaused() || IsListeningStopped()) {
     Disarm();
     return;
@@ -398,6 +435,10 @@ void EmTabHelper::Recheck() {
 }
 
 void EmTabHelper::OnTick() {
+  // Restored windows can acquire their grant after the tab is attached.
+  if (UpdateCaptureService()) {
+    Recheck();
+  }
   const base::TimeTicks now = base::TimeTicks::Now();
   const bool recent_input =
       !last_input_.is_null() && now - last_input_ <= kRecentInput;
@@ -680,6 +721,13 @@ bool EmTabHelper::IsListening() const {
   return AcceptingReports();
 }
 
+EmProfileService* EmTabHelper::capture_service() const {
+  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  return window && service_ && service_->OwnsWindow(*window)
+             ? service_.get()
+             : nullptr;
+}
+
 void EmTabHelper::PauseListening() {
   if (!IsListening()) {
     return;
@@ -713,6 +761,9 @@ void EmTabHelper::StopListening() {
 }
 
 TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
+  if (!capture_service()) {
+    return TabCaptureState::kStopped;
+  }
   return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
 }
 
@@ -1078,7 +1129,8 @@ bool EmTabHelper::InActivePane() const {
     return false;
   }
   const BrowserWindowInterface* window = tab_->GetBrowserWindowInterface();
-  return window && window->IsActive() && PersonalCaptureWindow(window);
+  return window && window->IsActive() && service_ &&
+         service_->OwnsWindow(*window);
 }
 
 bool EmTabHelper::PageStillEligible(int generation,

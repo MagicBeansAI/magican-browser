@@ -14,6 +14,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/process/kill.h"
 #include "base/time/time.h"
@@ -59,6 +60,7 @@ class EmTabHelper : public content::WebContentsObserver,
   ~EmTabHelper() override;
 
   bool IsListening() const;
+  EmProfileService* capture_service() const;
   void PauseListening();
   void ResumeListening();
   void StopListening();
@@ -82,6 +84,7 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnWindowActive(BrowserWindowInterface* window);
   void OnWindowInactive(BrowserWindowInterface* window);
   void BindWindow();
+  bool UpdateCaptureService();
   void RetireForeground();
   void Recheck();
   void OnTick();
@@ -163,6 +166,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
+  scoped_refptr<EmProfileService> workspace_service_;
   raw_ptr<EmProfileService> service_ = nullptr;
   raw_ptr<content::RenderWidgetHost> watched_ = nullptr;
   base::CallbackListSubscription discard_subscription_;

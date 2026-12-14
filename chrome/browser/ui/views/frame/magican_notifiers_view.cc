@@ -834,7 +834,8 @@ void MagicanNotifiersView::SetOpenAppPathCallback(
 void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
-  if (!profile_publishers_allowed() || !CanBind(frame) ||
+  const bool ear_settings = path == "/settings/this-mac#browser";
+  if ((!profile_publishers_allowed() && !ear_settings) || !CanBind(frame) ||
       revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
     return;
   }
@@ -913,8 +914,8 @@ void MagicanNotifiersView::SetEarControls(
 
 bool MagicanNotifiersView::CanControlEar(const content::RenderFrameHost& frame,
                                         uint32_t revision) const {
-  return profile_publishers_allowed_ && CanBind(frame) &&
-         revision == revision_ && ear_listening_ && !presentation_ && IsDrawn();
+  return CanBind(frame) && revision == revision_ && ear_listening_ &&
+         !presentation_ && IsDrawn();
 }
 
 void MagicanNotifiersView::SetEarLoudness(

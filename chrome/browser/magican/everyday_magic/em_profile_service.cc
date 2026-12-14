@@ -10,7 +10,9 @@
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/supports_user_data.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/common/automation_link.h"
@@ -24,6 +26,8 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/storage_partition.h"
@@ -38,6 +42,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #endif
 
 namespace magican::em {
@@ -112,6 +117,17 @@ const void* ServiceKey() {
   static const int kKey = 0;
   return &kKey;
 }
+
+class PersonalBrokerOwner : public base::SupportsUserData::Data {
+ public:
+  explicit PersonalBrokerOwner(scoped_refptr<EmProfileService> broker)
+      : broker_(std::move(broker)) {}
+
+  EmProfileService* get() const { return broker_.get(); }
+
+ private:
+  scoped_refptr<EmProfileService> broker_;
+};
 
 std::vector<std::string> HostsFromPref(const PrefService* prefs,
                                        const char* name) {
@@ -216,24 +232,87 @@ EmProfileService* EmProfileService::Get(Profile* profile) {
       IsAutomationProfile(profile)) {
     return nullptr;
   }
-  if (auto* existing = static_cast<EmProfileService*>(
+  if (auto* existing = static_cast<PersonalBrokerOwner*>(
           profile->GetUserData(ServiceKey()))) {
-    return existing;
+    return existing->get();
   }
-  // The constructor is private. make_unique runs inside std and cannot see it.
-  std::unique_ptr<EmProfileService> created(new EmProfileService(profile));
-  EmProfileService* raw = created.get();
-  profile->SetUserData(ServiceKey(), std::move(created));
-  return raw;
+  auto created = base::WrapRefCounted(new EmProfileService(profile));
+  profile->SetUserData(ServiceKey(),
+                       std::make_unique<PersonalBrokerOwner>(created));
+  created->Start();
+  return created.get();
+}
+
+#if BUILDFLAG(IS_MAC)
+scoped_refptr<EmProfileService> EmProfileService::GetForWorkspace(
+    Profile* profile,
+    const BrowserWindowInterface& window) {
+  if (!profile || profile->IsOffTheRecord() || profile->IsGuestSession() ||
+      IsAutomationProfile(profile) || window.GetProfile() != profile) {
+    return nullptr;
+  }
+  auto session = startup::WorkspaceSessionForWindow(window);
+  if (!session) {
+    return nullptr;
+  }
+  static base::NoDestructor<
+      std::map<const startup::WorkspaceWindowSession*,
+               base::WeakPtr<EmProfileService>>> brokers;
+  std::erase_if(*brokers, [](const auto& item) { return !item.second; });
+  auto& broker = (*brokers)[session.get()];
+  if (broker) {
+    return base::WrapRefCounted(broker.get());
+  }
+  auto created = base::WrapRefCounted(new EmProfileService(profile));
+  created->workspace_session_ = std::move(session);
+  broker = created->weak_factory_.GetWeakPtr();
+  created->Start();
+  return created;
+}
+
+EmProfileService::BearerRead EmProfileService::ReadWorkspaceBearer(
+    scoped_refptr<startup::WorkspaceWindowSession> session) {
+  const auto& roster = session->roster();
+  BearerRead read;
+  if (!session->current() || !startup::IsWorkspaceRosterCurrent(roster) ||
+      !IsLoopbackEngine(roster.engine)) {
+    return read;
+  }
+  read.origin = roster.engine;
+  read.token = std::string(session->session_.bearer());
+  read.tag = crypto::hash::Sha256(read.token);
+  read.expiry = session->expiry();
+  return read;
+}
+#endif
+
+bool EmProfileService::OwnsWindow(const BrowserWindowInterface& window) const {
+  if (window.GetProfile() != profile_) {
+    return false;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_) {
+    return startup::WorkspaceSessionForWindow(window) == workspace_session_;
+  }
+#endif
+  const auto* init = BrowserInitState::From(&window);
+  return init && !init->RequiresMagicanWorkspaceSession();
 }
 
 EmProfileService::EmProfileService(Profile* profile)
     : profile_(profile),
-      profile_key_(reinterpret_cast<uintptr_t>(profile)) {
+      profile_key_(reinterpret_cast<uintptr_t>(profile)) {}
+
+void EmProfileService::Start() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  selection_loudness_ = ParseLoudness(profile_->GetPrefs()->GetString(
-                                          prefs::kMagicanEmSelectionLoudness))
-                            .value_or(Loudness::kGraded);
+#if BUILDFLAG(IS_MAC)
+  if (!workspace_session_)
+#endif
+  {
+    selection_loudness_ = ParseLoudness(profile_->GetPrefs()->GetString(
+                                            prefs::kMagicanEmSelectionLoudness))
+                              .value_or(Loudness::kGraded);
+  }
   prefs_.Init(profile_->GetPrefs());
   prefs_.Add(prefs::kMagicanEverydayMagicEnabled,
              base::BindRepeating(&EmProfileService::OnPrefsChanged,
@@ -395,8 +474,13 @@ void EmProfileService::SetSelectionLoudness(Loudness loudness) {
     return;
   }
   selection_loudness_ = loudness;
-  profile_->GetPrefs()->SetString(prefs::kMagicanEmSelectionLoudness,
-                                  LoudnessName(loudness));
+#if BUILDFLAG(IS_MAC)
+  if (!workspace_session_)
+#endif
+  {
+    profile_->GetPrefs()->SetString(prefs::kMagicanEmSelectionLoudness,
+                                    LoudnessName(loudness));
+  }
   Notify();
 }
 
@@ -571,26 +655,55 @@ void EmProfileService::DropQueued(std::string_view tab_id) {
   Pump();
 }
 
-bool EmProfileService::ReadContextCurrent(const ReadContext& context) const {
+std::optional<EmProfileService::ReadContext>
+EmProfileService::CurrentReadContext() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const auto& session = startup::GetStartupSession();
-  if (!everyday_magic::IsEnabled(profile_) ||
-      settings::EngineRouteRevision() != context.route_revision ||
-      session.RequiresNativeCustody(profile_key_) != context.native_custody ||
-      session.SessionAuthority(profile_key_) != context.authority) {
-    return false;
+  if (!everyday_magic::IsEnabled(profile_)) {
+    return std::nullopt;
   }
+  const uint64_t route_revision = settings::EngineRouteRevision();
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_) {
+    const auto& roster = workspace_session_->roster();
+    if (!workspace_session_->current() ||
+        roster.route_revision != route_revision) {
+      return std::nullopt;
+    }
+    return ReadContext{workspace_session_->session_.record().AsLowercaseString(),
+                       roster.login_scope.principal,
+                       workspace_session_->workspace().id, route_revision,
+                       /*native_custody=*/true};
+  }
+#endif
+  const auto& session = startup::GetStartupSession();
+  const auto authority = session.SessionAuthority(profile_key_);
   const auto scope = session.VerifiedScope(profile_key_);
-  return scope && scope->principal == context.principal &&
-         scope->workspace == context.workspace;
+  if (!authority || !scope) {
+    return std::nullopt;
+  }
+  return ReadContext{*authority, scope->principal, scope->workspace,
+                     route_revision,
+                     session.RequiresNativeCustody(profile_key_)};
+}
+
+bool EmProfileService::ReadContextCurrent(const ReadContext& context) const {
+  const auto current = CurrentReadContext();
+  return current && *current == context;
 }
 
 bool EmProfileService::CallerCurrent() const {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  return caller_context_ && base::Time::Now() < caller_expiry_ &&
-         ReadContextCurrent(*caller_context_) &&
-         startup::GetStartupSession().MatchesSessionBearerTag(profile_key_,
-                                                              caller_tag_);
+  if (!caller_context_ || base::Time::Now() >= caller_expiry_ ||
+      !ReadContextCurrent(*caller_context_)) {
+    return false;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_) {
+    // The window session is immutable. A different grant gets a new broker.
+    return true;
+  }
+#endif
+  return startup::GetStartupSession().MatchesSessionBearerTag(profile_key_,
+                                                               caller_tag_);
 }
 
 void EmProfileService::RefreshSettings() {
@@ -601,12 +714,8 @@ void EmProfileService::RefreshSettings() {
     NoteOff();
     return;
   }
-  const auto& session = startup::GetStartupSession();
-  const uint64_t route_revision = settings::EngineRouteRevision();
-  const bool native_custody = session.RequiresNativeCustody(profile_key_);
-  const auto authority = session.SessionAuthority(profile_key_);
-  const auto scope = session.VerifiedScope(profile_key_);
-  if (!authority || !scope) {
+  auto context = CurrentReadContext();
+  if (!context) {
     if (caller_context_) {
       LoseScope();
     } else {
@@ -620,8 +729,6 @@ void EmProfileService::RefreshSettings() {
   if (epoch != read_epoch_) {
     return;
   }
-  ReadContext context{*authority, scope->principal, scope->workspace,
-                      route_revision, native_custody};
   // The contract counts an in-flight read as off. Drop anything still queued
   // before the bearer read returns.
   HoldForPendingRead();
@@ -629,16 +736,24 @@ void EmProfileService::RefreshSettings() {
     return;
   }
   // The Linux credential store waits on the Secret Service bus.
+  auto read = base::BindOnce(&EmProfileService::ReadLoopbackBearer,
+                             profile_->GetPath(), context->route_revision,
+                             context->native_custody);
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_) {
+    read = base::BindOnce(&EmProfileService::ReadWorkspaceBearer,
+                          workspace_session_);
+  }
+#endif
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-          base::BindOnce(&EmProfileService::ReadLoopbackBearer,
-                         profile_->GetPath(), route_revision, native_custody),
+          std::move(read),
           base::BindOnce(&EmProfileService::OnBearer,
                          weak_factory_.GetWeakPtr(), epoch,
-                         std::move(context)))) {
+                         std::move(*context)))) {
     NoteOff();
   }
 }
@@ -650,10 +765,18 @@ void EmProfileService::OnBearer(uint64_t epoch,
   if (epoch != read_epoch_) {
     return;
   }
+  bool current_tag = false;
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_) {
+    current_tag = workspace_session_->current();
+  } else
+#endif
+  {
+    current_tag = startup::GetStartupSession().MatchesSessionBearerTag(
+        profile_key_, read.tag);
+  }
   if (!ReadContextCurrent(context) || read.token.empty() ||
-      base::Time::Now() >= read.expiry ||
-      !startup::GetStartupSession().MatchesSessionBearerTag(profile_key_,
-                                                            read.tag)) {
+      base::Time::Now() >= read.expiry || !current_tag) {
     if (caller_context_) {
       LoseScope();
     } else {
@@ -1246,6 +1369,14 @@ void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
       !SameDocument(page->second.document, upload->document)) {
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (workspace_session_ &&
+      (!page->second.eligible ||
+       !page->second.eligible.Run(upload->generation,
+                                  page->second.document_key))) {
+    return;
+  }
+#endif
   if (result.offer) {
     auto& ids = upload->offers;
     if (ids.size() >= 3 ||
