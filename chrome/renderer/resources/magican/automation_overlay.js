@@ -185,7 +185,7 @@
     status.setAttribute('role', 'status');
     panel.append(status);
     root.append(spotlight, cursor, panel);
-    view = {host, cursor, tag, spotlight, status};
+    view = {host, root, cursor, tag, spotlight, status};
     hideEffects();
     document.documentElement.append(host);
     return view;
