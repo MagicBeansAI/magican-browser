@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/containers/span.h"
+#include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
 #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_tab_restore_data.h"
@@ -320,7 +321,8 @@ WebContents* ReplaceRestoredTab(
     content::SessionStorageNamespaceHandle* session_storage_namespace,
     const sessions::SerializedUserAgentOverride& user_agent_override,
     const std::map<std::string, std::string>& extra_data,
-    bool from_session_restore) {
+    bool from_session_restore,
+    std::optional<RestoredTabPosition> position) {
   std::unique_ptr<WebContents> web_contents = CreateRestoredTab(
       browser, navigations, selected_navigation, extension_app_id,
       base::TimeTicks(), base::Time(), session_storage_namespace,
@@ -330,11 +332,18 @@ WebContents* ReplaceRestoredTab(
   // ReplaceWebContentsAt won't animate in the restoration, so manually do the
   // equivalent of ReplaceWebContentsAt.
   TabStripModel* tab_strip = browser->tab_strip_model();
-  int insertion_index = tab_strip->active_index();
+  auto* active = tab_strip->GetActiveWebContents();
+  const auto replaced =
+      active ? active->GetWeakPtr() : base::WeakPtr<WebContents>();
+  if (!position) {
+    const int active_index = tab_strip->active_index();
+    position = RestoredTabPosition{active_index + 1,
+                                   tab_strip->GetTabGroupForTab(active_index)};
+  }
   tab_strip->InsertWebContentsAt(
-      insertion_index + 1, std::move(web_contents),
+      position->index, std::move(web_contents),
       AddTabTypes::ADD_ACTIVE | AddTabTypes::ADD_INHERIT_OPENER,
-      tab_strip->GetTabGroupForTab(insertion_index));
+      position->group);
 
   if (from_session_restore) {
     // Indicate that the tab is created by session restore. This is used to hide
@@ -344,7 +353,13 @@ WebContents* ReplaceRestoredTab(
     TabUIHelper::From(tab_interface)->SetCreatedBySessionRestore(true);
   }
 
-  tab_strip->CloseWebContentsAt(insertion_index, TabCloseTypes::CLOSE_NONE);
+  // An explicit historical position can precede the former active tab.
+  if (replaced) {
+    const int replaced_index = tab_strip->GetIndexOfWebContents(replaced.get());
+    if (replaced_index != TabStripModel::kNoTab) {
+      tab_strip->CloseWebContentsAt(replaced_index, TabCloseTypes::CLOSE_NONE);
+    }
+  }
 
   LoadRestoredTabIfVisible(browser, raw_web_contents);
 

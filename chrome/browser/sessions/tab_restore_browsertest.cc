@@ -1499,6 +1499,71 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
             browser()->GetTabStripModel()->GetActiveWebContents());
 }
 
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
+                       ReplaceWorkspaceTabUsesItsHistoricalGroup) {
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+  auto* state = BrowserInitState::From(source);
+  ASSERT_TRUE(state);
+  ASSERT_TRUE(
+      state->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                              .workspace_id = "review",
+                                              .sign_in_set_id = "personal",
+                                              .generation = "current"}));
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* strip = source->GetTabStripModel();
+  const int first = strip->count();
+  for (const char* path :
+       {"/title1.html", "/title2.html", "/title3.html", "/title1.html"}) {
+    ui_test_utils::NavigateToURLWithDisposition(
+        source, embedded_test_server()->GetURL(path),
+        WindowOpenDisposition::kNewForegroundTab,
+        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
+  }
+  ASSERT_EQ(first + 4, strip->count());
+  const auto historical = strip->AddToNewGroup({first, first + 1});
+  const auto other = strip->AddToNewGroup({first + 2, first + 3});
+  content::WebContentsDestroyedWatcher closed(
+      strip->GetWebContentsAt(first + 1));
+  strip->CloseWebContentsAt(first + 1,
+                            TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  closed.Wait();
+
+  auto* service =
+      TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+  ASSERT_FALSE(service->entries().empty());
+  const auto& entry = service->entries().front();
+  ASSERT_EQ(sessions::tab_restore::TAB, entry->type);
+  const auto& tab = static_cast<const sessions::tab_restore::Tab&>(*entry);
+  ASSERT_EQ(tab.group, historical);
+  const int old_index = first + 2;
+  ASSERT_EQ(other, strip->GetTabGroupForTab(old_index));
+  strip->ActivateTabAt(old_index);
+  const auto replaced = strip->GetActiveWebContents()->GetWeakPtr();
+
+  const auto restored =
+      service->RestoreEntryById(BrowserLiveTabContext::From(source), entry->id,
+                                WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(restored);
+  ASSERT_EQ(1u, restored->size());
+  EXPECT_EQ(first + 3, strip->count());
+  EXPECT_EQ(historical, strip->GetTabGroupForTab(strip->active_index()));
+  const auto* historical_group = strip->group_model()->GetTabGroup(historical);
+  const auto* other_group = strip->group_model()->GetTabGroup(other);
+  ASSERT_TRUE(historical_group);
+  ASSERT_TRUE(other_group);
+  EXPECT_EQ(gfx::Range(first, first + 2), historical_group->ListTabs());
+  EXPECT_EQ(gfx::Range(first + 2, first + 3), other_group->ListTabs());
+  if (replaced) {
+    EXPECT_EQ(TabStripModel::kNoTab,
+              strip->GetIndexOfWebContents(replaced.get()));
+  }
+}
 #endif  // BUILDFLAG(IS_MAC)
 
 // Verifies that active tab index is the same as before closing.

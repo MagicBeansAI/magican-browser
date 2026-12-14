@@ -150,6 +150,11 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
       Profile* profile);
 
  private:
+#if BUILDFLAG(IS_MAC)
+  std::optional<tab_groups::TabGroupId> GetLocalRestoredGroup(
+      const sessions::tab_restore::Tab& tab) const;
+#endif
+
   ui::ScopedUnownedUserData<BrowserLiveTabContext> scoped_unowned_user_data_;
 
   const raw_ref<BrowserWindowInterface> browser_;
