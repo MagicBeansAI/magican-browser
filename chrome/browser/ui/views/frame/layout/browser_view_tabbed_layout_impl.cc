@@ -1819,10 +1819,11 @@ void BrowserViewTabbedLayoutImpl::DoPostLayoutVisualAdjustments(
         reveal_labels, peek_progress, in_glass_mode());
   }
 
-  // Use the rail's own radius for the inset page card whenever both native
-  // rails reserve space. A peek does not change the page's paint or bounds.
+  // Use the visible Loom rail's own radius for the inset page card in both
+  // opaque and glass modes. A peek or glass transparency does not change the
+  // page card's rounded corners, so glass keeps matching the rail's four edges.
   const auto* loom_chrome =
-      layout_data_->has_companion_loom() &&
+      IsParentedToAndVisible(views().left_loom_rail, views().browser_view) &&
               views().left_loom_rail->background() &&
               !is_fullscreen(layout_data_->window_state) &&
               !views().multi_contents_view->IsInSplitView()
