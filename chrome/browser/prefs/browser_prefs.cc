@@ -2062,6 +2062,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
       policy::policy_prefs::kLocalNetworkAccessPermissionsPolicyDefaultEnabled,
       false);
 
+#if BUILDFLAG(IS_MAC)
+  magican::welcome::RegisterWelcomeLocalStatePrefs(*registry);
+#endif
+
   // This is intentionally last.
   RegisterLocalStatePrefsForMigration(registry);
 }
