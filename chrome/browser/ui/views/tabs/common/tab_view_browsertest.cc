@@ -999,6 +999,32 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipNamesPurposeUnlessNeedsYou) {
   EXPECT_FALSE(chip->GetVisible());
 }
 
+IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipTracksPeerName) {
+  auto* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  auto data =
+      tabs::TabData::FromTabInterface(tab_strip_model()->GetTabAtIndex(0));
+  data.wheel_driver = magican::wheel::WheelDriver::kPeer;
+  data.wheel_peer_name = u"Mira";
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(), u"Mira");
+
+  data.wheel_peer_name = u"Noor";
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(), u"Noor");
+
+  data.wheel_peer_name.clear();
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_PEER));
+}
+
 // motion-and-delight.html "Run finished": a seen finish closes the ring in
 // Done blue and draws the check once. A tab that arrives Done, a saved Still,
 // a new driver, and a tab clipped out of the strip paint Done, or the driver,
