@@ -160,18 +160,25 @@ IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
                            base::DoNothing(), {}, {}, {}, {},
                            base::DoNothing());
   ASSERT_TRUE(content::NavigateToURL(floor.get(), GURL(kComposerUrl)));
-  ASSERT_TRUE(content::ExecJs(floor.get(), R"JS(
-    window.pttEvents = [];
-    window.magican.composer.connect((event, value) => {
-      if (event === 'focusRequest' && value.startsWith('live-ptt-'))
-        window.pttEvents.push(value.slice('live-ptt-'.length));
-    });
-    window.waitForPtt = async (count) => {
+  ASSERT_EQ(true, content::EvalJs(floor.get(), R"JS(
+    (async () => {
       const deadline = performance.now() + 5000;
-      while (window.pttEvents.length < count && performance.now() < deadline)
+      while (!window.magican?.composer?.connect && performance.now() < deadline)
         await new Promise(resolve => setTimeout(resolve, 20));
-      return window.pttEvents.join(',');
-    };
+      if (!window.magican?.composer?.connect) return false;
+      window.pttEvents = [];
+      window.magican.composer.connect((event, value) => {
+        if (event === 'focusRequest' && value.startsWith('live-ptt-'))
+          window.pttEvents.push(value.slice('live-ptt-'.length));
+      });
+      window.waitForPtt = async (count) => {
+        const deadline = performance.now() + 5000;
+        while (window.pttEvents.length < count && performance.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 20));
+        return window.pttEvents.join(',');
+      };
+      return true;
+    })()
   )JS"));
   base::OnceCallback<void(bool)> original_release;
   ASSERT_TRUE(base::test::RunUntil([&] {
