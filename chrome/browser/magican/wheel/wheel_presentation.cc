@@ -521,6 +521,18 @@ void WheelChipView::SetPurpose(std::optional<TabPurposeLabel> purpose) {
   RepaintHost();
 }
 
+void WheelChipView::SetRecording(bool recording) {
+  if (recording == recording_) {
+    return;
+  }
+  recording_ = recording;
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
 std::u16string WheelChipView::GetLabelForTesting() const {
   if (driver_) {
     return LabelFor(*driver_);
@@ -753,6 +765,9 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
+  if (recording_ && driver != WheelDriver::kNeedsYou) {
+    return kRecordingLabel;
+  }
   if (purpose_ && driver != WheelDriver::kNeedsYou) {
     return PurposeChipLabel(*purpose_);
   }
@@ -842,8 +857,11 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  // Without a driver the chip is REC, or else a purpose in Magican's colours.
-  const bool recording = !driver && recording_;
+  // Live capture paints REC in its own red hue, even over a You or Magican
+  // driver; Needs you keeps its amber hue. Without a driver or REC the chip
+  // is a purpose in Magican's colours.
+  const bool recording =
+      recording_ && (!driver || *driver != WheelDriver::kNeedsYou);
   const WheelDriver hue = driver.value_or(WheelDriver::kMagican);
   const auto background = recording ? kColorMagicanDriverRecBackground
                                     : DriverBackgroundColorId(hue);
