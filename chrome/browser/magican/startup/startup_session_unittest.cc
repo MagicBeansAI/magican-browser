@@ -1804,6 +1804,35 @@ TEST_F(FeedFirstSessionTest, LateReplyAfterFailedSignOutDoesNotPublish) {
   EXPECT_EQ(cipher.decrypts, 0);
 }
 
+TEST_F(FeedFirstSessionTest, SavedConnectionClaimsNeverReturnAsCheckingWork) {
+  session_->SetOfflineGrantsForTesting(true);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  const Scope scope{"ada", "studio"};
+  const std::string handle = Handle();
+  const StartupDocument home = Doc();
+  EXPECT_FALSE(session_->EnqueueStartupRequest(
+      home, false, "connect", "fd3-resume:whatsapp:old-drop", handle,
+      std::nullopt));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, false, "connect", "fd3-resume:whatsapp:old-drop", handle, scope));
+  const auto rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const auto sent = ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+                             home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+  const auto wire = base::JSONReader::ReadDict(sent.wire_json,
+                                               base::JSON_PARSE_RFC);
+  ASSERT_TRUE(wire);
+  const std::string* operation = wire->FindString("operation");
+  ASSERT_TRUE(operation);
+  EXPECT_EQ(*operation, "connect");
+  session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
+  const auto retired = SeenRows(session_.get(), home);
+  ASSERT_EQ(retired.size(), 1u);
+  EXPECT_EQ(retired[0].stage, "canceled");
+}
+
 TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
   session_->SetOfflineGrantsForTesting(true);
   session_->NoteBearer(kProfile, std::string("sekret-token"));
