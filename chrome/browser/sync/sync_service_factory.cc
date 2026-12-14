@@ -319,7 +319,8 @@ syncer::DataTypeController::TypeVector CreateCommonControllers(
 
 syncer::DataTypeController::TypeVector CreateChromeControllers(
     Profile* profile,
-    syncer::SyncService* sync_service) {
+    syncer::SyncService* sync_service,
+    bool magican_sync_enabled) {
   ChromeSyncControllerBuilder builder;
 
   builder.SetDataTypeStoreService(
@@ -328,7 +329,8 @@ syncer::DataTypeController::TypeVector CreateChromeControllers(
       SecurityEventRecorderFactory::GetForProfile(profile));
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  builder.SetExtensionSyncService(ExtensionSyncService::Get(profile));
+  builder.SetExtensionSyncService(ExtensionSyncService::Get(profile),
+                                  magican_sync_enabled);
   builder.SetExtensionSystemProfile(profile);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
@@ -392,10 +394,12 @@ syncer::DataTypeController::TypeVector CreateChromeControllers(
 
 syncer::DataTypeController::TypeVector CreateControllers(
     Profile* profile,
-    syncer::SyncService* sync_service) {
+    syncer::SyncService* sync_service,
+    bool magican_sync_enabled) {
   syncer::DataTypeController::TypeVector controllers =
       CreateCommonControllers(profile, sync_service);
-  base::Extend(controllers, CreateChromeControllers(profile, sync_service));
+  base::Extend(controllers, CreateChromeControllers(profile, sync_service,
+                                                    magican_sync_enabled));
   return controllers;
 }
 
@@ -514,7 +518,8 @@ std::unique_ptr<KeyedService> BuildSyncService(
 
   auto sync_service =
       std::make_unique<syncer::SyncServiceImpl>(std::move(init_params));
-  sync_service->Initialize(CreateControllers(profile, sync_service.get()));
+  sync_service->Initialize(
+      CreateControllers(profile, sync_service.get(), magican_sync_enabled));
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the sync key as the custom passphrase, and the v1 types once it
