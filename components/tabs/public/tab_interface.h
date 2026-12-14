@@ -341,6 +341,10 @@ class TabInterface : public SupportsTabHandles {
   // off so a restored strip does not play one rise per tab.
   virtual bool SkipsArrivalRise() const;
 
+  // True only while the current insert should play the new-tab rise. That is
+  // a tab's first time in a strip, and not a saved-session restore.
+  virtual bool AdmitsArrivalRise() const;
+
   // Return true if the tab is pinned in its tabstrip, or false otherwise.
   virtual bool IsPinned() const = 0;
 

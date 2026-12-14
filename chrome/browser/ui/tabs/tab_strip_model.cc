@@ -4148,6 +4148,7 @@ int TabStripModel::InsertTabAtImpl(
   if (session_restore) {
     tab->SetSkipsArrivalRise(true, base::PassKey<TabStripModel>());
   }
+  const bool first_insertion = !tab->HasEnteredStrip();
   bool magican_arrival = false;
   if (!pin) {
     if ((add_types & ADD_MAGICAN_OWNED) != 0 && profile()->IsRegularProfile() &&
@@ -4157,7 +4158,7 @@ int TabStripModel::InsertTabAtImpl(
       if ((add_types & ADD_MAGICAN_FINISHED) != 0) {
         tab->MarkMagicanTabFinished(true);
       }
-    } else if (!session_restore) {
+    } else if (first_insertion && !session_restore) {
       magican_arrival = true;
     }
     if (group) {
@@ -4202,8 +4203,14 @@ int TabStripModel::InsertTabAtImpl(
     tab->SetBlocked(manager->IsDialogActive());
   }
 
+  if (magican_arrival) {
+    tab->SetAdmitsArrivalRise(true, base::PassKey<TabStripModel>());
+  }
+  tab->MarkEnteredStrip(base::PassKey<TabStripModel>());
+  tabs::TabModel* const inserted = tab.get();
   InsertTabAtIndexImpl(std::move(tab), index, group, pin, active,
                        magican_arrival);
+  inserted->SetAdmitsArrivalRise(false, base::PassKey<TabStripModel>());
 
   return index;
 }
