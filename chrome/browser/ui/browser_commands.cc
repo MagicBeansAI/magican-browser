@@ -2099,26 +2099,44 @@ bool HasKeyboardFocusedTab(const BrowserWindowInterface* browser) {
 
 void ConvertPopupToTabbedBrowser(BrowserWindowInterface* browser) {
   base::RecordAction(UserMetricsAction("ShowAsTab"));
-  TabStripModel* tab_strip = browser->GetTabStripModel();
+  auto* active = browser->GetTabStripModel()->GetActiveWebContents();
+  if (!active ||
+      !BrowserInitState::CanTransferMagicanAppTab(browser, nullptr, *active)) {
+    return;
+  }
+  const auto source = browser->GetWeakPtr();
+  const auto contents = active->GetWeakPtr();
   // If this popup is the last browser object, removing it from the browser-list
   // will trigger OnShutdownStarting for Window close. Create the new browser
   // object first, before removing the existing object from the browser-list in
   // order to avoid incorrectly triggering a shutdown.
   BrowserWindowInterface* new_tabbed_browser =
       CreateNewBrowser(browser, /*user_gesture=*/true);
-  // This method moves a WebContents from a non-normal browser window to a
-  // normal browser window. We cannot move the Tab over directly since TabModel
-  // enforces the requirement that it cannot move between window types.
-  // https://crbug.com/334281979): Non-normal browser windows should not have a
-  // tab to begin with.
-  std::unique_ptr<content::WebContents> contents_move =
-      tab_strip->DetachWebContentsAtForInsertion(tab_strip->active_index());
+  if (!new_tabbed_browser || new_tabbed_browser->IsDeleteScheduled()) {
+    return;
+  }
+  auto* tab_strip = source && !source->IsDeleteScheduled()
+                        ? source->GetTabStripModel()
+                        : nullptr;
+  const int index = tab_strip && contents
+                        ? tab_strip->GetIndexOfWebContents(contents.get())
+                        : TabStripModel::kNoTab;
+  // The destination can acquire a Workspace fence as it opens. Check the
+  // originally selected document and the actual destination before detaching.
+  if (index == TabStripModel::kNoTab ||
+      !BrowserInitState::CanTransferMagicanAppTab(
+          source.get(), new_tabbed_browser, *contents)) {
+    new_tabbed_browser->GetWindow()->Close();
+    return;
+  }
 
   // This method moves a WebContents from a non-normal browser window to a
   // normal browser window. We cannot move the Tab over directly since TabModel
   // enforces the requirement that it cannot move between window types.
   // https://crbug.com/334281979): Non-normal browser windows should not have a
   // tab to begin with.
+  std::unique_ptr<content::WebContents> contents_move =
+      tab_strip->DetachWebContentsAtForInsertion(index);
   new_tabbed_browser->GetTabStripModel()->AppendWebContents(
       std::move(contents_move), true);
   new_tabbed_browser->GetWindow()->Show();

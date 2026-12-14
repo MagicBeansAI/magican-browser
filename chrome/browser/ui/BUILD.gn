@@ -1949,6 +1949,7 @@ if (!is_android) {
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",
         "//chrome/browser/ui/cocoa/test:test_support",
+        "//chrome/common:magican_ui_origin",
         "//ui/accelerated_widget_mac",
         "//ui/base:test_support",
       ]
