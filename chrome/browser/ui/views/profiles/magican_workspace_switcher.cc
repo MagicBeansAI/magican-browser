@@ -29,6 +29,7 @@
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -198,13 +199,34 @@ bool MatchesCurrentWorkspaceProfile(Profile* profile,
                                    path.BaseName().AsUTF8Unsafe());
 }
 
+bool IsVerifiedPersonalWindow(BrowserWindowInterface& browser,
+                              const WorkspaceRoster& roster) {
+  if (!CanUseWorkspaceRoster(browser, roster, /*session=*/nullptr)) {
+    return false;
+  }
+  const auto profile_key = reinterpret_cast<uintptr_t>(browser.GetProfile());
+  const auto& startup_session = startup::GetStartupSession();
+  return startup_session.RequiresNativeCustody(profile_key) &&
+         startup_session.VerifiedScope(profile_key) == roster.login_scope;
+}
+
 bool FocusOpenWorkspace(const WorkspaceRoster& roster,
-                        const WorkspaceRow& target) {
+                        const WorkspaceRow& target,
+                        bool allow_profile_window = false) {
+  // A normal window can already own Personal through the verified profile
+  // grant. Other workspaces and pending restores require a window credential.
+  const bool allow_personal = allow_profile_window &&
+                              target.id == roster.login_scope.workspace &&
+                              target.sign_in_set == "personal";
   BrowserWindowInterface* candidate = nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* browser) {
+        if (browser->IsDeleteScheduled() || !browser->GetWindow()) {
+          return true;
+        }
         auto session = startup::WorkspaceSessionForWindow(*browser);
-        if (session &&
+        const bool matches_window_session =
+            session &&
             session->roster().login_owner.path == roster.login_owner.path &&
             session->roster().route_revision == roster.route_revision &&
             session->roster().login_scope.principal ==
@@ -213,8 +235,10 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
             session->workspace().sign_in_set == target.sign_in_set &&
             session->workspace().generation == target.generation &&
             MatchesCurrentWorkspaceProfile(browser->GetProfile(), roster,
-                                           target) &&
-            !browser->IsDeleteScheduled() && browser->GetWindow()) {
+                                           target);
+        if (matches_window_session ||
+            (!session && allow_personal &&
+             IsVerifiedPersonalWindow(*browser, roster))) {
           candidate = browser;
           return false;
         }
@@ -1161,7 +1185,8 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   }
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
-  if (row == roster.rows.end() || FocusOpenWorkspace(roster, *row)) {
+  if (row == roster.rows.end() ||
+      FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
     return;
   }
   const TargetKey key{roster.login_scope.principal, workspace_id};
