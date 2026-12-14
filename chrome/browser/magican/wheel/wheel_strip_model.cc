@@ -133,7 +133,8 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       // surface can do yet — the action stays visible but unavailable
       // rather than promising what the handler cannot complete.
       decision.message = kPeerMessage;
-      decision.detail = kPeerDetail;
+      decision.detail =
+          input.peer_name.empty() ? kPeerDetail : input.peer_name;
       decision.action = WheelStripAction::kTakeOver;
       decision.disabled_reason = kPeerHolds;
       decision.action_enabled = false;
