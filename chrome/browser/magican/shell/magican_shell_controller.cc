@@ -999,6 +999,8 @@ void MagicanShellController::Stop() {
   magican::host::SetPendingApprovalsHandler({});
 #if BUILDFLAG(IS_MAC)
   magican::host::SetAndroidObservationOpener({});
+  // Retiring this profile also retires its waiting approvals and Dock request.
+  chrome::MagicanCancelDockAttention();
   // A new profile must wait for its own first count before showing a badge.
   pending_approval_count_ = 0;
   notch_completion_badge_ = false;
