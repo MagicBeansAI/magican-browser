@@ -189,6 +189,7 @@ class MagicanShellController : public ProfileManagerObserver,
                                   bool recording);
   void ApplySavedVoiceChords(std::optional<ui::Accelerator> voice_note,
                              std::optional<ui::Accelerator> live_ptt);
+  void UpdateLivePttRegistration();
   void OnVoiceNoteChord();
 #endif
 
@@ -401,6 +402,13 @@ class MagicanShellController : public ProfileManagerObserver,
   ui::Accelerator voice_note_chord_;
   bool voice_note_dictating_ = false;
   bool voice_note_conflict_ = false;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<HotkeyRegistrar> live_ptt_registrar_;
+  std::optional<ui::Accelerator> live_ptt_requested_;
+  ui::Accelerator live_ptt_chord_;
+  bool shortcut_recording_ = false;
+  bool live_ptt_conflict_ = false;
+#endif
 
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
       profile_manager_observation_{this};

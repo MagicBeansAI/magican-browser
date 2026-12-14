@@ -1596,7 +1596,10 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   if (panel_only && !session->IsPanel()) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kBlur || panel_only) {
+  if (reason == mojom::ComposerFocusReason::kBlur || panel_only ||
+      reason == mojom::ComposerFocusReason::kLivePttPress ||
+      reason == mojom::ComposerFocusReason::kLivePttRelease ||
+      reason == mojom::ComposerFocusReason::kLivePttCancel) {
     client_->OnFocusRequest(reason);
     return true;
   }
@@ -5546,6 +5549,63 @@ bool RequestComposerFocus(content::WebContents& contents,
 }
 
 #if BUILDFLAG(IS_MAC)
+base::OnceCallback<void(bool)> BeginComposerLivePtt(
+    Profile& profile,
+    content::WebContents* interactive_panel) {
+  content::WebContents* target = interactive_panel;
+  if (!target) {
+    for (const auto& [id, owner] : FloorOwners()) {
+      if (owner->browser && owner->browser->GetProfile() == &profile &&
+          owner->IsInteractive()) {
+        if (target) {
+          return {};
+        }
+        target = &owner->GetWebContents();
+      }
+    }
+  }
+  auto* frame = target ? target->GetPrimaryMainFrame() : nullptr;
+  auto* session = frame ? AdmittedSession(*frame) : nullptr;
+  if (!session || !session->IsInteractive() ||
+      target->GetBrowserContext() != &profile) {
+    return {};
+  }
+  content::WeakDocumentPtr tab_document;
+  if (!session->IsPanel()) {
+    auto* tab = session->browser->GetTabStripModel()->GetActiveWebContents();
+    auto* active_frame = tab ? tab->GetPrimaryMainFrame() : nullptr;
+    if (!active_frame || NoAiTab(tab)) {
+      return {};
+    }
+    tab_document = active_frame->GetWeakDocumentPtr();
+  }
+  if (!RequestComposerFocus(*target, mojom::ComposerFocusReason::kLivePttPress)) {
+    return {};
+  }
+  return base::BindOnce(
+      [](content::WeakDocumentPtr composer, uint64_t generation,
+         content::WeakDocumentPtr expected_tab, bool released) {
+        auto* frame = composer.AsRenderFrameHostIfValid();
+        auto* session = frame ? AdmittedSession(*frame) : nullptr;
+        if (!session || session->generation != generation) {
+          return;
+        }
+        bool current = released && session->IsInteractive();
+        if (current && !session->IsPanel()) {
+          auto* tab =
+              session->browser->GetTabStripModel()->GetActiveWebContents();
+          auto* pinned = expected_tab.AsRenderFrameHostIfValid();
+          current = tab && pinned && tab->GetPrimaryMainFrame() == pinned &&
+                    !NoAiTab(tab);
+        }
+        RequestComposerFocus(session->GetWebContents(),
+                             current
+                                 ? mojom::ComposerFocusReason::kLivePttRelease
+                                 : mojom::ComposerFocusReason::kLivePttCancel);
+      },
+      frame->GetWeakDocumentPtr(), session->generation, std::move(tab_document));
+}
+
 namespace {
 
 bool IsStudioReplySource(content::RenderFrameHost& frame) {

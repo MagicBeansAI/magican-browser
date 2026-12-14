@@ -303,6 +303,12 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "panel-hidden";
     case mojom::ComposerFocusReason::kFoldQuickChat:
       return "fold-quick-chat";
+    case mojom::ComposerFocusReason::kLivePttPress:
+      return "live-ptt-press";
+    case mojom::ComposerFocusReason::kLivePttRelease:
+      return "live-ptt-release";
+    case mojom::ComposerFocusReason::kLivePttCancel:
+      return "live-ptt-cancel";
   }
 }
 

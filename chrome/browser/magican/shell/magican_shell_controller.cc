@@ -29,6 +29,7 @@
 #include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
 #include "chrome/browser/magican/shell/hud_session.h"
@@ -318,7 +319,7 @@ MagicanShellController* GetShellController() {
 class MagicanShellController::HotkeyRegistrar
     : public ui::GlobalAcceleratorListener::Observer {
  public:
-  enum class Kind { kComposer, kVoiceNote };
+  enum class Kind { kComposer, kVoiceNote, kLivePtt };
 
   HotkeyRegistrar(MagicanShellController* controller,
                   const ui::Accelerator& hotkey,
@@ -358,6 +359,7 @@ class MagicanShellController::HotkeyRegistrar
   ~HotkeyRegistrar() override {
 #if BUILDFLAG(IS_MAC)
     FinishDictation();
+    EndLivePtt(/*released=*/false);
 #endif
 #if BUILDFLAG(IS_LINUX)
     if (portal_registered_) {
@@ -382,6 +384,21 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
+    if (kind_ == Kind::kLivePtt) {
+      if (!std::exchange(pressed_, true) && controller_->profile_) {
+        auto* panel = controller_->quick_box_
+                          ? controller_->quick_box_->GetInteractiveComposerContents()
+                          : nullptr;
+        live_ptt_ = composer::BeginComposerLivePtt(*controller_->profile_, panel);
+        if (live_ptt_) {
+          release_watchdog_.Start(
+              FROM_HERE, base::Seconds(30),
+              base::BindOnce(&HotkeyRegistrar::EndLivePtt,
+                             base::Unretained(this), /*released=*/false));
+        }
+      }
+      return;
+    }
     if (kind_ == Kind::kVoiceNote) {
       controller_->OnVoiceNoteChord();
       return;
@@ -402,6 +419,10 @@ class MagicanShellController::HotkeyRegistrar
 #if BUILDFLAG(IS_MAC)
   void OnKeyReleased(const ui::Accelerator&) override {
     if (!std::exchange(pressed_, false)) {
+      return;
+    }
+    if (kind_ == Kind::kLivePtt) {
+      EndLivePtt(/*released=*/true);
       return;
     }
     hold_.Stop();
@@ -453,6 +474,14 @@ class MagicanShellController::HotkeyRegistrar
     }
   }
 
+  void EndLivePtt(bool released) {
+    if (live_ptt_) {
+      release_watchdog_.Stop();
+      std::move(live_ptt_).Run(released);
+    }
+  }
+
+  base::OnceCallback<void(bool)> live_ptt_;
   bool pressed_ = false;
   bool held_ = false;
   bool dictating_ = false;
@@ -1006,6 +1035,12 @@ void MagicanShellController::Stop() {
   runtime_command_id_ = 0;
 #if BUILDFLAG(IS_MAC)
   helpers::Supervisor::SetComposerShortcutObserver({});
+  helpers::Supervisor::SetVoiceChordsObserver({});
+  live_ptt_registrar_.reset();
+  live_ptt_requested_.reset();
+  live_ptt_chord_ = ui::Accelerator();
+  live_ptt_conflict_ = false;
+  shortcut_recording_ = false;
   helpers::RegisterAssistComposer({});
   helpers::RegisterDesktopComposer({});
 #endif
@@ -1074,6 +1109,8 @@ void MagicanShellController::ShowStatusIcon() {
 void MagicanShellController::ApplySavedComposerShortcut(
     std::optional<ui::Accelerator> accelerator,
     bool recording) {
+  shortcut_recording_ = recording;
+  UpdateLivePttRegistration();
   composer_shortcut_note_ = nullptr;
   if (recording) {
     hotkey_registrar_.reset();
@@ -1119,9 +1156,8 @@ void MagicanShellController::ApplySavedComposerShortcut(
 void MagicanShellController::ApplySavedVoiceChords(
     std::optional<ui::Accelerator> voice_note,
     std::optional<ui::Accelerator> live_ptt) {
-  // The Voice note press registers now. The live hold-to-talk chord
-  // waits for the bar gesture channel (a decision of 14 Dec), so its
-  // row reports the saved chord without an active binding until then.
+  live_ptt_requested_ = live_ptt;
+  UpdateLivePttRegistration();
   voice_note_dictating_ = false;
   if (!voice_note || voice_note->IsEmpty()) {
     voice_note_registrar_.reset();
@@ -1145,6 +1181,38 @@ void MagicanShellController::ApplySavedVoiceChords(
     // Keep the still-live previous registration (if any) and record the
     // refusal so the mapping can surface the conflict.
     voice_note_conflict_ = true;
+  }
+}
+
+void MagicanShellController::UpdateLivePttRegistration() {
+  if (shortcut_recording_) {
+    live_ptt_registrar_.reset();
+    return;
+  }
+  if (!live_ptt_requested_ || live_ptt_requested_->IsEmpty()) {
+    live_ptt_registrar_.reset();
+    live_ptt_chord_ = ui::Accelerator();
+    live_ptt_conflict_ = false;
+    return;
+  }
+  if (live_ptt_registrar_ && live_ptt_chord_ == *live_ptt_requested_) {
+    live_ptt_conflict_ = false;
+    return;
+  }
+  auto next = std::make_unique<HotkeyRegistrar>(
+      this, *live_ptt_requested_, HotkeyRegistrar::Kind::kLivePtt);
+  live_ptt_conflict_ = !next->registered();
+  if (!live_ptt_conflict_) {
+    live_ptt_chord_ = *live_ptt_requested_;
+    live_ptt_registrar_ = std::move(next);
+  } else if (!live_ptt_registrar_ && !live_ptt_chord_.IsEmpty()) {
+    // The editor temporarily releases the old shortcut. Restore it if a
+    // replacement cannot be acquired, without reporting the new one as live.
+    auto previous = std::make_unique<HotkeyRegistrar>(
+        this, live_ptt_chord_, HotkeyRegistrar::Kind::kLivePtt);
+    if (previous->registered()) {
+      live_ptt_registrar_ = std::move(previous);
+    }
   }
 }
 
@@ -1199,10 +1267,18 @@ void MagicanShellController::AddVoiceChordMapping(
   if (voice_note_conflict_) {
     mapping.Set("voice_note_note", "Shortcut in use by another app");
   }
-  // The live hold-to-talk chord registers with the bar gesture channel
-  // (a decision of 14 Dec); until it lands, the row reports the saved
-  // chord from the config and no active binding.
+#if BUILDFLAG(IS_MAC)
+  mapping.Set("live_ptt_active", live_ptt_registrar_ != nullptr);
+  if (live_ptt_registrar_) {
+    mapping.Set("live_ptt_binding",
+                base::UTF16ToUTF8(live_ptt_chord_.GetShortcutText()));
+  }
+  if (live_ptt_conflict_) {
+    mapping.Set("live_ptt_note", "Shortcut unavailable or already in use.");
+  }
+#else
   mapping.Set("live_ptt_active", false);
+#endif
 }
 
 void MagicanShellController::RebuildMenu() {
