@@ -15,6 +15,8 @@
 #include "base/task/bind_post_task.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_media.h"
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/gfx/native_ui_types.h"
@@ -214,14 +216,29 @@ void DropLiteDocument::ToggleMicrophone() {
   }
 }
 
+std::optional<startup::WindowScopeAuthority>
+DropLiteDocument::CurrentCaptureScope() const {
+  const auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+  const auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  return window ? startup::LiveWindowScope(*window) : std::nullopt;
+}
+
 void DropLiteDocument::StartCapture() {
   if (!Foreground() || capture_) {
+    return;
+  }
+  if (pending_floor_release_) {
+    // The previous dictated ask is still with the floor bar. A new hold
+    // would strand its release (the page retires a stale capture id), so
+    // the press waits for that decision instead of competing with it.
     return;
   }
   StopSpeaking();
   released_ = false;
   last_capture_id_ = base::NumberToString(++capture_generation_);
   capture_claim_ = spoken_claim_;
+  capture_card_id_ = card_id_;
+  capture_scope_ = CurrentCaptureScope();
   capture_ = helpers::BeginDropSpeech(base::BindOnce(
       &DropLiteDocument::FinishCapture, GetWeakPtr(), capture_generation_));
   if (!capture_) {
@@ -261,12 +278,16 @@ void DropLiteDocument::CancelCapture() {
   } else {
     capture_claim_.reset();
   }
+  capture_scope_.reset();
+  capture_card_id_.clear();
 }
 
 base::DictValue DropLiteDocument::CapturePayload() const {
+  // The release must carry the capture-time card so it matches the hold even
+  // if the focused card changed mid-hold; liteBridge routes on that identity.
   auto payload = base::DictValue().Set("captureId", last_capture_id_);
-  payload.Set("cardId",
-              card_id_.empty() ? base::Value() : base::Value(card_id_));
+  payload.Set("cardId", capture_card_id_.empty() ? base::Value()
+                                                 : base::Value(capture_card_id_));
   if (capture_claim_) {
     payload.Set("requestId", capture_claim_->request_id);
     payload.Set("principal", capture_claim_->principal);
@@ -287,11 +308,35 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   capture_.reset();
   const bool released = std::exchange(released_, false);
   auto payload = CapturePayload();
+  // A card- or request-bound hold keeps its existing scoped release: the
+  // Lite page routes it to the card reply or the frozen spoken-yes
+  // decision, which re-checks the frozen claim against the live scope.
+  // Binding is decided from the card snapshotted at StartCapture, so a card
+  // change mid-hold cannot turn a card-bound hold into a floor draft.
+  // Only an unbound, standalone dictated ask goes to the floor bar.
+  const bool standalone = capture_card_id_.empty() && !capture_claim_;
   capture_claim_.reset();
   transcript =
       std::string(base::TrimWhitespaceASCII(transcript, base::TRIM_ALL));
-  if (released && !transcript.empty() && transcript.size() <= kMaxText &&
-      base::IsStringUTF8(transcript)) {
+  const bool speakable = released && !transcript.empty() &&
+                         transcript.size() <= kMaxText &&
+                         base::IsStringUTF8(transcript);
+  // A dictated ask first goes to the window's floor bar, exactly like a
+  // typed draft hand-off (AU3.first-days.8): the bar applies it as a Do
+  // draft under the same lease and custody and acknowledges before the
+  // release fires. Only a refusal, an absent bar, an unregistered offer,
+  // or a scope authority change during the hold falls through to the Lite
+  // intake below, so the transcript is never dropped.
+  if (speakable && standalone &&
+      OfferFloorDraft(payload.Clone(), transcript, capture_scope_)) {
+    capture_scope_.reset();
+    capture_card_id_.clear();
+    Notify();
+    return;
+  }
+  capture_scope_.reset();
+  capture_card_id_.clear();
+  if (speakable) {
     payload.Set("transcript", std::move(transcript));
   }
   Emit("talk.release", std::move(payload));

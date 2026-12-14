@@ -48,6 +48,7 @@
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -202,6 +203,17 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                uint64_t,
                                base::OnceCallback<void(bool)>)>
       offer_captured_ask;
+  // AU3.first-days.8: a finished Drop Lite dictation asks the floor for the
+  // same draft custody as a typed hand-off. The native capture is the user
+  // gesture, so this entry does not consume renderer activation. The offer
+  // carries the scope authority frozen at capture start so the starter
+  // admission can re-check it against the window's live authority.
+  base::RepeatingCallback<void(
+      content::RenderFrameHost&,
+      const std::optional<startup::WindowScopeAuthority>&,
+      FeedStarter,
+      base::OnceCallback<void(bool)>)>
+      offer_dictated_draft;
   base::RepeatingCallback<void(content::WebContents&,
                                std::string,
                                mojom::ComposerMode,
@@ -824,6 +836,24 @@ class ComposerDocument final
                               bool blank_starter,
                               base::OnceCallback<void(bool)> reply,
                               bool browser_chrome_draft = false);
+  // AU3.first-days.8: the same custody as BeginFloorConversation for a
+  // drafted starter, but the native Drop Lite capture is the user gesture,
+  // so no renderer transient activation is consumed.
+  void BeginDictatedFloorDraft(
+      content::RenderFrameHost& source,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      FeedStarter starter,
+      base::OnceCallback<void(bool)> reply);
+  void BeginFloorConversationInternal(
+      content::RenderFrameHost& source,
+      const std::string& loom_kind,
+      const std::string& id,
+      std::optional<FeedStarter> starter,
+      bool blank_starter,
+      bool consume_activation,
+      bool browser_chrome_draft,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1306,9 +1336,26 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
     session->select_conversation = base::BindRepeating(
-        &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& loom_kind,
+           const std::string& id, std::optional<FeedStarter> starter,
+           bool blank_starter, base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          // Default arguments are unavailable through a bound member pointer,
+          // so the floor draft is spelled out as a typed selection here.
+          document->BeginFloorConversation(source, loom_kind, id,
+                                           std::move(starter), blank_starter,
+                                           std::move(reply),
+                                           /*browser_chrome_draft=*/false);
+        },
+        weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
+    session->offer_dictated_draft = base::BindRepeating(
+        &ComposerDocument::BeginDictatedFloorDraft, weak_factory_.GetWeakPtr());
     session->offer_omnibox_draft = base::BindRepeating(
         &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
@@ -2951,6 +2998,37 @@ void ComposerDocument::BeginFloorConversation(
     bool blank_starter,
     base::OnceCallback<void(bool)> reply,
     bool browser_chrome_draft) {
+  BeginFloorConversationInternal(source, loom_kind, id, std::move(starter),
+                                 blank_starter, /*consume_activation=*/true,
+                                 browser_chrome_draft,
+                                 /*capture_scope=*/std::nullopt,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginDictatedFloorDraft(
+    content::RenderFrameHost& source,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    FeedStarter starter,
+    base::OnceCallback<void(bool)> reply) {
+  // A dictated ask is always a draft (never a blank quick start) and never
+  // names a Loom conversation.
+  BeginFloorConversationInternal(source, std::string(), std::string(),
+                                 std::move(starter), /*blank_starter=*/false,
+                                 /*consume_activation=*/false,
+                                 /*browser_chrome_draft=*/false, capture_scope,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginFloorConversationInternal(
+    content::RenderFrameHost& source,
+    const std::string& loom_kind,
+    const std::string& id,
+    std::optional<FeedStarter> starter,
+    bool blank_starter,
+    bool consume_activation,
+    bool browser_chrome_draft,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
   auto* window = browser_chrome_draft
@@ -2980,7 +3058,17 @@ void ComposerDocument::BeginFloorConversation(
   }
   auto authority = LiveFeedAuthority(*window);
   if (!authority ||
-      (!browser_chrome_draft && !source.ConsumeTransientUserActivation())) {
+      // A dictated starter is admitted only under the scope authority the
+      // capture froze: a credential-grant or workspace-session change
+      // between the offer and this admission retires the draft. The typed
+      // and omnibox starters pass no capture scope and skip the comparison.
+      (capture_scope &&
+       (capture_scope->scope.principal != authority->principal ||
+        capture_scope->scope.workspace != authority->workspace ||
+        capture_scope->grant != authority->grant ||
+        capture_scope->workspace_session != authority->workspace_session)) ||
+      (consume_activation && !browser_chrome_draft &&
+       !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
     return;
   }
@@ -4971,6 +5059,55 @@ void OpenFeedDraft(content::RenderFrameHost& source,
   RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
 }
+
+void OpenDictatedFeedDraft(
+    content::RenderFrameHost& source,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    const std::string& text,
+    base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto* window = ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->offer_dictated_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  // The capture froze the window's scope authority — the scope and the
+  // credential behind it — when the hold began. An account, credential, or
+  // workspace-session change during the hold retires the offer: the draft
+  // may only enter the custody it was spoken under. A refused offer keeps
+  // the transcript with the caller's existing release path.
+  const auto live = LiveFeedAuthority(*window);
+  if (!live || !capture_scope ||
+      capture_scope->scope.principal != live->principal ||
+      capture_scope->scope.workspace != live->workspace ||
+      capture_scope->grant != live->grant ||
+      capture_scope->workspace_session != live->workspace_session) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_dictated_draft.Run(
+      source, capture_scope, FeedStarter{mojom::ComposerMode::kDo, text},
+      std::move(reply));
+}
+
+#if BUILDFLAG(IS_MAC)
+// AU3.first-days.8: Drop Lite cannot depend on the composer (the composer
+// depends on Drop Lite for the panel mic), so the dictated-draft offer is
+// registered here next to the floor-focus resolver.
+[[maybe_unused]] const bool kDictatedDraftOfferForDropLite = [] {
+  drop_lite::SetDictatedDraftOffer(
+      base::BindRepeating(&OpenDictatedFeedDraft));
+  return true;
+}();
+#endif
 
 void RegisterComposerContents(
     content::WebContents& contents,

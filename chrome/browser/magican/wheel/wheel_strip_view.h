@@ -47,10 +47,13 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
+  // The disclosure overrides both labels (for example "Start listening" and
+  // "Cancel"); an empty one keeps Pause/Resume or Stop.
   void SetCaptureControlsWithLabel(bool paused,
                                    base::RepeatingClosure toggle,
                                    base::RepeatingClosure stop,
-                                   std::u16string_view toggle_label);
+                                   std::u16string_view toggle_label,
+                                   std::u16string_view stop_label);
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still

@@ -2870,6 +2870,39 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
 }
 
+base::DictValue WorkspaceAuthorityChanged() {
+  return SettingsUiError("Workspace authorization changed")
+      .Set("error_code", "workspace_authority_changed");
+}
+
+base::DictValue WorkspaceRequestUnavailable() {
+  return SettingsUiError("Workspace request is unavailable")
+      .Set("error_code", "workspace_request_unavailable");
+}
+
+// Only the packaged Settings document may edit its own workspace metadata.
+// Other workspace mutations stay with their dedicated native commands.
+bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
+                             const startup::WorkspaceRow& workspace,
+                             std::string_view path,
+                             std::string_view body) {
+  const auto document_path = frame.GetLastCommittedURL().path();
+  if ((document_path != "/settings" && document_path != "/settings/") ||
+      path != base::StrCat({"/api/magician/v2/workspaces/", workspace.id}) ||
+      body.size() > 4096 || workspace.generation.empty()) {
+    return false;
+  }
+  const auto metadata = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* generation =
+      metadata ? metadata->FindString("expected_generation") : nullptr;
+  return generation && *generation == workspace.generation &&
+         std::ranges::all_of(*metadata, [](const auto& entry) {
+           return entry.first == "display_name" ||
+                  entry.first == "description" || entry.first == "color_rgb" ||
+                  entry.first == "expected_generation";
+         });
+}
+
 void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
@@ -2898,11 +2931,31 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
   const auto* method = args.FindString("method");
   const auto* path = args.FindString("path");
   const auto* body = args.FindString("body");
-  if (command != "workspaceFetch" || !session || !method || !path ||
-      args.size() != (body ? 3u : 2u) ||
-      Pending().normal >= kMaxPendingOperations) {
-    std::move(reply).Run(
-        SettingsUiError("Workspace authorization is unavailable"));
+  if (command != "workspaceFetch" || !method || !path ||
+      args.size() != (body ? 3u : 2u)) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  auto* bound_window = PackagedWorkspaceWindow(frame);
+  if (!bound_window || bound_window->IsDeleteScheduled() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    std::move(reply).Run(WorkspaceAuthorityChanged());
+    return;
+  }
+  if (!window) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  if (!session) {
+    std::move(reply).Run(WorkspaceAuthorityChanged());
+    return;
+  }
+  const bool read = *method == "GET" && !body;
+  const bool metadata_edit =
+      *method == "PATCH" && body &&
+      IsWorkspaceMetadataEdit(frame, session->workspace(), *path, *body);
+  if ((!read && !metadata_edit) || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
     return;
   }
   ++Pending().normal;
@@ -2922,11 +2975,18 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                  std::optional<credential::InboundHttp> result) {
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window =
-                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
-                if (!result || !window || window != owner.get() ||
+                    frame ? PackagedWorkspaceWindow(*frame) : nullptr;
+                if (!window || window != owner.get() ||
+                    window->IsDeleteScheduled() ||
+                    !base::FeatureList::IsEnabled(
+                        chrome::features::kMagicanWorkspaces) ||
                     startup::WorkspaceSessionForWindow(*window) != session) {
+                  Finish(false, std::move(reply), WorkspaceAuthorityChanged());
+                  return;
+                }
+                if (!result || ReadyPackagedWorkspaceWindow(*frame) != window) {
                   Finish(false, std::move(reply),
-                         SettingsUiError("Workspace authorization changed"));
+                         WorkspaceRequestUnavailable());
                   return;
                 }
                 Finish(false, std::move(reply),
@@ -2937,8 +2997,7 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
               },
               frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
               std::move(replies.first)))) {
-    Finish(false, std::move(replies.second),
-           SettingsUiError("Workspace request is unavailable"));
+    Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
   }
 }
 
