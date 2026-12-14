@@ -297,6 +297,10 @@ std::optional<int> ReadGlancePageNoteCount(
     std::string_view canonical_url,
     std::string_view og_url);
 
+// Fixed, read-only browser-sync lookup for an untagged Personal window.
+std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
+    const WorkspaceRoster& roster);
+
 // Fixed, read-only preview lookup for an untagged Personal window. The native
 // login must still own this exact roster and engine.
 std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
