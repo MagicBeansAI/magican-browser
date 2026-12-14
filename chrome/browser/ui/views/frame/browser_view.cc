@@ -3646,9 +3646,9 @@ bool BrowserView::OpenEarNotifier() {
 
 bool BrowserView::OpenRunsNotifier() {
   // Dispatch the Runs surface specifically, never the most urgent pill. While
-  // startup withholds publishers, CanOpenRunsNotifier() is false so the
+  // startup withholds publishers or the overlay is hidden (cold start), the
   // caller opens the full-page Runs tab instead.
-  return CanOpenRunsNotifier() &&
+  return CanOpenRunsNotifier() && notifiers_->IsDrawn() &&
          notifiers_->SendCommand(magican::mojom::NotifiersCommand::kOpenRuns);
 }
 
