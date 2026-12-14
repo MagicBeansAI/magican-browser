@@ -45,6 +45,7 @@
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_background_blur_backdrop.h"
 #include "chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/infobars/infobar_container_view.h"
+#include "chrome/browser/ui/views/side_panel/magican/retired_host_column.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
 #include "chrome/browser/ui/views/tabs/organizer/layout_constants.h"
@@ -462,7 +463,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
   layout.is_split_view = delegate().IsActiveTabSplit();
 
   if (views().side_panel &&
-      views().side_panel->GetCurrentEntryType() == SidePanelType::kContent) {
+      views().side_panel->GetCurrentEntryType() == SidePanelType::kContent &&
+      !(IsParentedToAndVisible(views().side_panel.get(),
+                               views().browser_view) &&
+        views().side_panel->DropsRetiredMagicanHostColumn())) {
     layout.force_top_container_to_top = true;
   }
 
@@ -552,22 +556,32 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     preferred_side_panel_width =
         std::max(min_side_panel_width, preferred_side_panel_width);
 
-    // Add additional padding.
-    layout.side_panel_padding =
-        GetLayoutConstant(LayoutConstant::kSidePanelInset);
+    // A retired Magican host already lives on the floor. Keep its column at
+    // zero so bookmarks and the other tools are the panels that still take
+    // width.
+    if (panel->DropsRetiredMagicanHostColumn()) {
+      min_side_panel_width = 0;
+      preferred_side_panel_width = 0;
+      layout.side_panel_padding = 0;
+    } else {
+      // Add additional padding.
+      layout.side_panel_padding =
+          GetLayoutConstant(LayoutConstant::kSidePanelInset);
 
-    // See if the toolbar-height side panel can fit next to the toolbar. If not,
-    // it is forced into content height.
-    if (!layout.force_top_container_to_top) {
-      const int remainder = params.visual_client_area.width() -
-                            (toolbar_minimum_width + layout.side_panel_padding);
-      layout.force_top_container_to_top = remainder < min_side_panel_width;
-
-      // If still allowing toolbar height, clamp the side panel based on what
-      // the toolbar actually supports.
+      // See if the toolbar-height side panel can fit next to the toolbar. If
+      // not, it is forced into content height.
       if (!layout.force_top_container_to_top) {
-        preferred_side_panel_width =
-            std::min(preferred_side_panel_width, remainder);
+        const int remainder =
+            params.visual_client_area.width() -
+            (toolbar_minimum_width + layout.side_panel_padding);
+        layout.force_top_container_to_top = remainder < min_side_panel_width;
+
+        // If still allowing toolbar height, clamp the side panel based on
+        // what the toolbar actually supports.
+        if (!layout.force_top_container_to_top) {
+          preferred_side_panel_width =
+              std::min(preferred_side_panel_width, remainder);
+        }
       }
     }
   }
@@ -837,10 +851,14 @@ gfx::Size BrowserViewTabbedLayoutImpl::GetMinimumSize(
     IncreasePaddingToMinimum(params, GetMinimumGrabHandlePadding());
   }
   params.InsetHorizontal(vertical_tabstrip_size.width(), /*leading=*/true);
-  const gfx::Size side_panel_size =
+  const bool drops_retired_column =
+      views().side_panel && views().side_panel->GetVisible() &&
+      views().side_panel->DropsRetiredMagicanHostColumn();
+  const gfx::Size side_panel_size = RetiredHostPanelMinimum(
+      drops_retired_column,
       views().side_panel && views().side_panel->GetVisible()
           ? views().side_panel->GetMinimumSize()
-          : gfx::Size();
+          : gfx::Size());
   const gfx::Size main_area_size = GetMinimumMainAreaSize(params);
 
   int min_height = horizontal_tabstrip_size.height() +
@@ -1217,7 +1235,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
             ? params.visual_client_area.x() - (target_width - visible_width)
             : params.visual_client_area.right() - visible_width,
         top, target_width, params.visual_client_area.bottom() - top);
-    layout.AddChild(views().side_panel, side_panel_bounds);
+    layout.AddChild(views().side_panel,
+                    RetiredHostPanelBounds(false, side_panel_bounds));
 
     // Lay out the animating contents.
     if (IsParentedToAndVisible(views().side_panel_animation_content,
@@ -1238,6 +1257,20 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
     if (side_panel_reveal_amount == 1.0) {
       InsetHorizontal(unclipped_contents_region, visible_width,
                       side_panel_leading);
+    }
+  } else if (IsParentedToAndVisible(views().side_panel.get(),
+                                    views().browser_view) &&
+             views().side_panel->DropsRetiredMagicanHostColumn()) {
+    // The column width is zero, so the placement above does not run. Name the
+    // panel in this proposal and replace the rect it still has. The next tool
+    // takes the normal placement path and fills a live rect.
+    layout.AddChild(views().side_panel,
+                    RetiredHostPanelBounds(true, views().side_panel->bounds()));
+    if (IsParentedTo(views().side_panel_animation_content,
+                     views().browser_view)) {
+      layout.AddChild(views().side_panel_animation_content,
+                      RetiredHostPanelBounds(
+                          true, views().side_panel_animation_content->bounds()));
     }
   }
 

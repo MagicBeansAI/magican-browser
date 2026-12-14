@@ -205,11 +205,20 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       offer_captured_ask;
   // AU3.first-days.8: a finished Drop Lite dictation asks the floor for the
   // same draft custody as a typed hand-off. The native capture is the user
-  // gesture, so this entry does not consume renderer activation.
-  base::RepeatingCallback<void(content::RenderFrameHost&,
-                               FeedStarter,
-                               base::OnceCallback<void(bool)>)>
+  // gesture, so this entry does not consume renderer activation. The offer
+  // carries the scope authority frozen at capture start so the starter
+  // admission can re-check it against the window's live authority.
+  base::RepeatingCallback<void(
+      content::RenderFrameHost&,
+      const std::optional<startup::WindowScopeAuthority>&,
+      FeedStarter,
+      base::OnceCallback<void(bool)>)>
       offer_dictated_draft;
+  base::RepeatingCallback<void(content::WebContents&,
+                               std::string,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      offer_omnibox_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -640,6 +649,10 @@ class ComposerDocument final
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
                         base::OnceCallback<void(bool)> reply);
+  void BeginOmniboxDraft(content::WebContents& source,
+                         std::string text,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -821,20 +834,26 @@ class ComposerDocument final
                               const std::string& id,
                               std::optional<FeedStarter> starter,
                               bool blank_starter,
-                              base::OnceCallback<void(bool)> reply);
+                              base::OnceCallback<void(bool)> reply,
+                              bool browser_chrome_draft = false);
   // AU3.first-days.8: the same custody as BeginFloorConversation for a
   // drafted starter, but the native Drop Lite capture is the user gesture,
   // so no renderer transient activation is consumed.
-  void BeginDictatedFloorDraft(content::RenderFrameHost& source,
-                               FeedStarter starter,
-                               base::OnceCallback<void(bool)> reply);
-  void BeginFloorConversationInternal(content::RenderFrameHost& source,
-                                      const std::string& loom_kind,
-                                      const std::string& id,
-                                      std::optional<FeedStarter> starter,
-                                      bool blank_starter,
-                                      bool consume_activation,
-                                      base::OnceCallback<void(bool)> reply);
+  void BeginDictatedFloorDraft(
+      content::RenderFrameHost& source,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      FeedStarter starter,
+      base::OnceCallback<void(bool)> reply);
+  void BeginFloorConversationInternal(
+      content::RenderFrameHost& source,
+      const std::string& loom_kind,
+      const std::string& id,
+      std::optional<FeedStarter> starter,
+      bool blank_starter,
+      bool consume_activation,
+      bool browser_chrome_draft,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1322,6 +1341,8 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->offer_dictated_draft = base::BindRepeating(
         &ComposerDocument::BeginDictatedFloorDraft, weak_factory_.GetWeakPtr());
+    session->offer_omnibox_draft = base::BindRepeating(
+        &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->focus_hosted_start = base::BindRepeating(
@@ -1481,6 +1502,7 @@ void ComposerDocument::DisconnectClient() {
     session->runs_attention.Reset();
     session->select_conversation.Reset();
     session->offer_captured_ask.Reset();
+    session->offer_omnibox_draft.Reset();
     session->request_mode.Reset();
     session->focus_hosted_start.Reset();
 #if BUILDFLAG(IS_MAC)
@@ -1525,7 +1547,6 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
 
 mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     content::WebContents* tab) {
-#if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
   if (!session || !base::FeatureList::IsEnabled(
                       chrome::features::kMagicanVibeDevModePolicy)) {
@@ -1533,6 +1554,7 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   }
   using Mode = mojom::ComposerMode;
   if (session->IsPanel()) {
+#if BUILDFLAG(IS_MAC)
     // The panel follows its profile grant even when there is no front tab.
     // A front Studio tab does not lock the floating Composer to Studio modes.
     std::vector allowed{Mode::kGo, Mode::kDo, Mode::kTeach};
@@ -1541,6 +1563,9 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     }
     return mojom::ComposerModePolicy::New(std::move(allowed), Mode::kGo, mode_,
                                           false);
+#else
+    return nullptr;
+#endif
   }
   if (!tab) {
     return nullptr;
@@ -1560,9 +1585,6 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   return mojom::ComposerModePolicy::New(
       std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
       mode_, false);
-#else
-  return nullptr;
-#endif
 }
 
 void ComposerDocument::ApplyModePolicy() {
@@ -2827,18 +2849,18 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
-      !session->focus_dock || !tab || tab->GetPrimaryMainFrame() != &source ||
+      !session->browser || session->browser->IsDeleteScheduled() ||
+      !client_.is_bound() || !session->focus_dock || !tab ||
+      tab->GetPrimaryMainFrame() != &source ||
       mode_ != mojom::ComposerMode::kDev || NoAiTab(tab) ||
       !FeedComposerIsVisible(*tab)) {
     return false;
   }
-  if (startup::RequiresWorkspaceWindowSession(*session->browser) &&
-      !startup::WorkspaceSessionForWindow(*session->browser)) {
-    return false;
-  }
   const auto policy = ReadModePolicy(tab);
+  // Studio keeps its editor until the floor can accept the same reply.
   return policy && policy->is_studio &&
-         ModeAllowed(*policy, mojom::ComposerMode::kDev);
+         ModeAllowed(*policy, mojom::ComposerMode::kDev) &&
+         LiveFeedAuthority(*session->browser).has_value();
 }
 
 bool ComposerDocument::StudioDraftOfferIsCurrent() {
@@ -2959,14 +2981,18 @@ void ComposerDocument::BeginFloorConversation(
     const std::string& id,
     std::optional<FeedStarter> starter,
     bool blank_starter,
-    base::OnceCallback<void(bool)> reply) {
+    base::OnceCallback<void(bool)> reply,
+    bool browser_chrome_draft) {
   BeginFloorConversationInternal(source, loom_kind, id, std::move(starter),
                                  blank_starter, /*consume_activation=*/true,
+                                 browser_chrome_draft,
+                                 /*capture_scope=*/std::nullopt,
                                  std::move(reply));
 }
 
 void ComposerDocument::BeginDictatedFloorDraft(
     content::RenderFrameHost& source,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
     FeedStarter starter,
     base::OnceCallback<void(bool)> reply) {
   // A dictated ask is always a draft (never a blank quick start) and never
@@ -2974,6 +3000,7 @@ void ComposerDocument::BeginDictatedFloorDraft(
   BeginFloorConversationInternal(source, std::string(), std::string(),
                                  std::move(starter), /*blank_starter=*/false,
                                  /*consume_activation=*/false,
+                                 /*browser_chrome_draft=*/false, capture_scope,
                                  std::move(reply));
 }
 
@@ -2984,17 +3011,25 @@ void ComposerDocument::BeginFloorConversationInternal(
     std::optional<FeedStarter> starter,
     bool blank_starter,
     bool consume_activation,
+    bool browser_chrome_draft,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
     base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = loom ? ForegroundConversationWindow(source)
-                      : ForegroundFeedWindow(source);
+  auto* window = browser_chrome_draft
+                     ? (session ? session->browser.get() : nullptr)
+                     : (loom ? ForegroundConversationWindow(source)
+                             : ForegroundFeedWindow(source));
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
-  if (!session || session->IsPanel() || !window ||
+  const bool admitted_source =
+      browser_chrome_draft
+          ? (source.IsInPrimaryMainFrame() && active_tab == source_contents)
+          : (!loom && active_tab == source_contents);
+  if (!session || session->IsPanel() || !window || !admitted_source ||
       session->browser.get() != window || !active_tab || !source_contents ||
       active_tab->GetController().GetPendingEntry() || pending_feed_ ||
-      !client_.is_bound() || (!loom && active_tab != source_contents) ||
+      !client_.is_bound() ||
       (blank_starter && !FeedComposerIsVisible(*active_tab))) {
     std::move(reply).Run(false);
     return;
@@ -3008,7 +3043,17 @@ void ComposerDocument::BeginFloorConversationInternal(
   }
   auto authority = LiveFeedAuthority(*window);
   if (!authority ||
-      (consume_activation && !source.ConsumeTransientUserActivation())) {
+      // A dictated starter is admitted only under the scope authority the
+      // capture froze: a credential-grant or workspace-session change
+      // between the offer and this admission retires the draft. The typed
+      // and omnibox starters pass no capture scope and skip the comparison.
+      (capture_scope &&
+       (capture_scope->scope.principal != authority->principal ||
+        capture_scope->scope.workspace != authority->workspace ||
+        capture_scope->grant != authority->grant ||
+        capture_scope->workspace_session != authority->workspace_session)) ||
+      (consume_activation && !browser_chrome_draft &&
+       !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
     return;
   }
@@ -3046,6 +3091,22 @@ void ComposerDocument::BeginFloorConversationInternal(
         pending.id.ToString(), id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   }
+}
+
+void ComposerDocument::BeginOmniboxDraft(
+    content::WebContents& source,
+    std::string text,
+    mojom::ComposerMode mode,
+    base::OnceCallback<void(bool)> reply) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      &source != ActiveTab() || !source.GetPrimaryMainFrame()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(*source.GetPrimaryMainFrame(), std::string(),
+                         std::string(), FeedStarter{mode, std::move(text)},
+                         /*blank_starter=*/false, std::move(reply),
+                         /*browser_chrome_draft=*/true);
 }
 
 void ComposerDocument::BeginCapturedAsk(
@@ -3867,7 +3928,7 @@ void ComposerDocument::SetMode(
   }
   if (const auto policy = ReadModePolicy(ActiveTab())) {
     // Older panel pages can still report their original three modes without a
-    // revision. Dev always needs the revision of a published panel policy.
+    // revision. Dev always needs the revision of a published mode policy.
     const bool legacy_panel_mode = session->IsPanel() && !tab_revision &&
                                    mode != mojom::ComposerMode::kDev;
     if (!ModeAllowed(*policy, mode) ||
@@ -3875,7 +3936,7 @@ void ComposerDocument::SetMode(
          (!tab_revision || *tab_revision != tab_revision_.ToString()))) {
       return;
     }
-  } else if (session->IsPanel() && mode == mojom::ComposerMode::kDev) {
+  } else if (mode == mojom::ComposerMode::kDev) {
     return;
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
@@ -4924,6 +4985,28 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
   owner->second->offer_captured_ask.Run(source, capture_request, std::move(reply));
 }
 
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kDo && mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_omnibox_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
+}
+
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
@@ -4996,7 +5079,8 @@ void OpenDictatedFeedDraft(
     return;
   }
   owner->second->offer_dictated_draft.Run(
-      source, FeedStarter{mojom::ComposerMode::kDo, text}, std::move(reply));
+      source, capture_scope, FeedStarter{mojom::ComposerMode::kDo, text},
+      std::move(reply));
 }
 
 #if BUILDFLAG(IS_MAC)

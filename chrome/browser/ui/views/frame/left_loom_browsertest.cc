@@ -100,12 +100,28 @@ class DockContractDocument : public content::URLDataSource {
 class ComposerBarBrowserTest : public InProcessBrowserTest {
  public:
   ComposerBarBrowserTest() {
-    features_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+    features_.InitWithFeatures({chrome::features::kMagicanComposerBar,
+                                chrome::features::kMagicanVibeDevModePolicy},
+                               {});
   }
 
  private:
   base::test::ScopedFeatureList features_;
 };
+
+constexpr char kConnectComposer[] = R"JS(
+  (async () => {
+    const deadline = performance.now() + 5000;
+    while (!window.magican?.composer && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    if (!window.magican?.composer) return false;
+    window.magican.composer.connect((kind, data) => {
+      if (kind === 'focusRequest') document.body.dataset.focusReason = data;
+    });
+    return true;
+  })()
+)JS";
 
 IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   content::URLDataSource::Add(browser()->GetProfile(),
@@ -125,19 +141,6 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   auto* contents = bar->web_contents();
   ASSERT_TRUE(contents);
   ASSERT_TRUE(content::NavigateToURL(contents, url));
-  constexpr char kConnectComposer[] = R"JS(
-    (async () => {
-      const deadline = performance.now() + 5000;
-      while (!window.magican?.composer && performance.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
-      if (!window.magican?.composer) return false;
-      window.magican.composer.connect((kind, data) => {
-        if (kind === 'focusRequest') document.body.dataset.focusReason = data;
-      });
-      return true;
-    })()
-  )JS";
   ASSERT_EQ(true, content::EvalJs(contents, kConnectComposer));
   ASSERT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
   RunScheduledLayouts();
@@ -189,6 +192,48 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   EXPECT_FALSE(bar->GetVisible());
   ASSERT_EQ(true, content::EvalJs(contents, kConnectComposer));
   EXPECT_TRUE(base::test::RunUntil([&] { return bar->GetVisible(); }));
+}
+
+IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest,
+                       DevModeFollowsTheActiveDocument) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto* page = view->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("about:blank")));
+
+  auto* bar = view->composer_bar_for_testing();
+  ASSERT_TRUE(bar);
+  auto* dock = bar->web_contents();
+  ASSERT_TRUE(dock);
+  ASSERT_TRUE(content::NavigateToURL(
+      dock, GURL("chrome-untrusted://magican-app/composer")));
+  ASSERT_EQ(true, content::EvalJs(dock, kConnectComposer));
+
+  constexpr char kReadPolicy[] = R"JS(
+    window.magican.composer.getState().then(({modePolicy: policy}) =>
+      [policy.allowedModes.join(','), policy.defaultMode,
+       policy.currentMode, policy.studio].join('|'))
+  )JS";
+  EXPECT_EQ("go,do,teach,dev|go|go|false", content::EvalJs(dock, kReadPolicy));
+  EXPECT_EQ("go,dev", content::EvalJs(dock, R"JS(
+    (async () => {
+      const composer = window.magican.composer;
+      const state = await composer.getState();
+      composer.setMode('dev', 'still', 'stale');
+      const refused = (await composer.getState()).modePolicy.currentMode;
+      composer.setMode('dev', 'still', state.tabRevision);
+      const accepted = (await composer.getState()).modePolicy.currentMode;
+      return [refused, accepted].join(',');
+    })()
+  )JS"));
+
+  ASSERT_TRUE(content::NavigateToURL(
+      page, GURL("chrome-untrusted://magican-app/vibe")));
+  EXPECT_EQ("go,dev|dev|dev|true", content::EvalJs(dock, kReadPolicy));
+
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("about:blank")));
+  EXPECT_EQ("go,do,teach,dev|go|go|false", content::EvalJs(dock, kReadPolicy));
 }
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {

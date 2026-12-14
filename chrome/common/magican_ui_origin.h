@@ -30,7 +30,7 @@ inline bool IsPackagedMagicanUiUrl(const GURL& url) {
 }
 
 // Packaged chat belongs to the Composer floor, leaving the side panel
-// available for tools.
+// available for tools. The native Thread panel document host is retired.
 inline bool PackagedMagicanFloorOwnsChat(const GURL& origin) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return IsPackagedMagicanUiUrl(origin) &&
@@ -54,7 +54,18 @@ inline bool IsMagicanDevUiUrl(const GURL& url) {
 
 // Chat belongs to the Composer floor on every host the bar reaches: the
 // packaged app and the development origin. Where the bar is switched off
-// (or the platform has no bar), the legacy panel chat remains.
+// (or the platform has no bar), the floor cannot own chat.
+//
+// AU2.composer.77: the packaged bar-off retirement is deferred, not
+// dropped. BrowserView constructs the Composer only while
+// kMagicanComposerBar is enabled (chrome/browser/ui/views/frame/
+// browser_view.cc), so a packaged window with the flag off has no live
+// bar to receive chat: claiming the floor there would leave capture and
+// reply routes refusing and toasting with no composer behind them — and,
+// since AU1.shell.R5 retired the native Thread panel document host, no
+// panel fallback either. Custody stays with the full Chat page and its
+// in-page composer until the app builds the Composer regardless of the
+// flag; drop the packaged gate here then.
 inline bool MagicanFloorOwnsChat(const GURL& url) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return base::FeatureList::IsEnabled(features::kMagicanComposerBar) &&

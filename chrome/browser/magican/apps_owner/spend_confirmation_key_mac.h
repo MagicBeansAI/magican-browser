@@ -27,7 +27,8 @@ enum class SpendConfirmationKeyError {
 struct SpendConfirmationPublicKey {
   // The lowercase hex SHA-256 of the uncompressed SEC 1 P-256 public point.
   std::string id;
-  std::vector<uint8_t> public_key;
+  // Standard base64 of canonical X.509 SubjectPublicKeyInfo DER (ES256).
+  std::string public_key_spki;
 };
 
 // Browser-process keychain operations. Call on a sequenced MayBlock worker.

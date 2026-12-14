@@ -653,6 +653,15 @@ void LocationBarView::Init() {
     }
     magican_verb_chip_ = AddChildView(std::move(trio));
     UpdateMagicanVerbChip(/*verb_index=*/0, /*announce=*/false);
+
+    // The omnibar carries the same native Star shape as the menu-bar item.
+    // Keep it quiet while idle; focus promotes it to the active accent.
+    auto star = std::make_unique<views::ImageView>(
+        ui::ImageModel::FromVectorIcon(kMagicanStarIcon,
+                                       kColorOmniboxTextDimmed, 14));
+    star->SetCanProcessEventsWithinSubtree(false);
+    star->SetFocusBehavior(View::FocusBehavior::NEVER);
+    magican_star_ = AddChildView(std::move(star));
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -1933,6 +1942,17 @@ void LocationBarView::Layout(PassKey) {
           // DecorationInfo CHECKs max_fraction == 0 when auto_collapse is set.
           /*max_fraction=*/0,
           /*intra_item_padding=*/0, icon_left, magican_verb_chip_);
+    }
+  }
+
+  if (magican_star_) {
+    magican_star_->SetVisible(!composer_active_ &&
+                              !ShouldShowKeywordBubble() && !IsDropLite());
+    if (magican_star_->GetVisible()) {
+      leading_decorations.AddDecoration(
+          vertical_padding, location_height, /*auto_collapse=*/true,
+          /*max_fraction=*/0, /*intra_item_padding=*/4, /*edge_padding=*/0,
+          magican_star_);
     }
   }
 
@@ -3449,7 +3469,8 @@ bool LocationBarView::CanUseMagicanVerbs() const {
          browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
          profile_->IsRegularProfile() && !is_popup_mode_ &&
          !is_full_webui_omnibox_ &&
-         !magican::MagicanSidePanelCoordinator::UsesFloorChat() &&
+         (!magican::MagicanSidePanelCoordinator::UsesFloorChat() ||
+          base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanNativeAutomation);
@@ -3537,6 +3558,10 @@ void LocationBarView::OnOmniboxFocused() {
   // the omnibox is intentional, snapping is better than transitioning here.
   hover_animation_.Reset();
   RefreshBackground();
+  if (magican_star_) {
+    magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
+        kMagicanStarIcon, kColorMagicanDriverAgent, 14));
+  }
 
   // The AI mode page action should only be visible when the omnibox
   // is focused, so if there is a change in focus, refresh the icon.
@@ -3557,6 +3582,10 @@ void LocationBarView::OnOmniboxBlurred() {
     views::FocusRing::Get(this)->Refresh();
   }
   RefreshBackground();
+  if (magican_star_) {
+    magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
+        kMagicanStarIcon, kColorOmniboxTextDimmed, 14));
+  }
 
   // The AI mode page action should only be visible when the omnibox
   // is focused, so if there is a change in focus, refresh the icon.

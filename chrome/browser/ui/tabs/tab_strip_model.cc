@@ -4170,6 +4170,10 @@ int TabStripModel::InsertTabAtImpl(
     const int boundary = IndexOfFirstUserTab();
     index = tab->IsMagicanOwned() ? std::min(index, boundary)
                                   : std::max(index, boundary);
+  } else if (first_insertion && !session_restore) {
+    // A newly-created pinned tab is still an arrival. A tab pinned after it
+    // entered a strip, or restored from a session, keeps its existing pose.
+    magican_arrival = true;
   }
 
   tabs::TabModel* const active_tab_model = GetActiveTabModel();

@@ -154,6 +154,13 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
                       base::OnceCallback<void(bool)> reply);
+// AU1.language.DL34: hand a typed omnibox Do or Teach prompt to this
+// window's Composer floor as a reviewed draft. Never submits a run.
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
