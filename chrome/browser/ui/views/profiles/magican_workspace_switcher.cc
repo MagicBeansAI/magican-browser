@@ -663,12 +663,12 @@ void CreateWorkspaceWindow(
 // sync-profile identity (the engine roster payload grows it in a sibling
 // slice), so the fresh-create path asks the same owner status the scoped
 // Settings sync page reads (settings_ui_service.cc ReadLocalSyncProfile) and
-// matches the profile whose sign_in_binding names this workspace's set and
-// generation. The comparison is the same two-sided proof the Settings tab
-// applies (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
+// matches the profile whose sign_in_binding names this workspace's set.
+// The comparison is the same two-sided proof the Settings tab applies
+// (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
 // the engine's current binding_target and the row's sign_in_binding must both
-// name this workspace's set and generation, so a row left over from a
-// previous workspace generation is not selected. StageFreshSetSync applies
+// name this workspace's sign-in set (never a workspace generation, so every
+// window sharing the set agrees). StageFreshSetSync applies
 // through this Mac's local loopback route, so the chosen row must also list
 // "local" in its members — the membership ReadLocalSyncProfile verifies.
 // Zero or more than one match fails closed: an ambiguous or absent binding
@@ -692,9 +692,8 @@ std::string ResolveFreshSetSyncProfile(
       return false;
     }
     const auto* set = binding->FindString("sign_in_set");
-    const auto* generation = binding->FindString("workspace_generation");
-    return set && *set == workspace.sign_in_set && generation &&
-           *generation == workspace.generation;
+    return set && !workspace.sign_in_set.empty() &&
+           *set == workspace.sign_in_set;
   };
   if (!binding_matches(result->FindDict("binding_target"))) {
     return std::string();

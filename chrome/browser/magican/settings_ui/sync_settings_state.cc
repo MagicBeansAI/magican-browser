@@ -47,26 +47,21 @@ bool CanCreateSyncBrowserProfile(const PrefService* local_state) {
 
 bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
                                  const base::DictValue& profile,
-                                 std::string_view sign_in_set,
-                                 std::string_view generation) {
+                                 std::string_view sign_in_set) {
   const auto matches = [&](const base::DictValue* binding) {
     if (!binding) {
       return false;
     }
     const auto* set = binding->FindString("sign_in_set");
-    const auto* revision = binding->FindString("workspace_generation");
-    return set && *set == sign_in_set && revision && *revision == generation;
+    return set && !sign_in_set.empty() && *set == sign_in_set;
   };
-  return !sign_in_set.empty() && !generation.empty() &&
-         matches(status.FindDict("binding_target")) &&
+  return matches(status.FindDict("binding_target")) &&
          matches(profile.FindDict("sign_in_binding"));
 }
 
 bool HasPairedWorkspaceTabsBinding(const base::DictValue& offer,
                                    std::string_view principal,
-                                   std::string_view workspace,
                                    std::string_view sign_in_set,
-                                   std::string_view generation,
                                    std::string_view profile_id) {
   const auto* binding = offer.FindDict("binding");
   const auto* profile = offer.FindDict("profile");
@@ -76,9 +71,7 @@ bool HasPairedWorkspaceTabsBinding(const base::DictValue& offer,
     return !expected.empty() && value && *value == expected;
   };
   return binding && profile && matches(offer, "principal", principal) &&
-         matches(offer, "workspace_id", workspace) &&
          matches(*binding, "sign_in_set", sign_in_set) &&
-         matches(*binding, "workspace_generation", generation) &&
          matches(*profile, "id", profile_id) &&
          profile->FindBool("confirmed").value_or(false) &&
          profile->FindBool("joined").value_or(false);
