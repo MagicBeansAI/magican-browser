@@ -231,10 +231,13 @@ constexpr char kCreateBridge[] = R"js(
 // Feed-first defines window.magicanHost before this reply, ReadOnly, so a
 // second DefineOwnProperty cannot replace it. Copy the settings or drop-lite
 // methods onto that object and freeze it. The feed-first keys are already
-// there; this copy refreshes them from the browser's Admit result.
+// there; this copy refreshes them from the browser's Admit result, except
+// the welcome focusBar, which the frozen host's native binding keeps.
 bool CopyOntoExistingHost(v8::Local<v8::Context> context,
                           v8::Local<v8::Object> from,
-                          v8::Local<v8::Object> to) {
+                          v8::Local<v8::Object> to,
+                          bool preserve_native_focus_bar) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   v8::Local<v8::Array> names;
   if (!from->GetOwnPropertyNames(context).ToLocal(&names)) {
     return false;
@@ -243,8 +246,24 @@ bool CopyOntoExistingHost(v8::Local<v8::Context> context,
     v8::Local<v8::Value> key;
     v8::Local<v8::Value> value;
     if (!names->Get(context, i).ToLocal(&key) ||
-        !from->Get(context, key).ToLocal(&value) ||
-        !to->Set(context, key, value).FromMaybe(false)) {
+        !from->Get(context, key).ToLocal(&value)) {
+      return false;
+    }
+    if (preserve_native_focus_bar &&
+        key->StrictEquals(gin::StringToV8(isolate, "focusBar"))) {
+      // AU1.shell.F7: the frozen feed-first host already carries the native
+      // focusBar, which admits the whole floor-focus family (feed and chat).
+      // This copy's focusBar re-enters through the Settings document stamp,
+      // which the same-document Feed-to-chat move never restamps, so copying
+      // it would shadow the native binding and the call would be refused
+      // before dispatch. Keep the native one when it is already there.
+      v8::Local<v8::Value> existing;
+      if (to->Get(context, key).ToLocal(&existing) &&
+          existing->IsFunction()) {
+        continue;
+      }
+    }
+    if (!to->Set(context, key, value).FromMaybe(false)) {
       return false;
     }
   }
@@ -433,8 +452,9 @@ void SettingsBindings::Install(bool settings_admitted,
           ->Get(context, gin::StringToV8(isolate, "magicanHost"))
           .ToLocal(&existing) &&
       existing->IsObject()) {
-    if (!CopyOntoExistingHost(context, bridge.As<v8::Object>(),
-                             existing.As<v8::Object>())) {
+    if (!CopyOntoExistingHost(
+            context, bridge.As<v8::Object>(), existing.As<v8::Object>(),
+            /*preserve_native_focus_bar=*/welcome_candidate)) {
       return;
     }
   } else if (!context->Global()

@@ -186,12 +186,12 @@ TEST(SharedSettingsPageUrlTest, FloorFocusAdmitsFeedAndChatFamilyOnly) {
 }
 
 TEST(SharedSettingsPageUrlTest, FeedToChatSameDocumentMoveKeepsFloorAdmission) {
-  // AU1.shell.F7: the packaged app is one document. The settings focusBar
-  // binding installed on /home survives the same-document move to /chat;
-  // the host route's feed admission (IsMagicanFeedPath) refuses there, so
-  // the server falls back to the page admission (IsMagicanFloorFocusPath).
-  // This predicate pair is that fallback gate and must hold on every
-  // post-transition chat path.
+  // AU1.shell.F7: the packaged app is one document. The native feed-first
+  // focusBar survives the Feed install and the same-document move to /chat
+  // (the welcome copy no longer shadows it), so the frozen host keeps an
+  // admission that covers the chat family. The server fallback from the
+  // shadowed-settings route remains as defense; this predicate pair is its
+  // gate and must hold on every post-transition chat path.
   const GURL feed("chrome-untrusted://magican-app/home");
   EXPECT_TRUE(chrome::IsMagicanFeedPath(feed));
   for (const char* chat : {
@@ -201,6 +201,26 @@ TEST(SharedSettingsPageUrlTest, FeedToChatSameDocumentMoveKeepsFloorAdmission) {
     const GURL url(chat);
     EXPECT_FALSE(chrome::IsMagicanFeedPath(url)) << chat;
     EXPECT_TRUE(chrome::IsMagicanFloorFocusPath(url)) << chat;
+  }
+}
+
+TEST(SharedSettingsPageUrlTest,
+     NativeFocusBarCoversEveryPathTheWelcomeShadowServed) {
+  // AU1.shell.F7 r3: the welcome (feed) settings install preserves the
+  // feed-first host's native focusBar instead of overwriting it, which is
+  // only safe because every path the shadowed settings route used to serve
+  // (the feed paths) is also one the native admission admits. Pin that
+  // containment so a future feed-path change cannot silently drop a page
+  // the preserved native binding no longer reaches.
+  for (const char* feed : {
+           "chrome-untrusted://magican-app/home",
+           "chrome-untrusted://magican-app/home/",
+           "chrome-untrusted://magican-app/feed",
+           "chrome-untrusted://magican-app/feed/",
+       }) {
+    const GURL url(feed);
+    EXPECT_TRUE(chrome::IsMagicanFeedPath(url)) << feed;
+    EXPECT_TRUE(chrome::IsMagicanFloorFocusPath(url)) << feed;
   }
 }
 
