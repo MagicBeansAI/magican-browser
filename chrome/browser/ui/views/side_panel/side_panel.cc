@@ -14,6 +14,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/notreached.h"
 #include "base/values.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
@@ -610,6 +611,9 @@ void SidePanel::SetClipToVisibleArea(
 
 void SidePanel::UpdateVisibility(bool should_be_open, bool animate_transition) {
   animate_transition &= ShouldShowAnimation();
+  if (!animate_transition) {
+    content_starting_bounds_.reset();
+  }
   if (should_be_open) {
     state_ = animate_transition && state_ != State::kOpen ? State::kOpening
                                                           : State::kOpen;
@@ -676,7 +680,10 @@ double SidePanel::GetAnimationValueFor(BrowserAnimationSequence which) const {
 bool SidePanel::ShouldShowAnimation() const {
   bool should_show_animations =
       gfx::Animation::ShouldRenderRichAnimation() && !animations_disabled_;
-  return should_show_animations;
+  Profile* profile = browser_view_->GetProfile();
+  return should_show_animations &&
+         (!profile || magican::motion::MotionLevelFor(profile->GetPrefs()) !=
+                          magican::motion::Level::kStill);
 }
 
 void SidePanel::AnnounceResize() {
