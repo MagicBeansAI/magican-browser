@@ -301,31 +301,85 @@ split_tabs::SplitTabVisualData GetWindowOpenSplitTabVisualData(
 }
 
 #if BUILDFLAG(IS_MAC)
+BrowserWindowInterface* WorkspaceNavigationOpener(
+    const NavigateParams& navigation) {
+  if (!navigation.source_contents) {
+    return navigation.browser;
+  }
+  auto* tab =
+      tabs::TabInterface::MaybeGetFromContents(navigation.source_contents);
+  return tab ? tab->GetBrowserWindowInterface() : nullptr;
+}
+
+void CopyWorkspaceNavigationFence(const BrowserInitState& source,
+                                  BrowserWindowCreateParams& destination) {
+  // The new window receives only an inert reference. Restore supplies its
+  // independent native session if the engine verifies the reference.
+  destination.magican_workspace_restore_hint =
+      source.magican_workspace_restore_hint();
+  if (source.magican_workspace_restore_identity()) {
+    destination.magican_workspace_restore_reference =
+        source.magican_workspace_restore_reference();
+  }
+  destination.should_trigger_session_restore = false;
+}
+
 void PreserveWorkspaceForOpenedWindow(const NavigateParams& navigation,
                                       BrowserWindowCreateParams& destination) {
-  const BrowserWindowInterface* opener = navigation.browser;
-  if (navigation.source_contents) {
-    const auto* tab =
-        tabs::TabInterface::MaybeGetFromContents(navigation.source_contents);
-    opener = tab ? tab->GetBrowserWindowInterface() : nullptr;
-  }
+  const auto* opener = WorkspaceNavigationOpener(navigation);
   if (!opener || opener->IsDeleteScheduled() ||
       opener->GetProfile() != navigation.initiating_profile) {
     return;
   }
   const auto* state = BrowserInitState::From(opener);
-  if (!state || state->magican_workspace_restore_hint().empty()) {
-    return;
+  if (state && !state->magican_workspace_restore_hint().empty()) {
+    CopyWorkspaceNavigationFence(*state, destination);
   }
-  // A new window keeps the opener's inert identity and sign-in profile.
-  // Normal windows obtain a fresh native session through workspace restore.
-  destination.magican_workspace_restore_hint =
-      state->magican_workspace_restore_hint();
-  if (state->magican_workspace_restore_identity()) {
-    destination.magican_workspace_restore_reference =
-        state->magican_workspace_restore_reference();
+}
+
+// An empty optional leaves ordinary Chromium fallback in charge. An engaged
+// null result belongs to a fenced Workspace whose tab cannot be opened.
+std::optional<BrowserWindowInterface*> GetWorkspaceTabFallback(
+    const NavigateParams& navigation) {
+  auto* opener = WorkspaceNavigationOpener(navigation);
+  const auto* state = opener ? BrowserInitState::From(opener) : nullptr;
+  if (!state || !state->RequiresMagicanWorkspaceSession()) {
+    return std::nullopt;
   }
-  destination.should_trigger_session_restore = false;
+  Profile* profile = navigation.initiating_profile;
+  if (opener->IsDeleteScheduled() || opener->GetProfile() != profile) {
+    return nullptr;
+  }
+  if (opener->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    return opener;
+  }
+  if (const auto identity = state->magican_workspace_restore_identity()) {
+    BrowserWindowInterface* destination = nullptr;
+    ProfileBrowserCollection::GetForProfile(profile)->ForEach(
+        [&](BrowserWindowInterface* candidate) {
+          const auto* candidate_state = BrowserInitState::From(candidate);
+          if (candidate->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+              candidate->GetProfile() == profile &&
+              !candidate->IsDeleteScheduled() && candidate_state &&
+              candidate_state->magican_workspace_restore_identity() ==
+                  identity) {
+            destination = candidate;
+            return false;
+          }
+          return true;
+        });
+    if (destination) {
+      return destination;
+    }
+  }
+  if (GetBrowserWindowCreationStatusForProfile(*profile) !=
+          BrowserWindowInterface::CreationStatus::kOk ||
+      state->magican_workspace_restore_hint().empty()) {
+    return nullptr;
+  }
+  BrowserWindowCreateParams create(*profile, navigation.user_gesture);
+  CopyWorkspaceNavigationFence(*state, create);
+  return CreateBrowserWindow(std::move(create));
 }
 #endif
 
@@ -387,6 +441,11 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
       if (WindowCanOpenTabs(params)) {
         return {params.browser, -1};
       }
+#if BUILDFLAG(IS_MAC)
+      if (const auto scoped = GetWorkspaceTabFallback(params)) {
+        return {*scoped, -1};
+      }
+#endif
 
       // Find a compatible window and re-execute this command in it. Otherwise
       // re-run with NEW_WINDOW.

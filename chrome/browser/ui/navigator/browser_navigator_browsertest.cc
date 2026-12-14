@@ -595,6 +595,43 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
     }
   }
 }
+
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       WorkspacePopupOpensTabsInItsOwnWorkspace) {
+  auto* profile = browser()->GetProfile();
+  const int personal_tab_count = browser()->GetTabStripModel()->count();
+  BrowserWindowCreateParams popup_params(BrowserWindowInterface::TYPE_POPUP,
+                                        *profile, /*from_user_gesture=*/true);
+  popup_params.should_trigger_session_restore = false;
+  popup_params.magican_workspace_restore_hint = "review";
+  popup_params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"current"})";
+  auto* popup = CreateBrowserWindow(std::move(popup_params));
+  ASSERT_TRUE(popup);
+  chrome::AddTabAt(popup, GURL("about:blank"), -1, /*foreground=*/true);
+  const auto reference =
+      BrowserInitState::From(popup)->magican_workspace_restore_identity();
+  ASSERT_TRUE(reference);
+
+  const GURL url("chrome://dino/");
+  auto* destination = NavigateHelper(
+      url, popup, WindowOpenDisposition::kNewForegroundTab, true);
+  ASSERT_TRUE(destination);
+  EXPECT_NE(destination, popup);
+  EXPECT_NE(destination, browser());
+  EXPECT_EQ(destination->GetType(), BrowserWindowInterface::TYPE_NORMAL);
+  const auto* state = BrowserInitState::From(destination);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+  EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  EXPECT_FALSE(state->create_params().should_trigger_session_restore);
+  EXPECT_EQ(destination,
+            NavigateHelper(GURL("chrome://version/"), popup,
+                           WindowOpenDisposition::kNewForegroundTab, true));
+  EXPECT_EQ(2, destination->GetTabStripModel()->count());
+  EXPECT_EQ(personal_tab_count, browser()->GetTabStripModel()->count());
+  EXPECT_EQ(1, popup->GetTabStripModel()->count());
+}
 #endif
 
 // This test verifies that navigating with WindowOpenDisposition = NEW_POPUP
