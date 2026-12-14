@@ -188,6 +188,15 @@ void ToastService::RegisterToasts() {
                                       ? kAccountCircleIcon
                                       : kAccountCircleChromeRefreshOldIcon,
                                   IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS)
+          .AddActionButton(
+              IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS_SETTINGS,
+              base::BindRepeating([](BrowserWindowInterface* window) {
+                // The same scoped surface chrome::ShowMagicanSettings opens
+                // elsewhere: chrome://magican-settings/ on this window's own
+                // profile, where the sign-in set's sync page drives the
+                // recovery.
+                chrome::ShowMagicanSettings(window);
+              }))
           .AddCloseButton()
           .Build());
   toast_registry_->RegisterToast(

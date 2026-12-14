@@ -46,6 +46,17 @@ inline constexpr char kPairedBookmarkJoinPref[] =
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
 
+// A fresh sign-in set the workspace switcher created from synced data
+// (design profile.html §AU1.profile.PR48): the sync profile the set was
+// created from is recorded in kSyncProfileIdPref, but the first apply still
+// owes a relaunch (the SyncService is built before these prefs exist) and,
+// on a Mac with no sync key for the profile yet, a key made or joined in
+// the scoped Settings sync page. The scoped Settings surface reads this to
+// offer "Sign in again on this Mac" recovery; it clears the pref once the
+// apply has run.
+inline constexpr char kFreshSetApplyPendingPref[] =
+    "magican.sync.fresh_set_apply_pending";
+
 inline constexpr char kRouteLocal[] = "local";
 inline constexpr char kRoutePipe[] = "pipe";
 

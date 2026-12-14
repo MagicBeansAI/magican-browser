@@ -59,5 +59,17 @@ TEST(MagicanSyncPrefsTest, ProfileIdShape) {
   EXPECT_FALSE(IsValidSyncProfileId("xx_0123456789abcdef0123456789abcdef"));
 }
 
+TEST(MagicanSyncPrefsTest, FreshSetApplyPendingDoesNotImplySyncSettings) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // The fresh-create stage (magican_workspace_switcher.cc StageFreshSetSync)
+  // flips this on the new set's profile; on its own it neither turns sync on
+  // nor validates the identity prefs.
+  EXPECT_FALSE(prefs.GetBoolean(kFreshSetApplyPendingPref));
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+  prefs.SetBoolean(kFreshSetApplyPendingPref, true);
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+}
+
 }  // namespace
 }  // namespace magican::sync

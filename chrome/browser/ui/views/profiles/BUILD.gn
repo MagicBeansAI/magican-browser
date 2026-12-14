@@ -33,6 +33,7 @@ if (is_mac) {
     deps = [
       "//chrome/browser:browser_process",
       "//chrome/browser/magican/settings:core",
+      "//chrome/browser/magican/sync:prefs",
       "//chrome/browser/profiles",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",
@@ -47,6 +48,7 @@ if (is_mac) {
       "//chrome/common:magican_ui_origin",
       "//components/prefs",
       "//components/signin/public/identity_manager",
+      "//components/sync/base",
       "//content/public/browser",
       "//ui/base",
       "//ui/events",

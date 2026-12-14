@@ -27,6 +27,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kSyncPreferencesPref, true);
   registry->RegisterDictionaryPref(kPairedBookmarkJoinPref);
   registry->RegisterBooleanPref(kResumePairedBookmarkJoinPref, false);
+  registry->RegisterBooleanPref(kFreshSetApplyPendingPref, false);
 }
 
 bool IsValidSyncProfileId(std::string_view id) {
