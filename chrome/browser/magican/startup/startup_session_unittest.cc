@@ -1362,6 +1362,45 @@ QueueClaimDecision ClaimRow(StartupSession* session,
                                   "studio", navigation_at_send);
 }
 
+TEST_F(FeedFirstSessionTest, WorkspaceParentRequiresTheExpectedScope) {
+  const auto now = base::Time::Now();
+  auto wire = WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'),
+                        "gen-a", "install-1");
+  wire.expiry = now + base::Hours(1);
+  wire.scope = Scope{"ada", "default"};
+  const auto required = wire.scope;
+
+  ASSERT_TRUE(session_->TryStartWorkspaceParentExchange(kProfile));
+  const auto first = session_->attempt_id_for_testing(kProfile);
+  const auto generation = session_->publish_generation_for_testing(kProfile);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, first, generation, 200, CamelHttp(wire),
+                Tag("parent-token"), now, Scope{"other", "default"}),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_FALSE(session_->VerifiedScope(kProfile));
+  EXPECT_FALSE(session_->VerifiedSessionBearerTag(kProfile));
+
+  // The failed candidate did not publish or hold the profile's shared slot.
+  ASSERT_TRUE(session_->TryStartWorkspaceParentExchange(kProfile));
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, session_->attempt_id_for_testing(kProfile),
+                generation, 200, CamelHttp(wire), Tag("parent-token"), now,
+                required),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(session_->VerifiedScope(kProfile), required);
+  EXPECT_TRUE(session_->MatchesSessionBearerTag(kProfile, Tag("parent-token")));
+}
+
+TEST_F(FeedFirstSessionTest, SettledRetirementStillFencesWorkspaceParent) {
+  ASSERT_TRUE(session_->SignOut(Doc(), true));
+  const auto retire = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(retire.started);
+  session_->CompleteRetireFetch(kProfile, retire.retire_post_id, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->TryStartWorkspaceParentExchange(kProfile));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+}
+
 TEST_F(FeedFirstSessionTest, BearerTagFollowsTheAttemptThatSentIt) {
   // This retire is about the tag, not the authority post.
   session_->SetOfflineGrantsForTesting(false);
