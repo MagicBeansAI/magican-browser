@@ -55,6 +55,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
                           base::RepeatingClosure open_notes = {},
                           std::u16string_view toggle_label = {},
                           std::u16string_view stop_label = {});
+  void SetCapturePick(base::RepeatingClosure pick_region);
   void SetCaptureNotesResult(bool opened);
   views::View* strip_view() { return strip_.view(); }
 
@@ -83,6 +84,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   bool capture_paused_ = false;
   base::RepeatingClosure capture_toggle_;
   base::RepeatingClosure capture_stop_;
+  base::RepeatingClosure capture_pick_;
   base::RepeatingClosure capture_open_notes_;
   bool capture_notes_retry_ = false;
   std::u16string capture_toggle_label_;

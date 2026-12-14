@@ -104,6 +104,10 @@ can play without providing playback signals.
 
 ### Consented per-tab audio capture
 
+The Wheel strip names Magican when the current run pauses for the person to
+sign in. The handoff copy points to the current tab and the existing Attention
+confirmation without assigning the wheel to either actor.
+
 On macOS, the active tab's native capture strip shows **Meeting notes** once
 the engine accepts the capture and returns its meeting thread. The action
 offers that thread to the packaged window's Quick Chat. The offer pins the
@@ -114,6 +118,14 @@ button offers **Retry meeting notes**. Pause, Resume and Stop still work
 for the capture. Linux shows the capture controls without the Quick Chat
 action while its browser floor has no matching authority.
 
+
+The macOS capture strip's **Region** action opens the signed screen-region
+picker from the active document in a verified Workspace. The helper reports
+the selected region before it takes an image. The browser rechecks the
+window authority, document and capture instance at selection, before upload
+and before the HUD opens. The HUD's authenticated engine session must belong
+to the same owner and Workspace. The tray's separate Region action keeps
+using its configured session.
 
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear
 drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,

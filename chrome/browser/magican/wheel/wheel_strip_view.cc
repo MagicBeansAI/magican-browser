@@ -417,12 +417,18 @@ WheelStripView::WheelStripView(ActionCallback action)
           base::BindRepeating(&WheelStripView::OnCaptureStop,
                               base::Unretained(this)),
           u"Stop"));
+  capture_pick_ = capture_row_->AddChildView(
+      std::make_unique<views::LabelButton>(
+          base::BindRepeating(&WheelStripView::OnCapturePickRegion,
+                              base::Unretained(this)),
+          u"Region"));
   capture_open_notes_ =
       capture_row_->AddChildView(std::make_unique<views::LabelButton>(
           base::BindRepeating(&WheelStripView::OnCaptureOpenNotes,
                               base::Unretained(this)),
           u"Meeting notes"));
   capture_open_notes_->SetVisible(false);
+  capture_pick_->SetVisible(false);
   capture_toggle_->SetVisible(false);
   capture_stop_->SetVisible(false);
   capture_row_->SetPreferredSize(gfx::Size(0, kStatusStripRowDip));
@@ -635,6 +641,18 @@ void WheelStripView::OnCaptureStop() {
   }
 }
 
+void WheelStripView::SetCapturePick(base::RepeatingClosure pick_region) {
+  pick_region_ = std::move(pick_region);
+  capture_pick_->SetVisible(!pick_region_.is_null());
+}
+
+void WheelStripView::OnCapturePickRegion() {
+  auto callback = pick_region_;
+  if (callback) {
+    callback.Run();
+  }
+}
+
 void WheelStripView::AnnounceCaptureNotesUnavailable() {
   if (capture_row_->GetVisible() && capture_open_notes_->GetVisible()) {
     GetViewAccessibility().AnnounceText(
@@ -677,6 +695,7 @@ void WheelStripView::ApplyColors() {
   capture_scope_->SetEnabledColor(capture_ink);
   capture_toggle_->SetEnabledTextColors(capture_ink);
   capture_stop_->SetEnabledTextColors(capture_ink);
+  capture_pick_->SetEnabledTextColors(capture_ink);
   capture_open_notes_->SetEnabledTextColors(capture_ink);
 }
 

@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/synchronization/atomic_flag.h"
 #include "base/task/task_runner.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
@@ -25,7 +26,8 @@ class CaptureUpload {
 
   void ArmScreenCapture(std::string id,
                         DesktopRouteCallback region_preview = {},
-                        base::RepeatingCallback<bool()> authorize_region = {});
+                        base::RepeatingCallback<bool()> authorize_region = {},
+                        std::optional<ScreenCaptureScope> scope = std::nullopt);
   struct RegionDecision {
     std::string id;
     bool allow;
@@ -47,6 +49,8 @@ class CaptureUpload {
   bool screen_settled_ = false;
   DesktopRouteCallback region_preview_;
   base::RepeatingCallback<bool()> authorize_region_;
+  std::optional<ScreenCaptureScope> region_scope_;
+  scoped_refptr<base::RefCountedData<base::AtomicFlag>> region_cancelled_;
   bool region_selected_ = false;
   bool region_admitted_ = false;
   bool presenting_ = false;

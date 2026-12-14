@@ -22,10 +22,11 @@
 namespace magican::helpers {
 namespace {
 
-void PostScreenCaptureResult(DesktopDutyQueue& queue, std::string id,
+void PostScreenCaptureResult(DesktopDutyQueue &queue, std::string id,
                              std::string lease,
                              std::optional<base::DictValue> staged,
-                             std::string_view error) {
+                             std::string_view error,
+                             base::RepeatingCallback<bool()> authorize = {}) {
   auto body = base::DictValue()
                   .Set("lease", std::move(lease))
                   .Set("request_id", std::move(id))
@@ -35,8 +36,11 @@ void PostScreenCaptureResult(DesktopDutyQueue& queue, std::string id,
   } else {
     body.Set("error", error);
   }
-  queue.Push({"desktop.screen_capture_present", std::move(body),
-              base::TimeTicks::Now() + base::Seconds(3), {}});
+  queue.Push({.method = "desktop.screen_capture_present",
+              .body = std::move(body),
+              .expires = base::TimeTicks::Now() + base::Seconds(3),
+              .reply = {},
+              .authorize_screen_capture = std::move(authorize)});
 }
 
 DesktopRouteReply RegionPreviewUnavailable() {
@@ -80,25 +84,36 @@ void CompleteRegionPreview(scoped_refptr<DesktopDutyQueue> queue,
                                  .Set("height", bitmap.height())});
 }
 
-void Complete(scoped_refptr<DesktopDutyQueue> queue,
-              std::string id,
-              std::string lease,
-              ScreenCaptureStager stage,
-              base::DictValue metadata,
-              std::string encoded,
-              bool present) {
-  if (!queue->connected()) {
+void Complete(scoped_refptr<DesktopDutyQueue> queue, std::string id,
+              std::string lease, ScreenCaptureStager stage,
+              base::DictValue metadata, std::string encoded, bool present,
+              base::RepeatingCallback<bool()> authorize,
+              std::optional<ScreenCaptureScope> scope,
+              base::TimeTicks deadline) {
+  const auto capture_current = [&] {
+    return queue->connected() &&
+           (!scope || (authorize && base::TimeTicks::Now() < deadline &&
+                       authorize.Run() && base::TimeTicks::Now() < deadline));
+  };
+  if (!capture_current()) {
     return;
   }
   std::string bytes;
   std::optional<base::DictValue> staged;
   if (base::Base64Decode(encoded, &bytes) && !bytes.empty() &&
       bytes.size() <= kCaptureMaxBytes) {
-    staged = stage.Run(std::move(metadata), std::move(bytes));
+    if (!capture_current()) {
+      return;
+    }
+    staged = stage.Run(std::move(metadata), std::move(bytes), scope, authorize);
+  }
+  if (!capture_current() || (scope && !staged)) {
+    return;
   }
   if (present) {
     PostScreenCaptureResult(*queue, std::move(id), std::move(lease),
-                            std::move(staged), "screen_staging_failed");
+                            std::move(staged), "screen_staging_failed",
+                            std::move(authorize));
     return;
   }
   base::DictValue payload;
@@ -130,6 +145,11 @@ CaptureUpload::~CaptureUpload() {
 
 void CaptureUpload::RefuseRegionPreview() {
   authorize_region_.Reset();
+  region_scope_.reset();
+  if (region_cancelled_) {
+    region_cancelled_->data.Set();
+    region_cancelled_.reset();
+  }
   region_selected_ = false;
   region_admitted_ = false;
   if (region_preview_) {
@@ -138,14 +158,27 @@ void CaptureUpload::RefuseRegionPreview() {
 }
 
 void CaptureUpload::ArmScreenCapture(
-    std::string id,
-    DesktopRouteCallback region_preview,
-    base::RepeatingCallback<bool()> authorize_region) {
+    std::string id, DesktopRouteCallback region_preview,
+    base::RepeatingCallback<bool()> authorize_region,
+    std::optional<ScreenCaptureScope> scope) {
   RefuseRegionPreview();
   region_preview_ = std::move(region_preview);
   authorize_region_ = std::move(authorize_region);
+  region_scope_ = std::move(scope);
   screen_id_ = std::move(id);
   screen_deadline_ = base::TimeTicks::Now() + base::Minutes(2);
+  if (region_scope_) {
+    region_cancelled_ =
+        base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>();
+    authorize_region_ = base::BindRepeating(
+        [](scoped_refptr<base::RefCountedData<base::AtomicFlag>> cancelled,
+           base::TimeTicks deadline, base::RepeatingCallback<bool()> check) {
+          return !cancelled->data.IsSet() &&
+                 base::TimeTicks::Now() < deadline && check && check.Run() &&
+                 !cancelled->data.IsSet() && base::TimeTicks::Now() < deadline;
+        },
+        region_cancelled_, screen_deadline_, std::move(authorize_region_));
+  }
   screen_settled_ = false;
   if (presenting_) {
     id_.clear();
@@ -156,11 +189,11 @@ void CaptureUpload::ArmScreenCapture(
 
 std::optional<CaptureUpload::RegionDecision>
 CaptureUpload::NextRegionDecision() {
-  if (!region_preview_) {
+  if ((!region_preview_ && !region_scope_) || screen_settled_) {
     return std::nullopt;
   }
-  if (!authorize_region_ || !authorize_region_.Run() ||
-      base::TimeTicks::Now() >= screen_deadline_) {
+  if (!authorize_region_ || base::TimeTicks::Now() >= screen_deadline_ ||
+      !authorize_region_.Run() || base::TimeTicks::Now() >= screen_deadline_) {
     RegionDecision decision{std::exchange(screen_id_, {}), false};
     if (presenting_) {
       id_.clear();
@@ -180,7 +213,8 @@ CaptureUpload::NextRegionDecision() {
 void CaptureUpload::OnRegionSelected(const base::DictValue& payload) {
   const auto* id = payload.FindString("capture_id");
   const auto* lease = payload.FindString("lease");
-  if (region_preview_ && id && *id == screen_id_ && lease && *lease == lease_) {
+  if ((region_preview_ || region_scope_) && id && *id == screen_id_ && lease &&
+      *lease == lease_) {
     region_selected_ = true;
   }
 }
@@ -205,7 +239,7 @@ void CaptureUpload::OnScreenCaptureFailure(const base::DictValue& payload) {
     return;
   }
   screen_settled_ = true;
-  if (region_preview_) {
+  if (region_preview_ || region_scope_) {
     screen_id_.clear();
     if (presenting_) {
       id_.clear();
@@ -239,8 +273,9 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
   const auto now = base::TimeTicks::Now();
   if (present &&
       (*id != screen_id_ || screen_settled_ || now >= screen_deadline_ ||
-       (region_preview_ && (!region_admitted_ || !authorize_region_ ||
-                            !authorize_region_.Run())))) {
+       ((region_preview_ || region_scope_) &&
+        (!region_admitted_ || !authorize_region_ || !authorize_region_.Run() ||
+         base::TimeTicks::Now() >= screen_deadline_)))) {
     return;
   }
   if (!id_.empty() && now >= expires_) {
@@ -291,12 +326,18 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
     }
     return;
   }
+  // Keep the scoped authority alive on the staging worker. A different
+  // capture request must not inherit this image or its admission.
+  auto scope = present ? std::exchange(region_scope_, {}) : std::nullopt;
+  auto authorize = scope ? std::exchange(authorize_region_, {})
+                         : base::RepeatingCallback<bool()>();
   // The engine round trip must not hold up helper heartbeats and voice.
   staging_runner_->PostTask(
       FROM_HERE,
       base::BindOnce(&Complete, queue_, std::exchange(id_, {}), lease_, stage_,
                      std::exchange(metadata_, {}), std::exchange(base64_, {}),
-                     present));
+                     present, std::move(authorize), std::move(scope),
+                     screen_deadline_));
 }
 
 }  // namespace magican::helpers

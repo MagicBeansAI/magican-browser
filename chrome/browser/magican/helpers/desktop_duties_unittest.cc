@@ -705,9 +705,13 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
   const std::string hud(queue->HudLease());
-  const auto stage = base::BindRepeating(
-      [](base::DictValue metadata, std::string bytes)
-          -> std::optional<base::DictValue> {
+  const auto stage =
+      base::BindRepeating([](base::DictValue metadata, std::string bytes,
+                             const std::optional<ScreenCaptureScope> &scope,
+                             base::RepeatingCallback<bool()> authorize)
+                              -> std::optional<base::DictValue> {
+        EXPECT_FALSE(scope);
+        EXPECT_FALSE(authorize);
         return std::move(metadata).Set("session_id", std::move(bytes));
       });
   CaptureUpload upload(queue, stage, hud, staging);
@@ -746,6 +750,50 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   ASSERT_TRUE(request_id);
   EXPECT_EQ(older, *request_id);
   EXPECT_FALSE(upload.TakeScreenCaptureResult(*request_id));
+}
+
+TEST(DesktopDutiesTest, ScopedRegionRequiresSelectionAndLiveCustodyAtStaging) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  const std::string hud(queue->HudLease());
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  bool current = true;
+  bool staged = false;
+  CaptureUpload upload(
+      queue,
+      base::BindLambdaForTesting([&](base::DictValue, std::string,
+                                     const std::optional<ScreenCaptureScope> &,
+                                     base::RepeatingCallback<bool()>)
+                                     -> std::optional<base::DictValue> {
+        staged = true;
+        return base::DictValue();
+      }),
+      hud, staging);
+  upload.ArmScreenCapture(id, {},
+                          base::BindLambdaForTesting([&] { return current; }),
+                          ScreenCaptureScope{"owner", "workspace"});
+  const auto chunk = base::DictValue()
+                         .Set("lease", hud)
+                         .Set("capture_id", id)
+                         .Set("offset", 0)
+                         .Set("done", true)
+                         .Set("base64", "cG5n")
+                         .Set("metadata", base::DictValue());
+  upload.OnChunk(chunk, /*present=*/true);
+  EXPECT_FALSE(staging->HasPendingTask());
+
+  upload.OnRegionSelected(
+      base::DictValue().Set("lease", hud).Set("capture_id", id));
+  const auto decision = upload.NextRegionDecision();
+  ASSERT_TRUE(decision);
+  EXPECT_TRUE(decision->allow);
+  EXPECT_EQ(id, decision->id);
+  upload.OnChunk(chunk, /*present=*/true);
+  ASSERT_TRUE(staging->HasPendingTask());
+  current = false;
+  staging->RunPendingTasks();
+  EXPECT_FALSE(staged);
+  EXPECT_FALSE(queue->Take());
 }
 
 base::ListValue Inbox(std::string_view correlation) {
