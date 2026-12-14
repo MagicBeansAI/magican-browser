@@ -179,9 +179,15 @@ field. The helper admits key only while a Tutor or Stage lease is visible,
 the blackboard is closed, a card rectangle is published and the pointer is
 on that card. A later click elsewhere on the page, the field being removed
 or disabled, the card rectangle clearing, the panel losing key, or hiding
-returns keyboard focus. At the checkpoint, type an answer and press Enter.
-Type a wrong answer and click Check. Then click the desktop and confirm that
-keys go back to the previous app.
+returns keyboard focus. So does Tab or Shift+Tab once focus settles off the
+card. Focus on Check or another control on the card keeps it. While a
+pointer is down, the finished click decides, so the panel is not reordered
+mid-click. At the checkpoint, type an answer and press Enter. Type a wrong
+answer and click Check. Then click the desktop and confirm that keys go back
+to the previous app. Click the field again, press Tab to Check and confirm
+Enter still answers. Then press Tab until focus leaves the card, type, and
+confirm the keys reach the previous app. Repeat from the field with
+Shift+Tab, past the close button.
 
 The signed Assist document asks the browser for workspace personalities when
 its menu opens. Save to Notes sends a native selection ID. The helper looks up

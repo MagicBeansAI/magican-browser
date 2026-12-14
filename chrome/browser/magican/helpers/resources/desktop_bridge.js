@@ -101,19 +101,73 @@
     // The Draw panel is click-through and does not take keys. A trusted click
     // on an editable field on the card (the Test me answer) borrows keyboard
     // focus. A finished click anywhere else, or the field going away, returns
-    // it. Tab to Check keeps it, so Enter still answers. There is no focusout
-    // hook: releasing on mousedown would reorder the panel mid-click.
+    // it. Tab to Check or another control on the card keeps it, so Enter
+    // still answers. Tab or Shift+Tab off the card returns it once focus
+    // settles there. While a pointer is down the click decides instead:
+    // releasing on mousedown would reorder the panel mid-click.
     const isTextField = target => target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLInputElement && target.type === 'text');
     let editingField = null;
+    let editingCard = null;
+    let pointerDown = false;
+    // Focus left the card during a press that may end without a click.
+    let leftDuringPress = false;
     const setTextInput = field => {
       editingField = field;
+      editingCard = field ? (field.closest('.inline-check') ?? field.form ??
+                             field.parentElement) :
+                            null;
       void invoke('set_draw_text_input', {editing: field !== null})
           .catch(() => {});
     };
+    const onCard = node => node instanceof Node && editingCard !== null &&
+        editingCard.contains(node);
+    const releaseIfFocusLeftCard = () => {
+      if (editingField && !pointerDown && !onCard(document.activeElement)) {
+        setTextInput(null);
+      }
+    };
+    document.addEventListener('pointerdown', event => {
+      if (event.isTrusted) {
+        pointerDown = true;
+      }
+    }, {capture: true});
+    const pointerFinished = () => {
+      if (!pointerDown) {
+        return;
+      }
+      // The click, if any, is delivered before this runs.
+      setTimeout(() => {
+        pointerDown = false;
+        if (leftDuringPress) {
+          leftDuringPress = false;
+          releaseIfFocusLeftCard();
+        }
+      }, 0);
+    };
+    document.addEventListener('pointerup', pointerFinished, {capture: true});
+    document.addEventListener(
+        'pointercancel', pointerFinished, {capture: true});
+    // A panel hidden mid-press may never see the pointer come up.
+    window.addEventListener('blur', pointerFinished);
+    document.addEventListener('focusout', event => {
+      if (!editingField || !onCard(event.target) ||
+          onCard(event.relatedTarget)) {
+        return;
+      }
+      if (pointerDown) {
+        leftDuringPress = true;
+      } else if (event.relatedTarget instanceof Node) {
+        setTextInput(null);
+      } else {
+        // Focus may be between elements. Decide once it settles.
+        setTimeout(releaseIfFocusLeftCard, 0);
+      }
+    }, {capture: true});
     document.addEventListener('click', event => {
       if (event.isTrusted) {
         const target = event.target;
+        leftDuringPress = false;
         setTextInput(
             isTextField(target) && !target.disabled && !target.readOnly ?
                 target :
