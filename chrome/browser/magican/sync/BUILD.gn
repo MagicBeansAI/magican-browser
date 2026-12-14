@@ -116,6 +116,7 @@ source_set("unit_tests") {
     "magican_sync_cycle_reporter_unittest.cc",
     "magican_sync_endpoint_unittest.cc",
     "magican_sync_key_unittest.cc",
+    "magican_sync_passphrase_unittest.cc",
     "magican_sync_prefs_unittest.cc",
   ]
   deps = [

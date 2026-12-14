@@ -124,6 +124,18 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
         !settings->IsPassphraseRequired();
     const auto& prefs = *profile_->GetPrefs();
+    if (prefs.GetBoolean(kFreshSetApplyPendingPref) &&
+        FreshSetApplyConfirmed(passphrase_type,
+                               settings->IsPassphraseRequired(),
+                               service_->IsEngineInitialized())) {
+      // The owed fresh-set apply (kFreshSetApplyPendingPref) has landed: the
+      // initialized transport for the staged identity reports the custom
+      // passphrase in use and not required, so the key on this Mac decrypts
+      // the hub's Nigori and the selected types are applying. Drop the
+      // notice pref here so the scoped Settings surface stops offering
+      // recovery, and a later relaunch does not re-show it.
+      profile_->GetPrefs()->ClearPref(kFreshSetApplyPendingPref);
+    }
     syncer::UserSelectableTypeSet types;
     if (decrypted) {
       const auto& pending = prefs.GetDict(kPairedBookmarkJoinPref);
@@ -243,6 +255,19 @@ void NotifyKeyChanged(base::WeakPtr<Profile> profile) {
 }
 
 }  // namespace
+
+bool FreshSetApplyConfirmed(
+    std::optional<syncer::PassphraseType> passphrase_type,
+    bool passphrase_required,
+    bool engine_initialized) {
+  // Only the initialized transport for the staged identity confirms the
+  // apply. During initialization GetPassphraseType() reads the cached
+  // preference and IsPassphraseRequired() is false (kUnknownDuring-
+  // Initialization), so a cached custom type must not count yet.
+  return engine_initialized &&
+         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
+         !passphrase_required;
+}
 
 void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service) {
   std::optional<SyncSettings> settings = ReadSyncSettings(*profile.GetPrefs());
