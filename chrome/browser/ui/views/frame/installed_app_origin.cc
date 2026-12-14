@@ -64,6 +64,7 @@
 namespace magican {
 namespace {
 
+using startup::WindowScopeAuthority;
 using startup::WorkspaceWindowSession;
 constexpr std::string_view kHostPrefix = "magican-install-";
 constexpr std::string_view kAppPath = "/api/magician/v2/apps/installations/";
@@ -246,6 +247,42 @@ std::optional<std::string> ReadResultView(const WorkspaceWindowSession& session,
   return html;
 }
 
+struct PersonalAppLogin {
+  startup::CustodyOwner owner;
+  startup::CustodyTicket ticket;
+  startup::Scope scope;
+};
+
+struct PreparedAppLaunch {
+  scoped_refptr<WorkspaceWindowSession> session;
+  InstallationLaunch launch;
+};
+
+std::optional<PreparedAppLaunch> PrepareAppLaunch(
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::optional<PersonalAppLogin> personal,
+    std::string installation_id,
+    std::string route,
+    bool scripted) {
+  if (personal) {
+    auto roster = startup::ReadWorkspaceRoster(std::move(personal->owner),
+                                               std::move(personal->ticket));
+    if (!roster || roster->login_scope != personal->scope) {
+      return std::nullopt;
+    }
+    session =
+        startup::MintWorkspaceWindowSession(std::move(*roster), "default");
+  }
+  if (!session) {
+    return std::nullopt;
+  }
+  auto launch = ReadLaunch(*session, installation_id, route, scripted);
+  if (!launch) {
+    return std::nullopt;
+  }
+  return PreparedAppLaunch{std::move(session), std::move(*launch)};
+}
+
 class AppTab final : public content::WebContentsObserver,
                      public content::WebContentsUserData<AppTab> {
  public:
@@ -255,7 +292,7 @@ class AppTab final : public content::WebContentsObserver,
            (pending ? pending->GetURL() == url
                     : web_contents()->GetLastCommittedURL() == url) &&
            owner_ && session_->current() && !owner_->IsDeleteScheduled() &&
-           startup::WorkspaceSessionForWindow(*owner_) == session_ &&
+           startup::LiveWindowScope(*owner_) == authority_ &&
            owner_->GetTabStripModel()->GetIndexOfWebContents(web_contents()) !=
                TabStripModel::kNoTab &&
            !NoAiTab(web_contents());
@@ -323,16 +360,19 @@ class AppTab final : public content::WebContentsObserver,
   AppTab(content::WebContents* contents,
          base::WeakPtr<BrowserWindowInterface> owner,
          scoped_refptr<WorkspaceWindowSession> session,
-         InstallationLaunch launch)
+         InstallationLaunch launch,
+         WindowScopeAuthority authority)
       : content::WebContentsObserver(contents),
         content::WebContentsUserData<AppTab>(*contents),
         owner_(std::move(owner)),
         session_(std::move(session)),
-        launch_(std::move(launch)) {}
+        launch_(std::move(launch)),
+        authority_(std::move(authority)) {}
 
   const base::WeakPtr<BrowserWindowInterface> owner_;
   const scoped_refptr<WorkspaceWindowSession> session_;
   const InstallationLaunch launch_;
+  const WindowScopeAuthority authority_;
   bool retired_ = false;
   content::WeakDocumentPtr scripted_document_;
   GURL scripted_entry_;
@@ -1053,45 +1093,59 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               std::string installation_id,
                               std::string app_route,
                               bool scripted) {
-  auto session = startup::WorkspaceSessionForWindow(owner);
   auto* frame = source.AsRenderFrameHostIfValid();
   auto* contents =
       frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
-  if (!session || !ValidInstallationId(installation_id) ||
-      !ValidAppRoute(app_route) || !owner.GetProfile()->IsRegularProfile() ||
-      !owner.IsActive() || !frame || !frame->IsActive() || !contents ||
-      NoAiTab(contents) || !frame->ConsumeTransientUserActivation()) {
+  if (!ValidInstallationId(installation_id) || !ValidAppRoute(app_route) ||
+      !owner.GetProfile()->IsRegularProfile() || !owner.IsActive() || !frame ||
+      !frame->IsActive() || frame->GetBrowserContext() != owner.GetProfile() ||
+      !contents || NoAiTab(contents)) {
     return;
   }
+  auto authority = startup::LiveWindowScope(owner);
+  if (!authority ||
+      (!authority->workspace_session &&
+       authority->scope.workspace != "default") ||
+      !frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+  // A tagged workspace always uses its own session. An ordinary signed-in
+  // Personal window instead mints a native default-workspace session for this
+  // app tab without changing the window's own startup credential.
+  std::optional<PersonalAppLogin> personal;
+  if (!authority->workspace_session) {
+    auto login_owner = startup::MakeCustodyOwner(owner.GetProfile()->GetPath());
+    auto ticket = startup::ObserveCustody(login_owner);
+    personal = PersonalAppLogin{std::move(login_owner), std::move(ticket),
+                                authority->scope};
+  }
+  auto prepare = base::BindOnce(&PrepareAppLaunch, authority->workspace_session,
+                                std::move(personal), std::move(installation_id),
+                                std::move(app_route), scripted);
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(
-          [](scoped_refptr<WorkspaceWindowSession> session, std::string id,
-             std::string route, bool scripted) {
-            return ReadLaunch(*session, id, route, scripted);
-          },
-          session, std::move(installation_id), std::move(app_route), scripted),
+      std::move(prepare),
       base::BindOnce(
           [](base::WeakPtr<BrowserWindowInterface> owner,
-             content::WeakDocumentPtr source,
-             scoped_refptr<WorkspaceWindowSession> session,
-             std::optional<InstallationLaunch> launch) {
+             content::WeakDocumentPtr source, WindowScopeAuthority authority,
+             std::optional<PreparedAppLaunch> prepared) {
             auto* frame = source.AsRenderFrameHostIfValid();
             if (!owner || !owner->IsActive() || owner->IsDeleteScheduled() ||
-                !frame || !frame->IsActive() || !launch ||
+                !frame || !frame->IsActive() || !prepared ||
                 NoAiTab(content::WebContents::FromRenderFrameHost(frame)) ||
-                startup::WorkspaceSessionForWindow(*owner) != session ||
-                !EnsureOrigin(launch->url)) {
+                !prepared->session->current() ||
+                startup::LiveWindowScope(*owner) != authority ||
+                !EnsureOrigin(prepared->launch.url)) {
               return;
             }
             auto* tabs = owner->GetTabStripModel();
             for (int index = 0; index < tabs->count(); ++index) {
               if (auto* app =
                       AppTab::FromWebContents(tabs->GetWebContentsAt(index));
-                  app && app->Current(launch->url) &&
-                  app->launch() == *launch) {
+                  app && app->Current(prepared->launch.url) &&
+                  app->launch() == prepared->launch) {
                 tabs->ActivateTabAt(index);
                 return;
               }
@@ -1099,9 +1153,10 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
             auto contents = content::WebContents::Create(
                 content::WebContents::CreateParams(owner->GetProfile()));
             auto weak_contents = contents->GetWeakPtr();
-            const GURL url = launch->url;
+            const GURL url = prepared->launch.url;
             AppTab::CreateForWebContents(
-                contents.get(), owner, std::move(session), std::move(*launch));
+                contents.get(), owner, std::move(prepared->session),
+                std::move(prepared->launch), std::move(authority));
             tabs->AppendWebContents(std::move(contents), /*foreground=*/true);
             if (weak_contents) {
               weak_contents->GetController().LoadURL(
@@ -1109,7 +1164,7 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                   std::string());
             }
           },
-          owner.GetWeakPtr(), std::move(source), session));
+          owner.GetWeakPtr(), std::move(source), std::move(*authority)));
 }
 
 void BindInstalledAppScriptedHost(
