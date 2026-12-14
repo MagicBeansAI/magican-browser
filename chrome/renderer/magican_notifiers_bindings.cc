@@ -124,6 +124,9 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
+      listenToTab(revision) {
+        if (Number.isSafeInteger(revision)) invoke('listenToTab', revision);
+      },
       setRunsAttention(revision, active) {
         if (Number.isSafeInteger(revision) && revision >= 0 &&
             revision <= 0xffffffff && typeof active === 'boolean') {
@@ -362,6 +365,11 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
     }
+  } else if (method == "listenToTab") {
+    uint32_t revision;
+    if (args->GetNext(&revision)) {
+      host_->ListenToTab(revision);
+    }
   } else if (method == "setRunsAttention") {
     uint32_t revision;
     bool active;
@@ -399,6 +407,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
   state.Set("startupPeerExpected", geometry->startup_peer_expected);
   state.Set("workspaceEarAvailable", geometry->workspace_ear_available);
+  state.Set("earAvailable", geometry->ear_available);
   if (geometry->current_run_id) {
     state.Set("currentRunId", *geometry->current_run_id);
   }

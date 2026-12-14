@@ -2475,7 +2475,7 @@ void ComposerDocument::FinishPageContext(
     current_offers.emplace(
         id, OfferedContextTab{token, frame->GetWeakDocumentPtr(), url});
     other_tabs.push_back(mojom::ComposerContextTab::New(
-        token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
+        token, url.spec(), base::UTF16ToUTF8(source->GetTitle()), id));
   };
 
   // The floating panel has no browser tab strip. Its context menu offers the
@@ -3090,6 +3090,11 @@ void ComposerDocument::ReadCapturedAsk(const std::string& id,
           mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
       return;
     }
+    // The original capture has been invalidated or its source is no longer
+    // the active page. It cannot be read under this action again: release its
+    // retained lease so a fresh Ask can be offered. Never substitute the new
+    // page or clear the user's draft.
+    ReleaseCapturedAsk();
   }
 #endif
   std::move(reply).Run(nullptr);

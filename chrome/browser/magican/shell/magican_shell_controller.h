@@ -98,6 +98,7 @@ class MagicanShellController : public ProfileManagerObserver,
 #endif
   bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
+  void AddVoiceChordMapping(base::DictValue& mapping) const;
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
   // Launch Services. Opens it now when the shell has its profile; during
@@ -174,6 +175,9 @@ class MagicanShellController : public ProfileManagerObserver,
 #if BUILDFLAG(IS_MAC)
   void ApplySavedComposerShortcut(std::optional<ui::Accelerator> accelerator,
                                   bool recording);
+  void ApplySavedVoiceChords(std::optional<ui::Accelerator> voice_note,
+                             std::optional<ui::Accelerator> live_ptt);
+  void OnVoiceNoteChord();
 #endif
 
   // Pins `profile` (the first regular profile, as C2 pins its automation
@@ -378,6 +382,10 @@ class MagicanShellController : public ProfileManagerObserver,
 
   PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
+  std::unique_ptr<HotkeyRegistrar> voice_note_registrar_;
+  ui::Accelerator voice_note_chord_;
+  bool voice_note_dictating_ = false;
+  bool voice_note_conflict_ = false;
 
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
       profile_manager_observation_{this};
@@ -403,6 +411,7 @@ bool OpenOrbTool(helpers::DesktopOrbTool tool);
 bool CanOpenNotchRuns(const Profile* launch_profile);
 bool OpenNotchRuns(const Profile* launch_profile);
 void AddComposerShortcutMapping(base::DictValue& mapping);
+void AddVoiceChordMapping(base::DictValue& mapping);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
 // helper, which forwards the notify overlay's set_pending_approval_count.

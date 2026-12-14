@@ -47,6 +47,10 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
+  void SetCaptureControlsWithLabel(bool paused,
+                                   base::RepeatingClosure toggle,
+                                   base::RepeatingClosure stop,
+                                   std::u16string_view toggle_label);
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
