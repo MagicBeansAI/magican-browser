@@ -1072,10 +1072,16 @@ void MagicanNotifiersView::DismissWithoutRestoringFocus() {
   SendCommand(mojom::NotifiersCommand::kDismiss);
 }
 
-void MagicanNotifiersView::Load() {
+void MagicanNotifiersView::Load(
+    [[maybe_unused]] BrowserWindowInterface* browser) {
   const GURL url(kNotifiersUrl);
   auto* contents = GetWebContents(url);
   NotifiersContents::CreateForWebContents(contents, weak_factory_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC)
+  if (browser) {
+    startup::RegisterWorkspaceHostedView(*contents, *browser);
+  }
+#endif
   contents->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   LoadInitialURL(url);
 }

@@ -15,11 +15,15 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#endif
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -374,6 +378,10 @@ void MagicanSelectionControls::ShowResult() {
                          .Resolve(browser_ui::kEverydayMagicSelectionPath);
     auto* chip_contents = view->GetWebContents(url);
     browser_ui::MarkEverydayMagicSelection(*chip_contents);
+#if BUILDFLAG(IS_MAC)
+    startup::RegisterWorkspaceHostedView(*chip_contents,
+                                         *browser_view_->browser());
+#endif
     views::WebContentsSetBackgroundColor::CreateForWebContentsWithColor(
         chip_contents, SK_ColorTRANSPARENT);
     Observe(chip_contents);
