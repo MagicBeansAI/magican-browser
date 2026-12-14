@@ -160,6 +160,9 @@ class MagicanNotifiersView : public views::WebView,
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
   bool sheet_backdrop_ = false;
+  // One-shot fallback navigation admitted when a native Runs/Ear command
+  // cannot be consumed by the overlay (for example, startup still connecting).
+  bool command_navigation_allowed_ = false;
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;

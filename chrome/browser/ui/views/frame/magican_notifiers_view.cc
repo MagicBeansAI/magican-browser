@@ -1129,7 +1129,9 @@ void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
     return;
   }
   const GURL destination = NotifierDestination(path);
-  if (destination.is_valid() && frame.ConsumeTransientUserActivation() &&
+  const bool command_navigation = std::exchange(command_navigation_allowed_, false);
+  if (destination.is_valid() &&
+      (frame.ConsumeTransientUserActivation() || command_navigation) &&
       open_app_path_.Run(destination)) {
     DismissWithoutRestoringFocus();
   }
@@ -1264,6 +1266,10 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
+  if (command == mojom::NotifiersCommand::kOpenRuns ||
+      command == mojom::NotifiersCommand::kOpenEar) {
+    command_navigation_allowed_ = true;
+  }
   if (focus_on_report_ && GetFocusManager()) {
     auto* focused = GetFocusManager()->GetFocusedView();
     if (!focused || !Contains(focused)) {
