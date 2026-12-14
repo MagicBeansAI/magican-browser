@@ -949,7 +949,15 @@ void WheelChipView::StartHaloPulse() {
   if (driver_ != WheelDriver::kNeedsYou || !GetWidget()) {
     return;
   }
-  // The one halo path. No loop for a saved Still, for OS reduced motion
+  // A saved Still is observable: SetMotionLevel calls UpdateHalo again when
+  // the preference changes. Do not wake a timer for a static ring.
+  if (motion_level_ == motion::Level::kStill) {
+    halo_pause_.Stop();
+    halo_.Stop();
+    RepaintHost();
+    return;
+  }
+  // The one halo path. No loop for OS reduced motion
   // when no level was pushed, or while the halo is out
   // of sight (hidden tab, occluded or minimized window): no frames, only a
   // timer that looks again a few periods later. A saved Full keeps the
