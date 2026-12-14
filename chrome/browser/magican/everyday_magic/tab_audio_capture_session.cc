@@ -322,6 +322,21 @@ void TabAudioCaptureSession::FlushChunks() {
       kMaxChunkResponseBytes);
 }
 
+std::optional<std::pair<std::string, std::string>>
+TabAudioCaptureSession::ActiveMeeting() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!IsActive() || session_id_.empty() || thread_id_.empty() || !service_) {
+    return std::nullopt;
+  }
+  const auto caller = service_->CaptureCaller();
+  if (!caller || caller->origin != meeting_engine_ ||
+      caller->principal != meeting_principal_ ||
+      caller->workspace != meeting_workspace_) {
+    return std::nullopt;
+  }
+  return std::make_pair(session_id_, thread_id_);
+}
+
 void TabAudioCaptureSession::StartMeetingSession() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   auto caller = service_ ? service_->CaptureCaller() : std::nullopt;
@@ -331,6 +346,9 @@ void TabAudioCaptureSession::StartMeetingSession() {
     return;
   }
   base::DictValue body;
+  meeting_engine_ = caller->origin;
+  meeting_principal_ = caller->principal;
+  meeting_workspace_ = caller->workspace;
   body.Set("capture", "client");
   body.Set("url", page_url_.spec());
   body.Set("title", title_);
@@ -389,10 +407,16 @@ void TabAudioCaptureSession::OnMeetingStarted(
   }
   session_id_ = *session_id;
   upload_token_ = *upload_token;
+  const auto* thread = parsed->FindString("thread_id");
+  if (thread && thread->starts_with("meeting-") && thread->size() <= 512 &&
+      std::ranges::all_of(*thread,
+                          [](char ch) { return ch > ' ' && ch < 127; })) {
+    thread_id_ = *thread;
+  }
   if (state_ == State::kStarting) {
     state_ = State::kRecording;
-    on_state_.Run(state_);
   }
+  on_state_.Run(state_);
   if (state_ == State::kPaused) {
     PostControl("pause");
   } else {

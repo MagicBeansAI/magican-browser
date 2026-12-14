@@ -804,6 +804,11 @@ bool EmTabHelper::IsTabAudioCapturing() const {
   return tab_audio_ && tab_audio_->IsActive();
 }
 
+std::optional<std::pair<std::string, std::string>>
+EmTabHelper::ActiveTabAudioMeeting() const {
+  return tab_audio_ ? tab_audio_->ActiveMeeting() : std::nullopt;
+}
+
 bool EmTabHelper::CanControlBackgroundTabAudio() const {
   auto* contents = web_contents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;

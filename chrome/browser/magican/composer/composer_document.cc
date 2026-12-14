@@ -199,6 +199,12 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                bool,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               base::RepeatingCallback<bool()>,
+                               base::OnceCallback<void(bool)>)>
+      offer_meeting_quick_chat;
+  base::RepeatingClosure revalidate_meeting_quick_chat;
   base::RepeatingCallback<void(content::WebContents&,
                                uint64_t,
                                base::OnceCallback<void(bool)>)>
@@ -853,7 +859,13 @@ class ComposerDocument final
       bool consume_activation,
       bool browser_chrome_draft,
       const std::optional<startup::WindowScopeAuthority>& capture_scope,
-      base::OnceCallback<void(bool)> reply);
+      base::OnceCallback<void(bool)> reply,
+      base::RepeatingCallback<bool()> capture_current = {});
+  void BeginMeetingQuickChat(content::RenderFrameHost& source,
+                             const std::string& thread_id,
+                             base::RepeatingCallback<bool()> capture_current,
+                             base::OnceCallback<void(bool)> reply);
+  void RevalidateNativeMeetingQuickChat();
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1085,6 +1097,8 @@ class ComposerDocument final
     std::optional<uint64_t> ask_capture_request;
     std::optional<GURL> studio_draft_url = std::nullopt;
     bool studio_draft_reserved = false;
+    bool from_browser_chrome = false;
+    base::RepeatingCallback<bool()> capture_current;
   };
   struct CapturedAsk {
     std::string id;
@@ -1352,6 +1366,11 @@ void ComposerDocument::SetClient(
                                            /*browser_chrome_draft=*/false);
         },
         weak_factory_.GetWeakPtr());
+    session->offer_meeting_quick_chat = base::BindRepeating(
+        &ComposerDocument::BeginMeetingQuickChat, weak_factory_.GetWeakPtr());
+    session->revalidate_meeting_quick_chat =
+        base::BindRepeating(&ComposerDocument::RevalidateNativeMeetingQuickChat,
+                            weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->offer_dictated_draft = base::BindRepeating(
@@ -1516,6 +1535,9 @@ void ComposerDocument::DisconnectClient() {
     session->glance.Reset();
     session->runs_attention.Reset();
     session->select_conversation.Reset();
+    session->offer_meeting_quick_chat.Reset();
+    session->offer_dictated_draft.Reset();
+    session->revalidate_meeting_quick_chat.Reset();
     session->offer_captured_ask.Reset();
     session->offer_omnibox_draft.Reset();
     session->request_mode.Reset();
@@ -3028,23 +3050,27 @@ void ComposerDocument::BeginFloorConversationInternal(
     bool consume_activation,
     bool browser_chrome_draft,
     const std::optional<startup::WindowScopeAuthority>& capture_scope,
-    base::OnceCallback<void(bool)> reply) {
+    base::OnceCallback<void(bool)> reply,
+    base::RepeatingCallback<bool()> capture_current) {
+  const bool from_browser_chrome = !capture_current.is_null();
+  const bool native_browser_source =
+      browser_chrome_draft || from_browser_chrome;
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = browser_chrome_draft
+  auto* window = native_browser_source
                      ? (session ? session->browser.get() : nullptr)
                      : (loom ? ForegroundConversationWindow(source)
                              : ForegroundFeedWindow(source));
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
   const bool admitted_source =
-      browser_chrome_draft
+      native_browser_source
           ? (source.IsInPrimaryMainFrame() && active_tab == source_contents)
           : (!loom && active_tab == source_contents);
   if (!session || session->IsPanel() || !window || !admitted_source ||
       session->browser.get() != window || !active_tab || !source_contents ||
       active_tab->GetController().GetPendingEntry() || pending_feed_ ||
-      !client_.is_bound() ||
+      !client_.is_bound() || (capture_current && !capture_current.Run()) ||
       (blank_starter && !FeedComposerIsVisible(*active_tab))) {
     std::move(reply).Run(false);
     return;
@@ -3079,6 +3105,8 @@ void ComposerDocument::BeginFloorConversationInternal(
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
       base::Time::Now() + kReplyWindow, starter.has_value(), blank_starter,
       std::move(reply), std::nullopt});
+  pending_feed_->from_browser_chrome = from_browser_chrome;
+  pending_feed_->capture_current = std::move(capture_current);
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -3106,6 +3134,18 @@ void ComposerDocument::BeginFloorConversationInternal(
         pending.id.ToString(), id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   }
+}
+
+void ComposerDocument::BeginMeetingQuickChat(
+    content::RenderFrameHost& source,
+    const std::string& thread_id,
+    base::RepeatingCallback<bool()> capture_current,
+    base::OnceCallback<void(bool)> reply) {
+  BeginFloorConversationInternal(
+      source, "thread", thread_id, std::nullopt, /*blank_starter=*/false,
+      /*consume_activation=*/false, /*browser_chrome_draft=*/false,
+      /*capture_scope=*/std::nullopt, std::move(reply),
+      std::move(capture_current));
 }
 
 void ComposerDocument::BeginOmniboxDraft(
@@ -3298,25 +3338,41 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   }
   auto* session = CurrentSession();
   auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
-  auto* window = !source ? nullptr
-                 : pending_feed_->loom ? ForegroundConversationWindow(*source)
-                                       : ForegroundFeedWindow(*source);
   auto* active_tab = ActiveTab();
+  BrowserWindowInterface* window = nullptr;
+  if (source && pending_feed_->from_browser_chrome) {
+    if (session && active_tab && active_tab->GetPrimaryMainFrame() == source &&
+        !active_tab->GetController().GetPendingEntry()) {
+      window = session->browser.get();
+    }
+  } else if (source) {
+    window = pending_feed_->loom ? ForegroundConversationWindow(*source)
+                                 : ForegroundFeedWindow(*source);
+  }
   const bool current = accepted && session && !session->IsPanel() && window &&
                        session->browser.get() == window &&
                        pending_feed_->tab_revision == tab_revision_ &&
                        base::Time::Now() < pending_feed_->deadline &&
                        LiveFeedAuthority(*window) == pending_feed_->authority &&
+                       (!pending_feed_->capture_current ||
+                        pending_feed_->capture_current.Run()) &&
                        (!pending_feed_->blank_starter ||
                         (active_tab && FeedComposerIsVisible(*active_tab)));
   base::RepeatingCallback<bool()> focus;
-  if (current &&
-      (pending_feed_->is_starter || IsPanelSearchConversationHost(*source))) {
+  if (current && (pending_feed_->is_starter || pending_feed_->capture_current ||
+                  IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
+  }
+}
+
+void ComposerDocument::RevalidateNativeMeetingQuickChat() {
+  if (pending_feed_ && pending_feed_->capture_current &&
+      !pending_feed_->capture_current.Run()) {
+    ResolveFeedConversation(false);
   }
 }
 
@@ -5020,6 +5076,37 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
     return;
   }
   owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
+}
+
+void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
+                                content::RenderFrameHost& source,
+                                const std::string& thread_id,
+                                base::RepeatingCallback<bool()> capture_current,
+                                base::OnceCallback<void(bool)> reply) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      !capture_current || !capture_current.Run() ||
+      !thread_id.starts_with("meeting-") || thread_id.size() > 512 ||
+      !std::ranges::all_of(thread_id,
+                           [](char ch) { return ch > ' ' && ch < 127; })) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() ||
+      !owner->second->offer_meeting_quick_chat) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_meeting_quick_chat.Run(
+      source, thread_id, std::move(capture_current), std::move(reply));
+}
+
+void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window) {
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner != FloorOwners().end() &&
+      owner->second->revalidate_meeting_quick_chat) {
+    owner->second->revalidate_meeting_quick_chat.Run();
+  }
 }
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,
