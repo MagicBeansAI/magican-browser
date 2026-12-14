@@ -19,6 +19,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/gfx/geometry/point_f.h"
 
 class PrefRegistrySimple;
 
@@ -37,6 +38,21 @@ using AutomationPageMarkObserver =
 base::CallbackListSubscription ObserveAutomationPageMarks(
     AutomationPageMarkObserver observer);
 
+
+// Read-only browser-chrome projection. The view validates the document and
+// Wheel revision again when painting. No pointer event is forwarded to content.
+struct PeerPagePointer {
+  content::WeakDocumentPtr document;
+  int64_t navigation_id;
+  uint64_t wheel_revision;
+  gfx::PointF viewport_fraction;
+};
+using PeerPagePointerObserver =
+    base::RepeatingCallback<void(content::WebContents*, const PeerPagePointer&)>;
+base::CallbackListSubscription ObservePeerPagePointers(
+    PeerPagePointerObserver observer);
+void PublishPeerPagePointer(content::WebContents* contents,
+                            const PeerPagePointer& pointer);
 
 // The native-automation host creates this only for tabs it owns while the
 // native switch is on. The host calls Clear when its ownership ends.

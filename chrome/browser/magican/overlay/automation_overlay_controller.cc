@@ -42,6 +42,12 @@ void PublishPageMark(content::WebContents* contents,
   PageMarkObservers().Notify(contents, &mark);
 }
 
+auto& PeerPagePointerObservers() {
+  static base::NoDestructor<base::RepeatingCallbackList<
+      void(content::WebContents*, const PeerPagePointer&)>> observers;
+  return *observers;
+}
+
 bool IsTerminal(mojom::OverlayState state) {
   return state == mojom::OverlayState::kSucceeded ||
          state == mojom::OverlayState::kFailed ||
@@ -53,6 +59,16 @@ bool IsTerminal(mojom::OverlayState state) {
 base::CallbackListSubscription ObserveAutomationPageMarks(
     AutomationPageMarkObserver observer) {
   return PageMarkObservers().Add(std::move(observer));
+}
+
+base::CallbackListSubscription ObservePeerPagePointers(
+    PeerPagePointerObserver observer) {
+  return PeerPagePointerObservers().Add(std::move(observer));
+}
+
+void PublishPeerPagePointer(content::WebContents* contents,
+                            const PeerPagePointer& pointer) {
+  PeerPagePointerObservers().Notify(contents, pointer);
 }
 
 // static
