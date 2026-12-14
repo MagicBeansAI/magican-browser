@@ -59,5 +59,16 @@ TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
             u"");
 }
 
+TEST(EmCaptureStateTest, BackgroundAdmissionRequiresLiveSessionAndFrame) {
+  EXPECT_TRUE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/true, /*has_primary_frame=*/true));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/false, /*has_primary_frame=*/true));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/true, /*has_primary_frame=*/false));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/false, /*has_primary_frame=*/false));
+}
+
 }  // namespace
 }  // namespace magican::em

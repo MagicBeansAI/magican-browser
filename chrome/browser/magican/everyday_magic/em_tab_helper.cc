@@ -804,6 +804,14 @@ bool EmTabHelper::IsTabAudioCapturing() const {
   return tab_audio_ && tab_audio_->IsActive();
 }
 
+bool EmTabHelper::CanControlBackgroundTabAudio() const {
+  auto* contents = web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return IsControllableBackgroundCapture(
+      IsTabAudioCapturing(),
+      frame != nullptr);
+}
+
 bool EmTabHelper::IsRecording() const {
   return AcceptingReports() ||
          (tab_audio_ && tab_audio_->IsActive() && !tab_audio_->IsPaused());

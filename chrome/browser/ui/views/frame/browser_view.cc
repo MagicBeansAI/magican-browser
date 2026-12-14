@@ -4120,7 +4120,7 @@ magican::em::EmTabHelper* BrowserView::BackgroundNotifiersEar() const {
     auto* features = tab->GetTabFeatures();
     auto* helper = features ? features->magican_em_tab_helper() : nullptr;
     if (helper && helper->capture_service() &&
-        (helper->IsTabAudioCapturing() || helper->IsListeningPaused())) {
+        helper->CanControlBackgroundTabAudio()) {
       return helper;
     }
   }
@@ -5735,6 +5735,13 @@ void BrowserView::OnTabStripModelChanged(
       UpdateAccessibleURLForRootView(active_contents->GetURL());
     }
   }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && (change.type() == TabStripModelChange::kRemoved ||
+                     change.type() == TabStripModelChange::kReplaced)) {
+    UpdateNotifiersCapture();
+  }
+#endif
 
   if (change.type() != TabStripModelChange::kInserted) {
     return;

@@ -36,6 +36,14 @@ constexpr TabCaptureState DeriveTabCaptureState(bool listening,
   return active_tab ? TabCaptureState::kOwnTab : TabCaptureState::kRecording;
 }
 
+// Only a background tab with a live tab-audio session and a primary frame can
+// be resumed or stopped from the capture strip. A page-only pause marker or a
+// stopped session has no audio session for the background controls to drive.
+constexpr bool IsControllableBackgroundCapture(bool tab_audio_active,
+                                               bool has_primary_frame) {
+  return tab_audio_active && has_primary_frame;
+}
+
 // Scope copy when the strip shows a capture running on another tab in the
 // same window.
 inline constexpr std::u16string_view BackgroundTabCaptureScopeLabel(

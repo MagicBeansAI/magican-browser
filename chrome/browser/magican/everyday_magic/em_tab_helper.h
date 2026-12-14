@@ -78,11 +78,15 @@ class EmTabHelper : public content::WebContentsObserver,
   bool StartTabAudioCapture();
   void StopTabAudioCapture();
   bool IsTabAudioCapturing() const;
+  // True when a live tab-audio session and its primary document exist, so the
+  // capture strip can drive ControlBackgroundTabAudio() on this tab.
+  bool CanControlBackgroundTabAudio() const;
   // Document-fenced Stop or Resume for a tab-audio session while this tab is
   // in the background. Never arms foreground page observation.
   bool ControlBackgroundTabAudio(
       bool stop,
       const content::WeakDocumentPtr& expected_document);
+  base::WeakPtr<EmTabHelper> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
   // True while audio or page-activity capture is actively recording (not
   // paused), for the tab strip's REC indicator.
   bool IsRecording() const;
