@@ -442,6 +442,9 @@ void VoiceCheckpoint::RequestTransportStop() {
 }
 
 bool VoiceCheckpoint::Stop(StopReason reason, const Request& request) {
+  if (reason != StopReason::kEnd) {
+    pending_transcript_.reset();
+  }
   starting_hold_.reset();
   capturing_ = false;
   switch (reason) {
