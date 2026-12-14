@@ -546,6 +546,14 @@ std::optional<Scope> StartupSession::VerifiedScope(
   return *profile->scope;
 }
 
+std::optional<std::array<uint8_t, 32>> StartupSession::VerifiedSessionBearerTag(
+    uintptr_t profile_key) const {
+  if (!SessionAuthority(profile_key)) {
+    return std::nullopt;
+  }
+  return Find(profile_key)->grant->bearer_tag;
+}
+
 bool StartupSession::MatchesSessionBearerTag(
     uintptr_t profile_key,
     const std::array<uint8_t, 32>& tag) const {

@@ -157,6 +157,9 @@ class BrowserInitState {
   bool AdoptRestoredMagicanWorkspace(
       BrowserWindowCreateParams::MagicanWorkspaceBinding binding,
       base::UnguessableToken session_key);
+  // Retires only the named native restore binding. Its disk reference stays
+  // as a fence against using the profile's Personal session.
+  void RetireRestoredMagicanWorkspace(const base::UnguessableToken& session_key);
 
   // Number shortcuts read the Workspace roster asynchronously. Keep the
   // latest outstanding shortcut in the source window.

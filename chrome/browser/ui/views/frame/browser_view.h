@@ -125,6 +125,7 @@ class MagicanSelectionControls;
 struct TabCaptureSnapshot;
 }
 namespace startup {
+class LinuxWorkspaceWindowSession;
 struct WindowScopeAuthority;
 }
 }
@@ -1411,6 +1412,10 @@ class BrowserView : public BrowserWindow,
   int composer_address_travel_revision_ = 0;
 #endif
   class LeftLoomInput;
+#if BUILDFLAG(IS_LINUX)
+  std::unique_ptr<magican::startup::LinuxWorkspaceWindowSession>
+      linux_workspace_session_;
+#endif
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
   std::unique_ptr<LeftLoomInput> left_loom_input_;
   raw_ptr<views::WebView> left_loom_rail_ = nullptr;
