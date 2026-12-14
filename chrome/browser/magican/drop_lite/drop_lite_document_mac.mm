@@ -283,9 +283,11 @@ void DropLiteDocument::CancelCapture() {
 }
 
 base::DictValue DropLiteDocument::CapturePayload() const {
+  // The release must carry the capture-time card so it matches the hold even
+  // if the focused card changed mid-hold; liteBridge routes on that identity.
   auto payload = base::DictValue().Set("captureId", last_capture_id_);
-  payload.Set("cardId",
-              card_id_.empty() ? base::Value() : base::Value(card_id_));
+  payload.Set("cardId", capture_card_id_.empty() ? base::Value()
+                                                 : base::Value(capture_card_id_));
   if (capture_claim_) {
     payload.Set("requestId", capture_claim_->request_id);
     payload.Set("principal", capture_claim_->principal);
