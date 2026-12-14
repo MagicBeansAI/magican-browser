@@ -271,16 +271,21 @@ std::optional<std::string> StartupSession::InspectStartupRequest(
 }
 
 bool StartupSession::CancelStartupRequest(const StartupDocument& document,
-                                         bool allow_dev,
-                                         std::string_view id,
-                                         std::string_view authority) {
+                                          bool allow_dev,
+                                          std::string_view id,
+                                          std::string_view authority) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(document.profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
   if (!profile || !row || !QueueDocumentOk(document, allow_dev) ||
       !SameBytes(authority, row->authority) ||
-      !SameBytes(authority, profile->display_handle) ||
-      row->stage == "accepted") {
+      !SameBytes(authority, profile->display_handle)) {
+    return false;
+  }
+  // The request may already have reached the engine. A stale Cancel action
+  // cannot discard a submission or its reconciliation lease.
+  if (row->stage == "sending" || row->stage == "checking" ||
+      row->stage == "accepted" || !row->lease.empty()) {
     return false;
   }
   row->stage = "canceled";
