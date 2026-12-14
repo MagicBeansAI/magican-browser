@@ -1352,7 +1352,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindow) {
   EXPECT_EQ(url1_, restored_tab->GetURL());
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_ReopenClosedWorkspaceWindow) {
   EnableSessionService();
   auto* closing = CreateBrowser(browser()->profile());
@@ -1663,7 +1663,7 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
               strip->GetIndexOfWebContents(replaced.get()));
   }
 }
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 // Verifies that active tab index is the same as before closing.
 IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindow_ActiveTabIndex) {
