@@ -857,6 +857,7 @@ source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   if (is_mac) {
     deps = [
+      "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/magican/startup",
       "//chrome/browser/magican/theme",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",

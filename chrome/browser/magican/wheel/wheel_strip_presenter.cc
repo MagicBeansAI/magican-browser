@@ -176,6 +176,11 @@ void WheelStripPresenter::SetCaptureControls(bool paused,
   Refresh();
 }
 
+void WheelStripPresenter::SetCapturePick(base::RepeatingClosure pick_region) {
+  capture_pick_ = std::move(pick_region);
+  Refresh();
+}
+
 void WheelStripPresenter::SetCaptureNotesResult(bool opened) {
   capture_notes_retry_ = !opened;
   Refresh();
@@ -307,6 +312,7 @@ void WheelStripPresenter::Refresh() {
       strip->SetBands(decision_, {}, {}, false);
       strip->SetCaptureControls(false, {}, {});
     }
+    strip->SetCapturePick(capture_pick_);
   }
   refreshing_ = false;
 }

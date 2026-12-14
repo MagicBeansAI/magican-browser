@@ -129,58 +129,64 @@ std::optional<SessionTag> CaptureCredentialTag(
 // missing. A window image crosses the network only with a valid bearer.
 class AuthenticatedFetch final : public credential::FetchTransport {
  public:
-  AuthenticatedFetch(SessionTag expected, bool long_running)
-      : expected_(expected),
-        transport_(long_running
-                       ? credential::CreateUrlSessionTransportForAssist()
-                       : credential::CreateUrlSessionTransport()) {}
+   AuthenticatedFetch(SessionTag expected, bool long_running,
+                      base::RepeatingCallback<bool()> authorize = {})
+       : expected_(expected), authorize_(std::move(authorize)),
+         transport_(long_running
+                        ? credential::CreateUrlSessionTransportForAssist()
+                        : credential::CreateUrlSessionTransport()) {}
 
-  base::expected<credential::InboundHttp, std::string> Send(
-      const credential::OutboundHttp& request) override {
-    if (std::ranges::none_of(request.headers, [this](const auto& header) {
-          return header.first == "authorization" &&
-                 header.second.starts_with("Bearer ") &&
-                 header.second.size() > 7 &&
-                 crypto::hash::Sha256(
-                     std::string_view(header.second).substr(7)) == expected_;
-        })) {
-      return base::unexpected(std::string("desktop_session_required"));
-    }
-    return transport_->Send(request);
-  }
+   base::expected<credential::InboundHttp, std::string>
+   Send(const credential::OutboundHttp &request) override {
+     if (std::ranges::none_of(request.headers, [this](const auto &header) {
+           return header.first == "authorization" &&
+                  header.second.starts_with("Bearer ") &&
+                  header.second.size() > 7 &&
+                  crypto::hash::Sha256(
+                      std::string_view(header.second).substr(7)) == expected_;
+         })) {
+       return base::unexpected(std::string("desktop_session_required"));
+     }
+     if (authorize_ && !authorize_.Run()) {
+       return base::unexpected(std::string("screen_capture_cancelled"));
+     }
+     return transport_->Send(request);
+   }
 
  private:
   const SessionTag expected_;
+  const base::RepeatingCallback<bool()> authorize_;
   std::unique_ptr<credential::FetchTransport> transport_;
 };
 
-std::optional<base::DictValue> PostScreen(
-    const credential::ApiOrigin& selected,
-    SessionTag expected,
-    std::string_view path,
-    const base::DictValue& body,
-    bool long_running) {
-  auto json = base::WriteJsonWithOptions(
-      body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
-  if (!json || json->size() > credential::kMaxRequestBodyBytes) {
-    return std::nullopt;
-  }
+std::optional<base::DictValue>
+RequestScreen(const credential::ApiOrigin &selected, SessionTag expected,
+              std::string_view path, const base::DictValue *body,
+              bool long_running = false,
+              base::RepeatingCallback<bool()> authorize = {}) {
   const auto origin = credential::CanonicalEdgeOrigin(selected);
-  auto payload = base::WriteJson(
-      base::DictValue()
-          .Set("op", "fetch")
-          .Set("url", base::StrCat({origin, path}))
-          .Set("origin", origin)
-          .Set("method", "POST")
-          .Set("read_session", true)
-          .Set("headers",
-               base::DictValue().Set("content-type", "application/json"))
-          .Set("body", std::move(*json)));
+  auto request = base::DictValue()
+                     .Set("op", "fetch")
+                     .Set("url", base::StrCat({origin, path}))
+                     .Set("origin", origin)
+                     .Set("method", body ? "POST" : "GET")
+                     .Set("read_session", true);
+  if (body) {
+    auto json = base::WriteJsonWithOptions(
+        *body, base::JSONWriter::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+    if (!json || json->size() > credential::kMaxRequestBodyBytes) {
+      return std::nullopt;
+    }
+    request.Set("headers",
+                base::DictValue().Set("content-type", "application/json"));
+    request.Set("body", std::move(*json));
+  }
+  auto payload = base::WriteJson(request);
   if (!payload) {
     return std::nullopt;
   }
   auto sessions = credential::CreateLoginKeychain();
-  AuthenticatedFetch transport(expected, long_running);
+  AuthenticatedFetch transport(expected, long_running, std::move(authorize));
   auto tcc = credential::CreateMacTccStatus();
   auto response = base::JSONReader::ReadDict(
       credential::HandleCredentialPayload(*payload, *sessions, transport, *tcc),
@@ -245,10 +251,11 @@ std::optional<base::DictValue> ProjectCapture(const base::DictValue& capture,
   return sanitized;
 }
 
-std::optional<base::DictValue> Stage(const credential::ApiOrigin& origin,
-                                     SessionTag expected,
-                                     base::DictValue metadata,
-                                     std::string png) {
+std::optional<base::DictValue>
+Stage(const credential::ApiOrigin &origin, SessionTag expected,
+      base::DictValue metadata, std::string png,
+      const std::optional<ScreenCaptureScope> &scope,
+      base::RepeatingCallback<bool()> authorize) {
   // Screen pixels and credentials are kept separate. The helper supplies
   // only the existing capture metadata and never chooses the recipient.
   const auto* rect = metadata.FindDict("region_rect");
@@ -265,8 +272,23 @@ std::optional<base::DictValue> Stage(const credential::ApiOrigin& origin,
       body.Set(key, *value);
     }
   }
-  auto capture = PostScreen(origin, expected, "/api/magician/v2/screen/capture",
-                            body, /*long_running=*/false);
+  if (scope) {
+    // The native HUD uses the configured engine session. Verify its actual
+    // owner and Workspace using the same bearer fingerprint as the upload.
+    const auto session = RequestScreen(
+        origin, expected, "/api/magician/v2/auth/session", nullptr);
+    const auto *principal =
+        session ? session->FindString("principal") : nullptr;
+    const auto *workspace =
+        session ? session->FindString("workspace") : nullptr;
+    if (!principal || *principal != scope->principal || !workspace ||
+        *workspace != scope->workspace || !authorize || !authorize.Run()) {
+      return std::nullopt;
+    }
+  }
+  auto capture =
+      RequestScreen(origin, expected, "/api/magician/v2/screen/capture", &body,
+                    /*long_running=*/false, std::move(authorize));
   auto result = capture ? ProjectCapture(*capture, 1) : std::nullopt;
   if (!result) {
     return std::nullopt;
@@ -302,7 +324,9 @@ std::optional<base::DictValue> RunScreenAction(
       path = "/api/magician/v2/screen/observe/owned/toggle";
       break;
   }
-  auto reply = PostScreen(origin, expected, path, {}, /*long_running=*/true);
+  const base::DictValue body;
+  auto reply = RequestScreen(origin, expected, path, &body,
+                             /*long_running=*/true);
   if (!reply) {
     return std::nullopt;
   }
@@ -340,13 +364,16 @@ ScreenCaptureStager MakeConfiguredCaptureStager() {
     return {};
   }
   return base::BindRepeating(
-      [](const credential::ApiOrigin& admitted, SessionTag tag,
-         base::DictValue metadata,
-         std::string png) -> std::optional<base::DictValue> {
+      [](const credential::ApiOrigin &admitted, SessionTag tag,
+         base::DictValue metadata, std::string png,
+         const std::optional<ScreenCaptureScope> &scope,
+         base::RepeatingCallback<bool()> authorize)
+          -> std::optional<base::DictValue> {
         if (ConfiguredEngine() != admitted) {
           return std::nullopt;
         }
-        return Stage(admitted, tag, std::move(metadata), std::move(png));
+        return Stage(admitted, tag, std::move(metadata), std::move(png), scope,
+                     std::move(authorize));
       },
       std::move(*origin), *tag);
 }

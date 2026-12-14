@@ -87,5 +87,79 @@ TEST(EmCaptureStateTest, BackgroundAdmissionRequiresLiveSessionAndFrame) {
       /*tab_audio_active=*/false, /*has_primary_frame=*/false));
 }
 
+// The region pick's queued custody re-check (CaptureCustodyHolds), pinned
+// like the strip's Pause/Stop controls: document, navigation id and the
+// capture snapshot that raised the row.
+
+TEST(EmCaptureStateTest, CustodyHoldsWhileNothingMoves) {
+  const base::UnguessableToken session = base::UnguessableToken::Create();
+  const TabCaptureSnapshot recording{TabCaptureState::kOwnTab, session};
+  EXPECT_TRUE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, recording,
+      recording, /*same_workspace_authority=*/true));
+}
+
+TEST(EmCaptureStateTest, CustodyRefusesNavigation) {
+  const base::UnguessableToken session = base::UnguessableToken::Create();
+  const TabCaptureSnapshot recording{TabCaptureState::kOwnTab, session};
+  // The same capture enum is reported after a same-document navigation, and
+  // a different document answers the pinned frame: both refuse.
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/8,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, recording,
+      recording, /*same_workspace_authority=*/true));
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/false, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, recording,
+      recording, /*same_workspace_authority=*/true));
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/true, recording,
+      recording, /*same_workspace_authority=*/true));
+}
+
+TEST(EmCaptureStateTest, CustodyRefusesSameDocumentCaptureReplacement) {
+  // A stop and restart on the same document mints a new audio session: the
+  // state enum matches again, the token does not.
+  const TabCaptureSnapshot first{TabCaptureState::kOwnTab,
+                                 base::UnguessableToken::Create()};
+  const TabCaptureSnapshot restart{TabCaptureState::kOwnTab,
+                                   base::UnguessableToken::Create()};
+  EXPECT_NE(first, restart);
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, restart, first,
+      /*same_workspace_authority=*/true));
+}
+
+TEST(EmCaptureStateTest, CustodyRefusesChangedCaptureOrDeactivatedWindow) {
+  const base::UnguessableToken session = base::UnguessableToken::Create();
+  const TabCaptureSnapshot recording{TabCaptureState::kOwnTab, session};
+  const TabCaptureSnapshot paused{TabCaptureState::kPaused, session};
+  const TabCaptureSnapshot stopped{TabCaptureState::kStopped, {}};
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, paused,
+      recording, /*same_workspace_authority=*/true));
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, stopped,
+      recording, /*same_workspace_authority=*/true));
+  // A deactivated window refuses even when nothing else moved.
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/false, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, recording,
+      recording, /*same_workspace_authority=*/true));
+}
+
+TEST(EmCaptureStateTest, CustodyRefusesReplacedWorkspaceWithoutAudio) {
+  const TabCaptureSnapshot page_only{TabCaptureState::kOwnTab, {}};
+  EXPECT_FALSE(CaptureCustodyHolds(
+      /*window_active=*/true, /*same_document=*/true, /*navigation_id=*/7,
+      /*expected_navigation_id=*/7, /*pending_entry=*/false, page_only,
+      page_only, /*same_workspace_authority=*/false));
+}
+
 }  // namespace
 }  // namespace magican::em
