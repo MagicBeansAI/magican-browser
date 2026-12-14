@@ -70,6 +70,7 @@ source_set("startup") {
     deps += [
       "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/edge:selected_engine",
+      "//chrome/browser/magican/runtime:core",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/theme:motion",
       "//chrome/browser/ui:browser_init_state",
