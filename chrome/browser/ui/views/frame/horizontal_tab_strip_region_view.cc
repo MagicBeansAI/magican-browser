@@ -379,7 +379,7 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
   if (deck_height) {
     auto strip_bounds = tab_strip_->bounds();
     strip_bounds.set_y(0);
-    strip_bounds.set_height(height());
+    strip_bounds.set_height(height() + MagicanOverflowDeckHeight());
     tab_strip_->SetBoundsRect(strip_bounds);
   }
   tab_strip_->SetMagicanUpperDeckHeight(deck_height);
@@ -495,6 +495,7 @@ int HorizontalTabStripRegionViewOld::MagicanUpperDeckHeight(
       (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
                                     : 0);
   return AnimateMagicanUpperDeckHeight(
+      *browser_view_->browser(),
       model->MagicanUpperDeckHeight(available_width - pinned_width -
                                     controls_width),
       browser_view_->LeftRailAnimationDuration(/*peek=*/false)
@@ -949,6 +950,7 @@ int HorizontalTabStripRegionViewNew::MagicanUpperDeckHeight(
       (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
                                     : 0);
   return AnimateMagicanUpperDeckHeight(
+      *browser_view()->browser(),
       model->MagicanUpperDeckHeight(available_width - pinned_width -
                                     controls_width),
       browser_view()
@@ -965,7 +967,7 @@ void HorizontalTabStripRegionViewNew::Layout(PassKey) {
     if (deck_height) {
       auto strip_bounds = tab_strip_view()->bounds();
       strip_bounds.set_y(0);
-      strip_bounds.set_height(height());
+      strip_bounds.set_height(height() + MagicanOverflowDeckHeight());
       tab_strip_view()->SetBoundsRect(strip_bounds);
     }
     tab_strip_view()->SetMagicanUpperDeckHeight(deck_height);

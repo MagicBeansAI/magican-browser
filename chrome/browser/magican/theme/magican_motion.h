@@ -212,6 +212,73 @@ inline double PlayfulCurve(Level level, double t) {
   return level == Level::kFull ? SpringJelly(t) : EaseSettle(t);
 }
 
+// Per-window native motion counter (motion-and-delight.html:651): at most 3
+// flourishes (extras merge into a kept count), 2 simultaneous moments and 1
+// ambient layer. Each browser window owns its own instance. Still holds no
+// animated slots because its one-shots have zero duration.
+class MotionBudget {
+ public:
+  bool TryAcquireFlourish(Level level) {
+    if (DurationFor(level, kDurQuick).is_zero()) {
+      return false;
+    }
+    if (flourishes_ >= kMaxFlourishes) {
+      ++kept_;
+      return false;
+    }
+    ++flourishes_;
+    return true;
+  }
+
+  void ReleaseFlourish() {
+    if (flourishes_ > 0) {
+      --flourishes_;
+    }
+    if (flourishes_ == 0) {
+      kept_ = 0;
+    }
+  }
+
+  bool TryAcquireMoment(Level level) {
+    if (DurationFor(level, kDurBase).is_zero() || moments_ >= kMaxMoments) {
+      return false;
+    }
+    ++moments_;
+    return true;
+  }
+
+  void ReleaseMoment() {
+    if (moments_ > 0) {
+      --moments_;
+    }
+  }
+
+  // Returns false when Still suppresses ambient motion or when the single
+  // ambient slot was already active (the newest layer replaces it).
+  bool AcquireAmbient(Level level) {
+    if (DurationFor(level, kDurDrift).is_zero()) {
+      ambient_active_ = false;
+      return false;
+    }
+    const bool replaced = ambient_active_;
+    ambient_active_ = true;
+    return !replaced;
+  }
+
+  void ReleaseAmbient() { ambient_active_ = false; }
+
+  int flourishes() const { return flourishes_; }
+  int kept() const { return kept_; }
+  int moments() const { return moments_; }
+  bool ambient_active() const { return ambient_active_; }
+
+ private:
+  int flourishes_ = 0;
+  int kept_ = 0;
+  int moments_ = 0;
+  bool ambient_active_ = false;
+};
+
 }  // namespace magican::motion
 
 #endif  // CHROME_BROWSER_MAGICAN_THEME_MAGICAN_MOTION_H_

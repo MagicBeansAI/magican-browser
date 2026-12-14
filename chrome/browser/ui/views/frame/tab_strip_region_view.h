@@ -5,21 +5,25 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_TAB_STRIP_REGION_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_TAB_STRIP_REGION_VIEW_H_
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
+#include "base/functional/callback_helpers.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/accessible_pane_view.h"
 
 namespace tabs {
 struct TabData;
 }
 
+class BrowserWindowInterface;
 class TabDragContext;
 class TabDragTarget;
 class TabHoverCardController;
@@ -61,6 +65,13 @@ class TabStripRegionView : public views::AccessiblePaneView,
   virtual int MagicanUpperDeckHeight(int available_width);
   // The deck height the current transition settles at; 0 without a deck.
   int magican_deck_target() const { return magican_deck_target_; }
+  // BrowserView layout reserves this height: unchanged during a transition so
+  // the page never resizes per frame, and committed once when it finishes.
+  int MagicanCommittedDeckHeight() const { return magican_deck_committed_; }
+  // Extra painted deck height that draws over the page below the region.
+  int MagicanOverflowDeckHeight() const {
+    return std::max(0, magican_deck_painted_ - magican_deck_committed_);
+  }
 
   // -- View State Queries --
   virtual bool IsTabStripEditable() const = 0;
@@ -114,16 +125,25 @@ class TabStripRegionView : public views::AccessiblePaneView,
       ExpandOnHoverLockType lock_type) = 0;
 
  protected:
-  int AnimateMagicanUpperDeckHeight(int target, base::TimeDelta duration);
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
+  int AnimateMagicanUpperDeckHeight(BrowserWindowInterface& window,
+                                   int target,
+                                   base::TimeDelta duration);
   // Called inside layout when the deck's target turns on or off.
   virtual void OnMagicanDeckToggled() {}
 
  private:
   int MagicanDeckHeightAt(base::TimeTicks now) const;
+  void UpdateMagicanDeckClip();
+  void RestoreMagicanDeckClip();
+  std::optional<gfx::Rect> magican_deck_original_clip_;
   int magican_deck_from_ = 0;
   int magican_deck_target_ = 0;
+  int magican_deck_committed_ = 0;
+  int magican_deck_painted_ = 0;
   base::TimeTicks magican_deck_started_;
   base::TimeDelta magican_deck_duration_;
+  base::ScopedClosureRunner magican_deck_motion_;
   base::RepeatingTimer magican_deck_timer_;
 };
 

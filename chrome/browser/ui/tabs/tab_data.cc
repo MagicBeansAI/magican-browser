@@ -104,6 +104,7 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   const auto wheel_state =
       magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value());
   tab_data.wheel_driver = wheel_state.driver;
+  tab_data.wheel_tutor = wheel_state.tutor;
   tab_data.wheel_peer_name = base::UTF8ToUTF16(wheel_state.peer_name);
   if (magican::wheel::IsWheelUiEnabled()) {
     using magican::wheel::ForeignDevToolsState;
@@ -160,6 +161,7 @@ bool TabData::operator==(const TabData& other) const {
          last_committed_url == other.last_committed_url &&
          alert_state == other.alert_state &&
          wheel_driver == other.wheel_driver &&
+         wheel_tutor == other.wheel_tutor &&
          wheel_peer_name == other.wheel_peer_name &&
          purpose_label == other.purpose_label &&
          has_foreign_devtools == other.has_foreign_devtools &&
@@ -287,9 +289,11 @@ void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
       tab_interface_ ? PurposeLabelFor(*tab_interface_) : std::nullopt;
   const std::u16string peer_name = base::UTF8ToUTF16(snapshot.peer_name);
   if (tab_data_.wheel_driver != snapshot.driver ||
+      tab_data_.wheel_tutor != snapshot.tutor ||
       tab_data_.wheel_peer_name != peer_name ||
       tab_data_.purpose_label != purpose_label) {
     tab_data_.wheel_driver = snapshot.driver;
+    tab_data_.wheel_tutor = snapshot.tutor;
     tab_data_.wheel_peer_name = peer_name;
     tab_data_.purpose_label = purpose_label;
     NotifyTabDataChanged(TabChangeType::kAll);

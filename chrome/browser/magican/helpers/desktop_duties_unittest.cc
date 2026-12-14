@@ -705,9 +705,13 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
   const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
   const std::string hud(queue->HudLease());
-  const auto stage = base::BindRepeating(
-      [](base::DictValue metadata, std::string bytes)
-          -> std::optional<base::DictValue> {
+  const auto stage =
+      base::BindRepeating([](base::DictValue metadata, std::string bytes,
+                             const std::optional<ScreenCaptureScope> &scope,
+                             base::RepeatingCallback<bool()> authorize)
+                              -> std::optional<base::DictValue> {
+        EXPECT_FALSE(scope);
+        EXPECT_FALSE(authorize);
         return std::move(metadata).Set("session_id", std::move(bytes));
       });
   CaptureUpload upload(queue, stage, hud, staging);
@@ -748,6 +752,50 @@ TEST(DesktopDutiesTest, OlderUploadCannotReplaceNewerPresentation) {
   EXPECT_FALSE(upload.TakeScreenCaptureResult(*request_id));
 }
 
+TEST(DesktopDutiesTest, ScopedRegionRequiresSelectionAndLiveCustodyAtStaging) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  const std::string hud(queue->HudLease());
+  const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  bool current = true;
+  bool staged = false;
+  CaptureUpload upload(
+      queue,
+      base::BindLambdaForTesting([&](base::DictValue, std::string,
+                                     const std::optional<ScreenCaptureScope> &,
+                                     base::RepeatingCallback<bool()>)
+                                     -> std::optional<base::DictValue> {
+        staged = true;
+        return base::DictValue();
+      }),
+      hud, staging);
+  upload.ArmScreenCapture(id, {},
+                          base::BindLambdaForTesting([&] { return current; }),
+                          ScreenCaptureScope{"owner", "workspace"});
+  const auto chunk = base::DictValue()
+                         .Set("lease", hud)
+                         .Set("capture_id", id)
+                         .Set("offset", 0)
+                         .Set("done", true)
+                         .Set("base64", "cG5n")
+                         .Set("metadata", base::DictValue());
+  upload.OnChunk(chunk, /*present=*/true);
+  EXPECT_FALSE(staging->HasPendingTask());
+
+  upload.OnRegionSelected(
+      base::DictValue().Set("lease", hud).Set("capture_id", id));
+  const auto decision = upload.NextRegionDecision();
+  ASSERT_TRUE(decision);
+  EXPECT_TRUE(decision->allow);
+  EXPECT_EQ(id, decision->id);
+  upload.OnChunk(chunk, /*present=*/true);
+  ASSERT_TRUE(staging->HasPendingTask());
+  current = false;
+  staging->RunPendingTasks();
+  EXPECT_FALSE(staged);
+  EXPECT_FALSE(queue->Take());
+}
+
 base::ListValue Inbox(std::string_view correlation) {
   return base::ListValue().Append(
       base::DictValue().Set("id", "item").Set("correlationId", correlation));
@@ -759,6 +807,84 @@ base::DictValue NotchGesture(std::string_view correlation) {
       .Set("kind", "open")
       .Set("correlationId", correlation)
       .Set("attempt", base::Uuid::GenerateRandomV4().AsLowercaseString());
+}
+
+TEST(NotchAnswerQueueTest, SystemNotificationOpensThePinnedPendingId) {
+  NotchAnswerQueue queue;
+  queue.Publish(base::ListValue()
+                    .Append(base::DictValue().Set("id", "notice").Set(
+                        "correlationId", "notice-event"))
+                    .Append(base::DictValue()
+                                .Set("id", "item")
+                                .Set("correlationId", "first-event")
+                                .Set("systemPending", true)));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(target->id, "item");
+  EXPECT_EQ(target->correlation, "first-event");
+
+  const auto gesture = NotchGesture("first-event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  const auto& attempt = *gesture.FindString("attempt");
+  EXPECT_FALSE(queue.CommitOpen("item", attempt,
+                                /*system_notifications_enabled=*/false));
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "item");
+}
+
+TEST(NotchAnswerQueueTest, SystemNotificationCannotOpenReplacementOrNotice) {
+  NotchAnswerQueue queue;
+  const auto pending = [](std::string_view correlation) {
+    return base::ListValue().Append(base::DictValue()
+                                        .Set("id", "item")
+                                        .Set("correlationId", correlation)
+                                        .Set("systemPending", true));
+  };
+  queue.Publish(pending("before"));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  queue.Publish(pending("after"));
+  const auto replacement = queue.SelectNotificationTarget(target);
+  ASSERT_TRUE(replacement);
+  EXPECT_EQ(replacement->correlation, "after");
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(NotchGesture("before")));
+
+  const auto gesture = NotchGesture("after");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  queue.Publish(Inbox("after"));
+  EXPECT_FALSE(queue.SelectNotificationTarget(replacement));
+  EXPECT_FALSE(queue.CommitOpen("item", *gesture.FindString("attempt")));
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(gesture));
+  EXPECT_TRUE(queue.Enqueue(gesture));
+}
+
+TEST(NotchAnswerQueueTest, PendingSystemAlertCanRetryAnUndeliveredOpen) {
+  NotchAnswerQueue queue;
+  queue.Publish(base::ListValue().Append(base::DictValue()
+                                            .Set("id", "item")
+                                            .Set("correlationId", "event")
+                                            .Set("systemPending", true)));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  const auto busy = NotchGesture("event");
+  ASSERT_TRUE(queue.Enqueue(busy));
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(NotchGesture("event")));
+  EXPECT_EQ(queue.SelectNotificationTarget(target), target);
+  EXPECT_EQ(queue.Expire("item", *busy.FindString("attempt")),
+            NotchAnswerQueue::Expiry::kUndelivered);
+
+  const auto first = NotchGesture("event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(first));
+  EXPECT_EQ(queue.Expire("item", *first.FindString("attempt")),
+            NotchAnswerQueue::Expiry::kUndelivered);
+  EXPECT_EQ(queue.SelectNotificationTarget(target), target);
+
+  const auto retry = NotchGesture("event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(retry));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_FALSE(queue.CommitOpen("item", *first.FindString("attempt")));
+  EXPECT_EQ(queue.CommitOpen("item", *retry.FindString("attempt")), "item");
 }
 
 TEST(NotchAnswerQueueTest, RejectsClickOnAnOlderPublicationOfTheSameRow) {
@@ -946,10 +1072,11 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   tasks.AdvanceClock(base::Seconds(1));
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
       base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
-  std::vector<bool> values;
+  std::vector<std::pair<bool, bool>> values;
   RegisterDesktopShell({}, {});
-  RegisterNotchCompletionBadge(base::BindLambdaForTesting([&](bool visible) {
-    values.push_back(visible);
+  RegisterNotchCompletionBadge(base::BindLambdaForTesting(
+      [&](bool visible, bool needs_you) {
+    values.emplace_back(visible, needs_you);
     return true;
   }));
   PublishDesktopDutyQueue(queue);
@@ -998,17 +1125,48 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 1u);
-  EXPECT_TRUE(values[0]);
+  EXPECT_TRUE(values[0].first);
+  EXPECT_FALSE(values[0].second);
   DispatchNotchCompletionBadge(base::DictValue()
       .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
       .Set("visible", false));
   tasks.RunUntilIdle();
   EXPECT_EQ(values.size(), 1u);
 
+  const auto needs_you = next.Clone().Set("needsYou", true);
+  // A completion clear from the previous Runs state must not invalidate an
+  // amber arrival queued while the scope is settling.
+  queue->SetNotchScopeSettled(false);
+  DispatchNotchCompletionBadge(needs_you);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  queue->SetNotchScopeSettled(true);
+  tasks.RunUntilIdle();
+  ASSERT_GE(values.size(), 2u);
+  EXPECT_TRUE(values.back().first);
+  EXPECT_TRUE(values.back().second);
+
+  const size_t needs_you_visible_count = values.size();
+  // A completion clear must not clear an amber menu-bar marker.
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), needs_you_visible_count);
+
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false)
+      .Set("needsYou", true));
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), needs_you_visible_count + 1);
+  EXPECT_FALSE(values.back().first);
+  EXPECT_TRUE(values.back().second);
+
   PublishDesktopDutyQueue(nullptr);
   tasks.RunUntilIdle();
-  ASSERT_EQ(values.size(), 2u);
-  EXPECT_FALSE(values[1]);
+  EXPECT_EQ(values.size(), needs_you_visible_count + 1);
 }
 
 }  // namespace

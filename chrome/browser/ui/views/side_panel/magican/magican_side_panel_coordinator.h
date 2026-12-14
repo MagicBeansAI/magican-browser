@@ -109,6 +109,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // and the development origin.
   static bool UsesFloorChat();
 
+  // On a floor host no Magican surface opens in the right panel, so the entry
+  // is not registered and a restored session never allocates panel width.
+  // Bar-off and non-floor hosts keep the tools entry.
+  static constexpr bool ShouldRegisterPanelEntry(bool floor_chat) {
+    return !floor_chat;
+  }
+
   // The retired host column drops only when floor chat is on and the visible
   // entry is the Magican host. Bookmarks and the other tools keep a column.
   static constexpr bool RetiredHostDropsColumn(bool floor_chat,
@@ -127,6 +134,18 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   static bool IsAllowedPanelNavigationUrl(const GURL& ui_origin,
                                           const GURL& url,
                                           bool allow_offline_ui);
+
+  // The exact tab destination for a refused packaged chat navigation, or an
+  // invalid URL when no handoff applies: `ui_origin` is not the packaged
+  // origin, the floor owns chat there, `refused` is not a verified packaged
+  // URL on `ui_origin`, or it is not a refused chat route. The chat family
+  // (/chat, /t/<name>/chat) keeps its address, query and fragment; retired
+  // thread addresses forward to /chat with the query and fragment preserved,
+  // the same rewrite the app applies (RetiredPackagedThreadDestination,
+  // magican_url.cc). AllowNavigation and HandleOpenURLFromTab hand a valid
+  // result to a normal tab instead of canceling with no destination.
+  static GURL PackagedChatTabDestination(const GURL& ui_origin,
+                                         const GURL& refused);
 
   enum class RetiredPanelSurface {
     kNone,
@@ -349,6 +368,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Answers the panel page's #bind request in `navigation_handle`.
   void HandleBindTicketRequest(content::NavigationHandle* navigation_handle);
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
+  // The packaged-chat handoff seam: same tab shape as OpenInBrowserTab, but
+  // the destination is the verified packaged Chat page URL, which is never
+  // HTTP(S). OpenInBrowserTab's HTTP(S)-only contract stays unchanged.
+  void OpenChatTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -377,7 +400,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RemoveDeliveredThreadAction(uint64_t generation);
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
-                              bool require_selection);
+                              bool require_selection,
+                              const std::string& draft_prompt);
   void AcceptThreadCapture(
       uint64_t action,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
@@ -413,6 +437,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The one-shot Ask belongs to its captured document, independently of the
   // binding currently shown for that tab.
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
+  std::string pending_ask_draft_prompt_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
   uint64_t thread_action_ = 0;

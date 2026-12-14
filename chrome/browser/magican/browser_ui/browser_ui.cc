@@ -13,10 +13,12 @@
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/weak_ptr.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/supports_user_data.h"
 #include "base/values.h"
@@ -25,6 +27,9 @@
 #include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "chrome/browser/magican/theme/window_motion_lease.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "components/tabs/public/tab_interface.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/browser_resources.h"
@@ -42,6 +47,9 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
@@ -68,6 +76,7 @@ namespace {
 constexpr char kEverydayMagicHostProbe[] = "/_magican/everyday-magic.txt";
 constexpr char kSidePanelAutomationProbe[] =
     "/_magican/side-panel-automation.txt";
+constexpr char kWindowMotionProbe[] = "/_magican/window-motion.json";
 const char kEverydayMagicPanelKey[] = "magican.everyday_magic_panel";
 const char kEverydayMagicSelectionKey[] = "magican.everyday_magic_selection";
 
@@ -119,6 +128,53 @@ std::optional<std::string> SidePanelAutomationStatus(
   }
   return GetAutomationLink()->HasVerifiedControlConnection() ? "connected"
                                                              : "disconnected";
+}
+
+std::optional<std::string> ReadWindowMotion(content::WebContents* contents,
+                                            const GURL& url) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      frame->GetParentOrOuterDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(frame->GetLastCommittedURL()) ||
+      !frame->GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return std::nullopt;
+  }
+  const std::string document = base::NumberToString(frame->GetNavigationId());
+  const auto query = url.query();
+  std::optional<int> moments;
+  if (query != "hello") {
+    constexpr std::string_view kMoments = "moments=";
+    const std::string suffix = base::StrCat({"&document=", document});
+    if (!query.starts_with(kMoments) || !query.ends_with(suffix) ||
+        query.size() != kMoments.size() + 1 + suffix.size()) {
+      return std::nullopt;
+    }
+    const char count = query[kMoments.size()];
+    if (count < '0' || count > '2') {
+      return std::nullopt;
+    }
+    moments = contents->GetVisibility() == content::Visibility::VISIBLE
+                  ? count - '0'
+                  : 0;
+  }
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+  BrowserWindowInterface* window =
+      tab ? tab->GetBrowserWindowInterface() : nullptr;
+#if BUILDFLAG(IS_MAC)
+  if (!window) {
+    window = startup::WorkspaceHostedViewOwner(*frame);
+  }
+#endif
+  if (!window || window->IsDeleteScheduled() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      window->GetProfile() != contents->GetBrowserContext()) {
+    return std::nullopt;
+  }
+  const auto snapshot = motion::ReportWindowMotion(*window, *frame, moments);
+  return base::WriteJson(base::DictValue()
+                             .Set("window_id", snapshot.window_id)
+                             .Set("document", document)
+                             .Set("native_moments", snapshot.native_moments));
 }
 
 std::string EverydayMagicHost(content::WebContents* contents) {
@@ -278,6 +334,13 @@ class BrowserAppSource final : public content::URLDataSource {
       }
       return;
     }
+    if (url.path() == kWindowMotionProbe) {
+      auto payload = ReadWindowMotion(wc_getter.Run(), url);
+      std::move(reply).Run(
+          payload ? base::MakeRefCounted<base::RefCountedString>(std::move(*payload))
+                  : nullptr);
+      return;
+    }
     const auto& assets = GetAssets();
     const std::string_view path = assets.Path(url);
     auto data = path.empty() ? nullptr : assets.Read(path);
@@ -313,6 +376,9 @@ class BrowserAppSource final : public content::URLDataSource {
     if (url.path() == kEverydayMagicHostProbe ||
         url.path() == kSidePanelAutomationProbe) {
       return "text/plain";
+    }
+    if (url.path() == kWindowMotionProbe) {
+      return "application/json";
     }
     std::string mime;
     if (net::GetWellKnownMimeTypeFromFile(

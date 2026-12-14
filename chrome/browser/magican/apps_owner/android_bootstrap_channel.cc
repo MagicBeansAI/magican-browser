@@ -85,7 +85,7 @@ bool WriteExact(int socket,
 
 }  // namespace
 
-bool VerifyAndroidBootstrapRuntime(int socket) {
+bool VerifySignedMagicianSocketPeer(int socket) {
   uid_t uid = 0;
   gid_t gid = 0;
   pid_t pid = 0;

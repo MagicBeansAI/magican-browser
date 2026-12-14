@@ -175,6 +175,21 @@ class LaneRegistry {
                                TabKey tab,
                                std::string_view target_id,
                                int64_t receipt_id) const;
+  void NoteTapeButton(const std::string& lane,
+                      TabKey tab,
+                      int64_t receipt_id,
+                      std::optional<std::string> name,
+                      base::RepeatingCallback<bool()> document_current);
+  // A published button may have no admitted accessible name.
+  struct TapeButton {
+    std::optional<std::string> name;
+    base::RepeatingCallback<bool()> document_current;
+  };
+  const TapeButton* ReadTapeButton(const std::string& lane,
+                                   std::string_view execution_id,
+                                   TabKey tab,
+                                   std::string_view target_id,
+                                   int64_t receipt_id) const;
 
   // Drops the lane's token and moves the grant generation. Until the lane
   // is granted again, no hello for it is admitted. A fill or viewer of this
@@ -314,6 +329,7 @@ class LaneRegistry {
     TabKey tab;
     std::string target_id;
     bool completed = false;
+    std::optional<TapeButton> button;
   };
   struct WorkActionReceiptSink {
     std::string execution_id;

@@ -46,6 +46,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -387,12 +388,19 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& url,
     bool allow_offline_ui) {
   const std::string_view path = url.path();
-  if (path == "/thread" || path == "/thread/" ||
-      IsLegacyThreadDocumentPath(path)) {
+  // AU2.composer.77: the side panel is a tools surface on every host, so
+  // chat routes never mount in it. IsPanelChatRoute also covers the plain
+  // and trailing-slash /thread forms the raw check used to catch. Where the
+  // Composer floor owns chat the refused navigation lands there; elsewhere
+  // the full Chat page in a normal tab owns it (AllowNavigation and
+  // HandleOpenURLFromTab fall refused HTTP(S) URLs to OpenInBrowserTab, and
+  // hand a refused packaged chat URL to PackagedChatTabDestination).
+  if (IsPanelChatRoute(path) || IsLegacyThreadDocumentPath(path)) {
     return false;
   }
-  if (chrome::MagicanFloorOwnsChat(ui_origin) &&
-      (IsPanelChatRoute(path) || IsPanelSearchRoute(url))) {
+  // The panel search surface retires with the floor; on hosts the floor
+  // does not reach, search stays an in-panel tools route.
+  if (chrome::MagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -400,6 +408,48 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
   }
   return allow_offline_ui && url.is_valid() && url.SchemeIs("chrome") &&
          url.host() == kOfflineUiHost;
+}
+
+// static
+GURL MagicanSidePanelCoordinator::PackagedChatTabDestination(
+    const GURL& ui_origin,
+    const GURL& refused) {
+  // R1 on AU2.composer.77: the unconditional chat-route refusal canceled a
+  // formerly admitted packaged bar-off Chat navigation with no destination —
+  // the packaged origin is chrome-untrusted, so neither HTTP(S) fallback nor
+  // OpenInBrowserTab (HTTP(S)-only) could carry it. With the floor switched
+  // off the refused navigation's old outcome was the full Chat page, so the
+  // verified packaged chat route hands there, in a normal tab. Where the
+  // floor owns chat the refused navigation lands there instead and this
+  // handoff stays out of it.
+  if (!chrome::IsPackagedMagicanUiUrl(ui_origin) ||
+      chrome::MagicanFloorOwnsChat(ui_origin) ||
+      !IsAllowedNavigationUrl(ui_origin, refused)) {
+    return GURL();
+  }
+  // Retired thread addresses forward to the Chat page with the query and
+  // fragment preserved — the same rewrite the app applies to them
+  // (RetiredPackagedThreadDestination, magican_url.cc).
+  const std::string decoded =
+      base::UnescapeURLComponent(refused.path(), base::UnescapeRule::NORMAL);
+  std::string_view thread_path = decoded;
+  if (thread_path.ends_with('/')) {
+    thread_path.remove_suffix(1);
+  }
+  if (IsLegacyThreadDocumentPath(refused.path()) ||
+      thread_path == "/thread") {
+    GURL::Replacements replacements;
+    replacements.SetPathStr("/chat");
+    return refused.ReplaceComponents(replacements);
+  }
+  // The chat family is its own full-page route (the panel refusal is about
+  // the panel document, not the route), so the verified URL passes through
+  // with its query and fragment unchanged. IsPanelChatRoute also covers
+  // /thread, handled by the retired-address rewrite above.
+  if (!IsPanelChatRoute(refused.path())) {
+    return GURL();
+  }
+  return refused;
 }
 
 // static
@@ -603,25 +653,32 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
     : browser_(browser),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
   auto* registry = SidePanelRegistry::From(browser);
-  registry->Register(std::make_unique<SidePanelEntry>(
-      SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
-      base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
-                          base::Unretained(this)),
-      /*default_content_width_callback=*/base::NullCallback()));
+  const bool register_entry = ShouldRegisterPanelEntry(UsesFloorChat());
+  if (register_entry) {
+    registry->Register(std::make_unique<SidePanelEntry>(
+        SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
+        base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
+                            base::Unretained(this)),
+        /*default_content_width_callback=*/base::NullCallback()));
+  }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled()) {
-    entry_observation_.Observe(registry->GetEntryForKey(
-        SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
+    if (register_entry) {
+      entry_observation_.Observe(registry->GetEntryForKey(
+          SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
+    }
     thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
         *browser_,
         base::BindRepeating(
             [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
                content::WebContents& source,
                content::RenderFrameHost* selection_frame,
-               bool require_selection) {
+               bool require_selection,
+               const std::string& draft_prompt) {
               return coordinator &&
                      coordinator->MaybeOpenThreadFromAsk(
-                         source, selection_frame, require_selection);
+                         source, selection_frame, require_selection,
+                         draft_prompt);
             },
             weak_factory_.GetWeakPtr()));
   }
@@ -692,6 +749,41 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
         FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::OpenInBrowserTab,
                                   weak_factory_.GetWeakPtr(), url,
                                   /*user_gesture=*/true));
+  }
+  // A refused packaged chat navigation is not HTTP(S), so the fallback above
+  // cannot carry it; hand the verified source its full Chat page destination
+  // in a normal tab instead of canceling with no destination.
+  const GURL chat_tab = PackagedChatTabDestination(GetUiOrigin(), url);
+  if (chat_tab.is_valid() &&
+      (handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame())) {
+#if BUILDFLAG(IS_MAC)
+    // A posted handoff must remain bound to the window's exact live grant,
+    // not merely to a profile which can own several workspace windows.
+    const auto authority = magican::startup::LiveWindowScope(*browser_);
+    const bool requires_session =
+        magican::startup::RequiresWorkspaceWindowSession(*browser_);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(
+            [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+               std::optional<magican::startup::WindowScopeAuthority> expected,
+               bool required, GURL destination) {
+              if (!coordinator || coordinator->browser_->IsDeleteScheduled() ||
+                  (required && !expected) ||
+                  magican::startup::LiveWindowScope(*coordinator->browser_) !=
+                      expected ||
+                  magican::startup::RequiresWorkspaceWindowSession(
+                      *coordinator->browser_) != required) {
+                return;
+              }
+              coordinator->OpenChatTab(destination, /*user_gesture=*/true);
+            },
+            weak_factory_.GetWeakPtr(), authority, requires_session, chat_tab));
+#else
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::OpenChatTab,
+                                  weak_factory_.GetWeakPtr(), chat_tab,
+                                  /*user_gesture=*/true));
+#endif
   }
   return false;
 }
@@ -784,6 +876,19 @@ content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     }
 #endif
     OpenInBrowserTab(params.url, params.user_gesture);
+    return nullptr;
+  }
+  // The packaged Chat handoff (see AllowNavigation): a refused packaged chat
+  // URL is not HTTP(S), so only the verified destination reaches a tab.
+  const GURL chat_tab = PackagedChatTabDestination(GetUiOrigin(), params.url);
+  if (chat_tab.is_valid()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (magican::browser_ui::IsEverydayMagicEarDocument(*source) &&
+        !params.user_gesture) {
+      return nullptr;
+    }
+#endif
+    OpenChatTab(chat_tab, params.user_gesture);
   }
   return nullptr;
 }
@@ -1690,6 +1795,22 @@ void MagicanSidePanelCoordinator::OpenInBrowserTab(const GURL& url,
   ::Navigate(&params);
 }
 
+void MagicanSidePanelCoordinator::OpenChatTab(const GURL& url,
+                                              bool user_gesture) {
+  if (!chrome::IsPackagedMagicanUiUrl(url) || browser_->IsDeleteScheduled() ||
+      browser_->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !WindowFeatureController::From(browser_)->CanSupportWindowFeature(
+          WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
+    return;
+  }
+  // The initiating window, not a profile-wide fallback, owns the workspace.
+  NavigateParams params(browser_, url, ui::PAGE_TRANSITION_LINK);
+  params.disposition = WindowOpenDisposition::kNewForegroundTab;
+  params.window_action = NavigateParams::WindowAction::kShowWindow;
+  params.user_gesture = user_gesture;
+  ::Navigate(&params);
+}
+
 void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
@@ -1971,15 +2092,19 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
 bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
     content::WebContents& source,
     content::RenderFrameHost* selection_frame,
-    bool require_selection) {
+    bool require_selection,
+    const std::string& draft_prompt) {
   // The Ask always routes to the Composer floor, never to the retired
   // side-panel Thread document.
-  if (!ThreadBindingEnabled() || !magican::CanCaptureThreadBinding(source)) {
+  if (!ThreadBindingEnabled() || draft_prompt.size() > 512 ||
+      draft_prompt.find('\0') != std::string::npos ||
+      !magican::CanCaptureThreadBinding(source)) {
     return false;
   }
   ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
   pending_ask_request_ = action;
+  pending_ask_draft_prompt_ = draft_prompt;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
       /*keep_on_tab_switch=*/true,
@@ -1995,7 +2120,15 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     return;
   }
   if (!capture || !capture->SourceIfCurrent()) {
+    // The page or its selection could not be captured (a secure field, a
+    // selection that did not answer, a page that moved on). The Ask already
+    // belongs to the floor, so it is refused the way a floor decline is:
+    // the one-shot capture clears and the refusal toast shows, rather than
+    // the Ask doing nothing.
     ClearPendingCapturedAsk();
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+    }
     return;
   }
   capture->SetInvalidatedCallback(base::BindRepeating(
@@ -2010,7 +2143,7 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
   }
   auto* source = pending_ask_capture_->data->SourceIfCurrent();
   magican::composer::OfferCapturedAsk(
-      *browser_, *source, action,
+      *browser_, *source, action, pending_ask_draft_prompt_,
       base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
                      weak_factory_.GetWeakPtr(), action));
   NotifyThreadBindingChanged();
@@ -2036,6 +2169,7 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
 
 void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
   pending_ask_capture_.reset();
+  pending_ask_draft_prompt_.clear();
   pending_ask_request_.reset();
   offered_floor_ask_.reset();
 }

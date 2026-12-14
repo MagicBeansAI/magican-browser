@@ -101,6 +101,11 @@ bool GestureQueue::Holding() {
   return holding_;
 }
 
+bool GestureQueue::HasPending() {
+  base::AutoLock lock(lock_);
+  return !queued_.empty();
+}
+
 VoiceUiBridge::VoiceUiBridge() = default;
 VoiceUiBridge::~VoiceUiBridge() = default;
 
@@ -418,6 +423,10 @@ bool VoiceCheckpoint::SendGesture(VoiceGesture gesture,
 }
 
 void VoiceCheckpoint::RequestStop(StopReason reason) {
+  if (duty_ == "speech") {
+    speech_recording_id_.clear();
+    pending_transcript_.reset();
+  }
   const bool failed = reason == StopReason::kMicrophoneLost ||
                       reason == StopReason::kSessionFailed;
   if (failed && duty_ == "wake") {
@@ -442,6 +451,10 @@ void VoiceCheckpoint::RequestTransportStop() {
 }
 
 bool VoiceCheckpoint::Stop(StopReason reason, const Request& request) {
+  if (reason != StopReason::kEnd || duty_ == "speech") {
+    pending_transcript_.reset();
+  }
+  speech_recording_id_.clear();
   starting_hold_.reset();
   capturing_ = false;
   switch (reason) {
@@ -463,10 +476,8 @@ bool VoiceCheckpoint::Stop(StopReason reason, const Request& request) {
   }
   if (duty_ == "speech") {
     return surface_lease_.empty() ||
-           request
-               .Run("voice.speech.cancel",
-                    base::DictValue().Set("lease", lease_))
-               .has_value();
+           Accepted(request.Run("voice.speech.cancel",
+                                base::DictValue().Set("lease", lease_)));
   }
   if (duty_ == "note") {
     uploading_note_ = false;
@@ -529,13 +540,20 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     return true;
   }
   if (duty_ == "speech" && gesture == VoiceGesture::kHoldRelease) {
-    if (!capturing_) {
+    if (!capturing_ || speech_recording_id_.empty()) {
       return true;
     }
     capturing_ = false;
-    return request
-        .Run("voice.speech.transcribe", base::DictValue().Set("lease", lease_))
-        .has_value();
+    auto result = request.Run(
+        "voice.speech.transcribe",
+        base::DictValue()
+            .Set("lease", lease_)
+            .Set("recording_id", speech_recording_id_));
+    if (!Accepted(result)) {
+      speech_recording_id_.clear();
+      pending_transcript_.reset();
+    }
+    return result.has_value();
   }
   if ((duty_ == "ptt" || duty_ == "note") && !transport_) {
     return true;
@@ -569,6 +587,12 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     return true;
   }
 
+  if (duty_ == "speech") {
+    pending_transcript_.reset();
+    if (!speech_recording_id_.empty() && !Stop(StopReason::kCancel, request)) {
+      return false;
+    }
+  }
   auto status =
       request.Run("voice.mic.status", base::DictValue().Set("lease", lease_));
   if (!status) {
@@ -591,9 +615,14 @@ bool VoiceCheckpoint::HandleGesture(VoiceGesture gesture,
     return true;
   }
   if (duty_ == "speech") {
-    const auto recording = request.Run("voice.speech.record",
-                                       base::DictValue().Set("lease", lease_));
+    auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    const auto recording = request.Run(
+        "voice.speech.record",
+        base::DictValue().Set("lease", lease_).Set("recording_id", id));
     capturing_ = Accepted(recording);
+    if (capturing_ && !pending_stop_) {
+      speech_recording_id_ = std::move(id);
+    }
     return recording.has_value();
   }
   BeginTransport(/*require_hold=*/true);
@@ -712,6 +741,10 @@ bool VoiceCheckpoint::YieldMicrophone(const Request& request) {
     return true;
   }
   active_ = false;
+  if (duty_ == "speech") {
+    speech_recording_id_.clear();
+    pending_transcript_.reset();
+  }
   microphone_yielded_ = true;
   return true;
 }
@@ -1036,21 +1069,6 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       }
     }
   }
-  if (pending_transcript_) {
-    auto text = std::exchange(pending_transcript_, std::nullopt);
-    if (!request.Run("surface.event",
-                     base::DictValue()
-                         .Set("label", "magician-notch-orb")
-                         .Set("lease", surface_lease_)
-                         .Set("event", "orb://caption")
-                         .Set("payload", base::DictValue()
-                                             .Set("role", "user")
-                                             .Set("speaker_name", "You")
-                                             .Set("text", std::move(*text))
-                                             .Set("final_caption", true)))) {
-      return false;
-    }
-  }
   if (!note_id_.empty() && base::TimeTicks::Now() >= note_deadline_) {
     if (capturing_) {
       if (!HandleGesture(VoiceGesture::kHoldRelease, request, event)) {
@@ -1066,6 +1084,22 @@ bool VoiceCheckpoint::Poll(const Request& request, const SendEvent& event) {
       break;
     }
     if (!HandleGesture(*next, request, event)) {
+      return false;
+    }
+  }
+  if (pending_transcript_ &&
+      (duty_ != "speech" || !gestures_->HasPending())) {
+    auto text = std::exchange(pending_transcript_, std::nullopt);
+    if (!request.Run("surface.event",
+                     base::DictValue()
+                         .Set("label", "magician-notch-orb")
+                         .Set("lease", surface_lease_)
+                         .Set("event", "orb://caption")
+                         .Set("payload", base::DictValue()
+                                             .Set("role", "user")
+                                             .Set("speaker_name", "You")
+                                             .Set("text", std::move(*text))
+                                             .Set("final_caption", true)))) {
       return false;
     }
   }
@@ -1347,14 +1381,27 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     wake_pending_ = true;
   } else if (duty_ == "note" && message.name == "voice.note.chunk") {
     ReceiveNoteChunk(message.payload);
-  } else if (duty_ == "speech" && message.name == "voice.transcript") {
+  } else if (duty_ == "speech" &&
+             (message.name == "voice.transcript" ||
+              message.name == "voice.error")) {
+    const auto* id = message.payload.FindString("recording_id");
+    if (speech_recording_id_.empty() || !id || *id != speech_recording_id_) {
+      return;
+    }
+    if (message.name == "voice.error") {
+      capturing_ = false;
+      speech_recording_id_.clear();
+      return;
+    }
+    if (capturing_) {
+      return;
+    }
+    speech_recording_id_.clear();
     const auto* transcript = message.payload.FindString("transcript");
     if (!surface_lease_.empty() && transcript &&
         transcript->size() <= 8 * 1024) {
       pending_transcript_ = *transcript;
     }
-  } else if (duty_ == "speech" && message.name == "voice.error") {
-    capturing_ = false;
   } else if (message.name == "voice.error" && (transport_ || duty_ == "wake")) {
     const auto* code = message.payload.FindString("code");
     if (code && *code == "capture_ended") {

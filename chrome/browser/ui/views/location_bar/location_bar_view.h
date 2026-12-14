@@ -753,6 +753,7 @@ class LocationBarView
 #endif
 #if BUILDFLAG(IS_MAC)
   raw_ptr<views::LabelButton> glance_note_count_ = nullptr;
+  std::array<raw_ptr<views::Label>, 3> glance_fact_chips_{};
   struct GlanceNoteRead;
   std::unique_ptr<GlanceNoteRead> glance_note_read_;
   uint64_t glance_note_generation_ = 0;

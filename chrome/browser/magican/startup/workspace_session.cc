@@ -8,6 +8,8 @@
 #include <map>
 #include <utility>
 
+#include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -15,18 +17,23 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/browser/magican/apps_owner/android_bootstrap_channel.h"
+#include "chrome/browser/magican/apps_owner/spend_confirmation_key_mac.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
@@ -105,8 +112,17 @@ std::optional<WorkspaceRow> ReadRow(
       *color > 0xffffff) {
     return std::nullopt;
   }
-  return WorkspaceRow{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
-                      *generation};
+  const auto* sync_profile = row.Find("sync_profile_id");
+  if (sync_profile && (!sync_profile->is_string() ||
+                       sync_profile->GetString().size() > 128)) {
+    return std::nullopt;
+  }
+  WorkspaceRow out{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
+                   *generation};
+  if (sync_profile) {
+    out.sync_profile_id = sync_profile->GetString();
+  }
+  return out;
 }
 
 struct WindowEntry {
@@ -536,6 +552,58 @@ bool IsReceiptForDetach(const WorkspaceRow& binding,
          receipt.sign_in_set != binding.sign_in_set;
 }
 
+std::optional<std::string> FreshSetRecoveryProfile(
+    const WorkspaceRow& workspace,
+    const base::DictValue& owner_status) {
+  const auto matches_set = [&workspace](const base::DictValue* binding) {
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    return set && *set == workspace.sign_in_set;
+  };
+  const auto matches_generation = [&workspace](const base::DictValue* binding) {
+    const auto* generation =
+        binding ? binding->FindString("workspace_generation") : nullptr;
+    return generation && *generation == workspace.generation;
+  };
+  const auto* target = owner_status.FindDict("binding_target");
+  const auto* profiles = owner_status.FindList("profiles");
+  if (!matches_set(target) || !matches_generation(target) || !profiles) {
+    return std::nullopt;
+  }
+
+  std::optional<std::string> resolved;
+  for (const auto& value : *profiles) {
+    const auto* profile = value.GetIfDict();
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    if (!id || id->empty()) {
+      continue;
+    }
+    const auto* binding = profile->FindDict("sign_in_binding");
+    if (workspace.sync_profile_id) {
+      if (*id != *workspace.sync_profile_id) {
+        continue;
+      }
+      if (!matches_set(binding)) {
+        return std::nullopt;
+      }
+    } else if (!matches_set(binding) || !matches_generation(binding)) {
+      continue;
+    }
+
+    const auto* members = profile->FindList("members");
+    const bool local_member =
+        members && std::ranges::any_of(*members, [](const base::Value& entry) {
+          const auto* member = entry.GetIfDict();
+          const auto* name = member ? member->FindString("member") : nullptr;
+          return name && *name == "local";
+        });
+    if (!local_member || resolved) {
+      return std::nullopt;
+    }
+    resolved = *id;
+  }
+  return resolved;
+}
+
 bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row) {
   return row.id == binding.id && row.generation == binding.generation &&
          row.sign_in_set == binding.sign_in_set;
@@ -704,6 +772,127 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
+MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
+    std::string_view approval_id,
+    base::FunctionRef<bool()> document_current) const {
+  constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
+  const auto origin = url::Origin::Create(roster_.engine);
+  if (!base::Uuid::ParseLowercase(approval_id).is_valid() || origin.opaque() ||
+      !chrome::IsDevLoopbackMagicanUrl(roster_.engine)) {
+    return refused;
+  }
+  const auto still_current = [&] {
+    return document_current() && current() && IsWorkspaceRosterCurrent(roster_);
+  };
+  const auto exchange = [&](base::DictValue operation,
+                            std::optional<std::string_view> launch) {
+    return runtime::ExchangeMacSpendFrame(
+        origin.Serialize(), session_.bearer(), std::move(operation), launch,
+        apps_owner::VerifySignedMagicianSocketPeer, still_current);
+  };
+
+  auto review_reply = exchange(base::DictValue()
+                                   .Set("operation", "review")
+                                   .Set("approval_id", approval_id),
+                               std::nullopt);
+  const auto* value =
+      review_reply ? review_reply->body.FindDict("value") : nullptr;
+  const auto* review = value ? value->FindDict("review") : nullptr;
+  const auto* amount = review ? review->FindString("amount_minor") : nullptr;
+  const auto* currency = review ? review->FindString("currency") : nullptr;
+  const auto* plan_hash = review ? review->FindString("plan_hash") : nullptr;
+  const auto* step_id = review ? review->FindString("step_id") : nullptr;
+  const auto* execution_id =
+      review ? review->FindString("execution_id") : nullptr;
+  const auto* capture = review ? review->FindString("capture_id") : nullptr;
+  uint64_t amount_minor = 0;
+  if (!amount || !base::StringToUint64(*amount, &amount_minor) ||
+      amount_minor == 0 || !currency || !plan_hash || !step_id ||
+      !execution_id || !still_current()) {
+    return refused;
+  }
+  const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac();
+  if (!key.has_value()) {
+    return refused;
+  }
+  auto prepared = exchange(base::DictValue()
+                               .Set("operation", "prepare")
+                               .Set("approval_id", approval_id)
+                               .Set("key_id", key->id)
+                               .Set("public_key_spki", key->public_key_spki),
+                           review_reply->launch);
+  const auto* issued = prepared ? prepared->body.FindDict("value") : nullptr;
+  const auto* device = issued ? issued->FindString("device_id") : nullptr;
+  const auto* key_id = issued ? issued->FindString("key_id") : nullptr;
+  const auto* challenge = issued ? issued->FindDict("challenge") : nullptr;
+  const auto* challenge_id =
+      challenge ? challenge->FindString("challenge_id") : nullptr;
+  const auto* encoded =
+      challenge ? challenge->FindString("canonical_bytes_b64") : nullptr;
+  const auto expiry =
+      challenge ? challenge->FindDouble("expires_at_ms") : std::nullopt;
+  const double now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  std::string bytes;
+  if (!challenge_id || !base::Uuid::ParseLowercase(*challenge_id).is_valid() ||
+      !device || *device != base::StrCat({"local-mac:", key->id}) || !key_id ||
+      *key_id != key->id || !expiry || *expiry <= now_ms ||
+      *expiry > now_ms + base::Minutes(2).InMilliseconds() || !encoded ||
+      !base::Base64Decode(*encoded, &bytes) || !still_current()) {
+    return refused;
+  }
+  const apps_owner::SpendConfirmationBinding binding{
+      .principal = roster_.login_scope.principal,
+      .workspace = workspace_.id,
+      .device_id = *device,
+      .enrolled_key_id = key->id,
+      .approval_id = approval_id,
+      .plan_hash = *plan_hash,
+      .step_id = *step_id,
+      .execution_id = std::string_view(*execution_id),
+      .capture_id =
+          capture ? std::optional<std::string_view>(*capture) : std::nullopt,
+      .reviewed_amount_minor = amount_minor,
+      .reviewed_currency = *currency,
+      .expires_at = base::Time::FromMillisecondsSinceUnixEpoch(*expiry),
+  };
+  const auto signature = apps_owner::SignSpendConfirmationForThisMac(
+      base::as_byte_span(bytes), binding);
+  if (!signature.has_value() || !still_current()) {
+    return refused;
+  }
+  const auto confirm = [&] {
+    return exchange(base::DictValue()
+                        .Set("operation", "confirm")
+                        .Set("approval_id", approval_id)
+                        .Set("key_id", key->id)
+                        .Set("challenge_id", *challenge_id)
+                        .Set("signature_b64", base::Base64Encode(*signature)),
+                    review_reply->launch);
+  };
+  auto result = confirm();
+  if (!result && still_current()) {
+    // A lost reply may have committed. Retry the same signed assertion
+    // against the same launch to recover its receipt, never a new challenge.
+    result = confirm();
+  }
+  if (!result) {
+    return MacSpendOutcome::kUnconfirmed;
+  }
+  const auto* settled = result->body.FindDict("value");
+  const auto* receipt = settled ? settled->FindDict("receipt") : nullptr;
+  if (receipt) {
+    const auto* receipt_approval = receipt->FindString("approval_id");
+    const auto* receipt_challenge = receipt->FindString("challenge_id");
+    const auto* receipt_key = receipt->FindString("key_id");
+    if (receipt_approval && *receipt_approval == approval_id &&
+        receipt_challenge && *receipt_challenge == *challenge_id &&
+        receipt_key && *receipt_key == key->id) {
+      return MacSpendOutcome::kCommitted;
+    }
+  }
+  return MacSpendOutcome::kUnconfirmed;
+}
+
 std::optional<PrincipalThemePreference> RequestPrincipalTheme(
     CustodyOwner owner,
     CustodyTicket ticket,
@@ -747,48 +936,78 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
   return PrincipalThemePreference{*id, *saved};
 }
 
-std::optional<int> ReadGlancePageNoteCount(
+base::DictValue ReadPageMemoryForAddress(
     const WorkspaceRoster& roster,
-    scoped_refptr<WorkspaceWindowSession> session,
-    std::string_view url,
-    std::string_view canonical_url,
-    std::string_view og_url) {
-  constexpr char kPath[] = "/api/magician/v2/notes/page";
-  auto body = base::WriteJson(base::DictValue()
-                                  .Set("url", url)
-                                  .Set("canonicalUrl", canonical_url)
-                                  .Set("ogUrl", og_url)
-                                  .Set("countOnly", true));
-  if (!body || !IsWorkspaceRosterCurrent(roster)) {
-    return std::nullopt;
+    const WorkspaceWindowSession* session,
+    base::DictValue address,
+    base::TimeTicks expiry,
+    const CustodyLiveness& liveness,
+    bool include_note_count) {
+  const auto current = [&] {
+    return liveness.data.load() && base::TimeTicks::Now() < expiry &&
+           (!session || session->current()) && IsWorkspaceRosterCurrent(roster);
+  };
+  if (!current()) {
+    return {};
   }
-  std::optional<credential::InboundHttp> reply;
-  if (session) {
-    reply = session->Request("POST", kPath, std::move(*body));
-  } else {
+
+  std::optional<CustodySession> personal_login;
+  if (!session) {
     if (roster.login_scope.workspace != "default") {
-      return std::nullopt;
+      return {};
     }
     auto login = ReadCustody(roster.login_owner, roster.engine);
     auto transport =
         credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
-    if (!login.has_value() ||
+    if (!login || !transport ||
         VerifyCustodySession(*login, *transport) != roster.login_scope ||
-        !IsWorkspaceRosterCurrent(roster)) {
+        !current()) {
+      return {};
+    }
+    personal_login.emplace(std::move(*login));
+  }
+
+  const auto request = [&](std::string_view path, const base::DictValue& body,
+                           size_t byte_limit)
+      -> std::optional<base::DictValue> {
+    auto encoded = base::WriteJson(body);
+    if (!encoded || !current()) {
       return std::nullopt;
     }
-    reply =
-        Send(*login, "POST", roster.engine.Resolve(kPath), std::move(*body));
+    auto reply = session
+                     ? session->Request("POST", path, std::move(*encoded))
+                     : Send(*personal_login, "POST", roster.engine.Resolve(path),
+                            std::move(*encoded));
+    if (!current() || !reply || reply->status != 200 ||
+        reply->body.size() > byte_limit) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  };
+
+  constexpr char kNotesPath[] = "/api/magician/v2/notes/page";
+  constexpr size_t kMaxResponseBytes = 512 * 1024;
+  base::DictValue projection;
+  if (auto notes = request(kNotesPath, address, kMaxResponseBytes)) {
+    projection.Set("notes", std::move(*notes));
   }
-  if (!reply || reply->status != 200 || reply->body.size() > 128 ||
-      !IsWorkspaceRosterCurrent(roster)) {
-    return std::nullopt;
+  if (include_note_count) {
+    auto count = request(kNotesPath, address.Clone().Set("countOnly", true), 128);
+    if (count && count->size() == 1) {
+      const auto value = count->FindInt("noteCount");
+      if (value && *value >= 0) {
+        projection.Set("noteCount", *value);
+      }
+    }
   }
-  auto response = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  const auto count = response && response->size() == 1
-                         ? response->FindInt("noteCount")
-                         : std::nullopt;
-  return count && *count >= 0 ? count : std::nullopt;
+  if (auto threads = request("/api/magician/v2/chat/page-thread",
+                             base::DictValue()
+                                 .Set("address", std::move(address))
+                                 .Set("start", false),
+                             kMaxResponseBytes)) {
+    projection.Set("threads", std::move(*threads));
+  }
+  return current() ? std::move(projection) : base::DictValue();
 }
 
 std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
@@ -867,6 +1086,12 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
     if (const auto* seen = device->Find("last_seen_ms");
         seen && seen->GetIfDouble().value_or(0) > 0) {
       install.Set("last_seen_ms", seen->Clone());
+    }
+    // A sync receipt is independent of contact and belongs to this exact
+    // already-scoped device row; never synthesize it from last_seen_ms.
+    if (const auto* synced = device->Find("last_synced_ms");
+        synced && synced->GetIfDouble().value_or(0) > 0) {
+      install.Set("last_synced_ms", synced->Clone());
     }
     installs.Append(std::move(install));
   }

@@ -52,7 +52,9 @@ class PanelTestDocument : public content::URLDataSource {
 class ComposerPanelMacInteractiveTest : public InProcessBrowserTest {
  public:
   ComposerPanelMacInteractiveTest() {
-    features_.InitAndEnableFeature(chrome::features::kMagicanComposerPanel);
+    features_.InitWithFeatures({chrome::features::kMagicanComposerPanel,
+                                chrome::features::kMagicanComposerBar},
+                               {});
   }
 
  private:
@@ -143,6 +145,58 @@ IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
       [&] { return second_tab->GetLastCommittedURL() == second_previous; }));
   EXPECT_EQ(first_current, first_tab->GetLastCommittedURL());
   ASSERT_EQ(true, wait_for_tab(second_previous, true));
+}
+
+IN_PROC_BROWSER_TEST_F(ComposerPanelMacInteractiveTest,
+                       LivePttDoesNotResumeAfterBrowserDeactivation) {
+  auto* profile = browser()->GetProfile();
+  auto* second = CreateBrowser(profile);
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  content::URLDataSource::Add(profile, std::make_unique<PanelTestDocument>());
+
+  auto floor =
+      content::WebContents::Create(content::WebContents::CreateParams(profile));
+  RegisterComposerContents(*floor, *browser(), base::DoNothing(),
+                           base::DoNothing(), {}, {}, {}, {},
+                           base::DoNothing());
+  ASSERT_TRUE(content::NavigateToURL(floor.get(), GURL(kComposerUrl)));
+  ASSERT_EQ(true, content::EvalJs(floor.get(), R"JS(
+    (async () => {
+      const deadline = performance.now() + 5000;
+      while (!window.magican?.composer?.connect && performance.now() < deadline)
+        await new Promise(resolve => setTimeout(resolve, 20));
+      if (!window.magican?.composer?.connect) return false;
+      window.pttEvents = [];
+      window.magican.composer.connect((event, value) => {
+        if (event === 'focusRequest' && value.startsWith('live-ptt-'))
+          window.pttEvents.push(value.slice('live-ptt-'.length));
+      });
+      window.waitForPtt = async (count) => {
+        const deadline = performance.now() + 5000;
+        while (window.pttEvents.length < count && performance.now() < deadline)
+          await new Promise(resolve => setTimeout(resolve, 20));
+        return window.pttEvents.join(',');
+      };
+      return true;
+    })()
+  )JS"));
+  base::OnceCallback<void(bool)> original_release;
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    original_release = BeginComposerLivePtt(*profile, nullptr);
+    return !!original_release;
+  }));
+  EXPECT_EQ("press", content::EvalJs(floor.get(), "window.waitForPtt(1)"));
+
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(second));
+  EXPECT_EQ("press,cancel",
+            content::EvalJs(floor.get(), "window.waitForPtt(2)"));
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  auto fresh_release = BeginComposerLivePtt(*profile, nullptr);
+  ASSERT_TRUE(fresh_release);
+  std::move(original_release).Run(true);
+  std::move(fresh_release).Run(true);
+  EXPECT_EQ("press,cancel,press,release",
+            content::EvalJs(floor.get(), "window.waitForPtt(4)"));
 }
 
 }  // namespace

@@ -42,6 +42,12 @@ void PublishPageMark(content::WebContents* contents,
   PageMarkObservers().Notify(contents, &mark);
 }
 
+auto& PeerPagePointerObservers() {
+  static base::NoDestructor<base::RepeatingCallbackList<
+      void(content::WebContents*, const PeerPagePointer&)>> observers;
+  return *observers;
+}
+
 bool IsTerminal(mojom::OverlayState state) {
   return state == mojom::OverlayState::kSucceeded ||
          state == mojom::OverlayState::kFailed ||
@@ -53,6 +59,16 @@ bool IsTerminal(mojom::OverlayState state) {
 base::CallbackListSubscription ObserveAutomationPageMarks(
     AutomationPageMarkObserver observer) {
   return PageMarkObservers().Add(std::move(observer));
+}
+
+base::CallbackListSubscription ObservePeerPagePointers(
+    PeerPagePointerObserver observer) {
+  return PeerPagePointerObservers().Add(std::move(observer));
+}
+
+void PublishPeerPagePointer(content::WebContents* contents,
+                            const PeerPagePointer& pointer) {
+  PeerPagePointerObservers().Notify(contents, pointer);
 }
 
 // static
@@ -75,9 +91,11 @@ AutomationOverlayController::AutomationOverlayController(
 
 AutomationOverlayController::~AutomationOverlayController() = default;
 
-void AutomationOverlayController::Update(mojom::OverlayState state) {
+void AutomationOverlayController::Update(mojom::OverlayState state,
+                                         std::string cursor_name) {
   ++revision_;
   state_ = state;
+  cursor_name_ = std::move(cursor_name);
   terminal_timer_.Stop();
   PublishState();
   if (IsTerminal(state)) {
@@ -89,6 +107,7 @@ void AutomationOverlayController::Update(mojom::OverlayState state) {
 void AutomationOverlayController::Clear() {
   ++revision_;
   state_.reset();
+  cursor_name_.clear();
   terminal_timer_.Stop();
   DisconnectAgent();
 }
@@ -196,6 +215,7 @@ void AutomationOverlayController::PublishState() {
     pending_move_.reset();
     PageMarkObservers().Notify(web_contents(), nullptr);
   }
+  agent_->SetCursorName(cursor_name_);
   agent_->Update(*state_, effects_enabled);
 }
 

@@ -953,10 +953,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
       const int leading_margin = GetHorizontalTabStripLeadingMargin(params);
       horizontal_tab_strip_bounds = GetBoundsWithExclusion(
           params, views().horizontal_tab_strip_region_view, leading_margin);
+      views().horizontal_tab_strip_region_view->MagicanUpperDeckHeight(
+          horizontal_tab_strip_bounds.width());
       horizontal_tab_strip_bounds.set_height(
           horizontal_tab_strip_bounds.height() +
-          views().horizontal_tab_strip_region_view->MagicanUpperDeckHeight(
-              horizontal_tab_strip_bounds.width()));
+          views().horizontal_tab_strip_region_view
+              ->MagicanCommittedDeckHeight());
       params.SetTop(horizontal_tab_strip_bounds.bottom() -
                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
       needs_exclusion = false;
@@ -1673,10 +1675,12 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
           params, views().horizontal_tab_strip_region_view, leading_margin);
       // A reparented horizontal strip has the same two-deck height as the
       // strip parented directly to BrowserView. The toolbar starts below it.
+      views().horizontal_tab_strip_region_view->MagicanUpperDeckHeight(
+          tabstrip_bounds.width());
       tabstrip_bounds.set_height(
           tabstrip_bounds.height() +
-          views().horizontal_tab_strip_region_view->MagicanUpperDeckHeight(
-              tabstrip_bounds.width()));
+          views().horizontal_tab_strip_region_view
+              ->MagicanCommittedDeckHeight());
       params.SetTop(tabstrip_bounds.bottom() -
                     GetLayoutConstant(LayoutConstant::kTabstripToolbarOverlap));
       needs_exclusion = false;

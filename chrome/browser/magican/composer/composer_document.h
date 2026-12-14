@@ -18,6 +18,7 @@
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
 class BrowserWindowInterface;
+class Profile;
 
 namespace content {
 struct ContextMenuParams;
@@ -118,6 +119,14 @@ void SetComposerDisplayedRunPublisher(
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
+#if BUILDFLAG(IS_MAC)
+// A physical shortcut may hold the current interactive Composer's existing
+// Live call. The returned completion can release only that same document.
+base::OnceCallback<void(bool)> BeginComposerLivePtt(
+    Profile& profile,
+    content::WebContents* interactive_panel);
+void CancelComposerLivePtt(content::WebContents& contents);
+#endif
 // Only the companion rail owned by the browser registers this host.
 void RegisterLoomConversationHost(content::WebContents& contents,
                                   BrowserWindowInterface& browser,
@@ -155,6 +164,7 @@ void ReplyToFeedConversation(content::RenderFrameHost& source,
 void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
+                      const std::string& draft_prompt,
                       base::OnceCallback<void(bool)> reply);
 // AU1.language.DL34: hand a typed omnibox Do or Teach prompt to this
 // window's Composer floor as a reviewed draft. Never submits a run.

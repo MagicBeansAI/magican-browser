@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
@@ -19,6 +20,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/associated_remote.h"
+#include "ui/gfx/geometry/point_f.h"
 
 class PrefRegistrySimple;
 
@@ -37,6 +39,21 @@ using AutomationPageMarkObserver =
 base::CallbackListSubscription ObserveAutomationPageMarks(
     AutomationPageMarkObserver observer);
 
+// Read-only browser-chrome projection. The view validates the document and
+// Wheel revision again when painting. No pointer event is forwarded to content.
+struct PeerPagePointer {
+  content::WeakDocumentPtr document;
+  int64_t navigation_id;
+  uint64_t wheel_revision;
+  std::string peer_name;
+  gfx::PointF viewport_fraction;
+};
+using PeerPagePointerObserver =
+    base::RepeatingCallback<void(content::WebContents*, const PeerPagePointer&)>;
+base::CallbackListSubscription ObservePeerPagePointers(
+    PeerPagePointerObserver observer);
+void PublishPeerPagePointer(content::WebContents* contents,
+                            const PeerPagePointer& pointer);
 
 // The native-automation host creates this only for tabs it owns while the
 // native switch is on. The host calls Clear when its ownership ends.
@@ -55,7 +72,7 @@ class AutomationOverlayController final
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
   ~AutomationOverlayController() override;
 
-  void Update(mojom::OverlayState state);
+  void Update(mojom::OverlayState state, std::string cursor_name = {});
   void Clear();
 
   // Captured just before an accepted input command is dispatched. Pass the
@@ -92,6 +109,7 @@ class AutomationOverlayController final
   bool IsCurrentCommand(const CommandContext& context) const;
 
   std::optional<mojom::OverlayState> state_;
+  std::string cursor_name_;
   std::optional<PendingMove> pending_move_;
   uint64_t revision_ = 0;
   uint64_t command_ = 0;

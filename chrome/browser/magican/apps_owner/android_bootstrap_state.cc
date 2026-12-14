@@ -452,7 +452,7 @@ std::optional<std::string> Finalize(std::string_view status) {
 }  // namespace
 
 void ServeAndroidBootstrap(int socket) {
-  if (!VerifyAndroidBootstrapRuntime(socket) || !OwnerStore::OpenForBrowser() ||
+  if (!VerifySignedMagicianSocketPeer(socket) || !OwnerStore::OpenForBrowser() ||
       !Send(socket, "peer_verified")) {
     return;
   }

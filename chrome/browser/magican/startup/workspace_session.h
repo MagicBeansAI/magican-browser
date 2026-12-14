@@ -16,6 +16,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
@@ -42,9 +43,17 @@ struct WorkspaceRow {
   std::string sign_in_set;
   uint32_t color_rgb;
   std::string generation;
+  std::optional<std::string> sync_profile_id = std::nullopt;
 
   bool operator==(const WorkspaceRow&) const = default;
 };
+
+// Uses the current Workspace binding from the authenticated owner-status
+// response and the roster's pin, when present. The caller validates the
+// returned sync ID's syntax before staging it.
+std::optional<std::string> FreshSetRecoveryProfile(
+    const WorkspaceRow& workspace,
+    const base::DictValue& owner_status);
 
 struct WorkspaceRoster {
   CustodyOwner login_owner;
@@ -264,6 +273,8 @@ base::CallbackListSubscription ObserveWorkspaceMetadata(
 void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                     std::string_view workspace);
 
+enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:
@@ -280,6 +291,12 @@ class WorkspaceWindowSession
   std::optional<credential::InboundHttp> Request(std::string_view method,
                                                  std::string_view path,
                                                  std::string body) const;
+
+  // Worker-only, after an explicit click in the same verified workspace
+  // document. Only the signed local engine sends the terms and challenge.
+  MacSpendOutcome ConfirmSpendWithTouchId(
+      std::string_view approval_id,
+      base::FunctionRef<bool()> document_current) const;
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
@@ -306,14 +323,15 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
     uint64_t route_revision,
     std::optional<std::string> theme);
 
-// Fixed count-only Notes read. Untagged windows pass the authenticated
-// default roster. Workspace windows use only their own bound session.
-std::optional<int> ReadGlancePageNoteCount(
+// Fixed This-page reads, on a blocking sequence and within the caller's page
+// lease. An untagged Personal window supplies its authenticated default roster.
+base::DictValue ReadPageMemoryForAddress(
     const WorkspaceRoster& roster,
-    scoped_refptr<WorkspaceWindowSession> session,
-    std::string_view url,
-    std::string_view canonical_url,
-    std::string_view og_url);
+    const WorkspaceWindowSession* session,
+    base::DictValue address,
+    base::TimeTicks expiry,
+    const CustodyLiveness& liveness,
+    bool include_note_count);
 
 // Fixed, read-only browser-sync lookup for an untagged Personal window.
 std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(

@@ -122,6 +122,10 @@ enum class LeftLoomDocumentEvent;
 namespace em {
 class EmTabHelper;
 class MagicanSelectionControls;
+struct TabCaptureSnapshot;
+}
+namespace startup {
+struct WindowScopeAuthority;
 }
 }
 
@@ -1022,6 +1026,20 @@ class BrowserView : public BrowserWindow,
   magican::em::EmTabHelper* BackgroundNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
+#if BUILDFLAG(IS_MAC)
+  // Capture strip "Region" control: starts the signed screen-region picker
+  // pinned to the same custody as the capture row's Pause/Stop controls, so
+  // the supervisor can refuse the queued request when that context retires.
+  void WheelStripPickScreenRegion();
+  // The UI-sequence half of that custody re-check. The supervisor's blocking
+  // worker posts back here with a bounded wait, so browser state is read
+  // only on the UI sequence.
+  bool WheelStripScreenCaptureCustodyCurrent(
+      content::WeakDocumentPtr document,
+      int64_t navigation_id,
+      const magican::em::TabCaptureSnapshot& expected,
+      const magican::startup::WindowScopeAuthority& authority);
+#endif
 #endif
 #endif
   bool CanOpenRunsNotifier() const;

@@ -493,6 +493,76 @@ TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteStaysRetiredWithTheBarOff) {
       /*allow_offline_ui=*/true));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, NonFloorPanelRefusesChatRoutes) {
+  // AU2.composer.77: the side panel is a tools surface on every host. With
+  // the Composer bar switched off the floor cannot own chat, and chat
+  // custody is the full Chat page in a normal tab — so the panel refuses
+  // chat routes exactly as it does on a floor host, while tools routes
+  // stay admitted.
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList bar_off;
+  bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  const GURL packaged(chrome::kPackagedMagicanUiOrigin);
+  for (const auto* path :
+       {"/chat?session=one", "/chat/", "/%63hat", "/t/example/chat",
+        "/t/example/chat/", "/%74/example/ch%61t", "/%74hread"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        packaged, packaged.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  for (const auto* path : {"/side-panel", "/t/example/tasks"}) {
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        packaged, packaged.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  // With the bar off the development origin is a non-floor host too, and it
+  // loses the in-panel chat admission with the packaged one.
+  const GURL development("http://localhost:5173");
+  for (const auto* path : {"/chat", "/t/example/chat"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        development, development.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      development, development.Resolve("/t/example/tasks"),
+      /*allow_offline_ui=*/true));
+
+  // R1: the refused packaged bar-off navigation still reaches its old
+  // outcome — the full Chat page in a normal tab. The chat family hands off
+  // verbatim (query and fragment preserved); retired thread addresses
+  // forward to /chat with the query preserved, the app's own rewrite.
+  const GURL chat = packaged.Resolve("/chat?session=one");
+  EXPECT_EQ(chat, MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                      packaged, chat));
+  const GURL thread_chat = packaged.Resolve("/t/example/chat?session=one");
+  EXPECT_EQ(thread_chat,
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, thread_chat));
+  EXPECT_EQ(packaged.Resolve("/chat?session=old#note"),
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, packaged.Resolve("/thread?session=old#note")));
+  EXPECT_EQ(packaged.Resolve("/chat?session=old"),
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, packaged.Resolve("/side-panel/thread?session=old")));
+  // No destination where the floor owns chat, for non-chat packaged routes,
+  // or for anything the packaged verification does not admit.
+  {
+    base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
+    EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                     packaged, chat)
+                     .is_valid());
+  }
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   packaged, packaged.Resolve("/side-panel"))
+                   .is_valid());
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   packaged, GURL("chrome-untrusted://other/chat"))
+                   .is_valid());
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   development, development.Resolve("/chat?session=one"))
+                   .is_valid());
+}
+
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
@@ -573,6 +643,11 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kLoom, /*has_pending_action=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
       Surface::kNone, /*has_pending_action=*/false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, FloorHostDoesNotRegisterRightPanelEntry) {
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(false));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {

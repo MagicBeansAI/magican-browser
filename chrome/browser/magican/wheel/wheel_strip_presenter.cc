@@ -176,6 +176,11 @@ void WheelStripPresenter::SetCaptureControls(bool paused,
   Refresh();
 }
 
+void WheelStripPresenter::SetCapturePick(base::RepeatingClosure pick_region) {
+  capture_pick_ = std::move(pick_region);
+  Refresh();
+}
+
 void WheelStripPresenter::SetCaptureNotesResult(bool opened) {
   capture_notes_retry_ = !opened;
   Refresh();
@@ -225,6 +230,7 @@ void WheelStripPresenter::Refresh() {
     const WheelSnapshot snapshot = ReadWheelState(key);
     input.driver = snapshot.driver;
     input.peer_name = snapshot.peer_name;
+    input.tutor = snapshot.tutor;
     input.resume_pending = snapshot.resume_pending;
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
@@ -307,6 +313,7 @@ void WheelStripPresenter::Refresh() {
       strip->SetBands(decision_, {}, {}, false);
       strip->SetCaptureControls(false, {}, {});
     }
+    strip->SetCapturePick(capture_pick_);
   }
   refreshing_ = false;
 }

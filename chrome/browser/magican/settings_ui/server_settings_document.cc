@@ -23,6 +23,10 @@
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/linux_studio_pin.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
@@ -154,6 +158,11 @@ std::optional<SettingsSurface> GetDocumentSurface(
   }
   return std::nullopt;
 #else
+#if BUILDFLAG(IS_LINUX)
+  if (startup::IsVibeDevTerminalDocument(frame)) {
+    return SettingsSurface::kVibeDevTerminal;
+  }
+#endif
   // Packaged Home can follow login or setup in the same document. Only
   // the drop-only object is admitted here. Its commands still recheck
   // the current Home/Feed path. A dev page must commit Home or Feed.
@@ -710,6 +719,28 @@ class ServerSettingsDocument final
         composer::ReplyToFeedConversation(render_frame_host(), *value,
                                           std::move(complete));
       }
+      return;
+    }
+#endif
+#if BUILDFLAG(IS_LINUX)
+    if (GetDocumentSurface(render_frame_host()) ==
+        SettingsSurface::kVibeDevTerminal) {
+      if (command == "readVibeDevPreviewFrame") {
+        const auto* project = args->FindString("project");
+        if (!project || args->size() != 1) {
+          std::move(finish).Run(base::DictValue().Set("ok", false));
+          return;
+        }
+        composer::ReadLinuxStudioPreview(render_frame_host(), *project,
+                                         std::move(finish));
+        return;
+      }
+      const auto focused = args->FindBool("focused");
+      const bool accepted = command == "vibeTerminalFocus" &&
+                            args->size() == 1 && focused.has_value() &&
+                            startup::ReportVibeDevTerminalFocus(
+                                render_frame_host(), *focused);
+      std::move(finish).Run(base::DictValue().Set("ok", accepted));
       return;
     }
 #endif

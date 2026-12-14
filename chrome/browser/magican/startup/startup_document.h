@@ -30,6 +30,12 @@ void SetFloorBarFocusResolver(
     base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver);
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame);
 
+using RunBarFocusResolver =
+    base::RepeatingCallback<void(content::RenderFrameHost&,
+                                 chrome::mojom::RunBarMode,
+                                 base::OnceCallback<void(bool)>)>;
+void SetRunBarFocusResolver(RunBarFocusResolver resolver);
+
 }  // namespace magican::startup
 
 #endif  // CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_

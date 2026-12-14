@@ -24,11 +24,16 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
+#include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/common/referrer.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
@@ -41,6 +46,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -56,10 +62,11 @@ constexpr char kSetChildUrl[] = "document.getElementById('child').src = $1";
 class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
  public:
   MagicanEarPanelBrowserTest() {
-    features_.InitWithFeatures({chrome::features::kMagicanNativeAutomation,
-                               chrome::features::kMagicanEverydayMagic,
-                               chrome::features::kMagicanEverydayMagicFrames},
-                              {});
+    features_.InitWithFeatures(
+        {chrome::features::kMagicanNativeAutomation,
+         chrome::features::kMagicanEverydayMagic,
+         chrome::features::kMagicanEverydayMagicFrames},
+        {chrome::features::kMagicanComposerBar});
   }
 
  protected:
@@ -114,6 +121,32 @@ class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList features_;
 };
+
+// A profile may own several windows. A refused packaged Chat navigation must
+// use the initiating window rather than whichever profile window is active.
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       PackagedChatHandoffStaysInInitiatingWindow) {
+  OpenPanel();
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  auto* other = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(other);
+  const int other_count = other->tab_strip_model()->count();
+  ui_test_utils::TabAddedWaiter waiter(browser());
+  const GURL destination(
+      "chrome-untrusted://magican-app/t/example/chat?session=one#focus");
+  content::OpenURLParams params(destination, content::Referrer(),
+                                WindowOpenDisposition::kNewForegroundTab,
+                                ui::PAGE_TRANSITION_LINK,
+                                /*is_renderer_initiated=*/true);
+  params.user_gesture = true;
+  coordinator->HandleOpenURLFromTab(panel(), params);
+  auto* opened = waiter.Wait();
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(destination, opened->GetLastCommittedURL());
+  EXPECT_EQ(other_count, other->tab_strip_model()->count());
+}
 
 IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
                        EarThrottlesChildNavigationsWithUrlLoader) {
@@ -333,6 +366,33 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
   EXPECT_FALSE(coordinator->web_contents());
 }
 
+// AU1.shell.F7 / SC5: an Ask whose capture refuses after it starts (here a
+// selection Ask on a page with nothing selected) is still the floor's Ask.
+// It shows the refusal toast and never opens the panel, instead of doing
+// nothing.
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       RefusedAskCaptureShowsTheAskUnavailableToast) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.textContent = 'nothing selected';
+    getSelection().removeAllRanges();
+  )js"));
+  auto* toasts = ToastController::From(browser());
+  ASSERT_TRUE(toasts);
+  ASSERT_FALSE(toasts->IsShowingToast());
+
+  ASSERT_TRUE(magican::menus::ThreadAskHandler::TryOpen(
+      source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return toasts->GetCurrentToastId() == ToastId::kMagicanAskUnavailable;
+  }));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  EXPECT_FALSE(coordinator->web_contents());
+}
+
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
                        RetiredOmniboxThreadActionDoesNotOpenPanel) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
@@ -372,6 +432,42 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
   ASSERT_TRUE(capture && capture->snapshot() &&
               capture->snapshot()->context_text);
   EXPECT_EQ("one turn only", *capture->snapshot()->context_text);
+}
+
+class MagicanFloorPanelBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanFloorPanelBrowserTest() {
+    feature_list_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    // Set before the default browser constructs its coordinator so the test
+    // exercises the development floor rather than the packaged origin.
+    command_line->AppendSwitchASCII("magican-ui-origin", "http://127.0.0.1:9");
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanFloorPanelBrowserTest,
+                       FloorHostLeavesMagicanPanelEntryUnregistered) {
+  ASSERT_TRUE(MagicanSidePanelCoordinator::UsesFloorChat());
+  auto* registry = SidePanelRegistry::From(browser());
+  ASSERT_TRUE(registry);
+  EXPECT_EQ(nullptr, registry->GetEntryForKey(
+                         SidePanelEntryKey(SidePanelEntryId::kMagican)));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  SidePanelUI* panel = SidePanelUI::From(browser());
+  ASSERT_TRUE(panel);
+  panel->Show(SidePanelEntryKey(SidePanelEntryId::kMagican));
+  EXPECT_FALSE(panel->IsSidePanelShowing());
+  EXPECT_FALSE(coordinator->web_contents());
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican),
+                SidePanelOpenTrigger::kToolbarButton);
+  EXPECT_FALSE(panel->IsSidePanelShowing());
+  EXPECT_FALSE(coordinator->web_contents());
 }
 
 }  // namespace

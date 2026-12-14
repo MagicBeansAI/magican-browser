@@ -542,7 +542,8 @@ void PopulateChromeFrameBinders(
 #endif
 #if BUILDFLAG(IS_LINUX)
   // Welcome preview is Mac-only, so this registration does not call it.
-  // The Linux Settings binder admits Drop. Theme has its own document gate.
+  // The Linux Settings binder admits Drop and Studio terminal focus.
+  // Theme has its own document gate.
   if (content::WebContents::FromRenderFrameHost(render_frame_host)) {
     map->Add<chrome::mojom::MagicanSettings>(
         &magican::settings_ui::BindServerSettings);

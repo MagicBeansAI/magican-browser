@@ -146,6 +146,7 @@ class ToolbarView : public views::AccessiblePaneView,
                                base::RepeatingClosure stop,
                                base::RepeatingClosure open_notes = {});
   void SetWheelCaptureNotesResult(bool opened);
+  void SetWheelCapturePick(base::RepeatingClosure pick_region);
   void SetWheelCaptureDisclosure(std::u16string status,
                                  std::u16string scope,
                                  base::RepeatingClosure confirm,

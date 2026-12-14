@@ -84,8 +84,11 @@ void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
                           OpenDesktopPath open_live_work = {},
                           OpenDesktopOrbTool open_orb_tool = {});
-// A scoped notch completion is reflected by the browser-owned menu-bar item.
-using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
+// Scoped notch activity is reflected by the browser-owned menu-bar item.
+// `needs_you` selects the persistent amber attention halo instead of the
+// short blue completion pop.
+using PublishNotchCompletionBadge =
+    base::RepeatingCallback<bool(bool visible, bool needs_you)>;
 void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
 void DispatchNotchCompletionBadge(const base::DictValue& request);
 // A direct menu-bar gesture retires queued completions as well as the badge.
@@ -96,15 +99,24 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 // Browser-only stage adapter. It takes an already captured PNG and the
 // existing /screen/capture metadata. The selected engine and credentials are
 // resolved by the browser. No callback means the HUD capture duty stays off.
+struct ScreenCaptureScope {
+  std::string principal;
+  std::string workspace;
+};
 using ScreenCaptureStager =
-    base::RepeatingCallback<std::optional<base::DictValue>(base::DictValue,
-                                                           std::string)>;
+    base::RepeatingCallback<std::optional<base::DictValue>(
+        base::DictValue, std::string, const std::optional<ScreenCaptureScope> &,
+        base::RepeatingCallback<bool()>)>;
 void RegisterScreenCaptureStager(ScreenCaptureStager stager);
 ScreenCaptureStager GetScreenCaptureStager();
 
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
+// The strip retains its Workspace and document through selection and staging.
+// The callback is safe on a blocking worker and owns its UI sequence hop.
+bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
+                                base::RepeatingCallback<bool()> is_current);
 // A composer-owned, local-only region image. The caller pins its document and
 // posts the reply back to the UI sequence before consuming the preview.
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
@@ -177,6 +189,7 @@ struct DesktopRequest {
   // Assist data is scoped. The supervisor checks this again before delivery.
   base::RepeatingCallback<bool()> authorize_data_reply = {};
   base::RepeatingCallback<bool()> authorize_screen_capture = {};
+  std::optional<ScreenCaptureScope> screen_capture_scope = std::nullopt;
 };
 
 using NotchEngineReader =

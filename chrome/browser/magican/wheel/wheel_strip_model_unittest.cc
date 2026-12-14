@@ -52,6 +52,13 @@ TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
   EXPECT_TRUE(decision.detail.empty());
 }
 
+TEST(WheelStripModelTest, NamesTheAdmittedLessonDriverTutor) {
+  WheelStripInput input = Driving();
+  input.tutor = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Tutor has the wheel");
+}
+
 TEST(WheelStripModelTest, EarAudioAndConsentKeepTheirControlsWhileSharing) {
   using Ear = WheelEarCapture;
   EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kRecordingAudio));
@@ -180,9 +187,9 @@ TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
   input.driver = WheelDriver::kNeedsYou;
   input.sign_in_handoff = true;
   const auto decision = DecideWheelStrip(input);
-  EXPECT_EQ(decision.message,
-            "Finish signing in on this tab, then confirm in Attention");
-  EXPECT_EQ(decision.detail, "Nobody holds the wheel.");
+  EXPECT_EQ(decision.message, "Magican paused for a sign-in.");
+  EXPECT_EQ(decision.detail,
+            "Nobody holds the wheel. Sign in here, then confirm in Attention.");
   EXPECT_EQ(decision.action, WheelStripAction::kNone);
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
