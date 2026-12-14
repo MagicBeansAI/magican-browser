@@ -224,6 +224,57 @@ TEST(SharedSettingsPageUrlTest,
   }
 }
 
+TEST(SharedSettingsPageUrlTest, FloorDraftAdmitsDraftBearingChatLinks) {
+  // AU1.shell.F7 (openFloorDraft): the draft method is admitted on exactly
+  // the focusBar pages. A draft-bearing /chat link keeps its query, so the
+  // query must not change the path admission either way.
+  auto admitted_window = [](const GURL& url) {
+    return chrome::IsPackagedMagicanUiUrl(url) &&
+           chrome::IsMagicanFloorFocusPath(url);
+  };
+  for (const char* admitted : {
+           "chrome-untrusted://magican-app/chat?draft=Plan%20my%20week",
+           "chrome-untrusted://magican-app/chat?new=1&draft=hi",
+           "chrome-untrusted://magican-app/chat/?q=hi",
+           "chrome-untrusted://magican-app/chat?session=s1&draft=hi",
+           "chrome-untrusted://magican-app/t/team/chat?draft=hi",
+           "chrome-untrusted://magican-app/home?draft=hi",
+       }) {
+    EXPECT_TRUE(admitted_window(GURL(admitted))) << admitted;
+  }
+  for (const char* refused : {
+           "chrome-untrusted://magican-app/settings?draft=hi",
+           "chrome-untrusted://magican-app/vibe?draft=hi",
+           "chrome-untrusted://magican-app/thread?draft=hi",
+           "chrome-untrusted://magican-app/t/team/extra/chat?draft=hi",
+           "chrome-untrusted://magican-app.evil/chat?draft=hi",
+           "https://magican-app/chat?draft=hi",
+       }) {
+    EXPECT_FALSE(admitted_window(GURL(refused))) << refused;
+  }
+}
+
+TEST(SharedSettingsPageUrlTest, FloorDraftCarriesOnlyBoundedWords) {
+  // AU1.shell.F7 (openFloorDraft): the renderer, the feed-first document and
+  // the composer all apply this check. Words only, at most 8 KiB.
+  EXPECT_EQ(chrome::kMaxMagicanFloorDraftBytes, 8u * 1024u);
+  EXPECT_TRUE(chrome::IsMagicanFloorDraftText("Plan my week"));
+  EXPECT_TRUE(chrome::IsMagicanFloorDraftText("  Summarize this  \n"));
+  EXPECT_TRUE(chrome::IsMagicanFloorDraftText("\xC3\xA9t\xC3\xA9"));
+  EXPECT_TRUE(chrome::IsMagicanFloorDraftText(
+      std::string(chrome::kMaxMagicanFloorDraftBytes, 'a')));
+
+  EXPECT_FALSE(chrome::IsMagicanFloorDraftText(""));
+  EXPECT_FALSE(chrome::IsMagicanFloorDraftText(" \t\r\n "));
+  // U+3000 IDEOGRAPHIC SPACE only.
+  EXPECT_FALSE(chrome::IsMagicanFloorDraftText("\xE3\x80\x80"));
+  EXPECT_FALSE(chrome::IsMagicanFloorDraftText(
+      std::string(chrome::kMaxMagicanFloorDraftBytes + 1, 'a')));
+  EXPECT_FALSE(
+      chrome::IsMagicanFloorDraftText(std::string("ask\0more", 8)));
+  EXPECT_FALSE(chrome::IsMagicanFloorDraftText("bad \xFF byte"));
+}
+
 TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {
   EXPECT_FALSE(SharedSettingsPageUrl(GURL()).is_valid());
 }

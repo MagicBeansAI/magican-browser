@@ -230,6 +230,13 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       FeedStarter,
       base::OnceCallback<void(bool)>)>
       offer_dictated_draft;
+  // AU1.shell.F7 (openFloorDraft): a draft-bearing /chat link hands its
+  // words to this floor. The same custody and gesture as a Feed draft, but
+  // the source is admitted on the floor-focus pages (ForegroundFloorWindow).
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               FeedStarter,
+                               base::OnceCallback<void(bool)>)>
+      offer_floor_page_draft;
   base::RepeatingCallback<void(content::WebContents&,
                                std::string,
                                mojom::ComposerMode,
@@ -939,6 +946,12 @@ class ComposerDocument final
       const std::optional<startup::WindowScopeAuthority>& capture_scope,
       FeedStarter starter,
       base::OnceCallback<void(bool)> reply);
+  // AU1.shell.F7 (openFloorDraft): BeginFloorConversation for a typed draft
+  // whose source page is admitted on the floor-focus paths (feed and chat
+  // family) instead of the feed paths only. Consumes the page's gesture.
+  void BeginFloorPageDraft(content::RenderFrameHost& source,
+                           FeedStarter starter,
+                           base::OnceCallback<void(bool)> reply);
   void BeginFloorConversationInternal(
       content::RenderFrameHost& source,
       const std::string& loom_kind,
@@ -949,7 +962,8 @@ class ComposerDocument final
       bool browser_chrome_draft,
       const std::optional<startup::WindowScopeAuthority>& capture_scope,
       base::OnceCallback<void(bool)> reply,
-      base::RepeatingCallback<bool()> capture_current = {});
+      base::RepeatingCallback<bool()> capture_current = {},
+      bool floor_page_source = false);
   void BeginMeetingQuickChat(content::RenderFrameHost& source,
                              const std::string& thread_id,
                              base::RepeatingCallback<bool()> capture_current,
@@ -1206,6 +1220,8 @@ class ComposerDocument final
     bool studio_draft_reserved = false;
     bool from_browser_chrome = false;
     base::RepeatingCallback<bool()> capture_current;
+    // AU1.shell.F7: the source page was admitted on the floor-focus paths.
+    bool floor_page_source = false;
   };
   struct CapturedAsk {
     std::string id;
@@ -1525,6 +1541,8 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->offer_dictated_draft = base::BindRepeating(
         &ComposerDocument::BeginDictatedFloorDraft, weak_factory_.GetWeakPtr());
+    session->offer_floor_page_draft = base::BindRepeating(
+        &ComposerDocument::BeginFloorPageDraft, weak_factory_.GetWeakPtr());
     session->offer_omnibox_draft = base::BindRepeating(
         &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
@@ -1694,6 +1712,7 @@ void ComposerDocument::DisconnectClient() {
     session->select_conversation.Reset();
     session->offer_meeting_quick_chat.Reset();
     session->offer_dictated_draft.Reset();
+    session->offer_floor_page_draft.Reset();
     session->revalidate_meeting_quick_chat.Reset();
     session->offer_captured_ask.Reset();
     session->offer_omnibox_draft.Reset();
@@ -3504,6 +3523,21 @@ void ComposerDocument::BeginDictatedFloorDraft(
                                  std::move(reply));
 }
 
+void ComposerDocument::BeginFloorPageDraft(
+    content::RenderFrameHost& source,
+    FeedStarter starter,
+    base::OnceCallback<void(bool)> reply) {
+  // A page draft is always a drafted starter (never blank, never a Loom
+  // conversation) and always consumes the page's gesture.
+  BeginFloorConversationInternal(source, std::string(), std::string(),
+                                 std::move(starter), /*blank_starter=*/false,
+                                 /*consume_activation=*/true,
+                                 /*browser_chrome_draft=*/false,
+                                 /*capture_scope=*/std::nullopt,
+                                 std::move(reply), /*capture_current=*/{},
+                                 /*floor_page_source=*/true);
+}
+
 void ComposerDocument::BeginFloorConversationInternal(
     content::RenderFrameHost& source,
     const std::string& loom_kind,
@@ -3514,16 +3548,23 @@ void ComposerDocument::BeginFloorConversationInternal(
     bool browser_chrome_draft,
     const std::optional<startup::WindowScopeAuthority>& capture_scope,
     base::OnceCallback<void(bool)> reply,
-    base::RepeatingCallback<bool()> capture_current) {
+    base::RepeatingCallback<bool()> capture_current,
+    bool floor_page_source) {
   const bool from_browser_chrome = !capture_current.is_null();
   const bool native_browser_source =
       browser_chrome_draft || from_browser_chrome;
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = native_browser_source
-                     ? (session ? session->browser.get() : nullptr)
-                     : (loom ? ForegroundConversationWindow(source)
-                             : ForegroundFeedWindow(source));
+  BrowserWindowInterface* window = nullptr;
+  if (native_browser_source) {
+    window = session ? session->browser.get() : nullptr;
+  } else if (loom) {
+    window = ForegroundConversationWindow(source);
+  } else if (floor_page_source) {
+    window = ForegroundFloorWindow(source);
+  } else {
+    window = ForegroundFeedWindow(source);
+  }
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
   const bool admitted_source =
@@ -3566,6 +3607,7 @@ void ComposerDocument::BeginFloorConversationInternal(
       std::move(reply), std::nullopt});
   pending_feed_->from_browser_chrome = from_browser_chrome;
   pending_feed_->capture_current = std::move(capture_current);
+  pending_feed_->floor_page_source = floor_page_source;
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -3806,8 +3848,13 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
       window = session->browser.get();
     }
   } else if (source) {
-    window = pending_feed_->loom ? ForegroundConversationWindow(*source)
-                                 : ForegroundFeedWindow(*source);
+    if (pending_feed_->loom) {
+      window = ForegroundConversationWindow(*source);
+    } else if (pending_feed_->floor_page_source) {
+      window = ForegroundFloorWindow(*source);
+    } else {
+      window = ForegroundFeedWindow(*source);
+    }
   }
   const bool current = accepted && session && !session->IsPanel() && window &&
                        session->browser.get() == window &&
@@ -5606,6 +5653,7 @@ bool FocusComposerBarFromPage(content::RenderFrameHost& source) {
 [[maybe_unused]] const bool kFloorFocusResolverForStartup = [] {
   startup::SetFloorBarFocusResolver(
       base::BindRepeating(&FocusComposerBarFromPage));
+  startup::SetFloorDraftResolver(base::BindRepeating(&OpenFloorDraft));
   startup::SetRunBarFocusResolver(base::BindRepeating(
       [](content::RenderFrameHost& source, chrome::mojom::RunBarMode mode,
          base::OnceCallback<void(bool)> reply) {
@@ -5779,6 +5827,26 @@ void OpenFeedDraft(content::RenderFrameHost& source,
   }
   RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
+}
+
+void OpenFloorDraft(content::RenderFrameHost& source,
+                    const std::string& text,
+                    base::OnceCallback<void(bool)> reply) {
+  // AU1.shell.F7: the words only, as a Do draft (the same mode as a dictated
+  // or captured Ask). The page names no mode, session or destination.
+  auto* window = chrome::PackagedMagicanFloorOwnsChat(
+                     chrome::GetMagicanUiOrigin()) &&
+                         chrome::IsMagicanFloorDraftText(text)
+                     ? ForegroundFloorWindow(source)
+                     : nullptr;
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->offer_floor_page_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_floor_page_draft.Run(
+      source, FeedStarter{mojom::ComposerMode::kDo, text}, std::move(reply));
 }
 
 void OpenDictatedFeedDraft(

@@ -102,6 +102,14 @@ interface MagicanFeedFirst {
   // hint only, never a draft or a destination.
   FocusComposerBar() => (bool focused);
 
+  // AU1.shell.F7: a draft-bearing /chat link hands the person's words to this
+  // window's floor Composer after a user gesture. Admitted on the same pages
+  // as FocusComposerBar (feed and chat family). `text` is the words only
+  // (IsMagicanFloorDraftText); the floor fills its draft and never sends.
+  // True only when the floor took custody of the draft; on false the page
+  // keeps the words in its own composer.
+  OpenFloorDraft(string text) => (bool accepted);
+
   // Open the owning bar in the exact requested mode after a user gesture.
   // This carries no goal, draft, or send authority.
   FocusRunBar(RunBarMode mode) => (bool opened);

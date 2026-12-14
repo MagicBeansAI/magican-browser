@@ -5,9 +5,12 @@
 #ifndef CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
 #define CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
@@ -154,6 +157,22 @@ inline bool IsMagicanFloorFocusPath(const GURL& url) {
     return !team.empty() && team.find('/') == std::string_view::npos;
   }
   return false;
+}
+
+// AU1.shell.F7 (openFloorDraft): the most a packaged floor-focus page may
+// hand to its window's floor Composer as a draft. Same bound as the Feed's
+// feedOpenDraft.
+inline constexpr size_t kMaxMagicanFloorDraftBytes = 8 * 1024;
+
+// The person's words only: nonempty, within the bound, valid UTF-8, no NUL,
+// and not only whitespace. No mode, destination, session or send flag rides
+// along; the floor fills its draft and the person presses Send.
+inline bool IsMagicanFloorDraftText(std::string_view text) {
+  return !text.empty() && text.size() <= kMaxMagicanFloorDraftBytes &&
+         text.find('\0') == std::string_view::npos &&
+         base::IsStringUTF8(text) &&
+         !base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL)
+              .empty();
 }
 
 }  // namespace chrome
