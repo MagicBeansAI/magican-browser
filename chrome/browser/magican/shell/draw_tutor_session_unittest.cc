@@ -681,8 +681,8 @@ ResumeRequest LoanAsk(const char* scope, const char* tab_revision) {
 TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
   StubDrawOverlayAcquisition window;
   FakeEngine engine;
-  DrawTutorSession session(&window, &engine);
   std::vector<std::optional<WheelLoan>> events;
+  DrawTutorSession session(&window, &engine);
   session.SetWheelLoanCallback(base::BindRepeating(
       [](std::vector<std::optional<WheelLoan>>* log,
          const std::optional<WheelLoan>& loan) { log->push_back(loan); },
@@ -723,8 +723,9 @@ TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
   ASSERT_EQ(2u, events.size());
   EXPECT_FALSE(events[1].has_value());
 
-  ASSERT_EQ(DrawTutorResult::kOk,
-            session.SubmitResume(LoanAsk("one_step", "rev-7")));
+  auto regrant = LoanAsk("one_step", "rev-7");
+  regrant.step_id = "other-step";
+  ASSERT_EQ(DrawTutorResult::kOk, session.SubmitResume(regrant));
   auto next = same_ordinal;
   next.step_index = 3;
   next.step_id = "submit";
@@ -759,6 +760,9 @@ TEST(DrawTutorSessionTest, CopilotLessonLoanSurvivesStepsAndEndsWithLesson) {
         session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "submit", 3));
     EXPECT_FALSE(
         session.WheelLoanCoversStep("exec-1", "run-1", "rev-old", "submit", 3));
+    // The previously displayed step is stale once the lesson has advanced.
+    EXPECT_FALSE(
+        session.WheelLoanCoversStep("exec-1", "run-1", "rev-7", "core", 2));
     EXPECT_EQ(1u, events.size());
 
     ASSERT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
@@ -842,9 +846,11 @@ TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 
   // StopTutor also revokes local wheel authority when the engine is down.
+  engine.allow = true;
   ASSERT_EQ(DrawTutorResult::kOk,
             session.SubmitResume(LoanAsk("rest_of_lesson", "rev-7")));
   ASSERT_TRUE(session.active_wheel_loan().has_value());
+  engine.allow = false;
   size_t stopped = 0;
   EXPECT_EQ(DrawTutorResult::kUnavailable, session.StopTutor(&stopped));
   EXPECT_FALSE(session.active_wheel_loan().has_value());
