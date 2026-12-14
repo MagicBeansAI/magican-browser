@@ -20,8 +20,13 @@ class CommandLine;
 namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
+void RegisterWelcomeLocalStatePrefs(PrefRegistrySimple& registry);
 // Record a version/build baseline and retain a later update until acknowledged.
 void PrepareBrandUpdate(PrefService& prefs,
+                        std::string_view version,
+                        std::string_view build_id);
+void PrepareBrandUpdate(PrefService& prefs,
+                        PrefService& local_state,
                         std::string_view version,
                         std::string_view build_id);
 bool HasPendingBrandUpdate(const PrefService& prefs);

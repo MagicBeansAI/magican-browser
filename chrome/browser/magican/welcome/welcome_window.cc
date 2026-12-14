@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
@@ -580,8 +581,14 @@ void MaybeShowWelcomeOnStartup(Profile& profile,
                                bool allow_dev_preview) {
   if (CanShow(profile, command_line) && AllowsWelcomeOnStartup(command_line) &&
       !DevUrl(command_line)) {
-    PrepareBrandUpdate(*profile.GetPrefs(), version_info::GetVersionNumber(),
-                       version_info::GetLastChange());
+    if (g_browser_process && g_browser_process->local_state()) {
+      PrepareBrandUpdate(*profile.GetPrefs(), *g_browser_process->local_state(),
+                         version_info::GetVersionNumber(),
+                         version_info::GetLastChange());
+    } else {
+      PrepareBrandUpdate(*profile.GetPrefs(), version_info::GetVersionNumber(),
+                         version_info::GetLastChange());
+    }
   }
   if (!ShouldShowWelcomeOnStartup(profile, command_line, allow_dev_preview)) {
     return;
