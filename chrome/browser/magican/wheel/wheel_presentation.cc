@@ -705,30 +705,18 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-
-  const bool rtl = base::i18n::IsRTL();
-  auto paint_band = [&](WheelDriver driver, int width, int start, int end) {
-    if (end <= start) {
-      return;
-    }
-    const float offset =
-        area.width() * (rtl ? kHandoffSteps - end : start) / kHandoffSteps;
-    const float span = area.width() * (end - start) / kHandoffSteps;
-    gfx::ScopedCanvas saved(&canvas);
-    canvas.ClipRect(
-        gfx::RectF(area.x() + offset, area.y(), span, area.height()));
-    paint(driver, width);
-  };
-
-  paint_band(*driver_, chip_width_, 0, progress);
-  int start = progress;
-  for (const auto& band : outgoing_bands_) {
-    if (band.end > start) {
-      paint_band(band.driver, band.chip_width, start, band.end);
-      start = band.end;
-    }
+  // The hue changes once, halfway (design-language.html, "Wheel who ·
+  // control · premium"): the knob flips at the raw halfway of the same
+  // handover, and the chip flips with it instead of wiping band by band.
+  // An interrupted handover keeps its frozen bands only for the
+  // pre-halfway frames.
+  if (handover_.GetCurrentValue() >= 0.5) {
+    paint(*driver_, chip_width_);
+    return;
   }
+  paint(outgoing_bands_.back().driver, chip_width_);
 }
+
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
                               std::optional<WheelDriver> driver,
