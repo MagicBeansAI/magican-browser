@@ -64,6 +64,7 @@ class TabManagement;
 
 namespace magican::wheel {
 class WheelController;
+struct LessonTapeScope;
 }  // namespace magican::wheel
 
 namespace magican::automation {
@@ -136,6 +137,11 @@ class BrowserAutomationHost : public AutomationHost,
   wheel::WheelController* wheel_controller() {
     return wheel_controller_.get();
   }
+  void SetLessonTapeScope(int producer_tab,
+                          const content::WeakDocumentPtr& producer_document,
+                          const std::string& execution_id,
+                          const std::string& lesson_id,
+                          const std::string& tab_revision);
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
   bool IsTabVisible(TabKey tab) const override;
   int ComposerBottomInset(TabKey tab) const override;
@@ -300,6 +306,9 @@ class BrowserAutomationHost : public AutomationHost,
                             std::string_view execution_id,
                             ExecutionControlAction action,
                             std::string_view request_id);
+  bool RecordLessonClick(const wheel::LessonTapeScope& scope,
+                         const std::string& lane,
+                         const std::string& request_id);
   std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,
