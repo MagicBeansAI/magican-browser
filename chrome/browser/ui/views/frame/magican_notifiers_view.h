@@ -165,6 +165,8 @@ class MagicanNotifiersView : public views::WebView,
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
   bool sheet_backdrop_ = false;
+  // Revision-bound one-shot /live-work fallback armed only by kOpenRuns.
+  std::optional<uint32_t> runs_fallback_revision_;
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;

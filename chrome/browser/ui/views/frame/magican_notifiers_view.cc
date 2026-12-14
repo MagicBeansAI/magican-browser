@@ -1130,12 +1130,20 @@ void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
   const bool ear_settings = path == "/settings/this-mac#browser";
+  const bool runs_fallback =
+      path == "/live-work" && runs_fallback_revision_ &&
+      *runs_fallback_revision_ == revision_ && revision == revision_;
+  if (runs_fallback) {
+    runs_fallback_revision_.reset();
+  }
   if ((!profile_publishers_allowed() && !ear_settings) || !CanBind(frame) ||
-      revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
+      revision != revision_ || presentation_ || (!IsDrawn() && !runs_fallback) ||
+      !open_app_path_) {
     return;
   }
   const GURL destination = NotifierDestination(path);
-  if (destination.is_valid() && frame.ConsumeTransientUserActivation() &&
+  if (destination.is_valid() &&
+      (runs_fallback || frame.ConsumeTransientUserActivation()) &&
       open_app_path_.Run(destination)) {
     DismissWithoutRestoringFocus();
   }
@@ -1293,6 +1301,11 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
+  if (command == mojom::NotifiersCommand::kOpenRuns) {
+    runs_fallback_revision_ = revision_;
+  } else if (command == mojom::NotifiersCommand::kDismiss) {
+    runs_fallback_revision_.reset();
+  }
   if (focus_on_report_ && GetFocusManager()) {
     auto* focused = GetFocusManager()->GetFocusedView();
     if (!focused || !Contains(focused)) {
@@ -1470,6 +1483,7 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 
 void MagicanNotifiersView::ResetHitRegions() {
   ++revision_;
+  runs_fallback_revision_.reset();
   focus_on_report_ = false;
   return_focus_.SetView(nullptr);
   hit_regions_.clear();

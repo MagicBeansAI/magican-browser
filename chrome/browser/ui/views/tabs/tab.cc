@@ -1005,8 +1005,14 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
   if (data_.ShowsRec() && !wheel_chip_->ShowsRecordingLabel() &&
-      icon_->GetVisible() && GetColorProvider()) {
-    magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
+      GetColorProvider()) {
+    // A compact or favicon-less recording tab still paints its REC dot in
+    // the trailing corner rather than dropping the indicator.
+    const gfx::Rect anchor =
+        icon_->GetVisible()
+            ? icon_->GetMirroredBounds()
+            : gfx::Rect(std::max(0, width() - 12), height() / 2 - 4, 8, 8);
+    magican::wheel::PaintTabCaptureMark(*canvas, anchor,
                                         *GetColorProvider());
   }
 }

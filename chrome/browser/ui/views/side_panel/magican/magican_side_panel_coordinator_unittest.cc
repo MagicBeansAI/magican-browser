@@ -448,6 +448,71 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
       origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
 }
+
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
+  using Surface = MagicanSidePanelCoordinator::RetiredPanelSurface;
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/loom")));
+  EXPECT_EQ(Surface::kEar,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/everyday-magic/ear")));
+  EXPECT_EQ(Surface::kEar,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/everyday-magic/ear#loudness=quiet")));
+  EXPECT_EQ(Surface::kRuns,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel")));
+  EXPECT_EQ(Surface::kRuns,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel/#tab=42&gen=3")));
+
+  for (const auto* path :
+       {"/everyday-magic/ear?x=1", "/everyday-magic/earnest",
+        "/everyday-magic", "/side-panel/thread", "/chat", "/live-work",
+        "/loom/"}) {
+    EXPECT_EQ(Surface::kNone,
+              MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                  origin, origin.Resolve(path)))
+        << path;
+  }
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, GURL("chrome-untrusted://other/side-panel")));
+
+  const GURL development("http://localhost:5173");
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/everyday-magic/ear")));
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/side-panel")));
+
+  base::test::ScopedFeatureList disabled;
+  disabled.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel")));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, EarSettingsFallbackUsesAdmittedSurface) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ(GURL("chrome://magican-settings/#browser"),
+            MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(
+                GURL(chrome::kPackagedMagicanUiOrigin)));
+#else
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  EXPECT_EQ(origin.Resolve("/everyday-magic"),
+            MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(origin));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(
+                   GURL("https://evil.example"))
+                   .is_valid());
+#endif
+}
 #endif
 
 TEST(MagicanSidePanelCoordinatorTest, OfflineUiAllowedOnlyWhenFeatureActive) {

@@ -18,6 +18,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -34,6 +35,7 @@
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -55,6 +57,7 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/signin/public/identity_manager/tribool.h"
+#include "components/sync/base/pref_names.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/accelerators/accelerator.h"
@@ -655,12 +658,103 @@ void CreateWorkspaceWindow(
           std::move(prepare)));
 }
 
+// The sync profile the engine bound to this fresh sign-in set, if exactly one.
+// Blocking: called on a worker thread. The roster's rows do not carry the
+// sync-profile identity (the engine roster payload grows it in a sibling
+// slice), so the fresh-create path asks the same owner status the scoped
+// Settings sync page reads (settings_ui_service.cc ReadLocalSyncProfile) and
+// matches the profile whose sign_in_binding names this workspace's set and
+// generation. The comparison is the same two-sided proof the Settings tab
+// applies (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
+// the engine's current binding_target and the row's sign_in_binding must both
+// name this workspace's set and generation, so a row left over from a
+// previous workspace generation is not selected. StageFreshSetSync applies
+// through this Mac's local loopback route, so the chosen row must also list
+// "local" in its members — the membership ReadLocalSyncProfile verifies.
+// Zero or more than one match fails closed: an ambiguous or absent binding
+// is not a sync identity.
+std::string ResolveFreshSetSyncProfile(
+    const startup::WorkspaceWindowSession& session) {
+  const auto reply = session.Request(
+      "GET", "/api/magician/v2/settings/browser-sync", {});
+  if (!reply || reply->status != 200) {
+    return std::string();
+  }
+  const auto result =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* profiles = result ? result->FindList("profiles") : nullptr;
+  if (!profiles) {
+    return std::string();
+  }
+  const auto& workspace = session.workspace();
+  const auto binding_matches = [&workspace](const base::DictValue* binding) {
+    if (!binding) {
+      return false;
+    }
+    const auto* set = binding->FindString("sign_in_set");
+    const auto* generation = binding->FindString("workspace_generation");
+    return set && *set == workspace.sign_in_set && generation &&
+           *generation == workspace.generation;
+  };
+  if (!binding_matches(result->FindDict("binding_target"))) {
+    return std::string();
+  }
+  std::string resolved;
+  for (const auto& value : *profiles) {
+    const auto* profile = value.GetIfDict();
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    if (!id || !binding_matches(profile->FindDict("sign_in_binding"))) {
+      continue;
+    }
+    const auto* members = profile->FindList("members");
+    const bool local_member =
+        members && std::ranges::any_of(*members, [](const base::Value& entry) {
+          const auto* member = entry.GetIfDict();
+          const auto* name = member ? member->FindString("member") : nullptr;
+          return name && *name == "local";
+        });
+    if (!local_member || !resolved.empty() ||
+        !sync::IsValidSyncProfileId(*id)) {
+      return std::string();
+    }
+    resolved = *id;
+  }
+  return resolved;
+}
+
+// Record on a fresh sign-in set that it was created from the engine's synced
+// data for `sync_profile_id`, so the profile applies that data once transport
+// allows, signed out. This is an explicit stage, not a StageBookmarkJoin:
+// the join's fencing (a verified sign-in-set guard tied to a Welcome
+// document, a live device-pipe lease, an installed verified key) cannot be
+// satisfied here by design — the set is signed out and brand new. The same
+// prefs the sync page (slice F4) and the paired-join flow write are staged;
+// v1 reads them once when the SyncService is built, so the apply itself owes
+// a relaunch, and a Mac whose Keychain has no key for this sync profile yet
+// applies nothing until one is made or joined in the scoped Settings sync
+// page. kFreshSetApplyPendingPref records that owed apply for that surface.
+void StageFreshSetSync(Profile& profile, const std::string& sync_profile_id) {
+  auto* prefs = profile.GetPrefs();
+  if (sync_profile_id.empty() || !sync::IsValidSyncProfileId(sync_profile_id) ||
+      sync::ReadSyncSettings(*prefs)) {
+    return;
+  }
+  prefs->SetString(sync::kSyncProfileIdPref, sync_profile_id);
+  // The local route: this Mac's engine over loopback. A signed-out fresh set
+  // cannot hold the verified device-pipe lease the pipe route needs, and the
+  // transport fails closed rather than trying the other route.
+  prefs->SetString(sync::kSyncRoutePref, sync::kRouteLocal);
+  prefs->SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
+  prefs->SetBoolean(sync::kFreshSetApplyPendingPref, true);
+}
+
 void FinishWorkspaceLaunch(
     base::WeakPtr<BrowserWindowInterface> source,
     base::FilePath target_path,
     base::ScopedClosureRunner finish,
     bool new_sign_in_set,
-    scoped_refptr<startup::WorkspaceWindowSession> session) {
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    std::string fresh_sync_profile_id) {
   if (!source || source->IsDeleteScheduled() || !session ||
       !session->current() || !g_browser_process ||
       !g_browser_process->profile_manager()) {
@@ -672,6 +766,9 @@ void FinishWorkspaceLaunch(
                                       session->workspace()) ||
       FocusOpenWorkspace(session->roster(), session->workspace())) {
     return;
+  }
+  if (new_sign_in_set) {
+    StageFreshSetSync(*profile, fresh_sync_profile_id);
   }
   CreateWorkspaceWindow(source.get(), *profile, std::string(),
                         std::move(session), std::move(finish), new_sign_in_set);
@@ -719,11 +816,18 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
-          [](WorkspaceRoster roster, std::string workspace_id) {
-            return startup::MintWorkspaceWindowSession(std::move(roster),
-                                                       workspace_id);
+          [](WorkspaceRoster roster, std::string workspace_id,
+             bool resolve_sync_profile) -> std::pair<
+              scoped_refptr<startup::WorkspaceWindowSession>, std::string> {
+            auto session = startup::MintWorkspaceWindowSession(
+                std::move(roster), workspace_id);
+            std::string sync_profile_id;
+            if (session && resolve_sync_profile) {
+              sync_profile_id = ResolveFreshSetSyncProfile(*session);
+            }
+            return {std::move(session), std::move(sync_profile_id)};
           },
-          std::move(roster), std::move(workspace_id)),
+          std::move(roster), std::move(workspace_id), new_sign_in_set),
       base::BindOnce(&FinishWorkspaceLaunch, source, std::move(expected_path),
                      std::move(finish), new_sign_in_set));
 }
@@ -1712,8 +1816,13 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   }
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
-  if (row == roster.rows.end() ||
-      FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
+  if (row == roster.rows.end()) {
+    return;
+  }
+  if (auto* init = BrowserInitState::From(&source)) {
+    init->ClearWorkspaceShortcut();
+  }
+  if (FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
     return;
   }
   const TargetKey key{roster.login_scope.principal, workspace_id};
@@ -1922,19 +2031,29 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
       key > ui::VKEY_9 || !WorkspaceSwitcherEnabled(browser)) {
     return false;
   }
+  auto* init = BrowserInitState::From(&browser);
+  if (!init) {
+    return false;
+  }
   if (!accelerator.IsRepeat()) {
     ReadWorkspaceMenu(
         browser,
         base::BindOnce(
-            [](base::WeakPtr<BrowserWindowInterface> window, size_t index,
+            [](base::WeakPtr<BrowserWindowInterface> window,
+               base::UnguessableToken shortcut, size_t index,
                std::optional<WorkspaceRoster> roster) {
-              if (!window || !roster || index >= roster->rows.size()) {
+              const auto* current_init =
+                  window ? BrowserInitState::From(window.get()) : nullptr;
+              if (!current_init ||
+                  !current_init->IsCurrentWorkspaceShortcut(shortcut) ||
+                  !roster || index >= roster->rows.size()) {
                 return;
               }
               std::string id = roster->rows[index].id;
               ActivateWorkspace(*window, std::move(*roster), std::move(id));
             },
-            browser.GetWeakPtr(), static_cast<size_t>(key - ui::VKEY_1)));
+            browser.GetWeakPtr(), init->BeginWorkspaceShortcut(),
+            static_cast<size_t>(key - ui::VKEY_1)));
   }
   return true;
 }

@@ -120,6 +120,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                           const GURL& url,
                                           bool allow_offline_ui);
 
+  enum class RetiredPanelSurface { kNone, kLoom, kEar, kRuns };
+
+  // On the packaged floor, classifies the Loom, Ear and Runs/Ambient surfaces
+  // whose home is outside the right panel. Non-floor hosts return kNone.
+  static RetiredPanelSurface RetiredPanelSurfaceForUrl(const GURL& ui_origin,
+                                                       const GURL& url);
+
+  // Full-page Ear fallback when the floating Ear notifier is not showing:
+  // native Magican Settings on Mac, the frameless Everyday Magic page on Linux.
+  static GURL EarSettingsUrlForOrigin(const GURL& ui_origin);
+
   // A bind request names the tab and the document generation the page
   // displayed, and a non-secret correlation nonce the reply echoes:
   // "bind=<tab>&gen=<generation>&nonce=<nonce>" (contract v1 §4.6,
@@ -292,6 +303,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // when that rail is reserved. Posted, never called from inside
   // DidFinishNavigation.
   void SteerPanelLoomToLeftRail();
+  // Closes a committed Ear or Runs/Ambient document out of the packaged right
+  // panel and, for an explicit gesture, hands it to its notifier or tab home.
+  void SteerRetiredPanelSurface(bool user_initiated);
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();

@@ -1934,8 +1934,12 @@ void NoteAssistMenuOpen(bool open);
   // Retain changes while the document is loading so commit can show the
   // latest inbox without waiting for the next publisher retry.
   [self updateNotchInbox:items count:count];
+  // WebKit can commit before the Ask drawer subscribes. Keep the fallback
+  // available until this document can receive the inbox and action results.
   return _committed && _panel.visible &&
-         [_latest[@"orb://presentation"][@"docked"] boolValue];
+         [_latest[@"orb://presentation"][@"docked"] boolValue] &&
+         [_subscriptions.allValues containsObject:@"notch://inbox"] &&
+         [_subscriptions.allValues containsObject:@"notch://report"];
 }
 
 - (void)show {

@@ -53,6 +53,12 @@ running.
 `--enable-features=MagicanEverydayMagic` enables the Everyday Magic Feed
 and Ear mounts on the packaged regular-profile UI. The existing Magican
 toolbar entry opens the side panel. Choose Ear in the panel's view switch.
+When the packaged Composer floor owns chat, Ear opens in the floating Ear
+notifier instead of taking right-panel width; if Ear is idle or the overlay
+is unavailable, it opens Magican Settings `#browser` (macOS) or the
+frameless `/everyday-magic` page (Linux) in a selected tab. A committed
+`/everyday-magic/ear` or `/side-panel` document in the panel is closed out of
+the panel on the floor, with explicit gestures handed to the notifier or tab.
 The Ear's path is `/everyday-magic/ear`, outside the Thread binding path.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.

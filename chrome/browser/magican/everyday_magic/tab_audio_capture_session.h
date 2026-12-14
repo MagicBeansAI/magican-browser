@@ -93,7 +93,9 @@ class TabAudioCaptureSession final
   SEQUENCE_CHECKER(sequence_checker_);
   scoped_refptr<base::SequencedTaskRunner> ui_runner_;
   base::WeakPtr<TabAudioCaptureSession> ui_weak_self_;
-  std::atomic<uint64_t> audio_generation_{0};
+  // Monotonic audio interval fence, bumped on Start/Pause/Resume/Stop.
+  // Distinct from `generation_`, which fences the engine session lifetime.
+  std::atomic<uint64_t> audio_interval_{0};
   std::atomic<bool> capturing_{false};
   // Audio-thread only; joined synchronously by device_->Stop() on Pause/Stop.
   std::vector<uint8_t> audio_thread_pcm_;

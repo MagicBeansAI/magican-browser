@@ -319,7 +319,11 @@ class BrowserView : public BrowserWindow,
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
   bool StartListeningToActiveTab();
+  void ConfirmPendingTabAudioDisclosure();
+  void CancelPendingTabAudioDisclosure();
   void ClearPendingTabAudioDisclosure();
+  bool OpenEarNotifier();
+  bool OpenRunsNotifier();
 #endif
   void OpenLeftLoomPeekForTesting();
   void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);
@@ -1341,6 +1345,9 @@ class BrowserView : public BrowserWindow,
   // the origin currently awaiting first-use strip confirmation.
   std::set<std::string> tab_audio_disclosed_origins_;
   std::optional<std::string> pending_tab_audio_origin_;
+  raw_ptr<content::WebContents> pending_tab_audio_contents_ = nullptr;
+  content::WeakDocumentPtr pending_tab_audio_document_;
+  int64_t pending_tab_audio_navigation_id_ = 0;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;

@@ -15,7 +15,8 @@ namespace magican {
 // separately checks the exact side panel, origin and current document.
 inline bool IsAdmittedThreadDocument(const GURL& url) {
   if (!url.is_valid() || url.has_username() || url.has_password() ||
-      url.path() != chrome::kMagicanLegacyThreadDocumentPath) {
+      url.path() != chrome::kMagicanLegacyThreadDocumentPath ||
+      chrome::PackagedMagicanFloorOwnsChat(url)) {
     return false;
   }
   return url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url);

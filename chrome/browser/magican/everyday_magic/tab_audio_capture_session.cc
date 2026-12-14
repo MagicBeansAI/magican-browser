@@ -160,7 +160,7 @@ bool TabAudioCaptureSession::Start(
   page_url_ = url;
   title_ = base::UTF16ToUTF8(contents->GetTitle());
   state_ = State::kStarting;
-  audio_generation_.store(generation_, std::memory_order_release);
+  audio_interval_.fetch_add(1, std::memory_order_acq_rel);
   capturing_.store(true, std::memory_order_release);
   device_ = std::move(device);
   device_->Start();
@@ -175,8 +175,7 @@ void TabAudioCaptureSession::Pause() {
     return;
   }
   capturing_.store(false, std::memory_order_release);
-  ++generation_;
-  audio_generation_.store(generation_, std::memory_order_release);
+  audio_interval_.fetch_add(1, std::memory_order_acq_rel);
   if (device_) {
     device_->Stop();
   }
@@ -194,9 +193,8 @@ void TabAudioCaptureSession::Resume() {
   if (state_ != State::kPaused || !device_) {
     return;
   }
-  ++generation_;
   state_ = State::kRecording;
-  audio_generation_.store(generation_, std::memory_order_release);
+  audio_interval_.fetch_add(1, std::memory_order_acq_rel);
   capturing_.store(true, std::memory_order_release);
   device_->Start();
   if (!session_id_.empty()) {
@@ -212,7 +210,7 @@ void TabAudioCaptureSession::Stop() {
   }
   capturing_.store(false, std::memory_order_release);
   ++generation_;
-  audio_generation_.store(generation_, std::memory_order_release);
+  audio_interval_.fetch_add(1, std::memory_order_acq_rel);
   if (device_) {
     device_->Stop();
     device_.reset();
@@ -239,7 +237,7 @@ void TabAudioCaptureSession::Capture(
   if (!audio_source || !capturing_.load(std::memory_order_acquire)) {
     return;
   }
-  const uint64_t generation = audio_generation_.load(std::memory_order_acquire);
+  const uint64_t generation = audio_interval_.load(std::memory_order_acquire);
   AppendAudioBusPcm16(*audio_source, &audio_thread_pcm_);
   std::vector<uint8_t> chunk = DrainChunk(&audio_thread_pcm_);
   if (chunk.empty() || !ui_runner_) {
@@ -256,7 +254,7 @@ void TabAudioCaptureSession::OnCaptureError(
   if (!capturing_.load(std::memory_order_acquire) || !ui_runner_) {
     return;
   }
-  const uint64_t generation = audio_generation_.load(std::memory_order_acquire);
+  const uint64_t generation = audio_interval_.load(std::memory_order_acquire);
   ui_runner_->PostTask(FROM_HERE,
                        base::BindOnce(&TabAudioCaptureSession::OnAudioError,
                                       ui_weak_self_, generation));
@@ -266,7 +264,8 @@ void TabAudioCaptureSession::OnCaptureMuted(bool is_muted) {}
 
 void TabAudioCaptureSession::OnAudioError(uint64_t generation) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (generation == generation_ && IsActive()) {
+  if (generation == audio_interval_.load(std::memory_order_acquire) &&
+      IsActive()) {
     Fail();
   }
 }
