@@ -246,6 +246,7 @@
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/site_instance.h"
@@ -6530,6 +6531,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
   }
 #endif
 #if BUILDFLAG(IS_MAC)
+  if (active && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
+  }
   if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
     toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
   }
@@ -7408,6 +7412,12 @@ void BrowserView::AddedToWidget() {
 #endif
 
   widget_observation_.Observe(GetWidget());
+
+#if BUILDFLAG(IS_MAC)
+  if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
+  }
+#endif
 
   auto* browser_elements =
       BrowserElements::From(browser_)->AsA<BrowserElementsViewsImpl>();

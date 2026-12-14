@@ -117,7 +117,11 @@ if (is_mac || is_linux) {
       "//url",
     ]
     if (is_mac) {
-      deps += [ "//chrome/browser/magican/helpers:supervisor" ]
+      deps += [
+        "//chrome/browser/magican/helpers:supervisor",
+        "//chrome/browser/magican/settings:core",
+        "//chrome/browser/magican/startup",
+      ]
     }
   }
 }
