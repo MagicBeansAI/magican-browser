@@ -1188,6 +1188,12 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
   if (!IsWorkspaceRosterCurrent(roster) || (session && !session->current())) {
     return std::nullopt;
   }
+  // This is the same native scope checked against the device response.
+  // A renderer's current identity does not establish where this roster came
+  // from.
+  snapshot.Set("scope", base::DictValue()
+                            .Set("principal", scope.principal)
+                            .Set("workspace", scope.workspace));
   return snapshot;
 }
 
