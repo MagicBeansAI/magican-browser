@@ -68,6 +68,9 @@ enum AddTabTypes {
 
   // Restore the completed presentation of an already owned Magican tab.
   ADD_MAGICAN_FINISHED = 1 << 5,
+
+  // A saved session is putting this tab back. The new-tab rise does not play.
+  ADD_SESSION_RESTORE = 1 << 6,
 };
 
 // Enumerates different ways to open a new tab. Does not apply to opening

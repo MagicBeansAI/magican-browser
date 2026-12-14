@@ -95,6 +95,14 @@ bool TabModel::IsMagicanTabHandOffShowing() const {
   return magican_handoff_timer_.IsRunning();
 }
 
+bool TabModel::SkipsArrivalRise() const {
+  return skips_arrival_rise_;
+}
+
+void TabModel::SetSkipsArrivalRise(bool skip, base::PassKey<TabStripModel>) {
+  skips_arrival_rise_ = skip;
+}
+
 void TabModel::MarkMagicanTabFinished(bool finished) {
   if (magican_owned_ && magican_finished_ != finished) {
     magican_finished_ = finished;

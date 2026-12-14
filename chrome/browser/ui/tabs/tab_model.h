@@ -166,6 +166,7 @@ class TabModel final : public TabInterface,
   bool IsMagicanOwned() const override;
   bool IsMagicanTabFinished() const override;
   bool IsMagicanTabHandOffShowing() const override;
+  bool SkipsArrivalRise() const override;
   void MarkMagicanTabFinished(bool finished) override;
   base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback) override;
@@ -173,6 +174,7 @@ class TabModel final : public TabInterface,
 
   void SetMagicanOwned(bool owned, base::PassKey<TabStripModel>);
   void NotifyMagicanOwnershipChanged(base::PassKey<TabStripModel>);
+  void SetSkipsArrivalRise(bool skip, base::PassKey<TabStripModel>);
   bool IsBlocked() const override;
   bool IsSplit() const override;
   std::optional<tab_groups::TabGroupId> GetGroup() const override;
@@ -249,6 +251,7 @@ class TabModel final : public TabInterface,
   bool reset_opener_on_active_tab_change_ = false;
   bool magican_owned_ = false;
   bool magican_finished_ = false;
+  bool skips_arrival_rise_ = false;
   base::OneShotTimer magican_rest_timer_;
   base::OneShotTimer magican_handoff_timer_;
   base::RepeatingClosureList magican_ownership_changed_;

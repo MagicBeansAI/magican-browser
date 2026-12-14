@@ -83,4 +83,8 @@ bool TabInterface::IsMagicanTabHandOffShowing() const {
   return false;
 }
 
+bool TabInterface::SkipsArrivalRise() const {
+  return false;
+}
+
 }  // namespace tabs
