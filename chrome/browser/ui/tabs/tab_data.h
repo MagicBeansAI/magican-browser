@@ -80,8 +80,8 @@ struct TabData {
   std::optional<magican::wheel::TabPurposeLabel> purpose_label;
   bool has_foreign_devtools = false;
   bool live_media_capture = false;
-  // The Ear is listening on this tab, read from the tab's own helper. With
-  // `live_media_capture` it drives the tab's REC chip and capture mark.
+  // The Ear is recording this tab's audio. Paused audio and page observation
+  // do not show the tab's REC chip or capture mark.
   bool ear_listening = false;
 
   // TabInterface properties:

@@ -4,12 +4,21 @@
 
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 
+#include <cmath>
+#include <memory>
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/host_zoom_map.h"
@@ -19,7 +28,9 @@
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
 namespace magican::shell {
@@ -31,6 +42,72 @@ auto& CoachMarks() {
       marks;
   return *marks;
 }
+
+struct TutorPageCoachPublisher {
+  PresentTutorPageCoach present;
+  ClearTutorPageCoach clear;
+};
+
+TutorPageCoachPublisher& PageCoachPublisher() {
+  static base::NoDestructor<TutorPageCoachPublisher> publisher;
+  return *publisher;
+}
+
+// The argument is a serialized JSON string, never a selector or script.
+// Return only geometry, and never act on a page or read an editable value.
+constexpr char kResolveTutorTarget[] = R"JS(
+(target => {
+  const viewport = window.visualViewport;
+  if (!viewport || viewport.scale !== 1 || viewport.offsetLeft ||
+      viewport.offsetTop || !document.body) return null;
+  const normalize = text => text.trim().replace(/\s+/g, ' ');
+  const expected = normalize(target);
+  if (!expected) return null;
+  const named = expected.match(/^(?:the )?(.+) (button|link|heading|image|tab)$/i);
+  const roles = {
+    button: 'button,[role="button"]',
+    link: 'a[href],[role="link"]',
+    heading: 'h1,h2,h3,h4,h5,h6,[role="heading"]',
+    image: 'img,[role="img"]',
+    tab: '[role="tab"]'
+  };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
+  let match = null;
+  let count = 0;
+  for (let el; (el = walker.nextNode());) {
+    if (++count > 6000) return null;
+    if (el.closest('input, textarea, select, [contenteditable], [inert], [aria-hidden="true"]'))
+      continue;
+    const explicit = el.getAttribute('aria-label') || el.getAttribute('alt');
+    if (explicit && explicit.length > 256) continue;
+    let label = '';
+    if (!explicit && el.childNodes.length <= 8) {
+      for (const child of el.childNodes) {
+        if (child.nodeType === Node.TEXT_NODE) label += child.textContent.slice(0, 257);
+        if (label.length > 256) break;
+      }
+    }
+    const name = normalize(explicit || label);
+    const exactRoleName = named && name.toLowerCase() === named[1].toLowerCase() &&
+        el.matches(roles[named[2].toLowerCase()]);
+    if ((!el.id || '#' + el.id !== expected) && name !== expected &&
+        !exactRoleName) continue;
+    if (!el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))
+      continue;
+    const rect = el.getBoundingClientRect();
+    const x = Math.max(0, rect.left);
+    const y = Math.max(0, rect.top);
+    const right = Math.min(viewport.width, rect.right);
+    const bottom = Math.min(viewport.height, rect.bottom);
+    if (right <= x || bottom <= y) continue;
+    const hit = document.elementFromPoint((x + right) / 2, (y + bottom) / 2);
+    if (!hit || !el.contains(hit)) continue;
+    if (match) return null;
+    match = {x, y, width: right - x, height: bottom - y};
+  }
+  return match;
+})
+)JS";
 
 bool IsScrollKey(const blink::WebInputEvent& event) {
   if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown &&
@@ -53,6 +130,77 @@ bool IsScrollKey(const blink::WebInputEvent& event) {
   }
 }
 
+bool MovesCoachViewport(const blink::WebInputEvent& event) {
+  switch (event.GetType()) {
+    case blink::WebInputEvent::Type::kMouseWheel:
+    case blink::WebInputEvent::Type::kGestureScrollBegin:
+    case blink::WebInputEvent::Type::kGestureScrollUpdate:
+    case blink::WebInputEvent::Type::kGesturePinchBegin:
+    case blink::WebInputEvent::Type::kGesturePinchUpdate:
+      return true;
+    default:
+      return IsScrollKey(event);
+  }
+}
+
+// The observation starts before the renderer request, including for the
+// first mark when no overlay is attached. It belongs to this sample only.
+class TutorViewportSample final
+    : public content::WebContentsObserver,
+      public content::RenderWidgetHost::InputEventObserver,
+      public content::RenderWidgetHostObserver {
+ public:
+  TutorViewportSample(content::WebContents& contents,
+                      content::RenderWidgetHost& widget)
+      : content::WebContentsObserver(&contents),
+        bounds_(contents.GetViewBounds()) {
+    input_.Observe(&widget);
+    widget_.Observe(&widget);
+  }
+
+  bool IsCurrent() const {
+    return !invalidated_ && web_contents() &&
+           web_contents()->GetViewBounds() == bounds_;
+  }
+
+ private:
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      invalidated_ = true;
+    }
+  }
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      invalidated_ = true;
+    }
+  }
+  void PrimaryMainFrameWasResized(bool width_changed) override {
+    invalidated_ = true;
+  }
+  void OnInputEvent(const content::RenderWidgetHost& host,
+                    const blink::WebInputEvent& event,
+                    InputEventSource source) override {
+    if (MovesCoachViewport(event)) {
+      invalidated_ = true;
+    }
+  }
+  void RenderWidgetHostDestroyed(content::RenderWidgetHost* widget) override {
+    invalidated_ = true;
+    input_.Reset();
+    widget_.Reset();
+  }
+  void WebContentsDestroyed() override { invalidated_ = true; }
+
+  const gfx::Rect bounds_;
+  bool invalidated_ = false;
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHost::InputEventObserver>
+      input_{this};
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHostObserver>
+      widget_{this};
+};
+
 }  // namespace
 
 bool IsTutorCoachProducer(content::WebContents& contents) {
@@ -60,7 +208,8 @@ bool IsTutorCoachProducer(content::WebContents& contents) {
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   const auto* owner = window ? BrowserInitState::From(window) : nullptr;
   auto* frame = contents.GetPrimaryMainFrame();
-  return tab && tab->GetContents() == &contents && tab->IsActivated() &&
+  return tab && window && window->IsActive() &&
+         tab->GetContents() == &contents && tab->IsActivated() &&
          tab->IsInNormalWindow() && owner &&
          !contents.GetBrowserContext()->IsOffTheRecord() &&
          !owner->RequiresMagicanWorkspaceSession() && frame &&
@@ -69,6 +218,135 @@ bool IsTutorCoachProducer(content::WebContents& contents) {
          frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
          contents.GetVisibility() == content::Visibility::VISIBLE &&
          !contents.GetController().GetPendingEntry();
+}
+
+std::optional<TutorPageCoach> ReadTutorPageCoach(std::string_view json,
+                                                 std::string_view revision) {
+  if (json.size() > 8192) {
+    return std::nullopt;
+  }
+  auto value = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!value) {
+    return std::nullopt;
+  }
+  const auto field = [&](std::string_view key, size_t bound) {
+    const auto* text = value->FindString(key);
+    return text && !text->empty() && text->size() <= bound ? *text
+                                                           : std::string();
+  };
+  TutorPageCoach cue;
+  cue.page = GURL(field("page_url", 4096));
+  cue.target = field("target", 256);
+  cue.step.lesson_id = field("lesson_id", 256);
+  cue.step.stage_id = field("stage_id", 256);
+  cue.step.step_id = field("step_id", 256);
+  cue.step.tab_revision = field("tab_revision", 64);
+  cue.step.title = field("title", 512);
+  cue.step.instruction = field("instruction", 1600);
+  const int index = value->FindInt("step_index").value_or(0);
+  const int count = value->FindInt("step_count").value_or(0);
+  if (!cue.page.is_valid() || !cue.page.SchemeIsHTTPOrHTTPS() ||
+      cue.page.has_username() || cue.page.has_password() ||
+      cue.target.empty() || cue.step.lesson_id.empty() ||
+      cue.step.stage_id.empty() || cue.step.step_id.empty() ||
+      cue.step.tab_revision != revision || cue.step.instruction.empty() ||
+      index < 1 || index > count) {
+    return std::nullopt;
+  }
+  cue.step.step_index = static_cast<size_t>(index);
+  cue.step.step_count = static_cast<size_t>(count);
+  return cue;
+}
+
+bool TutorCoachMatchesPage(content::WebContents& contents,
+                           const TutorPageCoach& cue) {
+  return IsTutorCoachProducer(contents) && contents.GetPrimaryMainFrame()
+                                               ->GetLastCommittedURL()
+                                               .EqualsIgnoringRef(cue.page);
+}
+
+void ResolveTutorCoachTarget(
+    content::RenderFrameHost& frame,
+    std::string_view target,
+    base::OnceCallback<void(std::optional<DrawRect>)> reply) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      !frame.IsRenderFrameLive() || !IsTutorCoachProducer(*contents)) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
+  auto quoted = base::WriteJson(base::Value(target));
+  if (!quoted) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
+  auto* widget = frame.GetRenderWidgetHost();
+  if (!widget) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
+  const double zoom = content::HostZoomMap::GetZoomLevel(contents);
+  auto sample = std::make_unique<TutorViewportSample>(*contents, *widget);
+  frame.ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(base::StrCat({kResolveTutorTarget, "(", *quoted, ")"})),
+      base::BindOnce(
+          [](content::WeakDocumentPtr document, double zoom,
+             std::unique_ptr<TutorViewportSample> sample,
+             base::OnceCallback<void(std::optional<DrawRect>)> reply,
+             base::Value result) {
+            auto* current = document.AsRenderFrameHostIfValid();
+            auto* contents =
+                current ? content::WebContents::FromRenderFrameHost(current)
+                        : nullptr;
+            const auto* rect = result.GetIfDict();
+            if (!contents || !rect || !sample->IsCurrent() ||
+                !IsTutorCoachProducer(*contents) ||
+                contents->GetPrimaryMainFrame() != current ||
+                content::HostZoomMap::GetZoomLevel(contents) != zoom) {
+              std::move(reply).Run(std::nullopt);
+              return;
+            }
+            const auto x = rect->FindDouble("x");
+            const auto y = rect->FindDouble("y");
+            const auto w = rect->FindDouble("width");
+            const auto h = rect->FindDouble("height");
+            if (!x || !y || !w || !h || !std::isfinite(*x) ||
+                !std::isfinite(*y) || !std::isfinite(*w) ||
+                !std::isfinite(*h) || *x < 0 || *y < 0 || *w <= 0 || *h <= 0) {
+              std::move(reply).Run(std::nullopt);
+              return;
+            }
+            const double scale = blink::ZoomLevelToZoomFactor(zoom);
+            std::move(reply).Run(
+                DrawRect{*x * scale, *y * scale, *w * scale, *h * scale});
+          },
+          frame.GetWeakDocumentPtr(), zoom, std::move(sample),
+          std::move(reply)),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void SetTutorPageCoachPublisher(PresentTutorPageCoach present,
+                                ClearTutorPageCoach clear) {
+  auto& publisher = PageCoachPublisher();
+  publisher.present = std::move(present);
+  publisher.clear = std::move(clear);
+}
+
+bool HasTutorPageCoachPublisher() {
+  return !PageCoachPublisher().present.is_null();
+}
+
+bool PublishTutorPageCoach(content::WebContents& source,
+                           LessonStepTarget step) {
+  auto& publisher = PageCoachPublisher();
+  return publisher.present && publisher.present.Run(&source, std::move(step));
+}
+
+void RetireTutorPageCoach(const LessonStepTarget& step) {
+  auto& publisher = PageCoachPublisher();
+  if (publisher.clear) {
+    publisher.clear.Run(step);
+  }
 }
 
 base::CallbackListSubscription ObserveTutorCoachMarks(

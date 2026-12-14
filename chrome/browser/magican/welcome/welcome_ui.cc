@@ -557,6 +557,11 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            IsOneOf(args.Find("step_id"), {"decision"}) &&
            IsDecisionProviderUpdate(args.Find("decision_provider"));
   }
+  if (operation == "cancelAccountApproval") {
+    return args.size() == 5 && IsSetupWrite(args) &&
+           IsSetupIdentifier(args.Find("setup_id")) &&
+           IsSpeechId(args.FindString("approval_attempt_id"));
+  }
   if (args.size() != 5 || !IsSetupWrite(args)) {
     return false;
   }
@@ -711,6 +716,9 @@ base::DictValue FetchSetup(std::string operation,
     path += "/plans";
   } else if (operation == "command") {
     path += "/" + *args.FindString("setup_id") + "/commands";
+  } else if (operation == "cancelAccountApproval") {
+    path += "/" + *args.FindString("setup_id") +
+            "/credit-approval/cancel";
   } else if (operation == "continueStep") {
     path += "/" + *args.FindString("setup_id") + "/steps/" +
             *args.FindString("step_id") + "/continue";
@@ -1348,8 +1356,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       account_intent = std::move(intent);
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
-         operation == "command" || operation == "enableReach" ||
-         operation == "setOwnReachOff" || operation == "readRegistrarZone") &&
+         operation == "command" || operation == "cancelAccountApproval" ||
+         operation == "enableReach" || operation == "setOwnReachOff" ||
+         operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
                  "Select that action in Welcome to continue.");

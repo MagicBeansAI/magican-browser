@@ -38,6 +38,7 @@ const setup = Object.freeze({
   plan: request => invoke('plan', request),
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
+  cancelAccountApproval: request => invoke('cancelAccountApproval', request),
   enableReach: request => invoke('enableReach', request),
   setOwnReachOff: request => invoke('setOwnReachOff', request),
   readRegistrarZone: request => invoke('readRegistrarZone', request),

@@ -69,7 +69,7 @@ class EmTabHelper : public content::WebContentsObserver,
   void StopListening();
   // The Ear's state on this tab for the capture strip. `active_tab` is whether
   // this is the window's active tab.
-  TabCaptureState CaptureState(bool active_tab) const;
+  TabCaptureSnapshot CaptureSnapshot(bool active_tab) const;
   bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
@@ -82,18 +82,15 @@ class EmTabHelper : public content::WebContentsObserver,
   // The engine capture and thread IDs once this tab's listen is admitted.
   std::optional<std::pair<std::string, std::string>> ActiveTabAudioMeeting()
       const;
-  // True when a live tab-audio session and its primary document exist, so the
-  // capture strip can drive ControlBackgroundTabAudio() on this tab.
+  // True when a live tab-audio session and its primary document exist.
   bool CanControlBackgroundTabAudio() const;
-  // Document-fenced Stop or Resume for a tab-audio session while this tab is
-  // in the background. Never arms foreground page observation.
-  bool ControlBackgroundTabAudio(
-      bool stop,
-      const content::WeakDocumentPtr& expected_document);
+  // Applies a native control to the exact audio session and document.
+  // Never changes page observation.
+  bool ControlTabAudio(TabAudioControl action,
+                       const content::WeakDocumentPtr& expected_document,
+                       const base::UnguessableToken& expected_session);
   base::WeakPtr<EmTabHelper> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
-  // True while audio or page-activity capture is actively recording (not
-  // paused), for the tab strip's REC indicator.
-  bool IsRecording() const;
+  bool IsTabAudioRecording() const;
 
  private:
   void StopTabAudioCaptureForLifecycle();
@@ -246,6 +243,7 @@ class EmTabHelper : public content::WebContentsObserver,
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
   scoped_refptr<TabAudioCaptureSession> tab_audio_;
+  base::UnguessableToken tab_audio_id_;
   base::RepeatingTimer tick_;
   base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};

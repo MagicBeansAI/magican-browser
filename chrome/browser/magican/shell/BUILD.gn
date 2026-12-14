@@ -124,14 +124,17 @@ source_set("tutor_coach_overlay") {
     ":draw_tutor",
     "//base",
     "//content/public/browser",
+    "//url",
   ]
   deps = [
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/ui:browser_init_state",
+    "//chrome/browser/ui:browser_window_header",
+    "//chrome/common",
     "//components/tabs:public",
+    "//third_party/blink/public/common",
     "//third_party/blink/public/common:headers",
     "//ui/events:events_base",
-    "//url",
   ]
 }
 
