@@ -110,6 +110,21 @@ bool IsRightPanelLoom(const GURL& url) {
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
 
+// AU2.composer.77 host 3: on the platforms with no Composer bar (BrowserView
+// builds the bar only on Mac/Linux, browser_view.cc; the composer panel is
+// Mac-only, magican_features.cc) the floor cannot own chat —
+// MagicanFloorOwnsChat is false there (magican_ui_origin.h) — and this
+// Thread ask/capture binding stays compiled out with it. That platform is
+// not chat-less, and the panel is not its chat surface: AU1.shell.R5
+// retired the Thread panel document on every host, so the side panel is a
+// tools surface everywhere. Chat custody there is the full Chat page,
+// which keeps its in-page composer when no live bar owns reply
+// (ChatPanel.svelte shows the "reply from the bar" hint only while the bar
+// owns reply, and renders the page composer otherwise), and panel link
+// opens land in a normal tab (OpenInBrowserTab), where old Thread
+// addresses forward to it (/thread redirects 308 to /chat,
+// routes/thread/+page.ts; the LL27 companion keeps the Tools action as the
+// surviving panel action).
 bool ThreadBindingEnabled() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return magican::IsThreadBindingEnabled();

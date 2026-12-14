@@ -1515,7 +1515,6 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
 
 mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     content::WebContents* tab) {
-#if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
   if (!session || !base::FeatureList::IsEnabled(
                       chrome::features::kMagicanVibeDevModePolicy)) {
@@ -1523,6 +1522,7 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   }
   using Mode = mojom::ComposerMode;
   if (session->IsPanel()) {
+#if BUILDFLAG(IS_MAC)
     // The panel follows its profile grant even when there is no front tab.
     // A front Studio tab does not lock the floating Composer to Studio modes.
     std::vector allowed{Mode::kGo, Mode::kDo, Mode::kTeach};
@@ -1531,6 +1531,9 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     }
     return mojom::ComposerModePolicy::New(std::move(allowed), Mode::kGo, mode_,
                                           false);
+#else
+    return nullptr;
+#endif
   }
   if (!tab) {
     return nullptr;
@@ -1550,9 +1553,6 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   return mojom::ComposerModePolicy::New(
       std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
       mode_, false);
-#else
-  return nullptr;
-#endif
 }
 
 void ComposerDocument::ApplyModePolicy() {
@@ -3855,7 +3855,7 @@ void ComposerDocument::SetMode(
   }
   if (const auto policy = ReadModePolicy(ActiveTab())) {
     // Older panel pages can still report their original three modes without a
-    // revision. Dev always needs the revision of a published panel policy.
+    // revision. Dev always needs the revision of a published mode policy.
     const bool legacy_panel_mode = session->IsPanel() && !tab_revision &&
                                    mode != mojom::ComposerMode::kDev;
     if (!ModeAllowed(*policy, mode) ||
@@ -3863,7 +3863,7 @@ void ComposerDocument::SetMode(
          (!tab_revision || *tab_revision != tab_revision_.ToString()))) {
       return;
     }
-  } else if (session->IsPanel() && mode == mojom::ComposerMode::kDev) {
+  } else if (mode == mojom::ComposerMode::kDev) {
     return;
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
