@@ -127,6 +127,11 @@ constexpr char kInstall[] = R"js(
       setMode(mode, motion, tabRevision = '') {
         invoke('setMode', mode, motion, tabRevision);
       },
+      finishRunBarRequest(requestId, opened) {
+        if (!panel && typeof opened === 'boolean') {
+          invoke('finishRunBarRequest', requestId, opened);
+        }
+      },
       setDockAtTop(top) { invoke('setDockAtTop', top); },
       reportGoAnchors(presentation, anchors) {
         if (!Array.isArray(anchors) || anchors.length > 96) return;
@@ -189,6 +194,9 @@ constexpr char kInstall[] = R"js(
       },
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
+      },
+      openDrawOverlay() {
+        return new Promise(resolve => invoke('openDrawOverlay', resolve));
       },
       ...(verifiedStudio ? {
         openDevStudio(project, task) {
@@ -303,6 +311,12 @@ std::string_view FocusName(mojom::ComposerFocusReason reason) {
       return "panel-hidden";
     case mojom::ComposerFocusReason::kFoldQuickChat:
       return "fold-quick-chat";
+    case mojom::ComposerFocusReason::kLivePttPress:
+      return "live-ptt-press";
+    case mojom::ComposerFocusReason::kLivePttRelease:
+      return "live-ptt-release";
+    case mojom::ComposerFocusReason::kLivePttCancel:
+      return "live-ptt-cancel";
   }
 }
 
@@ -360,6 +374,7 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dropMicAvailable", state->drop_mic_available);
   value.Set("dropMicRecording", state->drop_mic_recording);
   value.Set("runsAttention", state->runs_attention);
+  value.Set("foregroundRunsAttention", state->foreground_runs_attention);
   value.Set("startupDevQueueAvailable", state->startup_dev_queue_available);
   value.Set("startupDevQueueJson", state->startup_dev_queue_json);
   if (state->context_token) {
@@ -868,6 +883,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
     }
+  } else if (method == "openDrawOverlay") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->OpenDrawOverlay(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false));
+    }
   } else if (method == "openDevStudio" || method == "openDevStudioPreview" ||
              method == "openDevStudioDiff" ||
              method == "openDevStudioTerminal") {
@@ -1053,6 +1077,13 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                trigger == "pointer"
                                    ? mojom::ComposerGoTrigger::kPointer
                                    : mojom::ComposerGoTrigger::kKeyboard);
+    }
+  } else if (method == "finishRunBarRequest") {
+    std::string request_id;
+    bool opened = false;
+    if (args->GetNext(&request_id) && request_id.size() == 32 &&
+        args->GetNext(&opened)) {
+      host_->FinishRunBarRequest(request_id, opened);
     }
   } else if (method == "setMode") {
     std::string name;
@@ -1363,15 +1394,20 @@ void ComposerBindings::OnCapturedAsk(
     const std::string& tab_revision,
     const std::string& principal,
     const std::string& workspace,
-    int64_t expires_at_ms) {
-  Call(listener_, "capturedAsk",
-       base::Value(base::DictValue()
-                       .Set("requestId", request_id)
-                       .Set("tabRevision", tab_revision)
-                       .Set("scope", base::DictValue()
-                                         .Set("principal", principal)
-                                         .Set("workspace", workspace))
-                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+    int64_t expires_at_ms,
+    const std::string& draft_prompt) {
+  base::DictValue payload =
+      base::DictValue()
+          .Set("requestId", request_id)
+          .Set("tabRevision", tab_revision)
+          .Set("scope", base::DictValue()
+                            .Set("principal", principal)
+                            .Set("workspace", workspace))
+          .Set("expiresAt", static_cast<double>(expires_at_ms));
+  if (!draft_prompt.empty()) {
+    payload.Set("draftPrompt", draft_prompt);
+  }
+  Call(listener_, "capturedAsk", base::Value(std::move(payload)));
 }
 
 void ComposerBindings::OnLoomConversation(
@@ -1487,6 +1523,22 @@ void ComposerBindings::OnModeRequest(const std::string& tab_revision,
   payload.Set("tabRevision", tab_revision);
   payload.Set("mode", ModeName(mode));
   Call(listener_, "modeRequest", base::Value(std::move(payload)));
+}
+
+void ComposerBindings::OnRunBarRequest(const std::string& request_id,
+                                       const std::string& tab_revision,
+                                       mojom::ComposerMode mode,
+                                       int64_t expires_at_ms) {
+  Call(listener_, "runBarRequest",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("mode", ModeName(mode))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnRunBarRequestCancelled(const std::string& request_id) {
+  Call(listener_, "runBarRequestCancelled", base::Value(request_id));
 }
 
 }  // namespace magican

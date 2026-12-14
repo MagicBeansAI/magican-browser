@@ -182,5 +182,24 @@ TEST(MagicanSyncPrefsTest, FreshSetApplyPendingDoesNotImplySyncSettings) {
   EXPECT_FALSE(ReadSyncSettings(prefs));
 }
 
+TEST(MagicanSyncPrefsTest, FreshSetApplyDismissKeepsStagedIdentity) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // The scoped Settings surface's "Not now" dismiss clears only the notice
+  // pref (sync_settings_handler.cc syncDismissFreshSetApply); the staged
+  // identity must survive so the owed apply still lands on the relaunch.
+  prefs.SetString(kSyncProfileIdPref, kId);
+  prefs.SetString(kSyncRoutePref, kRouteLocal);
+  prefs.SetBoolean(kFreshSetApplyPendingPref, true);
+  ASSERT_TRUE(ReadSyncSettings(prefs));
+
+  prefs.ClearPref(kFreshSetApplyPendingPref);
+  EXPECT_FALSE(prefs.GetBoolean(kFreshSetApplyPendingPref));
+  std::optional<SyncSettings> settings = ReadSyncSettings(prefs);
+  ASSERT_TRUE(settings);
+  EXPECT_EQ(settings->sync_profile_id, kId);
+  EXPECT_EQ(settings->route, SyncRoute::kLocal);
+}
+
 }  // namespace
 }  // namespace magican::sync

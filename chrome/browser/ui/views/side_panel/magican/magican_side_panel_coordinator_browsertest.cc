@@ -27,9 +27,13 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/common/referrer.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
@@ -42,6 +46,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -116,6 +121,32 @@ class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList features_;
 };
+
+// A profile may own several windows. A refused packaged Chat navigation must
+// use the initiating window rather than whichever profile window is active.
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       PackagedChatHandoffStaysInInitiatingWindow) {
+  OpenPanel();
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  auto* other = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(other);
+  const int other_count = other->tab_strip_model()->count();
+  ui_test_utils::TabAddedWaiter waiter(browser());
+  const GURL destination(
+      "chrome-untrusted://magican-app/t/example/chat?session=one#focus");
+  content::OpenURLParams params(destination, content::Referrer(),
+                                WindowOpenDisposition::kNewForegroundTab,
+                                ui::PAGE_TRANSITION_LINK,
+                                /*is_renderer_initiated=*/true);
+  params.user_gesture = true;
+  coordinator->HandleOpenURLFromTab(panel(), params);
+  auto* opened = waiter.Wait();
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(destination, opened->GetLastCommittedURL());
+  EXPECT_EQ(other_count, other->tab_strip_model()->count());
+}
 
 IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
                        EarThrottlesChildNavigationsWithUrlLoader) {
@@ -330,6 +361,33 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
       source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
   EXPECT_FALSE(magican::menus::ThreadAskHandler::TryOpen(
       source, /*selection_frame=*/nullptr, /*require_selection=*/false));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  EXPECT_FALSE(coordinator->web_contents());
+}
+
+// AU1.shell.F7 / SC5: an Ask whose capture refuses after it starts (here a
+// selection Ask on a page with nothing selected) is still the floor's Ask.
+// It shows the refusal toast and never opens the panel, instead of doing
+// nothing.
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       RefusedAskCaptureShowsTheAskUnavailableToast) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.textContent = 'nothing selected';
+    getSelection().removeAllRanges();
+  )js"));
+  auto* toasts = ToastController::From(browser());
+  ASSERT_TRUE(toasts);
+  ASSERT_FALSE(toasts->IsShowingToast());
+
+  ASSERT_TRUE(magican::menus::ThreadAskHandler::TryOpen(
+      source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return toasts->GetCurrentToastId() == ToastId::kMagicanAskUnavailable;
+  }));
   auto* coordinator = MagicanSidePanelCoordinator::From(browser());
   ASSERT_TRUE(coordinator);
   EXPECT_FALSE(coordinator->web_contents());

@@ -256,6 +256,7 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
       ReadStatus();
       break;
     }
+    case Action::kRequestPermission:
     case Action::kRelaunch:
     case Action::kStatus:
       ReadStatus();

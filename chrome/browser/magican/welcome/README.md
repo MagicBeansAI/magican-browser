@@ -107,6 +107,17 @@ and idempotency key through the browser's administrator session to
 Welcome document, current loopback engine and user activation as other
 setup commands.
 
+The progress sheet's **Empty Magican's download cache** action, shown also
+while the private-memory download is paused on a full disk
+(`AU3.onboard.104`), uses `setup.reclaimCache`. It accepts only the four
+`SetupWrite` fields with a current `setup_id`, consumes a user activation and
+forwards them through the same administrator session and route fence to
+`POST /server/setup/{setup_id}/download-cache/reclaim`. A `200` setup snapshot
+passes the usual snapshot check. The engine's `409 installer_busy` and
+`503 reclaim_unavailable` keep their codes for the page; `409 stale_revision`
+is the usual setup conflict. The engine removes only pip's disposable caches,
+so Resume continues from the verified bytes.
+
 ## Join your Magican
 
 `window.magicanWelcome.join` carries the ten-method JoinHost contract from

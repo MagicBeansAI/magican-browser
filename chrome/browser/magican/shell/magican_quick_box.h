@@ -96,6 +96,9 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   void PrepareVoiceEar();
   void ToggleVoice(std::optional<gfx::Point> anchor);
   bool SendComposerGesture(mojom::ComposerFocusReason reason);
+  content::WebContents* GetInteractiveComposerContents() const {
+    return ComposerIsInteractive() ? web_contents_.get() : nullptr;
+  }
 
   // The shell's HUD session, or null. Not owned. Show, Hide, and the file
   // chooser report through it. A Show that the session refuses does not

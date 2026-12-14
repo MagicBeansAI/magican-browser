@@ -242,6 +242,16 @@ void AutomationOverlayAgent::RunScript(std::string_view script) {
       blink::BackForwardCacheAware::kAllow);
 }
 
+void AutomationOverlayAgent::SetCursorName(const std::string& name) {
+  if (!EnsureScript()) {
+    return;
+  }
+  const std::string json =
+      base::WriteJson(base::Value(name)).value_or("\"\"");
+  RunScript(base::StrCat(
+      {"globalThis.magicanAutomationOverlay.setCursorName(", json, ");"}));
+}
+
 void AutomationOverlayAgent::Update(mojom::OverlayState state,
                                     bool effects_enabled) {
   if (EnsureScript()) {

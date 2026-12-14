@@ -25,7 +25,14 @@ class SetupUI : public content::WebUIController {
   ~SetupUI() override;
 
  private:
-  enum class Action { kStatus, kOpenSettings, kProbe, kRelaunch, kSkip };
+  enum class Action {
+    kStatus,
+    kOpenSettings,
+    kProbe,
+    kRequestPermission,
+    kRelaunch,
+    kSkip
+  };
 
   void Handle(Action action, const base::ListValue& args);
   // The #runtime screen's choice: ["run"] or ["connect"], after a click.

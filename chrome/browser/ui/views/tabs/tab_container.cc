@@ -124,13 +124,15 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
 
   void SetAnimationStyle(TabAnimationStyle style) { animation_style_ = style; }
   void SetMotionLevel(magican::motion::Level level) { motion_level_ = level; }
+  void SetMotionHotPath(bool hot_path) { motion_hot_path_ = hot_path; }
 
  protected:
   std::unique_ptr<gfx::SlideAnimation> CreateAnimation() override {
-    if (animation_style_ != TabAnimationStyle::kOpen &&
-        animation_style_ != TabAnimationStyle::kMagicanArrival &&
-        animation_style_ != TabAnimationStyle::kReorder &&
-        animation_style_ != TabAnimationStyle::kActiveIndicator) {
+    if (motion_hot_path_ ||
+        (animation_style_ != TabAnimationStyle::kOpen &&
+         animation_style_ != TabAnimationStyle::kMagicanArrival &&
+         animation_style_ != TabAnimationStyle::kReorder &&
+         animation_style_ != TabAnimationStyle::kActiveIndicator)) {
       return views::BoundsAnimator::CreateAnimation();
     }
     auto animation = std::make_unique<TabMotionSlideAnimation>(
@@ -144,6 +146,7 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
  private:
   TabAnimationStyle animation_style_ = TabAnimationStyle::kDefault;
   magican::motion::Level motion_level_ = magican::motion::Level::kFull;
+  bool motion_hot_path_ = false;
 };
 
 namespace {
@@ -831,11 +834,13 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style,
   const uint64_t generation = ++reorder_animation_generation_;
   constexpr int kReorderStaggerStepMs = 40;
   constexpr int kMaxReorderStaggerMs = 160;
+  const bool on_motion_hot_path = OnMotionHotPath();
+  bounds_animator_->SetMotionHotPath(on_motion_hot_path);
   UpdateIdealBounds();
   UpdateHoverCard(nullptr, TabSlotController::HoverCardUpdateType::kAnimating);
 
   const bool stagger_reorder =
-      style == TabAnimationStyle::kReorder &&
+      style == TabAnimationStyle::kReorder && !on_motion_hot_path &&
       !magican::motion::DurationFor(GetTabMotionLevel(*tab_slot_controller_),
                                     magican::motion::kDurSlow)
            .is_zero();
@@ -1649,7 +1654,7 @@ void TabContainer::StartInsertTabAnimation(int model_index,
   ExitTabClosingMode();
 
   Tab* tab = GetTabAtModelIndex(model_index);
-  if (magican_arrival && !IsDragSessionActive() &&
+  if (magican_arrival && !OnMotionHotPath() &&
       !IsHiddenByMagicanQuiet(*tab) &&
       !tab->tab_style_views()->UsesTerminalLook() &&
       GetTabMotionLevel(*tab_slot_controller_) !=
@@ -1993,6 +1998,10 @@ bool TabContainer::IsDragSessionEnding() const {
   // `drag_position_delegate_` may be null in tests.
   return drag_position_delegate_ &&
          drag_position_delegate_->IsAnimatingDragEnd();
+}
+
+bool TabContainer::OnMotionHotPath() const {
+  return IsMotionHotPath(IsDragSessionActive(), GetTabCount());
 }
 
 void TabContainer::AddMessageLoopObserver() {

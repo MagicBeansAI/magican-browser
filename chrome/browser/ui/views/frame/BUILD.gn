@@ -433,10 +433,13 @@ source_set("frame") {
 
   deps = [
     "//base",
+    "//chrome/browser/magican/theme:window_motion_lease",
     "//chrome/browser/ui/tabs",
     "//chrome/browser/ui/views",
     "//components/tab_groups",
     "//ui/base",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
     "//ui/views",
   ]
 }
@@ -857,12 +860,16 @@ source_set("browser_view") {
   sources = [ "browser_view.cc" ]
   if (is_mac) {
     deps = [
+      "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/magican/startup",
       "//chrome/browser/magican/theme",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   } else {
     deps = []
+  }
+  if (is_linux) {
+    deps += [ "//chrome/browser/magican/startup" ]
   }
   if (is_mac || is_linux) {
     sources += [

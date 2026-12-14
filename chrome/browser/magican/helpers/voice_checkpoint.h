@@ -31,6 +31,7 @@ class GestureQueue : public base::RefCountedThreadSafe<GestureQueue> {
   std::optional<VoiceGesture> Take();
   void Clear();
   bool Holding();
+  bool HasPending();
 
  private:
   friend class base::RefCountedThreadSafe<GestureQueue>;
@@ -222,6 +223,7 @@ class VoiceCheckpoint {
   bool input_muted_ = false;
   bool output_muted_ = false;
   std::optional<settings::OrbSettingsPatch> orb_settings_;
+  std::string speech_recording_id_;
   std::optional<std::string> pending_transcript_;
   std::string note_id_;
   std::string note_wav_;

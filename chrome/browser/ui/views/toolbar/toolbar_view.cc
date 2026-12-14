@@ -790,6 +790,12 @@ void ToolbarView::SetWheelCaptureNotesResult(bool opened) {
   }
 }
 
+void ToolbarView::SetWheelCapturePick(base::RepeatingClosure pick_region) {
+  if (wheel_strip_) {
+    wheel_strip_->SetCapturePick(std::move(pick_region));
+  }
+}
+
 void ToolbarView::SetWheelCaptureDisclosure(
     std::u16string status,
     std::u16string scope,

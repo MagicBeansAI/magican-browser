@@ -52,6 +52,10 @@ enum ComposerFocusReason {
   kPanelHidden,
   // Fold Quick Chat while keeping the native panel and draft open.
   kFoldQuickChat,
+  // A separate chord holds the microphone only in an existing Live call.
+  kLivePttPress,
+  kLivePttRelease,
+  kLivePttCancel,
 };
 
 struct ComposerPanelRoom {
@@ -146,6 +150,8 @@ struct ComposerTabState {
   // The current floor has a verified native scope for a queued Dev draft.
   bool startup_dev_queue_available = false;
   string startup_dev_queue_json;
+  // The scoped Runs cue can present a question in this foreground window.
+  bool foreground_runs_attention = false;
 };
 
 struct ComposerThreadBinding {
@@ -230,6 +236,9 @@ interface ComposerClient {
   // (a quick start). The Composer applies it through SetMode, which checks the
   // tab's mode policy and revision again; this is a request, not a command.
   OnModeRequest(string tab_revision, ComposerMode mode);
+  OnRunBarRequest(string request_id, string tab_revision, ComposerMode mode,
+                  int64 expires_at_ms);
+  OnRunBarRequestCancelled(string request_id);
   OnGlance(string tab_revision, uint32 idea);
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
@@ -237,8 +246,10 @@ interface ComposerClient {
   OnFeedConversation(string request_id, string session_id, string tab_revision,
                      string principal, string workspace, int64 expires_at_ms);
   OnFeedConversationCancelled(string request_id);
+  // `draft_prompt` is a reviewed native prompt for a menu writing action;
+  // empty for a plain page or selection Ask. It only fills the draft.
   OnCapturedAsk(string request_id, string tab_revision, string principal,
-                string workspace, int64 expires_at_ms);
+                string workspace, int64 expires_at_ms, string draft_prompt);
   OnLoomConversation(string request_id, string kind, string id,
                      string tab_revision, string principal, string workspace,
                      int64 expires_at_ms);
@@ -301,6 +312,8 @@ interface ComposerHost {
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
   SetMode(ComposerMode mode, ComposerMotion motion, string? tab_revision);
+  // Composer reports the exact user-initiated request after opening the bar.
+  FinishRunBarRequest(string request_id, bool opened);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
   // Only the registered dock can take focus, after a trusted user action.
@@ -402,6 +415,12 @@ interface ComposerHost {
   // Read-only Stage cue, resolved locally on the exact Teach document.
   SetTutorPageCoach(string tab_revision, string cue_json);
   ReadTutorPageDigest(string tab_revision) => (string digest);
+  // Presents the Draw overlay surface the Tutor drives. The same path as
+  // the Ask menus' Draw row and the settings-side openDrawOverlay command:
+  // a working status on the loopback gateway acquires the surface; on macOS
+  // the signed helper shows the panel. Best effort, like the menus row: a
+  // missing gateway token or a down helper logs and drops there.
+  OpenDrawOverlay() => (bool opened);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

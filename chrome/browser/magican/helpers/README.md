@@ -71,15 +71,26 @@ lifetime. Notification presentation stays in the existing AppKit panel.
 
 ## Desktop window checkpoint
 
-Tauri still owns the desktop duties and the gateway continues forwarding to
-Tauri. Launch alone leaves the helper without windows. For a signed checkpoint,
-close the corresponding Tauri window and explicitly select the helper window
-with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
+On an ordinary bundled browser launch, the supervisor starts the signed helper
+without the checkpoint switches. Production desktop duties activate when the
+saved host-gateway setting permits them and the retirement owner markers name
+the browser. The notch orb additionally requires a serving browser-owned host
+gateway; when that narrower condition holds before full production ownership,
+the helper may show the notch alone. Its saved orb setting can select an
+attention-only presentation. Without the ownership and settings gates, the
+helper does not claim the production desktop duties; without a serving,
+browser-owned gateway it does not show the production notch (`supervisor_mac.mm`,
+`ReadPreferenceActivation` and `Supervise`).
+
+The checkpoint switches remain a developer override, independent of those
+owner markers. For a signed checkpoint, close any competing desktop window and
+explicitly select the helper window with
+`--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 
 | Label | Signed document | Native window |
 |---|---|---|
 | `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
-| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card or visible depth controls |
+| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card, visible depth controls or Test me. Takes keyboard focus only on the blackboard or for a clicked text field on the card |
 | `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
 | `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
 | `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
@@ -171,6 +182,23 @@ expanded menu while the browser stays frontmost and its source window stays
 key. Clicking an editable guidance field gives the non-activating panel
 keyboard focus for text entry. Verify that leaving the field or closing the
 panel returns keyboard focus.
+
+The Draw panel lends keyboard focus the same way for the Test me answer on
+its inline check card. After a trusted click, the signed document sends
+`set_draw_text_input` with `editing`. It is `true` only for an enabled text
+field. The helper admits key only while a Tutor or Stage lease is visible,
+the blackboard is closed, a card rectangle is published and the pointer is
+on that card. A later click elsewhere on the page, the field being removed
+or disabled, the card rectangle clearing, the panel losing key, or hiding
+returns keyboard focus. So does Tab or Shift+Tab once focus settles off the
+card. Focus on Check or another control on the card keeps it. While a
+pointer is down, the finished click decides, so the panel is not reordered
+mid-click. At the checkpoint, type an answer and press Enter. Type a wrong
+answer and click Check. Then click the desktop and confirm that keys go back
+to the previous app. Click the field again, press Tab to Check and confirm
+Enter still answers. Then press Tab until focus leaves the card, type, and
+confirm the keys reach the previous app. Repeat from the field with
+Shift+Tab, past the close button.
 
 The signed Assist document asks the browser for workspace personalities when
 its menu opens. Save to Notes sends a native selection ID. The helper looks up

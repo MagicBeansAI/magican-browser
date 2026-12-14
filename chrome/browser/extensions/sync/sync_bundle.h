@@ -76,6 +76,9 @@ class SyncBundle {
   // Returns a set of all the synced extension data.
   std::vector<ExtensionSyncData> GetSyncedExtensionData() const;
 
+  // Whether sync already carries this extension ID.
+  bool HasSyncedExtension(const ExtensionId& id) const;
+
  private:
   // Creates a SyncChange to add or update an extension.
   syncer::SyncChange CreateSyncChange(const ExtensionId& extension_id,
@@ -87,7 +90,6 @@ class SyncBundle {
   void AddSyncedExtension(const syncer::SyncData& sync_data);
   void AddSyncedExtension(const ExtensionSyncData& extension_sync_data);
   void RemoveSyncedExtension(const ExtensionId& id);
-  bool HasSyncedExtension(const ExtensionId& id) const;
 
   std::unique_ptr<syncer::SyncChangeProcessor> sync_processor_;
 

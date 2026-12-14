@@ -28,6 +28,7 @@
 #include "chrome/common/extensions/extension_constants.h"
 #include "chrome/common/extensions/sync_helper.h"
 #include "components/sync/model/sync_change.h"
+#include "components/sync/model/sync_data.h"
 #include "components/sync/protocol/entity_data.h"
 #include "extensions/browser/app_sorting.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
@@ -45,6 +46,8 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_features.h"
 #include "extensions/common/extension_set.h"
+#include "extensions/common/extension_urls.h"
+#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
 #include "extensions/common/permissions/permission_message_provider.h"
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/permissions/permissions_data.h"
@@ -68,6 +71,18 @@ using extensions::ExtensionSystem;
 using extensions::SyncBundle;
 
 namespace {
+// Chromium expects a version and an enabled bit. The Magican catalog
+// sends fixed compatibility values independent of the local install.
+syncer::SyncData MagicanCatalogData(const extensions::ExtensionId& id) {
+  sync_pb::EntitySpecifics specifics;
+  auto* entry = specifics.mutable_extension();
+  entry->set_id(id);
+  entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
+  entry->set_version("0");
+  entry->set_enabled(true);
+  return syncer::SyncData::CreateLocalData(id, id, specifics);
+}
+
 // Returns true if the sync type of |extension| matches |type|.
 bool IsCorrectSyncType(const Extension& extension, syncer::DataType type) {
   return (type == syncer::EXTENSIONS && extension.is_extension()) ||
@@ -442,8 +457,20 @@ void ExtensionSyncService::ApplySyncData(
   if (magican_list_only_sync_) {
     // The synced catalog has no installer consumer. Pending sync data, in
     // contrast, marks a subsequent local install as coming from sync.
-    if (!extension_sync_data.is_app() && extension_sync_bundle_.IsSyncing()) {
+    if (extension_sync_data.is_app() || !extension_sync_bundle_.IsSyncing()) {
+      return;
+    }
+    // Process a tombstone regardless of its old update URL. Non-store rows
+    // never enter the catalog, and incoming local state is always discarded.
+    if (extension_sync_data.uninstalled()) {
       extension_sync_bundle_.ApplySyncData(extension_sync_data);
+    } else if (extension_sync_data.update_url() ==
+               extension_urls::GetWebstoreUpdateUrl()) {
+      auto entry = ExtensionSyncData::CreateFromSyncData(
+          MagicanCatalogData(extension_sync_data.id()));
+      if (entry) {
+        extension_sync_bundle_.ApplySyncData(*entry);
+      }
     }
     return;
   }
@@ -818,6 +845,22 @@ void ExtensionSyncService::OnExtensionInstalled(
         ->SetAccountExtensionTypeOnExtensionInstalled(*extension);
   }
 
+  if (magican_list_only_sync_) {
+    // Only a new, local Web Store install publishes a catalog entry. In
+    // particular, local changes to the enabled state or permissions never
+    // reach this producer.
+    if (!is_update && extension_sync_bundle_.IsSyncing() &&
+        extension->is_extension() && extension->from_webstore() &&
+        extension->location() ==
+            extensions::mojom::ManifestLocation::kInternal &&
+        extensions::ManifestURL::UpdatesFromGallery(extension) &&
+        ShouldReceiveSyncData(*extension) &&
+        !extension_sync_bundle_.HasSyncedExtension(extension->id())) {
+      extension_sync_bundle_.PushSyncAddOrUpdate(
+          extension->id(), MagicanCatalogData(extension->id()));
+    }
+    return;
+  }
   SyncExtensionChangeIfNeeded(*extension);
 }
 

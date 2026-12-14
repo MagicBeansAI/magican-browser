@@ -22,9 +22,9 @@ std::string MagicanAppPathForAlias(const GURL& url);
 // Resolves a public app alias against the configured UI origin.
 GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin);
 
-// Redirects a retired packaged Thread address while the Composer owns chat.
+// Redirects a retired Thread address on the packaged or configured local UI.
 // Returns an invalid URL when no rewrite applies.
-GURL RetiredPackagedThreadDestination(const GURL& url);
+GURL RetiredThreadDestination(const GURL &url, const GURL &ui_origin);
 
 // Returns the public URL of an app document or old alias. Other URLs are
 // returned verbatim. This is for display and browser-initiated app openers.

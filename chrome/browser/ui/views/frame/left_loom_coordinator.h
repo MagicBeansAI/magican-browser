@@ -38,9 +38,19 @@ class LeftLoomCoordinator {
   const char* DockForSession() const;
   void SetLoomPeeking(bool peeking) { loom_peeking_ = peeking; }
   void SetPeekProgress(double progress) { peek_progress_ = progress; }
-  void SetDockProgress(int start_width, double progress) {
+  // Returns true when a deferred fold reaches rest and the page may widen
+  // once. Ticks in between never change ReservedWidth.
+  bool SetDockProgress(int start_width, double progress) {
     dock_start_width_ = start_width;
     dock_progress_ = progress;
+    if (progress < 1.0 && !IsLoomDocked() && start_width > kFoldedWidth) {
+      fold_commit_pending_ = true;
+    }
+    if (progress >= 1.0 && fold_commit_pending_) {
+      fold_commit_pending_ = false;
+      return true;
+    }
+    return false;
   }
   void SetMotion(Motion motion) { motion_ = motion; }
   Motion motion() const { return motion_; }
@@ -93,10 +103,17 @@ class LeftLoomCoordinator {
   int ReservedWidth(int width_after_tabs_and_side_panel,
                     int minimum_page_width) const;
   int PaintedWidth(int reserved_width, int available_width) const;
+  // The rail's interpolated width during a dock/fold handoff, independent of
+  // the width reserved for the page.
+  int PaintedDockWidth(int width_after_tabs_and_side_panel,
+                       int minimum_page_width) const;
+  int PaintedDockWidth() const;
 
  private:
   int PageBudgetForFoldedRails(int folded_tabs_width) const;
   int PinWidthShortfall(int available_width, int maximum_tabs_width) const;
+  int TargetDockWidth(int width_after_tabs_and_side_panel,
+                      int minimum_page_width) const;
 
   bool loom_open_ = false;
   bool tabs_open_ = false;
@@ -111,6 +128,9 @@ class LeftLoomCoordinator {
   int preferred_width_ = kDefaultWidth;
   int dock_start_width_ = kFoldedWidth;
   double dock_progress_ = 1.0;
+  bool fold_commit_pending_ = false;
+  mutable int last_available_width_ = 0;
+  mutable int last_minimum_page_width_ = 0;
   double peek_progress_ = 0.0;
   Motion motion_ = Motion::kFull;
 };

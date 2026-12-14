@@ -28,6 +28,10 @@ const base::DictValue* FindItem(const base::ListValue& inbox,
   return nullptr;
 }
 
+bool IsNotificationPending(const base::DictValue& item) {
+  return item.FindBool("systemPending").value_or(false);
+}
+
 }  // namespace
 
 NotchAnswerQueue::NotchAnswerQueue() = default;
@@ -35,18 +39,19 @@ NotchAnswerQueue::~NotchAnswerQueue() = default;
 
 void NotchAnswerQueue::Publish(base::ListValue inbox) {
   inbox_ = std::move(inbox);
-  const auto still_current = [&](const std::string& id,
-                                 std::string_view correlation) {
+  const auto still_current = [&](std::string_view id, const Delivery& delivery) {
     const auto* item = FindItem(inbox_, id);
     const auto* target = item ? item->FindString("correlationId") : nullptr;
-    return target && *target == correlation;
+    return target && *target == delivery.correlation &&
+           (!delivery.from_system_notification || IsNotificationPending(*item));
   };
   std::erase_if(pending_, [&](const base::DictValue& answer) {
-    return !still_current(*answer.FindString("id"),
-                          *answer.FindString("correlationId"));
+    const auto& id = *answer.FindString("id");
+    const auto delivery = deliveries_.find(id);
+    return delivery == deliveries_.end() || !still_current(id, delivery->second);
   });
   for (auto it = deliveries_.begin(); it != deliveries_.end();) {
-    if (!still_current(it->first, it->second.correlation)) {
+    if (!still_current(it->first, it->second)) {
       it = deliveries_.erase(it);
     } else {
       ++it;
@@ -71,7 +76,42 @@ base::ListValue NotchAnswerQueue::VisibleInbox() const {
   return visible;
 }
 
+std::optional<NotchAnswerQueue::NotificationTarget>
+NotchAnswerQueue::SelectNotificationTarget(
+    const std::optional<NotificationTarget>& previous) const {
+  if (previous) {
+    const auto* item = FindItem(inbox_, previous->id);
+    const auto* correlation = item ? item->FindString("correlationId") : nullptr;
+    if (correlation && *correlation == previous->correlation &&
+        IsNotificationPending(*item)) {
+      return previous;
+    }
+  }
+  for (const auto& entry : inbox_) {
+    const auto* item = entry.GetIfDict();
+    if (!item || !IsNotificationPending(*item)) {
+      continue;
+    }
+    const auto* id = item->FindString("id");
+    const auto* correlation = item->FindString("correlationId");
+    if (id && !id->empty() && correlation && !correlation->empty()) {
+      return NotificationTarget{*id, *correlation};
+    }
+  }
+  return std::nullopt;
+}
+
 bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
+  return Enqueue(gesture, /*from_system_notification=*/false);
+}
+
+bool NotchAnswerQueue::EnqueueNotificationOpen(
+    const base::DictValue& gesture) {
+  return Enqueue(gesture, /*from_system_notification=*/true);
+}
+
+bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture,
+                               bool from_system_notification) {
   const auto* id = gesture.FindString("id");
   const auto* kind = gesture.FindString("kind");
   const auto* expected = gesture.FindString("correlationId");
@@ -87,7 +127,9 @@ bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
   }
   const auto* item = FindItem(inbox_, *id);
   const auto* correlation = item ? item->FindString("correlationId") : nullptr;
-  if (!correlation || correlation->empty() || *correlation != *expected) {
+  if (!correlation || correlation->empty() || *correlation != *expected ||
+      (from_system_notification &&
+       (*kind != "open" || !IsNotificationPending(*item)))) {
     return false;
   }
   auto answer = base::DictValue()
@@ -96,7 +138,8 @@ bool NotchAnswerQueue::Enqueue(const base::DictValue& gesture) {
                     .Set("kind", *kind)
                     .Set("attempt", *attempt);
   deliveries_.emplace(
-      *id, Delivery{*correlation, *attempt, Phase::kQueued, *kind != "open"});
+      *id, Delivery{*correlation, *attempt, Phase::kQueued, *kind != "open",
+                    from_system_notification});
   pending_.push_back(std::move(answer));
   return true;
 }
@@ -114,7 +157,8 @@ base::ListValue NotchAnswerQueue::Drain() {
 
 std::optional<std::string> NotchAnswerQueue::CommitOpen(
     std::string_view id,
-    std::string_view attempt) {
+    std::string_view attempt,
+    bool system_notifications_enabled) {
   const auto delivery = deliveries_.find(id);
   if (delivery == deliveries_.end() || delivery->second.attempt != attempt ||
       delivery->second.phase != Phase::kDrained || delivery->second.terminal ||
@@ -123,7 +167,9 @@ std::optional<std::string> NotchAnswerQueue::CommitOpen(
   }
   const auto* item = FindItem(inbox_, id);
   const auto* correlation = item ? item->FindString("correlationId") : nullptr;
-  if (!correlation || *correlation != delivery->second.correlation) {
+  if (!correlation || *correlation != delivery->second.correlation ||
+      (delivery->second.from_system_notification &&
+       (!system_notifications_enabled || !IsNotificationPending(*item)))) {
     return std::nullopt;
   }
   if (!committed_opens_.insert(std::string(attempt)).second) {
@@ -135,7 +181,8 @@ std::optional<std::string> NotchAnswerQueue::CommitOpen(
     committed_opens_.erase(committed_order_.front());
     committed_order_.pop_front();
   }
-  return *correlation;
+  return delivery->second.from_system_notification ? std::string(id)
+                                                   : *correlation;
 }
 
 bool NotchAnswerQueue::Settle(std::string_view id,

@@ -148,7 +148,7 @@ class FakeHost : public AutomationHost {
                             PrepareNativeControlReply reply) override {
     std::move(reply).Run(base::BindOnce(
         [](FakeHost* host, std::string text, base::TimeTicks deadline,
-           NativeInputReply reply) {
+           std::optional<int64_t>, NativeInputReply reply) {
           host->control_edits.push_back(std::move(text));
           std::move(reply).Run(host->control_result);
         },

@@ -564,6 +564,10 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            IsSetupIdentifier(args.Find("setup_id")) &&
            IsSpeechId(args.FindString("approval_attempt_id"));
   }
+  if (operation == "reclaimCache") {
+    return args.size() == 4 && IsSetupWrite(args) &&
+           IsSetupIdentifier(args.Find("setup_id"));
+  }
   if (args.size() != 5 || !IsSetupWrite(args)) {
     return false;
   }
@@ -721,6 +725,8 @@ base::DictValue FetchSetup(std::string operation,
   } else if (operation == "cancelAccountApproval") {
     path += "/" + *args.FindString("setup_id") +
             "/credit-approval/cancel";
+  } else if (operation == "reclaimCache") {
+    path += "/" + *args.FindString("setup_id") + "/download-cache/reclaim";
   } else if (operation == "continueStep") {
     path += "/" + *args.FindString("setup_id") + "/steps/" +
             *args.FindString("step_id") + "/continue";
@@ -828,6 +834,15 @@ base::DictValue FetchSetup(std::string operation,
       (*conflict == "stale_revision" || *conflict == "wrong_engine" ||
        *conflict == "idempotency_mismatch")) {
     return SetupError(*conflict, "Setup changed. Review the current plan.");
+  }
+  if (operation == "reclaimCache" && conflict &&
+      ((status == 409 && *conflict == "installer_busy") ||
+       (status == 503 && *conflict == "reclaim_unavailable"))) {
+    return SetupError(*conflict,
+                      status == 409
+                          ? "Private memory is installing. Try again when it "
+                            "stops."
+                          : "Couldn’t empty Magican’s download cache.");
   }
   return SetupError("setup_outcome_unknown",
                     "Couldn’t confirm setup on the current engine.");
@@ -1359,7 +1374,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
          operation == "command" || operation == "cancelAccountApproval" ||
-         operation == "enableReach" || operation == "setOwnReachOff" ||
+         operation == "reclaimCache" || operation == "enableReach" ||
+         operation == "setOwnReachOff" ||
          operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
@@ -1490,12 +1506,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the sync code and try again.");
       return;
     }
-    verified_paired_key_ = std::move(result.key);
-    if (const auto* binding = paired_offer_->FindDict("binding")) {
-      if (const auto* set = binding->FindString("sign_in_set")) {
-        verified_join_keys_[*set] = *verified_paired_key_;
-      }
+    const auto* principal = paired_offer_->FindString("principal");
+    const auto* binding = paired_offer_->FindDict("binding");
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* slot = paired_offer_->FindDict("profile");
+    const auto* sync_id = slot ? slot->FindString("id") : nullptr;
+    if (!result.key || !principal || !set || !sync_id ||
+        !sync::IsValidSyncProfileId(*sync_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+      return;
     }
+    verified_paired_key_ = std::move(result.key);
+    verified_join_keys_.insert_or_assign(
+        *set, VerifiedJoinKey{*principal, *sync_id, *verified_paired_key_});
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", true));
   }
@@ -1514,17 +1538,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     verified_paired_key_.reset();
   }
 
-  // The verified sync code carried for the offer's sign-in set, if any.
+  // Earlier sets keep their verified code while Welcome works through the
+  // other sets. A replacement profile in the same set never gets that key.
   std::optional<sync::SyncKey> JoinVerifiedKeyForOffer(
       const base::DictValue& offer) {
     const auto* binding = offer.FindDict("binding");
     const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
-    if (!set) {
+    const auto* principal = offer.FindString("principal");
+    const auto* slot = offer.FindDict("profile");
+    const auto* sync_id = slot ? slot->FindString("id") : nullptr;
+    if (!set || !principal || !sync_id ||
+        !slot->FindBool("confirmed").value_or(false)) {
       return std::nullopt;
     }
     const auto it = verified_join_keys_.find(*set);
-    return it == verified_join_keys_.end() ? std::nullopt
-                                           : std::make_optional(it->second);
+    if (it == verified_join_keys_.end() || it->second.principal != *principal ||
+        it->second.sync_id != *sync_id) {
+      return std::nullopt;
+    }
+    return it->second.key;
   }
 
   // -- Join your Magican host (designs/profile.html §5) -------------------
@@ -1664,8 +1696,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     // against the old one; an unchanged binding keeps it.
     const auto previous =
         paired_offer_ ? JoinBindingForSet(*paired_offer_, set) : std::nullopt;
-    if (previous && *previous != *binding) {
+    if (paired_offer_access_ && !SamePairedAccess(*paired_offer_access_, *current)) {
+      verified_join_keys_.clear();
+      verified_paired_key_.reset();
+    } else if (previous && *previous != *binding) {
       DiscardVerifiedJoinKey();
+    } else if (!previous) {
+      // The single-offer legacy key cannot follow another stashed set.
+      verified_paired_key_.reset();
     }
     paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
     paired_offer_ = std::move(*offer);
@@ -3297,10 +3335,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
   std::string paired_offer_id_;
   std::optional<sync::SyncKey> verified_paired_key_;
-  // Verified sync code per sign-in set. A fresh binding read supersedes the
-  // stashed offer but must not discard an earlier set's verified result
-  // while the page works through each selected set.
-  std::map<std::string, sync::SyncKey> verified_join_keys_;
+  struct VerifiedJoinKey {
+    std::string principal;
+    std::string sync_id;
+    sync::SyncKey key;
+  };
+  // Verified codes are kept per exact bound profile in the current pairing,
+  // while Welcome works through the selected sign-in sets.
+  std::map<std::string, VerifiedJoinKey> verified_join_keys_;
   base::WeakPtr<Profile> staged_bookmark_profile_;
   base::OneShotTimer paired_bookmark_deadline_;
   scoped_refptr<startup::CustodyLiveness> permission_document_ =

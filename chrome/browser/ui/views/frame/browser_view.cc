@@ -32,14 +32,17 @@
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/memory/ref_counted.h"
 #include "base/metrics/user_metrics.h"
 #include "base/notreached.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/stringprintf.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -241,9 +244,12 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
-#if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/startup/startup_session.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#endif
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -898,13 +904,28 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
 
   void AnimationProgressed(const gfx::Animation* animation) override {
     auto* coordinator = view_->left_loom_coordinator_.get();
+    bool commit_fold = false;
     if (animation == &dock_motion_) {
-      coordinator->SetDockProgress(dock_start_width_,
-                                   animation->GetCurrentValue());
+      commit_fold = coordinator->SetDockProgress(
+          dock_start_width_, animation->GetCurrentValue());
     } else {
       coordinator->SetPeekProgress(animation->GetCurrentValue());
     }
-    view_->InvalidateLayout();
+    // Dock and peek ticks repaint only the rail; the page's reserved width is
+    // committed once at the start of an open or the end of a fold.
+    if (views::View* rail = view_->left_loom_rail_;
+        rail && rail->GetVisible() && rail->parent()) {
+      const int painted = coordinator->PaintedWidth(
+          coordinator->PaintedDockWidth(), rail->parent()->width());
+      if (rail->width() != painted) {
+        gfx::Rect bounds = rail->bounds();
+        bounds.set_width(painted);
+        rail->SetBoundsRect(bounds);
+      }
+    }
+    if (commit_fold) {
+      view_->InvalidateLayout();
+    }
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
@@ -4322,8 +4343,7 @@ void BrowserView::UpdateNotifiersCapture() {
           act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
           frame->GetNavigationId(), capture, TabAudioControl::kStop);
     }
-#if BUILDFLAG(IS_MAC)
-    // Linux does not yet have the scoped floor authority for this action.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (frame && !background_capture && !capture_status.empty() && helper &&
         chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
       if (auto meeting = helper->ActiveTabAudioMeeting()) {
@@ -4389,6 +4409,110 @@ void BrowserView::UpdateNotifiersCapture() {
       break;
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+void BrowserView::WheelStripPickScreenRegion() {
+  if (!magican::helpers::DesktopScreenActionAvailable(
+          magican::helpers::ScreenAction::kRegion)) {
+    return;
+  }
+  auto* contents = GetActiveWebContents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  auto authority = magican::startup::LiveWindowScope(*browser_);
+  if (!GetWidget() || !GetWidget()->IsActive() || !frame ||
+      !frame->IsActive() || !authority ||
+      browser_->GetProfile()->IsOffTheRecord() ||
+      browser_->GetProfile()->GetPrefs()->GetBoolean(
+          prefs::kDisableScreenshots) ||
+      contents->GetController().GetPendingEntry()) {
+    return;
+  }
+  magican::helpers::ScreenCaptureScope scope{authority->scope.principal,
+                                             authority->scope.workspace};
+  auto* helper = ActiveNotifiersEar();
+  const auto custody = helper ? helper->CaptureSnapshot(/*active_tab=*/true)
+                              : magican::em::TabCaptureSnapshot{};
+  auto check = base::BindRepeating(
+      [](base::WeakPtr<BrowserView> view,
+         const content::WeakDocumentPtr& document, int64_t navigation_id,
+         const magican::em::TabCaptureSnapshot& expected,
+         const magican::startup::WindowScopeAuthority& authority) {
+        return view && view->WheelStripScreenCaptureCustodyCurrent(
+                           document, navigation_id, expected, authority);
+      },
+      weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+      frame->GetNavigationId(), custody, std::move(*authority));
+  // The blocking supervisor can only ask the UI to revalidate the action.
+  // If the UI is unavailable, fail closed promptly. A late reply owns its
+  // result independently and cannot revive the rejected picker.
+  magican::helpers::TriggerScopedDesktopRegion(
+      std::move(scope),
+      base::BindRepeating(
+          [](scoped_refptr<base::SequencedTaskRunner> ui_sequence,
+             base::RepeatingCallback<bool()> current) {
+            if (ui_sequence->RunsTasksInCurrentSequence()) {
+              return current.Run();
+            }
+            struct Reply {
+              base::WaitableEvent ready;
+              bool current = false;
+            };
+            auto reply = base::MakeRefCounted<base::RefCountedData<Reply>>();
+            if (!ui_sequence->PostTask(
+                    FROM_HERE, base::BindOnce(
+                                   [](base::RepeatingCallback<bool()> check,
+                                      scoped_refptr<base::RefCountedData<Reply>>
+                                          result) {
+                                     result->data.current = check.Run();
+                                     result->data.ready.Signal();
+                                   },
+                                   std::move(current), reply))) {
+              return false;
+            }
+            return reply->data.ready.TimedWait(base::Milliseconds(250)) &&
+                   reply->data.current;
+          },
+          base::SequencedTaskRunner::GetCurrentDefault(), std::move(check)));
+}
+
+bool BrowserView::WheelStripScreenCaptureCustodyCurrent(
+    content::WeakDocumentPtr document,
+    int64_t navigation_id,
+    const magican::em::TabCaptureSnapshot& expected,
+    const magican::startup::WindowScopeAuthority& authority) {
+  const auto current_authority = magican::startup::LiveWindowScope(*browser_);
+  const bool window_active = GetWidget() && GetWidget()->IsActive() &&
+                             !browser_->GetProfile()->IsOffTheRecord() &&
+                             !browser_->GetProfile()->GetPrefs()->GetBoolean(
+                                 prefs::kDisableScreenshots);
+  auto* source = document.AsRenderFrameHostIfValid();
+  auto* active = GetActiveWebContents();
+  auto* source_contents =
+      source ? content::WebContents::FromRenderFrameHost(source) : nullptr;
+  const bool same_document = source_contents && source->IsActive() &&
+                             source_contents->GetPrimaryMainFrame() == source &&
+                             active == source_contents;
+  const bool pending_entry =
+      same_document && source_contents->GetController().GetPendingEntry();
+  const int64_t current_navigation = source ? source->GetNavigationId() : 0;
+  magican::em::TabCaptureSnapshot current;
+  if (same_document) {
+    if (auto* tab = tabs::TabInterface::MaybeGetFromContents(source_contents);
+        tab && tab->GetBrowserWindowInterface() == browser_) {
+      if (auto* features = tab->GetTabFeatures()) {
+        if (auto* current_helper = features->magican_em_tab_helper()) {
+          current = current_helper->CaptureSnapshot(
+              tab == browser_->GetTabStripModel()->GetActiveTab());
+        }
+      }
+    }
+  }
+  return magican::em::CaptureCustodyHolds(
+      window_active, same_document, current_navigation, navigation_id,
+      pending_entry, current, expected,
+      current_authority && *current_authority == authority);
+}
+#endif
 
 void BrowserView::UpdateNotifiersLayout() {
   if (!notifiers_ || !initialized_) {
@@ -5528,7 +5652,7 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
   ui::Accelerator accelerator =
       ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
       magican::startup::ShouldYieldVibeDevTerminalShortcut(*browser_,
                                                            accelerator)) {
@@ -7487,6 +7611,18 @@ void BrowserView::AddedToWidget() {
                             base::Unretained(this)),
         base::BindRepeating(&BrowserView::OpenRunsNotifierItem,
                             weak_ptr_factory_.GetWeakPtr()));
+#if BUILDFLAG(IS_MAC)
+    // The capture strip's region control opens the same signed picker the
+    // tray's "Screen region" item starts. WheelStripPickScreenRegion gates
+    // the click the way RefreshTraySurfaceActions gates the menu item and
+    // pins the row's capture custody (window, document, navigation and the
+    // capture snapshot that raised the row); the supervisor re-runs that
+    // authority check on the UI sequence when the queued request runs, so a
+    // context that retires before the helper opens the picker refuses.
+    toolbar_->SetWheelCapturePick(
+        base::BindRepeating(&BrowserView::WheelStripPickScreenRegion,
+                            weak_ptr_factory_.GetWeakPtr()));
+#endif
   }
 
   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {

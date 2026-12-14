@@ -307,9 +307,9 @@ void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool sprin
   }
 }
 
-// The same approval count that labels this status item owns this marker.
-// Keep its animation when the count is refreshed; removing the count or
-// switching to Still retires it immediately.
+// Approval counts and notch Needs-you activity own this amber marker. Keep
+// its animation when a count is refreshed; clearing both or switching to
+// Still retires the pulse immediately.
 void StatusIconMac::SetAttentionBadge(bool visible, bool animated) {
   NSStatusBarButton* button = item().button;
   CALayer* badge = objc_getAssociatedObject(button, &kAttentionBadgeKey);

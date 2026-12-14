@@ -382,7 +382,7 @@ TEST(MagicanAppPathTest, KeptDropConversationIdIsADropRowNotASession) {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-TEST(MagicanAppPathTest, LegacyThreadAliasesOpenThePackagedChat) {
+TEST(MagicanAppPathTest, LegacyThreadAliasesOpenChat) {
   base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
   const GURL origin(chrome::kPackagedMagicanUiOrigin);
   const GURL preview("http://localhost:5173");
@@ -395,44 +395,52 @@ TEST(MagicanAppPathTest, LegacyThreadAliasesOpenThePackagedChat) {
     const GURL url(alias);
     EXPECT_EQ(chrome::MagicanAppDestinationForAlias(url, origin),
               origin.Resolve("/chat?thread=sample&session=one#note"));
-    EXPECT_EQ(chrome::MagicanAppDestinationForAlias(url, preview).path(),
-              chrome::MagicanAppPathForAlias(url));
+    EXPECT_EQ(chrome::MagicanAppDestinationForAlias(url, preview),
+              preview.Resolve("/chat?thread=sample&session=one#note"));
   }
   EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
                 GURL("magican://side-panel/threading"), origin),
             origin.Resolve("/side-panel/threading"));
 }
 
-TEST(MagicanAppPathTest, RetiredPackagedThreadAddressesOpenChat) {
+TEST(MagicanAppPathTest, RetiredThreadAddressesOpenChat) {
   base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
   const GURL origin(chrome::kPackagedMagicanUiOrigin);
   for (const char* path :
        {"/thread", "/side-panel/thread", "/side-panel/%74hread/"}) {
     const GURL url =
         origin.Resolve(std::string(path) + "?thread=sample&session=one#note");
-    EXPECT_EQ(chrome::RetiredPackagedThreadDestination(url),
+    EXPECT_EQ(chrome::RetiredThreadDestination(url, origin),
               origin.Resolve("/chat?thread=sample&session=one#note"));
   }
   for (const char* path :
        {"/side-panel%2Fthread", "/side-panel/threading", "/chat?session=one"}) {
-    EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(origin.Resolve(path))
+    EXPECT_FALSE(chrome::RetiredThreadDestination(origin.Resolve(path), origin)
                      .is_valid());
   }
-  EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(
-                   GURL("http://localhost:5173/side-panel/thread"))
+  const GURL preview("http://localhost:5173");
+  const GURL preview_thread =
+      preview.Resolve("/side-panel/thread?thread=sample&session=one#note");
+  EXPECT_EQ(chrome::RetiredThreadDestination(preview_thread, preview),
+            preview.Resolve("/chat?thread=sample&session=one#note"));
+  EXPECT_FALSE(
+      chrome::RetiredThreadDestination(preview_thread, origin).is_valid());
+  EXPECT_FALSE(chrome::RetiredThreadDestination(
+                   GURL("https://example.com/side-panel/thread"), preview)
                    .is_valid());
 }
 
-TEST(MagicanAppPathTest, DisabledFloorKeepsTheLegacyPanelAlias) {
+TEST(MagicanAppPathTest, DisabledFloorOpensTheFullChatPage) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   const GURL origin(chrome::kPackagedMagicanUiOrigin);
   EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
                 GURL("magican://side-panel/thread?session=one"), origin),
-            origin.Resolve("/side-panel/thread?session=one"));
-  EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(
-                   origin.Resolve("/side-panel/thread?session=one"))
-                   .is_valid());
+            origin.Resolve("/chat?session=one"));
+  const GURL preview("http://localhost:5173");
+  EXPECT_EQ(chrome::RetiredThreadDestination(
+                preview.Resolve("/side-panel/thread?session=one"), preview),
+            preview.Resolve("/chat?session=one"));
 }
 #endif
 

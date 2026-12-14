@@ -457,12 +457,15 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 void UpdateNeedsYouNotification(bool pending);
-void OpenNeedsYouNotificationOverlay();
-bool QueueNotchAnswer(NSDictionary* args);
+void RetryUndeliveredNeedsYouNotification(NSString* attempt);
+bool QueueNotchAnswer(NSDictionary* args,
+                      bool from_system_notification = false);
 void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
 id DrainNotchAnswers();
-std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt);
+std::optional<std::string> CommitNotchOpen(NSString* id,
+                                           NSString* attempt,
+                                           bool system_notifications_enabled);
 void ExpireNotchAnswer(NSString* item, NSString* attempt);
 
 // Main-thread request identity, independent of the staged attachment's ID.
@@ -728,6 +731,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)setCoachCardRect:(NSDictionary*)args;
+- (void)setDrawTextInput:(BOOL)editing;
+- (void)releaseDrawTextInput;
 - (void)setTutorDepthRects:(NSArray*)rects;
 - (BOOL)setTutorTestMeControl:(NSDictionary*)args;
 - (void)clearTutorTestMeControl;
@@ -799,9 +804,16 @@ void NoteAssistMenuOpen(bool open);
 - (void)publishNotchCompletionBadge:(BOOL)visible;
 - (void)closeNotchCompletion;
 - (BOOL)notchCompletionUsesStill;
+- (void)showNotchNeedsYou:(NSDictionary*)run;
+- (void)publishNotchNeedsYouBadge:(BOOL)visible;
+- (void)closeNotchNeedsYou;
+- (void)retireNotchNeedsYouForRunsOpen;
+- (BOOL)notchNeedsYouUsesStill;
 - (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)updateNotchOrbVisibility;
+- (void)clearDockedCaption;
+- (BOOL)showDockedCaption;
 - (base::DictValue)status;
 @end
 
@@ -828,6 +840,12 @@ void NoteAssistMenuOpen(bool open);
   dispatch_source_t _notchRunsExpiry;
   uint64_t _notchRunsExpiryRevision;
   uint64_t _notchRunsOwnerRevision;
+  NSSet<NSString*>* _notchWaitingRuns;
+  NSMutableSet<NSString*>* _notchActedNeedsYouRuns;
+  BOOL _notchNeedsYouBadgeVisible;
+  MagicanSurfacePanel* _notchNeedsYouPanel;
+  NSDictionary* _notchNeedsYouRun;
+  base::TimeTicks _notchNeedsYouStarted;
   MagicanSurfacePanel* _notchCompletionPanel;
   MagicanNotchGentleAnimation* _notchCompletionAnimation;
   NSDictionary* _notchCompletionRun;
@@ -886,7 +904,11 @@ void NoteAssistMenuOpen(bool open);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
+  BOOL _dockedCaptionVisible;
+  uint64_t _dockedCaptionGeneration;
   BOOL _coachCardActive;
+  // Keyboard focus lent to a text field on the Draw card.
+  BOOL _drawTextInput;
   magican::helpers::CoachPageRect _coachPageRect;
   std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
   MagicanTutorTestMeButton* _tutorTestMeButton;
@@ -1216,20 +1238,28 @@ void NoteAssistMenuOpen(bool open);
     const CGFloat height = expanded ? 364 : drawer_height;
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
+  // A short, passive caption borrows width from the ear. It never presents
+  // or activates a browser window and leaves existing drawer sizing in charge.
+  const CGFloat caption_width = _dockedCaptionVisible ? 286 : NSWidth(base);
+  const CGFloat caption_height = _dockedCaptionVisible ? 56 : NSHeight(base);
   if (_notchRuns.count) {
     const bool compact =
         [_notchRuns.firstObject objectForKey:@"waitingCount"] != nil;
     const NSUInteger rows = std::min(_notchRuns.count, kNotchRunRowLimit);
     const CGFloat stack_height = compact ? 28 + 21 * (rows - 1) : 28 * rows;
     const CGFloat height = std::max<CGFloat>(
-        NSHeight(base), (_attentionOnly ? 0 : 42) + 40 + stack_height);
-    const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
+        caption_height, (_attentionOnly ? 0 : 42) + 40 + stack_height);
+    const CGFloat width = _runLabelOpen
+                              ? std::max<CGFloat>(238, caption_width)
+                              : caption_width;
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
   if (_composerEnabled && !_attentionOnly && _notchCount.intValue > 0) {
-    return AnchorTopRight(ear, NSMakeSize(NSWidth(base), kOrbHeight), work);
+    return AnchorTopRight(ear, NSMakeSize(caption_width, kOrbHeight), work);
   }
-  return base;
+  return _dockedCaptionVisible
+             ? AnchorTopRight(ear, NSMakeSize(caption_width, caption_height), work)
+             : base;
 }
 
 - (void)presentOrb:(NSString*)mode {
@@ -1270,6 +1300,7 @@ void NoteAssistMenuOpen(bool open);
                      @"notch_width_points" : @0,
                      @"notch_height_points" : @0,
                      @"voice_visible" : @(!_attentionOnly),
+                     @"caption_revision" : @(_dockedCaptionVisible ? _dockedCaptionGeneration : 0),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
                      @"actions_open" : @(_orbActionsOpen),
@@ -1277,6 +1308,37 @@ void NoteAssistMenuOpen(bool open);
                      @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
                    }];
+}
+
+- (void)clearDockedCaption {
+  if (!_dockedCaptionVisible) {
+    return;
+  }
+  _dockedCaptionVisible = NO;
+  ++_dockedCaptionGeneration;
+  [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+}
+
+- (BOOL)showDockedCaption {
+  if (_attentionOnly || !_committed || !_browserPresented || _disposed ||
+      !_panel.visible || _inboxOpen || _runsOpen || _orbActionsOpen ||
+      ![_latest[@"orb://presentation"][@"mode"] isEqualToString:@"resting"] ||
+      ![_subscriptions.allValues containsObject:@"orb://caption"]) {
+    return NO;
+  }
+  _dockedCaptionVisible = YES;
+  const uint64_t generation = ++_dockedCaptionGeneration;
+  [self presentOrb:@"resting"];
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weak;
+                   if (surface && !surface->_disposed &&
+                       surface->_dockedCaptionGeneration == generation) {
+                     [surface clearDockedCaption];
+                   }
+                 });
+  return YES;
 }
 
 - (BOOL)beginOrbDrag {
@@ -1355,6 +1417,11 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)resetNotchRuns {
   [self closeNotchCompletion];
+  [self closeNotchNeedsYou];
+  [self publishNotchNeedsYouBadge:NO];
+  _notchNeedsYouBadgeVisible = NO;
+  _notchWaitingRuns = nil;
+  _notchActedNeedsYouRuns = [[NSMutableSet alloc] init];
   _notchWorkingRuns = nil;
   _notchSeenCompletions = nil;
   _notchCompletionScopeRevision = nil;
@@ -1383,6 +1450,57 @@ void NoteAssistMenuOpen(bool open);
     }
   }
   _notchRuns = [live copy];
+  NSMutableSet<NSString*>* waiting = [[NSMutableSet alloc] init];
+  NSDictionary* newest_waiting = nil;
+  for (NSDictionary* item in _notchRuns) {
+    if (!NotchRunWaiting(item)) {
+      continue;
+    }
+    NSString* run_id = base::apple::ObjCCast<NSString>(item[@"id"]);
+    if (!run_id.length) {
+      continue;
+    }
+    [waiting addObject:run_id];
+    if (_notchWaitingRuns && ![_notchWaitingRuns containsObject:run_id] &&
+        ![_notchActedNeedsYouRuns containsObject:run_id]) {
+      newest_waiting = item;
+    }
+  }
+  for (NSString* old_id in _notchWaitingRuns) {
+    if (![waiting containsObject:old_id]) {
+      [_notchActedNeedsYouRuns removeObject:old_id];
+    }
+  }
+  const bool first_waiting_snapshot = _notchWaitingRuns == nil;
+  _notchWaitingRuns = [waiting copy];
+  bool has_unacted_waiting = false;
+  for (NSString* run_id in waiting) {
+    if (![_notchActedNeedsYouRuns containsObject:run_id]) {
+      has_unacted_waiting = true;
+      break;
+    }
+  }
+  if (has_unacted_waiting) {
+    if (!_notchNeedsYouBadgeVisible) {
+      _notchNeedsYouBadgeVisible = YES;
+      if (!newest_waiting || first_waiting_snapshot) {
+        _notchNeedsYouStarted = base::TimeTicks::Now();
+        [self publishNotchNeedsYouBadge:YES];
+      }
+    }
+    if (newest_waiting && !first_waiting_snapshot) {
+      _notchNeedsYouStarted = base::TimeTicks::Now();
+      [self publishNotchNeedsYouBadge:YES];
+      NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+      if ([mode isEqualToString:@"resting"]) {
+        [self showNotchNeedsYou:newest_waiting];
+      }
+    }
+  } else if (_notchNeedsYouBadgeVisible) {
+    _notchNeedsYouBadgeVisible = NO;
+    [self publishNotchNeedsYouBadge:NO];
+    [self closeNotchNeedsYou];
+  }
   if (next_expiry <= kNotchRunGlowMs) {
     const int64_t delay = std::max<int64_t>(1, std::ceil(next_expiry));
     __weak MagicanDesktopSurface* weak = self;
@@ -1458,6 +1576,7 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)showNotchCompletion:(NSDictionary*)run {
   if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+      _notchNeedsYouBadgeVisible ||
       _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
       _orbPressY || _notchCount.intValue > 0) {
     return;
@@ -1568,6 +1687,160 @@ void NoteAssistMenuOpen(bool open);
           }
         }];
   });
+}
+
+- (void)showNotchNeedsYou:(NSDictionary*)run {
+  if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+      _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      _orbPressY || _notchCount.intValue > 0) {
+    return;
+  }
+  NSString* title = base::apple::ObjCCast<NSString>(run[@"title"]);
+  title = [title stringByTrimmingCharactersInSet:
+                     NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (!title.length) {
+    title = @"A run is waiting";
+  }
+  const NSRect work = _screen.visibleFrame;
+  const CGFloat right = NSMinX(_panel.frame) - 4;
+  const CGFloat width = std::min<CGFloat>(320, right - NSMinX(work));
+  constexpr CGFloat kHeight = 36;
+  if (width < 110 || NSHeight(work) < kHeight) {
+    return;
+  }
+
+  [self closeNotchNeedsYou];
+  [self closeNotchCompletion];
+  const CGFloat top = std::clamp(NSMaxY(_panel.frame), NSMinY(work) + kHeight,
+                                 NSMaxY(work));
+  const NSRect frame = NSMakeRect(right - width, top - kHeight, width, kHeight);
+  auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
+  panel.level = _panel.level;
+  panel.collectionBehavior = _panel.collectionBehavior;
+  [panel configureNotchCompletionShape];
+  panel.hasShadow = YES;
+  panel.ignoresMouseEvents = YES;
+
+  NSImage* star_image = NSImageFromImageSkia(
+      gfx::CreateVectorIcon(kMagicanStarIcon, 16, SK_ColorBLACK));
+  [star_image setTemplate:YES];
+  NSImageView* star = [NSImageView imageViewWithImage:star_image];
+  star.frame = NSMakeRect(9, 10, 16, 16);
+  star.imageScaling = NSImageScaleProportionallyUpOrDown;
+  star.contentTintColor = [NSColor colorWithSRGBRed:245.0 / 255.0
+                                              green:165.0 / 255.0
+                                               blue:36.0 / 255.0
+                                              alpha:1.0];
+  [panel.contentView addSubview:star];
+  NSTextField* label = [NSTextField
+      labelWithString:[NSString stringWithFormat:@"Magican needs you · %@",
+                                                 title]];
+  label.maximumNumberOfLines = 1;
+  label.lineBreakMode = NSLineBreakByTruncatingTail;
+  label.frame = NSMakeRect(31, 9, width - 39, kHeight - 18);
+  label.autoresizingMask = NSViewWidthSizable;
+  [panel.contentView addSubview:label];
+  _notchNeedsYouPanel = panel;
+  _notchNeedsYouRun = run;
+  if (_notchNeedsYouStarted.is_null()) {
+    _notchNeedsYouStarted = base::TimeTicks::Now();
+  }
+
+  const bool still = [self notchNeedsYouUsesStill];
+  if (!still) {
+    const NSRect start = NSMakeRect(right - 40, top - kHeight, 40, kHeight);
+    [panel setFrame:start display:NO];
+    panel.alphaValue = 0;
+  }
+  [_panel addChildWindow:panel ordered:NSWindowAbove];
+  if (!still) {
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = 0.35;
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
+          [panel.animator setFrame:frame display:YES];
+          panel.animator.alphaValue = 1;
+        }
+        completionHandler:nil];
+  }
+
+  __weak MagicanDesktopSurface* weak = self;
+  __weak MagicanSurfacePanel* weak_panel = panel;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2600 * NSEC_PER_MSEC),
+                 dispatch_get_main_queue(), ^{
+    MagicanDesktopSurface* surface = weak;
+    MagicanSurfacePanel* shown = weak_panel;
+    if (!surface || !shown || surface->_notchNeedsYouPanel != shown) {
+      return;
+    }
+    if ([surface notchNeedsYouUsesStill]) {
+      [surface closeNotchNeedsYou];
+      return;
+    }
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = 0.22;
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.4 :0.0 :1.0 :1.0];
+          shown.animator.alphaValue = 0;
+        }
+        completionHandler:^{
+          MagicanDesktopSurface* current = weak;
+          if (current && current->_notchNeedsYouPanel == shown) {
+            [current closeNotchNeedsYou];
+          }
+        }];
+  });
+}
+
+- (void)publishNotchNeedsYouBadge:(BOOL)visible {
+  if (!_emitEvent || _spec->kind != Kind::kOrb || !_browserPresented ||
+      !_committed || _disposed || !_lease.length) {
+    return;
+  }
+  auto payload = base::DictValue()
+                     .Set("lease", base::SysNSStringToUTF8(_lease))
+                     .Set("visible", visible == YES)
+                     .Set("needsYou", true);
+  if (visible) {
+    if (_notchNeedsYouStarted.is_null()) {
+      return;
+    }
+    payload.Set("startedTicksUs", static_cast<double>(
+                                      _notchNeedsYouStarted.since_origin()
+                                          .InMicroseconds()));
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.notch.badge", std::move(payload)});
+}
+
+- (void)closeNotchNeedsYou {
+  if (_notchNeedsYouPanel) {
+    [_panel removeChildWindow:_notchNeedsYouPanel];
+    [_notchNeedsYouPanel close];
+    _notchNeedsYouPanel = nil;
+  }
+  _notchNeedsYouRun = nil;
+  _notchNeedsYouStarted = base::TimeTicks();
+}
+
+- (void)retireNotchNeedsYouForRunsOpen {
+  if (!_notchActedNeedsYouRuns) {
+    _notchActedNeedsYouRuns = [[NSMutableSet alloc] init];
+  }
+  [_notchActedNeedsYouRuns addObjectsFromArray:_notchWaitingRuns.allObjects];
+  if (_notchNeedsYouBadgeVisible) {
+    _notchNeedsYouBadgeVisible = NO;
+    [self publishNotchNeedsYouBadge:NO];
+  }
+  [self closeNotchNeedsYou];
+}
+
+- (BOOL)notchNeedsYouUsesStill {
+  return _reducedMotion ||
+         [_notchCompletionMotion isEqualToString:@"still"] ||
+         NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 - (void)publishNotchCompletionBadge:(BOOL)visible {
@@ -1806,6 +2079,8 @@ void NoteAssistMenuOpen(bool open);
   }
   if (!magican::helpers::CoachPageRectUsable(page)) {
     _coachCardActive = NO;
+    // The card that held the field is gone.
+    [self releaseDrawTextInput];
     if (_tutorDepthRects.empty() && !_tutorTestMeButton) {
       [self stopCoachHitTimer];
     }
@@ -1816,6 +2091,49 @@ void NoteAssistMenuOpen(bool open);
   _coachCardActive = YES;
   [self startCoachHitTimer];
   [self updateCoachHit];
+}
+
+- (void)setDrawTextInput:(BOOL)editing {
+  if (_spec->kind != Kind::kDraw || _disposed || _blackboard) {
+    return;
+  }
+  if (!editing) {
+    [self releaseDrawTextInput];
+    return;
+  }
+  NSString* owner = self.drawOwner;
+  const NSPoint window_point =
+      [_panel convertPointFromScreen:NSEvent.mouseLocation];
+  const NSPoint view_point = [_view convertPoint:window_point fromView:nil];
+  magican::helpers::DrawTextInputGate gate;
+  gate.shown =
+      _browserPresented && _committed && _wantsVisible && _panel.visible;
+  gate.tutor_or_stage =
+      [owner isEqualToString:@"tutor"] || [owner isEqualToString:@"stage"];
+  gate.blackboard = _blackboard;
+  gate.card_active = _coachCardActive;
+  gate.card = _coachPageRect;
+  gate.pointer_x = view_point.x;
+  gate.pointer_y = view_point.y;
+  if (!magican::helpers::DrawTextInputAdmissible(gate)) {
+    [self releaseDrawTextInput];
+    return;
+  }
+  // The bridge asks only after a trusted click on an editable field, and the
+  // pointer is still on the card. The panel keeps its nonactivating style.
+  _drawTextInput = YES;
+  _panel.admitsKey = YES;
+  [_panel makeKeyWindow];
+}
+
+- (void)releaseDrawTextInput {
+  if (!_drawTextInput) {
+    return;
+  }
+  _drawTextInput = NO;
+  if (!_blackboard) {
+    [self stopTakingKeys];
+  }
 }
 
 - (void)setTutorDepthRects:(NSArray*)rects {
@@ -2028,6 +2346,7 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hideWithState:(NSString*)state {
+  [self clearDockedCaption];
   [self closeNotchCompletion];
   _orbPressY.reset();
   _orbDragOriginY.reset();
@@ -2049,6 +2368,7 @@ void NoteAssistMenuOpen(bool open);
   const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
   if (_spec->kind == Kind::kDraw) {
+    [self releaseDrawTextInput];
     [self clearTutorTestMeControl];
     [self setTutorDepthRects:nil];
   }
@@ -2238,6 +2558,8 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _blackboard = blackboard;
+  // Either way the blackboard decides keyboard focus from here.
+  _drawTextInput = NO;
   const NSUInteger generation = ++_blackboardGeneration;
   _panel.ignoresMouseEvents = !blackboard;
   if (blackboard) {
@@ -2286,6 +2608,11 @@ void NoteAssistMenuOpen(bool open);
     }
     _panel.admitsKey = NO;
   }
+  if (_spec->kind == Kind::kDraw && _drawTextInput && !_blackboard) {
+    // A click elsewhere ends the loan. Another click on the field asks again.
+    _drawTextInput = NO;
+    _panel.admitsKey = NO;
+  }
   if (_blackboard || (_spec->kind == Kind::kPicker && _pickerLocalPreview &&
                       !_pickerCaptureId.empty())) {
     [self hide];
@@ -2317,6 +2644,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  [self clearDockedCaption];
   _ambientVisible.reset();
   if (_spec->kind == Kind::kDraw) {
     [self clearTutorTestMeControl];
@@ -2416,6 +2744,25 @@ void NoteAssistMenuOpen(bool open);
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
+  }
+  if (_spec->kind == Kind::kOrb && [event isEqualToString:@"orb://caption"]) {
+    NSDictionary* caption = base::apple::ObjCCast<NSDictionary>(payload);
+    NSString* text = base::apple::ObjCCast<NSString>(caption[@"text"]);
+    if ([caption[@"role"] isEqual:@"user"] &&
+        [ReadBoolean(caption[@"final_caption"]) boolValue] &&
+        text.length > 0 && text.length <= 8 * 1024 && [self showDockedCaption]) {
+      NSMutableDictionary* compact = [caption mutableCopy];
+      compact[@"dock_revision"] = @(_dockedCaptionGeneration);
+      payload = compact;
+    }
+  } else if (_spec->kind == Kind::kOrb &&
+             [event isEqualToString:@"orb://phase"]) {
+    NSDictionary* phase = base::apple::ObjCCast<NSDictionary>(payload);
+    id state = phase[@"state"];
+    if (state && [@[ @"off", @"disarming", @"paused", @"heard" ]
+                     containsObject:state]) {
+      [self clearDockedCaption];
+    }
   }
   // Tray visibility is a preference for the legacy orb. The Composer ear
   // takes its visibility from the browser's surface lease.
@@ -3023,6 +3370,14 @@ void NoteAssistMenuOpen(bool open);
         [self setCoachCardRect:args];
         return NSNull.null;
       }
+      if ([command isEqualToString:@"set_draw_text_input"]) {
+        NSNumber* editing = ReadBoolean(args[@"editing"]);
+        if (!editing || args.count != 1) {
+          return nil;
+        }
+        [self setDrawTextInput:editing.boolValue];
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"set_tutor_depth_rects"]) {
         NSString* owner = self.drawOwner;
         NSArray* rects = base::apple::ObjCCast<NSArray>(args[@"rects"]);
@@ -3169,10 +3524,13 @@ void NoteAssistMenuOpen(bool open);
         return magican::helpers::GetNotchInbox();
       }
       if ([command isEqualToString:@"notch_answer"]) {
-        return _browserPresented && _panel.visible &&
-                       magican::helpers::QueueNotchAnswer(args)
-                   ? NSNull.null
-                   : nil;
+        if (!_browserPresented || !_panel.visible ||
+            !magican::helpers::QueueNotchAnswer(args)) {
+          return nil;
+        }
+        // Queue acceptance is not the answer result. Keep Needs-you visible
+        // until the run's settled status snapshot confirms the wait ended.
+        return NSNull.null;
       }
       if ([command isEqualToString:@"notch_set_run_label"]) {
         NSNumber* open = args.count == 1 ? ReadBoolean(args[@"open"]) : nil;
@@ -3263,6 +3621,7 @@ void NoteAssistMenuOpen(bool open);
         if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
           _inboxOpen = NO;
+          [self retireNotchNeedsYouForRunsOpen];
         } else {
           NSNumber* open = ReadBoolean(args[@"open"]);
           if (!open) {
@@ -3499,7 +3858,9 @@ void NoteAssistMenuOpen(bool open);
     if (notchOpen && _browserPresented && args.count == 2) {
       auto target =
           notchItem && notchAttempt
-              ? magican::helpers::CommitNotchOpen(notchItem, notchAttempt)
+              ? magican::helpers::CommitNotchOpen(
+                    notchItem, notchAttempt,
+                    [self canDeliverNeedsYouNotification])
               : std::nullopt;
       if (target) {
         path = base::SysUTF8ToNSString(
@@ -3986,12 +4347,15 @@ void NoteAssistMenuOpen(bool open);
 // browser's website notifications. The request contains no inbox data.
 @interface MagicanNeedsYouNotification
     : NSObject <UNUserNotificationCenterDelegate>
-- (void)setPending:(BOOL)pending;
+- (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue;
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue;
 @end
 
 @implementation MagicanNeedsYouNotification {
   NSString* _identifier;
-  BOOL _hasPending;
+  NSString* _attempt;
+  std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget> _target;
 }
 
 - (void)removeRequest:(NSString*)identifier
@@ -4009,7 +4373,7 @@ void NoteAssistMenuOpen(bool open);
   UNMutableNotificationContent* content =
       [[UNMutableNotificationContent alloc] init];
   content.title = @"Magican needs you";
-  content.body = @"Open Notifications to see what’s waiting.";
+  content.body = @"Open the request in Magican.";
   UNNotificationRequest* request =
       [UNNotificationRequest requestWithIdentifier:identifier
                                            content:content
@@ -4024,19 +4388,21 @@ void NoteAssistMenuOpen(bool open);
   [center addNotificationRequest:request withCompletionHandler:afterDelivery];
 }
 
-- (void)setPending:(BOOL)pending {
-  if (_hasPending == pending) {
+- (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue {
+  auto target = queue ? queue->SelectNotificationTarget(_target) : std::nullopt;
+  if (target == _target) {
     return;
   }
-  _hasPending = pending;
+  _target = std::move(target);
+  _attempt = nil;
   UNUserNotificationCenter* center =
       UNUserNotificationCenter.currentNotificationCenter;
-  if (!pending) {
-    NSString* identifier = _identifier;
-    _identifier = nil;
-    if (identifier) {
-      [self removeRequest:identifier center:center];
-    }
+  NSString* previous = _identifier;
+  _identifier = nil;
+  if (previous) {
+    [self removeRequest:previous center:center];
+  }
+  if (!_target) {
     return;
   }
   if (center.delegate && center.delegate != self) {
@@ -4059,6 +4425,18 @@ void NoteAssistMenuOpen(bool open);
                         completionHandler:afterAuthorization];
 }
 
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue {
+  if (!queue || ![_attempt isEqualToString:attempt] || !_target ||
+      queue->SelectNotificationTarget(_target) != _target) {
+    return;
+  }
+  // Use a new OS identifier for the same pending item. The old click can
+  // never be reused, and a later snapshot cannot retarget this retry.
+  _target.reset();
+  [self updateFromQueue:queue];
+}
+
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
        willPresentNotification:(UNNotification*)notification
          withCompletionHandler:
@@ -4078,11 +4456,24 @@ void NoteAssistMenuOpen(bool open);
   NSString* identifier = response.notification.request.identifier;
   NSString* action = response.actionIdentifier;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if ([self->_identifier isEqualToString:identifier] &&
+    if (self->_target && [self->_identifier isEqualToString:identifier] &&
         [action isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      const auto& target = *self->_target;
       self->_identifier = nil;
       [self removeRequest:identifier center:center];
-      magican::helpers::OpenNeedsYouNotificationOverlay();
+      NSString* attempt = base::SysUTF8ToNSString(
+          base::Uuid::GenerateRandomV4().AsLowercaseString());
+      self->_attempt = attempt;
+      if (!magican::helpers::QueueNotchAnswer(
+              @{
+                @"id" : base::SysUTF8ToNSString(target.id),
+                @"correlationId" : base::SysUTF8ToNSString(target.correlation),
+                @"kind" : @"open",
+                @"attempt" : attempt
+              },
+              /*from_system_notification=*/true)) {
+        magican::helpers::RetryUndeliveredNeedsYouNotification(attempt);
+      }
     }
     completionHandler();
   });
@@ -4098,22 +4489,26 @@ NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   return surfaces;
 }
 
-void UpdateNeedsYouNotification(bool pending) {
-  static MagicanNeedsYouNotification* notification =
-      [[MagicanNeedsYouNotification alloc] init];
-  [notification setPending:pending];
-}
-
-void OpenNeedsYouNotificationOverlay() {
-  MagicanDesktopSurface* surface = Surfaces()[@"notify-overlay"];
-  if ([surface canDeliverNeedsYouNotification]) {
-    [surface show];
-  }
-}
-
 NotchAnswerQueue& NotchAnswers() {
   static base::NoDestructor<NotchAnswerQueue> queue;
   return *queue;
+}
+
+MagicanNeedsYouNotification* NeedsYouNotification() {
+  static MagicanNeedsYouNotification* notification =
+      [[MagicanNeedsYouNotification alloc] init];
+  return notification;
+}
+
+void UpdateNeedsYouNotification(bool pending) {
+  [NeedsYouNotification() updateFromQueue:pending ? &NotchAnswers() : nullptr];
+}
+
+void RetryUndeliveredNeedsYouNotification(NSString* attempt) {
+  MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+  if ([publisher canDeliverNeedsYouNotification]) {
+    [NeedsYouNotification() retryUndeliveredAttempt:attempt queue:&NotchAnswers()];
+  }
 }
 
 NSArray* __strong& PublishedNotchRuns() {
@@ -4161,9 +4556,12 @@ id DrainNotchAnswers() {
   return JSONValue(NotchAnswers().Drain());
 }
 
-std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt) {
+std::optional<std::string> CommitNotchOpen(NSString* id,
+                                           NSString* attempt,
+                                           bool system_notifications_enabled) {
   return NotchAnswers().CommitOpen(base::SysNSStringToUTF8(id),
-                                   base::SysNSStringToUTF8(attempt));
+                                   base::SysNSStringToUTF8(attempt),
+                                   system_notifications_enabled);
 }
 
 void ReportNotchAnswer(NSString* item,
@@ -4187,6 +4585,7 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
     case NotchAnswerQueue::Expiry::kNone:
       break;
     case NotchAnswerQueue::Expiry::kUndelivered:
+      RetryUndeliveredNeedsYouNotification(attempt);
       ReportNotchAnswer(item, attempt, NO,
                         @"Attention did not respond. Try again.");
       break;
@@ -4196,9 +4595,10 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
   }
 }
 
-bool QueueNotchAnswer(NSDictionary* args) {
+bool QueueNotchAnswer(NSDictionary* args, bool from_system_notification) {
   MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
-  if (!publisher || !publisher.browserPresented) {
+  if (!publisher || !publisher.browserPresented ||
+      (from_system_notification && ![publisher canDeliverNeedsYouNotification])) {
     return false;
   }
   if (![NSJSONSerialization isValidJSONObject:args]) {
@@ -4213,7 +4613,9 @@ bool QueueNotchAnswer(NSDictionary* args) {
   auto payload = base::JSONReader::ReadDict(
       std::string_view(static_cast<const char*>(data.bytes), data.length),
       base::JSON_PARSE_RFC);
-  if (!payload || !NotchAnswers().Enqueue(*payload)) {
+  if (!payload ||
+      !(from_system_notification ? NotchAnswers().EnqueueNotificationOpen(*payload)
+                                : NotchAnswers().Enqueue(*payload))) {
     return false;
   }
   NSString* item = base::SysUTF8ToNSString(*payload->FindString("id"));
@@ -4390,13 +4792,15 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
           correlation && correlation.length <= 256) {
         entry.Set("correlationId", base::SysNSStringToUTF8(correlation));
       }
+      if ([ReadBoolean(item[@"systemPending"]) boolValue]) {
+        entry.Set("systemPending", true);
+      }
       inbox.Append(std::move(entry));
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
     MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
-    UpdateNeedsYouNotification(count.intValue > 0 &&
-                               [publisher canDeliverNeedsYouNotification]);
+    UpdateNeedsYouNotification([publisher canDeliverNeedsYouNotification]);
     // Retain the snapshot even when the notification fallback owns the Ask.
     NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
     return orb && [orb publishNotchInbox:visible_inbox

@@ -845,6 +845,11 @@ void MagicanQuickBox::OnWidgetActivationChanged(views::Widget* widget,
     composer_kept_open_on_blur_ = false;
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  if (composer_mode_ && web_contents_) {
+    composer::CancelComposerLivePtt(*web_contents_);
+  }
+#endif
   if (FileChooserBlocksHide()) {
     return;
   }
