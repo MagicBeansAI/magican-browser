@@ -376,27 +376,22 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
   if (driver == driver_) {
     return;
   }
-  const int progress = HandoverProgress();
+  // The raw halfway of a running handover decides which hue the chip is
+  // showing right now; capture it before the animation stops.
+  const double raw_progress = handover_.GetCurrentValue();
   handover_.Stop();
   const base::TimeDelta duration = HandoffDuration();
   if (driver_ && driver && duration.is_positive()) {
-    if (progress == kHandoffSteps || outgoing_bands_.empty()) {
-      outgoing_bands_.assign(1, {*driver_, chip_width_, kHandoffSteps});
-      wipe_width_ = std::max({WidthFor(WheelDriver::kYou),
-                              WidthFor(WheelDriver::kMagican),
-                              WidthFor(WheelDriver::kNeedsYou)});
-    } else if (progress > 0) {
-      // Freeze the pixels already revealed by the interrupted wipe. On the
-      // next frame the new driver starts at the leading edge of this mix.
-      const auto remaining = std::find_if(
-          outgoing_bands_.begin(), outgoing_bands_.end(),
-          [progress](const DriverBand& band) { return band.end > progress; });
-      outgoing_bands_.erase(outgoing_bands_.begin(), remaining);
-      if (outgoing_bands_.front().driver != *driver_) {
-        outgoing_bands_.insert(outgoing_bands_.begin(),
-                               {*driver_, chip_width_, progress});
-      }
-    }
+    // The hue changes once, halfway: retarget from the exact hue on the
+    // chip now — the running handover's incoming driver past its own raw
+    // halfway, else its pre-handover hue. A stale band tail would make
+    // the chip revert before the second handoff reaches halfway.
+    const WheelDriver shown = outgoing_bands_.empty()
+                                  ? *driver_
+                                  : ShownHandoverHue(raw_progress, *driver_,
+                                                     outgoing_bands_.back().driver);
+    outgoing_bands_.assign(1, {shown, chip_width_, kHandoffSteps});
+    wipe_width_ = std::max({wipe_width_, WidthFor(shown)});
   } else {
     outgoing_bands_.clear();
   }
@@ -705,30 +700,18 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-
-  const bool rtl = base::i18n::IsRTL();
-  auto paint_band = [&](WheelDriver driver, int width, int start, int end) {
-    if (end <= start) {
-      return;
-    }
-    const float offset =
-        area.width() * (rtl ? kHandoffSteps - end : start) / kHandoffSteps;
-    const float span = area.width() * (end - start) / kHandoffSteps;
-    gfx::ScopedCanvas saved(&canvas);
-    canvas.ClipRect(
-        gfx::RectF(area.x() + offset, area.y(), span, area.height()));
-    paint(driver, width);
-  };
-
-  paint_band(*driver_, chip_width_, 0, progress);
-  int start = progress;
-  for (const auto& band : outgoing_bands_) {
-    if (band.end > start) {
-      paint_band(band.driver, band.chip_width, start, band.end);
-      start = band.end;
-    }
+  // The hue changes once, halfway (design-language.html, "Wheel who ·
+  // control · premium"): the knob flips at the raw halfway of the same
+  // handover, and the chip flips with it instead of wiping band by band.
+  // An interrupted handover keeps its frozen bands only for the
+  // pre-halfway frames.
+  if (handover_.GetCurrentValue() >= 0.5) {
+    paint(*driver_, chip_width_);
+    return;
   }
+  paint(outgoing_bands_.back().driver, chip_width_);
 }
+
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
                               std::optional<WheelDriver> driver,

@@ -93,3 +93,24 @@ TEST_F(WheelStateTest, PhaseGateHidesProvider) {
 
 }  // namespace
 }  // namespace magican::wheel
+
+namespace magican::wheel {
+namespace {
+
+TEST(WheelShownHandoverHueTest, CapturesEachSideOfRawHalfway) {
+  // An interruption before the raw halfway leaves the pre-handoff hue
+  // showing, so the retarget starts from it.
+  EXPECT_EQ(ShownHandoverHue(0.0, WheelDriver::kMagican, WheelDriver::kYou),
+            WheelDriver::kYou);
+  EXPECT_EQ(ShownHandoverHue(0.49, WheelDriver::kMagican, WheelDriver::kYou),
+            WheelDriver::kYou);
+  // At and past it, the interrupted handover's incoming driver is on
+  // screen, so the retarget starts from that instead of reverting.
+  EXPECT_EQ(ShownHandoverHue(0.5, WheelDriver::kMagican, WheelDriver::kYou),
+            WheelDriver::kMagican);
+  EXPECT_EQ(ShownHandoverHue(0.99, WheelDriver::kMagican, WheelDriver::kYou),
+            WheelDriver::kMagican);
+}
+
+}  // namespace
+}  // namespace magican::wheel

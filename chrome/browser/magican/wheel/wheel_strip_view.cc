@@ -66,21 +66,13 @@ class WheelStripView::WheelRow : public views::View {
     if (!colors) {
       return;
     }
-    const int incoming_width =
-        static_cast<int>(std::round(width() * progress_));
-    // Paint disjoint regions. The translucent dark swatches must each
-    // composite once over the toolbar, without blending into each other.
-    if (incoming_width < width()) {
-      const gfx::Rect outgoing_rect(incoming_width, 0, width() - incoming_width,
-                                    height());
-      canvas->FillRect(GetMirroredRect(outgoing_rect),
-                       colors->GetColor(DriverBackgroundColorId(outgoing_)));
-    }
-    if (incoming_width > 0) {
-      const gfx::Rect incoming_rect(0, 0, incoming_width, height());
-      canvas->FillRect(GetMirroredRect(incoming_rect),
-                       colors->GetColor(DriverBackgroundColorId(incoming_)));
-    }
+    // The hue changes once, halfway (design-language.html, "Wheel who ·
+    // control · premium"): the whole row flips with the knob's own halfway
+    // flip instead of a wipe sweeping the strip.
+    const WheelDriver shown =
+        ShownHandoverHue(progress_, incoming_, outgoing_);
+    canvas->FillRect(GetMirroredRect(gfx::Rect(0, 0, width(), height())),
+                     colors->GetColor(DriverBackgroundColorId(shown)));
   }
 
  private:
@@ -479,10 +471,12 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
     return;
   }
   if (previous != current) {
+    // Capture the exact hue the row is showing now, at the raw halfway the
+    // paint itself uses.
     const WheelDriver visible_driver =
-        outgoing_driver_ &&
-                motion::EaseSettle(handover_.GetCurrentValue()) < 0.5
-            ? *outgoing_driver_
+        outgoing_driver_
+            ? ShownHandoverHue(handover_.GetCurrentValue(), previous,
+                               *outgoing_driver_)
             : previous;
     handover_.Stop();
     if (visible_driver == current) {
@@ -613,8 +607,10 @@ void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
     SetSettleOffset(
         -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
   } else if (animation == &handover_ && outgoing_driver_) {
+    // The raw progress, not the eased one: the row flips at the same
+    // halfway instant the knob does.
     wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),
-                        motion::EaseSettle(animation->GetCurrentValue()));
+                        animation->GetCurrentValue());
   }
 }
 
