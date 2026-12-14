@@ -236,6 +236,7 @@ void EnableSync(PrefService& prefs, const magican::sync::SyncSettings& settings)
       prefs.GetString(magican::sync::kSyncRoutePref) !=
           RouteName(settings.route)) {
     prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
+    prefs.ClearPref(syncer::prefs::kMagicanSyncPasswords);
   }
   prefs.SetString(magican::sync::kSyncProfileIdPref, settings.sync_profile_id);
   prefs.SetString(magican::sync::kSyncRoutePref, RouteName(settings.route));
@@ -249,6 +250,7 @@ void DisableSync(PrefService& prefs) {
   prefs.ClearPref(magican::sync::kSyncProfileIdPref);
   prefs.ClearPref(magican::sync::kSyncRoutePref);
   prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
+  prefs.ClearPref(syncer::prefs::kMagicanSyncPasswords);
 }
 
 bool RelaunchPending(Profile& profile) {
@@ -1142,7 +1144,8 @@ void FinishState(base::WeakPtr<Profile> profile,
           .Set("tabs", prefs.GetBoolean(magican::sync::kSyncTabsPref))
           .Set("preferences",
                prefs.GetBoolean(magican::sync::kSyncPreferencesPref))
-          .Set("passwords", prefs.GetBoolean(syncer::prefs::kSyncPasswords))
+          .Set("passwords",
+               prefs.GetBoolean(syncer::prefs::kMagicanSyncPasswords))
           .Set("status", state)
           .Set("message", status.message)
           .Set("role", role)

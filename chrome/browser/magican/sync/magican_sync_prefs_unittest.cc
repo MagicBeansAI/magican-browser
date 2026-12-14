@@ -49,7 +49,10 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncPreferencesPref));
-  // Passwords and priority preferences are never syncable here.
+  // Passwords and priority preferences are never registered by Magican's own
+  // registry; the Passwords opt-in is sync's dark PR35 pref (registered by
+  // SyncPrefs::RegisterProfilePrefs, by hand in the fixtures below), and it
+  // stays unregistered here.
   EXPECT_FALSE(prefs.FindPreference("magican.sync.passwords"));
   EXPECT_FALSE(prefs.FindPreference("magican.sync.priority_preferences"));
 
@@ -58,17 +61,18 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
 }
 
-TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsSyncPref) {
+TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
   sync_preferences::TestingPrefServiceSyncable prefs;
   RegisterProfilePrefs(prefs.registry());
   // Registered by SyncPrefs::RegisterProfilePrefs in the browser; registered
   // here by hand like kMagicanSyncHistory above.
-  prefs.registry()->RegisterBooleanPref(syncer::prefs::kSyncPasswords, false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
   // Default off: a join stages no website logins (design profile.html §5).
   EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
                    .Has(syncer::UserSelectableType::kPasswords));
 
-  prefs.SetBoolean(syncer::prefs::kSyncPasswords, true);
+  prefs.SetBoolean(syncer::prefs::kMagicanSyncPasswords, true);
   EXPECT_TRUE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
                   .Has(syncer::UserSelectableType::kPasswords));
 }
@@ -85,7 +89,8 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   magican::theme::RegisterProfilePrefs(prefs.registry());
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
                                         false);
-  prefs.registry()->RegisterBooleanPref(syncer::prefs::kSyncPasswords, false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
   prefs.registry()->SetSyncableRegistrationCallback({});
 
   // Theme, Look, and motion are admitted to preference sync; Magican's own

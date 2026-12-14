@@ -51,9 +51,9 @@ syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
       history_encrypted) {
     types.Put(syncer::UserSelectableType::kHistory);
   }
-  // Website logins come over only when Passwords sync is explicitly on
-  // (design profile.html §5); the stock pref defaults off.
-  if (prefs.GetBoolean(syncer::prefs::kSyncPasswords)) {
+  // Website logins come over only when the Magican Passwords opt-in is on
+  // (design profile.html §5; dark PR35 pref, default off).
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
     types.Put(syncer::UserSelectableType::kPasswords);
   }
   return types;

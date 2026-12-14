@@ -40,7 +40,8 @@ inline constexpr char kSyncRoutePref[] = "magican.sync.route";
 // passwords, history, or any other never-encrypted type: those stay off
 // unless they carry their own explicit opt-in — History via
 // syncer::prefs::kMagicanSyncHistory (plus the Nigori policy), Passwords via
-// the stock Passwords sync pref syncer::prefs::kSyncPasswords.
+// syncer::prefs::kMagicanSyncPasswords (dark PR35: default off, never
+// passkeys).
 inline constexpr char kSyncBookmarksPref[] = "magican.sync.bookmarks";
 inline constexpr char kSyncTabsPref[] = "magican.sync.tabs";
 inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
@@ -78,9 +79,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 // §4): Bookmarks, Open tabs, Settings (PREFERENCES, which carries the
 // syncable theme and Look prefs), and History only when opted in and the
 // active Nigori policy encrypts both history types. Passwords only when the
-// stock Passwords sync pref is on (design profile.html §5: website logins
+// Magican Passwords opt-in is on (design profile.html §5: website logins
 // don't come over unless Passwords sync is on — a join stages nothing
-// outside this set).
+// outside this set). The opt-in is the dark PR35 pref, default off, and it
+// never admits passkeys.
 syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
     const PrefService& prefs,
     bool history_encrypted);

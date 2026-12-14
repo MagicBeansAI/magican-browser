@@ -36,7 +36,7 @@ const char kGlueKey[] = "magican.sync.passphrase_glue";
 
 // The types the user left on. History also needs explicit opt-in and both
 // encrypted types in the active Nigori policy; Passwords needs the explicit
-// Passwords sync pref (design profile.html §5).
+// Magican Passwords opt-in (dark PR35 pref, design profile.html §5).
 syncer::UserSelectableTypeSet EnabledUserTypes(
     const PrefService& prefs,
     const syncer::SyncUserSettings& settings) {
@@ -45,6 +45,14 @@ syncer::UserSelectableTypeSet EnabledUserTypes(
       settings.GetAllEncryptedDataTypes().HasAll(
           syncer::kMagicanEncryptedHistoryTypes));
 }
+
+// The selectable types the glue manages directly from the Magican toggles.
+// SelectTypes swaps these in and out of the stock selection; everything else
+// in the stock selection is composed in (never replaced), and History and
+// Passwords stay gated by their own engine checks regardless of selection.
+constexpr syncer::UserSelectableTypeSet kGlueManagedTypes = {
+    syncer::UserSelectableType::kBookmarks, syncer::UserSelectableType::kTabs,
+    syncer::UserSelectableType::kPreferences};
 
 class PassphraseGlue : public syncer::SyncServiceObserver,
                        public base::SupportsUserData::Data {
@@ -73,7 +81,7 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         syncer::prefs::kMagicanSyncHistory,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     pref_registrar_.Add(
-        syncer::prefs::kSyncPasswords,
+        syncer::prefs::kMagicanSyncPasswords,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
@@ -159,6 +167,16 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
 
   void SelectTypes(syncer::UserSelectableTypeSet types) {
     syncer::SyncUserSettings* settings = service_->GetUserSettings();
+    // Compose, don't replace: swap in the glue's types over the ones it
+    // manages and keep whatever else the stock selection holds. A selection
+    // made outside the Magican toggles — a true Passwords selection, say —
+    // survives the locked and staged-join windows instead of being erased
+    // through the stock setters. Credential custody does not depend on this:
+    // the engine admits PASSWORDS only when the Magican opt-in is on and
+    // never admits passkeys (sync_user_settings_impl.cc).
+    syncer::UserSelectableTypeSet selected = settings->GetSelectedTypes();
+    selected.RemoveAll(kGlueManagedTypes);
+    types.PutAll(selected);
     if (!settings->IsSyncEverythingEnabled() &&
         settings->GetSelectedTypes() == types) {
       return;
