@@ -13,8 +13,13 @@
 #include <string_view>
 #include <vector>
 
+#include "build/build_config.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/startup_custody.h"
+#endif
 
 namespace magican::credential {
 class FetchTransport;
@@ -88,6 +93,16 @@ std::optional<int> PostDocumentClaimBlocking(std::string claim_json,
 // posts, then stop. StartOfflineGrantRevalidate posts the armed probe.
 // A confirmed HTTP 401 retires the local grant and does not repost.
 void StartOfflineGrantExchange(uintptr_t profile_key);
+
+#if BUILDFLAG(IS_LINUX)
+// Native Workspace restore has no renderer that can ask for a Personal
+// grant. Share the normal cold-attempt budget, and only publish an
+// authenticated answer in exactly this parent scope on the selected route.
+bool StartWorkspaceColdParentGrant(uintptr_t profile_key,
+                                   Scope expected,
+                                   uint64_t route_revision,
+                                   scoped_refptr<CustodyLiveness> window);
+#endif
 
 // One revalidate when a grant is stored and the probe is armed. Does not
 // count against the two cold posts.

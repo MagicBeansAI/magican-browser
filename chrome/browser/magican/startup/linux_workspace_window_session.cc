@@ -31,6 +31,8 @@
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -240,6 +242,7 @@ class LinuxWorkspaceWindowSession::State
         profile_key_(reinterpret_cast<uintptr_t>(window.GetProfile())),
         identity_(std::move(identity)),
         on_binding_changed_(std::move(on_binding_changed)) {
+    TouchStartupProfile(*window.GetProfile());
     settings::AddEngineRouteObserver(this);
     listener_ = GetStartupSession().AddListener(base::BindRepeating(
         &State::OnStartupSession, weak_factory_.GetWeakPtr()));
@@ -253,6 +256,7 @@ class LinuxWorkspaceWindowSession::State
     GetStartupSession().RemoveListener(listener_);
     settings::RemoveEngineRouteObserver(this);
     on_binding_changed_.Reset();
+    CancelColdParent();
     Cancel();
   }
 
@@ -280,16 +284,24 @@ class LinuxWorkspaceWindowSession::State
       return;
     }
     if (auth_lost) {
+      cold_parent_retired_ = true;
+      CancelColdParent();
       Cancel();
       return;
     }
     Refresh();
   }
 
-  void OnEngineRouteChanged(uint64_t) override { Refresh(); }
+  void OnEngineRouteChanged(uint64_t revision) override {
+    if (cold_parent_route_ != revision) {
+      CancelColdParent();
+    }
+    Refresh();
+  }
 
   void OnWindowClosed(BrowserWindowInterface*) {
     on_binding_changed_.Reset();
+    CancelColdParent();
     Cancel();
     window_.reset();
   }
@@ -312,14 +324,44 @@ class LinuxWorkspaceWindowSession::State
     }
   }
 
+  void CancelColdParent() {
+    if (cold_parent_) {
+      cold_parent_->data.store(false);
+      cold_parent_.reset();
+    }
+  }
+
+  void TryColdParent() {
+    if (!window_ || cold_parent_retired_ ||
+        PersonalRestoreIdentity(*window_) != identity_ ||
+        GetStartupSession().VerifiedScope(profile_key_)) {
+      return;
+    }
+    const auto revision = settings::EngineRouteRevision();
+    if (cold_parent_route_ == revision) {
+      return;
+    }
+    auto alive = base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
+    if (StartWorkspaceColdParentGrant(profile_key_,
+                                      Scope{identity_.principal, "default"},
+                                      revision, alive)) {
+      cold_parent_route_ = revision;
+      cold_parent_ = std::move(alive);
+    }
+  }
+
   void Refresh() {
     auto admission = CurrentAdmission();
     if (admission && admission == last_attempt_) {
       return;
     }
     Cancel();
-    if (!admission || !window_ ||
-        PersonalRestoreIdentity(*window_) != identity_) {
+    if (!admission) {
+      TryColdParent();
+      return;
+    }
+    CancelColdParent();
+    if (!window_ || PersonalRestoreIdentity(*window_) != identity_) {
       return;
     }
     last_attempt_ = *admission;
@@ -361,6 +403,9 @@ class LinuxWorkspaceWindowSession::State
   base::RepeatingClosure on_binding_changed_;
   uint64_t listener_ = 0;
   base::CallbackListSubscription close_;
+  std::optional<uint64_t> cold_parent_route_;
+  scoped_refptr<CustodyLiveness> cold_parent_;
+  bool cold_parent_retired_ = false;
   std::optional<Admission> last_attempt_;
   scoped_refptr<CustodyLiveness> attempt_;
   base::UnguessableToken binding_key_;

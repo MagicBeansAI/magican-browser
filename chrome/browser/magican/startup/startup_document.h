@@ -11,11 +11,16 @@
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
+class Profile;
+
 namespace content {
 class RenderFrameHost;
 }
 
 namespace magican::startup {
+
+// Supplies the stable profile identity without needing a renderer document.
+void TouchStartupProfile(const Profile& profile);
 
 // Binds the Feed-first bridge for one committed document. Welcome preview
 // contents are not registered by the frame binder. Handlers recheck the

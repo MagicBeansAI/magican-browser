@@ -790,6 +790,11 @@ void FeedFirstDocument::ReturnToWelcomeStage(
 
 }  // namespace
 
+void TouchStartupProfile(const Profile& profile) {
+  GetStartupSession().Touch(reinterpret_cast<uintptr_t>(&profile),
+                            ProfileStableId(profile));
+}
+
 void BindFeedFirst(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<chrome::mojom::MagicanFeedFirst> receiver) {
@@ -800,8 +805,7 @@ void BindFeedFirst(
   if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
     return;
   }
-  GetStartupSession().Touch(reinterpret_cast<uintptr_t>(profile),
-                            ProfileStableId(*profile));
+  TouchStartupProfile(*profile);
   if (!IsStartupSurface(Describe(*frame), AllowDevOrigin())) {
     return;
   }
