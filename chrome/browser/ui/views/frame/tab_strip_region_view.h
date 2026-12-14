@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_FRAME_TAB_STRIP_REGION_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_FRAME_TAB_STRIP_REGION_VIEW_H_
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -61,6 +62,13 @@ class TabStripRegionView : public views::AccessiblePaneView,
   virtual int MagicanUpperDeckHeight(int available_width);
   // The deck height the current transition settles at; 0 without a deck.
   int magican_deck_target() const { return magican_deck_target_; }
+  // BrowserView layout reserves this height: unchanged during a transition so
+  // the page never resizes per frame, and committed once when it finishes.
+  int MagicanCommittedDeckHeight() const { return magican_deck_committed_; }
+  // Extra painted deck height that draws over the page below the region.
+  int MagicanOverflowDeckHeight() const {
+    return std::max(0, magican_deck_painted_ - magican_deck_committed_);
+  }
 
   // -- View State Queries --
   virtual bool IsTabStripEditable() const = 0;
@@ -120,8 +128,11 @@ class TabStripRegionView : public views::AccessiblePaneView,
 
  private:
   int MagicanDeckHeightAt(base::TimeTicks now) const;
+  void UpdateMagicanDeckClip();
   int magican_deck_from_ = 0;
   int magican_deck_target_ = 0;
+  int magican_deck_committed_ = 0;
+  int magican_deck_painted_ = 0;
   base::TimeTicks magican_deck_started_;
   base::TimeDelta magican_deck_duration_;
   base::RepeatingTimer magican_deck_timer_;

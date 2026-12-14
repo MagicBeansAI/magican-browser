@@ -76,6 +76,25 @@ TEST(LeftLoomCoordinatorTest, RailWidthPreservesPageBudgetAndDockChoice) {
   EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 220);
 }
 
+TEST(LeftLoomCoordinatorTest, DockFoldReservesTargetAndPaintsLerpOnce) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  ASSERT_EQ(coordinator.ReservedWidth(1160, 200), 262);
+  EXPECT_EQ(coordinator.PaintedDockWidth(), 262);
+
+  coordinator.RequestLoomExpansion(false);
+  EXPECT_FALSE(coordinator.SetDockProgress(262, 0.0));
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
+  EXPECT_FALSE(coordinator.SetDockProgress(262, 0.5));
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
+  EXPECT_EQ(coordinator.PaintedDockWidth(1160, 200), 160);
+  EXPECT_EQ(coordinator.PaintedDockWidth(), 160);
+  EXPECT_TRUE(coordinator.SetDockProgress(262, 1.0));
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 58);
+  EXPECT_EQ(coordinator.PaintedDockWidth(), 58);
+}
+
 TEST(LeftLoomCoordinatorTest, BothRailsRestoreWithoutBypassingPageBudget) {
   LeftLoomCoordinator coordinator;
   coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);

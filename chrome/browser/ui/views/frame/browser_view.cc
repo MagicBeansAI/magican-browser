@@ -900,13 +900,28 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
 
   void AnimationProgressed(const gfx::Animation* animation) override {
     auto* coordinator = view_->left_loom_coordinator_.get();
+    bool commit_fold = false;
     if (animation == &dock_motion_) {
-      coordinator->SetDockProgress(dock_start_width_,
-                                   animation->GetCurrentValue());
+      commit_fold = coordinator->SetDockProgress(
+          dock_start_width_, animation->GetCurrentValue());
     } else {
       coordinator->SetPeekProgress(animation->GetCurrentValue());
     }
-    view_->InvalidateLayout();
+    // Dock and peek ticks repaint only the rail; the page's reserved width is
+    // committed once at the start of an open or the end of a fold.
+    if (views::View* rail = view_->left_loom_rail_;
+        rail && rail->GetVisible() && rail->parent()) {
+      const int painted = coordinator->PaintedWidth(
+          coordinator->PaintedDockWidth(), rail->parent()->width());
+      if (rail->width() != painted) {
+        gfx::Rect bounds = rail->bounds();
+        bounds.set_width(painted);
+        rail->SetBoundsRect(bounds);
+      }
+    }
+    if (commit_fold) {
+      view_->InvalidateLayout();
+    }
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
