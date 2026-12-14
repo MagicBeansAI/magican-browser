@@ -574,19 +574,23 @@ void WheelStripView::OnAction() {
 void WheelStripView::SetCaptureControls(bool paused,
                                        base::RepeatingClosure toggle,
                                        base::RepeatingClosure stop) {
-  SetCaptureControlsWithLabel(paused, std::move(toggle), std::move(stop), {});
+  SetCaptureControlsWithLabel(paused, std::move(toggle), std::move(stop), {},
+                              {});
 }
 
 void WheelStripView::SetCaptureControlsWithLabel(
     bool paused,
     base::RepeatingClosure toggle,
     base::RepeatingClosure stop,
-    std::u16string_view toggle_label) {
+    std::u16string_view toggle_label,
+    std::u16string_view stop_label) {
   toggle_capture_ = std::move(toggle);
   stop_capture_ = std::move(stop);
   capture_toggle_->SetText(toggle_label.empty()
                                ? (paused ? u"Resume" : u"Pause")
                                : std::u16string(toggle_label));
+  capture_stop_->SetText(stop_label.empty() ? u"Stop"
+                                            : std::u16string(stop_label));
   capture_toggle_->SetVisible(!toggle_capture_.is_null());
   capture_stop_->SetVisible(!stop_capture_.is_null());
 }
