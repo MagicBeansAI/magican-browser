@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
@@ -16,7 +17,10 @@
 
 namespace magican::wheel {
 
-enum class WheelDriver { kYou, kMagican, kNeedsYou };
+// One authority per tab (design-language.html, "Driver chip"). kPeer is
+// another device or person driving the tab through the engine; the run's
+// peer origin (contract v1 §4.5) names it, and its hue is kDriverPeer coral.
+enum class WheelDriver { kYou, kMagican, kNeedsYou, kPeer };
 
 // The hue a surface shows during a handoff (design-language.html, "Wheel
 // who · control · premium"): the running handover's incoming driver once
@@ -63,6 +67,10 @@ struct WheelSnapshot {
   // Presentation-only. An outstanding request leaves the current driver and
   // the pinned control revision unchanged until the engine acknowledges it.
   bool resume_pending = false;
+  // The peer's name when driver is kPeer (the run's peer origin). Empty for
+  // every other driver. The chip paints the name in place of the static Peer
+  // label so the owner sees who drives, not an icon alone.
+  std::string peer_name;
 
   bool operator==(const WheelSnapshot&) const = default;
 };

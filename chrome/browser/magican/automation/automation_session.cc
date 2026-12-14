@@ -2361,7 +2361,9 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   if (!pending_item_id) {
     pending_item_id = FindOptional(params, "pending_item_id");
   }
-  if ((pending_item_id && !pending_item_id->is_string()) ||
+  const base::Value* peer = FindOptional(params, "peer");
+  if ((peer && !peer->is_string()) ||
+      (pending_item_id && !pending_item_id->is_string()) ||
       (escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string()) ||
       (control_request_id && !control_request_id->is_string()) ||
@@ -2400,6 +2402,13 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     }
     if (pending_item_id && IsPendingItemId(pending_item_id->GetString())) {
       lane_status.pending_item_id = pending_item_id->GetString();
+    }
+    // A peer-driven run names who drives, so the chip can show the identity
+    // and not an icon alone. Empty and missing leave the field unset; the
+    // bound keeps the chip a chip and not a second title.
+    if (peer && !peer->GetString().empty() &&
+        peer->GetString().size() <= 32) {
+      lane_status.peer = peer->GetString();
     }
     if (host_->AcceptsLaneStatus(lane_status)) {
       host_->registry().observers().SetStatus(std::move(lane_status));

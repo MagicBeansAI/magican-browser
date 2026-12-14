@@ -127,6 +127,8 @@ int DriverLabelId(WheelDriver driver) {
       return IDS_MAGICAN_WHEEL_MAGICAN;
     case WheelDriver::kNeedsYou:
       return IDS_MAGICAN_WHEEL_NEEDS_YOU;
+    case WheelDriver::kPeer:
+      return IDS_MAGICAN_WHEEL_PEER;
   }
   NOTREACHED();
 }
@@ -139,6 +141,8 @@ int DriverChipLabelId(WheelDriver driver) {
       return IDS_MAGICAN_WHEEL_CHIP_MAGICAN;
     case WheelDriver::kNeedsYou:
       return IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU;
+    case WheelDriver::kPeer:
+      return IDS_MAGICAN_WHEEL_CHIP_PEER;
   }
   NOTREACHED();
 }
@@ -151,6 +155,8 @@ ui::ColorId DriverHueColorId(WheelDriver driver) {
       return kColorMagicanDriverAgent;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYou;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeer;
   }
   NOTREACHED();
 }
@@ -163,6 +169,8 @@ ui::ColorId DriverBackgroundColorId(WheelDriver driver) {
       return kColorMagicanDriverAgentBackground;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYouBackground;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeerBackground;
   }
   NOTREACHED();
 }
@@ -175,6 +183,8 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver) {
       return kColorMagicanDriverAgentForeground;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYouForeground;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeerForeground;
   }
   NOTREACHED();
 }
@@ -521,6 +531,20 @@ void WheelChipView::SetPurpose(std::optional<TabPurposeLabel> purpose) {
   RepaintHost();
 }
 
+void WheelChipView::SetPeerName(const std::u16string& peer_name) {
+  if (peer_name == peer_name_) {
+    return;
+  }
+  peer_name_ = peer_name;
+  // The peer's name replaces the static Peer label, so the chip's width
+  // follows it the way a purpose rename does.
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
 void WheelChipView::SetRecording(bool recording) {
   if (recording == recording_) {
     return;
@@ -768,6 +792,13 @@ std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
   if (recording_ && driver != WheelDriver::kNeedsYou) {
     return kRecordingLabel;
   }
+  // A peer chip names who drives (design-language.html, "Driver chip"): the
+  // run's peer origin, never an icon alone. The identity wins over a purpose
+  // rename — the driver is the fact the chip exists to carry — and the
+  // static label covers a run that arrives without a name.
+  if (driver == WheelDriver::kPeer && !peer_name_.empty()) {
+    return peer_name_;
+  }
   if (purpose_ && driver != WheelDriver::kNeedsYou) {
     return PurposeChipLabel(*purpose_);
   }
@@ -918,7 +949,7 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
   flags.setAntiAlias(true);
   flags.setColor(colors->GetColor(DriverForegroundColorId(driver)));
   // Each driver has its own shape, so the mark is not told apart by colour
-  // alone: You a ring, Magican a dot, Needs you a diamond.
+  // alone: You a ring, Magican a dot, Needs you a diamond, a peer a square.
   switch (driver) {
     case WheelDriver::kYou:
       flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -936,6 +967,14 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
           .lineTo(center.x() - kCompactDiamondHalf, center.y())
           .close();
       canvas.DrawPath(diamond.detach(), flags);
+      break;
+    }
+    case WheelDriver::kPeer: {
+      canvas.DrawRoundRect(
+          gfx::RectF(center.x() - kCompactDiamondHalf,
+                     center.y() - kCompactDiamondHalf, 2 * kCompactDiamondHalf,
+                     2 * kCompactDiamondHalf),
+          kCompactDiamondHalf / 2, flags);
       break;
     }
   }

@@ -119,6 +119,9 @@ class WheelController final : public WheelStateProvider,
     std::optional<automation::TabKey> handoff_tab;
     bool paused = false;
     bool terminal = false;
+    // The peer's name while another device or person drives this run
+    // (LaneStatus::peer). Empty when this engine drives it.
+    std::string peer_name;
   };
 
   // automation::LaneStatusObserver:

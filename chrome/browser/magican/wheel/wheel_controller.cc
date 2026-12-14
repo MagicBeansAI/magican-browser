@@ -378,6 +378,7 @@ void WheelController::OnLaneStatusChanged(
   }
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
+  run.peer_name = status.peer.value_or(std::string());
   run.handoff = status.status == LaneRunStatus::kWaitingUser &&
                 status.input_type == "browser_handoff";
   run.needs_user = ((status.status == LaneRunStatus::kPaused ||
@@ -614,6 +615,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   uint64_t epoch = 0;
   std::optional<WheelDriver> driver;
   bool resume_pending = false;
+  std::string peer_name;
   if (entry->available) {
     const std::optional<std::string> lane = registry_->LaneOf(tab);
     if (lane && registry_->RunIsOpen(*lane)) {
@@ -631,6 +633,12 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
                    holds_this_run || run->second.paused ||
                    (run->second.handoff && !run->second.handoff_tab)) {
           driver = WheelDriver::kYou;
+        } else if (!run->second.peer_name.empty()) {
+          // One authority per tab: another device or person holds the wheel
+          // while this engine does not. Taking over still wins above it, and
+          // a run waiting on the owner still shows Needs you first.
+          driver = WheelDriver::kPeer;
+          peer_name = run->second.peer_name;
         } else {
           driver = WheelDriver::kMagican;
         }
@@ -641,7 +649,8 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   const bool revision_changed = entry->snapshot.driver != driver ||
                                 entry->run_epoch != epoch ||
                                 (driver && invalidate_revision);
-  if (!revision_changed && entry->snapshot.resume_pending == resume_pending) {
+  if (!revision_changed && entry->snapshot.resume_pending == resume_pending &&
+      entry->snapshot.peer_name == peer_name) {
     return;
   }
   if (entry->run_epoch != epoch) {
@@ -652,6 +661,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
       .driver = driver,
       .revision = revision_changed ? ++revision_ : entry->snapshot.revision,
       .resume_pending = resume_pending,
+      .peer_name = peer_name,
   };
   if (!entry->changed.empty()) {
     updates_.push_back({entry, entry->snapshot});
