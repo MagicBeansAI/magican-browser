@@ -24,10 +24,18 @@ namespace magican::shell {
 // Restrict a lesson to the exact visible Personal browser document.
 bool IsTutorCoachProducer(content::WebContents& contents);
 
+struct TutorControlToReveal {
+  std::string role;
+  std::string name;
+
+  bool operator==(const TutorControlToReveal&) const = default;
+};
+
 struct TutorPageCoach {
   LessonStepTarget step;
   GURL page;
   std::string target;
+  std::optional<TutorControlToReveal> authored_action;
 
   bool operator==(const TutorPageCoach&) const = default;
 };
@@ -40,6 +48,11 @@ void ResolveTutorCoachTarget(
     content::RenderFrameHost& frame,
     std::string_view target,
     base::OnceCallback<void(std::optional<DrawRect>)> reply);
+
+void RevealTutorCoachControl(content::RenderFrameHost& frame,
+                             const TutorControlToReveal& action,
+                             const GURL& page,
+                             base::OnceCallback<void(bool)> reply);
 
 using PresentTutorPageCoach =
     base::RepeatingCallback<bool(content::WebContents*, LessonStepTarget)>;

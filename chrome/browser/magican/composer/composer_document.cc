@@ -756,6 +756,10 @@ class ComposerDocument final
                          const std::string& cue_json) override;
   void ReadTutorPageDigest(const std::string& tab_revision,
                            ReadTutorPageDigestCallback reply) override;
+  void RevealTutorControl(const std::string& tab_revision,
+                          const std::string& stage_id,
+                          const std::string& step_id,
+                          RevealTutorControlCallback reply) override;
   content::WebContents* TutorPageCoachSource();
   void SampleTutorPageCoach();
   void OnTutorPageCoachSample(uint64_t generation,
@@ -2168,6 +2172,24 @@ void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
   // delivery or a suspended host never leaves a coach painted indefinitely.
   tutor_page_coach_expiry_.Start(FROM_HERE, base::Seconds(8), this,
                                  &ComposerDocument::StopTutorPageCoach);
+}
+
+void ComposerDocument::RevealTutorControl(const std::string& tab_revision,
+                                          const std::string& stage_id,
+                                          const std::string& step_id,
+                                          RevealTutorControlCallback reply) {
+  auto* source = TutorPageCoachSource();
+  if (!source || !tutor_page_coach_->authored_action ||
+      tab_revision != tab_revision_.ToString() ||
+      stage_id != tutor_page_coach_->step.stage_id ||
+      step_id != tutor_page_coach_->step.step_id || !HasUserAction() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  shell::RevealTutorCoachControl(
+      *source->GetPrimaryMainFrame(), *tutor_page_coach_->authored_action,
+      tutor_page_coach_->page, std::move(reply));
 }
 
 content::WebContents* ComposerDocument::TutorPageCoachSource() {

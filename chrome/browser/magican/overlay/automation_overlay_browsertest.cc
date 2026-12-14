@@ -142,6 +142,40 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
+                       TutorRevealRefusesAmbiguityAndDoesNotClick) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* contents = GetTabListInterface()->GetActiveTab()->GetContents();
+  const auto page = embedded_test_server()->GetURL("/title1.html");
+  ASSERT_TRUE(content::NavigateToURL(contents, page));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <button style="display:block;margin-top:4000px">Share</button>
+      <button>Share</button>`;
+  )"));
+  base::test::TestFuture<bool> ambiguous;
+  shell::RevealTutorCoachControl(*contents->GetPrimaryMainFrame(),
+                                {"button", "Share"}, page,
+                                ambiguous.GetCallback());
+  EXPECT_FALSE(ambiguous.Get());
+  EXPECT_EQ(0, content::EvalJs(contents, "scrollY"));
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.querySelector('button + button').remove();
+    window.clicked = false;
+    document.querySelector('button').onclick = () => { window.clicked = true; };
+  )"));
+  base::test::TestFuture<bool> revealed;
+  shell::RevealTutorCoachControl(*contents->GetPrimaryMainFrame(),
+                                {"button", "Share"}, page,
+                                revealed.GetCallback());
+  EXPECT_TRUE(revealed.Get());
+  EXPECT_EQ(true, content::EvalJs(contents, "scrollY > 0"));
+  EXPECT_EQ(false, content::EvalJs(contents, "window.clicked"));
+}
+
+IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
                        TutorCoachStaysWithTheProducingDocument) {
   embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
   ASSERT_TRUE(embedded_test_server()->Start());

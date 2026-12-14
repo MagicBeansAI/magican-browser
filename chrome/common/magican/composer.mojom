@@ -410,6 +410,9 @@ interface ComposerHost {
   // Read-only Stage cue, resolved locally on the exact Teach document.
   SetTutorPageCoach(string tab_revision, string cue_json);
   ReadTutorPageDigest(string tab_revision) => (string digest);
+  // A single scroll-only action for the current original-page lesson step.
+  RevealTutorControl(string tab_revision, string stage_id, string step_id)
+      => (bool revealed);
   // Presents the Draw overlay surface the Tutor drives. The same path as
   // the Ask menus' Draw row and the settings-side openDrawOverlay command:
   // a working status on the loopback gateway acquires the surface; on macOS
