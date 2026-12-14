@@ -3408,6 +3408,9 @@ source_set("contents_container_view_impl") {
     "//ui/gfx/geometry",
     "//ui/views",
   ]
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/shell:tutor_coach_overlay" ]
+  }
 }
 
 source_set("multi_contents_view") {

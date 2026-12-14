@@ -5,8 +5,9 @@
 #include <optional>
 #include <vector>
 
-#include "base/test/scoped_feature_list.h"
 #include "base/test/bind.h"
+#include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/overlay/automation_overlay_lane_observer.h"
@@ -20,6 +21,11 @@
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/shell/tutor_coach_overlay.h"
+#include "content/public/browser/render_frame_host.h"
+#endif
 
 namespace magican {
 
@@ -64,6 +70,53 @@ class AutomationOverlayBrowserTest : public InProcessBrowserTest {
 };
 
 namespace {
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
+                       TutorCoachStaysWithTheProducingDocument) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  const auto source = contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  shell::TutorCoachOverlay overlay(
+      base::BindLambdaForTesting([&] { return source; }));
+  std::vector<bool> marks;
+  auto observation = shell::ObserveTutorCoachMarks(base::BindLambdaForTesting(
+      [&](content::WebContents* marked, const shell::TutorCoachMark* mark) {
+        EXPECT_EQ(contents, marked);
+        if (mark) {
+          EXPECT_EQ(contents->GetPrimaryMainFrame(),
+                    mark->document.AsRenderFrameHostIfValid());
+        }
+        marks.push_back(mark != nullptr);
+      }));
+  shell::DrawPresentation presentation;
+  presentation.visible = true;
+  presentation.lesson_step = shell::LessonStepTarget{
+      .lesson_id = "lesson",
+      .execution_id = "execution",
+      .tab_revision = "first-document",
+      .producer_tab = tab->GetHandle().raw_value(),
+      .step_id = "step",
+      .step_index = 1,
+      .step_count = 1,
+      .title = "The target",
+      .instruction = "Try it here",
+      .element_rect = {10, 10, 80, 25},
+      .cursor_x = 30,
+      .cursor_y = 20,
+  };
+  EXPECT_TRUE(overlay.Acquire(presentation));
+  EXPECT_TRUE(overlay.Acquire(presentation));
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title2.html")));
+  EXPECT_FALSE(overlay.Acquire(presentation));
+  EXPECT_EQ((std::vector<bool>{true, false}), marks);
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest, DisplayFollowsDocument) {
   embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");

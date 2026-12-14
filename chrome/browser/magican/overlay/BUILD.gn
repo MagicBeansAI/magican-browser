@@ -70,6 +70,9 @@ source_set("browser_tests") {
     "//net:test_support",
     "//url",
   ]
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/shell:tutor_coach_overlay" ]
+  }
 }
 
 source_set("lane_observer") {
