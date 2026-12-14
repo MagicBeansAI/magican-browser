@@ -93,6 +93,7 @@
       margin: -17px 0 0 -17px;
       border-radius: 50%;
       border: 2px solid ${DRIVER.agent};
+      z-index: 2;
       pointer-events: none !important;
       animation: ovl-ring 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
@@ -254,19 +255,20 @@
     }
     const x = Math.max(0, Math.min(rect.x, innerWidth));
     const y = Math.max(0, Math.min(rect.y, innerHeight));
-    const {cursor, spotlight, host} = view;
+    const {cursor, spotlight, root} = view;
     cursor.removeAttribute('hidden');
     cursor.style.transform = `translate(${x}px, ${y}px)`;
     spotlight.hidden = action === 'move';
     if (action === 'click') {
-      // One ring per click, centred on the point; removed on its own
-      // animationend, with a timeout fallback if frames are dropped.
+      // One ring per click, centred on the point, inside the styled
+      // shadow root; removed on its own animationend, with a timeout
+      // fallback if frames are dropped.
       const ring = document.createElement('div');
       ring.className = 'ovl-ring';
       ring.style.left = `${x}px`;
       ring.style.top = `${y}px`;
       ring.addEventListener('animationend', () => ring.remove());
-      host.append(ring);
+      root.append(ring);
       setTimeout(() => ring.remove(), 700);
     }
     spotlight.dataset.phase = phase;
