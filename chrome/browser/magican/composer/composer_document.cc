@@ -1246,10 +1246,14 @@ bool ComposerDocument::IsCurrentStartupFloor() {
       !session->IsInteractive() || session->browser->IsDeleteScheduled()) {
     return false;
   }
+  // A bound Workspace window cannot use a profile-owned startup queue.
 #if BUILDFLAG(IS_MAC)
-  // The startup queue is profile-owned. A bound workspace window needs its
-  // own queue authority before it can use this path.
   if (startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+#elif BUILDFLAG(IS_LINUX)
+  const auto* init = BrowserInitState::From(session->browser.get());
+  if (!init || init->RequiresMagicanWorkspaceSession()) {
     return false;
   }
 #endif

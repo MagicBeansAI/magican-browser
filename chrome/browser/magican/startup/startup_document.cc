@@ -43,8 +43,11 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/browser_init_state.h"
 #endif
+
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 
 namespace magican::startup {
 namespace {
@@ -74,13 +77,18 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
   if (content::WebContents* contents =
           content::WebContents::FromRenderFrameHost(&frame)) {
     document.visible = contents->GetVisibility() == content::Visibility::VISIBLE;
-#if BUILDFLAG(IS_MAC)
     const auto* browser =
         GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-    // A hint fences out the profile-keyed bridge even while Workspace
-    // admission is unavailable. It does not grant the profile login.
+    // A Workspace hint fences out the profile-keyed bridge even while the
+    // platform cannot admit the window's own session.
+#if BUILDFLAG(IS_MAC)
     document.off_the_record |=
         browser && RequiresWorkspaceWindowSession(*browser);
+#elif BUILDFLAG(IS_LINUX)
+    if (browser) {
+      const auto* init = BrowserInitState::From(browser);
+      document.off_the_record |= !init || init->RequiresMagicanWorkspaceSession();
+    }
 #endif
   }
   document.navigation_id = frame.GetNavigationId();
