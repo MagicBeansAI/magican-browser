@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 
 #include <cmath>
+#include <memory>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -29,6 +30,7 @@
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/geometry/rect.h"
 #include "url/gurl.h"
 
 namespace magican::shell {
@@ -128,6 +130,77 @@ bool IsScrollKey(const blink::WebInputEvent& event) {
   }
 }
 
+bool MovesCoachViewport(const blink::WebInputEvent& event) {
+  switch (event.GetType()) {
+    case blink::WebInputEvent::Type::kMouseWheel:
+    case blink::WebInputEvent::Type::kGestureScrollBegin:
+    case blink::WebInputEvent::Type::kGestureScrollUpdate:
+    case blink::WebInputEvent::Type::kGesturePinchBegin:
+    case blink::WebInputEvent::Type::kGesturePinchUpdate:
+      return true;
+    default:
+      return IsScrollKey(event);
+  }
+}
+
+// The observation starts before the renderer request, including for the
+// first mark when no overlay is attached. It belongs to this sample only.
+class TutorViewportSample final
+    : public content::WebContentsObserver,
+      public content::RenderWidgetHost::InputEventObserver,
+      public content::RenderWidgetHostObserver {
+ public:
+  TutorViewportSample(content::WebContents& contents,
+                      content::RenderWidgetHost& widget)
+      : content::WebContentsObserver(&contents),
+        bounds_(contents.GetViewBounds()) {
+    input_.Observe(&widget);
+    widget_.Observe(&widget);
+  }
+
+  bool IsCurrent() const {
+    return !invalidated_ && web_contents() &&
+           web_contents()->GetViewBounds() == bounds_;
+  }
+
+ private:
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      invalidated_ = true;
+    }
+  }
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      invalidated_ = true;
+    }
+  }
+  void PrimaryMainFrameWasResized(bool width_changed) override {
+    invalidated_ = true;
+  }
+  void OnInputEvent(const content::RenderWidgetHost& host,
+                    const blink::WebInputEvent& event,
+                    InputEventSource source) override {
+    if (MovesCoachViewport(event)) {
+      invalidated_ = true;
+    }
+  }
+  void RenderWidgetHostDestroyed(content::RenderWidgetHost* widget) override {
+    invalidated_ = true;
+    input_.Reset();
+    widget_.Reset();
+  }
+  void WebContentsDestroyed() override { invalidated_ = true; }
+
+  const gfx::Rect bounds_;
+  bool invalidated_ = false;
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHost::InputEventObserver>
+      input_{this};
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHostObserver>
+      widget_{this};
+};
+
 }  // namespace
 
 bool IsTutorCoachProducer(content::WebContents& contents) {
@@ -207,11 +280,18 @@ void ResolveTutorCoachTarget(
     std::move(reply).Run(std::nullopt);
     return;
   }
+  auto* widget = frame.GetRenderWidgetHost();
+  if (!widget) {
+    std::move(reply).Run(std::nullopt);
+    return;
+  }
   const double zoom = content::HostZoomMap::GetZoomLevel(contents);
+  auto sample = std::make_unique<TutorViewportSample>(*contents, *widget);
   frame.ExecuteJavaScriptInIsolatedWorld(
       base::UTF8ToUTF16(base::StrCat({kResolveTutorTarget, "(", *quoted, ")"})),
       base::BindOnce(
           [](content::WeakDocumentPtr document, double zoom,
+             std::unique_ptr<TutorViewportSample> sample,
              base::OnceCallback<void(std::optional<DrawRect>)> reply,
              base::Value result) {
             auto* current = document.AsRenderFrameHostIfValid();
@@ -219,7 +299,8 @@ void ResolveTutorCoachTarget(
                 current ? content::WebContents::FromRenderFrameHost(current)
                         : nullptr;
             const auto* rect = result.GetIfDict();
-            if (!contents || !rect || !IsTutorCoachProducer(*contents) ||
+            if (!contents || !rect || !sample->IsCurrent() ||
+                !IsTutorCoachProducer(*contents) ||
                 contents->GetPrimaryMainFrame() != current ||
                 content::HostZoomMap::GetZoomLevel(contents) != zoom) {
               std::move(reply).Run(std::nullopt);
@@ -239,7 +320,8 @@ void ResolveTutorCoachTarget(
             std::move(reply).Run(
                 DrawRect{*x * scale, *y * scale, *w * scale, *h * scale});
           },
-          frame.GetWeakDocumentPtr(), zoom, std::move(reply)),
+          frame.GetWeakDocumentPtr(), zoom, std::move(sample),
+          std::move(reply)),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 

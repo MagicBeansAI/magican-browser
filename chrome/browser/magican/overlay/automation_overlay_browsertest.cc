@@ -111,6 +111,18 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
   shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
                                  "the Share button", ambiguous.GetCallback());
   EXPECT_FALSE(ambiguous.Take());
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('button + button').remove();"));
+  // The wheel arrives while the sample is in flight and before any overlay
+  // can be painted. Even this fixed-position target needs a fresh sample.
+  base::test::TestFuture<std::optional<shell::DrawRect>> stale;
+  shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
+                                 "the Share button", stale.GetCallback());
+  content::SimulateMouseWheelEvent(contents, gfx::Point(30, 30),
+                                   gfx::Vector2d(0, -120),
+                                   blink::WebMouseWheelEvent::kPhaseBegan);
+  EXPECT_FALSE(stale.Take());
 }
 
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
