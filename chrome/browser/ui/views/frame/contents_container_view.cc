@@ -204,8 +204,15 @@ class MagicanPageMarksView : public views::View,
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
     auto* contents = page_->web_contents();
-    if (!previous || !snapshot.driver || !IsDrawn() || !contents ||
-        contents->GetVisibility() != content::Visibility::VISIBLE) return;
+    // A peer snapshot carries authority and a name, but no pointer location.
+    // Never use its color as the outgoing mark at a local pointer position.
+    if (!previous || !snapshot.driver ||
+        previous == magican::wheel::WheelDriver::kPeer ||
+        snapshot.driver == magican::wheel::WheelDriver::kPeer ||
+        !IsDrawn() || !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE) {
+      return;
+    }
     const auto duration = magican::motion::DurationFor(
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
