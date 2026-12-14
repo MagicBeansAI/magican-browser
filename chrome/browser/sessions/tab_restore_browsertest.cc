@@ -2890,6 +2890,87 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreSplit) {
             tab_strip_model->GetTabAtIndex(2)->GetSplit().value());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
+                       ReopenSplitChecksBothWorkspaceReferences) {
+  for (const bool conflicting_reference : {false, true}) {
+    SCOPED_TRACE(conflicting_reference);
+    BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                     /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    auto* source = CreateBrowserWindow(std::move(params));
+    ASSERT_TRUE(source);
+    auto* source_state = BrowserInitState::From(source);
+    ASSERT_TRUE(source_state);
+    ASSERT_TRUE(source_state->RestoreImportedMagicanWorkspace(
+        {.principal = "owner",
+         .workspace_id = "review",
+         .sign_in_set_id = "personal",
+         .generation = "current"}));
+    const auto identity = source_state->magican_workspace_restore_identity();
+    ASSERT_TRUE(identity);
+
+    AddFileSchemeTabs(source, 3);
+    auto* strip = source->GetTabStripModel();
+    const int leading = strip->count() - 2;
+    strip->ActivateTabAt(leading);
+    strip->AddToNewSplit({leading + 1}, split_tabs::SplitTabVisualData(),
+                         split_tabs::SplitTabCreatedSource::kToolbarButton);
+    strip->CloseSelectedTabs();
+
+    auto* service =
+        TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
+    ASSERT_TRUE(service);
+    ASSERT_FALSE(service->entries().empty());
+    auto* entry = service->entries().front().get();
+    ASSERT_EQ(sessions::tab_restore::SPLIT, entry->type);
+    auto& split = static_cast<sessions::tab_restore::Split&>(*entry);
+    ASSERT_EQ(2u, split.tabs.size());
+    ASSERT_TRUE(split.tabs[1]->extra_data.contains(
+        BrowserInitState::kMagicanWorkspaceRestoreReferenceKey));
+    auto& leading_data = split.tabs[0]->extra_data;
+    leading_data.erase(BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+    if (conflicting_reference) {
+      leading_data[BrowserInitState::kMagicanWorkspaceKey] = "other";
+    } else {
+      leading_data.erase(BrowserInitState::kMagicanWorkspaceKey);
+    }
+
+    const auto window_count = GlobalBrowserCollection::GetInstance()->GetSize();
+    auto* personal_strip = browser()->GetTabStripModel();
+    const int personal_tab_count = personal_strip->count();
+    const auto personal_tab =
+        personal_strip->GetActiveWebContents()->GetWeakPtr();
+    ui_test_utils::BrowserCreatedObserver created;
+    const auto tabs =
+        service->RestoreEntryById(BrowserLiveTabContext::From(browser()),
+                                  split.id, WindowOpenDisposition::kCurrentTab);
+    ASSERT_TRUE(tabs);
+    ASSERT_EQ(2u, tabs->size());
+    ASSERT_EQ(window_count + 1,
+              GlobalBrowserCollection::GetInstance()->GetSize());
+    auto* reopened = created.Wait();
+    const auto* state = BrowserInitState::From(reopened);
+    ASSERT_TRUE(state);
+    EXPECT_TRUE(state->RequiresMagicanWorkspaceSession());
+    EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+    if (conflicting_reference) {
+      EXPECT_FALSE(state->magican_workspace_restore_identity());
+    } else {
+      EXPECT_EQ(state->magican_workspace_restore_identity(), identity);
+    }
+
+    auto* reopened_strip = reopened->GetTabStripModel();
+    ASSERT_EQ(2, reopened_strip->count());
+    const auto restored_split = reopened_strip->GetTabAtIndex(0)->GetSplit();
+    ASSERT_TRUE(restored_split);
+    EXPECT_EQ(reopened_strip->GetTabAtIndex(1)->GetSplit(), restored_split);
+    EXPECT_EQ(personal_strip->count(), personal_tab_count);
+    EXPECT_EQ(personal_strip->GetActiveWebContents(), personal_tab.get());
+  }
+}
+#endif
+
 // Close a pinned split view, then restore it. The tabs should come back as a
 // pinned split view.
 IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestorePinnedSplit) {

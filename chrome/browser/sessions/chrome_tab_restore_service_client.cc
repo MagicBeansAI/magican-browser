@@ -62,9 +62,10 @@ sessions::LiveTabContext* ChromeTabRestoreServiceClient::CreateLiveTabContext(
 sessions::LiveTabContext*
 ChromeTabRestoreServiceClient::ResolveScopedTabRestoreContext(
     sessions::LiveTabContext* candidate,
-    const sessions::tab_restore::Tab& tab) {
+    const sessions::tab_restore::Tab& tab,
+    const sessions::tab_restore::Tab* companion) {
   return BrowserLiveTabContext::ResolveWorkspaceTabRestore(profile_, candidate,
-                                                           tab);
+                                                           tab, companion);
 }
 #endif
 

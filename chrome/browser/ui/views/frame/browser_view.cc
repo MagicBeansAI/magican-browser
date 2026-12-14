@@ -442,6 +442,7 @@
 #include "ui/views/widget/widget.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/window/hit_test_utils.h"
+#include "url/origin.h"
 
 #if BUILDFLAG(IS_CHROMEOS)
 #include "ash/constants/ash_switches.h"
@@ -1396,6 +1397,13 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
               }
             },
             weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetListenToTabCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (view) {
+            view->StartListeningToActiveTab();
+          }
+        },
+        weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenReaderCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view) {
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
@@ -3634,6 +3642,80 @@ void BrowserView::OpenEverydayMagicEar() {
   }
 }
 
+bool BrowserView::StartListeningToActiveTab() {
+  if (!GetWidget() || !GetWidget()->IsActive()) {
+    return false;
+  }
+  auto* helper = ActiveNotifiersEar();
+  auto* contents = GetActiveWebContents();
+  if (!helper || !contents || !helper->CanStartTabAudioCapture()) {
+    return false;
+  }
+  const std::string origin =
+      url::Origin::Create(contents->GetLastCommittedURL()).Serialize();
+  if (tab_audio_disclosed_origins_.contains(origin)) {
+    ClearPendingTabAudioDisclosure();
+    return helper->StartTabAudioCapture();
+  }
+  // First use on this site in this window session: disclose in the native
+  // capture strip bound to this exact WebContents and document. The generic
+  // notifier entry never starts a first capture by itself.
+  pending_tab_audio_origin_ = origin;
+  pending_tab_audio_contents_ = contents;
+  pending_tab_audio_document_ =
+      contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  pending_tab_audio_navigation_id_ =
+      contents->GetPrimaryMainFrame()->GetNavigationId();
+  if (toolbar_) {
+    toolbar_->SetWheelCaptureDisclosure(
+        u"Listen to this tab?",
+        u"This tab's audio only. Notes go to the conversation, then to Notes",
+        base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
+                            weak_ptr_factory_.GetWeakPtr()),
+        base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
+                            weak_ptr_factory_.GetWeakPtr()));
+  }
+  return true;
+}
+
+void BrowserView::ConfirmPendingTabAudioDisclosure() {
+  auto* helper = ActiveNotifiersEar();
+  auto* contents = GetActiveWebContents();
+  const bool matches =
+      GetWidget() && GetWidget()->IsActive() && pending_tab_audio_origin_ &&
+      contents && helper &&
+      contents == pending_tab_audio_contents_ &&
+      pending_tab_audio_document_.AsRenderFrameHostIfValid() ==
+          contents->GetPrimaryMainFrame() &&
+      contents->GetPrimaryMainFrame()->GetNavigationId() ==
+          pending_tab_audio_navigation_id_ &&
+      helper->CanStartTabAudioCapture();
+  if (!matches) {
+    CancelPendingTabAudioDisclosure();
+    return;
+  }
+  const std::string confirmed = *pending_tab_audio_origin_;
+  ClearPendingTabAudioDisclosure();
+  tab_audio_disclosed_origins_.insert(confirmed);
+  helper->StartTabAudioCapture();
+  UpdateNotifiersCapture();
+}
+
+void BrowserView::CancelPendingTabAudioDisclosure() {
+  ClearPendingTabAudioDisclosure();
+  UpdateNotifiersCapture();
+}
+
+void BrowserView::ClearPendingTabAudioDisclosure() {
+  pending_tab_audio_origin_.reset();
+  pending_tab_audio_contents_ = nullptr;
+  pending_tab_audio_document_ = {};
+  pending_tab_audio_navigation_id_ = 0;
+  if (toolbar_) {
+    toolbar_->SetWheelCaptureControls(false, {}, {});
+  }
+}
+
 bool BrowserView::OpenEarNotifier() {
   // The Ear drop-down is mounted only while Ear listens or is paused on the
   // active tab; otherwise the caller opens the full-page Ear fallback.
@@ -4033,8 +4115,29 @@ void BrowserView::UpdateNotifiersCapture() {
     return;
   }
   auto* helper = ActiveNotifiersEar();
-  auto* service =
-      helper && helper->IsListening() ? helper->capture_service() : nullptr;
+  auto* owner = helper ? helper->capture_service() : nullptr;
+  notifiers_->SetEarAvailable(helper && helper->CanStartTabAudioCapture());
+  if (pending_tab_audio_origin_) {
+    auto* contents = GetActiveWebContents();
+    if (!contents || !helper || contents != pending_tab_audio_contents_ ||
+        pending_tab_audio_document_.AsRenderFrameHostIfValid() !=
+            contents->GetPrimaryMainFrame() ||
+        contents->GetPrimaryMainFrame()->GetNavigationId() !=
+            pending_tab_audio_navigation_id_) {
+      ClearPendingTabAudioDisclosure();
+    } else if (toolbar_) {
+      toolbar_->SetWheelCaptureDisclosure(
+          u"Listen to this tab?",
+          u"This tab's audio only. Notes go to the conversation, then to "
+          u"Notes",
+          base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
+                              weak_ptr_factory_.GetWeakPtr()),
+          base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
+                              weak_ptr_factory_.GetWeakPtr()));
+      return;
+    }
+  }
+  auto* service = helper && helper->IsListening() ? owner : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
   // The helper is the active tab's, so a listening Ear is on the tab the person
   // is looking at. A bound workspace needs its own live capture grant.
@@ -4089,7 +4192,8 @@ void BrowserView::UpdateNotifiersCapture() {
         auto* source = document.AsRenderFrameHostIfValid();
         auto* current_helper = view->ActiveNotifiersEar();
         if (!contents || !source || contents->GetPrimaryMainFrame() != source ||
-            contents->GetController().GetPendingEntry() || !current_helper ||
+            (!stopping && contents->GetController().GetPendingEntry()) ||
+            !current_helper ||
             current_helper->CaptureState(/*active_tab=*/true) != expected) {
           return;
         }

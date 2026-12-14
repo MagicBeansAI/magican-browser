@@ -188,7 +188,8 @@ class SESSIONS_EXPORT TabRestoreServiceHelper
                              WindowOpenDisposition disposition,
                              sessions::tab_restore::Type session_restore_type,
                              LiveTab** live_tab,
-                             bool is_restoring_group_or_window);
+                             bool is_restoring_group_or_window,
+                             const Tab* split_companion = nullptr);
 
   // This is a helper function for RestoreEntryById(). Restores a single entry
   // from the `window`. The entry to restore is denoted by `id` and can either

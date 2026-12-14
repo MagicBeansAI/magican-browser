@@ -2475,7 +2475,7 @@ void ComposerDocument::FinishPageContext(
     current_offers.emplace(
         id, OfferedContextTab{token, frame->GetWeakDocumentPtr(), url});
     other_tabs.push_back(mojom::ComposerContextTab::New(
-        token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
+        token, url.spec(), base::UTF16ToUTF8(source->GetTitle()), id));
   };
 
   // The floating panel has no browser tab strip. Its context menu offers the

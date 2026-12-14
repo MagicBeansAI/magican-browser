@@ -87,3 +87,31 @@ The made-frame posts ready after the enforced CSP violation from its
 The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
 from `chrome-untrusted:` is unverified. A player that sends no messages
 can play without providing playback signals.
+
+### Consented per-tab audio capture
+
+`BrowserView::StartListeningToActiveTab()` (from the This page or Ear
+drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
+then shows the first-use per-site disclosure in the native capture strip
+("This tab's audio only. Notes go to the conversation, then to Notes", with
+**Start listening** and **Cancel**) before starting one
+`TabAudioCaptureSession` on that origin in this window session. The session
+loops back only that WebContents' audio group through the Audio Service
+(`CreateLoopbackStream`, never desktop audio or ScreenCaptureKit, and without
+muting the tab), at 16 kHz mono PCM16, delivering chunks to the UI thread on
+its captured task runner. An audio interval fences PCM delivery and retiring
+the stream invalidates its outstanding factory reply. The engine session
+keeps its own lifetime through Pause and Resume. It starts a `capture: "client"` meeting session via
+`POST /api/magician/v2/meetings/listen` (refusing `reused` sessions owned by
+another tab) and pushes chunks to
+`POST /api/magician/v2/meetings/{id}/audio?channel=primary&seq=…`, which feeds
+the engine's meeting transcript sink. Start and Resume enforce the profile
+grant, No-AI tab/site rules, and the Everyday Magic denylist; revocation stops
+the tap even while paused. Pause drops queued audio and the partial PCM
+buffer. Stop works while a navigation is pending if the capture still belongs
+to the current document. Stop, cross-document navigation, tab discard/detach,
+and tab close end the stream and keep the start-and-cancel handshake alive
+until any in-flight `/listen` reply is answered and stopped. The tab's REC chip follows
+active recording (not paused state) and keeps its slot beside a competing
+driver, while the native capture strip and Ear notifier reflect the same
+`EmTabHelper` state.
