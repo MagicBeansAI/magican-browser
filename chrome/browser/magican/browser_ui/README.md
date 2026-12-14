@@ -140,3 +140,8 @@ until any in-flight `/listen` reply is answered and stopped. The tab's REC chip 
 active recording (not paused state) and keeps its slot beside a competing
 driver, while the native capture strip and Ear notifier reflect the same
 `EmTabHelper` state.
+
+The Personal Tutor Draw cue in a signed Workspace is presented by that
+window's Composer document. Each sample verifies the same live Workspace
+grant, tab and document. The cue remains a visual Stage lesson and has no
+route to the global HUD, Wheel grant or Tape.

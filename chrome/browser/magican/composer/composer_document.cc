@@ -566,6 +566,23 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   return std::nullopt;
 }
 
+std::optional<FeedAuthority> LiveTutorPageAuthority(
+    BrowserWindowInterface& window) {
+#if BUILDFLAG(IS_MAC)
+  return LiveFeedAuthority(window);
+#else
+  const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  auto grant = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (!grant || !scope) {
+    return std::nullopt;
+  }
+  return FeedAuthority{.grant = std::move(*grant),
+                       .principal = std::move(scope->principal),
+                       .workspace = std::move(scope->workspace)};
+#endif
+}
+
 #if BUILDFLAG(IS_MAC)
 // The floating panel is signed in with its profile's grant. That grant's
 // verified scope is the panel's own identity, whatever window is in front.
@@ -1148,8 +1165,14 @@ class ComposerDocument final
   std::optional<FeedAuthority> runs_attention_authority_;
   std::optional<shell::TutorPageCoach> tutor_page_coach_;
   content::WeakDocumentPtr tutor_page_coach_document_;
-  std::optional<std::string> tutor_page_coach_grant_;
-  std::optional<startup::Scope> tutor_page_coach_scope_;
+  std::optional<FeedAuthority> tutor_page_coach_authority_;
+#if BUILDFLAG(IS_MAC)
+  // A bound Workspace paints its own Stage cue. This session has no HUD or
+  // Wheel callback and cannot publish the cue to another profile's Tape.
+  std::unique_ptr<shell::TutorCoachOverlay> workspace_coach_overlay_;
+  std::unique_ptr<shell::DecliningDrawTutorEngine> workspace_coach_engine_;
+  std::unique_ptr<shell::DrawTutorSession> workspace_coach_session_;
+#endif
   base::OneShotTimer tutor_page_coach_expiry_;
   base::RepeatingTimer tutor_page_coach_sampler_;
   uint64_t tutor_page_coach_generation_ = 0;
@@ -2036,16 +2059,13 @@ void ComposerDocument::ReadTutorPageDigest(const std::string& tab_revision,
   if (!session || session->IsPanel() || !session->IsInteractive() ||
       mode_ != mojom::ComposerMode::kTeach ||
       tab_revision != tab_revision_.ToString() ||
-      !shell::HasTutorPageCoachPublisher() || !source ||
+      !shell::HasTutorPageCoachPublisher() || !source || !session->browser ||
       !shell::IsTutorCoachProducer(*source)) {
     std::move(reply).Run(std::string());
     return;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
   const GURL page = source->GetLastCommittedURL().GetWithoutRef();
-  if (!startup_session.SessionAuthority(key) ||
-      !startup_session.VerifiedScope(key) || page.has_username() ||
+  if (!LiveTutorPageAuthority(*session->browser) || page.has_username() ||
       page.has_password() || page.spec().size() > 4096) {
     std::move(reply).Run(std::string());
     return;
@@ -2069,19 +2089,15 @@ void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
     StopTutorPageCoach();
     return;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
-  auto grant = startup_session.SessionAuthority(key);
-  auto scope = startup_session.VerifiedScope(key);
-  if (!grant || !scope) {
+  auto authority = LiveTutorPageAuthority(*session->browser);
+  if (!authority) {
     StopTutorPageCoach();
     return;
   }
   if (tutor_page_coach_ != cue || TutorPageCoachSource() != source) {
     StopTutorPageCoach();
     tutor_page_coach_ = std::move(cue);
-    tutor_page_coach_grant_ = std::move(grant);
-    tutor_page_coach_scope_ = std::move(scope);
+    tutor_page_coach_authority_ = std::move(authority);
     tutor_page_coach_document_ =
         source->GetPrimaryMainFrame()->GetWeakDocumentPtr();
     tutor_page_coach_sampler_.Start(FROM_HERE, base::Milliseconds(750), this,
@@ -2106,10 +2122,9 @@ content::WebContents* ComposerDocument::TutorPageCoachSource() {
           tutor_page_coach_document_.AsRenderFrameHostIfValid()) {
     return nullptr;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
-  return startup_session.SessionAuthority(key) == tutor_page_coach_grant_ &&
-                 startup_session.VerifiedScope(key) == tutor_page_coach_scope_
+  return tutor_page_coach_authority_ &&
+                 LiveTutorPageAuthority(*session->browser) ==
+                     tutor_page_coach_authority_
              ? source
              : nullptr;
 }
@@ -2150,6 +2165,35 @@ void ComposerDocument::OnTutorPageCoachSample(
   step.element_rect = *rect;
   step.cursor_x = rect->x + rect->width / 2;
   step.cursor_y = rect->y + rect->height / 2;
+#if BUILDFLAG(IS_MAC)
+  if (tutor_page_coach_authority_->workspace_session) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
+    if (!tab || !step.execution_id.empty()) {
+      ClearTutorPageCoachMark();
+      return;
+    }
+    if (!workspace_coach_session_) {
+      workspace_coach_overlay_ =
+          std::make_unique<shell::TutorCoachOverlay>(base::BindRepeating(
+              [](base::WeakPtr<ComposerDocument> self) {
+                return self && self->TutorPageCoachSource()
+                           ? self->tutor_page_coach_document_
+                           : content::WeakDocumentPtr();
+              },
+              weak_factory_.GetWeakPtr()));
+      workspace_coach_engine_ =
+          std::make_unique<shell::DecliningDrawTutorEngine>();
+      workspace_coach_session_ = std::make_unique<shell::DrawTutorSession>(
+          workspace_coach_overlay_.get(), workspace_coach_engine_.get());
+    }
+    step.producer_tab = tab->GetHandle().raw_value();
+    if (workspace_coach_session_->ShowLessonStep(std::move(step)) !=
+        shell::DrawTutorResult::kOk) {
+      ClearTutorPageCoachMark();
+    }
+    return;
+  }
+#endif
   if (shell::PublishTutorPageCoach(*source, std::move(step))) {
     tutor_page_coach_painted_ = true;
   } else {
@@ -2158,6 +2202,11 @@ void ComposerDocument::OnTutorPageCoachSample(
 }
 
 void ComposerDocument::ClearTutorPageCoachMark() {
+#if BUILDFLAG(IS_MAC)
+  workspace_coach_session_.reset();
+  workspace_coach_engine_.reset();
+  workspace_coach_overlay_.reset();
+#endif
   if (tutor_page_coach_painted_) {
     shell::RetireTutorPageCoach(tutor_page_coach_->step);
     tutor_page_coach_painted_ = false;
@@ -2171,8 +2220,7 @@ void ComposerDocument::StopTutorPageCoach() {
   ClearTutorPageCoachMark();
   tutor_page_coach_.reset();
   tutor_page_coach_document_ = {};
-  tutor_page_coach_grant_.reset();
-  tutor_page_coach_scope_.reset();
+  tutor_page_coach_authority_.reset();
   tutor_page_coach_pending_ = false;
 }
 

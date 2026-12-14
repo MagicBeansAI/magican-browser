@@ -15,7 +15,11 @@
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#endif
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -208,11 +212,22 @@ bool IsTutorCoachProducer(content::WebContents& contents) {
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   const auto* owner = window ? BrowserInitState::From(window) : nullptr;
   auto* frame = contents.GetPrimaryMainFrame();
-  return tab && window && window->IsActive() &&
+  if (!owner || !window) {
+    return false;
+  }
+  if (owner->RequiresMagicanWorkspaceSession()) {
+#if BUILDFLAG(IS_MAC)
+    if (!startup::WorkspaceSessionForWindow(*window)) {
+      return false;
+    }
+#else
+    return false;
+#endif
+  }
+  return tab && window->IsActive() &&
          tab->GetContents() == &contents && tab->IsActivated() &&
-         tab->IsInNormalWindow() && owner &&
-         !contents.GetBrowserContext()->IsOffTheRecord() &&
-         !owner->RequiresMagicanWorkspaceSession() && frame &&
+         tab->IsInNormalWindow() &&
+         !contents.GetBrowserContext()->IsOffTheRecord() && frame &&
          frame->IsActive() && !frame->IsErrorDocument() &&
          !NoAiTab(&contents) &&
          frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
