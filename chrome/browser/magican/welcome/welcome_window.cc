@@ -580,7 +580,8 @@ void MaybeShowWelcomeOnStartup(Profile& profile,
                                bool allow_dev_preview) {
   if (CanShow(profile, command_line) && AllowsWelcomeOnStartup(command_line) &&
       !DevUrl(command_line)) {
-    PrepareBrandUpdate(*profile.GetPrefs(), version_info::GetVersionNumber());
+    PrepareBrandUpdate(*profile.GetPrefs(), version_info::GetVersionNumber(),
+                       version_info::GetLastChange());
   }
   if (!ShouldShowWelcomeOnStartup(profile, command_line, allow_dev_preview)) {
     return;
