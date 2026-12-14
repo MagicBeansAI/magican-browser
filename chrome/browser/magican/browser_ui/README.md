@@ -1,5 +1,10 @@
 # Packaged unified-ui
 
+Welcome's code check stays local. The verified result for each selected
+sign-in set is reused only for the same confirmed profile and principal in
+the same live pairing. A new pairing clears the staged codes. Joining
+without a matching verified code still enrolls for Magican-only access.
+
 Run `npm run build:browser` in Magician's `ui/unified-ui/` directory. Set the
 fork GN argument to its staged output before generating the browser build.
 
@@ -162,3 +167,15 @@ The Personal Tutor Draw cue in a signed Workspace is presented by that
 window's Composer document. Each sample verifies the same live Workspace
 grant, tab and document. The cue remains a visual Stage lesson and has no
 route to the global HUD, Wheel grant or Tape.
+
+A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
+only after the new window grant verifies the current Workspace generation,
+sign-in set and this Mac's membership. Older engines that omit the roster ID
+still need the matching generation on both the Workspace and sync profile.
+
+For a fresh signed-out set, Devices & sync shows “Sign in again on this Mac.”
+Before the sync transport starts, the status-only response requires the
+fresh-apply preference and the exact sync profile from the authenticated
+Workspace roster. The pending status exposes no sync types or actions.
+The verified live-status path carries the same cue until the native
+passphrase service confirms the first apply.

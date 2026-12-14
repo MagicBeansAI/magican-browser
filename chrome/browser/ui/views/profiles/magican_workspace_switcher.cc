@@ -755,68 +755,23 @@ void CreateWorkspaceWindow(
           new_sign_in_set, std::move(prepare), std::move(should_activate)));
 }
 
-// The sync profile the engine bound to this fresh sign-in set, if exactly one.
-// Blocking: called on a worker thread. The roster's rows do not carry the
-// sync-profile identity (the engine roster payload grows it in a sibling
-// slice), so the fresh-create path asks the same owner status the scoped
-// Settings sync page reads (settings_ui_service.cc ReadLocalSyncProfile) and
-// matches the profile whose sign_in_binding names this workspace's set and
-// generation. The comparison is the same two-sided proof the Settings tab
-// applies (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
-// the engine's current binding_target and the row's sign_in_binding must both
-// name this workspace's set and generation, so a row left over from a
-// previous workspace generation is not selected. StageFreshSetSync applies
-// through this Mac's local loopback route, so the chosen row must also list
-// "local" in its members — the membership ReadLocalSyncProfile verifies.
-// Zero or more than one match fails closed: an ambiguous or absent binding
-// is not a sync identity.
+// Blocking. Read fresh owner status through the exact Workspace window
+// session before applying its roster's sync identity to this Mac.
 std::string ResolveFreshSetSyncProfile(
     const startup::WorkspaceWindowSession& session) {
   const auto reply = session.Request(
       "GET", "/api/magician/v2/settings/browser-sync", {});
   if (!reply || reply->status != 200) {
-    return std::string();
+    return {};
   }
   const auto result =
       base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  const auto* profiles = result ? result->FindList("profiles") : nullptr;
-  if (!profiles) {
-    return std::string();
-  }
-  const auto& workspace = session.workspace();
-  const auto binding_matches = [&workspace](const base::DictValue* binding) {
-    if (!binding) {
-      return false;
-    }
-    const auto* set = binding->FindString("sign_in_set");
-    const auto* generation = binding->FindString("workspace_generation");
-    return set && *set == workspace.sign_in_set && generation &&
-           *generation == workspace.generation;
-  };
-  if (!binding_matches(result->FindDict("binding_target"))) {
-    return std::string();
-  }
-  std::string resolved;
-  for (const auto& value : *profiles) {
-    const auto* profile = value.GetIfDict();
-    const auto* id = profile ? profile->FindString("id") : nullptr;
-    if (!id || !binding_matches(profile->FindDict("sign_in_binding"))) {
-      continue;
-    }
-    const auto* members = profile->FindList("members");
-    const bool local_member =
-        members && std::ranges::any_of(*members, [](const base::Value& entry) {
-          const auto* member = entry.GetIfDict();
-          const auto* name = member ? member->FindString("member") : nullptr;
-          return name && *name == "local";
-        });
-    if (!local_member || !resolved.empty() ||
-        !sync::IsValidSyncProfileId(*id)) {
-      return std::string();
-    }
-    resolved = *id;
-  }
-  return resolved;
+  auto profile_id =
+      result ? startup::FreshSetRecoveryProfile(session.workspace(), *result)
+             : std::nullopt;
+  return profile_id && sync::IsValidSyncProfileId(*profile_id)
+             ? std::move(*profile_id)
+             : std::string();
 }
 
 // Record on a fresh sign-in set that it was created from the engine's synced

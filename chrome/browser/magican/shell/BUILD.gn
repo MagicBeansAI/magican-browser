@@ -178,6 +178,7 @@ source_set("shell") {
     "magican_quick_box.h",
     "magican_quick_box_navigation_throttle.cc",
     "magican_quick_box_navigation_throttle.h",
+    "linux_portal_shortcut.h",
     "magican_shell_controller.cc",
     "magican_shell_controller.h",
     "magican_shell_features.cc",
@@ -319,7 +320,10 @@ source_set("unit_tests") {
   }
   if (is_linux) {
     # The launch hook's queue and the profile gate (P7-linux L12).
-    sources += [ "magican_os_url_hook_unittest.cc" ]
+    sources += [
+      "linux_portal_shortcut_unittest.cc",
+      "magican_os_url_hook_unittest.cc",
+    ]
     deps += [ ":os_url_hook" ]
   }
 }
