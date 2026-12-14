@@ -385,6 +385,7 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<HotkeyRegistrar> voice_note_registrar_;
   ui::Accelerator voice_note_chord_;
   bool voice_note_dictating_ = false;
+  bool voice_note_conflict_ = false;
 
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
       profile_manager_observation_{this};

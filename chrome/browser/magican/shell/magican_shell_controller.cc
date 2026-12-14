@@ -1095,6 +1095,7 @@ void MagicanShellController::ApplySavedVoiceChords(
   if (!voice_note || voice_note->IsEmpty()) {
     voice_note_registrar_.reset();
     voice_note_chord_ = ui::Accelerator();
+    voice_note_conflict_ = false;
     return;
   }
   if (voice_note_registrar_ && voice_note_registrar_->registered() &&
@@ -1108,10 +1109,12 @@ void MagicanShellController::ApplySavedVoiceChords(
   if (next->registered()) {
     voice_note_chord_ = *voice_note;
     voice_note_registrar_ = std::move(next);
+    voice_note_conflict_ = false;
+  } else {
+    // Keep the still-live previous registration (if any) and record the
+    // refusal so the mapping can surface the conflict.
+    voice_note_conflict_ = true;
   }
-  // A chord that fails to register (in use elsewhere) leaves the
-  // previous registration untouched; the mapping's conflict note tells
-  // the reader.
 }
 
 void MagicanShellController::OnVoiceNoteChord() {
@@ -1161,7 +1164,8 @@ void MagicanShellController::AddVoiceChordMapping(
     mapping.Set(
         "voice_note_binding",
         base::UTF16ToUTF8(voice_note_chord_.GetShortcutText()));
-  } else if (!voice_note_chord_.IsEmpty()) {
+  }
+  if (voice_note_conflict_) {
     mapping.Set("voice_note_note", "Shortcut in use by another app");
   }
   // The live hold-to-talk chord registers with the bar gesture channel
