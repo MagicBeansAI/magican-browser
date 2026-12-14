@@ -334,9 +334,11 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
 // positive re-read that no longer matches (rolled grant revision, changed
 // package/surface); kInactive is the engine's typed unavailable reply, an
 // authoritative "no active surface and grant" (revoked grant or quarantined
-// installation). Both retire the tab. kUnknown is a transport failure or an
-// unrecognized reply: it deliberately never closes the tab, which is left
-// to the error-page retirement in DidFinishNavigation.
+// installation). Both retire the tab. kUnknown is a transport failure, the
+// engine's typed app_native_launch_store_error (scoped-storage read failure,
+// launch state indeterminate), or an unrecognized reply: it deliberately
+// never closes the tab, which is left to the error-page retirement in
+// DidFinishNavigation.
 enum class LaunchDrift { kNone, kDrifted, kInactive, kUnknown };
 
 LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
@@ -353,9 +355,17 @@ LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
             ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
             : std::nullopt;
     const auto* error = body ? body->FindString("error") : nullptr;
-    return error && *error == "app_native_launch_unavailable"
-               ? LaunchDrift::kInactive
-               : LaunchDrift::kUnknown;
+    if (!error) {
+      return LaunchDrift::kUnknown;
+    }
+    // app_native_launch_store_error is the engine's typed scoped-storage
+    // read failure: the launch state is indeterminate, so it must never
+    // read as authoritative revocation. Only the unavailable code may.
+    if (*error == "app_native_launch_store_error") {
+      return LaunchDrift::kUnknown;
+    }
+    return *error == "app_native_launch_unavailable" ? LaunchDrift::kInactive
+                                                     : LaunchDrift::kUnknown;
   }
   const auto fresh = ParseLaunchReply(
       launch.installation_id, launch.app_route,
