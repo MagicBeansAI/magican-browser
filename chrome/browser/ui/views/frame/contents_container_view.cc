@@ -206,12 +206,6 @@ class MagicanPageMarksView : public views::View,
     }
   }
 
-  void StopHandoff() {
-    handoff_.Stop();
-    handoff_moment_.RunAndReset();
-    outgoing_driver_.reset();
-  }
-
   void OnMark(content::WebContents* source,
               const magican::AutomationPageMark* mark) {
     if (!source || source != page_->web_contents()) {
@@ -367,6 +361,12 @@ class MagicanPageMarksView : public views::View,
       outgoing_driver_.reset();
     }
     SchedulePaint();
+  }
+
+  void StopHandoff() {
+    handoff_.Stop();
+    handoff_moment_.RunAndReset();
+    outgoing_driver_.reset();
   }
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
