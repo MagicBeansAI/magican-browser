@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
+#include "chrome/browser/ui/views/side_panel/magican/retired_host_column.h"
 
 #include <optional>
 #include <string>
@@ -16,6 +17,9 @@
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/views/view.h"
 #include "url/gurl.h"
 
 namespace {
@@ -349,6 +353,42 @@ TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
             magican::MagicanPanelDocumentPath(true));
   EXPECT_EQ(std::string_view("/side-panel"),
             magican::MagicanPanelDocumentPath(false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
+  EXPECT_TRUE(MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, false));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredHostClearsPreviousToolBounds) {
+  constexpr gfx::Rect kBookmarks(800, 80, 360, 640);
+  constexpr gfx::Size kPanelMinimum(360, 200);
+  views::View panel;
+  views::View animation_content;
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  animation_content.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  EXPECT_EQ(kBookmarks, panel.bounds());
+  EXPECT_EQ(kBookmarks, animation_content.bounds());
+  EXPECT_EQ(kPanelMinimum, RetiredHostPanelMinimum(false, kPanelMinimum));
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(true, panel.bounds()));
+  animation_content.SetBoundsRect(
+      RetiredHostPanelBounds(true, animation_content.bounds()));
+  EXPECT_TRUE(panel.bounds().IsEmpty());
+  EXPECT_TRUE(animation_content.bounds().IsEmpty());
+  EXPECT_TRUE(RetiredHostPanelMinimum(true, kPanelMinimum).IsEmpty());
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  animation_content.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  EXPECT_EQ(kBookmarks, panel.bounds());
+  EXPECT_EQ(kBookmarks, animation_content.bounds());
+  EXPECT_EQ(kPanelMinimum, RetiredHostPanelMinimum(false, kPanelMinimum));
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
