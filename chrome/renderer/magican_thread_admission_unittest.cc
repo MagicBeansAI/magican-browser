@@ -4,8 +4,10 @@
 
 #include "chrome/renderer/magican_thread_admission.h"
 
+#include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
@@ -13,12 +15,28 @@
 namespace magican {
 namespace {
 
-TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadDocument) {
+TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadWithTheFloorOff) {
+  base::test::ScopedFeatureList features;
+  features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
   EXPECT_TRUE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread")));
   EXPECT_TRUE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+TEST(MagicanThreadAdmissionTest, ThePackagedFloorRetiresTheThreadBinding) {
+  base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
+  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
+      chrome_untrusted_authority;
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
+  EXPECT_TRUE(IsAdmittedThreadDocument(
+      GURL("http://127.0.0.1:3002/side-panel/thread")));
+}
+#endif
 
 TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
   EXPECT_TRUE(
