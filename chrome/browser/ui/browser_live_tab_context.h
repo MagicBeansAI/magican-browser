@@ -131,7 +131,8 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
   static sessions::LiveTabContext* ResolveWorkspaceTabRestore(
       Profile* profile,
       sessions::LiveTabContext* candidate,
-      const sessions::tab_restore::Tab& tab);
+      const sessions::tab_restore::Tab& tab,
+      const sessions::tab_restore::Tab* companion);
 #endif
 
   // see browser::FindBrowserForWebContents
