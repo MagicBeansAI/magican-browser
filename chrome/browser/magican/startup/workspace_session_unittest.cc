@@ -14,6 +14,40 @@
 namespace magican::startup {
 namespace {
 
+TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
+  auto roster = base::JSONReader::ReadDict(R"json({
+    "principal": "owner",
+    "workspace": "work",
+    "devices": [
+      {"principal":"owner","workspace":"work","device_id":"mac",
+       "client_kind":"desktop","label":"Studio Mac","last_seen_ms":1760000000123,
+       "capabilities":["edge_client"],"peer_key":"identity"},
+      {"principal":"owner","workspace":"home","device_id":"mac",
+       "client_kind":"desktop","label":"Other workspace"},
+      {"principal":"other","workspace":"work","device_id":"guest",
+       "client_kind":"desktop","label":"Guest Mac"},
+      {"principal":"owner","workspace":"work","device_id":"phone",
+       "client_kind":"ios","label":"Phone"},
+      {"principal":"owner","workspace":"work","device_id":"quiet",
+       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null}
+    ]
+  })json",
+                                           base::JSON_PARSE_RFC);
+  ASSERT_TRUE(roster);
+  const Scope work{"owner", "work"};
+  auto installs = ProjectCircleInstallRows(*roster, work);
+  ASSERT_TRUE(installs);
+  auto expected = base::JSONReader::ReadList(R"json([
+    {"client_kind":"desktop","device_id":"mac","label":"Studio Mac",
+     "last_seen_ms":1760000000123},
+    {"client_kind":"desktop","device_id":"quiet","label":"Quiet Mac"}
+  ])json",
+                                             base::JSON_PARSE_RFC);
+  ASSERT_TRUE(expected);
+  EXPECT_EQ(*installs, *expected);
+  EXPECT_FALSE(ProjectCircleInstallRows(*roster, Scope{"owner", "home"}));
+}
+
 WorkspaceRoster MigrationRoster() {
   WorkspaceRoster roster;
   roster.rows = {
