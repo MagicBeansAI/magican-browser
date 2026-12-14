@@ -623,10 +623,12 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
             [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
                content::WebContents& source,
                content::RenderFrameHost* selection_frame,
-               bool require_selection) {
+               bool require_selection,
+               const std::string& draft_prompt) {
               return coordinator &&
                      coordinator->MaybeOpenThreadFromAsk(
-                         source, selection_frame, require_selection);
+                         source, selection_frame, require_selection,
+                         draft_prompt);
             },
             weak_factory_.GetWeakPtr()));
   }
@@ -1976,15 +1978,19 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
 bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
     content::WebContents& source,
     content::RenderFrameHost* selection_frame,
-    bool require_selection) {
+    bool require_selection,
+    const std::string& draft_prompt) {
   // The Ask always routes to the Composer floor, never to the retired
   // side-panel Thread document.
-  if (!ThreadBindingEnabled() || !magican::CanCaptureThreadBinding(source)) {
+  if (!ThreadBindingEnabled() || draft_prompt.size() > 512 ||
+      draft_prompt.find('\0') != std::string::npos ||
+      !magican::CanCaptureThreadBinding(source)) {
     return false;
   }
   ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
   pending_ask_request_ = action;
+  pending_ask_draft_prompt_ = draft_prompt;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
       /*keep_on_tab_switch=*/true,
@@ -2015,7 +2021,7 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
   }
   auto* source = pending_ask_capture_->data->SourceIfCurrent();
   magican::composer::OfferCapturedAsk(
-      *browser_, *source, action,
+      *browser_, *source, action, pending_ask_draft_prompt_,
       base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
                      weak_factory_.GetWeakPtr(), action));
   NotifyThreadBindingChanged();
@@ -2041,6 +2047,7 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
 
 void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
   pending_ask_capture_.reset();
+  pending_ask_draft_prompt_.clear();
   pending_ask_request_.reset();
   offered_floor_ask_.reset();
 }

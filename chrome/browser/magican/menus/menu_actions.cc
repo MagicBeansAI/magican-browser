@@ -179,7 +179,9 @@ void RunSelectionAssist(MenuClick click,
 // Store, capture feature off); the Thread Ask's floor route no-ops the same
 // way, and the panel is not a fallback once the floor owns the Ask.
 bool RouteAskToFloor(const MenuClick& click,
-                     content::RenderFrameHost* selection_frame) {
+                     content::RenderFrameHost* selection_frame,
+                     bool require_selection = false,
+                     std::string draft_prompt = {}) {
   if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
     return false;
   }
@@ -187,8 +189,8 @@ bool RouteAskToFloor(const MenuClick& click,
   auto* contents =
       document ? content::WebContents::FromRenderFrameHost(document) : nullptr;
   if (contents) {
-    ThreadAskHandler::TryOpen(contents, selection_frame,
-                              /*require_selection=*/false);
+    ThreadAskHandler::TryOpen(contents, selection_frame, require_selection,
+                              draft_prompt);
   }
   return true;
 }
@@ -337,11 +339,44 @@ void RunAskAboutPage(MenuClick click, bool open_menu) {
   PostMenuOpen(std::move(*payload), *frame);
 }
 
+const char* WritingActionDraftPrompt(std::string_view action_id) {
+  if (action_id == "summarize") {
+    return "Summarize this selection";
+  }
+  if (action_id == "summarize_page") {
+    return "Summarize this page";
+  }
+  if (action_id == "rewrite") {
+    return "Rewrite this selection";
+  }
+  if (action_id == "shorten") {
+    return "Shorten this selection";
+  }
+  if (action_id == "clarify") {
+    return "Clarify this selection";
+  }
+  if (action_id == "draft_reply") {
+    return "Draft a reply to this selection";
+  }
+  return "";
+}
+
 void RunMenuWritingAction(MenuClick click,
                           content::GlobalRenderFrameHostId frame,
                           std::string action_id,
                           bool page) {
   if (action_id.empty()) {
+    return;
+  }
+  // On the packaged floor, Summarize, Rewrite, Shorten, Clarify, Reply and
+  // Summarize page hand their exact reviewed prompt and captured page or
+  // selection to the one Composer bar instead of opening the separate
+  // desktop Assist panel. Selection-only commands require a live selection;
+  // the Assist catalog actionId path below remains only on explicit legacy
+  // hosts.
+  if (RouteAskToFloor(
+          click, page ? nullptr : click.document.AsRenderFrameHostIfValid(),
+          /*require_selection=*/!page, WritingActionDraftPrompt(action_id))) {
     return;
   }
   if (page) {

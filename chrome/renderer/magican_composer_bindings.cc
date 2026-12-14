@@ -1370,15 +1370,20 @@ void ComposerBindings::OnCapturedAsk(
     const std::string& tab_revision,
     const std::string& principal,
     const std::string& workspace,
-    int64_t expires_at_ms) {
-  Call(listener_, "capturedAsk",
-       base::Value(base::DictValue()
-                       .Set("requestId", request_id)
-                       .Set("tabRevision", tab_revision)
-                       .Set("scope", base::DictValue()
-                                         .Set("principal", principal)
-                                         .Set("workspace", workspace))
-                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+    int64_t expires_at_ms,
+    const std::string& draft_prompt) {
+  base::DictValue payload =
+      base::DictValue()
+          .Set("requestId", request_id)
+          .Set("tabRevision", tab_revision)
+          .Set("scope", base::DictValue()
+                            .Set("principal", principal)
+                            .Set("workspace", workspace))
+          .Set("expiresAt", static_cast<double>(expires_at_ms));
+  if (!draft_prompt.empty()) {
+    payload.Set("draftPrompt", draft_prompt);
+  }
+  Call(listener_, "capturedAsk", base::Value(std::move(payload)));
 }
 
 void ComposerBindings::OnLoomConversation(

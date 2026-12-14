@@ -384,7 +384,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RemoveDeliveredThreadAction(uint64_t generation);
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
-                              bool require_selection);
+                              bool require_selection,
+                              const std::string& draft_prompt);
   void AcceptThreadCapture(
       uint64_t action,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
@@ -420,6 +421,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The one-shot Ask belongs to its captured document, independently of the
   // binding currently shown for that tab.
   scoped_refptr<RetainedThreadCapture> pending_ask_capture_;
+  std::string pending_ask_draft_prompt_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
   uint64_t thread_action_ = 0;

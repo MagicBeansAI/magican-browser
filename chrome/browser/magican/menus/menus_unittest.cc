@@ -562,6 +562,20 @@ TEST(MagicanMenusTest, SelectionProbeRejectsASecureOrFailedAnswer) {
   EXPECT_FALSE(SelectionProbeAdmits(true, true, true, false, false));
 }
 
+TEST(MagicanMenusTest, WritingActionDraftPromptCoversEveryMenuCommand) {
+  EXPECT_STREQ(WritingActionDraftPrompt("summarize"),
+               "Summarize this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("summarize_page"),
+               "Summarize this page");
+  EXPECT_STREQ(WritingActionDraftPrompt("rewrite"), "Rewrite this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("shorten"), "Shorten this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("clarify"), "Clarify this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("draft_reply"),
+               "Draft a reply to this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt(""), "");
+  EXPECT_STREQ(WritingActionDraftPrompt("unknown"), "");
+}
+
 class RecordsCommands : public ui::SimpleMenuModel::Delegate {
  public:
   void ExecuteCommand(int /*command_id*/, int /*event_flags*/) override {}

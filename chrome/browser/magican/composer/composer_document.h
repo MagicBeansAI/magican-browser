@@ -164,6 +164,7 @@ void ReplyToFeedConversation(content::RenderFrameHost& source,
 void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
+                      const std::string& draft_prompt,
                       base::OnceCallback<void(bool)> reply);
 // AU1.language.DL34: hand a typed omnibox Do or Teach prompt to this
 // window's Composer floor as a reviewed draft. Never submits a run.
