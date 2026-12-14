@@ -115,6 +115,7 @@ if (is_mac) {
       "//chrome/browser/magican/everyday_magic",
       "//chrome/browser/magican/settings:core",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:magican_features",

@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -26,6 +27,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "ui/base/base_window.h"
 #endif
@@ -118,6 +120,10 @@ std::optional<SettingsSurface> GetDocumentSurface(
   }
   if (IsLoomHandoffPage(frame)) {
     return SettingsSurface::kLoomHandoff;
+  }
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+      IsPackagedWorkspaceIdentityFrame(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
   }
   return std::nullopt;
 #else
@@ -293,6 +299,7 @@ class ServerSettingsDocument final
     if (surface == SettingsSurface::kWorkspaceMenu ||
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
+        surface == SettingsSurface::kWorkspaceIdentityOnly ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
@@ -310,12 +317,16 @@ class ServerSettingsDocument final
     const bool settings = allowed && CanUseServerSettings(render_frame_host());
 #if BUILDFLAG(IS_MAC)
     const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+    const bool workspace_identity_only =
+        settings && GetDocumentSurface(render_frame_host()) ==
+                        SettingsSurface::kWorkspaceIdentityOnly;
 #else
     const bool wake_inventory = false;
+    const bool workspace_identity_only = false;
 #endif
     settings_admitted_ |= settings;
     wake_inventory_admitted_ |= wake_inventory;
-    std::move(reply).Run(settings, wake_inventory);
+    std::move(reply).Run(settings, wake_inventory, workspace_identity_only);
   }
 
   void Invoke(const std::string& command,
@@ -350,6 +361,15 @@ class ServerSettingsDocument final
       return;
     }
     const auto source = GetDocumentSurface(render_frame_host());
+    if (command == "workspaceIdentity" && args->empty()) {
+      std::move(finish).Run(ReadPackagedWorkspaceIdentity(render_frame_host()));
+      return;
+    }
+    if (source == SettingsSurface::kWorkspaceIdentityOnly) {
+      std::move(finish).Run(
+          SettingsUiError("Only workspace identity is available"));
+      return;
+    }
     if (source == SettingsSurface::kLoomHandoff &&
         command != "openLoomRoom") {
       std::move(finish).Run(base::DictValue().Set("ok", false));
