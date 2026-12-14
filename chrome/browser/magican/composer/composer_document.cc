@@ -2804,18 +2804,18 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
-      !session->focus_dock || !tab || tab->GetPrimaryMainFrame() != &source ||
+      !session->browser || session->browser->IsDeleteScheduled() ||
+      !client_.is_bound() || !session->focus_dock || !tab ||
+      tab->GetPrimaryMainFrame() != &source ||
       mode_ != mojom::ComposerMode::kDev || NoAiTab(tab) ||
       !FeedComposerIsVisible(*tab)) {
     return false;
   }
-  if (startup::RequiresWorkspaceWindowSession(*session->browser) &&
-      !startup::WorkspaceSessionForWindow(*session->browser)) {
-    return false;
-  }
   const auto policy = ReadModePolicy(tab);
+  // Studio keeps its editor until the floor can accept the same reply.
   return policy && policy->is_studio &&
-         ModeAllowed(*policy, mojom::ComposerMode::kDev);
+         ModeAllowed(*policy, mojom::ComposerMode::kDev) &&
+         LiveFeedAuthority(*session->browser).has_value();
 }
 
 bool ComposerDocument::StudioDraftOfferIsCurrent() {
