@@ -51,8 +51,10 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
 
 // Blocking. Code-free membership (designs/profile.html §5): admits this
 // device to the exact confirmed sync profile without a verified sync key, so
-// encrypted types stay disabled until a code joins later. Joining twice is
-// one membership.
+// encrypted types stay disabled until a code joins later. Uses the engine's
+// exact-binding admission (join-verified): a binding that drifted since the
+// offer is refused instead of admitting a stale id. Joining twice is one
+// membership.
 bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
                           base::DictValue offered);
 

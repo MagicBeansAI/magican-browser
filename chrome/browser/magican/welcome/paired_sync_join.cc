@@ -313,28 +313,14 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
 
 bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
                           base::DictValue offered) {
-  const auto* profile = offered.FindDict("profile");
-  const auto* id = profile ? profile->FindString("id") : nullptr;
-  if (!id || !sync::IsValidSyncProfileId(*id) ||
-      !profile->FindBool("confirmed").value_or(false) ||
-      !HasLivePairedOrigin(access)) {
-    return false;
-  }
-  auto request =
-      PairedSyncRequest(access, "POST", kPairedSyncPath + *id + "/join");
-  const auto transport =
-      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
-  const auto reply = transport->Send(request);
-  if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > kMaxPairedSyncOfferBytes ||
-      !HasLivePairedOrigin(access)) {
-    return false;
-  }
-  const auto joined =
-      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  return joined && joined->FindString("id") &&
-         *joined->FindString("id") == *id &&
-         joined->FindBool("joined").value_or(false);
+  // Code-free membership still admits the exact confirmed binding, not just
+  // the profile id: the plain `/join` route mutates membership without
+  // checking the sign-in set, generation or paired confirmation, so a
+  // binding that changed since the offer would admit the stale id.
+  // `join-verified` fails closed on any binding drift, and
+  // `AdmitPairedSyncJoin` already posts the offer's binding and requires the
+  // reply's `sign_in_binding` to equal it.
+  return AdmitPairedSyncJoin(access, offered);
 }
 
 std::optional<base::ListValue> FetchJoinWorkspaces(

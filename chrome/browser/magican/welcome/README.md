@@ -113,9 +113,15 @@ paired-offer fetch and require the page's sign-in set and profile id to match
 the stashed offer exactly; `submitCode` verifies the code over the device pipe
 and never stores or forwards it. `bookmarkSets` reads only the local
 workspace-profile mapping, and `bookmarkChoice` reuses the staged bookmark
-merge. `finish` enrolls the target sign-in set through the pipe route: with a
-verified code it also installs the verified key, and without one it takes the
-engine's plain membership, so the passphrase glue keeps bookmarks, tabs and
-passwords off until a code joins later. Workspace listing
-(`loadWorkspaces`) asks the engine for the principal's workspace rows and
-fails closed until the engine serves them.
+merge. `bookmarkChoice` and `finish` are one confirmed join operation: the
+choice does not consume the transient activation, so the Join button's
+gesture settles the enrollment at `finish`. `finish` enrolls the target
+sign-in set through the pipe route: a set with no local mapping is created
+fresh (the workspace switcher's creation path); with a verified code it
+installs the verified key before any restart and settles the staged join
+before reporting applied, and without one it admits membership against the
+exact confirmed binding (`join-verified`), so the passphrase glue keeps
+bookmarks, tabs and passwords off until a code joins later. Workspace listing
+(`loadWorkspaces`) asks the engine for the principal's workspace rows
+(`GET /api/magician/v2/browser-sync/join-workspaces`) and fails closed until
+the engine serves them.

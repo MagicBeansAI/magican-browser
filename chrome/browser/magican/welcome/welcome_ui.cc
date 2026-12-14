@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,7 +55,9 @@
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/sync/local_or_syncable_bookmark_sync_service_factory.h"
 #include "chrome/browser/sync/magican_bookmark_join.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -904,6 +907,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_access_.reset();
     paired_offer_id_.clear();
     verified_paired_key_.reset();
+    verified_join_keys_.clear();
     permission_document_->data.store(false);
     permission_document_ =
         base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -1126,7 +1130,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (operation == "applyPairedBookmarks" ||
         operation == "restartPairedSync") {
       HandlePairedBookmarkAction(values[0], values[2].GetDict(), *profile,
-                                 *frame, *contents);
+                                 *frame, *contents,
+                                 /*consume_activation=*/true);
       return;
     }
     if (operation == "verifyPairedSyncCode") {
@@ -1387,9 +1392,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
 
-    verified_paired_key_.reset();
-    if (!ResolvePairedBookmarkTarget(profile, *paired_offer_,
-                                     *paired_offer_access_)) {
+    DiscardVerifiedJoinKey();
+    if (!JoinTargetAvailableOrCreatable(profile, *paired_offer_,
+                                        *paired_offer_access_)) {
       ReplyError(
           callback_id, "wrong_sign_in_set",
           "Open this workspace on this Mac, then check the sync offer again.");
@@ -1441,8 +1446,40 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     verified_paired_key_ = std::move(result.key);
+    if (const auto* binding = paired_offer_->FindDict("binding")) {
+      if (const auto* set = binding->FindString("sign_in_set")) {
+        verified_join_keys_[*set] = *verified_paired_key_;
+      }
+    }
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", true));
+  }
+
+  // Drops the verified result for the stashed offer's sign-in set: a new
+  // verification attempt or a consumed/applied key must not leave a stale
+  // code result behind for that set.
+  void DiscardVerifiedJoinKey() {
+    if (paired_offer_) {
+      if (const auto* binding = paired_offer_->FindDict("binding")) {
+        if (const auto* set = binding->FindString("sign_in_set")) {
+          verified_join_keys_.erase(*set);
+        }
+      }
+    }
+    verified_paired_key_.reset();
+  }
+
+  // The verified sync code carried for the offer's sign-in set, if any.
+  std::optional<sync::SyncKey> JoinVerifiedKeyForOffer(
+      const base::DictValue& offer) {
+    const auto* binding = offer.FindDict("binding");
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!set) {
+      return std::nullopt;
+    }
+    const auto it = verified_join_keys_.find(*set);
+    return it == verified_join_keys_.end() ? std::nullopt
+                                           : std::make_optional(it->second);
   }
 
   // -- Join your Magican host (designs/profile.html §5) -------------------
@@ -1524,11 +1561,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the current pairing and try again.");
       return;
     }
-    // A fresh read supersedes any earlier offer stashed for this window.
-    paired_offer_.reset();
-    paired_offer_access_.reset();
-    paired_offer_id_.clear();
-    verified_paired_key_.reset();
+    // The stash is superseded only when the fetched offer actually binds the
+    // requested set (see FinishReadJoinSyncBinding): a read for one selected
+    // set must not discard another set's stashed offer or verified result.
     paired_offer_pending_ = true;
     auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access, std::nullopt);
     auto reply =
@@ -1572,10 +1607,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto binding = offer ? JoinBindingForSet(*offer, set) : std::nullopt;
     if (!binding) {
+      // The offer does not bind this set: the page moves on to the next
+      // selected set, so the stash for an earlier set stays authoritative.
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", base::Value()));
       return;
+    }
+    // Supersede only now, with the fetched binding in hand. A binding that
+    // drifted since the previous stash discards the code result verified
+    // against the old one; an unchanged binding keeps it.
+    const auto previous =
+        paired_offer_ ? JoinBindingForSet(*paired_offer_, set) : std::nullopt;
+    if (previous && *previous != *binding) {
+      DiscardVerifiedJoinKey();
     }
     paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
     paired_offer_ = std::move(*offer);
@@ -1824,10 +1869,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The sign-in set or pairing changed.");
       return;
     }
+    // Materialize the path before moving `directories` into the callback:
+    // argument evaluation order is unspecified, and indexing the moved-from
+    // vector would crash (or read the wrong entry).
+    const auto path = manager->user_data_dir().Append(
+        base::FilePath::FromUTF8Unsafe(directories[next].second));
     manager->LoadProfileByPath(
-        manager->user_data_dir().Append(
-            base::FilePath::FromUTF8Unsafe(directories[next].second)),
-        /*incognito=*/false,
+        path, /*incognito=*/false,
         base::BindOnce(&WelcomeMessageHandler::FinishBookmarkJoinSetProfile,
                        weak_factory_.GetWeakPtr(), document,
                        std::move(callback_id), std::move(offer_id),
@@ -1874,7 +1922,58 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     base::DictValue action;
     action.Set("offerId", paired_offer_id_);
     action.Set("choice", *args.FindString("choice"));
-    HandlePairedBookmarkAction(callback_id, action, profile, frame, contents);
+    // One confirmed join operation: the Join button's transient activation
+    // is reserved for finishJoin, which settles the enrollment.
+    HandlePairedBookmarkAction(callback_id, action, profile, frame, contents,
+                               /*consume_activation=*/false);
+  }
+
+  // Whether the offer's non-Personal sign-in set can be created fresh on
+  // this Mac: no local mapping yet, this Mac's own profile is a valid
+  // personal owner, and profile creation is allowed. Mirrors the workspace
+  // switcher's fresh-set preconditions (ResolveSignInProfile).
+  bool FreshJoinSetCreatable(const Profile& owner,
+                             const base::DictValue& offer) {
+    const auto* principal = offer.FindString("principal");
+    const auto* workspace = offer.FindString("workspace_id");
+    const auto* binding = offer.FindDict("binding");
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* slot = offer.FindDict("profile");
+    const auto* id = slot ? slot->FindString("id") : nullptr;
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    auto* local_state =
+        g_browser_process ? g_browser_process->local_state() : nullptr;
+    if (!principal || principal->empty() ||
+        principal->find('/') != std::string::npos || !workspace || !binding ||
+        !set || set->empty() || *set == "personal" ||
+        set->find('/') != std::string::npos || !id ||
+        !sync::IsValidSyncProfileId(*id) ||
+        !slot->FindBool("confirmed").value_or(false) || !manager ||
+        !local_state || !profiles::IsProfileCreationAllowed()) {
+      return false;
+    }
+    const auto& mappings =
+        local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+    const auto owner_directory = owner.GetPath().BaseName().AsUTF8Unsafe();
+    const auto* owner_entry =
+        manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+            owner.GetPath());
+    const auto* mapped_owner = mappings.FindString(*principal + "/personal");
+    return owner.GetPath().DirName() == manager->user_data_dir() &&
+           owner_entry && !owner_entry->IsMagicanSignInSet() &&
+           !owner_entry->IsSigninRequired() &&
+           (!mapped_owner || *mapped_owner == owner_directory) &&
+           !mappings.contains(*principal + "/" + *set);
+  }
+
+  // The offer's set is enrollable on this Mac, either against an existing
+  // local mapping or by creating the set fresh.
+  bool JoinTargetAvailableOrCreatable(const Profile& owner,
+                                      const base::DictValue& offer,
+                                      const edge::EdgeSyncPipeAccess& access) {
+    return ResolvePairedBookmarkTarget(owner, offer, access).has_value() ||
+           FreshJoinSetCreatable(owner, offer);
   }
 
   void HandleFinishJoin(const base::Value& callback_id,
@@ -1906,15 +2005,36 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto scoped = ResolvePairedBookmarkTarget(profile, *paired_offer_,
                                               *paired_offer_access_);
+    const auto join_key = JoinVerifiedKeyForOffer(*paired_offer_);
     if (!scoped) {
+      // A new Mac has no local mapping for a non-Personal set: create the
+      // set from the offer (designs/profile.html §7) and continue the join
+      // on the fresh profile.
+      if (FreshJoinSetCreatable(profile, *paired_offer_)) {
+        CreateFreshJoinSet(frame.GetWeakDocumentPtr(), callback_id.Clone(),
+                           join_key, *paired_offer_);
+        return;
+      }
       ReplyError(
           callback_id, "wrong_sign_in_set",
           "Open this workspace on this Mac, then check the sync offer again.");
       return;
     }
-    if (verified_paired_key_) {
-      LoadJoinFinishTarget(frame.GetWeakDocumentPtr(), callback_id.Clone(),
-                           std::move(*scoped), /*install_key=*/true);
+    ContinueJoinEnrollment(frame.GetWeakDocumentPtr(), callback_id.Clone(),
+                           std::move(*scoped), join_key);
+  }
+
+  // Shared tail of finish: a verified key installs and settles directly;
+  // otherwise the engine first admits code-free membership for the exact
+  // confirmed binding. `join_key` is the verified sync code carried for the
+  // offer's sign-in set.
+  void ContinueJoinEnrollment(content::WeakDocumentPtr document,
+                              base::Value callback_id,
+                              PairedBookmarkTarget scoped,
+                              std::optional<sync::SyncKey> join_key) {
+    if (join_key) {
+      LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
+                           std::move(join_key));
       return;
     }
     // Code-free finish (designs/profile.html §5): enroll this Mac for
@@ -1923,10 +2043,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_pending_ = true;
     auto admit = base::BindOnce(&JoinPairedMembership, *paired_offer_access_,
                                 paired_offer_->Clone());
-    auto reply =
-        base::BindOnce(&WelcomeMessageHandler::FinishJoinMembership,
-                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(*scoped));
+    auto reply = base::BindOnce(&WelcomeMessageHandler::FinishJoinMembership,
+                                weak_factory_.GetWeakPtr(), document,
+                                callback_id.Clone(), std::move(scoped));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1954,13 +2073,115 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
-                         /*install_key=*/false);
+                         /*join_key=*/std::nullopt);
+  }
+
+  // Creates the local profile for the offer's non-Personal sign-in set and
+  // records the mapping before any enrollment reads it, following the
+  // workspace switcher's StoreNewSignInProfile.
+  void CreateFreshJoinSet(content::WeakDocumentPtr document,
+                          base::Value callback_id,
+                          std::optional<sync::SyncKey> join_key,
+                          const base::DictValue& offer) {
+    const auto* principal = offer.FindString("principal");
+    const auto* binding = offer.FindDict("binding");
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager || !principal || !set) {
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set could not be created.");
+      return;
+    }
+    const auto key = *principal + "/" + *set;
+    const auto path = manager->GenerateNextProfileDirectoryPath();
+    manager->CreateProfileAsync(
+        path,
+        base::BindOnce(&WelcomeMessageHandler::FinishCreateFreshJoinSet,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(join_key), key, path));
+  }
+
+  void FinishCreateFreshJoinSet(content::WeakDocumentPtr document,
+                                base::Value callback_id,
+                                std::optional<sync::SyncKey> join_key,
+                                std::string key,
+                                base::FilePath path,
+                                Profile* profile) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    auto* local_state =
+        g_browser_process ? g_browser_process->local_state() : nullptr;
+    const auto directory = path.BaseName().AsUTF8Unsafe();
+    auto* entry = manager ? manager->GetProfileAttributesStorage()
+                                .GetProfileAttributesWithPath(path)
+                          : nullptr;
+    if (!manager || !local_state || !profile || !profile->IsRegularProfile() ||
+        profile->GetPath() != path || !entry || entry->IsSigninRequired() ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set could not be created.");
+      return;
+    }
+    const auto& mappings =
+        local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+    if (mappings.contains(key) ||
+        std::ranges::any_of(mappings, [&](const auto& mapping) {
+          return mapping.second.is_string() &&
+                 mapping.second.GetString() == directory;
+        })) {
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set could not be created.");
+      return;
+    }
+    entry->SetIsMagicanSignInSet();
+    {
+      ScopedDictPrefUpdate update(local_state,
+                                  prefs::kMagicanWorkspaceProfiles);
+      update->Set(key, directory);
+      // The resolver requires the personal mapping for a non-Personal set;
+      // this Mac's own profile is its personal set.
+      const auto personal_key = key.substr(0, key.rfind('/')) + "/personal";
+      if (!update->contains(personal_key)) {
+        update->Set(personal_key, owner->GetPath().BaseName().AsUTF8Unsafe());
+      }
+    }
+    local_state->CommitPendingWrite(
+        base::BindOnce(&WelcomeMessageHandler::ContinueJoinAfterFreshSet,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(join_key)));
+  }
+
+  void ContinueJoinAfterFreshSet(content::WeakDocumentPtr document,
+                                 base::Value callback_id,
+                                 std::optional<sync::SyncKey> join_key) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto scoped = paired_offer_ && paired_offer_access_
+                      ? ResolvePairedBookmarkTarget(*owner, *paired_offer_,
+                                                    *paired_offer_access_)
+                      : std::nullopt;
+    if (!scoped || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set changed.");
+      return;
+    }
+    ContinueJoinEnrollment(document, std::move(callback_id), std::move(*scoped),
+                           std::move(join_key));
   }
 
   void LoadJoinFinishTarget(content::WeakDocumentPtr document,
                             base::Value callback_id,
                             PairedBookmarkTarget scoped,
-                            bool install_key) {
+                            std::optional<sync::SyncKey> join_key) {
     auto* manager =
         g_browser_process ? g_browser_process->profile_manager() : nullptr;
     if (!manager) {
@@ -1968,19 +2189,23 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The sign-in set could not be opened.");
       return;
     }
+    // Materialize the path before moving `scoped` into the callback:
+    // argument evaluation order is unspecified, and reading the moved-from
+    // struct would load the wrong directory.
+    const auto path = manager->user_data_dir().Append(
+        base::FilePath::FromUTF8Unsafe(scoped.directory));
     manager->LoadProfileByPath(
-        manager->user_data_dir().Append(
-            base::FilePath::FromUTF8Unsafe(scoped.directory)),
-        /*incognito=*/false,
+        path, /*incognito=*/false,
         base::BindOnce(&WelcomeMessageHandler::EnrollJoinFinish,
                        weak_factory_.GetWeakPtr(), std::move(document),
-                       std::move(callback_id), std::move(scoped), install_key));
+                       std::move(callback_id), std::move(scoped),
+                       std::move(join_key)));
   }
 
   void EnrollJoinFinish(content::WeakDocumentPtr document,
                         base::Value callback_id,
                         PairedBookmarkTarget scoped,
-                        bool install_key,
+                        std::optional<sync::SyncKey> join_key,
                         Profile* target) {
     auto* contents = web_ui()->GetWebContents();
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
@@ -2035,35 +2260,151 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (restart_required) {
       // Resume after the relaunch; the restart applies the enrolled route.
       owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+      if (join_key) {
+        // Install the authorized key before the relaunch: the resume pref
+        // reopens Welcome but cannot restore a verified result that lived
+        // only in memory, and the pending-join pref keeps the user types
+        // off until the key decrypts (magican_sync_passphrase.cc).
+        InstallJoinFinishKey(std::move(callback_id), document,
+                             target->GetWeakPtr(), scoped.pending.Clone(),
+                             scoped.sync_id, *join_key, /*restart=*/true);
+        return;
+      }
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", "restart_required"));
       chrome::AttemptRestart();
       return;
     }
-    if (install_key && verified_paired_key_) {
-      sync::InstallVerifiedPairedSyncKey(
-          *target, scoped.sync_id, *verified_paired_key_,
-          base::BindOnce(
-              [](base::WeakPtr<WelcomeMessageHandler> handler,
-                 base::Value callback_id, bool installed) {
-                if (!handler) {
-                  return;
-                }
-                if (!installed) {
-                  handler->ReplyError(callback_id, "sync_unavailable",
-                                      "The sync key could not be installed.");
-                  return;
-                }
-                handler->ResolveJavascriptCallback(
-                    std::move(callback_id),
-                    base::DictValue().Set("ok", true).Set("value", "applied"));
-              },
-              weak_factory_.GetWeakPtr(), std::move(callback_id)));
+    if (join_key) {
+      InstallJoinFinishKey(std::move(callback_id), document,
+                           target->GetWeakPtr(), scoped.pending.Clone(),
+                           scoped.sync_id, *join_key, /*restart=*/false);
       return;
     }
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
+  }
+
+  void InstallJoinFinishKey(base::Value callback_id,
+                            content::WeakDocumentPtr document,
+                            base::WeakPtr<Profile> target,
+                            base::DictValue expected,
+                            std::string sync_id,
+                            const sync::SyncKey& key,
+                            bool restart) {
+    auto* profile = target.get();
+    if (!profile) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync key could not be installed.");
+      return;
+    }
+    sync::InstallVerifiedPairedSyncKey(
+        *profile, sync_id, key,
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishKey,
+                       weak_factory_.GetWeakPtr(), std::move(callback_id),
+                       document, std::move(target), std::move(expected),
+                       std::move(sync_id), restart));
+  }
+
+  void FinishJoinFinishKey(base::Value callback_id,
+                           content::WeakDocumentPtr document,
+                           base::WeakPtr<Profile> target,
+                           base::DictValue expected,
+                           const std::string& sync_id,
+                           bool restart,
+                           bool installed) {
+    if (!installed) {
+      // No restart on failure: the enrollment stays retryable.
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync key could not be installed.");
+      return;
+    }
+    if (!restart && target &&
+        target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) ==
+            expected &&
+        !ProfileHasBookmarks(*target)) {
+      // Report the set enabled only once the staged join this handler
+      // started has settled. With no local bookmarks the keep settlement
+      // cannot lose anything; a set with local bookmarks was settled by the
+      // bookmark choice machinery instead.
+      SettleJoinFinish(document, std::move(callback_id), std::move(target),
+                       std::move(expected), sync_id);
+      return;
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue()
+            .Set("ok", true)
+            .Set("value", restart ? "restart_required" : "applied"));
+    if (restart) {
+      chrome::AttemptRestart();
+    }
+  }
+
+  // Arms the pending join's settlement through the existing staged-merge
+  // machinery and reports applied only when the merge settles.
+  void SettleJoinFinish(content::WeakDocumentPtr document,
+                        base::Value callback_id,
+                        base::WeakPtr<Profile> target,
+                        base::DictValue expected,
+                        std::string sync_id) {
+    if (!target) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set could not be opened.");
+      return;
+    }
+    auto guard = base::BindRepeating(
+        [](base::WeakPtr<WelcomeMessageHandler> handler,
+           content::WeakDocumentPtr document, base::WeakPtr<Profile> target,
+           const base::DictValue& expected) {
+          return handler && target &&
+                 handler->PairedBookmarkScopeCurrent(
+                     document, handler->paired_offer_id_, *target, expected);
+        },
+        paired_bookmark_weak_factory_.GetWeakPtr(), document, target,
+        expected.Clone());
+    paired_bookmark_deadline_.Start(
+        FROM_HERE, base::Minutes(2),
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishSettle,
+                       weak_factory_.GetWeakPtr(), document,
+                       callback_id.Clone(),
+                       sync::BookmarkJoinOutcome::kUnavailable));
+    sync::StageBookmarkJoin(
+        *target, std::move(sync_id), sync::BookmarkJoinChoice::kKeep,
+        std::move(guard),
+        base::BindOnce(
+            [](base::WeakPtr<WelcomeMessageHandler> handler,
+               base::WeakPtr<Profile> target) {
+              if (handler && target) {
+                handler->staged_bookmark_profile_ = target;
+                sync::AllowStagedBookmarkSync(*target, true);
+              }
+            },
+            paired_bookmark_weak_factory_.GetWeakPtr(), target),
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishSettle,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id)));
+  }
+
+  void FinishJoinFinishSettle(content::WeakDocumentPtr document,
+                              base::Value callback_id,
+                              sync::BookmarkJoinOutcome outcome) {
+    paired_bookmark_deadline_.Stop();
+    // The processor callback may be on its initial-merge stack.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<WelcomeMessageHandler> handler,
+               content::WeakDocumentPtr document, base::Value callback_id,
+               sync::BookmarkJoinOutcome outcome) {
+              if (handler) {
+                handler->FinishPairedBookmarks(document, std::move(callback_id),
+                                               outcome);
+              }
+            },
+            weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+            outcome));
   }
 
   void CancelPairedBookmarkAttempt() {
@@ -2101,7 +2442,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                   const base::DictValue& args,
                                   Profile& owner,
                                   content::RenderFrameHost& frame,
-                                  content::WebContents& contents) {
+                                  content::WebContents& contents,
+                                  bool consume_activation) {
     const auto& offer_id = *args.FindString("offerId");
     if (paired_offer_pending_ || !verified_paired_key_ ||
         !IsPairedSyncDocument(&frame, &contents) ||
@@ -2110,7 +2452,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the sync offer and code again.");
       return;
     }
-    if (!frame.ConsumeTransientUserActivation()) {
+    if (consume_activation && !frame.ConsumeTransientUserActivation()) {
       ReplyError(callback_id, "interaction_required", "Choose in Welcome.");
       return;
     }
@@ -2390,7 +2732,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       case sync::BookmarkJoinOutcome::kApplied:
         break;
     }
-    verified_paired_key_.reset();
+    DiscardVerifiedJoinKey();
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
   }
@@ -2432,6 +2774,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_access_.reset();
     paired_offer_id_.clear();
     verified_paired_key_.reset();
+    verified_join_keys_.clear();
     auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access,
                                 std::move(confirmed_offer));
     auto reply =
@@ -2846,6 +3189,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
   std::string paired_offer_id_;
   std::optional<sync::SyncKey> verified_paired_key_;
+  // Verified sync code per sign-in set. A fresh binding read supersedes the
+  // stashed offer but must not discard an earlier set's verified result
+  // while the page works through each selected set.
+  std::map<std::string, sync::SyncKey> verified_join_keys_;
   base::WeakPtr<Profile> staged_bookmark_profile_;
   base::OneShotTimer paired_bookmark_deadline_;
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
