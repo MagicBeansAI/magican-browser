@@ -75,6 +75,14 @@ TEST(SyncSettingsStateTest, OpenTabsRequiresTheSelectedSetAndLiveGeneration) {
   EXPECT_FALSE(
       HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
 
+  // The exact set with a stale workspace generation — the row a previous
+  // generation left behind — is not a live binding either.
+  status.Set("binding_target", binding.Clone());
+  profile.FindDict("sign_in_binding")
+      ->Set("workspace_generation", "previous");
+  EXPECT_FALSE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+
   status.Set("binding_target", binding.Clone());
   profile.Remove("sign_in_binding");
   EXPECT_FALSE(
