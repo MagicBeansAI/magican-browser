@@ -31,6 +31,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/prefs/pref_service.h"
+#include "components/version_info/version_info.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -123,7 +124,8 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     return tag ? tag->window.get() : nullptr;
   }
 
-  bool Show(const std::optional<GURL>& dev_url, bool resume_import = false) {
+  bool Show(const std::optional<GURL>& dev_url, bool resume_import = false,
+            bool brand_update = false) {
     if (!profile_) {
       return false;
     }
@@ -185,10 +187,19 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     widget_observation_.Observe(widget_.get());
 
     LoadWindowUrl(dev_url.value_or(
-        GURL(resume_import ? kWelcomeImportResumeUrl : kWelcomeUrl)));
+        GURL(resume_import ? kWelcomeImportResumeUrl :
+             brand_update ? kWelcomeBrandUpdateUrl : kWelcomeUrl)));
     widget_->Show();
     web_view_->RequestFocus();
     return widget_->IsVisible();
+  }
+
+  void FinishBrandUpdate() {
+    if (!profile_ || !IsPackaged() || !contents_ ||
+        contents_->GetLastCommittedURL() != GURL(kWelcomeBrandUpdateUrl) ||
+        !HasPendingBrandUpdate(*profile_->GetPrefs())) return;
+    CompleteBrandUpdate(*profile_->GetPrefs());
+    PostClose();
   }
 
   bool IsPreview() const { return dev_origin_.has_value(); }
@@ -465,7 +476,8 @@ bool ShouldShowWelcomeOnStartup(Profile& profile,
   }
   return HasWelcomeAssets() &&
          (profile.GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref) ||
-          first_run_policy.ShouldShow(*profile.GetPrefs(), command_line));
+          first_run_policy.ShouldShow(*profile.GetPrefs(), command_line) ||
+          HasPendingBrandUpdate(*profile.GetPrefs()));
 }
 
 }  // namespace
@@ -490,6 +502,11 @@ bool ResumePackagedWelcomeWindow(Profile& profile) {
   }
   first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
   return true;
+}
+
+void CompleteBrandUpdateWindow(content::WebContents& contents) {
+  auto* window = WelcomeWindow::FromContents(contents);
+  if (window) window->FinishBrandUpdate();
 }
 
 void FocusWelcomeWindow(Profile& profile) {
@@ -544,17 +561,24 @@ bool HandlesStartupFirstRun(Profile& profile,
 void MaybeShowWelcomeOnStartup(Profile& profile,
                                const base::CommandLine& command_line,
                                bool allow_dev_preview) {
+  if (CanShow(profile, command_line) && AllowsWelcomeOnStartup(command_line) &&
+      !DevUrl(command_line)) {
+    PrepareBrandUpdate(*profile.GetPrefs(), version_info::GetVersionNumber());
+  }
   if (!ShouldShowWelcomeOnStartup(profile, command_line, allow_dev_preview)) {
     return;
   }
   const auto dev_url = DevUrl(command_line);
   auto& window = GetOrCreateWindow(profile);
-  if (!window.Show(dev_url)) {
+  const bool brand_update = !dev_url && HasPendingBrandUpdate(*profile.GetPrefs()) &&
+      !profile.GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref) &&
+      !first_run_policy.ShouldShow(*profile.GetPrefs(), command_line);
+  if (!window.Show(dev_url, /*resume_import=*/false, brand_update)) {
     return;
   }
   if (dev_url) {
     preview_auto_opened = true;
-  } else {
+  } else if (!brand_update) {
     profile.GetPrefs()->ClearPref(sync::kResumePairedBookmarkJoinPref);
     first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
   }

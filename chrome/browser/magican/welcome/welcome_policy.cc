@@ -5,8 +5,10 @@
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 
 #include <optional>
+#include <string>
 
 #include "base/command_line.h"
+#include "base/version.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
 #include "chrome/common/chrome_switches.h"
@@ -18,6 +20,8 @@
 namespace magican::welcome {
 namespace {
 
+constexpr char kBrandVersion[] = "magican.welcome.brand_version";
+constexpr char kBrandPendingVersion[] = "magican.welcome.brand_pending_version";
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
 constexpr char kNewDesktopLite[] = "magican.welcome.new_desktop_lite";
 constexpr char kWelcomeImportRelaunchPending[] =
@@ -32,10 +36,43 @@ int Stored(DisplayState state) {
 }  // namespace
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
+  registry.RegisterStringPref(kBrandVersion, "");
+  registry.RegisterStringPref(kBrandPendingVersion, "");
   registry.RegisterIntegerPref(kWelcomeDisplayState,
                                Stored(DisplayState::kUnscheduled));
   registry.RegisterBooleanPref(kNewDesktopLite, false);
   registry.RegisterBooleanPref(kWelcomeImportRelaunchPending, false);
+}
+
+void PrepareBrandUpdate(PrefService& prefs, std::string_view version) {
+  const base::Version current{std::string(version)};
+  if (!current.IsValid()) return;
+  const base::Version previous(prefs.GetString(kBrandVersion));
+  if (!previous.IsValid()) {
+    prefs.SetString(kBrandVersion, std::string(version));
+  } else if (current.CompareTo(previous) > 0) {
+    prefs.SetString(kBrandPendingVersion, std::string(version));
+  } else if (current.CompareTo(previous) == 0 &&
+             !prefs.GetString(kBrandPendingVersion).empty()) {
+    prefs.ClearPref(kBrandPendingVersion);
+  } else if (current.CompareTo(previous) < 0) {
+    // A rollback is not a new reveal and must not acknowledge a future build.
+    prefs.SetString(kBrandVersion, std::string(version));
+    prefs.ClearPref(kBrandPendingVersion);
+  }
+  prefs.CommitPendingWrite();
+}
+
+bool HasPendingBrandUpdate(const PrefService& prefs) {
+  return !prefs.GetString(kBrandPendingVersion).empty();
+}
+
+void CompleteBrandUpdate(PrefService& prefs) {
+  const std::string pending = prefs.GetString(kBrandPendingVersion);
+  if (pending.empty()) return;
+  prefs.SetString(kBrandVersion, pending);
+  prefs.ClearPref(kBrandPendingVersion);
+  prefs.CommitPendingWrite();
 }
 
 std::optional<GURL> PendingFirstDaysFeed(const PrefService& prefs) {

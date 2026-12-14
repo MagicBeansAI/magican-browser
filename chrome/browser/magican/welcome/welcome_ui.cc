@@ -768,12 +768,21 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void RegisterMessages() override {
     web_ui()->RegisterMessageCallback(
+        "magicanBrandUpdateDone",
+        base::BindRepeating(&WelcomeMessageHandler::BrandUpdateDone,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "magicanWelcomeInvoke",
         base::BindRepeating(&WelcomeMessageHandler::Invoke,
                             base::Unretained(this)));
   }
 
  private:
+  void BrandUpdateDone(const base::Value::List& args) {
+    if (!args.empty() || !web_ui() || !web_ui()->GetWebContents()) return;
+    CompleteBrandUpdateWindow(*web_ui()->GetWebContents());
+  }
+
   // The plan key that owns the click consumed for this credits sign-in.
   struct AccountIntent {
     std::string engine_id;
