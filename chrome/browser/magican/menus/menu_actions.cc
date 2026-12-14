@@ -174,10 +174,11 @@ void RunSelectionAssist(MenuClick click,
 // and selection Ask entries belong to the Composer, so they route through
 // the same capture/claim plumbing as the native Thread Ask instead of
 // posting a contextual-assist open to the desktop Assist panel; that panel
-// path remains only on explicit legacy hosts, mirroring
-// AllowsLegacyThreadEntry(). The capture may refuse (secure field, Web
-// Store, capture feature off); the Thread Ask's floor route no-ops the same
-// way, and the panel is not a fallback once the floor owns the Ask.
+// path remains only where the floor does not own chat. A capture that
+// refuses after it starts (secure field, a selection that did not answer)
+// shows the coordinator's Ask-unavailable toast; one that cannot start
+// (Web Store, capture feature off) no-ops. The panel is not a fallback once
+// the floor owns the Ask.
 bool RouteAskToFloor(const MenuClick& click,
                      content::RenderFrameHost* selection_frame) {
   if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
