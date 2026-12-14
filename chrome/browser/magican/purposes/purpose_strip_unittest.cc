@@ -532,5 +532,54 @@ TEST(PurposeStripTest, AskAcrossMintRefusesPastTheOutstandingCap) {
                   .empty());
 }
 
+TEST(PurposeStripTest, AskAcrossMembershipCurrentAcceptsUnchangedGroup) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  const PurposeTab tabs[] = {kyoto, temple};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_TRUE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
+TEST(PurposeStripTest,
+     AskAcrossMembershipCurrentRejectsSameDocumentReassignment) {
+  // The reassigned tab never navigated, so the recorded navigation ids stay
+  // valid; only the purpose record moved it to another group. The old grant
+  // must not keep validating it.
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-osaka";
+  const PurposeTab tabs[] = {kyoto, temple};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_FALSE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
+TEST(PurposeStripTest, AskAcrossMembershipCurrentRejectsAddedMember) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  // A third tab joined the purpose after minting, without any navigation.
+  PurposeTab joined = Tab(3, TabGroupPurposeKind::kThread, /*active=*/false);
+  joined.purpose_id = "conv-kyoto";
+  const PurposeTab tabs[] = {kyoto, temple, joined};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_FALSE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
 }  // namespace
 }  // namespace magican::purposes

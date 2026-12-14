@@ -116,14 +116,26 @@ struct AskAcrossTicketEntry {
   std::string ticket;
 };
 
+// SC15 consume revalidation, kept pure so it is unit-testable: true only
+// when the live strip still holds the recorded group — same askable kind,
+// same purpose id, and exactly the same set of member session ids. A
+// same-document purpose reassignment (the tab never navigates, so the
+// recorded navigation ids stay valid) and a member added or moved out since
+// minting both return false.
+bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
+                                base::span<const PurposeTab> current_tabs);
+
 // One-time tickets for the group-wide Ask, mirroring BindTicketStore's
-// discipline (swap-X3-C2-bindticket-r1): the overview host mints one per
-// askable group when it publishes the snapshot; the same host consumes it
-// when the document navigates to #ask-across:<ticket>. A ticket is 128
-// random bits as 32 lowercase hex characters, single use, valid for
-// kLifetime, and bound to one window, one profile and the exact recorded
-// membership: Consume hands the entry back only once, after which it cannot
-// be retried whatever the revalidation outcome. Never logged. UI thread.
+// discipline (swap-X3-C2-bindticket-r1). Publication of grants is currently
+// suspended (review: the action stays hidden until it opens the correct
+// conversational surface with the exact admitted group attached), so nothing
+// mints at snapshot time; the store, the #ask-across:<ticket> fragment and
+// the consume-side revalidation stay in place for the follow-up slice. A
+// ticket is 128 random bits as 32 lowercase hex characters, single use,
+// valid for kLifetime, and bound to one window, one profile and the exact
+// recorded membership: Consume hands the entry back only once, after which
+// it cannot be retried whatever the revalidation outcome. Never logged. UI
+// thread.
 class AskAcrossTicketStore {
  public:
   static constexpr base::TimeDelta kLifetime = base::Minutes(10);

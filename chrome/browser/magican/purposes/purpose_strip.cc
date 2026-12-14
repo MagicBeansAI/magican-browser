@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/purposes/purpose_strip.h"
 
 #include <array>
+#include <set>
 #include <utility>
 
 #include "base/containers/span.h"
@@ -406,6 +407,33 @@ std::optional<tab_groups::TabGroupPurposeKind> AskablePurposeKind(
       return std::nullopt;
   }
   return std::nullopt;
+}
+
+bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
+                                base::span<const PurposeTab> current_tabs) {
+  // The complete current group, not the recorded one: the overview observes
+  // its own document, so a purpose reassignment that never navigates the tab
+  // leaves the recorded navigation ids valid while the membership is stale.
+  const PurposeStripLayout layout = LayoutPurposeStrip(current_tabs);
+  std::set<int32_t> minted_ids;
+  for (const AskAcrossMember& member : entry.members) {
+    minted_ids.insert(member.session_id);
+  }
+  for (const PurposeGroup& group : layout.groups) {
+    if (group.id != entry.purpose_id) {
+      continue;
+    }
+    const std::optional<tab_groups::TabGroupPurposeKind> kind =
+        AskablePurposeKind(group.kind);
+    if (!kind || *kind != entry.kind) {
+      continue;
+    }
+    const std::set<int32_t> current_ids(group.session_ids.begin(),
+                                        group.session_ids.end());
+    return current_ids == minted_ids;
+  }
+  // The recorded purpose is gone or no longer askable.
+  return false;
 }
 
 bool MarkRested(PurposeTab& tab) {

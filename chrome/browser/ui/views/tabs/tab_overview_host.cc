@@ -83,50 +83,6 @@ mojom::ComposerMode AskAcrossComposerMode(
   }
   return mojom::ComposerMode::kGo;
 }
-
-// One fresh grant per askable rail group. Tickets minted for an earlier
-// snapshot of this window are revoked first, so a republished snapshot can
-// never be asked across with a stale membership.
-std::vector<purposes::AskAcrossGrant> MintAskAcrossGrants(
-    BrowserWindowInterface& window,
-    base::span<const purposes::PurposeTab> tabs,
-    TabStripModel& model) {
-  std::vector<purposes::AskAcrossGrant> grants;
-  purposes::AskAcrossTicketStore& store = purposes::GetAskAcrossTicketStore();
-  store.RevokeWindow(&window);
-  const purposes::PurposeStripLayout layout =
-      purposes::LayoutPurposeStrip(tabs);
-  for (const purposes::PurposeGroup& group : layout.groups) {
-    const std::optional<tab_groups::TabGroupPurposeKind> kind =
-        purposes::AskablePurposeKind(group.kind);
-    if (!kind) {
-      continue;
-    }
-    std::vector<purposes::AskAcrossMember> members;
-    for (int32_t id : group.session_ids) {
-      tabs::TabInterface* tab = FindSessionTab(model, id);
-      content::WebContents* contents = tab ? tab->GetContents() : nullptr;
-      content::RenderFrameHost* frame =
-          contents ? contents->GetPrimaryMainFrame() : nullptr;
-      if (frame) {
-        members.push_back({id, frame->GetNavigationId()});
-      }
-    }
-    std::string ticket = store.Mint(&window, window.GetProfile(), *kind,
-                                    group.id, std::move(members),
-                                    base::TimeTicks::Now());
-    if (ticket.empty()) {
-      continue;
-    }
-    purposes::AskAcrossGrant grant;
-    grant.kind = *kind;
-    grant.purpose_id = group.id;
-    grant.session_ids = group.session_ids;
-    grant.ticket = std::move(ticket);
-    grants.push_back(std::move(grant));
-  }
-  return grants;
-}
 #endif
 
 gfx::Rect OverviewBounds(BrowserView* browser_view) {
@@ -263,14 +219,12 @@ void TabOverviewHost::Publish() {
     return;
   }
   const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model);
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  const std::vector<purposes::AskAcrossGrant> grants =
-      MintAskAcrossGrants(*browser_, tabs, *model);
-  document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model),
-                                                grants);
-#else
+  // The group-wide Ask action stays hidden (review r2): the snapshot carries
+  // no askAcross grants until the action opens the correct conversational
+  // surface with the exact admitted group attached. The ticket store, the
+  // #ask-across:<ticket> fragment and the consume-side revalidation below
+  // stay in place for that follow-up slice.
   document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model));
-#endif
   last_fragment_ = std::string(document_url_.ref());
   content::WebContents* contents = web_view_->GetWebContents(document_url_);
   if (!contents) {
@@ -466,6 +420,14 @@ void TabOverviewHost::ApplyAskAcross(std::string_view ticket) {
       Publish();
       return;
     }
+  }
+  // Membership drift since mint: the overview observes its own document, so
+  // reassigning a tab's purpose — or joining another tab to the group —
+  // refreshes neither the recorded navigation ids nor the overview. The
+  // complete current group must match the minted set exactly.
+  if (!purposes::AskAcrossMembershipCurrent(entry, CollectPurposeTabs(*model))) {
+    Publish();
+    return;
   }
   // One reviewed draft; the user types the ask. Never submits a run. The
   // purpose id is a record, capped so the prefill stays a bounded draft.
