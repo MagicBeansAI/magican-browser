@@ -80,6 +80,13 @@ IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
 }
 
 class DoorsHostBrowserTest : public InProcessBrowserTest {
+ public:
+  DoorsHostBrowserTest() {
+    // These tests exercise the legacy Magican panel host; on the floor the
+    // kMagican side-panel entry is retired.
+    feature_list_.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  }
+
  protected:
   void ShowPanel() {
     SidePanelUI* panel = SidePanelUI::From(browser());
@@ -93,6 +100,9 @@ class DoorsHostBrowserTest : public InProcessBrowserTest {
   }
 
   raw_ptr<MagicanSidePanelCoordinator> coordinator_ = nullptr;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
 };
 
 // From an ordinary http tab. Cold: the packaged document commits and the

@@ -575,6 +575,11 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kNone, /*has_pending_action=*/false));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, FloorHostDoesNotRegisterRightPanelEntry) {
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(false));
+}
+
 TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {
   EXPECT_TRUE(
       MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, true, true));
