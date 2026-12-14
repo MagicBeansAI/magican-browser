@@ -13,13 +13,13 @@
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
 #include "base/check_op.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/time/time.h"
 #include "content/public/browser/browser_thread.h"
 #include "ui/gfx/scoped_ns_graphics_context_save_gstate_mac.h"
 
 #include "chrome/grit/chrome_unscaled_resources.h"
 #include "ui/base/resource/resource_bundle.h"
-#include "ui/gfx/image/image.h"
 
 using content::BrowserThread;
 
@@ -122,12 +122,15 @@ NSImage* DockLayerImage(int resource_id) {
   if (!ui::ResourceBundle::HasSharedInstance()) {
     return nil;
   }
-  gfx::Image image =
-      ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(resource_id);
-  if (image.IsEmpty()) {
+  scoped_refptr<base::RefCountedMemory> bytes =
+      ui::ResourceBundle::GetSharedInstance().LoadDataResourceBytes(
+          resource_id);
+  if (!bytes || bytes->size() == 0) {
     return nil;
   }
-  return [image.ToNSImage() copy];
+  NSData* data = [[NSData alloc] initWithBytes:bytes->front()
+                                        length:bytes->size()];
+  return [[NSImage alloc] initWithData:data];
 }
 
 }  // namespace
@@ -396,7 +399,6 @@ NSImage* DockLayerImage(int resource_id) {
   BOOL _forceUpdate;
 
   NSTimer* _bounceTimer;
-  BOOL _bounceWatching;
 }
 
 + (DockIcon*)sharedDockIcon {
@@ -519,36 +521,8 @@ NSImage* DockLayerImage(int resource_id) {
 }
 
 - (void)noteLaunchBounce {
-  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden ||
-      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    return;
-  }
-  DockTileView* view =
-      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
-  if (!view || view.bounceStart != 0) {
-    return;
-  }
-  if (!_bounceWatching) {
-    _bounceWatching = YES;
-    [NSNotificationCenter.defaultCenter
-        addObserver:self
-           selector:@selector(bounceShouldStop:)
-               name:NSApplicationDidBecomeActiveNotification
-             object:nil];
-    [NSWorkspace.sharedWorkspace.notificationCenter
-        addObserver:self
-           selector:@selector(bounceMotionChanged:)
-               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-             object:nil];
-  }
-  view.bounceStart = NSDate.timeIntervalSinceReferenceDate;
-  _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
-                                         target:self
-                                       selector:@selector(bounceTick)
-                                       userInfo:nil
-                                        repeats:YES];
-  [NSRunLoop.mainRunLoop addTimer:_bounceTimer forMode:NSRunLoopCommonModes];
-  [NSApp.dockTile display];
+  // A visible inactive process is also a command-line or background launch.
+  // macOS does not report a Dock bounce, so the resting icon stays.
 }
 
 @end
