@@ -1279,24 +1279,29 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   explicit_ear_open_ = false;
-  panel->Close();
   // A restored or programmatically opened Runs/Ear panel gives its width back
   // without popping a notifier at startup; the toolbar pills stay available.
   if (!user_initiated) {
+    panel->Close();
     return;
   }
   if (surface == RetiredPanelSurface::kEar) {
+    panel->Close();
     ShowEverydayMagicEar();
     return;
   }
+  // Keep the existing Runs view until its replacement is actually open.
+  // Otherwise an unavailable overlay and a failed tab open lose the view.
   if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
       view && view->OpenRunsNotifier()) {
+    panel->Close();
     return;
   }
   const GURL live_work = GetUiOrigin().Resolve("/live-work");
-  if (IsAllowedNavigationUrl(GetUiOrigin(), live_work)) {
-    chrome::AddSelectedTabWithURL(browser_, live_work,
-                                  ui::PAGE_TRANSITION_LINK);
+  if (IsAllowedNavigationUrl(GetUiOrigin(), live_work) &&
+      chrome::AddSelectedTabWithURL(browser_, live_work,
+                                    ui::PAGE_TRANSITION_LINK)) {
+    panel->Close();
   }
 }
 
