@@ -48,6 +48,38 @@ TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
   EXPECT_FALSE(ProjectCircleInstallRows(*roster, Scope{"owner", "home"}));
 }
 
+TEST(WorkspaceFreshSetRecoveryTest, UsesRosterPinAcrossSharingWorkspaces) {
+  auto status = base::JSONReader::ReadDict(R"json({
+    "binding_target": {"sign_in_set": "shared", "workspace_generation": "two"},
+    "profiles": [{
+      "id": "stable-hub",
+      "sign_in_binding": {
+        "sign_in_set": "shared", "workspace_generation": "one"
+      },
+      "members": [{"member": "local"}]
+    }]
+  })json", base::JSON_PARSE_RFC);
+  ASSERT_TRUE(status);
+  WorkspaceRow row{"new", "New", "shared", 0, "two"};
+  EXPECT_FALSE(FreshSetRecoveryProfile(row, *status));
+
+  row.sync_profile_id = "stable-hub";
+  EXPECT_EQ(row.sync_profile_id, FreshSetRecoveryProfile(row, *status));
+  row.sync_profile_id = "previous-hub";
+  EXPECT_FALSE(FreshSetRecoveryProfile(row, *status));
+  row.sync_profile_id = "stable-hub";
+  row.generation = "old";
+  EXPECT_FALSE(FreshSetRecoveryProfile(row, *status));
+  row.generation = "two";
+
+  auto& profile = (*status->FindList("profiles"))[0].GetDict();
+  profile.FindDict("sign_in_binding")->Set("sign_in_set", "different");
+  EXPECT_FALSE(FreshSetRecoveryProfile(row, *status));
+  profile.FindDict("sign_in_binding")->Set("sign_in_set", "shared");
+  status->FindList("profiles")->Append(profile.Clone());
+  EXPECT_FALSE(FreshSetRecoveryProfile(row, *status));
+}
+
 WorkspaceRoster MigrationRoster() {
   WorkspaceRoster roster;
   roster.rows = {

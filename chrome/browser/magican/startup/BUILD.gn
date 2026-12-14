@@ -42,6 +42,8 @@ source_set("startup") {
   }
   if (is_linux) {
     deps += [
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:magican_features",
       "//ui/base",

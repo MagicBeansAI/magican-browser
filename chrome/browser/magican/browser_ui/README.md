@@ -1,5 +1,10 @@
 # Packaged unified-ui
 
+Welcome's code check stays local. The verified result for each selected
+sign-in set is reused only for the same confirmed profile and principal in
+the same live pairing. A new pairing clears the staged codes. Joining
+without a matching verified code still enrolls for Magican-only access.
+
 Run `npm run build:browser` in Magician's `ui/unified-ui/` directory. Set the
 fork GN argument to its staged output before generating the browser build.
 
@@ -153,13 +158,25 @@ active recording (not paused state) and keeps its slot beside a competing
 driver, while the native capture strip and Ear notifier reflect the same
 `EmTabHelper` state.
 
-The horizontal tab deck borrows the compositor clip only while its height
-animates and restores the previous clip before the final page layout. A
-deferred Loom fold keeps its old reservation only within the current page
-budget, including after a window resize or a change to the other rail.
-
 The tab deck shares its native one-shot reservation with the packaged motion
 lease for the same browser window. The packaged app reports its visible
 moment count to the browser-owned window route. The browser resolves the
 committed document, reports the native count and supplies the canonical
 session window ID. The count expires if the source retires or stops reporting.
+
+The horizontal tab deck borrows the compositor clip only while its height
+animates and restores the previous clip before the final page layout. A
+deferred Loom fold keeps its old reservation only within the current page
+budget, including after a window resize or a change to the other rail.
+
+A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
+only after the new window grant verifies the current Workspace generation,
+sign-in set and this Mac's membership. Older engines that omit the roster ID
+still need the matching generation on both the Workspace and sync profile.
+
+For a fresh signed-out set, Devices & sync shows “Sign in again on this Mac.”
+Before the sync transport starts, the status-only response requires the
+fresh-apply preference and the exact sync profile from the authenticated
+Workspace roster. The pending status exposes no sync types or actions.
+The verified live-status path carries the same cue until the native
+passphrase service confirms the first apply.

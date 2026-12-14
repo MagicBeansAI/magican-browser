@@ -46,6 +46,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
@@ -989,6 +990,7 @@ class ComposerDocument final
                                   std::string terminal_thread,
                                   OpenDevStudioCallback reply);
 #endif
+  void OpenDrawOverlay(OpenDrawOverlayCallback reply) override;
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -1246,10 +1248,14 @@ bool ComposerDocument::IsCurrentStartupFloor() {
       !session->IsInteractive() || session->browser->IsDeleteScheduled()) {
     return false;
   }
+  // A bound Workspace window cannot use a profile-owned startup queue.
 #if BUILDFLAG(IS_MAC)
-  // The startup queue is profile-owned. A bound workspace window needs its
-  // own queue authority before it can use this path.
   if (startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+#elif BUILDFLAG(IS_LINUX)
+  const auto* init = BrowserInitState::From(session->browser.get());
+  if (!init || init->RequiresMagicanWorkspaceSession()) {
     return false;
   }
 #endif
@@ -1319,7 +1325,11 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
                                        QueueStartupDevCallback reply) {
   auto& frame = render_frame_host();
   const auto scope = StartupDevScope();
-  if (scope && scope->principal == principal && scope->workspace == workspace &&
+  // Availability is published even before Dev is selected. A queued Dev
+  // request belongs to the active Dev editor, not another mode that happens
+  // to allow switching to Dev.
+  if (mode_ == mojom::ComposerMode::kDev && scope &&
+      scope->principal == principal && scope->workspace == workspace &&
       revision == tab_revision_.ToString() &&
       frame.ConsumeTransientUserActivation()) {
     startup::StartupDocument document;
@@ -3755,6 +3765,16 @@ void ComposerDocument::OpenDevStudioTerminal(
   }
 #endif
   std::move(reply).Run(false);
+}
+
+void ComposerDocument::OpenDrawOverlay(OpenDrawOverlayCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  // The helper post is best effort; true means the request was queued.
+  menus::PostDrawOverlayOpen();
+  std::move(reply).Run(true);
+#else
+  std::move(reply).Run(false);
+#endif
 }
 
 void ComposerDocument::OpenDevStudioAt(const std::string& project,

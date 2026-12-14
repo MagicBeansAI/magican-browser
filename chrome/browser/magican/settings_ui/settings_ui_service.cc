@@ -61,6 +61,7 @@
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -180,6 +181,7 @@ enum class Command {
   kSetShortcutRecording,
   kGetHotkeyMapping,
   kRunVoiceRecordingTest,
+  kOpenDrawOverlay,
 };
 
 std::optional<Command> ParseCommand(std::string_view command) {
@@ -229,6 +231,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"setShortcutRecording", Command::kSetShortcutRecording},
       {"getHotkeyMapping", Command::kGetHotkeyMapping},
       {"runVoiceRecordingTest", Command::kRunVoiceRecordingTest},
+      {"openDrawOverlay", Command::kOpenDrawOverlay},
   };
   for (const auto& [name, value] : kCommands) {
     if (name == command) {
@@ -2698,6 +2701,27 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
   auto& profile = *window->GetProfile();
   const auto id = ActiveLocalSyncProfile(profile, session->roster().engine);
+  const auto& prefs = *profile.GetPrefs();
+  if (read && !id && prefs.GetBoolean(sync::kFreshSetApplyPendingPref)) {
+    const auto staged = sync::ReadSyncSettings(prefs);
+    const auto& roster_id = session->workspace().sync_profile_id;
+    // A fresh profile stages its prefs after SyncService was built. Until
+    // relaunch, only its exact authenticated roster pin can supply a cue.
+    if (staged && staged->route == sync::SyncRoute::kLocal && roster_id &&
+        staged->sync_profile_id == *roster_id) {
+      std::move(reply).Run(base::DictValue()
+                               .Set("ok", true)
+                               .Set("set", *set)
+                               .Set("supported", base::ListValue())
+                               .Set("enabled", base::ListValue())
+                               .Set("locked", true)
+                               .Set("needsSignIn", true)
+                               .Set("preferencesOnly", true)
+                               .Set("historyIntoMemory", false)
+                               .Set("historyIntoMemorySupported", false));
+      return;
+    }
+  }
   if (!id || (!read && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(
         "This Mac has no active local sync for this sign-in set."));
@@ -2827,6 +2851,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                           .Set("supported", std::move(supported))
                           .Set("enabled", std::move(enabled))
                           .Set("locked", !unlocked)
+                          .Set("needsSignIn",
+                               prefs.GetBoolean(sync::kFreshSetApplyPendingPref))
                           .Set("preferencesOnly", true)
                           .Set("historyIntoMemory",
                                memory_supported &&
@@ -3526,6 +3552,18 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       *surface == SettingsSurface::kLocalLogin &&
       chrome::IsPackagedMagicanUiUrl(caller_origin)) {
     StartPackagedLogin(frame, std::move(args), std::move(reply));
+    return;
+  }
+
+  if (*command == Command::kOpenDrawOverlay) {
+#if BUILDFLAG(IS_MAC)
+    // Best effort: this acknowledges the queued request, not presentation.
+    menus::PostDrawOverlayOpen();
+    Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+#else
+    Finish(false, std::move(reply),
+           SettingsUiError("Draw is not available on this computer"));
+#endif
     return;
   }
 
