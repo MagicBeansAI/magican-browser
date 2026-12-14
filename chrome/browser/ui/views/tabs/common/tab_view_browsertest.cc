@@ -13,9 +13,11 @@
 #include "base/test/run_until.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/performance_manager/public/user_tuning/user_performance_tuning_manager.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
@@ -54,6 +56,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/data_sharing/public/features.h"
+#include "components/prefs/pref_service.h"
 #include "components/tabs/public/tab_alert.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/unowned_inner_web_contents_client.h"
@@ -992,6 +995,100 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipNamesPurposeUnlessNeedsYou) {
   tab_view->SetDataForTesting(data);
   WaitForLayout(tab_view);
   EXPECT_FALSE(chip->GetVisible());
+}
+
+// motion-and-delight.html "Run finished": a seen finish closes the ring in
+// Done blue and draws the check once. A tab that arrives Done, a saved Still,
+// and a new driver paint Done, or the driver, without the draw.
+class TabViewRunFinishedTest : public TabViewTest {
+ public:
+  void SetMotion(const char* level) {
+    browser()->GetProfile()->GetPrefs()->SetString(
+        magican::theme::kThemeMotionPref, level);
+  }
+
+  // Inserts a background Magican tab and waits until its view is drawn and
+  // has grown past the compact width.
+  tabs::TabInterface* InsertMagicanTab(int add_types) {
+    const int index = tab_strip_model()->InsertWebContentsAt(
+        tab_strip_model()->count(),
+        content::WebContents::Create(content::WebContents::CreateParams(
+            tab_strip_model()->GetActiveWebContents()->GetBrowserContext())),
+        ADD_MAGICAN_OWNED | add_types);
+    tabs::TabInterface* tab = tab_strip_model()->GetTabAtIndex(index);
+    tab_view_ = GetTabView(index);
+    EXPECT_TRUE(tab_view_);
+    EXPECT_TRUE(base::test::RunUntil([&] {
+      return tab_view_ && tab_view_->IsDrawn() && tab_view_->width() > 20 &&
+             !tab_view_->needs_layout();
+    }));
+    return tab;
+  }
+
+  const magican::wheel::WheelChipView* chip() const {
+    return tab_view_->GetWheelChipForTesting();
+  }
+
+ protected:
+  raw_ptr<TabView> tab_view_ = nullptr;
+};
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, SeenFinishDrawsOnce) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  ASSERT_TRUE(tab->IsMagicanOwned());
+  ASSERT_TRUE(tab_view_->GetWidget()->IsVisibleOnScreen());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  tab->MarkMagicanTabFinished(true);
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !chip()->IsDrawingDoneForTesting(); }));
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, CalmKeepsTheDraw) {
+  SetMotion("calm");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  tab->MarkMagicanTabFinished(true);
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ArrivingDoneDoesNotDraw) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_MAGICAN_FINISHED);
+  ASSERT_TRUE(tab_view_);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, StillPaintsDoneAtOnce) {
+  SetMotion("still");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  tab->MarkMagicanTabFinished(true);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, NewDriverEndsTheDraw) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  tab->MarkMagicanTabFinished(true);
+  ASSERT_TRUE(chip()->IsDrawingDoneForTesting());
+
+  tabs::TabData data = tab_view_->data();
+  data.wheel_driver = magican::wheel::WheelDriver::kYou;
+  tab_view_->SetDataForTesting(data);
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The finished tab's last driver clearing is its next edge into Done.
+  data.wheel_driver.reset();
+  tab_view_->SetDataForTesting(data);
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
 }
 
 class TaggedDebuggerClient : public content::TestDevToolsProtocolClient {

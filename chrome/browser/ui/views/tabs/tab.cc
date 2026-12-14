@@ -464,14 +464,28 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
   if (tab_interface) {
     // The wheel chip's halo pauses while this tab's window is occluded.
     wheel_chip_->SetTab(tab_interface);
+    // A tab that arrives Done (attach, restore) paints it settled.
+    wheel_chip_->SetFinished(tab_interface->IsMagicanOwned() &&
+                                 tab_interface->IsMagicanTabFinished(),
+                             /*animate=*/false);
     magican_tab_changed_ =
         tab_interface->RegisterMagicanOwnershipChanged(base::BindRepeating(
-            [](Tab* view) {
+            [](Tab* view, tabs::TabInterface* tab) {
               view->UpdateAccessibleName();
               view->PreferredSizeChanged();
+              // A finish seen here plays the Run finished draw at the saved
+              // level.
+              PushWheelMotionLevel(
+                  view->wheel_chip_,
+                  view->controller_->GetBrowserWindowInterface());
+              view->wheel_chip_->SetFinished(
+                  tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                  /*animate=*/true);
               view->SchedulePaint();
             },
-            base::Unretained(this)));
+            // Unretained: the tab runs this callback, and this view owns the
+            // subscription.
+            base::Unretained(this), base::Unretained(tab_interface)));
     tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab_interface);
     // base::Unretained(this) is safe because the Tab owns the TabDataObserver
     // so it is guaranteed to outlive the data observer.

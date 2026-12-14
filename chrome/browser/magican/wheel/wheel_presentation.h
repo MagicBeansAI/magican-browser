@@ -104,6 +104,18 @@ class TabTrayButton : public views::LabelButton {
 // OS reduced motion snaps the hand-off and stills the halo. In RTL the dot
 // leads on the right. Nothing runs while the chip is settled and not Needs
 // you.
+//
+// Run finished (motion-and-delight.html, "Run finished"; LaneRing.svelte's
+// drawCompletion): when a seen owned tab turns Done, from its finish or from
+// its last driver clearing, the favicon ring closes in Done blue from the top
+// over kDurHandoff on --ease-settle, and the outline fades to Done blue with
+// it. Half way through the ring, the badge fades in and its check draws over
+// another kDurHandoff. It plays once per edge: a tab that arrives Done (attach,
+// restore) or a repeat notification paints Done settled. Full and Calm play
+// it; Still and OS reduced motion with no saved level paint Done at once. It
+// starts only while the tab can be seen, and settles if the tab is hidden,
+// its window leaves the screen, or Still comes on. A new driver ends it, and
+// the driver's hue wins. Only stroke sweep, stroke dash and opacity change.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -132,6 +144,13 @@ class WheelChipView : public views::View,
   // Updates the driver. A change between two drivers starts the hand-off.
   void SetDriver(std::optional<WheelDriver> driver);
   const std::optional<WheelDriver>& driver() const { return driver_; }
+
+  // `finished` is the tab's IsMagicanOwned() && IsMagicanTabFinished(). With
+  // `animate`, a not-Done to Done edge draws the Run finished moment. The
+  // host passes false for the first observation, so a tab that arrives Done
+  // paints it settled.
+  void SetFinished(bool finished, bool animate);
+  bool IsDrawingDoneForTesting() const { return done_draw_.is_animating(); }
 
   void SetRecording(bool recording) { recording_ = recording; }
   bool ShowsRecordingLabel() const {
@@ -242,6 +261,17 @@ class WheelChipView : public views::View,
   // kDurHandoff through the saved level, or Dur() when none was pushed.
   base::TimeDelta HandoffDuration() const;
 
+  // Finished with nobody driving: the ring paints Done.
+  bool IsDone() const { return finished_ && !driver_; }
+
+  // Starts the Run finished draw on a seen edge into Done, or ends it when
+  // the tab is no longer Done.
+  void UpdateDoneDraw(bool was_done, bool animate);
+
+  // The eased progress of a Run finished phase that starts `start` handoff
+  // durations into the draw and lasts one. 1 when nothing is drawing.
+  float DoneDrawPhase(double start) const;
+
   // Starts or stops the halo for the current driver.
   void UpdateHalo();
   void StartHaloPulse();
@@ -270,6 +300,12 @@ class WheelChipView : public views::View,
   // bands keep their individual widths, aligned away from the title.
   int wipe_width_ = 0;
   gfx::LinearAnimation handover_{this};
+
+  // From the host's last SetFinished(). False until the host seeds it.
+  bool finished_ = false;
+  // The Run finished draw: the ring closes, then the check draws. It shares
+  // the handoff clock.
+  gfx::LinearAnimation done_draw_{this};
 
   // One pulse per run. Restarted from AnimationEnded, or after a pause once
   // the halo has slowed.
