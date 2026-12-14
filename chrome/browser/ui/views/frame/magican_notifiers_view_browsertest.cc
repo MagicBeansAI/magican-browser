@@ -500,6 +500,76 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       WorkspaceRunsDestinationsKeepRouteAndGestureFences) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/false));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  ASSERT_EQ(true, content::EvalJs(contents, R"js(
+      (async () => {
+        if (!window.magican?.notifiers) {
+          await new Promise(resolve => {
+            window.addEventListener('magican-notifiers-ready', resolve, {once: true});
+            setTimeout(resolve, 3000);
+          });
+        }
+        if (!window.magican?.notifiers) return false;
+        magican.notifiers.subscribe(state => {
+          if (state.type === 'geometry') {
+            window.appPathRevision = state.revision;
+            magican.notifiers.setHitRegions(state.revision, [
+              {x: 500, y: 0, width: 36, height: 36},
+            ]);
+          }
+        });
+        return true;
+      })()
+    )js",
+                                  content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(base::test::RunUntil([&] { return overlay.GetVisible(); }));
+  EXPECT_FALSE(overlay.GetGeometry()->profile_publishers_allowed);
+
+  std::vector<GURL> destinations;
+  overlay.SetOpenAppPathCallback(
+      base::BindLambdaForTesting([&](const GURL& url) {
+        destinations.push_back(url);
+        return false;
+      }));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "magican.notifiers.openAppPath(appPathRevision, '/attention')",
+      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision + 1, '/attention')"));
+  ASSERT_TRUE(content::ExecJs(
+      contents, "magican.notifiers.openAppPath(appPathRevision, '/feed')"));
+  EXPECT_TRUE(destinations.empty());
+
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/attention')"));
+  ASSERT_TRUE(content::ExecJs(
+      contents,
+      "magican.notifiers.openAppPath(appPathRevision, '/live-work')"));
+  ASSERT_TRUE(content::ExecJs(contents,
+                              "magican.notifiers.openAppPath(appPathRevision, "
+                              "'/loom#loom-running-heading')"));
+  EXPECT_EQ(
+      (std::vector{
+          GURL("chrome-untrusted://magican-app/attention"),
+          GURL("chrome-untrusted://magican-app/live-work"),
+          GURL("chrome-untrusted://magican-app/loom#loom-running-heading"),
+      }),
+      destinations);
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        PageContextOnlyValidForTheActivePageRevision) {
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL first = embedded_test_server()->GetURL("/title1.html");

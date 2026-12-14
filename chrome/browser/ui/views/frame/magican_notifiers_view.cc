@@ -149,6 +149,15 @@ GURL NotifierDestination(std::string_view path) {
                                                                   : GURL();
 }
 
+bool IsWorkspaceRunsDestination(std::string_view path) {
+  constexpr std::string_view kWorkspaceRunsDestinations[] = {
+      "/attention",
+      "/live-work",
+      kLeftLoomRunsPath,
+  };
+  return std::ranges::contains(kWorkspaceRunsDestinations, path);
+}
+
 class NotifiersContents
     : public content::WebContentsUserData<NotifiersContents> {
  public:
@@ -1127,12 +1136,15 @@ void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
   const bool runs_fallback =
       path == "/live-work" && runs_fallback_revision_ &&
       *runs_fallback_revision_ == revision_ && revision == revision_;
+  const bool workspace_runs_destination =
+      !profile_publishers_allowed_ && IsWorkspaceRunsDestination(path);
   if (runs_fallback) {
     runs_fallback_revision_.reset();
   }
-  if ((!profile_publishers_allowed() && !ear_settings) || !CanBind(frame) ||
-      revision != revision_ || presentation_ || (!IsDrawn() && !runs_fallback) ||
-      !open_app_path_) {
+  if ((!profile_publishers_allowed() && !ear_settings &&
+       !workspace_runs_destination) ||
+      !CanBind(frame) || revision != revision_ || presentation_ ||
+      (!IsDrawn() && !runs_fallback) || !open_app_path_) {
     return;
   }
   const GURL destination = NotifierDestination(path);
