@@ -104,6 +104,7 @@ source_set("unit_tests") {
     "macos_replay_unittest.cc",
     "owner_store_unittest.cc",
     "private_cua_daemon_unittest.cc",
+    "spend_confirmation_key_mac_unittest.cc",
   ]
   deps = [
     ":apps_owner",
