@@ -344,11 +344,9 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
 
-TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
-  EXPECT_EQ(std::string_view("/side-panel/thread"),
-            magican::MagicanPanelDocumentPath(true));
+TEST(MagicanPanelDocumentPathTest, AlwaysLoadsTheToolDocument) {
   EXPECT_EQ(std::string_view("/side-panel"),
-            magican::MagicanPanelDocumentPath(false));
+            magican::MagicanPanelDocumentPath());
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -409,44 +407,26 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
+TEST(MagicanSidePanelCoordinatorTest, RetiredThreadDocumentHasNoPanelTicket) {
   const GURL origin("http://localhost:5173");
   const GURL thread("http://localhost:5173/side-panel/thread?session=existing");
   const GURL request(
       "http://localhost:5173/side-panel/thread?session=existing"
       "#bind=42&gen=9&nonce=thread_9");
-  {
-    base::test::ScopedFeatureList phase3;
-    phase3.InitAndDisableFeature(chrome::features::kMagicanPhase3);
-    EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-        origin, thread, std::nullopt, "tab=42&gen=9"));
-    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-        origin, request));
-  }
-
   base::test::ScopedFeatureList phase3;
   phase3.InitAndEnableFeature(chrome::features::kMagicanPhase3);
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, thread, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/%73ide-panel/thread"),
+      /*allow_offline_ui=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread?session=existing"),
       /*allow_offline_ui=*/true));
-  EXPECT_EQ(
-      GURL("http://localhost:5173/side-panel/thread?session=existing#tab=42&gen=9"),
-      MagicanSidePanelCoordinator::FragmentPushTarget(
-          origin, thread, std::nullopt, "tab=42&gen=9"));
-  const auto ticket =
-      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request);
-  ASSERT_TRUE(ticket);
-  EXPECT_EQ(42, ticket->tab_id);
-  EXPECT_EQ(9u, ticket->generation);
-  EXPECT_EQ("thread_9", ticket->nonce);
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      GURL("http://127.0.0.1:3002"), request));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, origin.Resolve("/thread#bind=42&gen=9&nonce=thread_9")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      origin, thread, std::nullopt, "tab=42&gen=9"));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {

@@ -15,35 +15,21 @@
 namespace magican {
 namespace {
 
-TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadWithTheFloorOff) {
+TEST(MagicanThreadAdmissionTest, RetiresTheNativeThreadDocumentHost) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
       chrome_untrusted_authority;
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread")));
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
-}
-
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-TEST(MagicanThreadAdmissionTest, ThePackagedFloorRetiresTheThreadBinding) {
-  base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
-  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
-      chrome_untrusted_authority;
+  for (const char* url :
+       {"chrome-untrusted://magican-app/side-panel/thread",
+        "chrome-untrusted://magican-app/side-panel/thread?session=1",
+        "http://127.0.0.1:3002/side-panel/thread",
+        "http://localhost:5173/side-panel/thread?session=1"}) {
+    EXPECT_FALSE(IsAdmittedThreadDocument(GURL(url))) << url;
+  }
+  features.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("http://127.0.0.1:3002/side-panel/thread")));
-}
-#endif
-
-TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
-  EXPECT_TRUE(
-      IsAdmittedThreadDocument(GURL("https://example.com/side-panel/thread")));
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("http://127.0.0.1:3002/side-panel/thread")));
-  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
 }
 
 TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
