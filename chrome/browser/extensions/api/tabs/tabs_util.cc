@@ -23,6 +23,7 @@
 #include "extensions/common/error_utils.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #endif
 
@@ -74,6 +75,7 @@ base::expected<void, std::string> ValidateTabForMove(
     WindowController* source_window,
     Profile* window_profile,
     content::WebContents* web_contents,
+    const BrowserWindowInterface* target_browser,
     bool is_locked_fullscreen) {
   if (!source_window) {
     // The source window can be null for prerender tabs.
@@ -106,6 +108,13 @@ base::expected<void, std::string> ValidateTabForMove(
     return base::unexpected(tabs_constants::kNotAllowedForDevToolsError);
   }
 
+#if !BUILDFLAG(IS_ANDROID)
+  if (!BrowserInitState::CanTransferMagicanAppTab(
+          source_browser, target_browser, *web_contents)) {
+    return base::unexpected(tabs_constants::kWorkspaceTabMoveBlocked);
+  }
+#endif
+
   return {};
 }
 
@@ -129,8 +138,9 @@ int MoveTabToWindow(ExtensionFunction* function,
     return -1;
   }
 
-  auto validation_result = ValidateTabForMove(
-      source_window, target_browser->GetProfile(), web_contents);
+  auto validation_result =
+      ValidateTabForMove(source_window, target_browser->GetProfile(),
+                         web_contents, target_browser);
   if (!validation_result.has_value()) {
     *error = std::move(validation_result.error());
     return -1;
