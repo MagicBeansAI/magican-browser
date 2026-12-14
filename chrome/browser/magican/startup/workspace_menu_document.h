@@ -30,7 +30,8 @@ using WorkspaceMenuInvoke =
 
 // Only the native toolbar bubble registers this surface.
 void RegisterWorkspaceMenu(content::WebContents& contents,
-                           WorkspaceMenuInvoke invoke);
+                           WorkspaceMenuInvoke invoke,
+                           base::RepeatingClosure clear_sheet);
 const WorkspaceMenuInvoke* GetWorkspaceMenu(content::RenderFrameHost& frame);
 void MaybeAddWorkspaceMenuThrottle(
     content::NavigationThrottleRegistry& registry);

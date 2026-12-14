@@ -13,22 +13,38 @@
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "url/gurl.h"
 
 namespace magican::startup {
 namespace {
 
-class WorkspaceMenuTag : public content::WebContentsUserData<WorkspaceMenuTag> {
+class WorkspaceMenuTag : public content::WebContentsUserData<WorkspaceMenuTag>,
+                         public content::WebContentsObserver {
  public:
   ~WorkspaceMenuTag() override = default;
   const WorkspaceMenuInvoke& invoke() const { return invoke_; }
 
  private:
   friend content::WebContentsUserData<WorkspaceMenuTag>;
-  WorkspaceMenuTag(content::WebContents* contents, WorkspaceMenuInvoke invoke)
-      : WebContentsUserData(*contents), invoke_(std::move(invoke)) {}
+  WorkspaceMenuTag(content::WebContents* contents,
+                   WorkspaceMenuInvoke invoke,
+                   base::RepeatingClosure clear_sheet)
+      : WebContentsUserData(*contents),
+        WebContentsObserver(contents),
+        invoke_(std::move(invoke)),
+        clear_sheet_(std::move(clear_sheet)) {}
+
+  // The scrim belongs to the menu document that opened the sheet. Reloading
+  // or losing its renderer must clear it even while the widget stays open.
+  void PrimaryPageChanged(content::Page&) override { clear_sheet_.Run(); }
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
+    clear_sheet_.Run();
+  }
+
   WorkspaceMenuInvoke invoke_;
+  base::RepeatingClosure clear_sheet_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -56,14 +72,17 @@ class WorkspaceMenuThrottle final : public content::NavigationThrottle {
 }  // namespace
 
 void RegisterWorkspaceMenu(content::WebContents& contents,
-                           WorkspaceMenuInvoke invoke) {
-  WorkspaceMenuTag::CreateForWebContents(&contents, std::move(invoke));
+                           WorkspaceMenuInvoke invoke,
+                           base::RepeatingClosure clear_sheet) {
+  WorkspaceMenuTag::CreateForWebContents(&contents, std::move(invoke),
+                                         std::move(clear_sheet));
 }
 
 const WorkspaceMenuInvoke* GetWorkspaceMenu(content::RenderFrameHost& frame) {
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   if (!contents || contents->GetPrimaryMainFrame() != &frame ||
-      !frame.IsActive() || !frame.GetWebUI() || frame.IsErrorDocument() ||
+      !frame.IsActive() || !frame.IsRenderFrameLive() || !frame.GetWebUI() ||
+      frame.IsErrorDocument() ||
       frame.GetLastCommittedURL() != GURL(kWorkspaceMenuUrl) ||
       contents->GetController().GetPendingEntry()) {
     return nullptr;

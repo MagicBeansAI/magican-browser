@@ -719,12 +719,14 @@ void BindPackagedWorkspaceMenu(BrowserWindowInterface& browser,
                                views::Widget& widget,
                                content::WebContents& contents,
                                base::RepeatingCallback<void(bool)> set_sheet) {
+  auto clear_sheet = base::BindRepeating(set_sheet, false);
   startup::RegisterWorkspaceMenu(
       contents,
       base::BindRepeating(
           &InvokeMenu, MenuOwner{browser.GetWeakPtr(), widget.GetWeakPtr(),
                                  startup::WorkspaceSessionForWindow(browser),
-                                 std::move(set_sheet)}));
+                                 std::move(set_sheet)}),
+      std::move(clear_sheet));
 }
 
 }  // namespace magican
