@@ -403,8 +403,15 @@ void BrowserLiveTabContext::SetFocusedTabGroup(
       !tab_strip_model_->SupportsTabGroups()) {
     return;
   }
-  if (tab_strip_model_->group_model()->ContainsTabGroup(group)) {
-    tab_strip_model_->EnterFocusMode(group);
+  auto local_group = group;
+#if BUILDFLAG(IS_MAC)
+  const auto alias = workspace_restore_groups_.find(group);
+  if (alias != workspace_restore_groups_.end()) {
+    local_group = alias->second;
+  }
+#endif
+  if (tab_strip_model_->group_model()->ContainsTabGroup(local_group)) {
+    tab_strip_model_->EnterFocusMode(local_group);
   }
 }
 
@@ -450,6 +457,14 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
 #if BUILDFLAG(IS_MAC)
   const bool scoped_group_restore = group_id && !is_restoring_group_or_window &&
                                     IsScopedGroupedTabRestore(tab);
+  const auto* init = BrowserInitState::From(&browser_.get());
+  const bool local_workspace_bundle =
+      group_id && is_restoring_group_or_window && init &&
+      init->RequiresMagicanWorkspaceSession();
+  if (local_workspace_bundle) {
+    saved_group_id.reset();
+    group_id = LocalWorkspaceRestoreGroup(*group_id);
+  }
   if (scoped_group_restore) {
     group_id = GetLocalRestoredGroup(tab);
     if (!group_id) {
@@ -459,6 +474,7 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
   }
 #else
   constexpr bool scoped_group_restore = false;
+  constexpr bool local_workspace_bundle = false;
 #endif
   content::WebContents* web_contents = nullptr;
 
@@ -483,8 +499,11 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
         tab.extra_data,
         /*from_session_restore=*/false, /*is_active_browser=*/std::nullopt);
 
-    if (group_id.has_value() && !IsEphemeralTabGroup(group_id.value()) &&
-        !tab_group_service->GetGroup(group_id.value()).has_value()) {
+    if (local_workspace_bundle && tab.group_visual_data) {
+      SetVisualDataForGroup(group_id.value(), *tab.group_visual_data);
+    } else if (!local_workspace_bundle && group_id.has_value() &&
+               !IsEphemeralTabGroup(group_id.value()) &&
+               !tab_group_service->GetGroup(group_id.value()).has_value()) {
       // It's possible a tab's group was deleted or was unsaved before this tab
       // was restored. In that case, if the local group didn't become saved add
       // the visual metadata and save it manually.
@@ -555,6 +574,23 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
 }
 
 #if BUILDFLAG(IS_MAC)
+tab_groups::TabGroupId BrowserLiveTabContext::LocalWorkspaceRestoreGroup(
+    tab_groups::TabGroupId historical_group) {
+  const auto alias = workspace_restore_groups_.find(historical_group);
+  if (alias != workspace_restore_groups_.end()) {
+    return alias->second;
+  }
+  const auto* owner = FindContextWithGroup(historical_group, &*profile_);
+  if (!owner || owner == this) {
+    return historical_group;
+  }
+  // A partial restore may leave the original group open in another window.
+  // Keep the group's restored members together under a window-local ID.
+  const auto local_group = tab_groups::TabGroupId::GenerateNew();
+  workspace_restore_groups_.emplace(historical_group, local_group);
+  return local_group;
+}
+
 std::optional<tab_groups::TabGroupId>
 BrowserLiveTabContext::GetLocalRestoredGroup(
     const sessions::tab_restore::Tab& tab) const {
@@ -723,8 +759,7 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
 sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     Profile* profile,
     sessions::LiveTabContext* candidate,
-    const sessions::tab_restore::Tab& tab,
-    const sessions::tab_restore::Tab* companion) {
+    const std::vector<const sessions::tab_restore::Tab*>& tabs) {
   struct RestoreTag {
     std::string_view hint;
     std::optional<std::string_view> reference;
@@ -747,19 +782,29 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
             : std::nullopt};
   };
 
-  auto tag = read_tag(tab);
-  if (companion) {
-    const auto companion_tag = read_tag(*companion);
-    if (!tag) {
-      tag = companion_tag;
-    } else if (companion_tag && tag != companion_tag) {
-      // Both members share one window. Conflicting records cannot choose
-      // either of their Workspace sessions.
-      tag = RestoreTag{kUnresolved, std::nullopt};
+  std::optional<RestoreTag> tag;
+  bool missing_member_tag = false;
+  for (const auto* tab : tabs) {
+    const auto member = tab ? read_tag(*tab) : std::nullopt;
+    if (!member) {
+      missing_member_tag = true;
+      continue;
     }
+    if (tag && tag != member) {
+      // Conflicting members share one unresolved window. Do not borrow either
+      // of their authenticated Workspace sessions.
+      tag = RestoreTag{kUnresolved, std::nullopt};
+      break;
+    }
+    tag = member;
   }
   if (!tag) {
     return nullptr;
+  }
+  if (missing_member_tag) {
+    // Untagged members may be from Personal or old restore data. A tagged
+    // neighbor is not proof that they share its Workspace.
+    tag = RestoreTag{kUnresolved, std::nullopt};
   }
 
   const bool personal = tag->hint.empty() && !tag->reference;
