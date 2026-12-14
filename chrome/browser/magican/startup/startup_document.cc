@@ -391,12 +391,22 @@ class FeedFirstDocument final
                     const std::string& principal,
                     const std::string& workspace,
                     QueueEnqueueCallback reply) override {
+    const auto document = Current();
+    if (kind == "connect") {
+      auto& frame = render_frame_host();
+      if (!has_scope || !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+          !document.visible || !frame.IsActive() ||
+          !frame.ConsumeTransientUserActivation()) {
+        std::move(reply).Run(false);
+        return;
+      }
+    }
     std::optional<Scope> scope;
     if (has_scope) {
       scope = Scope{principal, workspace};
     }
     std::move(reply).Run(GetStartupSession().EnqueueStartupRequest(
-        Current(), AllowDevOrigin(), kind, text, authority, std::move(scope)));
+        document, AllowDevOrigin(), kind, text, authority, std::move(scope)));
   }
 
   void QueueEnqueueDev(const std::string& text,

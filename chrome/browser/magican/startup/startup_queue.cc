@@ -22,7 +22,8 @@ namespace {
 constexpr size_t kMaxRequestChars = 4096;
 
 bool KnownKind(std::string_view kind) {
-  return kind == "do" || kind == "teach" || kind == "drop" || kind == "dev";
+  return kind == "do" || kind == "teach" || kind == "drop" || kind == "dev" ||
+         kind == "connect";
 }
 
 bool ValidDevProjectId(std::string_view id) {
@@ -191,6 +192,14 @@ bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
                 (profile->scope && *profile->scope != *scope))) {
     return false;
   }
+  // A saved connection claim belongs to this signed-in packaged Feed
+  // document. It cannot be a draft awaiting a later source or scope.
+  if (kind == "connect" &&
+      (!scope || !SameScope(VerifiedScope(document.profile_key), *scope) ||
+       document.navigation_id <= 0 ||
+       !IsFeedFirstDocument(document, /*allow_dev=*/false))) {
+    return false;
+  }
   // Dev requests already name one project in one signed-in workspace.
   // The generic draft path cannot create an unassigned Dev request.
   if (kind == "dev") {
@@ -284,8 +293,10 @@ bool StartupSession::CancelStartupRequest(const StartupDocument& document,
   }
   // The request may already have reached the engine. A stale Cancel action
   // cannot discard a submission or its reconciliation lease.
-  if (row->stage == "sending" || row->stage == "checking" ||
-      row->stage == "accepted" || !row->lease.empty()) {
+  if (row->stage == "accepted" ||
+      (row->kind != "connect" &&
+       (row->stage == "sending" || row->stage == "checking" ||
+        !row->lease.empty()))) {
     return false;
   }
   row->stage = "canceled";
@@ -574,7 +585,15 @@ void StartupSession::DemoteSendingQueueClaims(uintptr_t profile_key,
   for (StartupQueueRow& row : profile->queue) {
     const auto lease_navigation =
         row.kind == "dev" ? row.dev_lease_navigation_id : row.navigation_id;
-    if (row.stage == "sending" && lease_navigation == navigation_id) {
+    if (row.kind == "connect" && row.navigation_id == navigation_id &&
+        row.stage != "accepted" && row.stage != "canceled") {
+      // A saved engine offer has its own exact identity. A replacement
+      // document requests a fresh claim and never drains this as work.
+      row.stage = "canceled";
+      row.text.clear();
+      row.lease.clear();
+      row.page_json.clear();
+    } else if (row.stage == "sending" && lease_navigation == navigation_id) {
       row.stage = "checking";
       row.lease.clear();
       row.page_json.clear();
