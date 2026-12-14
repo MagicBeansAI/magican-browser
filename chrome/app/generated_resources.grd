@@ -849,6 +849,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OVERLAY_CURSOR_TAG" desc="Name tag next to the violet pointer that Magican moves on a web page, so the user can tell it from their own pointer. Magican is the product name and is not translated.">
           Magican
         </message>
+        <message name="IDS_MAGICAN_TUTOR_TARGET_MISSING" desc="Coach card line when a Tutor lesson step's recorded element is not on the page, so the card cannot anchor to its target. Offers Skip step and Stop lesson.">
+          I can’t see this here
+        </message>
         <message name="IDS_MAGICAN_OVERLAY_ACTION_POINTER" desc="Status in the page overlay while Magican uses the mouse pointer in the tab. Magican is the product name and is not translated.">
           Magican is using the pointer
         </message>

@@ -64,9 +64,20 @@ struct LessonStepTarget {
   size_t step_count = 0;  // M in "step N of M".
   std::string title;
   std::string instruction;
+  // One line of "why" for this step, expanded inline by the Why? action.
+  std::string why;
+  // Accessible name of the recorded target. Carried as the fallback for
+  // target lookup; this tree does not resolve it.
+  std::string target_name;
+  // True when the page side reported the recorded element absent. The card
+  // then sits at the top of the page area and element_rect/cursor stay 0.
+  bool target_missing = false;
+  // Last Why? toggle, echoed on the coach card presentation.
+  bool why_expanded = false;
   DrawRect element_rect;
   // Cursor tip in the same overlay coordinate space. Must lie inside
   // element_rect so the ghost cursor can never drift off the target.
+  // Ignored when `target_missing`.
   double cursor_x = 0;
   double cursor_y = 0;
 
@@ -313,6 +324,34 @@ class DrawTutorSession {
   const std::optional<LessonStepTarget>& active_lesson_step() const {
     return lesson_step_;
   }
+
+  // Coach card actions (design-language.html "Coach card"). Each applies to
+  // the active lesson step only and never touches the engine except where
+  // noted; a refusal leaves the card as it was.
+  //
+  // Show me: moves the green cursor to the target, hovers it and pulses
+  // once, and never clicks. Queues one `show_me_pulse` overlay shape at the
+  // cursor tip and lends the wheel for this one step so the tap-through
+  // guard can tell the demonstration apart from the user's wheel. Refused
+  // without an active step or when the target is not on the page.
+  DrawTutorResult ShowMe();
+  // Copilot: do it performs this one step through the normal acting path
+  // (SubmitResume) with the same approvals, then advances. The one-step
+  // wheel loan is recorded only after the engine accepts, exactly like a
+  // confirmed pause answer; on decline the card stays and the caller says
+  // why in one line.
+  DrawTutorResult CopilotDoStep();
+  // Why? expands the why line inline; pressing it again collapses it.
+  DrawTutorResult ToggleWhy();
+  // Skip step retires the current step's overlay and wheel loan. The next
+  // step card arrives on the lesson stream; advancing the lesson state
+  // itself is engine-side and stays out of this tree.
+  DrawTutorResult SkipLessonStep();
+  // Stop lesson retires the step and its loan, then asks the engine to
+  // stop. A per-lesson stop is not in this tree; this is the only stop the
+  // engine seam has.
+  DrawTutorResult StopLesson(size_t* stopped);
+
   // "working" asks for the draw overlay. A decline clears that ask.
   // "idle" on a held window updates that presentation and does not
   // ask. With no held window, idle only records the status.
