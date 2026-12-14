@@ -65,7 +65,9 @@ TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
   sync_preferences::TestingPrefServiceSyncable prefs;
   RegisterProfilePrefs(prefs.registry());
   // Registered by SyncPrefs::RegisterProfilePrefs in the browser; registered
-  // here by hand like kMagicanSyncHistory above.
+  // here by hand like kMagicanSyncHistory below.
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
                                         false);
   // Default off: a join stages no website logins (design profile.html §5).
@@ -86,6 +88,13 @@ TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
 TEST(MagicanSyncPrefsTest, DefaultStagedSelectionIsExactlyTheAllowlist) {
   sync_preferences::TestingPrefServiceSyncable prefs;
   RegisterProfilePrefs(prefs.registry());
+  // SelectedMagicanSyncTypes reads both dark-gate opt-ins; register them with
+  // their real defaults (off) like the fixtures above, so the default staged
+  // join is measured against registered prefs.
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
   // A fresh stock selection defaults to Sync Everything (sync's
   // kSyncKeepEverythingSynced registers true), which expands to every
   // registered selectable group, Autofill included. The glue stages exactly
