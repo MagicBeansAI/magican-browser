@@ -59,6 +59,7 @@
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/l10n/l10n_util.h"
@@ -106,7 +107,8 @@ constexpr int kNewTabFooterHeight = 56;
 class MagicanPageMarksView : public views::View,
                              public gfx::AnimationDelegate,
                              public ui::EventObserver,
-                             public views::WidgetObserver {
+                             public views::WidgetObserver,
+                             public content::WebContentsObserver {
  public:
   MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
       : page_(page), prefs_(prefs), glide_(this), handoff_(this) {
@@ -130,6 +132,7 @@ class MagicanPageMarksView : public views::View,
           view->coach_.reset();
 #endif
           view->wheel_watch_.reset();
+          view->Observe(nullptr);
           view->wheel_initialized_ = false;
           view->wheel_driver_.reset();
           view->RefreshHumanMonitor();
@@ -151,6 +154,7 @@ class MagicanPageMarksView : public views::View,
     handoff_.Stop();
     Clear();
     auto* contents = page_->web_contents();
+    Observe(contents);
     auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
     if (!tab || tab->GetContents() != contents) return;
     wheel_watch_ = std::make_unique<magican::wheel::WheelStateObservation>(
@@ -303,6 +307,17 @@ class MagicanPageMarksView : public views::View,
     widget_observation_.Reset();
   }
 
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) human_monitor_.reset();
+    else RefreshHumanMonitor();
+    SchedulePaint();
+  }
+
+  void WebContentsDestroyed() override {
+    human_monitor_.reset();
+    SchedulePaint();
+  }
+
   void OnEvent(const ui::Event& event) override { SchedulePaint(); }
 
   void RefreshHumanMonitor() {
@@ -310,7 +325,10 @@ class MagicanPageMarksView : public views::View,
         (*wheel_driver_ == magican::wheel::WheelDriver::kYou ||
          *wheel_driver_ == magican::wheel::WheelDriver::kNeedsYou);
     auto* widget = GetWidget();
-    if (!human || !widget || !widget->IsActive() || !IsDrawn()) {
+    auto* contents = page_->web_contents();
+    if (!human || !widget || !widget->IsActive() || !IsDrawn() ||
+        !contents || contents != web_contents() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE) {
       human_monitor_.reset();
       return;
     }
