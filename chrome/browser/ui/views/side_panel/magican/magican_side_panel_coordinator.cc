@@ -119,6 +119,17 @@ bool ThreadBindingEnabled() {
 #endif
 }
 
+// Generic Thread entry (the panel's legacy Thread document and its
+// capture-on-open) exists only where the floor policy leaves chat in the
+// panel: the development origin, or the packaged origin with the Composer
+// bar switched off. Mirrors BrowserActions hiding the panel action under
+// the packaged floor (browser_actions.cc) and the packaged switcher showing
+// the legacy Thread link only for data-floor-owns-chat="false". The native
+// Ask entry is not affected: it always captures and routes to the floor.
+bool AllowsLegacyThreadEntry() {
+  return !MagicanSidePanelCoordinator::UsesFloorChat();
+}
+
 bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
 }
@@ -2274,8 +2285,14 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
     content::WebContents& source,
     content::RenderFrameHost* selection_frame,
     bool require_selection) {
-  if (!ThreadBindingEnabled() || !SidePanelUI::From(browser_) ||
-      !magican::CanCaptureThreadBinding(source)) {
+  // The Ask always routes to the floor. The side panel is only the Ask's
+  // fallback recipient, and only on an explicit legacy host; requiring the
+  // panel on the floor would leave the Ask unroutable in a window whose
+  // right panel is unavailable.
+  if (!ThreadBindingEnabled() || !magican::CanCaptureThreadBinding(source)) {
+    return false;
+  }
+  if (AllowsLegacyThreadEntry() && !SidePanelUI::From(browser_)) {
     return false;
   }
   ClearPendingCapturedAsk();
@@ -2343,7 +2360,7 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     ClearPendingCapturedAsk();
     return;
   }
-  if (UsesFloorChat()) {
+  if (!AllowsLegacyThreadEntry()) {
     // The packaged browser has one Ask recipient. Refusal stays visible
     // without switching surfaces or transferring the captured page.
     ClearPendingCapturedAsk();
