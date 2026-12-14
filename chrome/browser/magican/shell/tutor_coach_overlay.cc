@@ -80,9 +80,9 @@ constexpr char kResolveTutorTarget[] = R"JS(
     let nodes = 0;
     let node = root.firstChild;
     while (node) {
-      if (++nodes > 64 || --labelBudget < 0) return '';
+      if (++nodes > 64 || --labelBudget < 0) return null;
       if (node.nodeType === Node.TEXT_NODE) {
-        if (node.length > 256 - text.length) return '';
+        if (node.length > 256 - text.length) return null;
         text += node.data;
       } else if (node.nodeType === Node.ELEMENT_NODE &&
                  !node.matches(excluded) &&
@@ -107,25 +107,31 @@ constexpr char kResolveTutorTarget[] = R"JS(
     if (++count > 6000) return null;
     if (el.closest(excluded)) continue;
     const matchesId = el.id && '#' + el.id === expected;
+    let uncertainLabel = false;
     if (!matchesId) {
       const qualifies = named && el.matches(roles[named[2].toLowerCase()]);
       if (expected.startsWith('#') || (named && !qualifies)) continue;
       const explicit = el.getAttribute('aria-label') || el.getAttribute('alt');
-      if (explicit && explicit.length > 256) continue;
+      if (explicit && explicit.length > 256 && !qualifies) continue;
       let label = '';
-      if (!explicit && qualifies) {
+      if (explicit && explicit.length > 256) {
+        uncertainLabel = true;
+      } else if (!explicit && qualifies) {
         label = visibleLabel(el);
         if (labelBudget < 0) return null;
+        uncertainLabel = label === null;
       } else if (!explicit && el.childNodes.length <= 8) {
         for (const child of el.childNodes) {
           if (child.nodeType === Node.TEXT_NODE) label += child.textContent.slice(0, 257);
           if (label.length > 256) break;
         }
       }
-      if (label.length > 256) continue;
-      const name = normalize(explicit || label);
-      if (named ? name.toLowerCase() !== named[1].toLowerCase() :
-                  name !== expected) continue;
+      if (!uncertainLabel) {
+        if (label.length > 256) continue;
+        const name = normalize(explicit || label);
+        if (named ? name.toLowerCase() !== named[1].toLowerCase() :
+                    name !== expected) continue;
+      }
     }
     if (!el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) {
       continue;
@@ -138,7 +144,7 @@ constexpr char kResolveTutorTarget[] = R"JS(
     if (right <= x || bottom <= y) continue;
     const hit = document.elementFromPoint((x + right) / 2, (y + bottom) / 2);
     if (!hit || !el.contains(hit)) continue;
-    if (match) return null;
+    if (uncertainLabel || match) return null;
     match = {x, y, width: right - x, height: bottom - y};
   }
   return match;

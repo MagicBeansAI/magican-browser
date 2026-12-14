@@ -115,6 +115,19 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
                                  "the Share button", ambiguous.GetCallback());
   EXPECT_FALSE(ambiguous.Take());
 
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const complexDuplicate = document.querySelector('button + button');
+    for (let i = 0; i < 64; i++) {
+      const hidden = document.createElement('span');
+      hidden.hidden = true;
+      complexDuplicate.prepend(hidden);
+    }
+  )"));
+  base::test::TestFuture<std::optional<shell::DrawRect>> uncertain;
+  shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
+                                 "the Share button", uncertain.GetCallback());
+  EXPECT_FALSE(uncertain.Take());
+
   ASSERT_TRUE(content::ExecJs(
       contents, "document.querySelector('button + button').remove();"));
   // The wheel arrives while the sample is in flight and before any overlay
