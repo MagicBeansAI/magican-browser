@@ -332,11 +332,15 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
 
 // The live launch state behind a failed serve or relay. kDrifted is a
 // positive re-read that no longer matches (rolled grant revision, changed
-// package/surface); kInactive is the engine's typed unavailable reply, an
-// authoritative "no active surface and grant" (revoked grant or quarantined
-// installation). Both retire the tab. kUnknown is a transport failure, the
-// engine's typed app_native_launch_store_error (scoped-storage read failure,
-// launch state indeterminate), or an unrecognized reply: it deliberately
+// package/surface); kInactive is the engine's typed authoritative-inactive
+// reply — app_native_launch_disabled (a disabled, quarantined or purged
+// installation) or app_native_launch_revoked (a binding-intact grant the
+// owner revoked). Both retire the tab. kUnknown is a transport failure,
+// the engine's typed app_native_launch_store_error (scoped-storage read
+// failure, launch state indeterminate), the legacy
+// app_native_launch_unavailable — engines predating the typed codes used
+// that same code for scoped read errors, so it is never authority to
+// close — or any code-less or unrecognized 404 body: it deliberately
 // never closes the tab, which is left to the error-page retirement in
 // DidFinishNavigation.
 enum class LaunchDrift { kNone, kDrifted, kInactive, kUnknown };
@@ -355,17 +359,19 @@ LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
             ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
             : std::nullopt;
     const auto* error = body ? body->FindString("error") : nullptr;
+    // Only the engine's typed authoritative-inactive codes may close the
+    // tab. app_native_launch_store_error (scoped-storage read failure) and
+    // app_native_launch_unavailable are ambiguous — engines predating the
+    // typed codes used the latter for scoped read errors too — and a
+    // code-less or unrecognized 404 is a transport-level unknown. All of
+    // those keep the tab open.
     if (!error) {
       return LaunchDrift::kUnknown;
     }
-    // app_native_launch_store_error is the engine's typed scoped-storage
-    // read failure: the launch state is indeterminate, so it must never
-    // read as authoritative revocation. Only the unavailable code may.
-    if (*error == "app_native_launch_store_error") {
-      return LaunchDrift::kUnknown;
-    }
-    return *error == "app_native_launch_unavailable" ? LaunchDrift::kInactive
-                                                     : LaunchDrift::kUnknown;
+    return *error == "app_native_launch_disabled" ||
+                   *error == "app_native_launch_revoked"
+               ? LaunchDrift::kInactive
+               : LaunchDrift::kUnknown;
   }
   const auto fresh = ParseLaunchReply(
       launch.installation_id, launch.app_route,
@@ -697,8 +703,9 @@ class ScriptedHost final
           ->ArmScriptedEntry(frame, plan_->entry);
     } else if (current) {
       // The plan fetch failed with the tab still current: confirm whether the
-      // launch drifted or the grant was revoked/quarantined (the engine's
-      // typed unavailable reply) before the tab is closed. A transport error
+      // launch drifted or the installation was disabled/quarantined/purged or
+      // its grant revoked (the engine's typed authoritative-inactive replies)
+      // before the tab is closed. A transport error or an ambiguous reply
       // must not close it.
       ConfirmRevokeOnDrift(render_frame_host().GetWeakDocumentPtr(), session_,
                            launch_);
@@ -835,9 +842,10 @@ class AppOriginSource final : public content::URLDataSource {
               if (!current || !current->Current(url) || !html) {
                 // A refused serve on a still-current tab may be the grant
                 // going away; ConfirmRevokeOnDrift distinguishes the typed
-                // revoked-grant reply from a transport error before anything
-                // is closed, and only closes while the armed document is
-                // still the tab's primary app document.
+                // disabled/revoked replies from a transport error or an
+                // ambiguous legacy code before anything is closed, and only
+                // closes while the armed document is still the tab's primary
+                // app document.
                 if (current && current->Current(url) && !html) {
                   ConfirmRevokeOnDrift(document, current->session(),
                                        current->launch());
