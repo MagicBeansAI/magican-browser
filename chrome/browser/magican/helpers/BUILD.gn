@@ -210,9 +210,11 @@ mac_app_bundle("helper_app") {
     ":assist_target",
     ":ipc",
     ":recording_test_gate",
+    "//chrome/app/vector_icons:vector_icons",
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/os",
     "//url",
+    "//ui/gfx",
   ]
   deps += [ ":surface_panel" ]
   frameworks = [
