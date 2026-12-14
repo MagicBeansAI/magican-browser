@@ -304,10 +304,27 @@ TEST(LeftLoomCoordinatorTest, DockProgressInterpolatesAndClamps) {
   coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
   coordinator.RequestLoomExpansion(true);
   coordinator.SetDockProgress(58, 0.5);
-  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 160);
+  EXPECT_EQ(coordinator.PaintedDockWidth(1160, 200), 160);
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
   EXPECT_EQ(coordinator.ReservedWidth(858, 200), 58);
   coordinator.SetDockProgress(58, 1.0);
   EXPECT_EQ(coordinator.ReservedWidth(1160, 200), 262);
+}
+
+TEST(LeftLoomCoordinatorTest, DeferredFoldKeepsTheCurrentPageFloor) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.RequestLoomExpansion(true);
+  const int open = coordinator.ReservedWidth(1160, 200);
+  ASSERT_GT(open, LeftLoomCoordinator::kFoldedWidth);
+  coordinator.RequestLoomExpansion(false);
+  EXPECT_FALSE(coordinator.SetDockProgress(open, 0.25));
+  EXPECT_EQ(coordinator.ReservedWidth(1160, 200), open);
+  EXPECT_EQ(coordinator.ReservedWidth(900, 200), 100);
+  EXPECT_EQ(coordinator.ReservedWidth(1000, 900), 100);
+  EXPECT_TRUE(coordinator.SetDockProgress(open, 1.0));
+  EXPECT_EQ(coordinator.ReservedWidth(900, 200),
+            LeftLoomCoordinator::kFoldedWidth);
 }
 
 TEST(LeftLoomCoordinatorTest, OneBudgetServesLayoutPinAndDock) {

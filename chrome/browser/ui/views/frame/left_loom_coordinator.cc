@@ -221,9 +221,10 @@ int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
   // While a fold plays, the rail paints narrower over the rail's old slot;
   // the page widens once when the handoff commits.
   if (fold_commit_pending_ && target <= kFoldedWidth) {
+    const int admissible = width_after_tabs_and_side_panel -
+                           std::max(minimum_page_width, kPreferredPageWidth);
     return std::clamp(dock_start_width_, kFoldedWidth,
-                      std::max(kFoldedWidth,
-                               width_after_tabs_and_side_panel));
+                      std::max(kFoldedWidth, admissible));
   }
   return target;
 }

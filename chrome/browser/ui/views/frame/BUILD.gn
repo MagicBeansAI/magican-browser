@@ -437,6 +437,8 @@ source_set("frame") {
     "//chrome/browser/ui/views",
     "//components/tab_groups",
     "//ui/base",
+    "//ui/compositor",
+    "//ui/gfx/geometry",
     "//ui/views",
   ]
 }

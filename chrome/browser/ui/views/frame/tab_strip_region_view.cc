@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/compositor/layer.h"
 
 int TabStripRegionView::MagicanDeckHeightAt(base::TimeTicks now) const {
   if (magican_deck_duration_.is_zero()) {
@@ -24,14 +25,26 @@ int TabStripRegionView::MagicanUpperDeckHeight(int available_width) {
   return 0;
 }
 
+void TabStripRegionView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  views::AccessiblePaneView::OnBoundsChanged(previous_bounds);
+  UpdateMagicanDeckClip();
+}
+
 void TabStripRegionView::UpdateMagicanDeckClip() {
-  if (layer()) {
+  if (magican_deck_original_clip_ && layer()) {
     // Grow over the page below the region's committed height; the page only
     // moves when the final height is committed once at the end.
     layer()->SetClipRect(gfx::Rect(
         0, 0, width(),
         height() + std::max(0, magican_deck_painted_ - magican_deck_committed_)));
   }
+}
+
+void TabStripRegionView::RestoreMagicanDeckClip() {
+  if (magican_deck_original_clip_ && layer()) {
+    layer()->SetClipRect(*magican_deck_original_clip_);
+  }
+  magican_deck_original_clip_.reset();
 }
 
 int TabStripRegionView::AnimateMagicanUpperDeckHeight(
@@ -57,6 +70,9 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
         SetPaintToLayer();
         layer()->SetFillsBoundsOpaquely(false);
       }
+      if (!magican_deck_original_clip_) {
+        magican_deck_original_clip_ = layer()->GetTargetClipRect();
+      }
       magican_deck_timer_.Start(
           FROM_HERE, base::Milliseconds(16),
           base::BindRepeating(
@@ -68,10 +84,7 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
                       region->magican_deck_target_;
                   region->magican_deck_painted_ =
                       region->magican_deck_target_;
-                  if (region->layer()) {
-                    region->layer()->SetClipRect(
-                        gfx::Rect(0, 0, region->width(), region->height()));
-                  }
+                  region->RestoreMagicanDeckClip();
                   // One layout commit at the end of the handoff.
                   region->InvalidateLayout();
                   return;
@@ -87,12 +100,11 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
       magican_deck_timer_.Stop();
       magican_deck_committed_ = target;
       magican_deck_painted_ = target;
-      if (layer()) {
-        layer()->SetClipRect(gfx::Rect(0, 0, width(), height()));
-      }
+      RestoreMagicanDeckClip();
     }
   }
   magican_deck_painted_ = MagicanDeckHeightAt(now);
+  UpdateMagicanDeckClip();
   return magican_deck_painted_;
 }
 

@@ -15,6 +15,7 @@
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/accessible_pane_view.h"
 
 namespace tabs {
@@ -122,6 +123,7 @@ class TabStripRegionView : public views::AccessiblePaneView,
       ExpandOnHoverLockType lock_type) = 0;
 
  protected:
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
   int AnimateMagicanUpperDeckHeight(int target, base::TimeDelta duration);
   // Called inside layout when the deck's target turns on or off.
   virtual void OnMagicanDeckToggled() {}
@@ -129,6 +131,8 @@ class TabStripRegionView : public views::AccessiblePaneView,
  private:
   int MagicanDeckHeightAt(base::TimeTicks now) const;
   void UpdateMagicanDeckClip();
+  void RestoreMagicanDeckClip();
+  std::optional<gfx::Rect> magican_deck_original_clip_;
   int magican_deck_from_ = 0;
   int magican_deck_target_ = 0;
   int magican_deck_committed_ = 0;
