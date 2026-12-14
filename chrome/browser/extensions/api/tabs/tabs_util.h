@@ -42,11 +42,13 @@ bool GetTabById(int tab_id,
                 std::string* error_out);
 
 // Ensures that the tab (`web_contents` in `source_window`) can be moved to a
-// window belonging to `window_profile`.
+// window belonging to `window_profile`. A null `target_browser` means the
+// destination window has not been created yet.
 base::expected<void, std::string> ValidateTabForMove(
     WindowController* source_window,
     Profile* window_profile,
     content::WebContents* web_contents,
+    const BrowserWindowInterface* target_browser,
     bool is_locked_fullscreen = false);
 
 // Moves the given tab to the `target_browser`. On success, returns the new
