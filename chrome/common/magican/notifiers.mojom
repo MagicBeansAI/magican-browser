@@ -83,6 +83,8 @@ interface NotifiersHost {
   OpenAppPath(uint32 revision, string path);
   SetEarLoudness(uint32 revision, NotifiersEarLoudness loudness);
   PauseEar(uint32 revision);
+  // Explicit consented per-WebContents tab-audio capture on the active tab.
+  ListenToTab(uint32 revision);
   ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
   ValidatePageContext(uint32 revision, string lease) => (bool current);
   // Fixed read of Work for the native window's bound workspace session.

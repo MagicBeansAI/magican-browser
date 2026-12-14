@@ -1396,6 +1396,13 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
               }
             },
             weak_ptr_factory_.GetWeakPtr()));
+    notifiers_->SetListenToTabCallback(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view) {
+          if (view) {
+            view->StartListeningToActiveTab();
+          }
+        },
+        weak_ptr_factory_.GetWeakPtr()));
     notifiers_->SetOpenReaderCallback(base::BindRepeating(
         [](base::WeakPtr<BrowserView> view) {
           if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
@@ -3632,6 +3639,16 @@ void BrowserView::OpenEverydayMagicEar() {
   if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
     coordinator->ShowEverydayMagicEar();
   }
+}
+
+bool BrowserView::StartListeningToActiveTab() {
+  if (GetWidget() && !GetWidget()->IsActive()) {
+    return false;
+  }
+  if (auto* helper = ActiveNotifiersEar()) {
+    return helper->StartTabAudioCapture();
+  }
+  return false;
 }
 
 void BrowserView::OnComposerDocumentReady(bool ready) {

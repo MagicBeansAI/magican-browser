@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -20,9 +21,12 @@
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "chrome/browser/magican/everyday_magic/tab_audio_capture_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -223,6 +227,7 @@ EmTabHelper::EmTabHelper(tabs::TabInterface& tab)
 }
 
 EmTabHelper::~EmTabHelper() {
+  StopTabAudioCapture();
   capture_subscription_ = {};
   Unwatch();
   Revoke("tab_closed");
@@ -233,6 +238,7 @@ void EmTabHelper::WillDiscardContents(tabs::TabInterface* tab,
                                       content::WebContents* new_contents) {
   (void)tab;
   (void)old_contents;
+  StopTabAudioCaptureForLifecycle();
   // The replacement document's commit was not observed here.
   ClearNetworkEvidence();
   Revoke("discarded");
@@ -262,6 +268,7 @@ void EmTabHelper::OnWillDetach(tabs::TabInterface* tab,
                                tabs::TabInterface::DetachReason reason) {
   (void)tab;
   (void)reason;
+  StopTabAudioCaptureForLifecycle();
   RetireForeground();
   window_active_subscription_ = {};
   window_inactive_subscription_ = {};
@@ -718,7 +725,7 @@ void EmTabHelper::Revoke(const char* reason) {
 }
 
 bool EmTabHelper::IsListening() const {
-  return AcceptingReports();
+  return AcceptingReports() || (tab_audio_ && tab_audio_->IsActive());
 }
 
 EmProfileService* EmTabHelper::capture_service() const {
@@ -728,30 +735,92 @@ EmProfileService* EmTabHelper::capture_service() const {
              : nullptr;
 }
 
+bool EmTabHelper::StartTabAudioCapture() {
+  content::WebContents* contents = web_contents();
+  auto* owner = capture_service();
+  if (!contents || !owner || IsTabAudioCapturing() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) ||
+      !everyday_magic::IsEnabled(profile_)) {
+    return false;
+  }
+  auto session = std::make_unique<TabAudioCaptureSession>();
+  base::WeakPtr<EmTabHelper> weak_self = weak_factory_.GetWeakPtr();
+  if (!session->Start(
+          contents, owner,
+          base::BindRepeating(
+              [](base::WeakPtr<EmTabHelper> self,
+                 TabAudioCaptureSession::State) {
+                if (self) {
+                  self->listening_observers_.Notify();
+                }
+              },
+              weak_self))) {
+    return false;
+  }
+  tab_audio_ = std::move(session);
+  listening_observers_.Notify();
+  return true;
+}
+
+void EmTabHelper::StopTabAudioCapture() {
+  if (!tab_audio_) {
+    return;
+  }
+  tab_audio_->Stop();
+  tab_audio_.reset();
+  listening_observers_.Notify();
+}
+
+void EmTabHelper::StopTabAudioCaptureForLifecycle() {
+  if (!tab_audio_) {
+    return;
+  }
+  tab_audio_->Stop();
+  tab_audio_.reset();
+}
+
+bool EmTabHelper::IsTabAudioCapturing() const {
+  return tab_audio_ && tab_audio_->IsActive();
+}
+
 void EmTabHelper::PauseListening() {
   if (!IsListening()) {
     return;
   }
-  paused_document_ =
-      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  if (tab_audio_) {
+    tab_audio_->Pause();
+  }
+  if (auto* frame = web_contents() ? web_contents()->GetPrimaryMainFrame()
+                                   : nullptr) {
+    paused_document_ = frame->GetWeakDocumentPtr();
+  }
   RetireForeground();
+  listening_observers_.Notify();
 }
 
 void EmTabHelper::ResumeListening() {
-  if (InActivePane() && IsListeningPaused() && service_ &&
-      service_->CaptureEnabled()) {
+  if (!InActivePane() || !IsListeningPaused()) {
+    return;
+  }
+  if (tab_audio_ && tab_audio_->IsPaused()) {
+    tab_audio_->Resume();
+  }
+  if (service_ && service_->CaptureEnabled()) {
     paused_document_ = {};
     Recheck();
-    listening_observers_.Notify();
   }
+  listening_observers_.Notify();
 }
 
 void EmTabHelper::StopListening() {
   if (!InActivePane() || (!IsListening() && !IsListeningPaused())) {
     return;
   }
-  stopped_document_ =
-      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  StopTabAudioCapture();
+  if (auto* frame = web_contents() ? web_contents()->GetPrimaryMainFrame()
+                                   : nullptr) {
+    stopped_document_ = frame->GetWeakDocumentPtr();
+  }
   paused_document_ = {};
   RetireForeground();
   // The user excluded this document. Reject delayed results and drop work
@@ -769,8 +838,10 @@ TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
 
 bool EmTabHelper::IsListeningPaused() const {
   auto* paused = paused_document_.AsRenderFrameHostIfValid();
-  return paused && web_contents() &&
-         paused == web_contents()->GetPrimaryMainFrame();
+  const bool document_paused =
+      paused && web_contents() &&
+      paused == web_contents()->GetPrimaryMainFrame();
+  return document_paused || (tab_audio_ && tab_audio_->IsPaused());
 }
 
 bool EmTabHelper::IsListeningStopped() const {
@@ -906,6 +977,7 @@ void EmTabHelper::DidFinishNavigation(
     // A proxy peer, a missing chain, an error page, and a back-forward
     // cache restore do not arm. The flag and the document identity are set
     // together.
+    StopTabAudioCaptureForLifecycle();
     ClearNetworkEvidence();
     content::RenderFrameHost* committed =
         navigation_handle->GetRenderFrameHost();
@@ -931,6 +1003,7 @@ void EmTabHelper::RenderFrameHostStateChanged(
   (void)old_state;
   if (new_state == content::RenderFrameHost::LifecycleState::kInBackForwardCache &&
       host->IsInPrimaryMainFrame()) {
+    StopTabAudioCaptureForLifecycle();
     ClearNetworkEvidence();
     Revoke("discarded");
   }
@@ -939,11 +1012,13 @@ void EmTabHelper::RenderFrameHostStateChanged(
 void EmTabHelper::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   (void)status;
+  StopTabAudioCaptureForLifecycle();
   ClearNetworkEvidence();
   Revoke("discarded");
 }
 
 void EmTabHelper::WebContentsDestroyed() {
+  StopTabAudioCaptureForLifecycle();
   Revoke("tab_closed");
 }
 

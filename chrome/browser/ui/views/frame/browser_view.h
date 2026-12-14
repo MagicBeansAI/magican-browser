@@ -317,6 +317,7 @@ class BrowserView : public BrowserWindow,
   bool FocusComposerCommand();
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
+  bool StartListeningToActiveTab();
 #endif
   void OpenLeftLoomPeekForTesting();
   void MoveLeftRailPointerForTesting(const gfx::Point& point_in_screen);

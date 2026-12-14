@@ -81,3 +81,18 @@ The made-frame posts ready after the enforced CSP violation from its
 The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
 from `chrome-untrusted:` is unverified. A player that sends no messages
 can play without providing playback signals.
+
+### Consented per-tab audio capture
+
+`BrowserView::StartListeningToActiveTab()` (from the Ear drop-down's
+**Listen to this tab** action) starts one `TabAudioCaptureSession` on the
+active tab's `EmTabHelper`. It loops back only that WebContents' audio group
+through the Audio Service (`CreateLoopbackStream`, never desktop audio or
+ScreenCaptureKit, and without muting the tab), at 16 kHz mono PCM16. It opens
+or reuses a `capture: "client"` meeting session via
+`POST /api/magician/v2/meetings/listen` and pushes chunks to
+`POST /api/magician/v2/meetings/{id}/audio?channel=primary&seq=…`, which feeds
+the engine's meeting transcript sink. Pause, Stop, cross-document navigation,
+tab discard/detach, or tab close stops the stream and ends the session. The
+tab's REC chip, the native capture strip, and the Ear notifier reflect the
+same `EmTabHelper` state.

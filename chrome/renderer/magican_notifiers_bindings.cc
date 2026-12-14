@@ -124,6 +124,9 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
+      listenToTab(revision) {
+        if (Number.isSafeInteger(revision)) invoke('listenToTab', revision);
+      },
       setRunsAttention(revision, active) {
         if (Number.isSafeInteger(revision) && revision >= 0 &&
             revision <= 0xffffffff && typeof active === 'boolean') {
@@ -361,6 +364,11 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     uint32_t revision;
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
+    }
+  } else if (method == "listenToTab") {
+    uint32_t revision;
+    if (args->GetNext(&revision)) {
+      host_->ListenToTab(revision);
     }
   } else if (method == "setRunsAttention") {
     uint32_t revision;

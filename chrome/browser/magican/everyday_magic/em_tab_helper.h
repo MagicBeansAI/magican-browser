@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -39,6 +40,7 @@ class Profile;
 namespace magican::em {
 
 class EmProfileService;
+class TabAudioCaptureSession;
 
 // One regular tab's select, linger and finish detectors. Created only for a
 // non-incognito, non-guest, non-automation profile. The renderer is armed
@@ -70,7 +72,14 @@ class EmTabHelper : public content::WebContentsObserver,
   bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
+  // Explicit "Listen to this tab" consent: starts per-WebContents loopback
+  // audio capture for the current HTTP(S) document. Never called by polling.
+  bool StartTabAudioCapture();
+  void StopTabAudioCapture();
+  bool IsTabAudioCapturing() const;
+
  private:
+  void StopTabAudioCaptureForLifecycle();
   bool IsListeningStopped() const;
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
@@ -219,6 +228,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
+  std::unique_ptr<TabAudioCaptureSession> tab_audio_;
   base::RepeatingTimer tick_;
   base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};
