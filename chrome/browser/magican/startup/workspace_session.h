@@ -25,6 +25,11 @@
 
 class BrowserWindowInterface;
 
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
 namespace magican::em {
 class EmProfileService;
 }
@@ -209,10 +214,9 @@ WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
 std::optional<std::vector<WorkspaceTrashRow>> ReadWorkspaceTrashFromMenu(
     const WorkspaceRoster& roster);
-WorkspaceMenuRestore RestoreWorkspaceFromMenu(
-    const WorkspaceRoster& roster,
-    std::string workspace_id,
-    std::string expected_generation);
+WorkspaceMenuRestore RestoreWorkspaceFromMenu(const WorkspaceRoster& roster,
+                                              std::string workspace_id,
+                                              std::string expected_generation);
 // Blocking. Sends the detach with the caller's request id; an exact retry gets
 // the same receipt from the engine even after the set changed. The expected
 // generation and set come from the row the person saw before the gesture.
@@ -222,6 +226,34 @@ WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
     std::string request_id,
     std::string expected_generation,
     std::string expected_sign_in_set);
+
+struct WorkspaceSignInMigration {
+  int status = 0;
+  std::string workspace;
+  std::string share_with;
+  std::string workspace_generation;
+  std::string previous_set;
+  std::string current_set;
+  std::string destination_generation;
+  std::string purge_after;
+};
+
+bool WorkspaceSignInConfirmationMatchesRows(const WorkspaceRoster& roster,
+                                            std::string_view workspace_id,
+                                            std::string_view share_with,
+                                            std::string_view body);
+
+// Confirms the exact source/destination rows and returns their durable migration.
+WorkspaceSignInMigration ShareWorkspaceSignIns(const WorkspaceRoster& roster,
+                                               std::string_view workspace_id,
+                                               std::string_view share_with,
+                                               std::string body);
+std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
+    const WorkspaceRoster& roster);
+// Requires the engine's committed source and destination rows and generations.
+bool WorkspaceSignInMigrationMatchesRows(
+    const WorkspaceRoster& roster,
+    const WorkspaceSignInMigration& migration);
 
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
@@ -270,16 +302,32 @@ std::optional<int> ReadGlancePageNoteCount(
     std::string_view canonical_url,
     std::string_view og_url);
 
+// Fixed, read-only browser-sync lookup for an untagged Personal window.
+std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
+    const WorkspaceRoster& roster);
+
 // Fixed, read-only preview lookup for an untagged Personal window. The native
 // login must still own this exact roster and engine.
 std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
     const WorkspaceRoster& roster,
     const GURL& endpoint);
 
+// Project the selected workspace's own Macs for the Circle sheet.
+std::optional<base::ListValue> ProjectCircleInstallRows(
+    const base::DictValue& roster,
+    const Scope& scope);
+
 // Fixed read-only Circle endpoints for this workspace menu.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
+
+// Ask the current engine to exchange a pending Circle request for its fixed
+// viewer.
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body);
 
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
@@ -295,6 +343,32 @@ void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+// Browser-owned WebViews register before navigation. An ordinary tab at the
+// same URL cannot obtain their owning window from this registration.
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser);
+void UnregisterWorkspaceHostedView(content::WebContents& contents);
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame);
+
+// The native authority a long-lived native hold binds to: the bound
+// workspace window session's roster scope plus the exact credential behind
+// it (the session object, or the profile startup session's authority grant).
+// This is the identity the composer's LiveFeedAuthority resolves, exposed so
+// a capture can freeze it at hold start and require the same authority —
+// scope and credential, not just the scope labels — when the hold's draft is
+// later offered.
+struct WindowScopeAuthority {
+  Scope scope;
+  std::string grant;
+  scoped_refptr<WorkspaceWindowSession> workspace_session;
+
+  bool operator==(const WindowScopeAuthority&) const = default;
+};
+
+std::optional<WindowScopeAuthority> LiveWindowScope(
+    const BrowserWindowInterface& browser);
 
 }  // namespace magican::startup
 

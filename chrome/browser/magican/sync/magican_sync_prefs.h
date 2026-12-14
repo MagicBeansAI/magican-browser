@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include "components/sync/base/user_selectable_type.h"
+
 class PrefService;
 
 namespace user_prefs {
@@ -35,7 +37,11 @@ inline constexpr char kSyncRoutePref[] = "magican.sync.route";
 // and unsyncable (design §6: Magican's own settings never travel through
 // sync). Applied live while the service is running, and read at the next
 // start otherwise. "Settings" is PREFERENCES only. There is no pref for
-// passwords, history, or any other never-encrypted type: those stay off.
+// passwords, history, or any other never-encrypted type: those stay off
+// unless they carry their own explicit opt-in — History via
+// syncer::prefs::kMagicanSyncHistory (plus the Nigori policy), Passwords via
+// syncer::prefs::kMagicanSyncPasswords (dark PR35: default off, never
+// passkeys).
 inline constexpr char kSyncBookmarksPref[] = "magican.sync.bookmarks";
 inline constexpr char kSyncTabsPref[] = "magican.sync.tabs";
 inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
@@ -45,6 +51,17 @@ inline constexpr char kPairedBookmarkJoinPref[] =
     "magican.sync.paired_bookmark_join";
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
+
+// A fresh sign-in set the workspace switcher created from synced data
+// (design profile.html §AU1.profile.PR48): the sync profile the set was
+// created from is recorded in kSyncProfileIdPref, but the first apply still
+// owes a relaunch (the SyncService is built before these prefs exist) and,
+// on a Mac with no sync key for the profile yet, a key made or joined in
+// the scoped Settings sync page. The scoped Settings surface reads this to
+// offer "Sign in again on this Mac" recovery; it clears the pref once the
+// apply has run.
+inline constexpr char kFreshSetApplyPendingPref[] =
+    "magican.sync.fresh_set_apply_pending";
 
 inline constexpr char kRouteLocal[] = "local";
 inline constexpr char kRoutePipe[] = "pipe";
@@ -57,6 +74,21 @@ struct SyncSettings {
 };
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// The user-selectable types left on for this profile (design profile.html
+// §4): Bookmarks, Open tabs, Settings (PREFERENCES, which carries the
+// syncable theme and Look prefs), and History only when opted in and the
+// active Nigori policy encrypts both history types. Passwords only when the
+// Magican Passwords opt-in is on (design profile.html §5: website logins
+// don't come over unless Passwords sync is on). This set is the Magican
+// allowlist: the passphrase glue stages exactly these types and nothing the
+// stock selection carries (a stock Sync Everything selection would otherwise
+// expand the join to every registered group, Autofill included). The opt-ins
+// are the dark PR35 pref (Passwords, default off, never passkeys) and
+// kMagicanSyncHistory plus the Nigori policy (History).
+syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
+    const PrefService& prefs,
+    bool history_encrypted);
 
 // Whether `id` has the shape the hub mints.
 bool IsValidSyncProfileId(std::string_view id);

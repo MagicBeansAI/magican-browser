@@ -12,6 +12,7 @@
 #include "base/location.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -568,6 +569,7 @@ class FeedFirstDocument final
   }
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
+  void FocusComposerBar(FocusComposerBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
   void ReturnToWelcomeStage(ReturnToWelcomeStageCallback reply) override;
 
@@ -595,6 +597,27 @@ class FeedFirstDocument final
   mojo::Remote<chrome::mojom::MagicanFeedFirstClient> client_;
   base::WeakPtrFactory<FeedFirstDocument> weak_factory_{this};
 };
+
+void FeedFirstDocument::FocusComposerBar(FocusComposerBarCallback reply) {
+  auto& frame = render_frame_host();
+  const auto document = Current();
+#if BUILDFLAG(IS_MAC)
+  const bool packaged = IsPackaged();
+#else
+  const bool packaged =
+      chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL());
+#endif
+  // The browser admits the page, not the payload: only a visible, active
+  // packaged document on a floor-focus path (feed or chat family) may ask
+  // its window's floor bar to take focus.
+  if (!packaged || !document.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() ||
+      !chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL())) {
+    std::move(reply).Run(false);
+    return;
+  }
+  std::move(reply).Run(FocusFloorBarFromPage(frame));
+}
 
 void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
   auto& frame = render_frame_host();
@@ -708,6 +731,28 @@ void BindFeedFirst(
     return;
   }
   base::MakeSelfDeleting<FeedFirstDocument>(*frame, std::move(receiver));
+}
+
+namespace {
+
+base::RepeatingCallback<bool(content::RenderFrameHost&)>&
+FloorBarFocusResolver() {
+  static base::NoDestructor<
+      base::RepeatingCallback<bool(content::RenderFrameHost&)>>
+      resolver;
+  return *resolver;
+}
+
+}  // namespace
+
+void SetFloorBarFocusResolver(
+    base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver) {
+  FloorBarFocusResolver() = std::move(resolver);
+}
+
+bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {
+  auto& resolver = FloorBarFocusResolver();
+  return !resolver.is_null() && resolver.Run(frame);
 }
 
 }  // namespace magican::startup

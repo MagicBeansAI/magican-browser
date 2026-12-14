@@ -140,7 +140,13 @@ class ToolbarView : public views::AccessiblePaneView,
   void SetWheelCaptureStatus(std::u16string status, std::u16string scope);
   void SetWheelCaptureControls(bool paused,
                                base::RepeatingClosure toggle,
-                               base::RepeatingClosure stop);
+                               base::RepeatingClosure stop,
+                               base::RepeatingClosure open_notes = {});
+  void SetWheelCaptureNotesResult(bool opened);
+  void SetWheelCaptureDisclosure(std::u16string status,
+                                 std::u16string scope,
+                                 base::RepeatingClosure confirm,
+                                 base::RepeatingClosure cancel);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button() {

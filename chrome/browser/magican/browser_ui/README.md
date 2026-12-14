@@ -53,6 +53,12 @@ running.
 `--enable-features=MagicanEverydayMagic` enables the Everyday Magic Feed
 and Ear mounts on the packaged regular-profile UI. The existing Magican
 toolbar entry opens the side panel. Choose Ear in the panel's view switch.
+When the packaged Composer floor owns chat, Ear opens in the floating Ear
+notifier instead of taking right-panel width; if Ear is idle or the overlay
+is unavailable, it opens Magican Settings `#browser` (macOS) or the
+frameless `/everyday-magic` page (Linux) in a selected tab. A committed
+`/everyday-magic/ear` or `/side-panel` document in the panel is closed out of
+the panel on the floor, with explicit gestures handed to the notifier or tab.
 The Ear's path is `/everyday-magic/ear`, outside the Thread binding path.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
@@ -81,3 +87,42 @@ The made-frame posts ready after the enforced CSP violation from its
 The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
 from `chrome-untrusted:` is unverified. A player that sends no messages
 can play without providing playback signals.
+
+### Consented per-tab audio capture
+
+On macOS, the active tab's native capture strip shows **Meeting notes** once
+the engine accepts the capture and returns its meeting thread. The action
+offers that thread to the packaged window's Quick Chat. The offer pins the
+engine capture ID, tab document, navigation and current window authority.
+The browser withdraws a pending offer if the capture or tab changes. If the
+conversation is still warming up or cannot be opened, the same capture's
+button offers **Retry meeting notes**. Pause, Resume and Stop still work
+for the capture. Linux shows the capture controls without the Quick Chat
+action while its browser floor has no matching authority.
+
+
+`BrowserView::StartListeningToActiveTab()` (from the This page or Ear
+drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
+then shows the first-use per-site disclosure in the native capture strip
+("This tab's audio only. Notes go to the conversation, then to Notes", with
+**Start listening** and **Cancel**) before starting one
+`TabAudioCaptureSession` on that origin in this window session. The session
+loops back only that WebContents' audio group through the Audio Service
+(`CreateLoopbackStream`, never desktop audio or ScreenCaptureKit, and without
+muting the tab), at 16 kHz mono PCM16, delivering chunks to the UI thread on
+its captured task runner. An audio interval fences PCM delivery and retiring
+the stream invalidates its outstanding factory reply. The engine session
+keeps its own lifetime through Pause and Resume. It starts a `capture: "client"` meeting session via
+`POST /api/magician/v2/meetings/listen` (refusing `reused` sessions owned by
+another tab) and pushes chunks to
+`POST /api/magician/v2/meetings/{id}/audio?channel=primary&seq=…`, which feeds
+the engine's meeting transcript sink. Start and Resume enforce the profile
+grant, No-AI tab/site rules, and the Everyday Magic denylist; revocation stops
+the tap even while paused. Pause drops queued audio and the partial PCM
+buffer. Stop works while a navigation is pending if the capture still belongs
+to the current document. Stop, cross-document navigation, tab discard/detach,
+and tab close end the stream and keep the start-and-cancel handshake alive
+until any in-flight `/listen` reply is answered and stopped. The tab's REC chip follows
+active recording (not paused state) and keeps its slot beside a competing
+driver, while the native capture strip and Ear notifier reflect the same
+`EmTabHelper` state.

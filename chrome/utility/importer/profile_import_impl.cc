@@ -22,6 +22,10 @@
 #include "mojo/public/cpp/bindings/remote.h"
 #include "mojo/public/cpp/bindings/shared_remote.h"
 
+#if !BUILDFLAG(IS_CHROMEOS)
+#include "chrome/utility/importer/chromium_importer.h"
+#endif
+
 ProfileImportImpl::ProfileImportImpl(
     mojo::PendingReceiver<chrome::mojom::ProfileImport> receiver)
     : receiver_(this, std::move(receiver)) {}
@@ -34,7 +38,8 @@ void ProfileImportImpl::StartImport(
     const base::flat_map<uint32_t, std::string>& localized_strings,
     mojo::PendingRemote<chrome::mojom::ProfileImportObserver> observer,
     mojo::PendingRemote<user_data_importer::mojom::BookmarkHtmlParser>
-        bookmark_html_parser) {
+        bookmark_html_parser,
+    chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks) {
   content::UtilityThread::Get()->EnsureBlinkInitialized();
   importer_ = importer::CreateImporterByType(source_profile.importer_type);
   if (!importer_.get()) {
@@ -46,6 +51,14 @@ void ProfileImportImpl::StartImport(
   if (bookmark_html_parser) {
     importer_->SetBookmarkHtmlParser(std::move(bookmark_html_parser));
   }
+
+#if !BUILDFLAG(IS_CHROMEOS)
+  if (source_profile.importer_type == user_data_importer::TYPE_CHROMIUM &&
+      source_profile.require_complete_copy) {
+    static_cast<ChromiumImporter*>(importer_.get())
+        ->SetVerifiedWorkspaceBookmarks(std::move(verified_bookmarks));
+  }
+#endif
 
   items_to_import_ = items;
 

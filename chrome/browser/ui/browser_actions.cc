@@ -868,13 +868,10 @@ void BrowserActions::InitializeSidePanelActions() {
       base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation)) {
     const bool floor_owns_chat =
-        chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin());
-    const int title = floor_owns_chat ? IDS_MAGICAN_TOOLS_PANEL_TITLE
-                                      : IDS_MAGICAN_THREAD_TITLE;
-    const int tooltip = floor_owns_chat ? IDS_MAGICAN_TOOLS_PANEL_TOOLTIP
-                                        : IDS_MAGICAN_THREAD_TOOLTIP;
+        chrome::MagicanFloorOwnsChat(chrome::GetMagicanUiOrigin());
     root_action_item_->AddChild(
-        SidePanelAction(SidePanelEntryId::kMagican, title, tooltip,
+        SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_TOOLS_PANEL_TITLE,
+                        IDS_MAGICAN_TOOLS_PANEL_TOOLTIP,
                         magican::MakeFrameBrandMark(),
                         kActionSidePanelShowMagican, bwi,
                         /*is_pinnable=*/!floor_owns_chat)

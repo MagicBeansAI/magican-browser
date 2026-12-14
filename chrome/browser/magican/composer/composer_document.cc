@@ -19,6 +19,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
@@ -46,6 +47,9 @@
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -128,7 +132,6 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
-#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
@@ -183,7 +186,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   scoped_refptr<menus::VisibleTabCaptureCancellation> region_preview;
 #endif
   base::RepeatingClosure panel_visibility_changed;
-  base::RepeatingCallback<void(bool)> runs_attention;
+  base::RepeatingCallback<void(bool, const startup::WorkspaceWindowSession*)>
+      runs_attention;
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
   base::RepeatingCallback<void(const std::string&)> publish_displayed_run;
@@ -195,10 +199,32 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                bool,
                                base::OnceCallback<void(bool)>)>
       select_conversation;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               base::RepeatingCallback<bool()>,
+                               base::OnceCallback<void(bool)>)>
+      offer_meeting_quick_chat;
+  base::RepeatingClosure revalidate_meeting_quick_chat;
   base::RepeatingCallback<void(content::WebContents&,
                                uint64_t,
                                base::OnceCallback<void(bool)>)>
       offer_captured_ask;
+  // AU3.first-days.8: a finished Drop Lite dictation asks the floor for the
+  // same draft custody as a typed hand-off. The native capture is the user
+  // gesture, so this entry does not consume renderer activation. The offer
+  // carries the scope authority frozen at capture start so the starter
+  // admission can re-check it against the window's live authority.
+  base::RepeatingCallback<void(
+      content::RenderFrameHost&,
+      const std::optional<startup::WindowScopeAuthority>&,
+      FeedStarter,
+      base::OnceCallback<void(bool)>)>
+      offer_dictated_draft;
+  base::RepeatingCallback<void(content::WebContents&,
+                               std::string,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      offer_omnibox_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -450,12 +476,14 @@ BrowserWindowInterface* ForegroundConversationWindow(
   return host->browser.get();
 }
 
-BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+BrowserWindowInterface* ForegroundPackagedWindow(
+    content::RenderFrameHost& frame,
+    base::FunctionRef<bool(const GURL&)> admitted_path) {
   const auto& url = frame.GetLastCommittedURL();
   if (!frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
       frame.GetParentOrOuterDocument() || frame.IsErrorDocument() ||
       !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
-      !chrome::IsMagicanFeedPath(url) ||
+      !admitted_path(url) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return nullptr;
   }
@@ -474,6 +502,20 @@ BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
                  window->GetTabStripModel()->GetActiveWebContents() == contents
              ? window
              : nullptr;
+}
+
+BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+  return ForegroundPackagedWindow(frame, [](const GURL& url) {
+    return chrome::IsMagicanFeedPath(url);
+  });
+}
+
+// AU1.shell.F7 (focusBar): the packaged chat family may ask for floor focus
+// without gaining any feed claim admission.
+BrowserWindowInterface* ForegroundFloorWindow(content::RenderFrameHost& frame) {
+  return ForegroundPackagedWindow(frame, [](const GURL& url) {
+    return chrome::IsMagicanFloorFocusPath(url);
+  });
 }
 
 bool FeedComposerIsVisible(content::WebContents& contents) {
@@ -592,9 +634,9 @@ class ComposerDocument final
   ~ComposerDocument() override;
 
   ComposerSession* CurrentSession();
-#if BUILDFLAG(IS_MAC)
-  bool IsCurrentRecoveryFloor();
+  bool IsCurrentStartupFloor();
   std::optional<startup::Scope> StartupDevScope();
+#if BUILDFLAG(IS_MAC)
   void RevokeRecoveryTicket();
   void OnRecoveryStatus(uint64_t document_generation,
                         uint64_t recovery_epoch,
@@ -607,10 +649,16 @@ class ComposerDocument final
       const std::optional<FeedAuthority>& authority);
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
-  void SetRunsAttention(bool active);
+  void SetRunsAttention(
+      bool active,
+      const startup::WorkspaceWindowSession* workspace_session);
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
                         base::OnceCallback<void(bool)> reply);
+  void BeginOmniboxDraft(content::WebContents& source,
+                         std::string text,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -792,7 +840,32 @@ class ComposerDocument final
                               const std::string& id,
                               std::optional<FeedStarter> starter,
                               bool blank_starter,
-                              base::OnceCallback<void(bool)> reply);
+                              base::OnceCallback<void(bool)> reply,
+                              bool browser_chrome_draft = false);
+  // AU3.first-days.8: the same custody as BeginFloorConversation for a
+  // drafted starter, but the native Drop Lite capture is the user gesture,
+  // so no renderer transient activation is consumed.
+  void BeginDictatedFloorDraft(
+      content::RenderFrameHost& source,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      FeedStarter starter,
+      base::OnceCallback<void(bool)> reply);
+  void BeginFloorConversationInternal(
+      content::RenderFrameHost& source,
+      const std::string& loom_kind,
+      const std::string& id,
+      std::optional<FeedStarter> starter,
+      bool blank_starter,
+      bool consume_activation,
+      bool browser_chrome_draft,
+      const std::optional<startup::WindowScopeAuthority>& capture_scope,
+      base::OnceCallback<void(bool)> reply,
+      base::RepeatingCallback<bool()> capture_current = {});
+  void BeginMeetingQuickChat(content::RenderFrameHost& source,
+                             const std::string& thread_id,
+                             base::RepeatingCallback<bool()> capture_current,
+                             base::OnceCallback<void(bool)> reply);
+  void RevalidateNativeMeetingQuickChat();
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -975,9 +1048,9 @@ class ComposerDocument final
   std::optional<base::UnguessableToken> picked_preview_revision_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
+#endif
   // One registration per navigation ID accepted by this document service.
   std::vector<int64_t> startup_dev_sources_;
-#endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   // Cancels a running "+ Context" capture when the tab or context changes.
@@ -1024,6 +1097,8 @@ class ComposerDocument final
     std::optional<uint64_t> ask_capture_request;
     std::optional<GURL> studio_draft_url = std::nullopt;
     bool studio_draft_reserved = false;
+    bool from_browser_chrome = false;
+    base::RepeatingCallback<bool()> capture_current;
   };
   struct CapturedAsk {
     std::string id;
@@ -1065,7 +1140,6 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
-#if BUILDFLAG(IS_MAC)
   if (!startup_dev_sources_.empty()) {
     const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
     for (const int64_t navigation : startup_dev_sources_) {
@@ -1073,6 +1147,7 @@ ComposerDocument::~ComposerDocument() {
                                                          navigation);
     }
   }
+#if BUILDFLAG(IS_MAC)
   tape_control_subscription_ = {};
   if (observing_tape_runs_) {
     if (auto* host = automation::GetBrowserAutomationHost()) {
@@ -1107,14 +1182,19 @@ void ComposerDocument::Probe(ProbeCallback reply) {
   std::move(reply).Run(session != nullptr, session && session->IsPanel());
 }
 
-#if BUILDFLAG(IS_MAC)
-bool ComposerDocument::IsCurrentRecoveryFloor() {
+bool ComposerDocument::IsCurrentStartupFloor() {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->browser ||
-      !session->IsInteractive() || session->browser->IsDeleteScheduled() ||
-      startup::RequiresWorkspaceWindowSession(*session->browser)) {
+      !session->IsInteractive() || session->browser->IsDeleteScheduled()) {
     return false;
   }
+#if BUILDFLAG(IS_MAC)
+  // The startup queue is profile-owned. A bound workspace window needs its
+  // own queue authority before it can use this path.
+  if (startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+#endif
   const auto owner = FloorOwners().find(session->browser->GetSessionID().id());
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
@@ -1125,7 +1205,7 @@ bool ComposerDocument::IsCurrentRecoveryFloor() {
 std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
-  if (!IsCurrentRecoveryFloor() || !contents ||
+  if (!IsCurrentStartupFloor() || !contents ||
       contents->GetVisibility() != content::Visibility::VISIBLE) {
     return std::nullopt;
   }
@@ -1137,6 +1217,7 @@ std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
       reinterpret_cast<uintptr_t>(GetProfile()));
 }
 
+#if BUILDFLAG(IS_MAC)
 void ComposerDocument::RevokeRecoveryTicket() {
   ++recovery_epoch_;
   recovery_ticket_.reset();
@@ -1147,7 +1228,7 @@ void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
                                         ReadRecoveryCallback reply,
                                         std::string status) {
   if (generation_ != document_generation || recovery_epoch_ != recovery_epoch ||
-      !IsCurrentRecoveryFloor()) {
+      !IsCurrentStartupFloor()) {
     std::move(reply).Run(std::string());
     return;
   }
@@ -1178,7 +1259,6 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
                                        const std::string& project_id,
                                        const std::string& text,
                                        QueueStartupDevCallback reply) {
-#if BUILDFLAG(IS_MAC)
   auto& frame = render_frame_host();
   const auto scope = StartupDevScope();
   if (scope && scope->principal == principal && scope->workspace == workspace &&
@@ -1201,13 +1281,12 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
       return;
     }
   }
-#endif
   std::move(reply).Run(false);
 }
 
 void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
-  if (IsCurrentRecoveryFloor()) {
+  if (IsCurrentStartupFloor()) {
     runtime::RuntimeLifecycleService::GetInstance().ReadFeedRecovery(
         base::BindOnce(&ComposerDocument::OnRecoveryStatus,
                        weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
@@ -1222,7 +1301,7 @@ void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 void ComposerDocument::RetryRecovery(const std::string& ticket,
                                      RetryRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
-  if (!IsCurrentRecoveryFloor()) {
+  if (!IsCurrentStartupFloor()) {
     RevokeRecoveryTicket();
   } else if (recovery_ticket_ && recovery_ticket_->token == ticket &&
              render_frame_host().ConsumeTransientUserActivation()) {
@@ -1240,7 +1319,7 @@ void ComposerDocument::RetryRecovery(const std::string& ticket,
               std::move(reply).Run(accepted && self &&
                                    self->generation_ == document_generation &&
                                    self->recovery_epoch_ == recovery_epoch &&
-                                   self->IsCurrentRecoveryFloor());
+                                   self->IsCurrentStartupFloor());
             },
             weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
             std::move(reply)));
@@ -1275,9 +1354,33 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
     session->select_conversation = base::BindRepeating(
-        &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& loom_kind,
+           const std::string& id, std::optional<FeedStarter> starter,
+           bool blank_starter, base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          // Default arguments are unavailable through a bound member pointer,
+          // so the floor draft is spelled out as a typed selection here.
+          document->BeginFloorConversation(source, loom_kind, id,
+                                           std::move(starter), blank_starter,
+                                           std::move(reply),
+                                           /*browser_chrome_draft=*/false);
+        },
+        weak_factory_.GetWeakPtr());
+    session->offer_meeting_quick_chat = base::BindRepeating(
+        &ComposerDocument::BeginMeetingQuickChat, weak_factory_.GetWeakPtr());
+    session->revalidate_meeting_quick_chat =
+        base::BindRepeating(&ComposerDocument::RevalidateNativeMeetingQuickChat,
+                            weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
+    session->offer_dictated_draft = base::BindRepeating(
+        &ComposerDocument::BeginDictatedFloorDraft, weak_factory_.GetWeakPtr());
+    session->offer_omnibox_draft = base::BindRepeating(
+        &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->focus_hosted_start = base::BindRepeating(
@@ -1436,7 +1539,11 @@ void ComposerDocument::DisconnectClient() {
     session->glance.Reset();
     session->runs_attention.Reset();
     session->select_conversation.Reset();
+    session->offer_meeting_quick_chat.Reset();
+    session->offer_dictated_draft.Reset();
+    session->revalidate_meeting_quick_chat.Reset();
     session->offer_captured_ask.Reset();
+    session->offer_omnibox_draft.Reset();
     session->request_mode.Reset();
     session->focus_hosted_start.Reset();
 #if BUILDFLAG(IS_MAC)
@@ -1481,7 +1588,6 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
 
 mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     content::WebContents* tab) {
-#if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
   if (!session || !base::FeatureList::IsEnabled(
                       chrome::features::kMagicanVibeDevModePolicy)) {
@@ -1489,6 +1595,7 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   }
   using Mode = mojom::ComposerMode;
   if (session->IsPanel()) {
+#if BUILDFLAG(IS_MAC)
     // The panel follows its profile grant even when there is no front tab.
     // A front Studio tab does not lock the floating Composer to Studio modes.
     std::vector allowed{Mode::kGo, Mode::kDo, Mode::kTeach};
@@ -1497,6 +1604,9 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
     }
     return mojom::ComposerModePolicy::New(std::move(allowed), Mode::kGo, mode_,
                                           false);
+#else
+    return nullptr;
+#endif
   }
   if (!tab) {
     return nullptr;
@@ -1516,9 +1626,6 @@ mojom::ComposerModePolicyPtr ComposerDocument::ReadModePolicy(
   return mojom::ComposerModePolicy::New(
       std::vector{Mode::kGo, Mode::kDo, Mode::kTeach, Mode::kDev}, Mode::kGo,
       mode_, false);
-#else
-  return nullptr;
-#endif
 }
 
 void ComposerDocument::ApplyModePolicy() {
@@ -1613,14 +1720,12 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
        (session->IsInteractive() && PanelContextAuthority().has_value()));
   bool startup_dev_queue_available = false;
   std::string startup_dev_queue_json;
-#if BUILDFLAG(IS_MAC)
   if (const auto scope = StartupDevScope()) {
     startup_dev_queue_available = true;
     startup_dev_queue_json =
         startup::GetStartupSession().ReadStartupFloorDevQueue(
             reinterpret_cast<uintptr_t>(GetProfile()), *scope);
   }
-#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1650,17 +1755,21 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       std::move(startup_dev_queue_json));
 }
 
-void ComposerDocument::SetRunsAttention(bool active) {
+void ComposerDocument::SetRunsAttention(
+    bool active,
+    [[maybe_unused]] const startup::WorkspaceWindowSession* workspace_session) {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->browser) {
     return;
   }
-#if BUILDFLAG(IS_MAC)
-  // The packaged Notifiers publisher uses the profile grant. A separately
-  // scoped workspace floor cannot receive a cue from that publisher.
-  active = active && !startup::RequiresWorkspaceWindowSession(*session->browser);
-#endif
   auto authority = active ? LiveFeedAuthority(*session->browser) : std::nullopt;
+#if BUILDFLAG(IS_MAC)
+  // A profile publisher carries no workspace session. A bound publisher
+  // carries the exact native session that authorized its Runs snapshot.
+  if (authority && authority->workspace_session.get() != workspace_session) {
+    authority.reset();
+  }
+#endif
   if (runs_attention_authority_ != authority) {
     runs_attention_authority_ = std::move(authority);
     client_->OnTabState(ReadState());
@@ -2468,7 +2577,7 @@ void ComposerDocument::FinishPageContext(
     current_offers.emplace(
         id, OfferedContextTab{token, frame->GetWeakDocumentPtr(), url});
     other_tabs.push_back(mojom::ComposerContextTab::New(
-        token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
+        token, url.spec(), base::UTF16ToUTF8(source->GetTitle()), id));
   };
 
   // The floating panel has no browser tab strip. Its context menu offers the
@@ -2757,6 +2866,19 @@ bool ValidStudioDraftContext(const std::string& json) {
     }
     known_fields += 2;
   }
+  if (context->contains("referenceTaskIds")) {
+    const auto* references = context->FindList("referenceTaskIds");
+    if (!references || references->empty() || references->size() > 32 ||
+        !std::ranges::all_of(*references, [](const base::Value& value) {
+          const auto* id = value.GetIfString();
+          return BoundedStudioDraftText(id, 512) &&
+                 std::ranges::all_of(*id,
+                                     [](char c) { return c > ' ' && c < 127; });
+        })) {
+      return false;
+    }
+    ++known_fields;
+  }
   return known_fields == context->size();
 }
 
@@ -2766,18 +2888,18 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
-      !session->focus_dock || !tab || tab->GetPrimaryMainFrame() != &source ||
+      !session->browser || session->browser->IsDeleteScheduled() ||
+      !client_.is_bound() || !session->focus_dock || !tab ||
+      tab->GetPrimaryMainFrame() != &source ||
       mode_ != mojom::ComposerMode::kDev || NoAiTab(tab) ||
       !FeedComposerIsVisible(*tab)) {
     return false;
   }
-  if (startup::RequiresWorkspaceWindowSession(*session->browser) &&
-      !startup::WorkspaceSessionForWindow(*session->browser)) {
-    return false;
-  }
   const auto policy = ReadModePolicy(tab);
+  // Studio keeps its editor until the floor can accept the same reply.
   return policy && policy->is_studio &&
-         ModeAllowed(*policy, mojom::ComposerMode::kDev);
+         ModeAllowed(*policy, mojom::ComposerMode::kDev) &&
+         LiveFeedAuthority(*session->browser).has_value();
 }
 
 bool ComposerDocument::StudioDraftOfferIsCurrent() {
@@ -2898,17 +3020,59 @@ void ComposerDocument::BeginFloorConversation(
     const std::string& id,
     std::optional<FeedStarter> starter,
     bool blank_starter,
+    base::OnceCallback<void(bool)> reply,
+    bool browser_chrome_draft) {
+  BeginFloorConversationInternal(source, loom_kind, id, std::move(starter),
+                                 blank_starter, /*consume_activation=*/true,
+                                 browser_chrome_draft,
+                                 /*capture_scope=*/std::nullopt,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginDictatedFloorDraft(
+    content::RenderFrameHost& source,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    FeedStarter starter,
     base::OnceCallback<void(bool)> reply) {
+  // A dictated ask is always a draft (never a blank quick start) and never
+  // names a Loom conversation.
+  BeginFloorConversationInternal(source, std::string(), std::string(),
+                                 std::move(starter), /*blank_starter=*/false,
+                                 /*consume_activation=*/false,
+                                 /*browser_chrome_draft=*/false, capture_scope,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginFloorConversationInternal(
+    content::RenderFrameHost& source,
+    const std::string& loom_kind,
+    const std::string& id,
+    std::optional<FeedStarter> starter,
+    bool blank_starter,
+    bool consume_activation,
+    bool browser_chrome_draft,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    base::OnceCallback<void(bool)> reply,
+    base::RepeatingCallback<bool()> capture_current) {
+  const bool from_browser_chrome = !capture_current.is_null();
+  const bool native_browser_source =
+      browser_chrome_draft || from_browser_chrome;
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = loom ? ForegroundConversationWindow(source)
-                      : ForegroundFeedWindow(source);
+  auto* window = native_browser_source
+                     ? (session ? session->browser.get() : nullptr)
+                     : (loom ? ForegroundConversationWindow(source)
+                             : ForegroundFeedWindow(source));
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
-  if (!session || session->IsPanel() || !window ||
+  const bool admitted_source =
+      native_browser_source
+          ? (source.IsInPrimaryMainFrame() && active_tab == source_contents)
+          : (!loom && active_tab == source_contents);
+  if (!session || session->IsPanel() || !window || !admitted_source ||
       session->browser.get() != window || !active_tab || !source_contents ||
       active_tab->GetController().GetPendingEntry() || pending_feed_ ||
-      !client_.is_bound() || (!loom && active_tab != source_contents) ||
+      !client_.is_bound() || (capture_current && !capture_current.Run()) ||
       (blank_starter && !FeedComposerIsVisible(*active_tab))) {
     std::move(reply).Run(false);
     return;
@@ -2921,7 +3085,18 @@ void ComposerDocument::BeginFloorConversation(
     }
   }
   auto authority = LiveFeedAuthority(*window);
-  if (!authority || !source.ConsumeTransientUserActivation()) {
+  if (!authority ||
+      // A dictated starter is admitted only under the scope authority the
+      // capture froze: a credential-grant or workspace-session change
+      // between the offer and this admission retires the draft. The typed
+      // and omnibox starters pass no capture scope and skip the comparison.
+      (capture_scope &&
+       (capture_scope->scope.principal != authority->principal ||
+        capture_scope->scope.workspace != authority->workspace ||
+        capture_scope->grant != authority->grant ||
+        capture_scope->workspace_session != authority->workspace_session)) ||
+      (consume_activation && !browser_chrome_draft &&
+       !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
     return;
   }
@@ -2932,6 +3107,8 @@ void ComposerDocument::BeginFloorConversation(
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
       base::Time::Now() + kReplyWindow, starter.has_value(), blank_starter,
       std::move(reply), std::nullopt});
+  pending_feed_->from_browser_chrome = from_browser_chrome;
+  pending_feed_->capture_current = std::move(capture_current);
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -2959,6 +3136,34 @@ void ComposerDocument::BeginFloorConversation(
         pending.id.ToString(), id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   }
+}
+
+void ComposerDocument::BeginMeetingQuickChat(
+    content::RenderFrameHost& source,
+    const std::string& thread_id,
+    base::RepeatingCallback<bool()> capture_current,
+    base::OnceCallback<void(bool)> reply) {
+  BeginFloorConversationInternal(
+      source, "thread", thread_id, std::nullopt, /*blank_starter=*/false,
+      /*consume_activation=*/false, /*browser_chrome_draft=*/false,
+      /*capture_scope=*/std::nullopt, std::move(reply),
+      std::move(capture_current));
+}
+
+void ComposerDocument::BeginOmniboxDraft(
+    content::WebContents& source,
+    std::string text,
+    mojom::ComposerMode mode,
+    base::OnceCallback<void(bool)> reply) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      &source != ActiveTab() || !source.GetPrimaryMainFrame()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(*source.GetPrimaryMainFrame(), std::string(),
+                         std::string(), FeedStarter{mode, std::move(text)},
+                         /*blank_starter=*/false, std::move(reply),
+                         /*browser_chrome_draft=*/true);
 }
 
 void ComposerDocument::BeginCapturedAsk(
@@ -3070,6 +3275,11 @@ void ComposerDocument::ReadCapturedAsk(const std::string& id,
           mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
       return;
     }
+    // The original capture has been invalidated or its source is no longer
+    // the active page. It cannot be read under this action again: release its
+    // retained lease so a fresh Ask can be offered. Never substitute the new
+    // page or clear the user's draft.
+    ReleaseCapturedAsk();
   }
 #endif
   std::move(reply).Run(nullptr);
@@ -3130,25 +3340,41 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   }
   auto* session = CurrentSession();
   auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
-  auto* window = !source ? nullptr
-                 : pending_feed_->loom ? ForegroundConversationWindow(*source)
-                                       : ForegroundFeedWindow(*source);
   auto* active_tab = ActiveTab();
+  BrowserWindowInterface* window = nullptr;
+  if (source && pending_feed_->from_browser_chrome) {
+    if (session && active_tab && active_tab->GetPrimaryMainFrame() == source &&
+        !active_tab->GetController().GetPendingEntry()) {
+      window = session->browser.get();
+    }
+  } else if (source) {
+    window = pending_feed_->loom ? ForegroundConversationWindow(*source)
+                                 : ForegroundFeedWindow(*source);
+  }
   const bool current = accepted && session && !session->IsPanel() && window &&
                        session->browser.get() == window &&
                        pending_feed_->tab_revision == tab_revision_ &&
                        base::Time::Now() < pending_feed_->deadline &&
                        LiveFeedAuthority(*window) == pending_feed_->authority &&
+                       (!pending_feed_->capture_current ||
+                        pending_feed_->capture_current.Run()) &&
                        (!pending_feed_->blank_starter ||
                         (active_tab && FeedComposerIsVisible(*active_tab)));
   base::RepeatingCallback<bool()> focus;
-  if (current &&
-      (pending_feed_->is_starter || IsPanelSearchConversationHost(*source))) {
+  if (current && (pending_feed_->is_starter || pending_feed_->capture_current ||
+                  IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
+  }
+}
+
+void ComposerDocument::RevalidateNativeMeetingQuickChat() {
+  if (pending_feed_ && pending_feed_->capture_current &&
+      !pending_feed_->capture_current.Run()) {
+    ResolveFeedConversation(false);
   }
 }
 
@@ -3775,7 +4001,7 @@ void ComposerDocument::SetMode(
   }
   if (const auto policy = ReadModePolicy(ActiveTab())) {
     // Older panel pages can still report their original three modes without a
-    // revision. Dev always needs the revision of a published panel policy.
+    // revision. Dev always needs the revision of a published mode policy.
     const bool legacy_panel_mode = session->IsPanel() && !tab_revision &&
                                    mode != mojom::ComposerMode::kDev;
     if (!ModeAllowed(*policy, mode) ||
@@ -3783,7 +4009,7 @@ void ComposerDocument::SetMode(
          (!tab_revision || *tab_revision != tab_revision_.ToString()))) {
       return;
     }
-  } else if (session->IsPanel() && mode == mojom::ComposerMode::kDev) {
+  } else if (mode == mojom::ComposerMode::kDev) {
     return;
   }
   const bool first_mode = !std::exchange(mode_seen_, true);
@@ -4676,6 +4902,24 @@ bool IsPanelSearchConversationHost(content::RenderFrameHost& source) {
   return host && host->source == ConversationSource::kPanelSearch;
 }
 
+BrowserWindowInterface* HostedConversationWindow(
+    content::RenderFrameHost& source) {
+  const auto* host = GetFloorConversationHost(source);
+  return host ? host->browser.get() : nullptr;
+}
+
+BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  return session && !session->IsPanel() ? session->browser.get() : nullptr;
+}
+
+bool IsProfileComposerPanel(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  // The floating panel signs in for its own profile. Page context from its
+  // current navigation target still needs PanelContextAuthority.
+  return session && session->IsPanel();
+}
+
 namespace {
 
 void SelectFloorConversation(content::RenderFrameHost& source,
@@ -4742,6 +4986,29 @@ bool FocusComposerBarFromHost(content::RenderFrameHost& source) {
   return focus.Run(source);
 }
 
+bool FocusComposerBarFromPage(content::RenderFrameHost& source) {
+  auto* window = ForegroundFloorWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->focus_hosted_start) {
+    return false;
+  }
+  auto focus = owner->second->focus_hosted_start;
+  return focus.Run(source);
+}
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// The feed-first document owns the packaged page's focusBar request
+// (AU1.shell.F7). Composer already depends on startup and startup must not
+// depend back, so the page-admitted focus entry is handed over at load and
+// the feed-first document calls through the resolver.
+[[maybe_unused]] const bool kFloorFocusResolverForStartup = [] {
+  startup::SetFloorBarFocusResolver(
+      base::BindRepeating(&FocusComposerBarFromPage));
+  return true;
+}();
+#endif
+
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply) {
@@ -4803,6 +5070,59 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
   owner->second->offer_captured_ask.Run(source, capture_request, std::move(reply));
 }
 
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kDo && mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_omnibox_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
+}
+
+void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
+                                content::RenderFrameHost& source,
+                                const std::string& thread_id,
+                                base::RepeatingCallback<bool()> capture_current,
+                                base::OnceCallback<void(bool)> reply) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      !capture_current || !capture_current.Run() ||
+      !thread_id.starts_with("meeting-") || thread_id.size() > 512 ||
+      !std::ranges::all_of(thread_id,
+                           [](char ch) { return ch > ' ' && ch < 127; })) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() ||
+      !owner->second->offer_meeting_quick_chat) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_meeting_quick_chat.Run(
+      source, thread_id, std::move(capture_current), std::move(reply));
+}
+
+void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window) {
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner != FloorOwners().end() &&
+      owner->second->revalidate_meeting_quick_chat) {
+    owner->second->revalidate_meeting_quick_chat.Run();
+  }
+}
+
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
@@ -4840,6 +5160,55 @@ void OpenFeedDraft(content::RenderFrameHost& source,
   RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
 }
+
+void OpenDictatedFeedDraft(
+    content::RenderFrameHost& source,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
+    const std::string& text,
+    base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto* window = ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->offer_dictated_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  // The capture froze the window's scope authority — the scope and the
+  // credential behind it — when the hold began. An account, credential, or
+  // workspace-session change during the hold retires the offer: the draft
+  // may only enter the custody it was spoken under. A refused offer keeps
+  // the transcript with the caller's existing release path.
+  const auto live = LiveFeedAuthority(*window);
+  if (!live || !capture_scope ||
+      capture_scope->scope.principal != live->principal ||
+      capture_scope->scope.workspace != live->workspace ||
+      capture_scope->grant != live->grant ||
+      capture_scope->workspace_session != live->workspace_session) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_dictated_draft.Run(
+      source, capture_scope, FeedStarter{mojom::ComposerMode::kDo, text},
+      std::move(reply));
+}
+
+#if BUILDFLAG(IS_MAC)
+// AU3.first-days.8: Drop Lite cannot depend on the composer (the composer
+// depends on Drop Lite for the panel mic), so the dictated-draft offer is
+// registered here next to the floor-focus resolver.
+[[maybe_unused]] const bool kDictatedDraftOfferForDropLite = [] {
+  drop_lite::SetDictatedDraftOffer(
+      base::BindRepeating(&OpenDictatedFeedDraft));
+  return true;
+}();
+#endif
 
 void RegisterComposerContents(
     content::WebContents& contents,
@@ -4944,10 +5313,13 @@ void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   }
 }
 
-void SetFloorRunsAttention(content::WebContents& contents, bool active) {
+void SetFloorRunsAttention(
+    content::WebContents& contents,
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session) {
   auto* session = ComposerSession::FromWebContents(&contents);
   if (session && !session->IsPanel() && session->runs_attention) {
-    session->runs_attention.Run(active);
+    session->runs_attention.Run(active, workspace_session);
   }
 }
 

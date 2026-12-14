@@ -879,12 +879,38 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void RegisterMessages() override {
     web_ui()->RegisterMessageCallback(
+        "magicanBrandUpdateCheck",
+        base::BindRepeating(&WelcomeMessageHandler::BrandUpdateCheck,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "magicanBrandUpdateDone",
+        base::BindRepeating(&WelcomeMessageHandler::BrandUpdateDone,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "magicanWelcomeInvoke",
         base::BindRepeating(&WelcomeMessageHandler::Invoke,
                             base::Unretained(this)));
   }
 
  private:
+  void BrandUpdateCheck(const base::Value::List& args) {
+    if (args.size() != 1 || !IsShortString(&args[0])) return;
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
+        !frame->IsActive()) return;
+    AllowJavascript();
+    ResolveJavascriptCallback(args[0], base::Value(IsAdmittedBrandUpdateWindow(*contents)));
+  }
+
+  void BrandUpdateDone(const base::Value::List& args) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!args.empty() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive()) return;
+    CompleteBrandUpdateWindow(*contents);
+  }
+
   // The plan key that owns the click consumed for this credits sign-in.
   struct AccountIntent {
     std::string engine_id;

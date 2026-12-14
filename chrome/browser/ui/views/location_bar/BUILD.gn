@@ -145,6 +145,7 @@ source_set("impl") {
       deps += [
         "//chrome/browser/magican/startup",
         "//chrome/browser/magican/thread_binding",
+        "//chrome/browser/ui:browser_init_state",
         "//chrome/common",
         "//chrome/common:magican_features",
       ]
@@ -394,7 +395,11 @@ source_set("browser_tests") {
     ]
   }
   if (is_mac) {
-    deps += [ "//chrome/browser/ui:browser_commands_mac" ]
+    deps += [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/ui:browser_commands_mac",
+      "//chrome/browser/ui:browser_init_state",
+    ]
   }
 }
 

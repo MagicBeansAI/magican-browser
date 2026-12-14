@@ -464,14 +464,28 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
   if (tab_interface) {
     // The wheel chip's halo pauses while this tab's window is occluded.
     wheel_chip_->SetTab(tab_interface);
+    // A tab that arrives Done (attach, restore) paints it settled.
+    wheel_chip_->SetFinished(tab_interface->IsMagicanOwned() &&
+                                 tab_interface->IsMagicanTabFinished(),
+                             /*animate=*/false);
     magican_tab_changed_ =
         tab_interface->RegisterMagicanOwnershipChanged(base::BindRepeating(
-            [](Tab* view) {
+            [](Tab* view, tabs::TabInterface* tab) {
               view->UpdateAccessibleName();
               view->PreferredSizeChanged();
+              // A finish seen here plays the Run finished draw at the saved
+              // level.
+              PushWheelMotionLevel(
+                  view->wheel_chip_,
+                  view->controller_->GetBrowserWindowInterface());
+              view->wheel_chip_->SetFinished(
+                  tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                  /*animate=*/true);
               view->SchedulePaint();
             },
-            base::Unretained(this)));
+            // Unretained: the tab runs this callback, and this view owns the
+            // subscription.
+            base::Unretained(this), base::Unretained(tab_interface)));
     tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab_interface);
     // base::Unretained(this) is safe because the Tab owns the TabDataObserver
     // so it is guaranteed to outlive the data observer.
@@ -659,11 +673,11 @@ void Tab::Layout(PassKey) {
       // Allow the title to overlay the close button's empty border padding.
       title_right = close_x - after_title_padding;
     }
-    // The horizontal strip keeps only the Needs you chip, so titles stay
-    // readable (tabs-two-kinds.html). REC keeps its slot when nothing drives.
-    // Other drivers paint the compact dot; the ring and outline carry the
-    // rest.
-    if ((data_.ShowsRec() && !data_.wheel_driver) ||
+    // The horizontal strip keeps the Needs you chip and an active REC chip,
+    // even while a driver is active, so a recording tab never loses its
+    // persistent indicator. Other drivers paint the compact dot; the ring and
+    // outline carry the rest.
+    if (data_.ShowsRec() ||
         data_.wheel_driver == magican::wheel::WheelDriver::kNeedsYou) {
       wheel_chip_bounds = wheel_chip_->PlaceAfterTitle(width(), height(),
                                                        title_left, title_right);
@@ -991,8 +1005,14 @@ void Tab::OnPaint(gfx::Canvas* canvas) {
         tab_style_views()->CalculateTargetColors().foreground_color);
   }
   if (data_.ShowsRec() && !wheel_chip_->ShowsRecordingLabel() &&
-      icon_->GetVisible() && GetColorProvider()) {
-    magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
+      GetColorProvider()) {
+    // A compact or favicon-less recording tab still paints its REC dot in
+    // the trailing corner rather than dropping the indicator.
+    const gfx::Rect anchor =
+        icon_->GetVisible()
+            ? icon_->GetMirroredBounds()
+            : gfx::Rect(std::max(0, width() - 12), height() / 2 - 4, 8, 8);
+    magican::wheel::PaintTabCaptureMark(*canvas, anchor,
                                         *GetColorProvider());
   }
 }
@@ -1669,6 +1689,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   PushWheelMotionLevel(wheel_chip_, controller_->GetBrowserWindowInterface());
   wheel_chip_->SetRecording(data_.ShowsRec());
   wheel_chip_->SetDriver(data_.wheel_driver);
+  wheel_chip_->SetPeerName(data_.wheel_peer_name);
   icon_->SetData(data_);
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());
   UpdateTabIconAttention();

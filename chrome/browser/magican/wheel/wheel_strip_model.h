@@ -51,6 +51,9 @@ struct WheelStripInput {
   bool provider_installed = false;
   bool foreign_control = false;
   std::optional<WheelDriver> driver;
+  // Name from the same snapshot. The strip uses it only for the peer
+  // detail. Empty keeps the anonymous peer sentence.
+  std::string peer_name;
   bool user_hold = false;
   bool window_active = false;
   bool tab_visible = false;
@@ -82,6 +85,15 @@ struct WheelStripDecision {
 // Phase 3 enables the strip. Foreign control is an independent notice.
 // The provider is required for Wheel and submission guard controls.
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input);
+
+// A visible Wheel row arriving at needs-you settles once even when its row
+// count does not change. Newly visible rows use the ordinary row arrival.
+inline bool ExistingWheelRowEntersNeedsYou(bool was_visible,
+                                          bool is_visible,
+                                          bool was_needs_you,
+                                          bool is_needs_you) {
+  return was_visible && is_visible && !was_needs_you && is_needs_you;
+}
 
 inline WheelStripCall CallFor(const WheelStripDecision& decision) {
   if (!decision.action_enabled) {

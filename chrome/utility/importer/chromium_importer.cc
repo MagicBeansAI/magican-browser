@@ -10,17 +10,20 @@
 #include <set>
 #include <utility>
 
+#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/cstring_view.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
+#include "chrome/common/importer/profile_import.mojom.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/strings/grit/components_strings.h"
@@ -96,8 +99,11 @@ std::string ParseGuid(const std::string* value) {
 // as folder entries so they survive the import.
 class BookmarkWalker {
  public:
-  explicit BookmarkWalker(std::vector<ImportedBookmarkEntry>* out)
-      : out_(out) {}
+  BookmarkWalker(std::vector<ImportedBookmarkEntry>* out, bool strict)
+      : out_(out), strict_(strict) {}
+
+  bool complete() const { return complete_; }
+  bool capped() const { return capped_; }
 
   // JSONReader limits nesting depth, which bounds this recursion.
   void Walk(const base::DictValue& folder,
@@ -105,14 +111,17 @@ class BookmarkWalker {
             bool in_toolbar) {
     const base::ListValue* children = folder.FindList("children");
     if (!children) {
+      complete_ = false;
       return;
     }
     for (const base::Value& child_value : *children) {
       if (out_->size() >= kMaxBookmarks) {
+        capped_ = true;
         return;
       }
       const base::DictValue* child = child_value.GetIfDict();
       if (!child) {
+        complete_ = false;
         continue;
       }
       const std::string* type = child->FindString("type");
@@ -121,10 +130,12 @@ class BookmarkWalker {
       if (type && *type == "url") {
         const std::string* url = child->FindString("url");
         if (!url) {
+          complete_ = false;
           continue;
         }
         GURL gurl(*url);
         if (!gurl.is_valid()) {
+          complete_ = false;
           continue;
         }
         ImportedBookmarkEntry entry;
@@ -138,6 +149,10 @@ class BookmarkWalker {
         out_->push_back(std::move(entry));
       } else if (type && *type == "folder") {
         const base::ListValue* grandchildren = child->FindList("children");
+        if (strict_ && !grandchildren) {
+          complete_ = false;
+          continue;
+        }
         if (grandchildren && !grandchildren->empty()) {
           std::vector<std::u16string> child_path = path;
           child_path.push_back(std::move(title));
@@ -152,12 +167,17 @@ class BookmarkWalker {
         entry.creation_time = ParseCreationTime(*child);
         entry.source_guid = ParseGuid(child->FindString("guid"));
         out_->push_back(std::move(entry));
+      } else {
+        complete_ = false;
       }
     }
   }
 
  private:
   const raw_ptr<std::vector<ImportedBookmarkEntry>> out_;
+  const bool strict_;
+  bool complete_ = true;
+  bool capped_ = false;
 };
 
 }  // namespace
@@ -165,6 +185,11 @@ class BookmarkWalker {
 ChromiumImporter::ChromiumImporter() = default;
 
 ChromiumImporter::~ChromiumImporter() = default;
+
+void ChromiumImporter::SetVerifiedWorkspaceBookmarks(
+    chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks) {
+  verified_bookmarks_ = std::move(verified_bookmarks);
+}
 
 void ChromiumImporter::StartImport(
     const user_data_importer::SourceProfile& source_profile,
@@ -179,7 +204,9 @@ void ChromiumImporter::StartImport(
   // Copies go into the browser-owned directory; without one, nothing is read.
   snapshot_ =
       std::make_unique<ChromiumFileSnapshot>(source_profile.source_path);
-  if (!snapshot_->Init(source_profile.snapshot_dir)) {
+  if ((source_profile.require_complete_copy &&
+       !base::DirectoryExists(source_profile.source_path)) ||
+      !snapshot_->Init(source_profile.snapshot_dir)) {
     snapshot_.reset();
   }
 
@@ -188,6 +215,7 @@ void ChromiumImporter::StartImport(
   // history or bookmarks.
   RunItem(user_data_importer::HISTORY, &ChromiumImporter::ImportHistory);
   RunItem(user_data_importer::FAVORITES, &ChromiumImporter::ImportBookmarks);
+  verified_bookmarks_.reset();
   RunItem(user_data_importer::SEARCH_ENGINES,
           &ChromiumImporter::ImportSearchEngines);
   RunItem(user_data_importer::AUTOFILL_FORM_DATA,
@@ -284,15 +312,36 @@ void ChromiumImporter::ImportHistory() {
   base::expected<std::unique_ptr<sql::Database>, ChromiumFileSnapshot::Error>
       db = snapshot_->OpenSqliteCopy("History", kMaxHistoryDbBytes);
   if (!db.has_value()) {
+    if (source_profile_.require_complete_copy &&
+        db.error() == ChromiumFileSnapshot::Error::kMissing) {
+      for (std::string_view companion : {"History-wal", "History-journal"}) {
+        const auto file = snapshot_->ReadSmallFile(companion, /*max_bytes=*/0);
+        if (file.has_value() ||
+            file.error() != ChromiumFileSnapshot::Error::kMissing) {
+          bridge_->NotifyItemFailed(
+              user_data_importer::HISTORY,
+              importer::ImportItemError::kSourceUnreadable);
+          return;
+        }
+      }
+    }
     ReportSnapshotError(user_data_importer::HISTORY, db.error());
     return;
   }
-  sql::Statement s((*db)->GetUniqueStatement(
+  const bool strict = source_profile_.require_complete_copy;
+  // An ordinary import brings in the latest visit per URL. A workspace
+  // copy keeps each visible source visit the destination history accepts.
+  constexpr base::cstring_view kVisitsQuery =
+      "SELECT u.url, u.title, 1, (v.transition & 255) = 1, v.visit_time "
+      "FROM visits v JOIN urls u ON u.id = v.url "
+      "WHERE u.hidden = 0 AND v.visit_time > ? "
+      "ORDER BY v.visit_time DESC LIMIT ?";
+  constexpr base::cstring_view kUrlsQuery =
       "SELECT url, title, visit_count, typed_count, last_visit_time "
-      "FROM urls "
-      "WHERE hidden = 0 AND last_visit_time > ? "
-      "ORDER BY last_visit_time DESC "
-      "LIMIT ?"));
+      "FROM urls WHERE hidden = 0 AND last_visit_time > ? "
+      "ORDER BY last_visit_time DESC LIMIT ?";
+  sql::Statement s(
+      (*db)->GetUniqueStatement(strict ? kVisitsQuery : kUrlsQuery));
   if (!s.is_valid()) {
     bridge_->NotifyItemFailed(user_data_importer::HISTORY,
                               importer::ImportItemError::kSourceMalformed);
@@ -301,16 +350,27 @@ void ChromiumImporter::ImportHistory() {
   // Re-imports read only what was visited since the last import (the ledger
   // watermark); the backend also skips visits it already has.
   s.BindInt64(0, TimeToWebKitMicros(source_profile_.history_watermark));
-  s.BindInt(1, kMaxHistoryRows);
+  s.BindInt(1, kMaxHistoryRows + (strict ? 1 : 0));
 
+  int seen = 0;
   std::vector<user_data_importer::ImporterURLRow> rows;
-  while (s.Step() && !cancelled()) {
+  while (!cancelled() && s.Step()) {
+    if (strict && ++seen > kMaxHistoryRows) {
+      bridge_->NotifyItemFailed(user_data_importer::HISTORY,
+                                importer::ImportItemError::kSourceTooLarge);
+      return;
+    }
     GURL url(s.ColumnStringView(0));
-    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) {
+    const base::Time last_visit = WebKitMicrosToTime(s.ColumnInt64(4));
+    if (!url.is_valid() || last_visit.is_null()) {
+      if (strict) {
+        bridge_->NotifyItemFailed(user_data_importer::HISTORY,
+                                  importer::ImportItemError::kSourceMalformed);
+        return;
+      }
       continue;
     }
-    base::Time last_visit = WebKitMicrosToTime(s.ColumnInt64(4));
-    if (last_visit.is_null()) {
+    if (!strict && !url.SchemeIsHTTPOrHTTPS()) {
       continue;
     }
     user_data_importer::ImporterURLRow row(url);
@@ -323,6 +383,11 @@ void ChromiumImporter::ImportHistory() {
     rows.push_back(std::move(row));
   }
 
+  if (strict && !cancelled() && !s.Succeeded()) {
+    bridge_->NotifyItemFailed(user_data_importer::HISTORY,
+                              importer::ImportItemError::kSourceUnreadable);
+    return;
+  }
   if (!rows.empty() && !cancelled()) {
     bridge_->SetHistoryItems(rows,
                              user_data_importer::VISIT_SOURCE_BROWSER_IMPORTED);
@@ -331,8 +396,13 @@ void ChromiumImporter::ImportHistory() {
 
 void ChromiumImporter::ImportBookmarks() {
   std::vector<ImportedBookmarkEntry> bookmarks;
-  ReadBookmarksFile("Bookmarks", &bookmarks);
-  ReadBookmarksFile("AccountBookmarks", &bookmarks);
+  const bool local_complete = ReadBookmarksFile("Bookmarks", &bookmarks);
+  const bool account_complete =
+      ReadBookmarksFile("AccountBookmarks", &bookmarks);
+  if (source_profile_.require_complete_copy &&
+      (!local_complete || !account_complete)) {
+    return;
+  }
 
   // Favicons are offered for every bookmarked page, not just new bookmarks:
   // the browser only fills icons that are missing, so a Favicons file that
@@ -368,25 +438,56 @@ void ChromiumImporter::ImportBookmarks() {
   ImportFavicons(favicon_pages);
 }
 
-void ChromiumImporter::ReadBookmarksFile(
+bool ChromiumImporter::ReadBookmarksFile(
     std::string_view name,
     std::vector<ImportedBookmarkEntry>* bookmarks) {
-  base::expected<std::string, ChromiumFileSnapshot::Error> contents =
-      snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
+  if (source_profile_.require_complete_copy) {
+    if (!verified_bookmarks_) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceUnreadable);
+      return false;
+    }
+    const auto& bytes = name == "Bookmarks" ? verified_bookmarks_->local
+                                            : verified_bookmarks_->account;
+    if (bytes.size() > kMaxBookmarksFileBytes) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceTooLarge);
+      return false;
+    }
+    return bytes.size() == 0 ||
+           ParseBookmarks(base::as_string_view(base::span(bytes)), bookmarks);
+  }
+  const auto contents = snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
   if (!contents.has_value()) {
     ReportSnapshotError(user_data_importer::FAVORITES, contents.error());
-    return;
+    return contents.error() == ChromiumFileSnapshot::Error::kMissing;
   }
+  return ParseBookmarks(*contents, bookmarks);
+}
+
+bool ChromiumImporter::ParseBookmarks(
+    std::string_view contents,
+    std::vector<ImportedBookmarkEntry>* bookmarks) {
   std::optional<base::DictValue> file =
-      base::JSONReader::ReadDict(*contents, base::JSON_PARSE_RFC);
+      base::JSONReader::ReadDict(contents, base::JSON_PARSE_RFC);
   const base::DictValue* roots = file ? file->FindDict("roots") : nullptr;
   if (!roots) {
     bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
                               importer::ImportItemError::kSourceMalformed);
-    return;
+    return false;
   }
 
-  BookmarkWalker walker(bookmarks);
+  if (source_profile_.require_complete_copy) {
+    for (const auto [root_name, value] : *roots) {
+      if (!value.is_dict() || (root_name != "bookmark_bar" &&
+                               root_name != "other" && root_name != "synced")) {
+        bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                  importer::ImportItemError::kSourceMalformed);
+        return false;
+      }
+    }
+  }
+  BookmarkWalker walker(bookmarks, source_profile_.require_complete_copy);
   if (const base::DictValue* bar = roots->FindDict("bookmark_bar")) {
     // Like the Safari importer, the bar is a named first path element.
     walker.Walk(*bar,
@@ -403,6 +504,19 @@ void ChromiumImporter::ReadBookmarksFile(
                                 : std::u16string(u"Mobile bookmarks");
     walker.Walk(*synced, {std::move(folder)}, /*in_toolbar=*/false);
   }
+  if (source_profile_.require_complete_copy) {
+    if (walker.capped()) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceTooLarge);
+      return false;
+    }
+    if (!walker.complete()) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceMalformed);
+      return false;
+    }
+  }
+  return true;
 }
 
 void ChromiumImporter::ImportSearchEngines() {

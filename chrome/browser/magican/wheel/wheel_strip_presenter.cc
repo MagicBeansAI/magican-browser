@@ -160,11 +160,28 @@ void WheelStripPresenter::SetCaptureStatus(std::u16string status,
 
 void WheelStripPresenter::SetCaptureControls(bool paused,
                                              base::RepeatingClosure toggle,
-                                             base::RepeatingClosure stop) {
+                                             base::RepeatingClosure stop,
+                                             base::RepeatingClosure open_notes,
+                                             std::u16string_view toggle_label,
+                                             std::u16string_view stop_label) {
+  capture_open_notes_ = std::move(open_notes);
+  capture_notes_retry_ = false;
+  capture_toggle_label_ = toggle_label;
+  capture_stop_label_ = stop_label;
   capture_paused_ = paused;
   capture_toggle_ = std::move(toggle);
   capture_stop_ = std::move(stop);
   Refresh();
+}
+
+void WheelStripPresenter::SetCaptureNotesResult(bool opened) {
+  capture_notes_retry_ = !opened;
+  Refresh();
+  if (!opened) {
+    if (auto* strip = static_cast<WheelStripView*>(strip_.view())) {
+      strip->AnnounceCaptureNotesUnavailable();
+    }
+  }
 }
 
 void WheelStripPresenter::Refresh() {
@@ -205,6 +222,7 @@ void WheelStripPresenter::Refresh() {
     tab_key_ = key;
     const WheelSnapshot snapshot = ReadWheelState(key);
     input.driver = snapshot.driver;
+    input.peer_name = snapshot.peer_name;
     input.resume_pending = snapshot.resume_pending;
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
@@ -276,8 +294,15 @@ void WheelStripPresenter::Refresh() {
                       u"Live audio, camera or screen sharing", true);
       strip->SetCaptureControls(false, {}, {});
     } else if (tab_key_ && tab_key_ == capture_tab_) {
-      strip->SetBands(decision_, capture_status_, capture_scope_, false);
-      strip->SetCaptureControls(capture_paused_, capture_toggle_, capture_stop_);
+      // The Ear's Listening row is a live capture like any other: its dot
+      // shows whenever the copy is present and the Ear is not paused, and
+      // it clears on stop with the row itself.
+      const bool ear_live = !capture_paused_ && !capture_status_.empty();
+      strip->SetBands(decision_, capture_status_, capture_scope_, ear_live);
+      strip->SetCaptureControlsWithLabel(
+          capture_paused_, capture_toggle_, capture_stop_,
+          capture_toggle_label_, capture_stop_label_, capture_open_notes_,
+          capture_notes_retry_);
     } else {
       strip->SetBands(decision_, {}, {}, false);
       strip->SetCaptureControls(false, {}, {});

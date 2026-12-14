@@ -63,6 +63,7 @@ source_set("impl") {
 
   deps = [
     ":importer",
+    "//chrome/browser:browser_process",
     "//chrome/browser:shell_integration",
     "//chrome/browser/affiliations",
     "//chrome/browser/bookmarks",
@@ -78,6 +79,8 @@ source_set("impl") {
     "//components/bookmarks/common",
     "//components/favicon/core",
     "//components/keyed_service/core",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/common",
     "//components/password_manager/core/browser:password_form",
     "//components/password_manager/core/browser/password_store:password_store_interface",
     "//components/password_manager/core/browser/ui",

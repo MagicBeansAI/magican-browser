@@ -93,6 +93,11 @@ class BookmarkStorage
   // Schedules saving the bookmark bar model to disk.
   void ScheduleSave();
 
+  // Writes the current model and returns the file result on the caller
+  // sequence. In shutdown or serialization failure the callback may be
+  // discarded.
+  void CommitCurrentModel(base::OnceCallback<void(bool)> done);
+
   // ImportantFileWriter::BackgroundDataSerializer implementation.
   base::ImportantFileWriter::BackgroundDataProducerCallback
   GetSerializedDataProducerForBackgroundSequence() override;

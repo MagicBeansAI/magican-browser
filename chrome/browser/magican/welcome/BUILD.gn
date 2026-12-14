@@ -115,6 +115,7 @@ source_set("welcome") {
     "//components/bookmarks/browser",
     "//components/input",
     "//components/prefs",
+    "//components/version_info",
     "//components/sync/base",
     "//components/sync/model",
     "//components/sync/nigori",

@@ -1209,6 +1209,78 @@ TEST_F(ExtensionSyncServiceTest, ProcessSyncDataWrongType) {
   }
 }
 
+TEST_F(ExtensionSyncServiceTest, MagicanListSyncReceivesCatalogWithoutInstall) {
+  InitializeEmptyExtensionService();
+  auto* sync_service = extension_sync_service();
+  sync_service->EnableMagicanListOnlySync();
+
+  sync_pb::EntitySpecifics specifics;
+  auto* entry = specifics.mutable_extension();
+  entry->set_id(kGoodCrx);
+  entry->set_version("1.2.3.4");
+  entry->set_enabled(true);
+  entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
+  const auto data =
+      syncer::SyncData::CreateLocalData(kGoodCrx, "Test extension", specifics);
+  auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
+  auto* changes = processor.get();
+  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {data},
+                                         std::move(processor));
+
+  const auto catalog =
+      sync_service->GetAllSyncDataForTesting(syncer::EXTENSIONS);
+  ASSERT_EQ(1u, catalog.size());
+  EXPECT_EQ(kGoodCrx, catalog[0].GetSpecifics().extension().id());
+  EXPECT_FALSE(registry()->GetInstalledExtension(kGoodCrx));
+  EXPECT_FALSE(sync_service->IsPendingSyncInstall(kGoodCrx));
+  EXPECT_FALSE(extensions::PendingExtensionManager::Get(profile())->IsIdPending(
+      kGoodCrx));
+  EXPECT_TRUE(changes->changes().empty());
+}
+
+TEST_F(ExtensionSyncServiceTest, MagicanListSyncLeavesLocalExtensionUnchanged) {
+  InitializeEmptyExtensionService();
+  auto* sync_service = extension_sync_service();
+  sync_service->EnableMagicanListOnlySync();
+  ASSERT_TRUE(InstallCRX(data_dir().AppendASCII("good.crx"), INSTALL_NEW));
+  ASSERT_TRUE(registrar()->IsExtensionEnabled(kGoodCrx));
+  auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
+  auto* changes = processor.get();
+  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {},
+                                         std::move(processor));
+
+  sync_pb::EntitySpecifics specifics;
+  auto* entry = specifics.mutable_extension();
+  entry->set_id(kGoodCrx);
+  entry->set_version("9.9.9.9");
+  entry->set_enabled(false);
+  entry->set_incognito_enabled(true);
+  entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
+  sync_service->ProcessSyncChanges(
+      FROM_HERE,
+      MakeSyncChangeList(kGoodCrx, specifics, SyncChange::ACTION_ADD));
+  EXPECT_TRUE(registrar()->IsExtensionEnabled(kGoodCrx));
+  EXPECT_FALSE(extensions::util::IsIncognitoEnabled(kGoodCrx, profile()));
+  EXPECT_FALSE(sync_service->IsPendingSyncInstall(kGoodCrx));
+
+  registrar()->DisableExtension(
+      kGoodCrx, {extensions::disable_reason::DISABLE_USER_ACTION});
+  ASSERT_FALSE(registrar()->IsExtensionEnabled(kGoodCrx));
+  entry->set_enabled(true);
+  sync_service->ProcessSyncChanges(
+      FROM_HERE,
+      MakeSyncChangeList(kGoodCrx, specifics, SyncChange::ACTION_UPDATE));
+  EXPECT_FALSE(registrar()->IsExtensionEnabled(kGoodCrx));
+
+  sync_service->ProcessSyncChanges(
+      FROM_HERE,
+      MakeSyncChangeList(kGoodCrx, specifics, SyncChange::ACTION_DELETE));
+  EXPECT_TRUE(registry()->GetInstalledExtension(kGoodCrx));
+  EXPECT_TRUE(
+      sync_service->GetAllSyncDataForTesting(syncer::EXTENSIONS).empty());
+  EXPECT_TRUE(changes->changes().empty());
+}
+
 TEST_F(ExtensionSyncServiceTest, ProcessSyncDataSettings) {
   InitializeEmptyExtensionService();
   extension_sync_service()->MergeDataAndStartSyncing(

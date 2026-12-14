@@ -216,6 +216,7 @@ const joinHost = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    brandUpdateAdmitted: () => sendWithPromise('magicanBrandUpdateCheck'),
     join: joinHost,
     speech,
     voicePreview,

@@ -258,9 +258,11 @@ void TabCollectionNode::AddNewChild(base::PassKey<TabCollectionNode> pass_key,
   }
 
   if (!perform_initialization && child_node_ptr->type() == Type::TAB &&
-      (type_ == Type::UNPINNED || type_ == Type::GROUP)) {
+      (type_ == Type::PINNED || type_ == Type::UNPINNED ||
+       type_ == Type::GROUP)) {
     auto* tab = static_cast<TabView*>(child_node_view.get());
-    if (tab->GetTabInterface()->IsMagicanOwned() &&
+    if (tab->GetTabInterface()->AdmitsArrivalRise() &&
+        !tab->GetTabInterface()->SkipsArrivalRise() &&
         !tab->tab_styling()->UsesTerminalLook()) {
       TabCollectionAnimatingLayoutManager::MarkMagicanArrival(*tab);
     }

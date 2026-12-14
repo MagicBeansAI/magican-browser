@@ -47,6 +47,16 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
+  // The disclosure overrides both labels (for example "Start listening" and
+  // "Cancel"); an empty one keeps Pause/Resume or Stop.
+  void SetCaptureControlsWithLabel(bool paused,
+                                   base::RepeatingClosure toggle,
+                                   base::RepeatingClosure stop,
+                                   std::u16string_view toggle_label,
+                                   std::u16string_view stop_label,
+                                   base::RepeatingClosure open_notes = {},
+                                   bool retry_notes = false);
+  void AnnounceCaptureNotesUnavailable();
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
@@ -64,11 +74,13 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
  private:
   class PositionView;
   class WheelRow;
+  class RecDot;
 
   void SetDecision(const WheelStripDecision& decision);
   void OnAction();
   void OnCaptureToggle();
   void OnCaptureStop();
+  void OnCaptureOpenNotes();
   void ApplyColors();
   bool CanAnimate() const;
   void StopMotion();
@@ -83,12 +95,15 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   ActionCallback action_;
   raw_ptr<views::View> bands_ = nullptr;
   raw_ptr<views::View> capture_row_ = nullptr;
+  raw_ptr<RecDot> rec_dot_ = nullptr;
   raw_ptr<views::Label> capture_ = nullptr;
   raw_ptr<views::Label> capture_scope_ = nullptr;
   raw_ptr<views::LabelButton> capture_toggle_ = nullptr;
   raw_ptr<views::LabelButton> capture_stop_ = nullptr;
+  raw_ptr<views::LabelButton> capture_open_notes_ = nullptr;
   base::RepeatingClosure toggle_capture_;
   base::RepeatingClosure stop_capture_;
+  base::RepeatingClosure open_capture_notes_;
   bool live_capture_ = false;
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;

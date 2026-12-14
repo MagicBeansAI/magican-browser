@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 
+#include <utility>
+
 #include "base/files/file_path.h"
 #include "base/values.h"
 #include "chrome/common/pref_names.h"
@@ -75,10 +77,49 @@ TEST(SyncSettingsStateTest, OpenTabsRequiresTheSelectedSetAndLiveGeneration) {
   EXPECT_FALSE(
       HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
 
+  // The exact set with a stale workspace generation — the row a previous
+  // generation left behind — is not a live binding either.
+  status.Set("binding_target", binding.Clone());
+  profile.FindDict("sign_in_binding")
+      ->Set("workspace_generation", "previous");
+  EXPECT_FALSE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+
   status.Set("binding_target", binding.Clone());
   profile.Remove("sign_in_binding");
   EXPECT_FALSE(
       HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+}
+
+TEST(SyncSettingsStateTest, PairedTabsRequireExactScopeAndJoinedProfile) {
+  base::DictValue binding;
+  binding.Set("sign_in_set", "personal");
+  binding.Set("workspace_generation", "current");
+  base::DictValue profile;
+  profile.Set("id", "profile");
+  profile.Set("confirmed", true);
+  profile.Set("joined", true);
+  base::DictValue offer;
+  offer.Set("principal", "owner");
+  offer.Set("workspace_id", "work");
+  offer.Set("binding", std::move(binding));
+  offer.Set("profile", std::move(profile));
+
+  EXPECT_TRUE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
+                                            "current", "profile"));
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "other", "work", "personal",
+                                             "current", "profile"));
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "home", "personal",
+                                             "current", "profile"));
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "shared",
+                                             "current", "profile"));
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
+                                             "replaced", "profile"));
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
+                                             "current", "profile-2"));
+  offer.FindDict("profile")->Remove("joined");
+  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
+                                             "current", "profile"));
 }
 
 TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {

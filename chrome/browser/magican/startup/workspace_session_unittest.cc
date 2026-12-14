@@ -6,11 +6,120 @@
 
 #include <string>
 
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/unguessable_token.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::startup {
 namespace {
+
+TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
+  auto roster = base::JSONReader::ReadDict(R"json({
+    "principal": "owner",
+    "workspace": "work",
+    "devices": [
+      {"principal":"owner","workspace":"work","device_id":"mac",
+       "client_kind":"desktop","label":"Studio Mac","last_seen_ms":1760000000123,
+       "capabilities":["edge_client"],"peer_key":"identity"},
+      {"principal":"owner","workspace":"home","device_id":"mac",
+       "client_kind":"desktop","label":"Other workspace"},
+      {"principal":"other","workspace":"work","device_id":"guest",
+       "client_kind":"desktop","label":"Guest Mac"},
+      {"principal":"owner","workspace":"work","device_id":"phone",
+       "client_kind":"ios","label":"Phone"},
+      {"principal":"owner","workspace":"work","device_id":"quiet",
+       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null}
+    ]
+  })json",
+                                           base::JSON_PARSE_RFC);
+  ASSERT_TRUE(roster);
+  const Scope work{"owner", "work"};
+  auto installs = ProjectCircleInstallRows(*roster, work);
+  ASSERT_TRUE(installs);
+  auto expected = base::JSONReader::ReadList(R"json([
+    {"client_kind":"desktop","device_id":"mac","label":"Studio Mac",
+     "last_seen_ms":1760000000123},
+    {"client_kind":"desktop","device_id":"quiet","label":"Quiet Mac"}
+  ])json",
+                                             base::JSON_PARSE_RFC);
+  ASSERT_TRUE(expected);
+  EXPECT_EQ(*installs, *expected);
+  EXPECT_FALSE(ProjectCircleInstallRows(*roster, Scope{"owner", "home"}));
+}
+
+WorkspaceRoster MigrationRoster() {
+  WorkspaceRoster roster;
+  roster.rows = {
+      {"own", "Own", "set-own", 1, "generation-own"},
+      {"shared", "Shared", "set-shared", 2, "generation-shared"},
+  };
+  return roster;
+}
+
+std::string Confirmation() {
+  return base::WriteJson(base::DictValue()
+                             .Set("expected_source_generation", "generation-own")
+                             .Set("expected_source_set", "set-own")
+                             .Set("expected_destination_generation", "generation-shared")
+                             .Set("expected_destination_set", "set-shared")
+                             .Set("confirm_retire_own_set", true))
+      .value();
+}
+
+TEST(WorkspaceSignInMigrationTest, ExactSnapshotsMatch) {
+  EXPECT_TRUE(WorkspaceSignInConfirmationMatchesRows(
+      MigrationRoster(), "own", "shared", Confirmation()));
+}
+
+TEST(WorkspaceSignInMigrationTest, DestinationSetDriftIsRefused) {
+  auto body = base::JSONReader::ReadDict(Confirmation(), base::JSON_PARSE_RFC);
+  body->Set("expected_destination_set", "another-set");
+  EXPECT_FALSE(WorkspaceSignInConfirmationMatchesRows(
+      MigrationRoster(), "own", "shared", base::WriteJson(*body).value()));
+}
+
+TEST(WorkspaceSignInMigrationTest, ExplicitConfirmationIsRequired) {
+  auto body = base::JSONReader::ReadDict(Confirmation(), base::JSON_PARSE_RFC);
+  body->Set("confirm_retire_own_set", false);
+  EXPECT_FALSE(WorkspaceSignInConfirmationMatchesRows(
+      MigrationRoster(), "own", "shared", base::WriteJson(*body).value()));
+}
+
+TEST(WorkspaceSignInMigrationTest, SupportsOnlyExactConfirmationOnReplay) {
+  auto roster = MigrationRoster();
+  roster.rows[0].sign_in_set = "set-shared";
+  EXPECT_TRUE(WorkspaceSignInConfirmationMatchesRows(roster, "own", "shared",
+                                                     Confirmation()));
+  roster.rows[1].generation = "replacement-generation";
+  EXPECT_FALSE(WorkspaceSignInConfirmationMatchesRows(roster, "own", "shared",
+                                                      Confirmation()));
+}
+
+TEST(WorkspaceSignInMigrationTest, RecoveryPinsBothRowsAndUnusedOldSet) {
+  auto roster = MigrationRoster();
+  const WorkspaceSignInMigration receipt{200,
+                                         "own",
+                                         "shared",
+                                         "generation-own",
+                                         "set-own",
+                                         "set-shared",
+                                         "generation-shared",
+                                         "2026-12-30T00:00:00Z"};
+  EXPECT_FALSE(WorkspaceSignInMigrationMatchesRows(roster, receipt));
+  roster.rows[0].sign_in_set = "set-shared";
+  EXPECT_TRUE(WorkspaceSignInMigrationMatchesRows(roster, receipt));
+
+  auto recreated = roster;
+  recreated.rows[1].generation = "replacement-generation";
+  EXPECT_FALSE(WorkspaceSignInMigrationMatchesRows(recreated, receipt));
+  recreated = roster;
+  recreated.rows[0].generation = "replacement-generation";
+  EXPECT_FALSE(WorkspaceSignInMigrationMatchesRows(recreated, receipt));
+
+  roster.rows.push_back({"other", "Other", "set-own", 3, "generation-other"});
+  EXPECT_FALSE(WorkspaceSignInMigrationMatchesRows(roster, receipt));
+}
 
 constexpr char kGeneration[] = "2026-12-01T10:00:00.123456Z";
 constexpr char kOldSet[] = "personal";
@@ -28,8 +137,8 @@ DetachedSignInSet Receipt() {
 std::string ReceiptJson(const std::string& previous = kOldSet,
                         const std::string& set = kNewSet) {
   return std::string(R"({"workspace":"side","generation":")") + kGeneration +
-         R"(","previous_sign_in_set":")" + previous +
-         R"(","sign_in_set":")" + set + R"("})";
+         R"(","previous_sign_in_set":")" + previous + R"(","sign_in_set":")" +
+         set + R"("})";
 }
 
 TEST(WorkspaceDetachTest, ParsesTheEngineReceipt) {
@@ -162,8 +271,8 @@ TEST(WorkspaceDetachTest, StaleWindowRefusesAnyOtherRequest) {
   // The general guard accepts only the exact binding.
   EXPECT_TRUE(IsBoundWorkspaceRow(Row(kOldSet), Row(kOldSet)));
   EXPECT_FALSE(IsBoundWorkspaceRow(Row(kOldSet), Row(kNewSet)));
-  EXPECT_FALSE(IsBoundWorkspaceRow(Row(kOldSet),
-                                   Row(kOldSet, "2026-12-02T10:00:00Z")));
+  EXPECT_FALSE(
+      IsBoundWorkspaceRow(Row(kOldSet), Row(kOldSet, "2026-12-02T10:00:00Z")));
 }
 
 TEST(WorkspaceDetachTest, LedgerIsPerWindowAndPerBinding) {
@@ -253,8 +362,8 @@ TEST(WorkspaceDetachTest, LaterConfirmationNeverDiscardsAnUnresolvedReceipt) {
 
 TEST(WorkspaceDetachTest, ReceiptMustMoveTheBindingsOwnRow) {
   EXPECT_FALSE(IsReceiptForDetach(Row("other"), Receipt()));
-  EXPECT_FALSE(IsReceiptForDetach(Row(kOldSet, "2026-12-02T10:00:00Z"),
-                                  Receipt()));
+  EXPECT_FALSE(
+      IsReceiptForDetach(Row(kOldSet, "2026-12-02T10:00:00Z"), Receipt()));
   EXPECT_FALSE(IsReceiptForDetach(
       Row(kOldSet), DetachedSignInSet{"side", kGeneration, kOldSet, kOldSet}));
 }

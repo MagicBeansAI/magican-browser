@@ -173,7 +173,8 @@ bool ShowsNotesItem(const content::ContextMenuParams& params) {
 
 ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
                                     bool show_everyday_magic,
-                                    bool show_page_drop) {
+                                    bool show_page_drop,
+                                    bool show_draw_overlay) {
   ContextMenuLayout layout;
   const bool ask_about_page = ShowsAskPageItem(params);
   layout.top_level_ask = ShowsAskItem(params) || ask_about_page;
@@ -192,6 +193,12 @@ ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
   if (!layout.submenu.empty()) {
     layout.submenu.push_back(ContextMenuRow::kSeparator);
     layout.submenu.push_back(ContextMenuRow::kMore);
+  }
+  if (show_draw_overlay) {
+    if (!layout.submenu.empty()) {
+      layout.submenu.push_back(ContextMenuRow::kSeparator);
+    }
+    layout.submenu.push_back(ContextMenuRow::kDrawOverlay);
   }
   if (show_everyday_magic) {
     if (!layout.submenu.empty()) {

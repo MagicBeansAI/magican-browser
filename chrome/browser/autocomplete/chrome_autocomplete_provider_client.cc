@@ -247,7 +247,7 @@ ChromeAutocompleteProviderClient::ChromeAutocompleteProviderClient(
           unified_consent::UrlKeyedDataCollectionConsentHelper::
               NewPersonalizedDataCollectionConsentHelper(
                   SyncServiceFactory::GetForProfile(profile_))),
-#if BUILDFLAG(IS_ANDROID)
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_MAC)
       tab_matcher_(GetTemplateURLService(), profile_, web_contents_getter_),
 #else
       tab_matcher_(GetTemplateURLService(), profile_),

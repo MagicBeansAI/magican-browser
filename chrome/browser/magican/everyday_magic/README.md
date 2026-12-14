@@ -56,6 +56,14 @@ The command-line override follows the same precedence as the browser host.
 The browser side is macOS and Linux. The renderer agent is built on every
 desktop so the mojom exists there, and nothing on Windows or ChromeOS arms it.
 
+## Selection shimmer
+
+The browser-owned selection shimmer follows the shared Full, Calm and Still
+motion resolver. Full sweeps across each selected line; Calm fades in place;
+Still draws no shimmer. Ask/Save stays immediate, and the shimmer retains the
+approved roughly one-second delay after selection while the result surface
+remains gated on its existing admission and result state.
+
 ## What is never sent
 
 The denylist runs before a detector is installed and again before a send.

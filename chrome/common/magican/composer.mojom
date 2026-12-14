@@ -157,6 +157,10 @@ struct ComposerContextTab {
   string id;
   string url;
   string title;
+  // The tab's session id, in the same id space as
+  // ThreadBindingSnapshot.tab_id. Lets the page tell a remembered tab from a
+  // different tab at the same address; it grants no context authority.
+  int32 tab_id;
 };
 
 struct ComposerPickedElement {
@@ -414,4 +418,10 @@ interface InstalledAppScriptedHost {
         string payload_json) => (int32 status, string response_json);
   NoteReload() => (bool live);
   Close();
+  // Inspect a destination for the outer document's prompt. Confirming it
+  // requires fresh activation and rechecks the live installation grant.
+  Link(string address, bool confirm) => (string? admitted_address);
+  // Read a display-only draft for confirmation. Open places the draft
+  // in the current browser's assistant and never sends it.
+  AssistantDraft(string text, bool confirm) => (string? admitted_draft);
 };
