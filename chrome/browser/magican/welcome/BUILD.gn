@@ -28,6 +28,18 @@ source_set("policy") {
   ]
 }
 
+# Pure checks for the packaged Welcome First Drop port.
+source_set("first_drop") {
+  sources = [
+    "welcome_first_drop.cc",
+    "welcome_first_drop.h",
+  ]
+  public_deps = [
+    "//base",
+    "//url",
+  ]
+}
+
 action("welcome_resources") {
   script = "generate_resources.py"
   inputs = [ "welcome_bridge.js" ]
@@ -57,6 +69,8 @@ source_set("welcome") {
     "paired_sync_join.h",
     "welcome_speech_mac.h",
     "welcome_speech_mac.mm",
+    "welcome_tab_offers.cc",
+    "welcome_tab_offers.h",
     "welcome_ui.cc",
     "welcome_ui.h",
     "welcome_window.cc",
@@ -67,6 +81,7 @@ source_set("welcome") {
     "//content/public/browser",
   ]
   deps = [
+    ":first_drop",
     ":policy",
     ":welcome_resources",
     "//base",
@@ -74,6 +89,7 @@ source_set("welcome") {
     "//chrome/browser:magican_url",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:headless_gate",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/credential",
     "//chrome/browser/magican/edge",
     "//chrome/browser/magican/edge:selected_engine",
@@ -90,7 +106,9 @@ source_set("welcome") {
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
     "//chrome/browser/sync",
+    "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
+    "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/input",
@@ -121,10 +139,15 @@ source_set("welcome") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "welcome_policy_unittest.cc" ]
+  sources = [
+    "welcome_first_drop_unittest.cc",
+    "welcome_policy_unittest.cc",
+  ]
   deps = [
+    ":first_drop",
     ":policy",
     "//base",
+    "//base/test:test_support",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/setup:constants",
     "//chrome/common:constants",
