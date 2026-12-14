@@ -335,7 +335,7 @@ void AvatarToolbarButton::ClearWorkspaceIdentity() {
   workspace_name_.clear();
   workspace_color_.reset();
   workspace_current_.Reset();
-  UpdateText();
+  state_manager_.RefreshWorkspaceState();
 }
 
 void AvatarToolbarButton::ArmGrantClock() {
@@ -382,7 +382,7 @@ void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
     return;
   }
   if (own_profile) {
-    UpdateText();
+    state_manager_.RefreshWorkspaceState();
     if (workspace_name_.empty()) {
       RefreshWorkspaceIdentity();
     }
@@ -490,7 +490,7 @@ void AvatarToolbarButton::RefreshWorkspaceIdentity() {
                       *owner);
                 },
                 window->GetWeakPtr(), roster->ticket, std::move(session));
-            button->UpdateText();
+            button->state_manager_.RefreshWorkspaceState();
           },
           weak_ptr_factory_.GetWeakPtr(), ++workspace_refresh_generation_));
 }

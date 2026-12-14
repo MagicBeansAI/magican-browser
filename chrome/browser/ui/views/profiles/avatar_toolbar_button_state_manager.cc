@@ -85,6 +85,7 @@
 #include "ui/gfx/image/image_skia.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 
@@ -2205,6 +2206,15 @@ void AvatarToolbarButtonStateManager::InitializeStates() {
     }
   }
   ComputeButtonActiveState();
+#if BUILDFLAG(IS_MAC)
+  if (auto* init = BrowserInitState::From(browser_);
+      init && magican::WorkspaceSwitcherEnabled(*browser_)) {
+    workspace_fence_subscription_ =
+        init->ObserveMagicanWorkspaceFence(base::BindRepeating(
+            &AvatarToolbarButtonStateManager::RefreshWorkspaceState,
+            weak_ptr_factory_.GetWeakPtr()));
+  }
+#endif
 }
 
 StateProvider* AvatarToolbarButtonStateManager::GetActiveStateProvider() const {
@@ -2217,6 +2227,13 @@ StateProvider* AvatarToolbarButtonStateManager::GetActiveStateProvider() const {
   return current_active_state_pair_ ? current_active_state_pair_->first
                                     : ButtonState::kNormal;
 }
+
+#if BUILDFLAG(IS_MAC)
+void AvatarToolbarButtonStateManager::RefreshWorkspaceState() {
+  ComputeButtonActiveState();
+  UpdateAvatarButton();
+}
+#endif
 
 base::ScopedClosureRunner AvatarToolbarButtonStateManager::SetExplicitState(
     const std::u16string& text,
@@ -2283,6 +2300,13 @@ void AvatarToolbarButtonStateManager::RegisterObserver(Observer* observer) {
 void AvatarToolbarButtonStateManager::HandleButtonPressed(
     bool is_source_accelerator,
     base::ScopedClosureRunner keep_anchor_visible) {
+#if BUILDFLAG(IS_MAC)
+  const auto old_state = GetActiveState();
+  ComputeButtonActiveState();
+  if (GetActiveState() != old_state) {
+    UpdateAvatarButton();
+  }
+#endif
 #if !BUILDFLAG(IS_CHROMEOS)
   if (browser_ &&
       BrowserUserEducationInterface::From(browser_)->IsFeaturePromoActive(
@@ -2568,7 +2592,19 @@ void AvatarToolbarButtonStateManager::ComputeButtonActiveState() {
     was_update_requested_ = false;
 
     // Traverse the map of states sorted by their priority set in `ButtonState`.
+#if BUILDFLAG(IS_MAC)
+    const bool workspace_owns_avatar =
+        browser_ && magican::WorkspaceOwnsAvatarPromo(*browser_);
+#endif
     for (auto& state_pair : states_) {
+#if BUILDFLAG(IS_MAC)
+      // Workspace windows use the standard avatar presentation. Keep higher
+      // priority explicit actions and special browser modes intact.
+      if (workspace_owns_avatar && state_pair.first >= ButtonState::kOnSignin &&
+          state_pair.first < ButtonState::kNormal) {
+        continue;
+      }
+#endif
       // Sets first state that is active.
       if (state_pair.second->IsActive()) {
         std::optional<ButtonState> old_state;

@@ -252,7 +252,13 @@ bool BrowserInitState::RestoreImportedMagicanWorkspace(
   }
   imported_workspace_hint_ = std::move(identity.workspace_id);
   imported_workspace_reference_ = std::move(*reference);
+  workspace_fence_changed_.Notify();
   return true;
+}
+
+base::CallbackListSubscription BrowserInitState::ObserveMagicanWorkspaceFence(
+    base::RepeatingClosure callback) {
+  return workspace_fence_changed_.Add(std::move(callback));
 }
 
 bool BrowserInitState::AdoptRestoredMagicanWorkspace(
