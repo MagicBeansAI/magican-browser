@@ -95,6 +95,10 @@ interface NotifiersHost {
   // Click-bound Ear history from the current workspace-window session.
   // A refusal or unavailable snapshot returns an empty string.
   ReadWorkspaceEar(uint32 revision) => (string json);
+  // Resolve an exact pending item from the same bound Runs snapshot.
+  // Empty JSON means the item, snapshot or window is no longer current.
+  ReadWorkspaceRunsQuestion(uint32 revision, string pending_item_id)
+      => (string json);
   // Save through the same live page and workspace captured by the read.
   SaveWorkspacePageNote(uint32 revision,
                         string lease,
