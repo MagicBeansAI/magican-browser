@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
 #define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -25,6 +26,30 @@ enum class WheelDriver { kYou, kMagican, kNeedsYou };
 inline WheelDriver ShownHandoverHue(double raw_progress, WheelDriver incoming,
                                     WheelDriver pre_handoff) {
   return raw_progress >= 0.5 ? incoming : pre_handoff;
+}
+
+// Shared disjoint-color wipe extent for the chip and strip. `progress` is
+// already eased with the common 350 ms handoff curve. Endpoints snap cleanly.
+inline int WheelHandoffWipeWidth(int width, double progress) {
+  return static_cast<int>(std::max(0, width) * std::clamp(progress, 0.0, 1.0));
+}
+
+// Complementary clips in local coordinates. Keeping the outgoing paint out of
+// the incoming span matters when a compact glyph has transparent pixels.
+struct WheelHandoffWipeRegions {
+  float incoming_x;
+  float incoming_width;
+  float outgoing_x;
+  float outgoing_width;
+};
+
+inline WheelHandoffWipeRegions WheelHandoffRegions(float width, double progress,
+                                                   bool rtl) {
+  const float whole = std::max(0.0f, width);
+  const float incoming = static_cast<float>(whole * std::clamp(progress, 0.0, 1.0));
+  const float outgoing = whole - incoming;
+  return rtl ? WheelHandoffWipeRegions{outgoing, incoming, 0.0f, outgoing}
+             : WheelHandoffWipeRegions{0.0f, incoming, incoming, outgoing};
 }
 
 // The purpose a Magican tab row names instead of its driver

@@ -820,16 +820,23 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-  // The hue changes once, halfway (design-language.html, "Wheel who ·
-  // control · premium"): the knob flips at the raw halfway of the same
-  // handover, and the chip flips with it instead of wiping band by band.
-  // An interrupted handover keeps its frozen bands only for the
-  // pre-halfway frames.
-  if (handover_.GetCurrentValue() >= 0.5) {
-    paint(*driver_, chip_width_);
-    return;
+  // Both clips are complementary: transparent gaps in the incoming compact
+  // glyph cannot expose an outgoing ring or dot in the revealed span.
+  const auto regions = WheelHandoffRegions(
+      area.width(), motion::EaseSettle(handover_.GetCurrentValue()),
+      base::i18n::IsRTL());
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.outgoing_x, area.y(),
+                               regions.outgoing_width, area.height()));
+    paint(outgoing_bands_.back().driver, chip_width_);
   }
-  paint(outgoing_bands_.back().driver, chip_width_);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.incoming_x, area.y(),
+                               regions.incoming_width, area.height()));
+    paint(*driver_, chip_width_);
+  }
 }
 
 
