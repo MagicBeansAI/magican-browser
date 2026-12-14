@@ -47,6 +47,7 @@
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::composer {
 namespace {
