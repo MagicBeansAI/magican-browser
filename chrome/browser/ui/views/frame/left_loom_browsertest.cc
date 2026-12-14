@@ -263,15 +263,22 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
                      browser_view()->side_panel()->GetBoundsInScreen());
   }
 
- protected:
+ private:
   base::test::ScopedFeatureList feature_list_;
+
+#if BUILDFLAG(IS_MAC)
+ protected:
+  // ScopedFeatureList layers on the current FeatureList, so glass is enabled
+  // before browser construction without re-initializing feature_list_.
+  base::test::ScopedFeatureList glass_features_;
+#endif
 };
 
 #if BUILDFLAG(IS_MAC)
 class LeftLoomGlassBrowserTest : public LeftLoomBrowserTest {
  public:
   LeftLoomGlassBrowserTest() {
-    feature_list_.InitAndEnableFeature(features::kGlassFrame);
+    glass_features_.InitAndEnableFeature(features::kGlassFrame);
   }
 };
 #endif
