@@ -62,6 +62,28 @@ bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
          matches(profile.FindDict("sign_in_binding"));
 }
 
+bool HasPairedWorkspaceTabsBinding(const base::DictValue& offer,
+                                   std::string_view principal,
+                                   std::string_view workspace,
+                                   std::string_view sign_in_set,
+                                   std::string_view generation,
+                                   std::string_view profile_id) {
+  const auto* binding = offer.FindDict("binding");
+  const auto* profile = offer.FindDict("profile");
+  const auto matches = [](const base::DictValue& dict, std::string_view key,
+                          std::string_view expected) {
+    const auto* value = dict.FindString(key);
+    return !expected.empty() && value && *value == expected;
+  };
+  return binding && profile && matches(offer, "principal", principal) &&
+         matches(offer, "workspace_id", workspace) &&
+         matches(*binding, "sign_in_set", sign_in_set) &&
+         matches(*binding, "workspace_generation", generation) &&
+         matches(*profile, "id", profile_id) &&
+         profile->FindBool("confirmed").value_or(false) &&
+         profile->FindBool("joined").value_or(false);
+}
+
 // static
 scoped_refptr<SyncIdHold> SyncIdHold::TryAcquire(const std::string& id) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);

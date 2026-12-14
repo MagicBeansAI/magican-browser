@@ -40,7 +40,7 @@ constexpr net::NetworkTrafficAnnotationTag kHubTraffic =
     net::DefineNetworkTrafficAnnotation("magican_browser_sync_hub", R"(
       semantics {
         sender: "Magican profile sync"
-        description: "Lists, creates, joins or leaves a Magican sync profile, or waits for a change notice, on the user's Magician hub."
+        description: "Lists, creates, joins or leaves a Magican sync profile, verifies its paired workspace binding, or waits for a change notice, on the user's Magician hub."
         trigger: "The user opens Magican Sync, or sync is on for this profile."
         data: "A sync profile id, a profile label the user typed, and the bearer for the local hub or the device pipe. The sync passphrase is never sent."
         destination: OTHER

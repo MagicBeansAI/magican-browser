@@ -17,6 +17,13 @@
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "url/gurl.h"
 
+class BrowserWindowInterface;
+
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
 namespace magican::purposes {
 
 // One tab the strip and the overview can both name. `session_id` is the
@@ -128,6 +135,11 @@ struct OverviewRequest {
 // Opening this URL is `kOpen` and does not confirm Loose.
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
                          const LooseFilingOffer& filing);
+
+// The native sheet owns its WebContents independently of the tab strip.
+void RegisterOverviewHost(content::WebContents& contents,
+                          BrowserWindowInterface& window);
+bool IsOwnedOverviewDocument(content::RenderFrameHost& frame);
 
 OverviewRequest ParseOverviewFragment(std::string_view fragment);
 

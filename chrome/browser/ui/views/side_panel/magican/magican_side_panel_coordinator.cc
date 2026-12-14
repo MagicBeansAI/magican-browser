@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -35,6 +36,7 @@
 #endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -118,6 +120,27 @@ bool ThreadBindingEnabled() {
 
 bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
+}
+
+bool IsPanelChatRoute(std::string_view escaped_path) {
+  // Match encoded route names as the packaged router does, while keeping
+  // escaped separators inside their original path segment.
+  const std::string decoded =
+      base::UnescapeURLComponent(escaped_path, base::UnescapeRule::NORMAL);
+  std::string_view path = decoded;
+  if (path.ends_with('/')) {
+    path.remove_suffix(1);
+  }
+  if (path == "/chat" || path == "/thread" || path == kThreadPath) {
+    return true;
+  }
+  if (!path.starts_with("/t/")) {
+    return false;
+  }
+  const std::string_view thread = path.substr(3);
+  const size_t separator = thread.find('/');
+  return separator != 0 && separator != std::string_view::npos &&
+         thread.substr(separator) == "/chat";
 }
 
 bool IsBindTicketPath(std::string_view path) {
@@ -342,12 +365,11 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& url,
     bool allow_offline_ui) {
   const std::string_view path = url.path();
-  if (path == "/thread" || path == "/thread/" ||
-      (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
-       (path == kThreadPath || path == "/side-panel/thread/"))) {
+  if (path == "/thread" || path == "/thread/") {
     return false;
   }
-  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+      (IsPanelChatRoute(path) || IsPanelSearchRoute(url))) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -940,6 +962,17 @@ bool MagicanSidePanelCoordinator::FocusLoom() {
       return true;
     }
   }
+  // On the packaged floor, a missing left-Loom host must not recreate the
+  // retired duplicate in the right panel. Open the same validated Loom in a
+  // tab instead; leave any existing panel and its unfinished work untouched.
+  if (UsesFloorChat()) {
+    const GURL loom = LoomUrl();
+    if (!IsAllowedNavigationUrl(GetUiOrigin(), loom)) {
+      return false;
+    }
+    return chrome::AddSelectedTabWithURL(browser_, loom,
+                                         ui::PAGE_TRANSITION_LINK) != nullptr;
+  }
   content::WebContents* contents = web_contents();
   if (contents) {
     const GURL& visible = contents->GetVisibleURL();
@@ -1038,6 +1071,15 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
     return;
   }
   if (UsesFloorChat()) {
+    // Keep Search reachable without opening a right panel when the composer
+    // cannot accept focus. This is the same validated UI route the legacy
+    // panel used; it carries no search text or page data in the URL.
+    const GURL search = SearchUrl();
+    if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
+        chrome::AddSelectedTabWithURL(browser_, search,
+                                      ui::PAGE_TRANSITION_LINK)) {
+      return;
+    }
     if (auto* toasts = ToastController::From(browser_)) {
       toasts->MaybeShowToast(
           ToastParams(ToastId::kMagicanCommandSearchUnavailable));

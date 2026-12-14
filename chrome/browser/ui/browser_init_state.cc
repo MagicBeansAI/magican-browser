@@ -18,6 +18,14 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_feed_first_url.h"
+#include "chrome/common/url_constants.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "url/origin.h"
+#endif
+
 namespace {
 
 bool IsMagicanScopeId(std::string_view id) {
@@ -89,14 +97,24 @@ std::string WriteWorkspaceRestoreReference(const WorkspaceBinding& binding) {
 
 BrowserWindowCreateParams ValidateMagicanWorkspace(
     BrowserWindowCreateParams params) {
-  if (params.type != BrowserWindowInterface::TYPE_NORMAL ||
-      !params.profile->IsRegularProfile() || params.profile->IsOffTheRecord()) {
+  const bool normal = params.type == BrowserWindowInterface::TYPE_NORMAL;
+  const bool popup = params.type == BrowserWindowInterface::TYPE_POPUP ||
+                     params.type == BrowserWindowInterface::TYPE_APP_POPUP ||
+                     params.type == BrowserWindowInterface::TYPE_FLOATING;
+  const bool regular =
+      params.profile->IsRegularProfile() && !params.profile->IsOffTheRecord();
+  if (!normal || !regular) {
     params.magican_workspace.reset();
+    params.magican_workspace_session_key = {};
+  }
+  if ((!normal && !popup) || !regular) {
     params.magican_workspace_restore_hint.clear();
     params.magican_workspace_restore_reference.clear();
     return params;
   }
 
+  // Popups keep the opener's inert fence. Only normal windows can use a
+  // verified reference to acquire a Workspace session.
   auto& hint = params.magican_workspace_restore_hint;
   if (!IsMagicanScopeId(hint)) {
     hint.clear();
@@ -131,6 +149,59 @@ BrowserInitState* BrowserInitState::From(BrowserWindowInterface* browser) {
 const BrowserInitState* BrowserInitState::From(
     const BrowserWindowInterface* browser) {
   return Get(browser->GetUnownedUserDataHost());
+}
+
+// static
+// A sign-in profile can back several Workspaces. URL reuse must stay in the
+// initiating workspace even when those windows share cookies.
+bool BrowserInitState::CanReuseMagicanWorkspaceTabs(
+    const BrowserWindowInterface* source,
+    const BrowserWindowInterface& candidate) {
+  if (source == &candidate) {
+    return true;
+  }
+  const auto* source_state = source ? BrowserInitState::From(source) : nullptr;
+  const auto* candidate_state = BrowserInitState::From(&candidate);
+  const bool source_scoped =
+      source_state && source_state->RequiresMagicanWorkspaceSession();
+  const bool candidate_scoped =
+      candidate_state && candidate_state->RequiresMagicanWorkspaceSession();
+  if (!source_scoped || !candidate_scoped) {
+    return !source_scoped && !candidate_scoped;
+  }
+  // A slug alone can survive a Workspace being removed and recreated.
+  const auto source_identity =
+      source_state->magican_workspace_restore_identity();
+  return source_identity &&
+         source_identity ==
+             candidate_state->magican_workspace_restore_identity();
+}
+
+// static
+bool BrowserInitState::CanTransferMagicanAppTab(
+    const BrowserWindowInterface* source,
+    const BrowserWindowInterface* target,
+    const content::WebContents& contents) {
+#if BUILDFLAG(IS_MAC)
+  if (source && source == target) {
+    return true;
+  }
+  const auto& url = contents.GetLastCommittedURL();
+  const auto* frame = contents.GetPrimaryMainFrame();
+  if (!url.SchemeIs(chrome::kMagicanScheme) &&
+      !chrome::IsPackagedMagicanUiUrl(url) &&
+      (!frame || !chrome::IsPackagedMagicanUiUrl(
+                     frame->GetLastCommittedOrigin().GetURL()))) {
+    return true;
+  }
+  const auto* source_state = source ? From(source) : nullptr;
+  const auto* target_state = target ? From(target) : nullptr;
+  return source_state && !source_state->RequiresMagicanWorkspaceSession() &&
+         (!target ||
+          (target_state && !target_state->RequiresMagicanWorkspaceSession()));
+#else
+  return true;
+#endif
 }
 
 BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
@@ -181,13 +252,21 @@ bool BrowserInitState::RestoreImportedMagicanWorkspace(
   }
   imported_workspace_hint_ = std::move(identity.workspace_id);
   imported_workspace_reference_ = std::move(*reference);
+  workspace_fence_changed_.Notify();
   return true;
+}
+
+base::CallbackListSubscription BrowserInitState::ObserveMagicanWorkspaceFence(
+    base::RepeatingClosure callback) {
+  return workspace_fence_changed_.Add(std::move(callback));
 }
 
 bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     WorkspaceBinding binding,
     base::UnguessableToken session_key) {
-  if (magican_workspace() || session_key.is_empty() ||
+  if (browser_window_create_params_.type !=
+          BrowserWindowInterface::TYPE_NORMAL ||
+      magican_workspace() || session_key.is_empty() ||
       binding.color_rgb > 0xffffff ||
       magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {
     return false;

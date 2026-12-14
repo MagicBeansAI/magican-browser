@@ -32,12 +32,14 @@ if (is_mac) {
     ]
     deps = [
       "//chrome/browser:browser_process",
+      "//chrome/browser/importer",
       "//chrome/browser/magican/settings:core",
       "//chrome/browser/magican/sync:prefs",
       "//chrome/browser/profiles",
       "//chrome/browser/profiles:profile",
       "//chrome/browser/profiles:profile_manager",
       "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui/browser_window",
@@ -367,6 +369,7 @@ if (toolkit_views) {
         "//cc/paint",
         "//chrome/browser:magican_url",
         "//chrome/browser/magican/startup",
+        "//chrome/browser/ui:browser_init_state",
         "//chrome/browser/ui/navigator",
         "//chrome/browser/ui/tabs:tab_strip",
         "//chrome/common:magican_features",
@@ -1379,6 +1382,14 @@ source_set("browser_tests") {
     "//testing/gmock",
     "//testing/gtest",
   ]
+
+  if (is_mac) {
+    deps += [
+      ":profile_menu_coordinator",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/common:magican_features",
+    ]
+  }
 
   if (!is_chromeos) {
     sources += [

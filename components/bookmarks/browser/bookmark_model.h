@@ -17,6 +17,7 @@
 #include "base/check_op.h"
 #include "base/compiler_specific.h"
 #include "base/containers/flat_map.h"
+#include "base/functional/callback_forward.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -455,6 +456,9 @@ class BookmarkModel : public BookmarkUndoProvider,
   // for tests that restart the browser without necessarily shutting it down
   // cleanly first.
   void CommitPendingWriteForTest();
+
+  // Confirms that the current user bookmark stores were written to disk.
+  void CommitUserBookmarkWrites(base::OnceCallback<void(bool)> done);
 
   // Returns whether pending writes are pending/scheduled.
   bool LocalOrSyncableStorageHasPendingWriteForTest() const;

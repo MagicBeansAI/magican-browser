@@ -24,6 +24,10 @@ class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
+namespace magican::startup {
+class WorkspaceWindowSession;
+}  // namespace magican::startup
+
 namespace magican::composer {
 
 inline constexpr char kComposerUrl[] =
@@ -94,7 +98,10 @@ void RegisterPanelComposerContents(
 // A visible panel follows the front browser in its own profile.
 void SetPanelComposerVisible(content::WebContents& contents, bool visible);
 // Publishes a cue to the current authenticated floor, never to the Mac panel.
-void SetFloorRunsAttention(content::WebContents& contents, bool active);
+void SetFloorRunsAttention(
+    content::WebContents& contents,
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session);
 void PublishPanelRoom(content::WebContents& contents,
                       mojom::ComposerPanelRoomPtr room);
 using ToolbarModeCallback = base::RepeatingCallback<
@@ -119,6 +126,10 @@ void RegisterPanelSearchConversationHost(
     BrowserWindowInterface& browser,
     base::RepeatingCallback<bool()> is_drawn);
 bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+// The exact window that created this Loom or Search host. A normal tab with
+// the same address cannot claim the native registration.
+BrowserWindowInterface* HostedConversationWindow(
+    content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,

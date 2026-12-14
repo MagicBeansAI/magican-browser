@@ -16,6 +16,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/color/color_id.h"
@@ -104,6 +105,21 @@ class TabTrayButton : public views::LabelButton {
 // OS reduced motion snaps the hand-off and stills the halo. In RTL the dot
 // leads on the right. Nothing runs while the chip is settled and not Needs
 // you.
+//
+// Run finished (motion-and-delight.html, "Run finished"; LaneRing.svelte's
+// drawCompletion): when a seen owned tab turns Done, from its finish or from
+// its last driver clearing, it plays inside one kDurHandoff frame on
+// --ease-settle: the favicon ring closes in Done blue from the top, and the
+// outline fades to Done blue with it, over the first 5/8; the badge fades in
+// and its check draws from 9/16 to the end. It plays once per edge: a tab
+// that arrives Done (attach, restore) or a repeat notification paints Done
+// settled. Full and Calm play it; Still and OS reduced motion with no saved
+// level paint Done at once. It starts only while the tab can be seen: drawn,
+// with a non-empty visible rect inside the strip's viewport, its window on
+// screen. If the tab is hidden, scrolled or clipped out of the strip, or its
+// window leaves the screen, or Still comes on, it skips to Done settled; it
+// does not resume when the tab comes back. A new driver ends it, and the
+// driver's hue wins. Only stroke sweep, stroke dash and opacity change.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -132,6 +148,14 @@ class WheelChipView : public views::View,
   // Updates the driver. A change between two drivers starts the hand-off.
   void SetDriver(std::optional<WheelDriver> driver);
   const std::optional<WheelDriver>& driver() const { return driver_; }
+
+  // `finished` is the tab's IsMagicanOwned() && IsMagicanTabFinished(). With
+  // `animate`, a not-Done to Done edge draws the Run finished moment. The
+  // host passes false for the first observation, so a tab that arrives Done
+  // paints it settled.
+  void SetFinished(bool finished, bool animate);
+  bool IsDrawingDoneForTesting() const { return done_draw_.is_animating(); }
+  gfx::LinearAnimation* GetDoneDrawForTesting() { return &done_draw_; }
 
   void SetRecording(bool recording) { recording_ = recording; }
   bool ShowsRecordingLabel() const {
@@ -215,6 +239,11 @@ class WheelChipView : public views::View,
   // other windows on the same Space.
   bool CanAnimateHalo() const;
 
+  // Whether a Run finished frame could be seen: CanAnimateHalo() and some of
+  // the host inside every ancestor's bounds, so not scrolled or clipped out
+  // of the strip's viewport.
+  bool CanDrawDone() const;
+
   // The eased wipe progress, in steps from 0 to kHandoffSteps.
   int HandoverProgress() const;
   void FinishHandover();
@@ -242,6 +271,20 @@ class WheelChipView : public views::View,
   // kDurHandoff through the saved level, or Dur() when none was pushed.
   base::TimeDelta HandoffDuration() const;
 
+  // Finished with nobody driving: the ring paints Done.
+  bool IsDone() const { return finished_ && !driver_; }
+
+  // Starts the Run finished draw on a seen edge into Done, or ends it when
+  // the tab is no longer Done.
+  void UpdateDoneDraw(bool was_done, bool animate);
+
+  // The eased progress of the Run finished phase that runs from `start` to
+  // `end` of the draw (fractions of it). 1 when nothing is drawing.
+  float DoneDrawPhase(double start, double end) const;
+
+  // Refreshes the saved motion level for this tab's current profile.
+  void RefreshMotionPreference();
+
   // Starts or stops the halo for the current driver.
   void UpdateHalo();
   void StartHaloPulse();
@@ -254,6 +297,7 @@ class WheelChipView : public views::View,
   std::optional<TabPurposeLabel> purpose_;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
+  PrefChangeRegistrar motion_pref_changes_;
   // Measured once per driver change; layout asks for it often.
   int chip_width_ = 0;
   struct DriverBand {
@@ -270,6 +314,12 @@ class WheelChipView : public views::View,
   // bands keep their individual widths, aligned away from the title.
   int wipe_width_ = 0;
   gfx::LinearAnimation handover_{this};
+
+  // From the host's last SetFinished(). False until the host seeds it.
+  bool finished_ = false;
+  // The Run finished draw: the ring closes, then the check draws. It shares
+  // the handoff clock.
+  gfx::LinearAnimation done_draw_{this};
 
   // One pulse per run. Restarted from AnimationEnded, or after a pause once
   // the halo has slowed.

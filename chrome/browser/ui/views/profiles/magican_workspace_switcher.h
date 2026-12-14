@@ -22,6 +22,9 @@ class Accelerator;
 namespace magican {
 
 bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser);
+// Chrome profile offers must not take over the avatar of a fenced or
+// signed-in Magican window.
+bool WorkspaceOwnsAvatarPromo(BrowserWindowInterface& browser);
 // Handles File > New Window for a workspace-tagged normal browser. A
 // browsing-only window retains the workspace hint when issuance is unavailable.
 bool OpenNewWorkspaceWindow(BrowserWindowInterface& source);
@@ -41,6 +44,11 @@ void ReadWorkspaceMenu(
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);
+void MigrateWorkspaceSignIns(BrowserWindowInterface& source,
+                             startup::WorkspaceRoster roster,
+                             startup::WorkspaceSignInMigration migration,
+                             base::OnceCallback<void(bool)> on_migrated);
+
 // Starts the engine round trip for the detach the person confirmed in
 // `source`'s menu, before the engine call, and returns the request to send.
 // The first confirmation is recorded against the window's own binding and kept

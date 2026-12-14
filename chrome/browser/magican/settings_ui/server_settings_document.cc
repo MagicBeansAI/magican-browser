@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -20,12 +21,14 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "ui/base/base_window.h"
 #endif
@@ -91,6 +94,11 @@ bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
          !url.has_password() &&
          frame.GetLastCommittedOrigin().IsSameOriginWith(url);
 }
+
+bool IsOverviewPresentationFrame(content::RenderFrameHost& frame) {
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         purposes::IsOwnedOverviewDocument(frame);
+}
 #endif
 
 std::optional<SettingsSurface> GetDocumentSurface(
@@ -107,6 +115,9 @@ std::optional<SettingsSurface> GetDocumentSurface(
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
   }
+  if (IsOverviewPresentationFrame(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
+  }
   if (composer::IsLoomConversationHost(frame)) {
     return SettingsSurface::kLoomConversation;
   }
@@ -118,6 +129,10 @@ std::optional<SettingsSurface> GetDocumentSurface(
   }
   if (IsLoomHandoffPage(frame)) {
     return SettingsSurface::kLoomHandoff;
+  }
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
+      IsPackagedWorkspaceIdentityFrame(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
   }
   return std::nullopt;
 #else
@@ -293,6 +308,7 @@ class ServerSettingsDocument final
     if (surface == SettingsSurface::kWorkspaceMenu ||
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
+        surface == SettingsSurface::kWorkspaceIdentityOnly ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
@@ -310,12 +326,21 @@ class ServerSettingsDocument final
     const bool settings = allowed && CanUseServerSettings(render_frame_host());
 #if BUILDFLAG(IS_MAC)
     const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+    const auto surface = settings ? GetDocumentSurface(render_frame_host())
+                                  : std::nullopt;
+    const bool workspace_identity_only =
+        surface == SettingsSurface::kWorkspaceIdentityOnly;
+    const bool panel_search =
+        surface == SettingsSurface::kPanelSearchConversation;
 #else
     const bool wake_inventory = false;
+    const bool workspace_identity_only = false;
+    const bool panel_search = false;
 #endif
     settings_admitted_ |= settings;
     wake_inventory_admitted_ |= wake_inventory;
-    std::move(reply).Run(settings, wake_inventory);
+    std::move(reply).Run(settings, wake_inventory, workspace_identity_only,
+                         panel_search);
   }
 
   void Invoke(const std::string& command,
@@ -350,6 +375,32 @@ class ServerSettingsDocument final
       return;
     }
     const auto source = GetDocumentSurface(render_frame_host());
+    if (command == "workspaceIdentity" && args->empty()) {
+      auto& frame = render_frame_host();
+      const char* native_view = nullptr;
+      if (source == SettingsSurface::kWorkspaceMenu) {
+        native_view = "workspace-menu";
+      } else if (IsOverviewPresentationFrame(frame)) {
+        native_view = "tab-overview";
+      }
+      if (native_view) {
+        // These native views render without either window credentials or
+        // shared Personal credentials.
+        std::move(finish).Run(base::DictValue()
+                                  .Set("ok", true)
+                                  .Set("required", true)
+                                  .Set("bound", false)
+                                  .Set("nativeView", native_view));
+      } else {
+        std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
+      }
+      return;
+    }
+    if (source == SettingsSurface::kWorkspaceIdentityOnly) {
+      std::move(finish).Run(
+          SettingsUiError("Only workspace identity is available"));
+      return;
+    }
     if (source == SettingsSurface::kLoomHandoff &&
         command != "openLoomRoom") {
       std::move(finish).Run(base::DictValue().Set("ok", false));

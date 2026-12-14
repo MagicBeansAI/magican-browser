@@ -14,10 +14,14 @@
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "base/mac/mac_util.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/ui/views/frame/glass_frame_service.h"
+#include "chrome/test/base/interactive_test_utils.h"
 #endif
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -54,6 +58,7 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
@@ -261,7 +266,23 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
 
  private:
   base::test::ScopedFeatureList feature_list_;
+
+#if BUILDFLAG(IS_MAC)
+ protected:
+  // ScopedFeatureList layers on the current FeatureList, so glass is enabled
+  // before browser construction without re-initializing feature_list_.
+  base::test::ScopedFeatureList glass_features_;
+#endif
 };
+
+#if BUILDFLAG(IS_MAC)
+class LeftLoomGlassBrowserTest : public LeftLoomBrowserTest {
+ public:
+  LeftLoomGlassBrowserTest() {
+    glass_features_.InitAndEnableFeature(features::kGlassFrame);
+  }
+};
+#endif
 
 #if BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
@@ -379,6 +400,19 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LoomPanelSlideUsesSettleToken) {
+  if (magican::motion::SystemRequestsStill()) {
+    GTEST_SKIP() << "System requests Still motion.";
+  }
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#fold/full');"));
+  EXPECT_EQ(browser_view()->LeftRailAnimationDuration(/*peek=*/false),
+            magican::motion::kDurBase);
+  EXPECT_EQ(browser_view()->LeftRailAnimationDuration(/*peek=*/true),
+            magican::motion::kDurQuick);
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
@@ -504,8 +538,38 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(tabs, browser_view()->tab_strip_view()->GetBoundsInScreen());
     EXPECT_EQ(rail.bottom(), browser_view()->GetBoundsInScreen().bottom());
     EXPECT_GE(toolbar.x(), rail.right());
+    const auto* loom_chrome =
+        loom()->background()->AsA<CustomCornersBackground>();
+    ASSERT_TRUE(loom_chrome);
+    EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+              browser_view()->multi_contents_view()->GetBackgroundRadii());
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LeftLoomGlassBrowserTest,
+                       PageCardCornersMatchLoomRailInGlassMode) {
+  if (base::mac::MacOSMajorVersion() < 26 || !features::IsGlassFrameEnabled()) {
+    GTEST_SKIP() << "Glass frame requires macOS 26 or later.";
+  }
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
+                                                  true);
+  browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  auto* glass = GlassFrameService::GetInstance();
+  ASSERT_TRUE(glass);
+  ASSERT_TRUE(glass->IsBrowserWindowEligible(browser()));
+  RunScheduledLayouts();
+  const auto* loom_chrome =
+      loom()->background()->AsA<CustomCornersBackground>();
+  ASSERT_TRUE(loom_chrome);
+  EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+            browser_view()->multi_contents_view()->GetBackgroundRadii());
+}
+#endif
 
 void LeftLoomBrowserTest::CheckDockToggleFromPeek(bool packaged) {
   gfx::ScopedAnimationDurationScaleMode disable(
@@ -998,6 +1062,42 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(content::NavigateToURL(tab, deep_link));
   EXPECT_EQ(deep_link, tab->GetPrimaryMainFrame()->GetLastCommittedURL());
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       DedicatedLoomReadsItsWindowAuthority) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  auto* contents = loom()->web_contents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  constexpr char kReadIdentity[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )JS";
+  EXPECT_EQ("true,false,false", content::EvalJs(contents, kReadIdentity));
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+  EXPECT_EQ("true,true,false", content::EvalJs(contents, kReadIdentity));
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());

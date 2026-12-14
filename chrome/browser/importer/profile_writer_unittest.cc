@@ -402,6 +402,24 @@ TEST_F(ProfileWriterTest, ChromiumImportTwiceAddsNothing) {
   EXPECT_EQ(nodes, CountNodes(model->root_node()));
 }
 
+TEST_F(ProfileWriterTest, WorkspaceCopyPreservesChangedSourceBookmark) {
+  BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
+  bookmarks::test::WaitForBookmarkModelToLoad(model);
+  auto writer = base::MakeRefCounted<TestProfileWriter>(profile());
+  auto entries = ChromiumBookmarks();
+
+  EXPECT_EQ(4u, writer->AddBookmarksUnderImportRoot(
+                    entries, u"Workspace", "magican/old-profile",
+                    /*require_complete_copy=*/true));
+  entries[0].title = u"Renamed at the source";
+  EXPECT_EQ(1u, writer->AddBookmarksUnderImportRoot(
+                    entries, u"Workspace", "magican/old-profile",
+                    /*require_complete_copy=*/true));
+  EXPECT_EQ(0u, writer->AddBookmarksUnderImportRoot(
+                    entries, u"Workspace", "magican/old-profile",
+                    /*require_complete_copy=*/true));
+}
+
 TEST_F(ProfileWriterTest, ChromiumImportRootFoundAfterRenameAndMove) {
   BookmarkModel* model = BookmarkModelFactory::GetForBrowserContext(profile());
   bookmarks::test::WaitForBookmarkModelToLoad(model);

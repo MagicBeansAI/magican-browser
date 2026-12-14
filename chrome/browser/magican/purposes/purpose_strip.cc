@@ -7,16 +7,39 @@
 #include <array>
 
 #include "base/json/json_writer.h"
+#include "base/memory/weak_ptr.h"
 #include "base/notreached.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/values.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "url/origin.h"
 
 namespace magican::purposes {
 namespace {
 
 constexpr std::string_view kSnapshotPrefix = "snapshot=";
+
+class OverviewHostTag final
+    : public content::WebContentsUserData<OverviewHostTag> {
+ public:
+  BrowserWindowInterface* window() const { return window_.get(); }
+
+ private:
+  friend class content::WebContentsUserData<OverviewHostTag>;
+  OverviewHostTag(content::WebContents* contents,
+                  BrowserWindowInterface& window)
+      : WebContentsUserData(*contents), window_(window.GetWeakPtr()) {}
+
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(OverviewHostTag);
 
 std::string_view KindToken(tab_groups::TabGroupPurposeKind kind) {
   switch (kind) {
@@ -197,6 +220,26 @@ bool ParseSessionId(std::string_view text, int32_t* id) {
 }
 
 }  // namespace
+
+void RegisterOverviewHost(content::WebContents& contents,
+                          BrowserWindowInterface& window) {
+  OverviewHostTag::CreateForWebContents(&contents, window);
+}
+
+bool IsOwnedOverviewDocument(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  const auto* tag =
+      contents ? OverviewHostTag::FromWebContents(contents) : nullptr;
+  auto* window = tag ? tag->window() : nullptr;
+  if (!window || window->IsDeleteScheduled() ||
+      contents->GetPrimaryMainFrame() != &frame) {
+    return false;
+  }
+  const GURL& url = frame.GetLastCommittedURL();
+  return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/tab-overview" &&
+         !url.has_query() &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url);
+}
 
 bool PurposeStripLayout::IsExpanded(tab_groups::TabGroupPurposeKind kind,
                                     std::string_view purpose_id) const {

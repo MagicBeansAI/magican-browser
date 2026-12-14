@@ -702,7 +702,7 @@ void NoteAssistMenuOpen(bool open);
                        lease:(NSString*)lease
                    emitState:
                        (const magican::helpers::SurfaceStateCallback&)emitState;
-- (BOOL)canPresentNotchInbox;
+- (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
@@ -1927,8 +1927,15 @@ void NoteAssistMenuOpen(bool open);
                               !std::ranges::any_of(_tutorDepthRects, contains);
 }
 
-- (BOOL)canPresentNotchInbox {
-  return _browserPresented && _committed && !_disposed;
+- (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count {
+  if (!_browserPresented || _disposed) {
+    return NO;
+  }
+  // Retain changes while the document is loading so commit can show the
+  // latest inbox without waiting for the next publisher retry.
+  [self updateNotchInbox:items count:count];
+  return _committed && _panel.visible &&
+         [_latest[@"orb://presentation"][@"docked"] boolValue];
 }
 
 - (void)show {
@@ -4208,13 +4215,10 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
-    // Retain the snapshot until an Orb can actually present it. The caller
-    // needs an explicit refusal so its notification fallback does not disappear.
-    if (!orb || ![orb canPresentNotchInbox]) {
-      return false;
-    }
-    [orb updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
-                    count:PublishedNotchCount()];
+    // Retain the snapshot even when the notification fallback owns the Ask.
+    NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
+    return orb && [orb publishNotchInbox:visible_inbox
+                                   count:PublishedNotchCount()];
   }
   return true;
 }

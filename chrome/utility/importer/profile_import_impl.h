@@ -46,7 +46,8 @@ class ProfileImportImpl : public chrome::mojom::ProfileImport {
       const base::flat_map<uint32_t, std::string>& localized_strings,
       mojo::PendingRemote<chrome::mojom::ProfileImportObserver> observer,
       mojo::PendingRemote<user_data_importer::mojom::BookmarkHtmlParser>
-          bookmark_html_parser) override;
+          bookmark_html_parser,
+      chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks) override;
   void CancelImport() override;
   void ReportImportItemFinished(user_data_importer::ImportItem item) override;
 

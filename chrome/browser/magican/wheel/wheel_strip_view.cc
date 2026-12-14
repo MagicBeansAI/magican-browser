@@ -66,27 +66,52 @@ class WheelStripView::WheelRow : public views::View {
     if (!colors) {
       return;
     }
-    const int incoming_width =
-        static_cast<int>(std::round(width() * progress_));
-    // Paint disjoint regions. The translucent dark swatches must each
-    // composite once over the toolbar, without blending into each other.
-    if (incoming_width < width()) {
-      const gfx::Rect outgoing_rect(incoming_width, 0, width() - incoming_width,
-                                    height());
-      canvas->FillRect(GetMirroredRect(outgoing_rect),
-                       colors->GetColor(DriverBackgroundColorId(outgoing_)));
-    }
-    if (incoming_width > 0) {
-      const gfx::Rect incoming_rect(0, 0, incoming_width, height());
-      canvas->FillRect(GetMirroredRect(incoming_rect),
-                       colors->GetColor(DriverBackgroundColorId(incoming_)));
-    }
+    // The hue changes once, halfway (design-language.html, "Wheel who ·
+    // control · premium"): the whole row flips with the knob's own halfway
+    // flip instead of a wipe sweeping the strip.
+    const WheelDriver shown =
+        ShownHandoverHue(progress_, incoming_, outgoing_);
+    canvas->FillRect(GetMirroredRect(gfx::Rect(0, 0, width(), height())),
+                     colors->GetColor(DriverBackgroundColorId(shown)));
   }
 
  private:
   WheelDriver outgoing_ = WheelDriver::kMagican;
   WheelDriver incoming_ = WheelDriver::kMagican;
   double progress_ = 1.0;
+};
+
+// The capture strip's rec dot (design-language.html, .recdot): a nine-point
+// circle in the rec hue with a soft four-point ring, leading the copy. It is
+// a fact marker, not an alarm, and it shows only while capture is live.
+class WheelStripView::RecDot : public views::View {
+ public:
+  RecDot() {
+    SetVisible(false);
+    const int extent = 2 * kRing + kDot;
+    SetPreferredSize(gfx::Size(extent, extent));
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (!colors) {
+      return;
+    }
+    const SkColor rec = colors->GetColor(kColorMagicanDriverRec);
+    const gfx::PointF center(width() / 2.0, height() / 2.0);
+    cc::PaintFlags ring;
+    ring.setAntiAlias(true);
+    ring.setColor(SkColorSetA(rec, 51));  // The design's 20% ring.
+    canvas->DrawCircle(center, kRing + kDot / 2.0, ring);
+    cc::PaintFlags dot;
+    dot.setAntiAlias(true);
+    dot.setColor(rec);
+    canvas->DrawCircle(center, kDot / 2.0, dot);
+  }
+
+ private:
+  static constexpr float kDot = 9.f;
+  static constexpr float kRing = 4.f;
 };
 
 class WheelStripView::PositionView : public views::LabelButton {
@@ -354,6 +379,8 @@ WheelStripView::WheelStripView(ActionCallback action)
       capture_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
           8));
+  rec_dot_ = capture_row_->AddChildView(std::make_unique<RecDot>());
+  capture_layout->SetFlexForView(rec_dot_, 0);
   auto* capture_copy =
       capture_row_->AddChildView(std::make_unique<views::View>());
   capture_layout->SetFlexForView(capture_copy, 1);
@@ -411,23 +438,34 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
                               const std::u16string& capture_status,
                               const std::u16string& capture_scope,
                               bool live_capture) {
+  const bool was_wheel_visible = wheel_row_->GetVisible();
+  const bool was_needs_you = StripDriver(decision_) == WheelDriver::kNeedsYou;
   live_capture_ = live_capture;
   SetDecision(decision);
+  rec_dot_->SetVisible(live_capture);
   capture_->SetText(capture_status);
   capture_scope_->SetText(capture_scope);
   capture_scope_->SetVisible(!capture_scope.empty());
   capture_row_->SetVisible(!capture_status.empty());
   const int rows = static_cast<int>(wheel_row_->GetVisible()) +
                    static_cast<int>(capture_row_->GetVisible());
-  if (rows == row_count_) {
+  // A running lane can already have a Wheel row when it reaches a stop.
+  // That transition still has the needs-you strip's arrival, even though
+  // adding the message does not increase the number of rows.
+  const bool entered_needs_you = ExistingWheelRowEntersNeedsYou(
+      was_wheel_visible, wheel_row_->GetVisible(), was_needs_you,
+      StripDriver(decision_) == WheelDriver::kNeedsYou);
+  if (rows == row_count_ && !entered_needs_you) {
     return;
   }
   const bool showing_more = rows > row_count_;
-  row_count_ = rows;
-  SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+  if (rows != row_count_) {
+    row_count_ = rows;
+    SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+  }
   settle_.Stop();
   const base::TimeDelta duration = HandoffDuration();
-  if (showing_more && !duration.is_zero()) {
+  if ((showing_more || entered_needs_you) && !duration.is_zero()) {
     SetSettleOffset(-8.f);
     settle_.SetDuration(duration);
     settle_.Start();
@@ -479,10 +517,12 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
     return;
   }
   if (previous != current) {
+    // Capture the exact hue the row is showing now, at the raw halfway the
+    // paint itself uses.
     const WheelDriver visible_driver =
-        outgoing_driver_ &&
-                motion::EaseSettle(handover_.GetCurrentValue()) < 0.5
-            ? *outgoing_driver_
+        outgoing_driver_
+            ? ShownHandoverHue(handover_.GetCurrentValue(), previous,
+                               *outgoing_driver_)
             : previous;
     handover_.Stop();
     if (visible_driver == current) {
@@ -613,8 +653,10 @@ void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
     SetSettleOffset(
         -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
   } else if (animation == &handover_ && outgoing_driver_) {
+    // The raw progress, not the eased one: the row flips at the same
+    // halfway instant the knob does.
     wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),
-                        motion::EaseSettle(animation->GetCurrentValue()));
+                        animation->GetCurrentValue());
   }
 }
 

@@ -7,7 +7,9 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
 
+#include "base/test/bind.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "chrome/browser/browser_process.h"
@@ -15,6 +17,8 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/search_engines/template_url_service_test_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/testing_profile.h"
 #include "chrome/test/base/testing_profile_manager.h"
@@ -96,6 +100,43 @@ IN_PROC_BROWSER_TEST_F(TabMatcherDesktopTest, GetOpenTabsOnlyWithinProfile) {
   EXPECT_EQ(tabs[0].url, GURL("https://bar.chromium.org"));
   EXPECT_EQ(tabs[1].url, GURL("https://foo.chromium.org"));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(TabMatcherDesktopTest, OpenTabsUseSourceWorkspace) {
+  auto* profile = GetProfile();
+  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "work";
+  params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"work","sign_in_set":"personal","generation":"current"})";
+  auto* workspace = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(workspace);
+
+  const GURL personal_url("chrome://dino/");
+  const GURL scoped_url("chrome://version/");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), personal_url));
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      workspace, scoped_url, WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  auto* source = workspace->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(source);
+
+  auto service = TemplateURLServiceTestUtil::CreateTemplateURLServiceForTesting(
+      profile, kServiceInitializers);
+  TabMatcherDesktop scoped_matcher(
+      service.get(), profile, base::BindLambdaForTesting([&] { return source; }));
+  TabMatcherDesktop untagged_matcher(service.get(), profile);
+  const auto scoped_tabs = scoped_matcher.GetOpenTabs(
+      /*input=*/nullptr, /*exclude_active_tab=*/false);
+  ASSERT_EQ(scoped_tabs.size(), 1u);
+  EXPECT_EQ(scoped_tabs[0].url, scoped_url);
+
+  const auto personal_tabs = untagged_matcher.GetOpenTabs(
+      /*input=*/nullptr, /*exclude_active_tab=*/false);
+  ASSERT_EQ(personal_tabs.size(), 1u);
+  EXPECT_EQ(personal_tabs[0].url, personal_url);
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(TabMatcherDesktopTest, IsTabOpenUsesCanonicalSearchURL) {
   std::unique_ptr<TemplateURLService> turl_service =
