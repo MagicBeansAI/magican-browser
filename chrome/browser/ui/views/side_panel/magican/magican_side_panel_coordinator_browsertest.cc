@@ -382,11 +382,10 @@ class MagicanFloorPanelBrowserTest : public InProcessBrowserTest {
     feature_list_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
   }
 
-  void SetUpOnMainThread() override {
-    ASSERT_TRUE(embedded_test_server()->Start());
-    base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(
-        "magican-ui-origin",
-        url::Origin::Create(embedded_test_server()->base_url()).Serialize());
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    // Set before the default browser constructs its coordinator so the test
+    // exercises the development floor rather than the packaged origin.
+    command_line->AppendSwitchASCII("magican-ui-origin", "http://127.0.0.1:9");
   }
 
  private:
@@ -405,6 +404,9 @@ IN_PROC_BROWSER_TEST_F(MagicanFloorPanelBrowserTest,
   SidePanelUI* panel = SidePanelUI::From(browser());
   ASSERT_TRUE(panel);
   panel->Show(SidePanelEntryKey(SidePanelEntryId::kMagican));
+  EXPECT_FALSE(panel->IsSidePanelShowing());
+  EXPECT_FALSE(coordinator->web_contents());
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican));
   EXPECT_FALSE(panel->IsSidePanelShowing());
   EXPECT_FALSE(coordinator->web_contents());
 }
