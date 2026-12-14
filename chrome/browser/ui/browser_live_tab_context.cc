@@ -783,9 +783,11 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
   };
 
   std::optional<RestoreTag> tag;
+  bool missing_member_tag = false;
   for (const auto* tab : tabs) {
     const auto member = tab ? read_tag(*tab) : std::nullopt;
     if (!member) {
+      missing_member_tag = true;
       continue;
     }
     if (tag && tag != member) {
@@ -798,6 +800,11 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
   }
   if (!tag) {
     return nullptr;
+  }
+  if (missing_member_tag) {
+    // Untagged members may be from Personal or old restore data. A tagged
+    // neighbor is not proof that they share its Workspace.
+    tag = RestoreTag{kUnresolved, std::nullopt};
   }
 
   const bool personal = tag->hint.empty() && !tag->reference;

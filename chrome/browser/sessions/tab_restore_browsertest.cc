@@ -1483,6 +1483,48 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
 }
 
 IN_PROC_BROWSER_TEST_F(TabRestoreTest,
+                       MixedTabBundleCannotBorrowWorkspaceAuthority) {
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+  auto* init = BrowserInitState::From(source);
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(init->RestoreImportedMagicanWorkspace(
+      {.principal = "owner",
+       .workspace_id = "review",
+       .sign_in_set_id = "personal",
+       .generation = "current"}));
+  ASSERT_TRUE(init->magican_workspace_restore_identity());
+  auto* candidate = BrowserLiveTabContext::From(source);
+  ASSERT_TRUE(candidate);
+
+  sessions::tab_restore::Tab untagged;
+  sessions::tab_restore::Tab tagged;
+  tagged.extra_data.emplace(BrowserInitState::kMagicanWorkspaceKey,
+                            init->magican_workspace_restore_hint());
+  tagged.extra_data.emplace(
+      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey,
+      init->magican_workspace_restore_reference());
+  EXPECT_FALSE(BrowserLiveTabContext::ResolveWorkspaceTabRestore(
+      browser()->GetProfile(), candidate, {&untagged}));
+
+  ui_test_utils::BrowserCreatedObserver created;
+  auto* destination = BrowserLiveTabContext::ResolveWorkspaceTabRestore(
+      browser()->GetProfile(), candidate, {&untagged, &tagged});
+  ASSERT_TRUE(destination);
+  ASSERT_NE(candidate, destination);
+  auto* reopened = created.Wait();
+  ASSERT_TRUE(reopened);
+  auto* restored = BrowserInitState::From(reopened);
+  ASSERT_TRUE(restored);
+  EXPECT_TRUE(restored->RequiresMagicanWorkspaceSession());
+  EXPECT_FALSE(restored->magican_workspace_restore_identity());
+  EXPECT_TRUE(restored->magican_workspace_session_key().is_empty());
+}
+
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        ReopenGroupedWorkspaceTabLeavesOtherTabsInPlace) {
   BrowserWindowCreateParams params(*browser()->GetProfile(),
                                    /*from_user_gesture=*/true);
