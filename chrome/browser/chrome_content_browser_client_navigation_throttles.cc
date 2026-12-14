@@ -48,6 +48,9 @@
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
+#endif
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
@@ -670,9 +673,13 @@ void CreateAndAddChromeThrottlesForNavigation(
     BUILDFLAG(IS_CHROMEOS)
   MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
 #endif
+#if BUILDFLAG(IS_MAC)
+  magican::MaybeAddInstalledAppNavigationThrottle(registry);
+#endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
+  magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   // Magican: a window a tab-less lane page opened into another jar never
   // loads (P5-tabless X1 C-2).
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
@@ -720,9 +727,13 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
     BUILDFLAG(IS_CHROMEOS)
   MagicanSidePanelCoordinator::MaybeAddNavigationThrottle(registry);
 #endif
+#if BUILDFLAG(IS_MAC)
+  magican::MaybeAddInstalledAppNavigationThrottle(registry);
+#endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
+  magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);
 #endif
 

@@ -66,6 +66,12 @@ class ExternalProcessImporterHost
   // close Firefox to continue) and the outcome is as if the user had canceled
   // the import operation.
   void set_headless() { headless_ = true; }
+
+  // Workspace sign-in retirement requires a complete copy. An earlier
+  // import watermark is not evidence that the target has its data.
+  void set_require_complete_chromium_copy() {
+    require_complete_chromium_copy_ = true;
+  }
   bool is_headless() const { return headless_; }
 
   void set_parent_window(gfx::NativeWindow parent_window) {
@@ -96,7 +102,7 @@ class ExternalProcessImporterHost
   void NotifyImportItemEnded(user_data_importer::ImportItem item);
   void NotifyImportItemFailed(user_data_importer::ImportItem item,
                               importer::ImportItemError error);
-  void NotifyImportEnded();
+  void NotifyImportEnded(bool complete = false);
 
  private:
   // ExternalProcessImporterHost deletes itself in OnImportEnded().
@@ -184,6 +190,8 @@ class ExternalProcessImporterHost
 
   // Bitmask of items to be imported (see user_data_importer::ImportItem enum).
   uint16_t items_;
+
+  bool require_complete_chromium_copy_ = false;
 
   // Chromium-family sources: the consented password session, if any.
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;

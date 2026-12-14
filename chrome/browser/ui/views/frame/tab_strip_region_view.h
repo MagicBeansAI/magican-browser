@@ -59,6 +59,8 @@ class TabStripRegionView : public views::AccessiblePaneView,
   virtual void InitializeTabStrip() = 0;
   virtual void ResetTabStrip() = 0;
   virtual int MagicanUpperDeckHeight(int available_width);
+  // The deck height the current transition settles at; 0 without a deck.
+  int magican_deck_target() const { return magican_deck_target_; }
 
   // -- View State Queries --
   virtual bool IsTabStripEditable() const = 0;
@@ -113,6 +115,8 @@ class TabStripRegionView : public views::AccessiblePaneView,
 
  protected:
   int AnimateMagicanUpperDeckHeight(int target, base::TimeDelta duration);
+  // Called inside layout when the deck's target turns on or off.
+  virtual void OnMagicanDeckToggled() {}
 
  private:
   int MagicanDeckHeightAt(base::TimeTicks now) const;

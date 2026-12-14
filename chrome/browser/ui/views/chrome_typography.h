@@ -74,6 +74,10 @@ enum ChromeTextContext {
 
   // Body label in the toast. Usually 13pt.
   CONTEXT_TOAST_BODY_TEXT,
+
+  // Standard Magican frame on macOS. Both use the platform system face.
+  CONTEXT_MAGICAN_FRAME_TEXT,
+  CONTEXT_MAGICAN_FRAME_CHIP,
 };
 
 enum ChromeTextStyle {

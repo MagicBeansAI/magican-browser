@@ -50,6 +50,8 @@ class ProfileWriter : public base::RefCountedThreadSafe<ProfileWriter> {
   virtual bool BookmarkModelIsLoaded() const;
   virtual bool TemplateURLServiceIsLoaded() const;
 
+  void CommitImportedBookmarks(base::OnceCallback<void(bool)> done);
+
   // Helper methods for adding data to local stores.
   virtual void AddPasswordForm(const password_manager::PasswordForm& form);
 

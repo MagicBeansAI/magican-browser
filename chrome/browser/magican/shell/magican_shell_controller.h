@@ -43,6 +43,10 @@ class LinuxTray;
 #endif
 
 #if BUILDFLAG(IS_MAC)
+namespace magican::helpers {
+enum class DesktopOrbTool;
+}  // namespace magican::helpers
+
 namespace magican::runtime {
 enum class LifecycleCommand;
 }  // namespace magican::runtime
@@ -89,6 +93,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
   bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+  bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
   bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
 
@@ -135,6 +142,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // negative. The count is kept while the item is down and shown when it
   // comes back. UI thread only.
   void SetPendingApprovalCount(uint32_t count);
+#if BUILDFLAG(IS_MAC)
+  void SetNotchCompletionBadge(bool visible);
+#endif
 
   // Called by the tray's menu model as its menu opens and closes. A rebuild
   // asked for while it is open runs after it closes.
@@ -289,6 +299,9 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<MagicanQuickBox> orb_quick_automate_box_;
+#endif
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
   std::unique_ptr<MagicanAttentionWindow> live_work_window_;
@@ -334,6 +347,9 @@ class MagicanShellController : public ProfileManagerObserver,
   base::RepeatingTimer tray_status_timer_;
 #endif
   int pending_approval_count_ = 0;
+#if BUILDFLAG(IS_MAC)
+  bool notch_completion_badge_ = false;
+#endif
 #if BUILDFLAG(IS_LINUX)
   // Created by Start() and gone by Stop(): they hold the profile.
   std::unique_ptr<os::LinuxNotifications> notifications_;
@@ -380,6 +396,9 @@ class MagicanShellController : public ProfileManagerObserver,
 bool OpenAppPath(std::string_view path);
 // Signed Orb requests only. Opens the existing notch drawer in its own window.
 bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
 // The browser menu can address only the running shell's own regular profile.
 bool CanOpenNotchRuns(const Profile* launch_profile);
 bool OpenNotchRuns(const Profile* launch_profile);
@@ -389,6 +408,9 @@ void AddComposerShortcutMapping(base::DictValue& mapping);
 // helper, which forwards the notify overlay's set_pending_approval_count.
 // False when the shell is off (kMagicanMenuBarItem). UI thread only.
 bool SetPendingApprovalCount(uint32_t count);
+#if BUILDFLAG(IS_MAC)
+bool SetNotchCompletionBadge(bool visible);
+#endif
 
 // Opens a magican:// deep link to /attention or /approvals in the attention
 // window, or holds it while the browser starts (see

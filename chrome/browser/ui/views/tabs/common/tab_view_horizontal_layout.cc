@@ -240,7 +240,7 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
     // readable (tabs-two-kinds.html). REC keeps its slot when nothing drives.
     // Other drivers paint the compact dot; the ring and outline carry the
     // rest, and a purpose is named only in the vertical row.
-    if ((TabView().data().live_media_capture &&
+    if ((TabView().data().ShowsRec() &&
          !TabView().data().wheel_driver) ||
         TabView().data().wheel_driver ==
             magican::wheel::WheelDriver::kNeedsYou) {

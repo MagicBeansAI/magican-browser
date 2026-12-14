@@ -485,6 +485,18 @@ void ThemePickerButton::PaintButtonContents(gfx::Canvas* canvas) {
   const gfx::PointF center(mark.CenterPoint());
   const DiscoveryPose discovery =
       PoseForDiscovery(breathe_.GetCurrentValue(), motion);
+  if (GetState() == STATE_PRESSED) {
+    // The button's own press state paints before the picker WebView loads.
+    // Keep this cue visible in Still as well.
+    cc::PaintFlags press_outline;
+    press_outline.setAntiAlias(true);
+    press_outline.setStyle(cc::PaintFlags::kStroke_Style);
+    press_outline.setStrokeWidth(1.5f);
+    press_outline.setColor(ink);
+    canvas->DrawPath(
+        SkPathBuilder().addRRect(InflatedMark(mark, 2.f)).detach(),
+        press_outline);
+  }
 
   canvas->Save();
   canvas->sk_canvas()->translate(center.x(), center.y());

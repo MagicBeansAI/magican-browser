@@ -2,16 +2,21 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <string>
 #include <utility>
 
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -24,6 +29,52 @@ namespace magican::automation {
 namespace {
 
 using WheelNativeInputBrowserTest = InProcessBrowserTest;
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       HiddenSiblingDoesNotMaskVisibleWheelHold) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tabs = GetTabListInterface();
+  auto* first = tabs->GetActiveTab();
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(content::NavigateToURL(
+      first->GetContents(), embedded_test_server()->GetURL("/title1.html")));
+  auto* second = tabs->OpenTab(embedded_test_server()->GetURL("/title2.html"),
+                               1, /*foreground=*/false);
+  ASSERT_TRUE(second);
+  ASSERT_TRUE(content::WaitForLoadStop(second->GetContents()));
+  ASSERT_EQ(content::Visibility::VISIBLE,
+            first->GetContents()->GetVisibility());
+  ASSERT_NE(content::Visibility::VISIBLE,
+            second->GetContents()->GetVisibility());
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  AutomationSession control(
+      &host, PeerIdentity::Verified("com.magicbeans.magician"),
+      base::BindRepeating([](std::string) { return true; }), base::DoNothing());
+  control.OnClientMessage(
+      R"({"id":0,"method":"Magican.hello","params":{"protocol":0,"client":"magician","lane":null}})");
+  ASSERT_TRUE(host.HasControlConnection());
+  host.registry().GrantLane("lane");
+  for (auto* tab : {first, second}) {
+    auto target = content::DevToolsAgentHost::GetOrCreateFor(tab->GetContents());
+    ASSERT_TRUE(target);
+    ASSERT_TRUE(host.FindTarget(target->GetId()));
+    ASSERT_TRUE(host.registry().Own("lane", tab->GetHandle().raw_value()));
+  }
+  LaneStatus status;
+  status.lane = "lane";
+  status.execution_id = "execution";
+  status.status = LaneRunStatus::kRunning;
+  host.registry().observers().SetStatus(status);
+  host.wheel_controller()->TakeWheelOnUserInput(first->GetHandle().raw_value());
+
+  EXPECT_TRUE(host.IsUserDrivingLane("lane", "execution"));
+  EXPECT_FALSE(host.IsUserDrivingLane("lane", "older"));
+  tabs->ActivateTab(second->GetHandle());
+  EXPECT_FALSE(host.IsUserDrivingLane("lane", "execution"));
+}
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
                        StampsTheEventAndRefusesStaleDocumentsAndRuns) {

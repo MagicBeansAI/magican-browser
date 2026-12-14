@@ -285,7 +285,8 @@ void InProcessImporterBridge::OnHistoryWritten(
 }
 
 void InProcessImporterBridge::MaybeRecordLedger() {
-  if (!import_finished_ || pending_history_writes_ > 0 || ledger_recorded_) {
+  if (!host_ || !import_finished_ || pending_history_writes_ > 0 ||
+      ledger_recorded_) {
     return;
   }
   ledger_recorded_ = true;
@@ -299,17 +300,24 @@ void InProcessImporterBridge::MaybeRecordLedger() {
       host_->NotifyImportItemFailed(user_data_importer::HISTORY,
                                     importer::ImportItemError::kSourceUnreadable);
     }
-    host_->NotifyImportEnded();
+    host_->NotifyImportEnded(!history_write_failed_);
   }
 }
 
 void InProcessImporterBridge::NotifyEnded() {
+  if (!host_) {
+    return;
+  }
   if (!chromium_source_key_.empty() && import_finished_ &&
       pending_history_writes_ > 0) {
     notify_end_pending_ = true;
     return;
   }
-  host_->NotifyImportEnded();
+  if (history_write_failed_ && import_finished_) {
+    host_->NotifyImportItemFailed(user_data_importer::HISTORY,
+                                  importer::ImportItemError::kSourceUnreadable);
+  }
+  host_->NotifyImportEnded(import_finished_ && !history_write_failed_);
 }
 
 std::u16string InProcessImporterBridge::GetLocalizedString(int message_id) {

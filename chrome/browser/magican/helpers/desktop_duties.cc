@@ -5,6 +5,8 @@
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cmath>
 #include <limits>
 #include <utility>
 
@@ -36,6 +38,17 @@ namespace magican::helpers {
 namespace {
 
 constexpr auto kDesktopRequestLimit = 16u;
+constexpr size_t kAssistDraftDeltaLimit = 16'000;
+constexpr char kAssistDraftDeltaEvent[] = "contextual-assist-draft-delta";
+
+size_t AssistDeltaPrefixSize(std::string_view delta, size_t byte_limit) {
+  size_t size = std::min(delta.size(), byte_limit);
+  while (size > 0 && size < delta.size() &&
+         (static_cast<unsigned char>(delta[size]) & 0xC0) == 0x80) {
+    --size;
+  }
+  return size;
+}
 
 struct Registration {
   base::Lock lock;
@@ -51,7 +64,13 @@ struct Registration {
   bool composer_speaking GUARDED_BY(lock) = false;
   std::string composer_resting_face GUARDED_BY(lock) = "chat";
   PublishPendingApprovalCount count GUARDED_BY(lock);
+  PublishNotchCompletionBadge completion_badge GUARDED_BY(lock);
+  scoped_refptr<DesktopDutyQueue> badge_owner GUARDED_BY(lock);
+  uint64_t badge_revision GUARDED_BY(lock) = 0;
+  uint64_t badge_intent_revision GUARDED_BY(lock) = 0;
+  base::TimeTicks badge_retired_at GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
+  OpenDesktopOrbTool open_orb_tool GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> orb_tray_queue GUARDED_BY(lock);
   scoped_refptr<base::SingleThreadTaskRunner> ui GUARDED_BY(lock);
   std::optional<base::DictValue> appearance GUARDED_BY(lock);
@@ -191,6 +210,24 @@ NotchDeliveryFence DesktopDutyQueue::PinNotchDelivery() {
   }
   return NotchScopeReady() && fence.Run() ? std::move(fence)
                                           : NotchDeliveryFence();
+}
+
+NotchDeliveryFence DesktopDutyQueue::PinNotchBadgeDelivery() {
+  base::RepeatingCallback<bool()> verify;
+  PinNotchDeliveryFence pin;
+  {
+    base::AutoLock lock(lock_);
+    if (!connected_ || notch_revoked_ || (notch_serving_ && !notch_serving_.Run())) return {};
+    verify = notch_verify_;
+    pin = pin_notch_fence_;
+  }
+  auto fence = pin ? pin.Run() : base::BindRepeating([] { return true; });
+  if (!fence || (verify && !verify.Run()) || !fence.Run()) return {};
+  {
+    base::AutoLock lock(lock_);
+    if (!connected_ || notch_revoked_ || (notch_serving_ && !notch_serving_.Run())) return {};
+  }
+  return fence;
 }
 
 bool DesktopDutyQueue::AuthorizeNotchDelivery() {
@@ -362,6 +399,7 @@ std::string DesktopDutyQueue::BeginAssistPresentation() {
   assist_presentation_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
   assist_probe_.reset();
   assist_busy_ = false;
+  assist_delta_bytes_ = 0;
   return assist_presentation_;
 }
 
@@ -418,8 +456,79 @@ std::optional<base::DictValue> DesktopDutyQueue::TakeAssistRequest(
       state && *state == "secure") {
     return std::nullopt;
   }
+  // Drop any unsent deltas from the previous action before a new action can
+  // make the renderer's pending flag true again.
+  std::erase_if(requests_, [&](const DesktopRequest& request) {
+    const auto* event = request.body.FindString("event");
+    const auto* payload = request.body.FindDict("payload");
+    const auto* queued_presentation =
+        payload ? payload->FindString("presentation_id") : nullptr;
+    return request.method == "surface.event" && event &&
+           *event == kAssistDraftDeltaEvent && queued_presentation &&
+           *queued_presentation == *presentation;
+  });
+  assist_delta_bytes_ = 0;
   assist_busy_ = true;
   return assist_probe_->Clone();
+}
+
+bool DesktopDutyQueue::PublishAssistDraftDelta(
+    std::string_view presentation,
+    std::string_view chat_turn_id,
+    std::string_view delta) {
+  if (chat_turn_id.empty() || delta.empty()) {
+    return true;
+  }
+  base::AutoLock lock(lock_);
+  if (!connected_ || assist_presentation_ != presentation || !assist_probe_ ||
+      !assist_busy_) {
+    return false;
+  }
+  const size_t remaining = kAssistDraftDeltaLimit -
+                           std::min(assist_delta_bytes_,
+                                    kAssistDraftDeltaLimit);
+  const std::string_view accepted =
+      delta.substr(0, AssistDeltaPrefixSize(delta, remaining));
+  if (accepted.empty()) {
+    return true;
+  }
+  for (auto it = requests_.rbegin(); it != requests_.rend(); ++it) {
+    if (it->method != "surface.event" ||
+        it->body.FindString("event") == nullptr ||
+        *it->body.FindString("event") != kAssistDraftDeltaEvent) {
+      continue;
+    }
+    base::DictValue* payload = it->body.FindDict("payload");
+    if (!payload || payload->FindString("presentation_id") == nullptr ||
+        *payload->FindString("presentation_id") != presentation ||
+        payload->FindString("chat_turn_id") == nullptr ||
+        *payload->FindString("chat_turn_id") != chat_turn_id) {
+      continue;
+    }
+    std::string* queued_delta = payload->FindString("delta");
+    if (!queued_delta) {
+      return false;
+    }
+    queued_delta->append(accepted);
+    assist_delta_bytes_ += accepted.size();
+    return true;
+  }
+  if (requests_.size() >= kDesktopRequestLimit + 1) {
+    return false;
+  }
+  auto payload = base::DictValue()
+                     .Set("presentation_id", presentation)
+                     .Set("chat_turn_id", chat_turn_id)
+                     .Set("delta", accepted);
+  auto body = base::DictValue()
+                  .Set("label", "contextual-assist")
+                  .Set("lease", assist_lease_)
+                  .Set("event", kAssistDraftDeltaEvent)
+                  .Set("payload", std::move(payload));
+  requests_.push_back({"surface.event", std::move(body),
+                       base::TimeTicks::Now() + base::Seconds(30), {}});
+  assist_delta_bytes_ += accepted.size();
+  return true;
 }
 
 void DesktopDutyQueue::FinishAssistRequest(std::string_view presentation) {
@@ -435,6 +544,16 @@ void DesktopDutyQueue::DismissAssist(std::string_view presentation) {
     assist_presentation_.clear();
     assist_probe_.reset();
     assist_busy_ = false;
+    assist_delta_bytes_ = 0;
+    std::erase_if(requests_, [&](const DesktopRequest& request) {
+      const auto* event = request.body.FindString("event");
+      const auto* payload = request.body.FindDict("payload");
+      const auto* queued_presentation =
+          payload ? payload->FindString("presentation_id") : nullptr;
+      return request.method == "surface.event" && event &&
+             *event == kAssistDraftDeltaEvent && queued_presentation &&
+             *queued_presentation == presentation;
+    });
   }
 }
 
@@ -445,9 +564,18 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   auto& registration = GetRegistration();
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   PublishPendingApprovalCount counter;
+  PublishNotchCompletionBadge badge;
+  uint64_t clear_revision = 0;
   {
     base::AutoLock lock(registration.lock);
     auto& current = notch_only ? registration.notch_queue : registration.queue;
+    const auto& other = notch_only ? registration.queue : registration.notch_queue;
+    if (current && current != queue && other != current && registration.badge_owner == current) {
+      ui = registration.ui;
+      badge = registration.completion_badge;
+      registration.badge_owner = nullptr;
+      clear_revision = ++registration.badge_revision;
+    }
     if (!queue && current && !current->ShellLease(/*notify=*/true).empty()) {
       ui = registration.ui;
       counter = registration.count;
@@ -457,6 +585,17 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   if (ui && counter) {
     ui->PostTask(FROM_HERE,
                  base::BindOnce(base::IgnoreResult(std::move(counter)), 0));
+  }
+  if (ui && badge && clear_revision) {
+    ui->PostTask(FROM_HERE, base::BindOnce(
+        [](uint64_t revision, PublishNotchCompletionBadge badge) {
+          auto& registration = GetRegistration();
+          {
+            base::AutoLock lock(registration.lock);
+            if (registration.badge_revision != revision || registration.badge_owner) return;
+          }
+          badge.Run(false);
+        }, clear_revision, std::move(badge)));
   }
 }
 
@@ -565,6 +704,17 @@ bool TriggerDesktopScreenAction(ScreenAction action) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action) &&
          EnqueueScreenAction(*queue, action);
+}
+
+bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+                                 DesktopRouteCallback reply) {
+  const auto queue = ScreenQueue();
+  return queue && queue->SupportsScreenAction(ScreenAction::kRegion) &&
+         queue->Push({.method = "screen.capture.preview",
+                      .body = {},
+                      .expires = base::TimeTicks::Now() + base::Seconds(2),
+                      .reply = std::move(reply),
+                      .authorize_screen_capture = std::move(is_current)});
 }
 
 bool DesktopScreenActionAvailable(ScreenAction action) {
@@ -771,13 +921,106 @@ bool DesktopScreenActionsAvailable() {
 
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
-                          OpenDesktopPath open_live_work) {
+                          OpenDesktopPath open_live_work,
+                          OpenDesktopOrbTool open_orb_tool) {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.ui = base::SingleThreadTaskRunner::GetCurrentDefault();
   registration.open = std::move(open);
   registration.open_live_work = std::move(open_live_work);
+  registration.open_orb_tool = std::move(open_orb_tool);
   registration.count = std::move(count);
+}
+
+void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.completion_badge = std::move(publish);
+  if (!registration.completion_badge) {
+    registration.badge_owner = nullptr;
+    registration.badge_retired_at = base::TimeTicks();
+    ++registration.badge_revision;
+    ++registration.badge_intent_revision;
+  }
+}
+
+void RetireNotchCompletionBadge() {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.badge_owner = nullptr;
+  registration.badge_retired_at = base::TimeTicks::Now();
+  ++registration.badge_revision;
+  ++registration.badge_intent_revision;
+}
+
+void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
+                               std::string lease,
+                               PublishNotchCompletionBadge badge,
+                               NotchDeliveryFence authority,
+                               base::TimeTicks expires,
+                               bool visible,
+                               uint64_t intent,
+                               base::TimeTicks started) {
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
+        registration.badge_intent_revision != intent ||
+        (visible && started <= registration.badge_retired_at)) return;
+  }
+  if (base::TimeTicks::Now() >= expires || queue->NotchRevoked() || !authority.Run()) return;
+  if (!queue->NotchScopeReady()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&ApplyNotchCompletionBadge, queue, std::move(lease),
+                                  std::move(badge), std::move(authority), expires,
+                                  visible, intent, started), base::Milliseconds(100));
+    return;
+  }
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
+        registration.badge_intent_revision != intent ||
+        (visible && started <= registration.badge_retired_at)) return;
+    if (!visible && registration.badge_owner != queue) return;
+    registration.badge_owner = visible ? queue : nullptr;
+    ++registration.badge_revision;
+  }
+  badge.Run(visible);
+}
+
+void DispatchNotchCompletionBadge(const base::DictValue& request) {
+  const auto* lease = request.FindString("lease");
+  const auto visible = request.FindBool("visible");
+  if (!lease || !base::Uuid::ParseLowercase(*lease).is_valid() || !visible ||
+      request.size() != (*visible ? 3u : 2u)) return;
+  base::TimeTicks started;
+  if (*visible) {
+    const auto ticks = request.FindDouble("startedTicksUs");
+    const double now = static_cast<double>(base::TimeTicks::Now().since_origin().InMicroseconds());
+    if (!base::TimeTicks::IsConsistentAcrossProcesses() || !ticks || !std::isfinite(*ticks) ||
+        *ticks <= 0 || *ticks > now || now - *ticks > 30'000'000) return;
+    started = base::TimeTicks() + base::Microseconds(static_cast<int64_t>(*ticks));
+  }
+  scoped_refptr<DesktopDutyQueue> queue;
+  scoped_refptr<base::SingleThreadTaskRunner> ui;
+  PublishNotchCompletionBadge badge;
+  uint64_t intent = 0;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = FindShellLease(registration, *lease, /*notify=*/false);
+    ui = registration.ui;
+    badge = registration.completion_badge;
+    if (queue && ui && badge && (!*visible || started > registration.badge_retired_at))
+      intent = ++registration.badge_intent_revision;
+  }
+  if (!queue || !ui || !badge || !intent) return;
+  auto authority = queue->PinNotchBadgeDelivery();
+  if (!authority) return;
+  ui->PostTask(FROM_HERE, base::BindOnce(
+      &ApplyNotchCompletionBadge, queue, *lease, std::move(badge), std::move(authority),
+      base::TimeTicks::Now() + base::Seconds(2), *visible, intent, started));
 }
 
 void DispatchNotchEngineRead(const base::DictValue& request) {
@@ -829,6 +1072,13 @@ void DispatchNotchEngineRead(const base::DictValue& request) {
   }
 }
 
+namespace {
+
+void PostLocalAssistWithFence(NotchDeliveryFence current,
+                              base::OnceCallback<void(bool)> complete);
+
+}  // namespace
+
 void DispatchDesktopShellRequest(const base::DictValue& request) {
   const auto* verb = request.FindString("verb");
   const auto* label = request.FindString("label");
@@ -843,6 +1093,16 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
   const auto* path = request.FindString("path");
   const auto* item = request.FindString("item");
   const auto count = request.FindInt("count");
+  const auto* tool = request.FindString("tool");
+  std::optional<DesktopOrbTool> orb_tool;
+  if (*verb == "open_orb_tool" && *label == "magician-notch-orb" &&
+      request.size() == 5 && tool) {
+    if (*tool == "assist") {
+      orb_tool = DesktopOrbTool::kAssist;
+    } else if (*tool == "quick_automate") {
+      orb_tool = DesktopOrbTool::kQuickAutomate;
+    }
+  }
   const bool live_work = *verb == "open_live_work" &&
                          *label == "magician-notch-orb" &&
                          request.size() == 5 && item && item->size() <= 1024;
@@ -850,12 +1110,13 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       live_work || (*verb == "open" && path && path->size() <= 2048);
   const bool publish =
       *verb == "count" && *label == "notify-overlay" && count && *count >= 0;
-  if (!open && !publish) {
+  if (!open && !publish && !orb_tool) {
     return;
   }
   scoped_refptr<DesktopDutyQueue> queue;
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   OpenDesktopPath opener;
+  OpenDesktopOrbTool tool_opener;
   PublishPendingApprovalCount counter;
   {
     auto& registration = GetRegistration();
@@ -863,6 +1124,7 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
     queue = FindShellLease(registration, *lease, *label == "notify-overlay");
     ui = registration.ui;
     opener = live_work ? registration.open_live_work : registration.open;
+    tool_opener = registration.open_orb_tool;
     counter = registration.count;
   }
   if (!queue) {
@@ -882,7 +1144,8 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
           .Set("label", *label)
           .Set("lease", *lease)
           .Set("id", *id));
-  if (!ui || (open && !opener) || (publish && !counter)) {
+  if (!ui || (open && !opener) || (publish && !counter) ||
+      (orb_tool == DesktopOrbTool::kQuickAutomate && !tool_opener)) {
     std::move(complete).Run(false);
     return;
   }
@@ -895,9 +1158,10 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
       FROM_HERE,
       base::BindOnce(
           [](scoped_refptr<DesktopDutyQueue> queue, OpenDesktopPath opener,
+             OpenDesktopOrbTool tool_opener,
              PublishPendingApprovalCount counter, std::string target, int count,
-             bool open, bool notify, base::TimeTicks expires,
-             NotchDeliveryFence authority,
+             std::optional<DesktopOrbTool> orb_tool, bool open, bool notify,
+             base::TimeTicks expires, NotchDeliveryFence authority,
              base::OnceCallback<void(bool)> complete) {
             bool current;
             {
@@ -906,14 +1170,41 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
               current = FindShellLease(registration, queue->ShellLease(notify),
                                        notify) == queue;
             }
-            std::move(complete).Run(
-                current && queue->NotchScopeReady() &&
-                base::TimeTicks::Now() < expires && authority.Run() &&
-                (open ? opener.Run(target) : counter.Run(count)));
+            if (!current || !queue->NotchScopeReady() ||
+                base::TimeTicks::Now() >= expires || !authority.Run()) {
+              std::move(complete).Run(false);
+              return;
+            }
+            if (orb_tool == DesktopOrbTool::kAssist) {
+              auto still_current = base::BindRepeating(
+                  [](scoped_refptr<DesktopDutyQueue> queue,
+                     base::TimeTicks expires,
+                     const NotchDeliveryFence& authority) {
+                    if (base::TimeTicks::Now() >= expires ||
+                        !queue->NotchScopeReady() || !authority.Run()) {
+                      return false;
+                    }
+                    auto& registration = GetRegistration();
+                    base::AutoLock lock(registration.lock);
+                    return FindShellLease(registration,
+                                          queue->ShellLease(false),
+                                          false) == queue;
+                  },
+                  queue, expires, std::move(authority));
+              PostLocalAssistWithFence(std::move(still_current),
+                                       std::move(complete));
+              return;
+            }
+            if (orb_tool) {
+              std::move(complete).Run(tool_opener.Run(*orb_tool));
+              return;
+            }
+            std::move(complete).Run(open ? opener.Run(target)
+                                         : counter.Run(count));
           },
-          std::move(queue), std::move(opener), std::move(counter),
-          open ? *(live_work ? item : path) : std::string(), count.value_or(0),
-          open, *label == "notify-overlay",
+          std::move(queue), std::move(opener), std::move(tool_opener),
+          std::move(counter), open ? *(live_work ? item : path) : std::string(),
+          count.value_or(0), orb_tool, open, *label == "notify-overlay",
           base::TimeTicks::Now() + base::Seconds(2), std::move(authority),
           std::move(complete)));
 }
@@ -1021,12 +1312,21 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
         return queue->IsAssistCurrent(presentation);
       },
       queue, *presentation);
+  auto publish_delta = base::BindRepeating(
+      [](scoped_refptr<DesktopDutyQueue> queue,
+         std::string presentation, std::string_view chat_turn_id,
+         std::string_view delta) {
+        return queue->PublishAssistDraftDelta(presentation, chat_turn_id,
+                                              delta);
+      },
+      queue, *presentation);
   content::GetUIThreadTaskRunner({})->PostTask(
       FROM_HERE,
       base::BindOnce(std::move(run), std::move(*probe),
                      *event.payload.FindString("action"),
                      *event.payload.FindString("personality"),
                      *event.payload.FindString("prompt"), std::move(current),
+                     std::move(publish_delta),
                      base::BindOnce(std::move(complete), queue, *presentation,
                                     *id, true)));
 }
@@ -1125,7 +1425,8 @@ namespace {
 
 bool QueueOpenedAssist(bool enabled,
                        const base::ListValue& excluded_apps,
-                       base::DictValue body) {
+                       base::DictValue body,
+                       scoped_refptr<DesktopDutyQueue> expected = nullptr) {
   if (!host::HostGatewayServing()) {
     return false;
   }
@@ -1135,7 +1436,7 @@ bool QueueOpenedAssist(bool enabled,
     base::AutoLock lock(registration.lock);
     queue = registration.queue;
   }
-  if (!queue || !queue->connected()) {
+  if (!queue || (expected && expected != queue) || !queue->connected()) {
     return false;
   }
   base::DictValue params;
@@ -1549,25 +1850,56 @@ void PostAssistWatch(bool running, bool paused) {
           running, paused));
 }
 
+namespace {
+
+void PostLocalAssistWithFence(NotchDeliveryFence current,
+                              base::OnceCallback<void(bool)> complete) {
+  scoped_refptr<DesktopDutyQueue> expected;
+  if (current) {
+    {
+      auto& registration = GetRegistration();
+      base::AutoLock lock(registration.lock);
+      expected = registration.queue;
+    }
+    if (!expected || !current.Run()) {
+      std::move(complete).Run(false);
+      return;
+    }
+  }
+  auto replies = base::SplitOnceCallback(std::move(complete));
+  if (!base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](NotchDeliveryFence current,
+                 scoped_refptr<DesktopDutyQueue> expected,
+                 base::OnceCallback<void(bool)> complete) {
+                const auto config =
+                    settings::ReadConfigFile(settings::ConfigPathForHome(
+                        base::GetHomeDir(), settings::CurrentOsName()));
+                const auto loaded =
+                    config ? settings::ReadAssistPolicy(*config) : std::nullopt;
+                if (!loaded || (current && !current.Run())) {
+                  std::move(complete).Run(false);
+                  return;
+                }
+                base::ListValue excluded;
+                for (const std::string& app : loaded->excluded_apps) {
+                  excluded.Append(app);
+                }
+                std::move(complete).Run(
+                    QueueOpenedAssist(loaded->enabled, excluded,
+                                      base::DictValue(), std::move(expected)));
+              },
+              std::move(current), std::move(expected),
+              std::move(replies.first)))) {
+    std::move(replies.second).Run(false);
+  }
+}
+
+}  // namespace
+
 void PostLocalAssist() {
-  base::ThreadPool::PostTask(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-      base::BindOnce(
-          [] {
-            const auto config = settings::ReadConfigFile(
-                settings::ConfigPathForHome(base::GetHomeDir(),
-                                            settings::CurrentOsName()));
-            const auto loaded =
-                config ? settings::ReadAssistPolicy(*config) : std::nullopt;
-            if (!loaded) {
-              return;
-            }
-            base::ListValue excluded;
-            for (const std::string& app : loaded->excluded_apps) {
-              excluded.Append(app);
-            }
-            QueueLocalAssist(loaded->enabled, excluded);
-          }));
+  PostLocalAssistWithFence({}, base::BindOnce([](bool) {}));
 }
 
 }  // namespace magican::helpers

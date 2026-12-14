@@ -16,6 +16,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
@@ -68,12 +69,14 @@ std::optional<credential::InboundHttp> Send(const CustodySession& session,
   return std::move(*reply);
 }
 
-std::optional<WorkspaceRow> ReadRow(const base::DictValue& row) {
+std::optional<WorkspaceRow> ReadRow(
+    const base::DictValue& row,
+    std::string_view generation_key = "generation") {
   const auto* id = row.FindString("id");
   const auto* label = row.FindString("display_name");
   const auto* sign_in_set = row.FindString("sign_in_set");
   const auto color = row.FindInt("color_rgb");
-  const auto* generation = row.FindString("generation");
+  const auto* generation = row.FindString(generation_key);
   if (!generation || generation->empty() || generation->size() > 64 || !id ||
       !IsSlug(*id) || !label || label->empty() || label->size() > 512 ||
       !sign_in_set || !IsSlug(*sign_in_set) || !color || *color < 0 ||
@@ -170,35 +173,99 @@ WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
   return WorkspaceMenuCreation{reply->status, generation ? *generation : ""};
 }
 
+namespace {
+
+std::optional<WorkspaceSignInMigration> ParseSignInMigration(
+    const base::DictValue& value) {
+  const auto* workspace = value.FindString("workspace");
+  const auto* share_with = value.FindString("share_with");
+  const auto* source_generation = value.FindString("workspace_generation");
+  const auto* previous_set = value.FindString("previous_set");
+  const auto* current_set = value.FindString("current_set");
+  const auto* destination_generation =
+      value.FindString("destination_generation");
+  const auto* purge_after = value.FindString("purge_after");
+  if (!workspace || !IsSlug(*workspace) || !share_with ||
+      !IsSlug(*share_with) || *workspace == *share_with || !source_generation ||
+      source_generation->empty() || !previous_set || !IsSlug(*previous_set) ||
+      !current_set || !IsSlug(*current_set) || *previous_set == *current_set ||
+      !destination_generation || destination_generation->empty() ||
+      !purge_after || purge_after->empty()) {
+    return std::nullopt;
+  }
+  return WorkspaceSignInMigration{200,
+                                  *workspace,
+                                  *share_with,
+                                  *source_generation,
+                                  *previous_set,
+                                  *current_set,
+                                  *destination_generation,
+                                  *purge_after};
+}
+
+bool SignInConfirmationMatchesRows(const WorkspaceRoster& roster,
+                                   std::string_view workspace_id,
+                                   std::string_view share_with,
+                                   const base::DictValue& confirmation) {
+  const auto source =
+      std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
+  const auto target =
+      std::ranges::find(roster.rows, share_with, &WorkspaceRow::id);
+  if (source == roster.rows.end() || target == roster.rows.end() ||
+      source == target ||
+      confirmation.FindBool("confirm_retire_own_set") != true) {
+    return false;
+  }
+  const auto* source_generation =
+      confirmation.FindString("expected_source_generation");
+  const auto* source_set = confirmation.FindString("expected_source_set");
+  const auto* destination_generation =
+      confirmation.FindString("expected_destination_generation");
+  const auto* destination_set =
+      confirmation.FindString("expected_destination_set");
+  // The engine can replay an exact durable receipt when the source already
+  // shares the target set. It still checks the original previous set.
+  return source_generation && source_set && !source_set->empty() &&
+         destination_generation && destination_set &&
+         *source_set != *destination_set &&
+         source->generation == *source_generation &&
+         (source->sign_in_set == *source_set ||
+          source->sign_in_set == *destination_set) &&
+         target->generation == *destination_generation &&
+         target->sign_in_set == *destination_set;
+}
+
+}  // namespace
+
 bool WorkspaceSignInConfirmationMatchesRows(const WorkspaceRoster& roster,
                                             std::string_view workspace_id,
                                             std::string_view share_with,
                                             std::string_view body) {
-  const auto source = std::ranges::find(roster.rows, workspace_id,
-                                        &WorkspaceRow::id);
-  const auto target = std::ranges::find(roster.rows, share_with,
-                                        &WorkspaceRow::id);
   auto confirmation = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
-  const auto* source_generation =
-      confirmation ? confirmation->FindString("expected_source_generation")
-                   : nullptr;
-  const auto* source_set =
-      confirmation ? confirmation->FindString("expected_source_set") : nullptr;
-  const auto* destination_generation =
-      confirmation ? confirmation->FindString("expected_destination_generation")
-                   : nullptr;
-  const auto* destination_set =
-      confirmation ? confirmation->FindString("expected_destination_set")
-                   : nullptr;
-  const bool confirmed =
-      confirmation && confirmation->FindBool("confirm_retire_own_set") == true;
-  return source != roster.rows.end() && target != roster.rows.end() &&
-         source != target && confirmed && source_generation && source_set &&
-         destination_generation && destination_set &&
-         source->generation == *source_generation &&
-         source->sign_in_set == *source_set &&
-         target->generation == *destination_generation &&
-         target->sign_in_set == *destination_set;
+  return confirmation && SignInConfirmationMatchesRows(
+                             roster, workspace_id, share_with, *confirmation);
+}
+
+bool WorkspaceSignInMigrationMatchesRows(
+    const WorkspaceRoster& roster,
+    const WorkspaceSignInMigration& migration) {
+  const auto source =
+      std::ranges::find(roster.rows, migration.workspace, &WorkspaceRow::id);
+  const auto target =
+      std::ranges::find(roster.rows, migration.share_with, &WorkspaceRow::id);
+  return migration.status == 200 && source != roster.rows.end() &&
+         target != roster.rows.end() && source != target &&
+         !migration.previous_set.empty() && !migration.current_set.empty() &&
+         migration.previous_set != migration.current_set &&
+         !migration.workspace_generation.empty() &&
+         !migration.destination_generation.empty() &&
+         source->generation == migration.workspace_generation &&
+         target->generation == migration.destination_generation &&
+         source->sign_in_set == migration.current_set &&
+         target->sign_in_set == migration.current_set &&
+         std::ranges::none_of(roster.rows, [&](const WorkspaceRow& row) {
+           return row.sign_in_set == migration.previous_set;
+         });
 }
 
 WorkspaceSignInMigration ShareWorkspaceSignIns(
@@ -209,70 +276,51 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
   if (!IsWorkspaceRosterCurrent(roster)) {
     return {};
   }
-  if (!WorkspaceSignInConfirmationMatchesRows(roster, workspace_id, share_with,
-                                              body)) {
-    const auto source = std::ranges::find(roster.rows, workspace_id,
-                                          &WorkspaceRow::id);
-    const auto target = std::ranges::find(roster.rows, share_with,
-                                          &WorkspaceRow::id);
-    auto confirmation = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
-    const auto* previous = confirmation
-                               ? confirmation->FindString("expected_source_set")
-                               : nullptr;
-    if (source == roster.rows.end() || target == roster.rows.end() || !previous) {
-      return {};
-    }
-    const auto migrations = ReadWorkspaceSignInMigrations(roster);
-    const auto migration = std::ranges::find_if(
-        migrations, [&](const WorkspaceSignInMigration& candidate) {
-          return candidate.workspace == source->id &&
-                 candidate.share_with == target->id &&
-                 candidate.previous_set == *previous &&
-                 candidate.current_set == target->sign_in_set;
-        });
-    return migration == migrations.end()
-               ? WorkspaceSignInMigration{}
-               : *migration;
+  const auto confirmation =
+      base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  if (!confirmation || !SignInConfirmationMatchesRows(
+                           roster, workspace_id, share_with, *confirmation)) {
+    return {};
   }
-  const auto source = std::ranges::find(roster.rows, workspace_id,
-                                        &WorkspaceRow::id);
-  const auto target = std::ranges::find(roster.rows, share_with,
-                                        &WorkspaceRow::id);
+  const auto previous_set = *confirmation->FindString("expected_source_set");
+  const auto current_set =
+      *confirmation->FindString("expected_destination_set");
+  const auto source_generation =
+      *confirmation->FindString("expected_source_generation");
+  const auto destination_generation =
+      *confirmation->FindString("expected_destination_generation");
   auto login = ReadCustody(roster.login_owner, roster.engine);
-  if (!login.has_value()) {
+  if (!login) {
     return {};
   }
   auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
       base::Seconds(5));
-  if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
+  if (VerifyCustodySession(*login, *transport) != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
     return {};
   }
-  auto reply = Send(*login, "POST",
-                    roster.engine.Resolve(base::StrCat(
-                        {"/api/magician/v2/workspaces/", workspace_id,
-                         "/sign-in-set"})),
-                    std::move(body));
+  const auto reply =
+      Send(*login, "POST",
+           roster.engine.Resolve(base::StrCat(
+               {"/api/magician/v2/workspaces/", workspace_id, "/sign-in-set"})),
+           std::move(body));
   if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
-    return WorkspaceSignInMigration{reply ? reply->status : 0, "", "", "", "", "", ""};
+    return {};
   }
-  auto object = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  auto migration = object ? object->FindDict("migration") : nullptr;
-  const auto* workspace = migration ? migration->FindString("workspace") : nullptr;
-  const auto* generation =
-      migration ? migration->FindString("workspace_generation") : nullptr;
-  const auto* previous = migration ? migration->FindString("previous_set") : nullptr;
-  const auto* current = migration ? migration->FindString("current_set") : nullptr;
-  const auto* share = migration ? migration->FindString("share_with") : nullptr;
-  const auto* purge = migration ? migration->FindString("purge_after") : nullptr;
-  if (!workspace || *workspace != source->id || !generation ||
-      *generation != source->generation || !previous ||
-      *previous != source->sign_in_set || !current ||
-      *current != target->sign_in_set || !share || *share != target->id ||
-      !purge || purge->empty()) {
-    return WorkspaceSignInMigration{reply->status, "", "", "", "", "", ""};
+  const auto object =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* receipt = object ? object->FindDict("migration") : nullptr;
+  const auto migration =
+      receipt ? ParseSignInMigration(*receipt) : std::nullopt;
+  if (!migration || migration->workspace != workspace_id ||
+      migration->share_with != share_with ||
+      migration->previous_set != previous_set ||
+      migration->current_set != current_set ||
+      migration->workspace_generation != source_generation ||
+      migration->destination_generation != destination_generation) {
+    return {};
   }
-  return WorkspaceSignInMigration{reply->status, *workspace, *share, *generation,
-                                  *previous, *current, *purge};
+  return *migration;
 }
 
 std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
@@ -281,7 +329,7 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
     return {};
   }
   auto login = ReadCustody(roster.login_owner, roster.engine);
-  if (!login.has_value()) {
+  if (!login) {
     return {};
   }
   auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
@@ -289,31 +337,306 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
   if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
     return {};
   }
-  auto reply = Send(*login, "GET",
-                    roster.engine.Resolve("/workspaces/sign-in-migrations"),
-                    {});
-  auto rows = reply && reply->status == 200
-                  ? base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC)
-                  : std::nullopt;
-  if (!rows || !rows->is_list()) {
+  const auto reply = Send(
+      *login, "GET",
+      roster.engine.Resolve("/api/magician/v2/workspaces/sign-in-migrations"),
+      {});
+  const auto rows =
+      reply && reply->status == 200
+          ? base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  if (!rows || !rows->is_list() || !IsWorkspaceRosterCurrent(roster)) {
     return {};
   }
   std::vector<WorkspaceSignInMigration> migrations;
   for (const auto& row : rows->GetList()) {
-    const auto* migration = row.GetIfDict();
-    const auto* workspace = migration ? migration->FindString("workspace") : nullptr;
-    const auto* generation =
-        migration ? migration->FindString("workspace_generation") : nullptr;
-    const auto* previous = migration ? migration->FindString("previous_set") : nullptr;
-    const auto* current = migration ? migration->FindString("current_set") : nullptr;
-    const auto* share = migration ? migration->FindString("share_with") : nullptr;
-    const auto* purge = migration ? migration->FindString("purge_after") : nullptr;
-    if (workspace && generation && previous && current && share && purge) {
-      migrations.push_back(WorkspaceSignInMigration{
-          200, *workspace, *share, *generation, *previous, *current, *purge});
+    const auto* receipt = row.GetIfDict();
+    if (auto migration =
+            receipt ? ParseSignInMigration(*receipt) : std::nullopt) {
+      migrations.push_back(std::move(*migration));
     }
   }
   return migrations;
+}
+
+std::optional<std::vector<WorkspaceTrashRow>> ReadWorkspaceTrashFromMenu(
+    const WorkspaceRoster& roster) {
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!login.has_value()) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto reply =
+      Send(*login, "GET",
+           roster.engine.Resolve("/api/magician/v2/workspaces/trash"), {});
+  if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto object = base::JSONReader::Read(reply->body, base::JSON_PARSE_RFC);
+  if (!object || !object->is_list() ||
+      object->GetList().size() > kRosterLimit) {
+    return std::nullopt;
+  }
+  std::vector<WorkspaceTrashRow> rows;
+  for (const auto& entry : object->GetList()) {
+    const auto* dictionary = entry.GetIfDict();
+    const auto* workspace =
+        dictionary ? dictionary->FindDict("workspace") : nullptr;
+    auto row = workspace ? ReadRow(*workspace, "created_at") : std::nullopt;
+    const auto* trashed_at =
+        dictionary ? dictionary->FindString("trashed_at") : nullptr;
+    const auto* purge_after =
+        dictionary ? dictionary->FindString("purge_after") : nullptr;
+    if (!row || row->id == "default" || !trashed_at || trashed_at->empty() ||
+        trashed_at->size() > 64 || !purge_after || purge_after->empty() ||
+        purge_after->size() > 64 ||
+        std::ranges::any_of(rows, [&](const WorkspaceTrashRow& existing) {
+          return existing.workspace.id == row->id;
+        })) {
+      return std::nullopt;
+    }
+    std::optional<std::string> transferred_to;
+    if (const auto* value = dictionary->Find("sign_in_set_transferred_to")) {
+      if (value->is_string()) {
+        if (!IsSlug(value->GetString())) {
+          return std::nullopt;
+        }
+        transferred_to = value->GetString();
+      } else if (!value->is_none()) {
+        return std::nullopt;
+      }
+    }
+    rows.push_back(WorkspaceTrashRow{std::move(*row), *trashed_at, *purge_after,
+                                     std::move(transferred_to)});
+  }
+  return rows;
+}
+
+WorkspaceMenuRestore RestoreWorkspaceFromMenu(const WorkspaceRoster& roster,
+                                              std::string workspace_id,
+                                              std::string expected_generation) {
+  if (!IsWorkspaceRosterCurrent(roster) || !IsSlug(workspace_id) ||
+      workspace_id == "default" || expected_generation.empty() ||
+      expected_generation.size() > 64) {
+    return {};
+  }
+  const auto active =
+      std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
+  if (active != roster.rows.end() &&
+      active->generation == expected_generation) {
+    return WorkspaceMenuRestore{200, expected_generation};
+  }
+  auto trash = ReadWorkspaceTrashFromMenu(roster);
+  if (!trash) {
+    return {};
+  }
+  const auto trashed =
+      std::ranges::find_if(*trash, [&](const WorkspaceTrashRow& entry) {
+        return entry.workspace.id == workspace_id;
+      });
+  if (trashed == trash->end() ||
+      trashed->workspace.generation != expected_generation) {
+    return WorkspaceMenuRestore{409, ""};
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  auto body = base::WriteJson(
+      base::DictValue().Set("expected_generation", expected_generation));
+  if (!login.has_value() || !body) {
+    return {};
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto reply =
+      Send(*login, "POST",
+           roster.engine.Resolve(base::StrCat(
+               {"/api/magician/v2/workspaces/", workspace_id, "/restore"})),
+           std::move(*body));
+  if (!reply || !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto restored = reply->status == 200 ? base::JSONReader::ReadDict(
+                                             reply->body, base::JSON_PARSE_RFC)
+                                       : std::nullopt;
+  auto row = restored ? ReadRow(*restored, "created_at") : std::nullopt;
+  if (!row || *row != trashed->workspace) {
+    return WorkspaceMenuRestore{reply->status, ""};
+  }
+  return WorkspaceMenuRestore{reply->status, expected_generation};
+}
+
+std::optional<DetachedSignInSet> ParseDetachedSignInSet(std::string_view body) {
+  auto object = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* workspace = object ? object->FindString("workspace") : nullptr;
+  const auto* generation = object ? object->FindString("generation") : nullptr;
+  const auto* previous =
+      object ? object->FindString("previous_sign_in_set") : nullptr;
+  const auto* sign_in_set =
+      object ? object->FindString("sign_in_set") : nullptr;
+  if (!object || object->size() != 4 || !workspace || !IsSlug(*workspace) ||
+      !generation || generation->empty() || generation->size() > 64 ||
+      !previous || !IsSlug(*previous) || !sign_in_set ||
+      !IsSlug(*sign_in_set) || *previous == *sign_in_set) {
+    return std::nullopt;
+  }
+  return DetachedSignInSet{*workspace, *generation, *previous, *sign_in_set};
+}
+
+bool IsDetachedWorkspaceRow(const WorkspaceRow& before,
+                            const WorkspaceRow& row,
+                            const DetachedSignInSet& receipt) {
+  return before.id == receipt.workspace && row.id == receipt.workspace &&
+         before.generation == receipt.generation &&
+         row.generation == receipt.generation &&
+         before.sign_in_set == receipt.previous_sign_in_set &&
+         row.sign_in_set == receipt.sign_in_set &&
+         receipt.previous_sign_in_set != receipt.sign_in_set;
+}
+
+bool IsReceiptForDetach(const WorkspaceRow& binding,
+                        const DetachedSignInSet& receipt) {
+  return receipt.workspace == binding.id &&
+         receipt.generation == binding.generation &&
+         receipt.previous_sign_in_set == binding.sign_in_set &&
+         receipt.sign_in_set != binding.sign_in_set;
+}
+
+bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row) {
+  return row.id == binding.id && row.generation == binding.generation &&
+         row.sign_in_set == binding.sign_in_set;
+}
+
+bool IsAuthorizedDetachRetry(const AuthorizedWorkspaceDetach& authorized,
+                             std::string_view request_id,
+                             std::string_view workspace,
+                             std::string_view generation,
+                             std::string_view sign_in_set) {
+  return !authorized.request_id.empty() &&
+         authorized.request_id == request_id &&
+         authorized.binding.id == workspace &&
+         authorized.binding.generation == generation &&
+         authorized.binding.sign_in_set == sign_in_set;
+}
+
+bool IsDetachRecoveryRow(const AuthorizedWorkspaceDetach& authorized,
+                         const WorkspaceRow& row) {
+  return !authorized.request_id.empty() && row.id == authorized.binding.id &&
+         row.generation == authorized.binding.generation;
+}
+
+WorkspaceDetachLedger::WorkspaceDetachLedger() = default;
+WorkspaceDetachLedger::~WorkspaceDetachLedger() = default;
+
+std::optional<AuthorizedWorkspaceDetach> WorkspaceDetachLedger::Authorize(
+    const base::UnguessableToken& window,
+    AuthorizedWorkspaceDetach request) {
+  if (window.is_empty() || request.request_id.empty()) {
+    return std::nullopt;
+  }
+  const auto it = requests_.find(window);
+  if (it == requests_.end()) {
+    AuthorizedWorkspaceDetach recorded = request;
+    requests_.emplace(window, Entry{std::move(request), true});
+    return recorded;
+  }
+  // Never overwrite an unresolved request: refuse while it runs (or if the
+  // window somehow holds one for another binding), otherwise replay it.
+  if (it->second.running || it->second.request.binding != request.binding) {
+    return std::nullopt;
+  }
+  it->second.running = true;
+  return it->second.request;
+}
+
+std::optional<AuthorizedWorkspaceDetach> WorkspaceDetachLedger::Find(
+    const base::UnguessableToken& window,
+    const WorkspaceRow& binding) const {
+  const auto it = requests_.find(window);
+  if (it == requests_.end() || it->second.request.binding != binding) {
+    return std::nullopt;
+  }
+  return it->second.request;
+}
+
+bool WorkspaceDetachLedger::Settle(const base::UnguessableToken& window,
+                                   std::string_view request_id,
+                                   WorkspaceDetachOutcome outcome) {
+  const auto it = requests_.find(window);
+  if (it == requests_.end() || request_id.empty() ||
+      it->second.request.request_id != request_id) {
+    return false;
+  }
+  if (outcome == WorkspaceDetachOutcome::kRefused ||
+      outcome == WorkspaceDetachOutcome::kReopened) {
+    requests_.erase(it);
+  } else {
+    it->second.running = false;
+  }
+  return outcome == WorkspaceDetachOutcome::kReopened;
+}
+
+void WorkspaceDetachLedger::Forget(const base::UnguessableToken& window) {
+  requests_.erase(window);
+}
+
+WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
+    const WorkspaceRoster& roster,
+    std::string workspace_id,
+    std::string request_id,
+    std::string expected_generation,
+    std::string expected_sign_in_set) {
+  if (!IsWorkspaceRosterCurrent(roster) || !IsSlug(workspace_id) ||
+      workspace_id == "default" ||
+      !base::Uuid::ParseLowercase(request_id).is_valid() ||
+      expected_generation.empty() || expected_generation.size() > 64 ||
+      !IsSlug(expected_sign_in_set)) {
+    return {};
+  }
+  auto body =
+      base::WriteJson(base::DictValue()
+                          .Set("request_id", request_id)
+                          .Set("expected_generation", expected_generation)
+                          .Set("expected_sign_in_set", expected_sign_in_set));
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  if (!body || !login.has_value()) {
+    return {};
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  auto scope = VerifyCustodySession(*login, *transport);
+  if (!scope || *scope != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  auto reply = Send(*login, "POST",
+                    roster.engine.Resolve(
+                        base::StrCat({"/api/magician/v2/workspaces/",
+                                      workspace_id, "/sign-in-set/detach"})),
+                    std::move(*body));
+  if (!reply || !IsWorkspaceRosterCurrent(roster)) {
+    return {};
+  }
+  WorkspaceMenuDetach result{reply->status, std::nullopt};
+  if (reply->status == 200) {
+    result.receipt = ParseDetachedSignInSet(reply->body);
+    if (!result.receipt || result.receipt->workspace != workspace_id) {
+      return WorkspaceMenuDetach{502, std::nullopt};
+    }
+  }
+  return result;
 }
 
 WorkspaceWindowSession::WorkspaceWindowSession(WorkspaceRoster roster,
@@ -357,6 +680,73 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
   auto reply = Send(session_, method, target, std::move(body));
   return current() && IsWorkspaceRosterCurrent(roster_) ? std::move(reply)
                                                         : std::nullopt;
+}
+
+std::optional<int> ReadGlancePageNoteCount(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view url,
+    std::string_view canonical_url,
+    std::string_view og_url) {
+  constexpr char kPath[] = "/api/magician/v2/notes/page";
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("url", url)
+                                  .Set("canonicalUrl", canonical_url)
+                                  .Set("ogUrl", og_url)
+                                  .Set("countOnly", true));
+  if (!body || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request("POST", kPath, std::move(*body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto login = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+    if (!login.has_value() ||
+        VerifyCustodySession(*login, *transport) != roster.login_scope ||
+        !IsWorkspaceRosterCurrent(roster)) {
+      return std::nullopt;
+    }
+    reply =
+        Send(*login, "POST", roster.engine.Resolve(kPath), std::move(*body));
+  }
+  if (!reply || reply->status != 200 || reply->body.size() > 128 ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto response = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto count = response && response->size() == 1
+                         ? response->FindInt("noteCount")
+                         : std::nullopt;
+  return count && *count >= 0 ? count : std::nullopt;
+}
+
+std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
+    const WorkspaceRoster& roster,
+    const GURL& endpoint) {
+  if (roster.login_scope.workspace != "default" ||
+      endpoint.path() != "/api/magician/v2/vibedev/preview/listener" ||
+      !endpoint.has_query() || endpoint.has_ref() || endpoint.has_username() ||
+      endpoint.has_password() ||
+      !url::Origin::Create(roster.engine).IsSameOriginWith(endpoint) ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+  if (!login || !transport ||
+      VerifyCustodySession(*login, *transport) != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, "GET", endpoint, {});
+  return IsWorkspaceRosterCurrent(roster) ? std::move(reply) : std::nullopt;
 }
 
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(

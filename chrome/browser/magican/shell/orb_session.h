@@ -110,7 +110,6 @@ struct OrbSurfacePresentation {
   bool inbox_open = false;
   uint32_t attention_count = 0;
   bool voice_visible = true;
-  bool voice_drawer_open = false;
   // Lane U5 owns the work dots. Both stay closed here.
   bool runs_panel_open = false;
   std::string runs_panel_run;
@@ -218,8 +217,8 @@ class OrbSession {
   // The poll. `duration_ms` is 0. Notch geometry is included.
   OrbSurfacePresentation GetPresentation();
 
-  // Both open the center Orb, close the voice drawer, and close
-  // the Attention inbox. The question count stays.
+  // Both open the center Orb and close the Attention inbox. The question
+  // stays.
   void Expand();
   void Spotlight();
   // Forgets a dragged spot and settles to the right-edge ear.
@@ -230,9 +229,6 @@ class OrbSession {
   void SetEdgeOpen(bool open);
   void Collapse();
   void SetReducedMotion(bool reduced);
-  // No-op in spotlight or while settling. Opening from hidden rests.
-  // Opening the drawer closes the Attention inbox.
-  void ToggleVoiceDrawer();
 
   // Once per session. An empty side, or a side over 240 bytes, is
   // dropped. At most eight hints are kept. None left marks it played
@@ -257,24 +253,18 @@ class OrbSession {
   bool RememberHome(OrbHome home);
 
   // Badge fields for lane U5. It does not open the answers window
-  // and it does not show a hidden ear. Opening the inbox closes
-  // the voice drawer. A closed inbox leaves the drawer alone.
+  // and it does not show a hidden ear.
   void SetAttention(OrbAttention attention);
 
   OrbTutorHandoff TutorHandoff();
 
   bool edge_open() const { return edge_open_; }
-  bool drawer_hold_closed() const { return voice_drawer_hold_closed_; }
-  bool drawer_manual() const { return voice_drawer_manual_; }
-  uint64_t idle_generation() const { return idle_generation_; }
   uint64_t revision() const { return revision_; }
   bool window_wanted() const { return window_wanted_; }
   bool window_acquired() const { return window_acquired_; }
   const OrbHome& home() const { return home_; }
 
  private:
-  // Closes the strip without the hold-closed latch.
-  void CloseDrawer();
   // Drops the open flag. The question count stays.
   void CloseInbox();
   void EnterSpotlight();
@@ -296,10 +286,6 @@ class OrbSession {
   bool geometry_locked_ = false;
   bool reduced_motion_ = false;
   bool voice_visible_ = true;
-  bool voice_drawer_open_ = false;
-  bool voice_drawer_hold_closed_ = false;
-  bool voice_drawer_manual_ = false;
-  uint64_t idle_generation_ = 0;
   bool edge_open_ = false;
   bool intro_open_ = false;
   bool intro_played_ = false;

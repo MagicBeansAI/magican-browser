@@ -30,12 +30,18 @@ struct NotifiersGeometry {
   // Bound or restoring Workspace windows cannot use the shared profile grant.
   bool profile_publishers_allowed;
   NotifiersCaptureState capture_state = kStopped;
+  // A managed startup Feed must answer for the current scope before publishing.
+  bool startup_peer_expected = false;
+  bool workspace_ear_available = false;
+  // The exact run displayed by the current same-window Composer, if known.
+  string? current_run_id;
 };
 
 enum NotifiersCommand {
   kOpenThisPage,
   kOpenUrgent,
   kDismiss,
+  kOpenRunsItem,
 };
 
 // Optional point in the Notifiers document's viewport DIP space. It is valid
@@ -57,17 +63,21 @@ struct NotifiersPageContext {
 
 interface NotifiersClient {
   OnGeometry(NotifiersGeometry geometry);
-  OnCommand(NotifiersCommand command, int32 anchor_x);
+  OnCommand(NotifiersCommand command,
+            int32 anchor_x,
+            uint32 revision,
+            string pending_item_id);
   OnExcerptSaved(string excerpt_id,
                  int32 source_tab,
                  uint32 revision,
-                 NotifiersExcerptOrigin? origin);
+                 NotifiersExcerptOrigin? origin,
+                 bool require_scoped_drop);
 };
 
 interface NotifiersHost {
   Probe() => (bool admitted);
   Subscribe(pending_remote<NotifiersClient> client);
-  SetHitRegions(uint32 revision, array<int32> coordinates);
+  SetHitRegions(uint32 revision, array<int32> coordinates, bool sheet_backdrop);
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);
   OpenAppPath(uint32 revision, string path);
@@ -75,4 +85,25 @@ interface NotifiersHost {
   PauseEar(uint32 revision);
   ReadPageContext(uint32 revision) => (NotifiersPageContext? context);
   ValidatePageContext(uint32 revision, string lease) => (bool current);
+  // Fixed read of Work for the native window's bound workspace session.
+  // An empty result means the publisher has no current scoped snapshot.
+  ReadWorkspaceRuns(uint32 revision) => (string json);
+  // Click-bound read of the active page in the native window's workspace.
+  // The JSON has a notes and/or threads projection and an opaque note lease.
+  // An empty result means neither was available. This cannot create a thread.
+  ReadWorkspacePageMemory(uint32 revision) => (string json);
+  // Presentation-only signal for the Composer in the same admitted window.
+  SetRunsAttention(uint32 revision, bool active);
+  // Click-bound Ear history from the current workspace-window session.
+  // A refusal or unavailable snapshot returns an empty string.
+  ReadWorkspaceEar(uint32 revision) => (string json);
+  // Resolve an exact pending item from the same bound Runs snapshot.
+  // Empty JSON means the item, snapshot or window is no longer current.
+  ReadWorkspaceRunsQuestion(uint32 revision, string pending_item_id)
+      => (string json);
+  // Save through the same live page and workspace captured by the read.
+  SaveWorkspacePageNote(uint32 revision,
+                        string lease,
+                        string text,
+                        string capture_id) => (bool saved);
 };

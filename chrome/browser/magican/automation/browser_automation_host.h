@@ -170,6 +170,8 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
 
   bool KeepWheelHeldTab(TabKey tab) const override;
+  bool IsUserDrivingLane(const std::string& lane,
+                         std::string_view execution_id) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
@@ -182,6 +184,8 @@ class BrowserAutomationHost : public AutomationHost,
   void ProbeContextualAssist(ControlReply reply) override;
   void CaptureTapeFrame(const std::string& lane,
                         const std::string& execution_id,
+                        const std::optional<std::string>& target_id,
+                        std::optional<int64_t> tape_receipt_id,
                         ControlReply reply) override;
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
@@ -193,6 +197,7 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view token) override;
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
+  void OnSelectionSaveReceipt(const std::string& capture_id) override;
   void NoteLaneEnd(const std::string& lane,
                    bool keep_tabs,
                    const std::vector<TabKey>& to_close) override;

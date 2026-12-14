@@ -37,11 +37,15 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void DidFinishLoad() override;
   void OnDestruct() override;
   void OnGeometry(mojom::NotifiersGeometryPtr geometry) override;
-  void OnCommand(mojom::NotifiersCommand command, int32_t anchor_x) override;
+  void OnCommand(mojom::NotifiersCommand command,
+                 int32_t anchor_x,
+                 uint32_t revision,
+                 const std::string& pending_item_id) override;
   void OnExcerptSaved(const std::string& excerpt_id,
                       int32_t source_tab,
                       uint32_t revision,
-                      mojom::NotifiersExcerptOriginPtr origin) override;
+                      mojom::NotifiersExcerptOriginPtr origin,
+                      bool require_scoped_drop) override;
 
   void Reset();
   void Probe();
@@ -50,7 +54,8 @@ class NotifiersBindings final : public content::RenderFrameObserver,
   void Emit(base::Value event);
   void ResolvePageContext(v8::Global<v8::Function> reply,
                           mojom::NotifiersPageContextPtr context);
-  void ResolvePageValidation(v8::Global<v8::Function> reply, bool current);
+  void ResolveBool(v8::Global<v8::Function> reply, bool value);
+  void ResolveJson(v8::Global<v8::Function> reply, const std::string& json);
   void Call(v8::Global<v8::Function>& reply, base::Value value);
 
   bool installed_ = false;

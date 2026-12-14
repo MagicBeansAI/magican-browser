@@ -30,6 +30,32 @@ TEST(SyncSettingsStateTest, RelaunchNoticeSurvivesReopeningOriginatingProfile) {
   EXPECT_FALSE(HasNewProfileRelaunch(reopened));
 }
 
+TEST(SyncSettingsStateTest, HistoryNeedsBothEncryptedTypesAndUnlock) {
+  const auto incomplete = GetWorkspaceSyncHistoryState(
+      {syncer::HISTORY}, /*unlocked=*/true, /*opted_in=*/true);
+  EXPECT_FALSE(incomplete.supported);
+  EXPECT_FALSE(incomplete.enabled);
+  EXPECT_FALSE(incomplete.can_enable);
+
+  const auto locked = GetWorkspaceSyncHistoryState(
+      syncer::kMagicanEncryptedHistoryTypes, /*unlocked=*/false,
+      /*opted_in=*/true);
+  EXPECT_TRUE(locked.supported);
+  EXPECT_FALSE(locked.enabled);
+  EXPECT_FALSE(locked.can_enable);
+
+  const auto opted_out = GetWorkspaceSyncHistoryState(
+      syncer::kMagicanEncryptedHistoryTypes, /*unlocked=*/true,
+      /*opted_in=*/false);
+  EXPECT_TRUE(opted_out.can_enable);
+  EXPECT_FALSE(opted_out.enabled);
+
+  EXPECT_TRUE(GetWorkspaceSyncHistoryState(
+                  syncer::kMagicanEncryptedHistoryTypes, /*unlocked=*/true,
+                  /*opted_in=*/true)
+                  .enabled);
+}
+
 TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {
   TestingPrefServiceSimple local_state;
   local_state.registry()->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled,

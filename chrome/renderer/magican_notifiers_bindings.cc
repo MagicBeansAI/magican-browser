@@ -56,6 +56,54 @@ constexpr char kInstall[] = R"js(
           invoke('readPageContext', revision, value => { clearTimeout(timer); resolve(value); });
         });
       },
+      async readWorkspaceRuns(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 5000);
+          invoke('readWorkspaceRuns', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
+      async readWorkspaceRunsQuestion(revision, itemId) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
+            typeof itemId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(itemId) ||
+            itemId === '.' || itemId === '..') return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 3000);
+          invoke('readWorkspaceRunsQuestion', revision, itemId,
+                 value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
+      async readWorkspacePageMemory(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 8000);
+          invoke('readWorkspacePageMemory', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
+      async readWorkspaceEar(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 8000);
+          invoke('readWorkspaceEar', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
+      saveWorkspacePageNote(revision, lease, text, captureId) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
+            typeof lease !== 'string' || lease.length !== 32 ||
+            typeof text !== 'string' || !text.length || text.length > 8000 ||
+            typeof captureId !== 'string' || !/^[0-9a-f]{32}$/.test(captureId)) {
+          return Promise.resolve(false);
+        }
+        return new Promise(resolve => {
+          const timer = setTimeout(() => resolve(false), 8000);
+          invoke('saveWorkspacePageNote', revision, lease, text, captureId,
+                 value => { clearTimeout(timer); resolve(value === true); });
+        });
+      },
       validatePageContext(revision, lease) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length > 64) return Promise.resolve(false);
@@ -76,13 +124,21 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
-      setHitRegions(revision, rects) {
+      setRunsAttention(revision, active) {
+        if (Number.isSafeInteger(revision) && revision >= 0 &&
+            revision <= 0xffffffff && typeof active === 'boolean') {
+          invoke('setRunsAttention', revision, active);
+        }
+      },
+      supportsSheetBackdrop: true,
+      supportsSavedExcerptDraft: true,
+      setHitRegions(revision, rects, sheetBackdrop = false) {
         if (!Number.isSafeInteger(revision) || !Array.isArray(rects) ||
             rects.length > 12) return;
         const coords = rects.flatMap(
             rect => [rect.x, rect.y, rect.width, rect.height]);
         if (coords.every(Number.isSafeInteger)) {
-          invoke('setHitRegions', revision, coords);
+          invoke('setHitRegions', revision, coords, sheetBackdrop === true);
         }
       }
     }) });
@@ -219,6 +275,56 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
                                                                 callback)),
                         mojom::NotifiersPageContextPtr()));
     }
+  } else if (method == "readWorkspaceRuns" ||
+             method == "readWorkspacePageMemory" ||
+             method == "readWorkspaceEar") {
+    uint32_t revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&NotifiersBindings::ResolveJson,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(args->isolate(), callback)),
+          std::string());
+      if (method == "readWorkspaceRuns") {
+        host_->ReadWorkspaceRuns(revision, std::move(reply));
+      } else if (method == "readWorkspacePageMemory") {
+        host_->ReadWorkspacePageMemory(revision, std::move(reply));
+      } else {
+        host_->ReadWorkspaceEar(revision, std::move(reply));
+      }
+    }
+  } else if (method == "readWorkspaceRunsQuestion") {
+    uint32_t revision;
+    std::string item_id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&item_id) &&
+        args->GetNext(&callback)) {
+      host_->ReadWorkspaceRunsQuestion(
+          revision, item_id,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(
+                  &NotifiersBindings::ResolveJson, weak_factory_.GetWeakPtr(),
+                  v8::Global<v8::Function>(args->isolate(), callback)),
+              std::string()));
+    }
+  } else if (method == "saveWorkspacePageNote") {
+    uint32_t revision;
+    std::string token;
+    std::string text;
+    std::string capture_id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&token) &&
+        args->GetNext(&text) && args->GetNext(&capture_id) &&
+        args->GetNext(&callback)) {
+      host_->SaveWorkspacePageNote(
+          revision, token, text, capture_id,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(
+                  &NotifiersBindings::ResolveBool, weak_factory_.GetWeakPtr(),
+                  v8::Global<v8::Function>(args->isolate(), callback)),
+              false));
+    }
   } else if (method == "validatePageContext") {
     uint32_t revision;
     std::string token;
@@ -229,8 +335,7 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
           revision, token,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(
-                  &NotifiersBindings::ResolvePageValidation,
-                  weak_factory_.GetWeakPtr(),
+                  &NotifiersBindings::ResolveBool, weak_factory_.GetWeakPtr(),
                   v8::Global<v8::Function>(args->isolate(), callback)),
               false));
     }
@@ -257,13 +362,26 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
     }
+  } else if (method == "setRunsAttention") {
+    uint32_t revision;
+    bool active;
+    if (args->GetNext(&revision) && args->GetNext(&active)) {
+      host_->SetRunsAttention(revision, active);
+    }
   } else if (method == "setHitRegions") {
     uint32_t revision;
     std::vector<int32_t> coordinates;
-    if (args->GetNext(&revision) && args->GetNext(&coordinates)) {
-      host_->SetHitRegions(revision, coordinates);
+    bool sheet_backdrop;
+    if (args->GetNext(&revision) && args->GetNext(&coordinates) &&
+        args->GetNext(&sheet_backdrop)) {
+      host_->SetHitRegions(revision, coordinates, sheet_backdrop);
     }
   }
+}
+
+void NotifiersBindings::ResolveJson(v8::Global<v8::Function> reply,
+                                    const std::string& json) {
+  Call(reply, base::Value(json));
 }
 
 void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
@@ -279,6 +397,11 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("presentation", geometry->presentation);
   state.Set("earListening", geometry->ear_listening);
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
+  state.Set("startupPeerExpected", geometry->startup_peer_expected);
+  state.Set("workspaceEarAvailable", geometry->workspace_ear_available);
+  if (geometry->current_run_id) {
+    state.Set("currentRunId", *geometry->current_run_id);
+  }
   switch (geometry->capture_state) {
     case mojom::NotifiersCaptureState::kStopped:
       state.Set("earCapture", "stopped");
@@ -310,9 +433,11 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
 void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
                                        int32_t source_tab,
                                        uint32_t revision,
-                                       mojom::NotifiersExcerptOriginPtr origin) {
+                                       mojom::NotifiersExcerptOriginPtr origin,
+                                       bool require_scoped_drop) {
   auto event = base::DictValue()
-                   .Set("type", "excerptSaved")
+                   .Set("type", require_scoped_drop ? "excerptSaveReceipt"
+                                                   : "excerptSaved")
                    .Set("excerptId", excerpt_id)
                    .Set("sourceTab", source_tab)
                    .Set("revision", static_cast<double>(revision));
@@ -323,7 +448,9 @@ void NotifiersBindings::OnExcerptSaved(const std::string& excerpt_id,
 }
 
 void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
-                                  int32_t anchor_x) {
+                                  int32_t anchor_x,
+                                  uint32_t revision,
+                                  const std::string& pending_item_id) {
   base::DictValue event;
   event.Set("type", "command");
   switch (command) {
@@ -335,6 +462,11 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
       break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");
+      break;
+    case mojom::NotifiersCommand::kOpenRunsItem:
+      event.Set("command", "openRunsItem");
+      event.Set("revision", static_cast<double>(revision));
+      event.Set("pendingItemId", pending_item_id);
       break;
   }
   event.Set("anchorX", anchor_x);
@@ -375,9 +507,9 @@ void NotifiersBindings::ResolvePageContext(
   Call(reply, base::Value(std::move(value)));
 }
 
-void NotifiersBindings::ResolvePageValidation(v8::Global<v8::Function> reply,
-                                              bool current) {
-  Call(reply, base::Value(current));
+void NotifiersBindings::ResolveBool(v8::Global<v8::Function> reply,
+                                    bool value) {
+  Call(reply, base::Value(value));
 }
 
 void NotifiersBindings::Call(v8::Global<v8::Function>& reply,

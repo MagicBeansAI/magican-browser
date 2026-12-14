@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 
+#include <cstdint>
 #include <memory>
 #include <utility>
 
@@ -19,7 +20,9 @@
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
 #include "components/sync/base/passphrase_enums.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync/base/user_selectable_type.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_service_observer.h"
@@ -31,9 +34,11 @@ namespace {
 
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
-// The types the user left on. Passwords, history and PRIORITY_PREFERENCES are
-// not represented here and cannot be selected (design §6, C1's fork rule).
-syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
+// The types the user left on. History also needs explicit opt-in and both
+// encrypted types in the active Nigori policy.
+syncer::UserSelectableTypeSet EnabledUserTypes(
+    const PrefService& prefs,
+    const syncer::SyncUserSettings& settings) {
   syncer::UserSelectableTypeSet types;
   if (prefs.GetBoolean(kSyncBookmarksPref)) {
     types.Put(syncer::UserSelectableType::kBookmarks);
@@ -43,6 +48,11 @@ syncer::UserSelectableTypeSet EnabledUserTypes(const PrefService& prefs) {
   }
   if (prefs.GetBoolean(kSyncPreferencesPref)) {
     types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+      settings.GetAllEncryptedDataTypes().HasAll(
+          syncer::kMagicanEncryptedHistoryTypes)) {
+    types.Put(syncer::UserSelectableType::kHistory);
   }
   return types;
 }
@@ -67,6 +77,12 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     pref_registrar_.Add(kSyncPreferencesPref,
                         base::BindRepeating(&PassphraseGlue::Apply,
                                             base::Unretained(this)));
+    pref_registrar_.Add(
+        kPairedBookmarkJoinPref,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncHistory,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
   PassphraseGlue(const PassphraseGlue&) = delete;
@@ -75,10 +91,17 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
 
   // The key in the Keychain changed (made or joined): load it again.
   void KeyChanged() {
+    ++key_revision_;
+    loading_ = false;
     key_.reset();
     key_absent_ = false;
     decryption_failed_ = false;
     encryption_requested_ = false;
+    Apply();
+  }
+
+  void AllowStagedBookmarkSync(bool allow) {
+    staged_bookmark_sync_ = allow;
     Apply();
   }
 
@@ -102,8 +125,17 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
     const bool decrypted =
         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
         !settings->IsPassphraseRequired();
-    SelectTypes(decrypted ? EnabledUserTypes(*profile_->GetPrefs())
-                          : syncer::UserSelectableTypeSet());
+    const auto& prefs = *profile_->GetPrefs();
+    syncer::UserSelectableTypeSet types;
+    if (decrypted) {
+      const auto& pending = prefs.GetDict(kPairedBookmarkJoinPref);
+      if (pending.empty()) {
+        types = EnabledUserTypes(prefs, *settings);
+      } else if (staged_bookmark_sync_) {
+        types.Put(syncer::UserSelectableType::kBookmarks);
+      }
+    }
+    SelectTypes(types);
 
     if (!key_) {
       LoadKey();
@@ -150,11 +182,15 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
       return;
     }
     loading_ = true;
-    ReadSyncKey(sync_profile_id_, base::BindOnce(&PassphraseGlue::OnKeyLoaded,
-                                                 weak_factory_.GetWeakPtr()));
+    ReadSyncKey(sync_profile_id_,
+                base::BindOnce(&PassphraseGlue::OnKeyLoaded,
+                               weak_factory_.GetWeakPtr(), key_revision_));
   }
 
-  void OnKeyLoaded(std::optional<StoredSyncKey> key) {
+  void OnKeyLoaded(uint64_t revision, std::optional<StoredSyncKey> key) {
+    if (revision != key_revision_) {
+      return;
+    }
     loading_ = false;
     if (!key) {
       key_absent_ = true;
@@ -170,8 +206,10 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
   const std::string sync_profile_id_;
   raw_ptr<syncer::SyncService> service_;
   std::optional<StoredSyncKey> key_;
+  uint64_t key_revision_ = 0;
   bool loading_ = false;
   bool key_absent_ = false;
+  bool staged_bookmark_sync_ = false;
   bool decryption_failed_ = false;
   bool encryption_requested_ = false;
   base::ScopedObservation<syncer::SyncService, syncer::SyncServiceObserver>
@@ -227,6 +265,54 @@ void CreateSyncKey(Profile& profile,
             std::move(reply).Run(std::move(code));
           },
           profile.GetWeakPtr(), SyncKeyToCode(stored.key), std::move(reply)));
+}
+
+void InstallVerifiedPairedSyncKey(Profile& profile,
+                                  std::string_view sync_profile_id,
+                                  const SyncKey& key,
+                                  base::OnceCallback<void(bool)> reply) {
+  ReadSyncKey(
+      std::string(sync_profile_id),
+      base::BindOnce(
+          [](base::WeakPtr<Profile> profile, std::string id, SyncKey key,
+             base::OnceCallback<void(bool)> reply,
+             std::optional<StoredSyncKey> existing) {
+            auto settings =
+                profile ? ReadSyncSettings(*profile->GetPrefs()) : std::nullopt;
+            if (!settings || settings->sync_profile_id != id ||
+                profile->GetPrefs()->GetDict(kPairedBookmarkJoinPref).empty()) {
+              std::move(reply).Run(false);
+              return;
+            }
+            if (existing) {
+              const bool same = existing->key == key;
+              if (same) {
+                NotifyKeyChanged(profile);
+              }
+              std::move(reply).Run(same);
+              return;
+            }
+            WriteSyncKey(
+                id, StoredSyncKey{key, SyncKeyRole::kJoined},
+                /*replace=*/false,
+                base::BindOnce(
+                    [](base::WeakPtr<Profile> profile,
+                       base::OnceCallback<void(bool)> reply, bool stored) {
+                      if (stored) {
+                        NotifyKeyChanged(profile);
+                      }
+                      std::move(reply).Run(stored);
+                    },
+                    profile, std::move(reply)));
+          },
+          profile.GetWeakPtr(), std::string(sync_profile_id), key,
+          std::move(reply)));
+}
+
+void AllowStagedBookmarkSync(Profile& profile, bool allow) {
+  if (PassphraseGlue* glue = GlueFor(profile)) {
+    glue->AllowStagedBookmarkSync(allow);
+  }
 }
 
 void JoinWithSyncCode(Profile& profile,

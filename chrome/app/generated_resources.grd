@@ -750,6 +750,12 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_SEND_FAILED" desc="An accessible announcement when the address bar could not send a Do or Teach prompt.">
           Could not send the prompt.
         </message>
+        <message name="IDS_MAGICAN_TOOLS_PANEL_TITLE" desc="Name of the Magican browser panel where the user opens tools.">
+          Magican tools
+        </message>
+        <message name="IDS_MAGICAN_TOOLS_PANEL_TOOLTIP" desc="Tooltip for the button that opens the Magican tools panel.">
+          Open Magican tools
+        </message>
         <message name="IDS_MAGICAN_THREAD_TITLE" desc="Name of the toolbar button and side panel where the user talks with Magican about what they are looking at. A Thread is a conversation bound to the current tab, selection or task. Magican is the product name.">
           Thread
         </message>
@@ -790,8 +796,14 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_TABS_UNDO" desc="Button reopening the tabs just closed by the user's confirmed Magican request.">
           Undo
         </message>
+        <message name="IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS" desc="Notice shown when a workspace gets a fresh local website sign-in set.">
+          Sign in again on this Mac
+        </message>
         <message name="IDS_MAGICAN_ASK_UNAVAILABLE" desc="Toast shown when the browser composer could not take an Ask action for this page.">
           Couldn’t open Ask for this page. Try again from the page.
+        </message>
+        <message name="IDS_MAGICAN_COMMAND_SEARCH_UNAVAILABLE" desc="Toast shown when workspace search cannot open because the Magican command bar is hidden or still loading.">
+          Workspace search is unavailable. Try again when the bar is ready.
         </message>
         <message name="IDS_MAGICAN_TABS_UNDO_UNAVAILABLE" desc="Toast shown when some recently closed tabs could not be restored.">
           {NUM_TABS, plural,
@@ -923,6 +935,9 @@ are declared in tools/grit/grit_args.gni.
         </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN" desc="Magican: the submenu that holds the per-context Magican actions. Magican is a product name and is not translated.">
           Magican
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_SAVE_PAGE_DROP" desc="Save the current web page to the Magican Drops feed. Drop is the name of a saved item in Magican.">
+          Save as a Drop
         </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE" desc="Magican: the context menu item that summarizes the selected text.">
           Summarize

@@ -200,7 +200,10 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
           return magican::shell::SetPendingApprovalCount(
               static_cast<uint32_t>(count));
         }),
-        base::BindRepeating(&magican::shell::OpenLiveWork));
+        base::BindRepeating(&magican::shell::OpenLiveWork),
+        base::BindRepeating(&magican::shell::OpenOrbTool));
+    magican::helpers::RegisterNotchCompletionBadge(
+        base::BindRepeating(&magican::shell::SetNotchCompletionBadge));
     helper_supervisor_ = magican::helpers::Supervisor::MaybeStart();
   }
 #endif
@@ -208,6 +211,9 @@ void ChromeBrowserMainPartsMac::PostProfileInit(Profile* profile,
 
 void ChromeBrowserMainPartsMac::PostMainMessageLoopRun() {
   helper_supervisor_.reset();
+#if !BUILDFLAG(GOOGLE_CHROME_BRANDING)
+  magican::helpers::RegisterNotchCompletionBadge({});
+#endif
   ChromeBrowserMainPartsPosix::PostMainMessageLoopRun();
 }
 

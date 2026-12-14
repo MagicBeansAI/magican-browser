@@ -79,6 +79,7 @@ source_set("vibedev_project_tabs") {
   ]
   deps = [
     "//base",
+    "//chrome/browser/magican/runtime:core",
     "//chrome/browser/magican/startup",
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui/browser_window",
@@ -119,6 +120,7 @@ source_set("settings_ui") {
     "//chrome/browser:resources",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/apps_owner",
+    "//chrome/browser/magican/browser_ui:vibedev_preview_frame",
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/composer",
     "//chrome/browser/magican/credential",
@@ -154,6 +156,7 @@ source_set("settings_ui") {
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/profiles",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:magican_features",
     "//chrome/common:constants",
@@ -196,6 +199,7 @@ source_set("unit_tests") {
     "//chrome/common:constants",
     "//chrome/common:magican_ui_origin",
     "//components/prefs:test_support",
+    "//components/sync/base",
     "//content/test:test_support",
     "//testing/gtest",
     "//url",

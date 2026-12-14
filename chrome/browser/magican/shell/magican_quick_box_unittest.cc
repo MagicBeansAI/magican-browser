@@ -122,6 +122,21 @@ TEST(MagicanQuickBoxTest, AcceptsPackagedHudDocument) {
       GURL("chrome-untrusted://other-app/hud")));
 }
 
+TEST(MagicanQuickBoxTest, ChoosesDocumentForSurface) {
+  MagicanQuickBox quick_automate(nullptr,
+                                MagicanQuickBox::Surface::kQuickAutomate);
+  EXPECT_FALSE(quick_automate.composer_mode_);
+  const GURL hud = quick_automate.BoxDocumentUrl();
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/hud"), hud);
+  EXPECT_TRUE(MagicanQuickBox::IsHudPath(hud));
+  EXPECT_FALSE(MagicanQuickBox::IsComposerPath(hud));
+
+  MagicanQuickBox standard(nullptr);
+  standard.composer_mode_ = true;
+  EXPECT_TRUE(MagicanQuickBox::IsComposerPath(standard.BoxDocumentUrl()));
+  EXPECT_FALSE(MagicanQuickBox::IsHudPath(standard.BoxDocumentUrl()));
+}
+
 TEST(MagicanQuickBoxTest, PinsPackagedComposerDocument) {
   EXPECT_TRUE(MagicanQuickBox::IsComposerPath(
       GURL("chrome-untrusted://magican-app/composer")));

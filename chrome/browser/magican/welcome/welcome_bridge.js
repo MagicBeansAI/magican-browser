@@ -138,9 +138,20 @@ const voicePreview = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
-    join: Object.freeze({findEngine: () => invoke('findJoinEngine')}),
+    join: Object.freeze({
+      findEngine: () => invoke('findJoinEngine'),
+      checkApproval: () => invoke('checkJoinApproval'),
+    }),
     speech,
     voicePreview,
+    pairedSyncBinding: Object.freeze({
+      read: () => invoke('readPairedSyncOffer'),
+      confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
+      verifyCode: (offerId, code) => invoke('verifyPairedSyncCode', {offerId, code}),
+      applyBookmarks: (offerId, choice) =>
+        invoke('applyPairedBookmarks', {offerId, choice}),
+      restartSync: offerId => invoke('restartPairedSync', {offerId}),
+    }),
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
       const listener = addWebUiListener(

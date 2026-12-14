@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,6 +37,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
@@ -415,11 +417,17 @@ scoped_refptr<ForegroundDocument> FindProbe(
 using ExcerptSavedObservers =
     base::RepeatingCallbackList<void(content::WebContents*, int32_t,
                                      const std::string&,
-                                     const std::optional<gfx::Rect>&)>;
+                                     const std::optional<gfx::Rect>&,
+                                     bool require_scoped_drop)>;
 
 ExcerptSavedObservers& ContextualAssistExcerptObservers() {
   static base::NoDestructor<ExcerptSavedObservers> observers;
   return *observers;
+}
+
+std::map<std::string, base::OnceClosure>& PendingSelectionSaves() {
+  static base::NoDestructor<std::map<std::string, base::OnceClosure>> pending;
+  return *pending;
 }
 
 // `x || null`.
@@ -788,14 +796,76 @@ void NotifyContextualAssistExcerptSaved(
   if (target && target->FailureReason().empty()) {
     ContextualAssistExcerptObservers().Notify(
         target->web_contents(), source.tab_id, excerpt_id,
-        target->CurrentSelectionSource());
+        target->CurrentSelectionSource(), false);
+  }
+}
+
+bool TrackSelectionSaveReceipt(content::RenderFrameHost& frame,
+                               const std::string& capture_id,
+                               const std::string& text) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto& pending = PendingSelectionSaves();
+  constexpr size_t kMaxPendingSelectionSaves = 16;
+  if (pending.size() >= kMaxPendingSelectionSaves) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetController().GetPendingEntry()) {
+    return false;
+  }
+  auto target = PinForegroundDocument(
+      tabs::TabInterface::MaybeGetFromContents(contents), &frame);
+  if (!target.has_value() || !(*target)->FailureReason().empty()) {
+    return false;
+  }
+  (*target)->RecordSelectionSource(
+      base::DictValue().Set("state", "selection").Set("contextText", text));
+  constexpr auto kReceiptLifetime = base::Seconds(15);
+  auto complete = base::BindOnce(
+      [](scoped_refptr<ForegroundDocument> target,
+         const std::string& capture_id, base::TimeTicks expires) {
+        if (base::TimeTicks::Now() >= expires ||
+            !target->FailureReason().empty()) {
+          return;
+        }
+        auto* contents = target->web_contents();
+        if (contents->GetController().GetPendingEntry()) {
+          return;
+        }
+        ContextualAssistExcerptObservers().Notify(
+            contents, target->snapshot().identity.tab_id, "excerpt:" + capture_id,
+            target->CurrentSelectionSource(), true);
+      },
+      std::move(*target), capture_id,
+      base::TimeTicks::Now() + kReceiptLifetime);
+  const bool inserted =
+      pending.try_emplace(capture_id, std::move(complete)).second;
+  if (inserted) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](const std::string& capture_id) {
+              PendingSelectionSaves().erase(capture_id);
+            },
+            capture_id),
+        kReceiptLifetime);
+  }
+  return inserted;
+}
+
+void CompleteSelectionSaveReceipt(const std::string& capture_id) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  auto receipt = PendingSelectionSaves().extract(capture_id);
+  if (!receipt.empty()) {
+    std::move(receipt.mapped()).Run();
   }
 }
 
 base::CallbackListSubscription ObserveContextualAssistExcerptSaves(
     base::RepeatingCallback<void(content::WebContents*, int32_t,
                                  const std::string&,
-                                 const std::optional<gfx::Rect>&)> observer) {
+                                 const std::optional<gfx::Rect>&,
+                                 bool require_scoped_drop)> observer) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   return ContextualAssistExcerptObservers().Add(std::move(observer));
 }

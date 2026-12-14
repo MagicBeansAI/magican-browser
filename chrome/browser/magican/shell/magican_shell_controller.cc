@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
 #include <algorithm>
@@ -558,6 +559,8 @@ void MagicanShellController::OnProfileWillBeDestroyed(Profile* profile) {
 
 void MagicanShellController::OnStatusIconClicked() {
 #if BUILDFLAG(IS_MAC)
+  magican::helpers::RetireNotchCompletionBadge();
+  SetNotchCompletionBadge(false);
   const uint64_t generation = app_open_generation_;
   if (!quick_box_ ||
       !quick_box_->Toggle(base::BindOnce(
@@ -693,6 +696,14 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(
           &MagicanShellController::OnIncognitoAvailabilityChanged,
           base::Unretained(this)));
+#if BUILDFLAG(IS_MAC)
+  if (profile->GetPrefs()->FindPreference(theme::kThemeMotionPref)) {
+    profile_pref_registrar_.Add(
+        theme::kThemeMotionPref,
+        base::BindRepeating(&MagicanShellController::ApplyPendingApprovalCount,
+                            base::Unretained(this)));
+  }
+#endif
   // Keep the profile (and the box's page) loaded with every window closed.
   profile_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
       profile, ProfileKeepAliveOrigin::kMagicanShell);
@@ -933,6 +944,7 @@ void MagicanShellController::Stop() {
   magican::host::SetAndroidObservationOpener({});
   // A new profile must wait for its own first count before showing a badge.
   pending_approval_count_ = 0;
+  notch_completion_badge_ = false;
 #endif
 #if BUILDFLAG(IS_LINUX)
   // They hold the profile, which goes with this Stop().
@@ -956,6 +968,7 @@ void MagicanShellController::Stop() {
   hotkey_registrar_.reset();
 #if BUILDFLAG(IS_MAC)
   composer_shortcut_note_ = nullptr;
+  orb_quick_automate_box_.reset();
 #endif
   if (quick_box_) {
     quick_box_->Hide();
@@ -1161,6 +1174,16 @@ void MagicanShellController::OnTrayMenuClosed() {
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::SetNotchCompletionBadge(bool visible) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (visible && (!profile_ || !status_icon_)) return;
+  if (notch_completion_badge_ == visible) return;
+  notch_completion_badge_ = visible;
+  ApplyPendingApprovalCount();
+}
+#endif
+
 void MagicanShellController::ApplyPendingApprovalCount() {
   if (!status_icon_) {
     return;
@@ -1170,9 +1193,26 @@ void MagicanShellController::ApplyPendingApprovalCount() {
   // SetTitle as a badge.
   status_icon_->SetImage(TrayIconImage(pending_approval_count_));
 #else
+#if BUILDFLAG(IS_MAC)
+  const auto level = motion::MotionLevelFor(profile_ ? profile_->GetPrefs() : nullptr);
+  const bool show_completion = pending_approval_count_ == 0 && notch_completion_badge_;
+  status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
+  status_icon_->SetAttentionBadge(pending_approval_count_ > 0,
+                                  level != motion::Level::kStill);
+  status_icon_->SetCompletionBadge(show_completion,
+      level == motion::Level::kStill ? 0.0 : 0.42,
+      level == motion::Level::kFull);
+#else
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
 #endif
+#endif
+#if BUILDFLAG(IS_MAC)
+  status_icon_->SetToolTip(pending_approval_count_ == 0 && notch_completion_badge_
+                               ? u"Magican: run finished"
+                               : TrayToolTip(pending_approval_count_));
+#else
   status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
+#endif
 }
 
 void MagicanShellController::ShowQuickBox() {
@@ -1755,6 +1795,27 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
   return true;
 }
 
+#if BUILDFLAG(IS_MAC)
+bool MagicanShellController::OpenOrbTool(helpers::DesktopOrbTool tool) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!profile_ || !profile_->IsRegularProfile() ||
+      profile_->IsOffTheRecord()) {
+    return false;
+  }
+  switch (tool) {
+    case helpers::DesktopOrbTool::kAssist:
+      return false;
+    case helpers::DesktopOrbTool::kQuickAutomate:
+      if (!orb_quick_automate_box_) {
+        orb_quick_automate_box_ = std::make_unique<MagicanQuickBox>(
+            profile_.get(), MagicanQuickBox::Surface::kQuickAutomate);
+      }
+      return orb_quick_automate_box_->Show();
+  }
+  NOTREACHED();
+}
+#endif
+
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
                                                      std::string_view path,
                                                      Profile* launch_profile) {
@@ -1873,6 +1934,13 @@ bool OpenLiveWork(std::string_view item_id) {
   return controller && controller->OpenLiveWork(item_id);
 }
 
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool) {
+  auto* controller = GetShellController();
+  return controller && controller->OpenOrbTool(tool);
+}
+#endif
+
 bool CanOpenNotchRuns(const Profile* launch_profile) {
   auto* controller = GetShellController();
   return controller && controller->CanOpenNotchRuns(launch_profile);
@@ -1892,6 +1960,15 @@ bool SetPendingApprovalCount(uint32_t count) {
   controller->SetPendingApprovalCount(count);
   return true;
 }
+
+#if BUILDFLAG(IS_MAC)
+bool SetNotchCompletionBadge(bool visible) {
+  auto* controller = GetShellController();
+  if (!controller) return false;
+  controller->SetNotchCompletionBadge(visible);
+  return true;
+}
+#endif
 
 bool OpenAttentionDeepLink(const GURL& url, Profile* launch_profile) {
   const std::optional<std::string> path = AppPathFromDeepLink(url);

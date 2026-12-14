@@ -98,11 +98,8 @@ source_set("impl") {
     deps += [
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/startup",
+      "//chrome/common:magican_features",
     ]
-
-    if (is_mac) {
-      deps += [ "//chrome/common:magican_features" ]
-    }
 
     if (enable_dice_support) {
       sources += [
@@ -210,6 +207,7 @@ source_set("unit_tests") {
       "//chrome/browser/sync",
       "//chrome/browser/ui:ui_features",
       "//chrome/browser/ui/startup",
+      "//chrome/common:magican_features",
       "//components/signin/public/base",
       "//components/signin/public/identity_manager",
       "//components/signin/public/identity_manager:test_support",

@@ -18,6 +18,8 @@
 #include "base/metrics/user_metrics_action.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/animation/browser_animation_controller.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
@@ -68,10 +70,14 @@
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/display/screen.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
+#include "ui/gfx/animation/tween.h"
 #include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/transform.h"
+#include "ui/views/animation/animation_builder.h"
 #include "ui/views/controls/button/label_button.h"
 #include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/resize_area.h"
@@ -197,6 +203,13 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
       *this, *browser_view,
       /*primary_color=*/CustomCornersBackground::FrameTheme(),
       /*corner_color=*/CustomCornersBackground::ToolbarTheme()));
+  background()->AsA<CustomCornersBackground>()->SetOutline({
+      .color = {.color = kColorMagicanFrameLine, .opacity = 1.0f},
+      .top = true,
+      .leading = true,
+      .bottom = true,
+      .trailing = true,
+  });
 
   shadow_frame_ = AddChildView(ShadowFrameView::CreateForExpandOnHover());
   shadow_frame_->SetProperty(views::kViewIgnoredByLayoutKey, true);
@@ -310,8 +323,101 @@ void VerticalTabStripRegionView::SetMagicanTabOverviewAction(
 }
 
 void VerticalTabStripRegionView::SetMagicanTabOverviewVisible(bool visible) {
-  if (magican_tab_overview_button_) {
-    magican_tab_overview_button_->SetVisible(visible);
+  auto* button = magican_tab_overview_button_.get();
+  if (!button || magican_tab_overview_requested_ == visible) {
+    return;
+  }
+
+  const bool reversing_exit = visible && button->IsDrawn();
+  magican_tab_overview_requested_ = visible;
+  if (button->layer()) {
+    button->layer()->GetAnimator()->AbortAllAnimations();
+  }
+
+  // The Overview control is added by Work or Power. Keep the tabs available
+  // in Lite and stop accepting Overview input as soon as its exit starts.
+  namespace motion = magican::motion;
+  const auto level =
+      motion::MotionLevelFor(browser_view()->GetProfile()->GetPrefs());
+  const bool animate =
+      level != motion::Level::kStill &&
+      (visible ? content_area_view_->IsDrawn() : button->IsDrawn());
+  if (!animate) {
+    button->SetVisible(visible);
+    button->SetEnabled(visible);
+    if (auto* layer = button->layer()) {
+      layer->SetTransform(gfx::Transform());
+      layer->SetOpacity(1.f);
+    }
+    return;
+  }
+
+  if (!button->layer()) {
+    button->SetPaintToLayer();
+    button->layer()->SetFillsBoundsOpaquely(false);
+  }
+  const bool calm = level == motion::Level::kCalm;
+  const int distance = calm ? motion::kRisePremium : motion::kRise;
+  if (!visible) {
+    const bool had_focus = button->HasFocus();
+    button->SetEnabled(false);
+    if (had_focus) {
+      if (auto* focus_manager = button->GetFocusManager();
+          focus_manager && button->HasFocus()) {
+        focus_manager->AdvanceFocus(/*reverse=*/false);
+      }
+    }
+    auto finish = [](base::WeakPtr<VerticalTabStripRegionView> view) {
+      if (view && !view->magican_tab_overview_requested_) {
+        view->magican_tab_overview_button_->SetVisible(false);
+      }
+    };
+    gfx::Transform exit;
+    exit.Translate(0, -distance);
+    views::AnimationBuilder builder;
+    builder.OnEnded(base::BindOnce(finish, weak_factory_.GetWeakPtr()))
+        .OnAborted(base::BindOnce(finish, weak_factory_.GetWeakPtr()))
+        .Once()
+        .SetDuration(base::Milliseconds(220))
+        .SetTransform(button, exit, gfx::Tween::FAST_OUT_LINEAR_IN)
+        .SetOpacity(button, 0.f, gfx::Tween::FAST_OUT_LINEAR_IN);
+    return;
+  }
+
+  button->SetEnabled(true);
+  button->SetVisible(true);
+  if (!reversing_exit) {
+    gfx::Transform start;
+    start.Translate(0, -distance);
+    button->layer()->SetTransform(start);
+    button->layer()->SetOpacity(0.f);
+  }
+  views::AnimationBuilder builder;
+  auto* block = &builder.Once();
+  if (calm || reversing_exit) {
+    block->SetDuration(motion::kDurBase)
+        .SetTransform(button, gfx::Transform(), gfx::Tween::EASE_OUT_3)
+        .SetOpacity(button, 1.f, gfx::Tween::EASE_OUT_3);
+    return;
+  }
+
+  // The design's --spring-gentle stops, with the starting pose set above.
+  constexpr motion::LinearStop kGentleStops[] = {
+      {0.08, 0.12}, {0.20, 0.45}, {0.34, 0.80},
+      {0.48, 0.97}, {0.62, 1.01}, {1.00, 1.00},
+  };
+  base::TimeDelta elapsed;
+  for (const auto& stop : kGentleStops) {
+    const auto end = motion::kDurSlow * stop.x;
+    gfx::Transform pose;
+    pose.Translate(0, distance * (stop.y - 1));
+    block->SetDuration(end - elapsed)
+        .SetTransform(button, pose)
+        .SetOpacity(button, std::min(1.0, stop.y));
+    elapsed = end;
+    if (end < motion::kDurSlow) {
+      block = &block->Then();
+    }
   }
 }
 

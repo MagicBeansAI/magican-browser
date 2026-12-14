@@ -87,17 +87,22 @@ void ExternalProcessImporterHost::StartImportSettings(
     // Passwords need the user's consent, expressed by a password session
     // bound to exactly this source and target. Otherwise they are not read.
     DropPasswordsUnlessSessionBound();
-    // Import again: read only what is newer than the last import into this
-    // profile.
-    std::optional<importer::ChromiumImportLedgerEntry> ledger =
-        importer::ReadChromiumImportLedgerEntry(
-            *target_profile->GetPrefs(),
-            importer::MakeChromiumImportSourceKey(source_profile_.browser_id,
-                                                  source_profile_.profile_dir));
-    source_profile_.bookmarks_watermark =
-        ledger ? ledger->bookmarks_watermark : base::Time();
-    source_profile_.history_watermark =
-        ledger ? ledger->history_watermark : base::Time();
+    if (require_complete_chromium_copy_) {
+      source_profile_.bookmarks_watermark = base::Time();
+      source_profile_.history_watermark = base::Time();
+    } else {
+      // Import again: read only what is newer than the last import into this
+      // profile.
+      std::optional<importer::ChromiumImportLedgerEntry> ledger =
+          importer::ReadChromiumImportLedgerEntry(
+              *target_profile->GetPrefs(),
+              importer::MakeChromiumImportSourceKey(
+                  source_profile_.browser_id, source_profile_.profile_dir));
+      source_profile_.bookmarks_watermark =
+          ledger ? ledger->bookmarks_watermark : base::Time();
+      source_profile_.history_watermark =
+          ledger ? ledger->history_watermark : base::Time();
+    }
   }
 
   if (!CheckForFirefoxLock(source_profile)) {
@@ -180,11 +185,16 @@ void ExternalProcessImporterHost::NotifyImportItemFailed(
   }
 }
 
-void ExternalProcessImporterHost::NotifyImportEnded() {
+void ExternalProcessImporterHost::NotifyImportEnded(bool complete) {
   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M161);
   firefox_lock_.reset();
-  if (observer_)
+  if (require_complete_chromium_copy_ && !complete) {
+    NotifyImportItemFailed(user_data_importer::HISTORY,
+                           importer::ImportItemError::kSourceUnreadable);
+  }
+  if (observer_) {
     observer_->ImportEnded();
+  }
   delete this;
 }
 

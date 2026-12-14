@@ -62,6 +62,8 @@ class MagicanNotifiersView : public views::WebView,
                    bool presentation);
   void InvalidatePage();
   void SetStartupPublishersSuspended(bool suspended);
+  void SetStartupPeerExpected(bool expected);
+  void SetDisplayedRunId(const std::string& id);
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
@@ -85,25 +87,37 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
+  void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
+  enum class RunsAttentionSource { kProfile, kVerifiedWorkspace };
+  bool SetRunsAttention(
+      const content::RenderFrameHost& frame,
+      uint32_t revision,
+      bool active,
+      RunsAttentionSource source = RunsAttentionSource::kProfile);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
   uint32_t revision() const { return revision_; }
   mojom::NotifiersGeometryPtr GetGeometry() const;
   base::CallbackListSubscription ObserveGeometry(base::RepeatingClosure cb);
-  base::CallbackListSubscription ObserveCommands(
-      base::RepeatingCallback<void(mojom::NotifiersCommand, int)> cb);
-  bool SendCommand(mojom::NotifiersCommand command, int anchor_x = 0);
+  using CommandCallback = base::RepeatingCallback<void(
+      mojom::NotifiersCommand, int, uint32_t, const std::string&)>;
+  base::CallbackListSubscription ObserveCommands(CommandCallback cb);
+  bool SendCommand(mojom::NotifiersCommand command,
+                   int anchor_x = 0,
+                   const std::string& pending_item_id = {});
   base::CallbackListSubscription ObserveExcerptSaves(
       base::RepeatingCallback<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)> cb);
+                                   const std::optional<gfx::Point>&, bool)> cb);
   void NotifyExcerptSaved(
       const std::string& excerpt_id,
       int32_t source_tab,
-      const std::optional<gfx::Rect>& selection_screen_bounds);
+      const std::optional<gfx::Rect>& selection_screen_bounds,
+      bool require_scoped_drop);
   bool SetHitRegions(const content::RenderFrameHost& frame,
                      uint32_t revision,
-                     base::span<const gfx::Rect> regions);
+                     base::span<const gfx::Rect> regions,
+                     bool sheet_backdrop = false);
 
  private:
   friend class MagicanNotifiersViewTestApi;
@@ -126,6 +140,8 @@ class MagicanNotifiersView : public views::WebView,
 
   const bool profile_publishers_allowed_;
   bool startup_publishers_suspended_ = false;
+  bool startup_peer_expected_ = false;
+  std::string displayed_run_id_;
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
@@ -137,17 +153,20 @@ class MagicanNotifiersView : public views::WebView,
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
+  bool sheet_backdrop_ = false;
   views::ViewTracker return_focus_;
   std::unique_ptr<PointerMonitor> pointer_monitor_;
   base::RepeatingCallback<bool()> open_reader_;
   base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
+  base::RepeatingCallback<void(bool)> runs_attention_;
   base::RepeatingClosureList geometry_observers_;
-  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int)>
+  base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
+                                   const std::string&)>
       command_observers_;
   base::RepeatingCallbackList<void(const std::string&, int32_t, uint32_t,
-                                   const std::optional<gfx::Point>&)>
+                                   const std::optional<gfx::Point>&, bool)>
       excerpt_save_observers_;
   base::circular_deque<std::string> recent_excerpt_saves_;
   base::WeakPtrFactory<MagicanNotifiersView> weak_factory_{this};

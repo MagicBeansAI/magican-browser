@@ -409,6 +409,16 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
   return added;
 }
 
+void ProfileWriter::CommitImportedBookmarks(
+    base::OnceCallback<void(bool)> done) {
+  auto* model = BookmarkModelFactory::GetForBrowserContext(profile_);
+  if (!model) {
+    std::move(done).Run(false);
+    return;
+  }
+  model->CommitUserBookmarkWrites(std::move(done));
+}
+
 void ProfileWriter::RecordChromiumImport(
     const std::string& source_key,
     const importer::ChromiumImportRunSummary& run) {

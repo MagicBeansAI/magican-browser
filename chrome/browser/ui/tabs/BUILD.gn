@@ -1044,6 +1044,12 @@ if (!is_android) {
       "//ui/events:events_base",
       "//url",
     ]
+    if (is_mac || is_linux) {
+      deps += [
+        "//chrome/browser/magican/purposes",
+        "//components/split_tabs",
+      ]
+    }
   }
 
   source_set("interactive_ui_tests") {

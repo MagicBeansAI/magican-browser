@@ -81,6 +81,8 @@ class ConnectRouteOperation {
   const std::optional<ConnectRouteSelection> selection_;
   Done done_;
   std::optional<ConnectRouteSettings> settings_;
+  // The initial tunnel read pins an installed callback through confirmation.
+  bool require_google_callback_ = false;
   std::array<std::string, 3> health_;
   HealthReply health_reply_;
   std::unique_ptr<network::SimpleURLLoader> loader_;

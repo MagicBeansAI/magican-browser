@@ -1741,6 +1741,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 #if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanWorkspaceProfiles);
   registry->RegisterDictionaryPref(prefs::kMagicanLegacyWorkspaceImports);
+  registry->RegisterDictionaryPref(prefs::kMagicanSignInMigrationCompletions);
 #endif
   autofill::prefs::RegisterLocalStatePrefs(registry);
   breadcrumbs::RegisterPrefs(registry);
@@ -2558,6 +2559,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
   tabs::RegisterProfilePrefs(registry);
   registry->RegisterIntegerPref(prefs::kMagicanLeftLoomWidth, 262);
   registry->RegisterBooleanPref(prefs::kMagicanComposerAtTop, false);
+  registry->RegisterBooleanPref(prefs::kMagicanPageTextOptIn, false);
 #if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanComposerPanelOffset);
 #endif

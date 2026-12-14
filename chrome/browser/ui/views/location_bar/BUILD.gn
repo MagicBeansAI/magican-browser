@@ -123,6 +123,7 @@ source_set("impl") {
         "//chrome/app:generated_resources_grit",
         "//chrome/browser/magican/composer",
         "//chrome/browser/magican/drop_lite",
+        "//chrome/browser/magican/menus",
         "//chrome/browser/ui:browser_commands",
         "//chrome/browser/ui/actions:actions_headers",
         "//chrome/browser/ui/tabs:tab_strip",
@@ -142,6 +143,8 @@ source_set("impl") {
 
     if (is_mac) {
       deps += [
+        "//chrome/browser/magican/startup",
+        "//chrome/browser/magican/thread_binding",
         "//chrome/common",
         "//chrome/common:magican_features",
       ]
@@ -168,6 +171,7 @@ source_set("impl") {
       "//chrome/browser/glic",
       "//chrome/browser/history_embeddings",
       "//chrome/browser/magican/common:no_ai_tab",
+      "//chrome/browser/magican/menus",
       "//chrome/browser/page_info",
       "//chrome/browser/search_engines",
       "//chrome/browser/sharing_hub",

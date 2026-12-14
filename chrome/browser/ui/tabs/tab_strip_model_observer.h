@@ -81,6 +81,8 @@ class TabStripModelChange {
     raw_ptr<tabs::TabInterface> tab = nullptr;
     raw_ptr<content::WebContents> contents = nullptr;
     int index;
+    // A fresh Magican-owned tab, rather than a transferred tab or collection.
+    bool magican_arrival = false;
 
     void WriteIntoTrace(perfetto::TracedValue context) const;
   };

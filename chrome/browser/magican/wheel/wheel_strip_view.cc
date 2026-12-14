@@ -95,6 +95,7 @@ class WheelStripView::PositionView : public views::LabelButton {
  public:
   explicit PositionView(PressedCallback callback)
       : views::LabelButton(std::move(callback)), settle_(this) {
+    UseWheelHandoffClock(settle_);
     SetBorder(
         views::CreateEmptyBorder(gfx::Insets::TLBR(0, kTrackWidth + 8, 0, 4)));
     SetVisible(false);
@@ -297,6 +298,7 @@ END_METADATA
 WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this), settle_(this) {
   SetID(kWheelStripViewId);
+  UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
   SetPaintToLayer();
   layer()->SetFillsBoundsOpaquely(false);
@@ -396,6 +398,10 @@ std::u16string WheelStripView::ActionLabel() const {
       return u"Resume";
     case WheelStripAction::kReview:
       return u"Review";
+    case WheelStripAction::kOpenReview:
+      return u"Open approval";
+    case WheelStripAction::kOpenRuns:
+      return u"Show in Runs";
     case WheelStripAction::kNone:
       return std::u16string();
   }

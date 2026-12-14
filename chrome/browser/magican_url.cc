@@ -115,4 +115,23 @@ bool IsPlainMagicanFeedTabUrl(const GURL& url) {
   return !url.has_query() && !url.has_ref() && IsMagicanFeedTabUrl(url);
 }
 
+std::string KeptDropIdFromConversationId(std::string_view conversation_id) {
+  constexpr std::string_view kPrefix = "drop:";
+  if (!conversation_id.starts_with(kPrefix) ||
+      conversation_id.size() == kPrefix.size()) {
+    return {};
+  }
+  return std::string(conversation_id.substr(kPrefix.size()));
+}
+
+GURL MagicanFeedDropUrl(std::string_view drop_id) {
+  if (drop_id.empty()) {
+    return GURL();
+  }
+  // /home is the Feed's /feed alias, so the public spelling is magican://feed.
+  return GURL(base::StrCat(
+      {kMagicanScheme, "://feed?view=drops&feed_item=",
+       base::EscapeQueryParamValue(drop_id, /*use_plus=*/true)}));
+}
+
 }  // namespace chrome

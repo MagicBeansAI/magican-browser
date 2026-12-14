@@ -35,7 +35,11 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
       (magican_deck_timer_.IsRunning() &&
        magican_deck_duration_ != duration)) {
     magican_deck_from_ = MagicanDeckHeightAt(now);
+    const bool toggled = (magican_deck_target_ != 0) != (target != 0);
     magican_deck_target_ = target;
+    if (toggled) {
+      OnMagicanDeckToggled();
+    }
     magican_deck_duration_ = duration;
     magican_deck_started_ = now;
     if (duration.is_positive()) {

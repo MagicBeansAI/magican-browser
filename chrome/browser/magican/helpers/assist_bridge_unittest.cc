@@ -131,9 +131,18 @@ class AssistBridgeTest : public testing::Test {
   bool issue_receipt_ = false;
 
  private:
-  AssistFetch Connect() {
-    return base::BindRepeating(&AssistBridgeTest::Fetch,
-                               base::Unretained(this));
+  AssistConnection Connect() {
+    AssistFetch fetch = base::BindRepeating(&AssistBridgeTest::Fetch,
+                                            base::Unretained(this));
+    AssistStream stream = base::BindRepeating(
+        [](AssistFetch fetch, std::string_view path, base::DictValue body,
+           AssistDraftDelta) {
+          EXPECT_EQ("/api/magician/v2/contextual-writing/actions/stream", path);
+          return fetch.Run("/api/magician/v2/contextual-writing/actions",
+                           std::move(body));
+        },
+        fetch);
+    return {std::move(fetch), std::move(stream)};
   }
 
   std::optional<base::DictValue> Fetch(std::string_view path,

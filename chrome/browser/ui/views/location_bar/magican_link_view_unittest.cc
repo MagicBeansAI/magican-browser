@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/rect.h"
 
 namespace magican {
 namespace {
@@ -114,13 +115,82 @@ TEST(MagicanLinkView, NarrowRowKeepsEveryControlAndElidesTheHostLast) {
   const int space = kAdornments + 50 + 2 * kLinkViewInset;
   const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, DesignRow(),
                                           /*host_width=*/100,
-                                          /*path_width=*/300);
+                                          /*path_width=*/300,
+                                          /*minimum_host_width=*/50);
   EXPECT_EQ(row.host_width, 50);
   EXPECT_EQ(row.path_width, 0);
   for (size_t i = 0; i < row.controls.size(); ++i) {
     EXPECT_EQ(row.controls[i].width, i == 4 ? 50 : kIcon) << i;
   }
   EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+}
+
+TEST(MagicanLinkView, ToolbarMinimumMatchesTheCapsuleReservation) {
+  const auto controls = DesignRow();
+  const int space = LinkViewMinimumWidth(controls);
+  const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, controls,
+                                          /*host_width=*/200,
+                                          /*path_width=*/300,
+                                          kLinkViewHostFloor);
+  EXPECT_EQ(row.host_width, kLinkViewHostFloor);
+  EXPECT_EQ(row.path_width, 0);
+  EXPECT_EQ(row.controls.back().width, kIcon);
+  EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+  EXPECT_EQ(row.rules.size(), 2u);
+}
+
+TEST(MagicanLinkView, NarrowGapsKeepLongHostCentredWithPageActions) {
+  const auto controls = DesignRow();
+  const int space = LinkViewMinimumWidth(controls);
+  const int page_axis = space / 2;
+  constexpr int kFullHost = kLinkViewHostFloor + 6 * 2;
+  const LinkViewRow row =
+      PlanLinkViewRow(0, space, page_axis, controls, kFullHost,
+                      /*path_width=*/300, kLinkViewHostFloor);
+  EXPECT_EQ(row.capsule.x + row.capsule.width / 2, page_axis);
+  EXPECT_EQ(row.host_width, kFullHost);
+  EXPECT_EQ(row.path_width, 0);
+  ASSERT_EQ(row.controls.size(), 7u);
+  EXPECT_EQ(row.controls[4].width, kFullHost);
+  EXPECT_EQ(row.controls[5].x - row.controls[4].right(), 2);
+  EXPECT_EQ(row.controls[6].width, kIcon);
+  EXPECT_EQ(row.controls[6].right(), row.capsule.right() - kLinkViewInset);
+}
+
+TEST(MagicanLinkView, ShortfallUsesGapsBeforeLosingHostOrActions) {
+  const auto controls = DesignRow();
+  const int shortfall = 6 * kLinkViewGap;
+  const int space = LinkViewMinimumWidth(controls) - shortfall;
+  const LinkViewRow row = PlanLinkViewRow(0, space, space / 2, controls,
+                                          /*host_width=*/200,
+                                          /*path_width=*/300,
+                                          kLinkViewHostFloor);
+  EXPECT_EQ(row.host_width, kLinkViewHostFloor);
+  EXPECT_EQ(row.path_width, 0);
+  EXPECT_EQ(row.controls.back().width, kIcon);
+  EXPECT_EQ(row.controls.back().right(), space - kLinkViewInset);
+  EXPECT_TRUE(row.rules.empty());
+}
+
+TEST(MagicanLinkView, AsymmetricCapsuleUsesOnlyEnoughSpaceForTheFullHost) {
+  constexpr int kSpace = 600;
+  constexpr int kPageAxis = 380;
+  constexpr int kFullHost = 320;
+  constexpr int kFullHostMinimum = 6 * kIcon + kFullHost + 2 * kLinkViewInset;
+  ASSERT_GT(kFullHostMinimum, 2 * (kSpace - kPageAxis));
+
+  const LinkViewRow row =
+      PlanLinkViewRow(0, kSpace, kPageAxis, DesignRow(), kFullHost,
+                      /*path_width=*/300, kLinkViewHostFloor);
+
+  EXPECT_EQ(row.capsule,
+            (LinkViewSpan{kSpace - kFullHostMinimum, kFullHostMinimum}));
+  EXPECT_EQ(row.host_width, kFullHost);
+  EXPECT_EQ(row.path_width, 0);
+  ASSERT_EQ(row.controls.size(), 7u);
+  for (size_t i = 0; i < row.controls.size(); ++i) {
+    EXPECT_EQ(row.controls[i].width, i == 4 ? kFullHost : kIcon) << i;
+  }
 }
 
 TEST(MagicanLinkView, RulesOnlyBetweenGroupsThatAreShown) {
@@ -136,6 +206,27 @@ TEST(MagicanLinkView, HostWidthNeverExceedsTheAddress) {
   EXPECT_EQ(LinkViewHostWidth(200, 100), 100);
   EXPECT_EQ(LinkViewHostWidth(60, 100), 60);
   EXPECT_EQ(LinkViewHostWidth(-4, 100), 0);
+}
+
+TEST(MagicanLinkView, PaintMatchesTheDesignCapsule) {
+  // tabs-two-kinds.html rule 7: 32% edge, 6% halo, 30% glow, 4px halo.
+  EXPECT_FLOAT_EQ(kLinkViewEdgeAccent, 0.32f);
+  EXPECT_EQ(kLinkViewHaloWidth, 4);
+  EXPECT_NEAR(kLinkViewHaloAlpha / 255.0, 0.06, 0.005);
+  EXPECT_NEAR(kLinkViewGlowAlpha / 255.0, 0.30, 0.005);
+}
+
+TEST(MagicanLinkView, GlowBlursAShapeShrunkByTheNegativeSpread) {
+  const gfx::Rect capsule(100, 3, 400, 34);
+  EXPECT_EQ(LinkViewGlowShape(capsule), gfx::Rect(110, 13, 380, 14));
+  EXPECT_EQ(LinkViewGlowRadius(17), 7);
+  // Smaller than the spread: an empty shape, never a negative one.
+  EXPECT_TRUE(LinkViewGlowShape(gfx::Rect(0, 0, 12, 12)).IsEmpty());
+  EXPECT_EQ(LinkViewGlowRadius(6), 0);
+  // The shape stays under the capsule even after the glow's offset.
+  gfx::Rect offset = LinkViewGlowShape(capsule);
+  offset.Offset(0, kLinkViewGlowOffsetY);
+  EXPECT_TRUE(capsule.Contains(offset));
 }
 
 }  // namespace

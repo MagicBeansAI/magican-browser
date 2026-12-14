@@ -1231,6 +1231,11 @@ inline constexpr char kMagicanLeftLoomWidth[] = "magican.left_loom_width";
 inline constexpr char kMagicanComposerAtTop[] = "magican.composer_at_top";
 inline constexpr char kMagicanComposerPanelOffset[] =
     "magican.composer_panel_offset";
+// Device-local, per-profile opt-in (default off, never synced) for handing the
+// front page's visible text to the local engine, only to fingerprint it for
+// the page-key rules (learned noise and moved-page suggestion). The browser
+// reads it before every page-text read; it is never sent anywhere.
+inline constexpr char kMagicanPageTextOptIn[] = "magican.page_text.opt_in";
 
 // Boolean determining the side the side panel will be appear on (left / right).
 // True when the side panel is aligned to the right.

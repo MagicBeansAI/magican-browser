@@ -25,6 +25,7 @@
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/fake_profile_manager.h"
 #include "chrome/test/base/testing_browser_process.h"
@@ -92,11 +93,31 @@ class ProfilePickerTest : public testing::Test {
 };
 
 TEST_F(ProfilePickerTest, ShouldShowAtLaunchMultipleProfilesDefault) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(chrome::features::kMagicanWorkspaces);
   testing_profile_manager().CreateTestingProfile("profile1");
   testing_profile_manager().CreateTestingProfile("profile2");
   ASSERT_TRUE(
       local_state().GetBoolean(prefs::kBrowserShowProfilePickerOnStartup));
 
+  EXPECT_EQ(ProfilePicker::GetStartupMode(),
+            StartupProfileMode::kProfilePicker);
+}
+
+TEST_F(ProfilePickerTest, WorkspacesBypassesPickerForMultipleProfiles) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndEnableFeature(chrome::features::kMagicanWorkspaces);
+  testing_profile_manager().CreateTestingProfile("profile1");
+  testing_profile_manager().CreateTestingProfile("profile2");
+  ASSERT_TRUE(
+      local_state().GetBoolean(prefs::kBrowserShowProfilePickerOnStartup));
+
+  EXPECT_EQ(ProfilePicker::GetStartupMode(),
+            StartupProfileMode::kBrowserWindow);
+
+  local_state().SetInteger(
+      prefs::kBrowserProfilePickerAvailabilityOnStartup,
+      static_cast<int>(ProfilePicker::AvailabilityOnStartup::kForced));
   EXPECT_EQ(ProfilePicker::GetStartupMode(),
             StartupProfileMode::kProfilePicker);
 }

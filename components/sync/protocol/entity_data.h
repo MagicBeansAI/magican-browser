@@ -5,6 +5,7 @@
 #ifndef COMPONENTS_SYNC_PROTOCOL_ENTITY_DATA_H_
 #define COMPONENTS_SYNC_PROTOCOL_ENTITY_DATA_H_
 
+#include <cstdint>
 #include <iosfwd>
 #include <memory>
 #include <optional>
@@ -39,6 +40,10 @@ struct EntityData {
   // that represents a new entity this field might be either empty or contain
   // a temporary client sync ID.
   std::string id;
+
+  // The hub's exact version of a successfully decrypted History update.
+  // Left empty for local data and for other data types.
+  std::optional<int64_t> encrypted_history_version;
 
   // A hash based on the client tag and data type.
   // Used for various map lookups. Should always be available for all data types

@@ -76,6 +76,7 @@ source_set("menus") {
   ]
 
   if (is_mac) {
+    deps += [ "//chrome/browser/magican/startup" ]
     sources += [
       "contextual_assist_focus_mac.h",
       "contextual_assist_focus_mac.mm",
@@ -101,6 +102,12 @@ source_set("menus") {
       "//chrome/browser/magican/settings:core",
       "//chrome/common:magican_features",
     ]
+    # page_text_route.h names credential::ApiOrigin in its public header.
+    public_deps += [ "//chrome/browser/magican/credential:core" ]
+    sources += [
+      "page_text_route.cc",
+      "page_text_route.h",
+    ]
   }
 }
 
@@ -124,8 +131,12 @@ source_set("unit_tests") {
   ]
 
   if (is_mac || is_linux) {
-    sources += [ "menus_everyday_magic_unittest.cc" ]
+    sources += [
+      "menus_everyday_magic_unittest.cc",
+      "page_text_route_unittest.cc",
+    ]
     deps += [
+      "//chrome/browser/magican/credential:core",
       "//chrome/browser/magican/everyday_magic:enabled",
       "//chrome/common:constants",
       "//components/prefs",
