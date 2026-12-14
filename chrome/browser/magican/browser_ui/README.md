@@ -104,6 +104,10 @@ can play without providing playback signals.
 
 ### Consented per-tab audio capture
 
+The Wheel strip names Magican when the current run pauses for the person to
+sign in. The handoff copy points to the current tab and the existing Attention
+confirmation without assigning the wheel to either actor.
+
 On macOS, the active tab's native capture strip shows **Meeting notes** once
 the engine accepts the capture and returns its meeting thread. The action
 offers that thread to the packaged window's Quick Chat. The offer pins the
