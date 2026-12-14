@@ -22,7 +22,6 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
-#include "base/supports_user_data.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -74,8 +73,7 @@ namespace magican::em {
 // app-host Off reaches this broker. Only projected selection results for
 // admitted dispatches leave the stream parser.
 // UI thread. Workspace windows use separate transport, pages, and events.
-class EmProfileService : public base::SupportsUserData::Data,
-                         public base::RefCounted<EmProfileService>,
+class EmProfileService : public base::RefCounted<EmProfileService>,
                          public network::SimpleURLLoaderStreamConsumer {
  public:
   static EmProfileService* Get(Profile* profile);

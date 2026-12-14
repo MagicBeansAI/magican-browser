@@ -12,6 +12,7 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/supports_user_data.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/common/automation_link.h"
@@ -117,6 +118,17 @@ const void* ServiceKey() {
   return &kKey;
 }
 
+class PersonalBrokerOwner : public base::SupportsUserData::Data {
+ public:
+  explicit PersonalBrokerOwner(scoped_refptr<EmProfileService> broker)
+      : broker_(std::move(broker)) {}
+
+  EmProfileService* get() const { return broker_.get(); }
+
+ private:
+  scoped_refptr<EmProfileService> broker_;
+};
+
 std::vector<std::string> HostsFromPref(const PrefService* prefs,
                                        const char* name) {
   std::vector<std::string> hosts;
@@ -220,16 +232,15 @@ EmProfileService* EmProfileService::Get(Profile* profile) {
       IsAutomationProfile(profile)) {
     return nullptr;
   }
-  if (auto* existing = static_cast<EmProfileService*>(
+  if (auto* existing = static_cast<PersonalBrokerOwner*>(
           profile->GetUserData(ServiceKey()))) {
-    return existing;
+    return existing->get();
   }
-  // The constructor is private. make_unique runs inside std and cannot see it.
-  std::unique_ptr<EmProfileService> created(new EmProfileService(profile));
-  EmProfileService* raw = created.get();
-  profile->SetUserData(ServiceKey(), std::move(created));
-  raw->Start();
-  return raw;
+  auto created = base::WrapRefCounted(new EmProfileService(profile));
+  profile->SetUserData(ServiceKey(),
+                       std::make_unique<PersonalBrokerOwner>(created));
+  created->Start();
+  return created.get();
 }
 
 #if BUILDFLAG(IS_MAC)
