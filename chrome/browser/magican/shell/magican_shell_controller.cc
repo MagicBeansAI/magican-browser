@@ -83,6 +83,7 @@
 #include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/runtime/update_scheduler.h"
+#include "chrome/browser/ui/cocoa/dock_attention.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
@@ -632,13 +633,25 @@ void MagicanShellController::SetPendingApprovalCount(uint32_t raw_count) {
   if (count == pending_approval_count_) {
     return;
   }
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
   const int previous_count = pending_approval_count_;
 #endif
   pending_approval_count_ = count;
   ApplyPendingApprovalCount();
 #if BUILDFLAG(IS_LINUX)
   ApplyNotification(previous_count);
+#endif
+#if BUILDFLAG(IS_MAC)
+  // BM26 Path A: the first pending approval is "a run needs you". Request
+  // Dock attention once for the transition while Magican is not frontmost;
+  // a higher count is another ask on the same waiting run(s) and must not
+  // re-request. Clearing the count cancels a request activation never
+  // fulfilled.
+  if (previous_count == 0 && count > 0) {
+    chrome::MagicanRequestDockAttention();
+  } else if (previous_count > 0 && count == 0) {
+    chrome::MagicanCancelDockAttention();
+  }
 #endif
 }
 

@@ -33,10 +33,13 @@
 // Indicates the amount of progress made of the download. Ranges from [0..1].
 - (void)setProgress:(float)progress;
 
-// Does not start the orb cycle. A visible inactive process is also a
-// command-line or background launch, and macOS does not report a Dock
-// bounce. The resting icon stays.
-- (void)noteLaunchBounce;
+// Starts the 1.2 s orb and line cycle for a Dock bounce our own code
+// requested as an attention moment (a run needs you while Magican is not
+// frontmost). The star and the tile stay still. A retrigger while the
+// cycle runs restarts its window. Stops when the app becomes active, when
+// the app is hidden, after the bounce cap, or when reduced motion turns
+// on; the resting icon then stays.
+- (void)noteAttentionBounce;
 
 @end
 

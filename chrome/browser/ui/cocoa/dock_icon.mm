@@ -15,6 +15,7 @@
 #include "base/check_op.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/time/time.h"
+#include "chrome/browser/ui/cocoa/dock_attention.h"
 #include "content/public/browser/browser_thread.h"
 #include "ui/gfx/scoped_ns_graphics_context_save_gstate_mac.h"
 
@@ -399,6 +400,10 @@ NSImage* DockLayerImage(int resource_id) {
   BOOL _forceUpdate;
 
   NSTimer* _bounceTimer;
+
+  // If true, the activation and reduced-motion attention-bounce observers
+  // are registered.
+  BOOL _bounceWatching;
 }
 
 + (DockIcon*)sharedDockIcon {
@@ -426,6 +431,16 @@ NSImage* DockLayerImage(int resource_id) {
 
 - (void)dealloc {
   [_bounceTimer invalidate];
+  if (_bounceWatching) {
+    [NSNotificationCenter.defaultCenter
+        removeObserver:self
+                  name:NSApplicationDidBecomeActiveNotification
+                object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        removeObserver:self
+                  name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+                object:nil];
+  }
   [NSWorkspace.sharedWorkspace.notificationCenter
       removeObserver:self
                 name:kIconAppearanceConfigurationDidChangeNotification
@@ -520,9 +535,75 @@ NSImage* DockLayerImage(int resource_id) {
   }
 }
 
-- (void)noteLaunchBounce {
-  // A visible inactive process is also a command-line or background launch.
-  // macOS does not report a Dock bounce, so the resting icon stays.
+- (void)noteAttentionBounce {
+  // The caller requested the system bounce one moment ago; the app may
+  // have activated since. Reduced motion keeps the resting icon: the
+  // system bounce is outside the app's control, only the inner motion
+  // stops.
+  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    return;
+  }
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (!view) {
+    return;
+  }
+  if (!_bounceWatching) {
+    _bounceWatching = YES;
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(bounceShouldStop:)
+               name:NSApplicationDidBecomeActiveNotification
+             object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserver:self
+           selector:@selector(bounceMotionChanged:)
+               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+             object:nil];
+  }
+  // A retrigger while the cycle runs restarts its window.
+  view.bounceStart = NSDate.timeIntervalSinceReferenceDate;
+  if (!_bounceTimer) {
+    _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
+                                           target:self
+                                         selector:@selector(bounceTick)
+                                         userInfo:nil
+                                          repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:_bounceTimer forMode:NSRunLoopCommonModes];
+  }
+  [NSApp.dockTile display];
 }
 
 @end
+
+namespace chrome {
+
+namespace {
+
+// The outstanding NSInformationalRequest id, 0 when none. An informational
+// request bounces once and stays cancellable until activation, so an id
+// left here only means the waiting state has not cleared yet.
+NSInteger g_dock_attention_request = 0;
+
+}  // namespace
+
+void MagicanRequestDockAttention() {
+  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden ||
+      g_dock_attention_request != 0) {
+    return;
+  }
+  g_dock_attention_request =
+      [NSApp requestUserAttention:NSInformationalRequest];
+  [[DockIcon sharedDockIcon] noteAttentionBounce];
+}
+
+void MagicanCancelDockAttention() {
+  if (!NSThread.isMainThread || g_dock_attention_request == 0) {
+    return;
+  }
+  [NSApp cancelUserAttentionRequest:g_dock_attention_request];
+  g_dock_attention_request = 0;
+}
+
+}  // namespace chrome
