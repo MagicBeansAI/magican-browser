@@ -721,10 +721,10 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   }
 
   const bool revision_changed = entry->snapshot.driver != driver ||
+                                entry->snapshot.peer_name != peer_name ||
                                 entry->run_epoch != epoch ||
                                 (driver && invalidate_revision);
-  if (!revision_changed && entry->snapshot.resume_pending == resume_pending &&
-      entry->snapshot.peer_name == peer_name) {
+  if (!revision_changed && entry->snapshot.resume_pending == resume_pending) {
     return;
   }
   if (entry->run_epoch != epoch) {

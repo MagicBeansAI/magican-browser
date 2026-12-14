@@ -11,8 +11,9 @@ The verified owner control session can read a peer target pin with
 The browser returns string-valued `navigationId` and `wheelRevision` for
 that exact visible, owned target while the run names that peer. A sample
 must echo both pins with normalized viewport fractions `x` and `y` in
-[0, 1). The browser paints the peer colour for 600 ms. Painting rechecks the
-live primary document and Wheel revision.
+[0, 1). The browser paints the peer name and colour for 600 ms. A peer change
+invalidates the pin while the Wheel stays peer-driven. Painting rechecks
+the live primary document, peer and Wheel revision.
 
 Only a producer that has verified the peer and matched its sample to that
 exact run and document may use this control seam. It is not a pointer input

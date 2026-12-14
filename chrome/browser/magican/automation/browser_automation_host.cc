@@ -1062,9 +1062,14 @@ std::optional<base::DictValue> BrowserAutomationHost::PeerPointer(
       *x < 0 || *x >= 1 || *y < 0 || *y >= 1) {
     return std::nullopt;
   }
-  PublishPeerPagePointer(contents, PeerPagePointer{
-      frame->GetWeakDocumentPtr(), frame->GetNavigationId(), snapshot.revision,
-      gfx::PointF(static_cast<float>(*x), static_cast<float>(*y))});
+  PublishPeerPagePointer(
+      contents,
+      PeerPagePointer{.document = frame->GetWeakDocumentPtr(),
+                      .navigation_id = frame->GetNavigationId(),
+                      .wheel_revision = snapshot.revision,
+                      .peer_name = snapshot.peer_name,
+                      .viewport_fraction = gfx::PointF(
+                          static_cast<float>(*x), static_cast<float>(*y))});
   return result;
 }
 

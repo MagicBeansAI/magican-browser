@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
@@ -38,13 +39,13 @@ using AutomationPageMarkObserver =
 base::CallbackListSubscription ObserveAutomationPageMarks(
     AutomationPageMarkObserver observer);
 
-
 // Read-only browser-chrome projection. The view validates the document and
 // Wheel revision again when painting. No pointer event is forwarded to content.
 struct PeerPagePointer {
   content::WeakDocumentPtr document;
   int64_t navigation_id;
   uint64_t wheel_revision;
+  std::string peer_name;
   gfx::PointF viewport_fraction;
 };
 using PeerPagePointerObserver =

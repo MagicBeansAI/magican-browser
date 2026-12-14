@@ -175,8 +175,10 @@ class MagicanPageMarksView : public views::View,
       SchedulePaint();
       return;
     }
-    if (peer_pointer_ && (snapshot.driver != magican::wheel::WheelDriver::kPeer ||
-                          peer_pointer_->wheel_revision != snapshot.revision)) {
+    if (peer_pointer_ &&
+        (snapshot.driver != magican::wheel::WheelDriver::kPeer ||
+         peer_pointer_->wheel_revision != snapshot.revision ||
+         peer_pointer_->peer_name != snapshot.peer_name)) {
       ClearPeerPointer();
     }
     if (wheel_driver_ == snapshot.driver) return;
@@ -241,18 +243,34 @@ class MagicanPageMarksView : public views::View,
     const auto snapshot =
         magican::wheel::ReadWheelState(tab->GetHandle().raw_value());
     if (snapshot.driver != magican::wheel::WheelDriver::kPeer ||
-        snapshot.revision != peer_pointer_->wheel_revision) {
+        snapshot.revision != peer_pointer_->wheel_revision ||
+        snapshot.peer_name != peer_pointer_->peer_name) {
       return;
     }
     const auto fraction = peer_pointer_->viewport_fraction;
+    const gfx::PointF point(fraction.x() * width(), fraction.y() * height());
+    const SkColor color = colors.GetColor(
+        magican::wheel::DriverHueColorId(magican::wheel::WheelDriver::kPeer));
     cc::PaintFlags paint;
     paint.setAntiAlias(true);
-    paint.setColor(colors.GetColor(
-        magican::wheel::DriverHueColorId(magican::wheel::WheelDriver::kPeer)));
+    paint.setColor(color);
     paint.setStyle(cc::PaintFlags::kStroke_Style);
     paint.setStrokeWidth(3.f);
-    canvas->DrawCircle(gfx::PointF(fraction.x() * width(), fraction.y() * height()),
-                       11.f, paint);
+    canvas->DrawCircle(point, 11.f, paint);
+
+    const std::u16string label = base::UTF8ToUTF16(snapshot.peer_name);
+    const gfx::FontList font;
+    const gfx::Point badge_origin = gfx::ToRoundedPoint(point);
+    gfx::Rect badge(badge_origin.x() + 14, badge_origin.y() + 17,
+                    gfx::Canvas::GetStringWidth(label, font) + 12,
+                    font.GetHeight() + 6);
+    badge.AdjustToFit(GetLocalBounds());
+    paint.setStyle(cc::PaintFlags::kFill_Style);
+    canvas->DrawRoundRect(badge, 6, paint);
+    badge.Inset(gfx::Insets::VH(0, 6));
+    canvas->DrawStringRectWithFlags(
+        label, font, color_utils::GetColorWithMaxContrast(color), badge,
+        gfx::Canvas::TEXT_ALIGN_CENTER);
   }
 
   void OnMark(content::WebContents* source,
