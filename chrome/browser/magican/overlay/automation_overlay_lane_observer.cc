@@ -277,10 +277,12 @@ void AutomationOverlayLaneObserver::UpdateTab(
             weak_factory_.GetWeakPtr(), tab));
   }
   if (status && AllowsAgentEffects(snapshot)) {
-    std::string cursor_name;
-    if (status->lane == lane) {
-      base::TruncateUTF8ToByteSize(lane, 48, &cursor_name);
-    }
+    // The lane identifier is an opaque routing key. Only the admitted peer
+    // display name identifies a person; without one, keep the localized
+    // Magican cursor tag on its own.
+    const std::string cursor_name = status->lane == lane && status->peer
+                                        ? *status->peer
+                                        : std::string();
     AutomationOverlayController::GetOrCreateForWebContents(contents)->Update(
         ToOverlayState(*status), std::move(cursor_name));
   } else if (auto* controller = FindController(contents)) {
