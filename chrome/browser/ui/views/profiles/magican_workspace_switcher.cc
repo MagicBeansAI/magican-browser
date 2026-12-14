@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -28,6 +30,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
@@ -114,6 +117,31 @@ bool IsSameRosterOwner(const WorkspaceRoster& enrolled,
          enrolled.login_scope.principal == roster.login_scope.principal &&
          enrolled.engine == roster.engine &&
          enrolled.route_revision == roster.route_revision;
+}
+
+// Focus belongs to the latest accepted switch. Window creation, which may
+// already be waiting on a profile or session, can still finish in the
+// background. Re-selecting the exact same target reuses the pending launch.
+struct WorkspaceFocusTarget {
+  base::FilePath login_owner;
+  std::string principal;
+  GURL engine;
+  uint64_t route_revision;
+  std::string workspace;
+  std::string sign_in_set;
+  std::string generation;
+
+  bool operator==(const WorkspaceFocusTarget&) const = default;
+};
+
+struct WorkspaceFocusState {
+  base::UnguessableToken latest_shortcut;
+  std::optional<WorkspaceFocusTarget> target;
+};
+
+WorkspaceFocusState& GetWorkspaceFocusState() {
+  static base::NoDestructor<WorkspaceFocusState> state;
+  return *state;
 }
 
 using TargetKey = std::pair<std::string, std::string>;
@@ -222,7 +250,8 @@ bool IsVerifiedPersonalWindow(BrowserWindowInterface& browser,
 
 bool FocusOpenWorkspace(const WorkspaceRoster& roster,
                         const WorkspaceRow& target,
-                        bool allow_profile_window = false) {
+                        bool allow_profile_window = false,
+                        bool activate = true) {
   // A normal window can already own Personal through the verified profile
   // grant. Other workspaces and pending restores require a window credential.
   const bool allow_personal = allow_profile_window &&
@@ -258,8 +287,10 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
   if (!candidate) {
     return false;
   }
-  candidate->GetWindow()->Show();
-  candidate->GetWindow()->Activate();
+  if (activate) {
+    candidate->GetWindow()->Show();
+    candidate->GetWindow()->Activate();
+  }
   return true;
 }
 
@@ -572,7 +603,8 @@ void CreateWorkspaceWindow(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     base::ScopedClosureRunner finish,
     bool new_sign_in_set = false,
-    base::OnceCallback<bool(BrowserWindowInterface*)> prepare = {}) {
+    base::OnceCallback<bool(BrowserWindowInterface*)> prepare = {},
+    base::RepeatingCallback<bool()> should_activate = {}) {
   BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
   params.should_trigger_session_restore = false;
   params.magican_workspace_restore_hint = std::move(workspace_hint);
@@ -598,6 +630,7 @@ void CreateWorkspaceWindow(
              base::UnguessableToken key, base::ScopedClosureRunner finish,
              bool new_sign_in_set,
              base::OnceCallback<bool(BrowserWindowInterface*)> prepare,
+             base::RepeatingCallback<bool()> should_activate,
              BrowserWindowInterface* browser) {
             const bool has_session = !key.is_empty();
             auto issued = has_session && browser
@@ -643,6 +676,10 @@ void CreateWorkspaceWindow(
               chrome::AddTabAt(browser, GURL("about:blank"), -1,
                                /*foreground=*/true);
             }
+            if (should_activate && !should_activate.Run()) {
+              browser->GetWindow()->ShowInactive();
+              return;
+            }
             browser->GetWindow()->Show();
             browser->GetWindow()->Activate();
             if (new_sign_in_set && issued && issued->current()) {
@@ -654,8 +691,8 @@ void CreateWorkspaceWindow(
           },
           source ? source->GetWeakPtr()
                  : base::WeakPtr<BrowserWindowInterface>(),
-          !source, key, std::move(finish), new_sign_in_set,
-          std::move(prepare)));
+          !source, key, std::move(finish), new_sign_in_set, std::move(prepare),
+          std::move(should_activate)));
 }
 
 // The sync profile the engine bound to this fresh sign-in set, if exactly one.
@@ -753,6 +790,7 @@ void FinishWorkspaceLaunch(
     base::FilePath target_path,
     base::ScopedClosureRunner finish,
     bool new_sign_in_set,
+    base::RepeatingCallback<bool()> should_activate,
     scoped_refptr<startup::WorkspaceWindowSession> session,
     std::string fresh_sync_profile_id) {
   if (!source || source->IsDeleteScheduled() || !session ||
@@ -764,14 +802,18 @@ void FinishWorkspaceLaunch(
       g_browser_process->profile_manager()->GetProfileByPath(target_path);
   if (!MatchesCurrentWorkspaceProfile(profile, session->roster(),
                                       session->workspace()) ||
-      FocusOpenWorkspace(session->roster(), session->workspace())) {
+      FocusOpenWorkspace(
+          session->roster(), session->workspace(),
+          /*allow_profile_window=*/false,
+          /*activate=*/!should_activate || should_activate.Run())) {
     return;
   }
   if (new_sign_in_set) {
     StageFreshSetSync(*profile, fresh_sync_profile_id);
   }
   CreateWorkspaceWindow(source.get(), *profile, std::string(),
-                        std::move(session), std::move(finish), new_sign_in_set);
+                        std::move(session), std::move(finish), new_sign_in_set,
+                        /*prepare=*/{}, std::move(should_activate));
 }
 
 void FinishNewWorkspaceWindow(
@@ -802,6 +844,7 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
                     base::FilePath expected_path,
                     base::ScopedClosureRunner finish,
                     bool new_sign_in_set,
+                    base::RepeatingCallback<bool()> should_activate,
                     Profile* profile) {
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
@@ -817,8 +860,9 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
        base::TaskPriority::USER_VISIBLE},
       base::BindOnce(
           [](WorkspaceRoster roster, std::string workspace_id,
-             bool resolve_sync_profile) -> std::pair<
-              scoped_refptr<startup::WorkspaceWindowSession>, std::string> {
+             bool resolve_sync_profile)
+              -> std::pair<scoped_refptr<startup::WorkspaceWindowSession>,
+                           std::string> {
             auto session = startup::MintWorkspaceWindowSession(
                 std::move(roster), workspace_id);
             std::string sync_profile_id;
@@ -829,7 +873,8 @@ void OnProfileReady(base::WeakPtr<BrowserWindowInterface> source,
           },
           std::move(roster), std::move(workspace_id), new_sign_in_set),
       base::BindOnce(&FinishWorkspaceLaunch, source, std::move(expected_path),
-                     std::move(finish), new_sign_in_set));
+                     std::move(finish), new_sign_in_set,
+                     std::move(should_activate)));
 }
 
 void NotifySignInProfileReady(const std::string& key, Profile* profile) {
@@ -880,10 +925,12 @@ void StoreNewSignInProfile(std::string key,
       std::move(key), std::move(path)));
 }
 
-void ResolveSignInProfile(BrowserWindowInterface& source,
-                          WorkspaceRoster roster,
-                          WorkspaceRow target,
-                          base::ScopedClosureRunner finish) {
+void ResolveSignInProfile(
+    BrowserWindowInterface& source,
+    WorkspaceRoster roster,
+    WorkspaceRow target,
+    base::ScopedClosureRunner finish,
+    base::RepeatingCallback<bool()> should_activate = {}) {
   if (!g_browser_process || !g_browser_process->local_state()) {
     return;
   }
@@ -902,14 +949,16 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
     creating_profile->second.push_back(base::BindOnce(
         [](base::WeakPtr<BrowserWindowInterface> source, WorkspaceRoster roster,
            std::string workspace_id, base::ScopedClosureRunner finish,
-           Profile* profile) {
+           base::RepeatingCallback<bool()> should_activate, Profile* profile) {
           if (profile) {
             OnProfileReady(source, std::move(roster), std::move(workspace_id),
                            profile->GetPath(), std::move(finish),
-                           /*new_sign_in_set=*/true, profile);
+                           /*new_sign_in_set=*/true, std::move(should_activate),
+                           profile);
           }
         },
-        source.GetWeakPtr(), std::move(roster), target.id, std::move(finish)));
+        source.GetWeakPtr(), std::move(roster), target.id, std::move(finish),
+        std::move(should_activate)));
     return;
   }
   base::FilePath path;
@@ -949,9 +998,9 @@ void ResolveSignInProfile(BrowserWindowInterface& source,
     return;
   }
   const auto source_window = source.GetWeakPtr();
-  auto callback =
-      base::BindOnce(&OnProfileReady, source_window, std::move(roster),
-                     target.id, path, std::move(finish), creating);
+  auto callback = base::BindOnce(
+      &OnProfileReady, source_window, std::move(roster), target.id, path,
+      std::move(finish), creating, std::move(should_activate));
   if (creating) {
     PendingSignInProfiles()[key].push_back(std::move(callback));
     manager->CreateProfileAsync(
@@ -1822,6 +1871,16 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   if (auto* init = BrowserInitState::From(&source)) {
     init->ClearWorkspaceShortcut();
   }
+  WorkspaceFocusTarget focus_target{roster.login_owner.path,
+                                    roster.login_scope.principal,
+                                    roster.engine,
+                                    roster.route_revision,
+                                    row->id,
+                                    row->sign_in_set,
+                                    row->generation};
+  auto& focus = GetWorkspaceFocusState();
+  focus.latest_shortcut = {};
+  focus.target = focus_target;
   if (FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
     return;
   }
@@ -1833,7 +1892,12 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   ResolveSignInProfile(
       source, std::move(roster), std::move(target),
       base::ScopedClosureRunner(base::BindOnce(
-          [](TargetKey key) { PendingTargets().erase(key); }, key)));
+          [](TargetKey key) { PendingTargets().erase(key); }, key)),
+      base::BindRepeating(
+          [](const WorkspaceFocusTarget& target) {
+            return GetWorkspaceFocusState().target == target;
+          },
+          std::move(focus_target)));
 }
 
 std::optional<startup::AuthorizedWorkspaceDetach> AuthorizeWorkspaceDetach(
@@ -2036,6 +2100,8 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
     return false;
   }
   if (!accelerator.IsRepeat()) {
+    const auto shortcut = init->BeginWorkspaceShortcut();
+    GetWorkspaceFocusState().latest_shortcut = shortcut;
     ReadWorkspaceMenu(
         browser,
         base::BindOnce(
@@ -2046,13 +2112,14 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                   window ? BrowserInitState::From(window.get()) : nullptr;
               if (!current_init ||
                   !current_init->IsCurrentWorkspaceShortcut(shortcut) ||
+                  GetWorkspaceFocusState().latest_shortcut != shortcut ||
                   !roster || index >= roster->rows.size()) {
                 return;
               }
               std::string id = roster->rows[index].id;
               ActivateWorkspace(*window, std::move(*roster), std::move(id));
             },
-            browser.GetWeakPtr(), init->BeginWorkspaceShortcut(),
+            browser.GetWeakPtr(), shortcut,
             static_cast<size_t>(key - ui::VKEY_1)));
   }
   return true;
