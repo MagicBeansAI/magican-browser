@@ -68,11 +68,11 @@ constexpr float kCompactDiamondHalf = 3.25f;
 // A host narrower than this paints no compact form.
 constexpr int kMinCompactHostWidth = 8;
 
-// Run finished (LaneRing.svelte drawCompletion): the ring closes over one
-// handoff duration, and the check starts half way through it and draws over
-// another.
-constexpr double kDoneCheckStart = 0.5;
-constexpr double kDoneDrawSpan = 1 + kDoneCheckStart;
+// Run finished fits one --dur-handoff frame (motion-and-delight.html, "Run
+// finished": "len: frame --dur-handoff"). Its demo's proportions: the ring
+// closes over 500 of 800 ms, and the check draws from 450 ms to the end.
+constexpr double kDoneRingEnd = 0.625;
+constexpr double kDoneCheckStart = 0.5625;
 // The badge check's length: (-2, 0) to (-0.5, 1.5) to (2.5, -1.5).
 constexpr float kDoneCheckLength = 6.37f;
 
@@ -207,8 +207,8 @@ void WheelChipView::PaintTabOwnership(gfx::Canvas& canvas,
   const bool owned = tab.IsMagicanOwned();
   const bool done = owned && tab.IsMagicanTabFinished() && !driver_;
   // Run finished: 1 once settled. The ring closes, then the check draws.
-  const float ring = done ? DoneDrawPhase(0) : 1.0f;
-  const float check = done ? DoneDrawPhase(kDoneCheckStart) : 1.0f;
+  const float ring = done ? DoneDrawPhase(0, kDoneRingEnd) : 1.0f;
+  const float check = done ? DoneDrawPhase(kDoneCheckStart, 1) : 1.0f;
   const SkColor agent_hue =
       colors.GetColor(DriverHueColorId(WheelDriver::kMagican));
   const SkColor done_hue = colors.GetColor(kColorMagicanDriverDone);
@@ -410,10 +410,10 @@ void WheelChipView::SetTab(tabs::TabInterface* tab) {
 }
 
 void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
+  const bool was_done = IsDone();
   if (driver == driver_) {
     return;
   }
-  const bool was_done = IsDone();
   const int progress = HandoverProgress();
   handover_.Stop();
   const base::TimeDelta duration = HandoffDuration();
@@ -467,21 +467,21 @@ void WheelChipView::UpdateDoneDraw(bool was_done, bool animate) {
     done_draw_.Stop();
     return;
   }
-  const base::TimeDelta duration = HandoffDuration() * 3 / 2;
+  const base::TimeDelta duration = HandoffDuration();
   // Once per edge, only where it can be seen, and never for Still.
-  if (was_done || !animate || !duration.is_positive() || !CanAnimateHalo()) {
+  if (was_done || !animate || !duration.is_positive() || !CanDrawDone()) {
     return;
   }
   done_draw_.SetDuration(duration);
   done_draw_.Start();
 }
 
-float WheelChipView::DoneDrawPhase(double start) const {
+float WheelChipView::DoneDrawPhase(double start, double end) const {
   if (!done_draw_.is_animating()) {
     return 1.0f;
   }
   const double t = std::clamp(
-      done_draw_.GetCurrentValue() * kDoneDrawSpan - start, 0.0, 1.0);
+      (done_draw_.GetCurrentValue() - start) / (end - start), 0.0, 1.0);
   return static_cast<float>(motion::EaseSettle(t));
 }
 
@@ -677,8 +677,9 @@ void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
     return;
   }
   if (animation == &done_draw_) {
-    // Still came on, or the tab went out of sight: paint Done settled.
-    if (!HandoffDuration().is_positive() || !CanAnimateHalo()) {
+    // Still came on, or the tab went out of sight (hidden, scrolled or
+    // clipped out of the strip, its window off screen): paint Done settled.
+    if (!HandoffDuration().is_positive() || !CanDrawDone()) {
       done_draw_.Stop();
     }
     // The ring and the check are painted by the tab.
@@ -769,6 +770,12 @@ bool WheelChipView::CanAnimateHalo() const {
   return widget && host && host->IsDrawn() &&
          host->width() >= kMinCompactHostWidth && widget->IsVisibleOnScreen() &&
          !widget->IsMinimized() && !(occlusion_ && occlusion_->IsOccluded());
+}
+
+bool WheelChipView::CanDrawDone() const {
+  // IsDrawn() stays true for a tab scrolled or clipped out of the strip's
+  // viewport; its visible bounds do not.
+  return CanAnimateHalo() && !parent()->GetVisibleBounds().IsEmpty();
 }
 
 int WheelChipView::HandoverProgress() const {

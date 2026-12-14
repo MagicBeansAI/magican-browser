@@ -11,6 +11,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -80,6 +81,7 @@
 #include "ui/views/controls/label.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/test/mock_activation_controller.h"
+#include "ui/views/view_utils.h"
 #include "ui/views/widget/widget_utils.h"
 
 class TestWebContentsObserver : public content::WebContentsObserver {
@@ -999,7 +1001,8 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipNamesPurposeUnlessNeedsYou) {
 
 // motion-and-delight.html "Run finished": a seen finish closes the ring in
 // Done blue and draws the check once. A tab that arrives Done, a saved Still,
-// and a new driver paint Done, or the driver, without the draw.
+// a new driver, and a tab clipped out of the strip paint Done, or the driver,
+// without the draw.
 class TabViewRunFinishedTest : public TabViewTest {
  public:
   void SetMotion(const char* level) {
@@ -1027,6 +1030,27 @@ class TabViewRunFinishedTest : public TabViewTest {
 
   const magican::wheel::WheelChipView* chip() const {
     return tab_view_->GetWheelChipForTesting();
+  }
+
+  // The chip is a direct child of its tab, which hosts its draw.
+  magican::wheel::WheelChipView* MutableChip() {
+    for (views::View* child : tab_view_->children()) {
+      if (auto* found =
+              views::AsViewClass<magican::wheel::WheelChipView>(child)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+
+  // Moves the tab below its container, where a scrolled strip's viewport
+  // clips it: it stays IsDrawn() in a window on screen, but none of it can
+  // be seen.
+  void ClipOutOfStrip() {
+    tab_view_->SetY(tab_view_->parent()->height() + tab_view_->height());
+    ASSERT_TRUE(tab_view_->IsDrawn());
+    ASSERT_TRUE(tab_view_->GetWidget()->IsVisibleOnScreen());
+    ASSERT_TRUE(tab_view_->GetVisibleBounds().IsEmpty());
   }
 
  protected:
@@ -1089,6 +1113,42 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, NewDriverEndsTheDraw) {
   data.wheel_driver.reset();
   tab_view_->SetDataForTesting(data);
   EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedTabDoesNotDraw) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  ASSERT_NO_FATAL_FAILURE(ClipOutOfStrip());
+
+  // Its finish is not seen, so it paints Done settled.
+  tab->MarkMagicanTabFinished(true);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedMidDrawSkipsToDone) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  tab->MarkMagicanTabFinished(true);
+  ASSERT_TRUE(chip()->IsDrawingDoneForTesting());
+
+  magican::wheel::WheelChipView* mutable_chip = MutableChip();
+  ASSERT_TRUE(mutable_chip);
+  gfx::AnimationTestApi draw(mutable_chip->GetDoneDrawForTesting());
+  const base::TimeTicks start = base::TimeTicks::Now();
+  draw.SetStartTime(start);
+  // A frame the tab can be seen in keeps drawing.
+  draw.Step(start + base::Milliseconds(16));
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+
+  // Scrolled out mid-draw: the next frame skips to Done settled instead of
+  // finishing the draw unseen.
+  ASSERT_NO_FATAL_FAILURE(ClipOutOfStrip());
+  draw.Step(start + base::Milliseconds(32));
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
 }
 
 class TaggedDebuggerClient : public content::TestDevToolsProtocolClient {

@@ -107,15 +107,18 @@ class TabTrayButton : public views::LabelButton {
 //
 // Run finished (motion-and-delight.html, "Run finished"; LaneRing.svelte's
 // drawCompletion): when a seen owned tab turns Done, from its finish or from
-// its last driver clearing, the favicon ring closes in Done blue from the top
-// over kDurHandoff on --ease-settle, and the outline fades to Done blue with
-// it. Half way through the ring, the badge fades in and its check draws over
-// another kDurHandoff. It plays once per edge: a tab that arrives Done (attach,
-// restore) or a repeat notification paints Done settled. Full and Calm play
-// it; Still and OS reduced motion with no saved level paint Done at once. It
-// starts only while the tab can be seen, and settles if the tab is hidden,
-// its window leaves the screen, or Still comes on. A new driver ends it, and
-// the driver's hue wins. Only stroke sweep, stroke dash and opacity change.
+// its last driver clearing, it plays inside one kDurHandoff frame on
+// --ease-settle: the favicon ring closes in Done blue from the top, and the
+// outline fades to Done blue with it, over the first 5/8; the badge fades in
+// and its check draws from 9/16 to the end. It plays once per edge: a tab
+// that arrives Done (attach, restore) or a repeat notification paints Done
+// settled. Full and Calm play it; Still and OS reduced motion with no saved
+// level paint Done at once. It starts only while the tab can be seen: drawn,
+// with a non-empty visible rect inside the strip's viewport, its window on
+// screen. If the tab is hidden, scrolled or clipped out of the strip, or its
+// window leaves the screen, or Still comes on, it skips to Done settled; it
+// does not resume when the tab comes back. A new driver ends it, and the
+// driver's hue wins. Only stroke sweep, stroke dash and opacity change.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -151,6 +154,7 @@ class WheelChipView : public views::View,
   // paints it settled.
   void SetFinished(bool finished, bool animate);
   bool IsDrawingDoneForTesting() const { return done_draw_.is_animating(); }
+  gfx::LinearAnimation* GetDoneDrawForTesting() { return &done_draw_; }
 
   void SetRecording(bool recording) { recording_ = recording; }
   bool ShowsRecordingLabel() const {
@@ -234,6 +238,11 @@ class WheelChipView : public views::View,
   // other windows on the same Space.
   bool CanAnimateHalo() const;
 
+  // Whether a Run finished frame could be seen: CanAnimateHalo() and some of
+  // the host inside every ancestor's bounds, so not scrolled or clipped out
+  // of the strip's viewport.
+  bool CanDrawDone() const;
+
   // The eased wipe progress, in steps from 0 to kHandoffSteps.
   int HandoverProgress() const;
   void FinishHandover();
@@ -268,9 +277,9 @@ class WheelChipView : public views::View,
   // the tab is no longer Done.
   void UpdateDoneDraw(bool was_done, bool animate);
 
-  // The eased progress of a Run finished phase that starts `start` handoff
-  // durations into the draw and lasts one. 1 when nothing is drawing.
-  float DoneDrawPhase(double start) const;
+  // The eased progress of the Run finished phase that runs from `start` to
+  // `end` of the draw (fractions of it). 1 when nothing is drawing.
+  float DoneDrawPhase(double start, double end) const;
 
   // Starts or stops the halo for the current driver.
   void UpdateHalo();
