@@ -160,8 +160,8 @@ std::u16string GetAccessibleTabLabel(const TabInterface* tab,
   if (tab_data->wheel_driver) {
     title = l10n_util::GetStringFUTF16(
         IDS_MAGICAN_WHEEL_STATUS_AND_TITLE, title,
-        l10n_util::GetStringUTF16(
-            magican::wheel::DriverLabelId(*tab_data->wheel_driver)));
+        magican::wheel::DriverLabelText(*tab_data->wheel_driver,
+                                        tab_data->wheel_tutor));
   }
 
   if (tab_data->has_foreign_devtools) {

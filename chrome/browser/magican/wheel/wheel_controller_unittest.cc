@@ -687,5 +687,18 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
   EXPECT_EQ(4u, clicks.size());
 }
 
+TEST_F(WheelControllerTest, NamesOnlyTheAdmittedLessonDriverTutor) {
+  OpenLane();
+  EXPECT_FALSE(Read(kTab).tutor);
+
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{kTab, "execution", "lesson-1", "rev-7"});
+  EXPECT_TRUE(Read(kTab).tutor);
+  EXPECT_FALSE(Read(kOtherTab).tutor);
+
+  controller_.SetLessonTapeScope(std::nullopt);
+  EXPECT_FALSE(Read(kTab).tutor);
+}
+
 }  // namespace
 }  // namespace magican::wheel

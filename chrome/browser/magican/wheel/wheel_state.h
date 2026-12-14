@@ -67,6 +67,9 @@ struct WheelSnapshot {
   // Presentation-only. An outstanding request leaves the current driver and
   // the pinned control revision unchanged until the engine acknowledges it.
   bool resume_pending = false;
+  // True only while this tab's admitted lesson execution owns the lesson
+  // scope. The presentation calls the agent Tutor in that context.
+  bool tutor = false;
   // The peer's name when driver is kPeer (the run's peer origin). Empty for
   // every other driver. The chip paints the name in place of the static Peer
   // label so the owner sees who drives, not an icon alone.

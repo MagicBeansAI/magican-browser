@@ -133,6 +133,13 @@ int DriverLabelId(WheelDriver driver) {
   NOTREACHED();
 }
 
+std::u16string DriverLabelText(WheelDriver driver, bool tutor) {
+  if (driver == WheelDriver::kMagican && tutor) {
+    return u"Tutor";
+  }
+  return l10n_util::GetStringUTF16(DriverLabelId(driver));
+}
+
 int DriverChipLabelId(WheelDriver driver) {
   switch (driver) {
     case WheelDriver::kYou:
@@ -545,6 +552,21 @@ void WheelChipView::SetPeerName(const std::u16string& peer_name) {
   RepaintHost();
 }
 
+void WheelChipView::SetTutor(bool tutor) {
+  if (tutor == tutor_) {
+    return;
+  }
+  tutor_ = tutor;
+  const int width = driver_ ? WidthFor(*driver_) : 0;
+  if (width != chip_width_) {
+    chip_width_ = width;
+    if (parent()) {
+      parent()->InvalidateLayout();
+    }
+  }
+  RepaintHost();
+}
+
 void WheelChipView::SetRecording(bool recording) {
   if (recording == recording_) {
     return;
@@ -798,6 +820,9 @@ std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
   // static label covers a run that arrives without a name.
   if (driver == WheelDriver::kPeer && !peer_name_.empty()) {
     return peer_name_;
+  }
+  if (driver == WheelDriver::kMagican && tutor_) {
+    return DriverLabelText(driver, true);
   }
   if (purpose_ && driver != WheelDriver::kNeedsYou) {
     return PurposeChipLabel(*purpose_);
