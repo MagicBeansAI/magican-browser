@@ -2536,8 +2536,22 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             if (current_set) {
-              Finish(false, std::move(reply),
-                     base::DictValue().Set("ok", true).Set("set", *set));
+              const std::string* principal =
+                  result.json->FindString("principal");
+              auto response = base::DictValue().Set("ok", true).Set("set", *set);
+              // VerifyOffer checked the exact paired device, browser profile
+              // and scoped sign-in set. Only that proof can label this Mac.
+              if (principal && !principal->empty()) {
+                response.Set(
+                    "currentDevice",
+                    base::DictValue()
+                        .Set("deviceId", binding.access.device_id)
+                        .Set("principal", *principal)
+                        .Set("workspace",
+                             binding.workspace ? binding.workspace->workspace_id
+                                               : std::string("default")));
+              }
+              Finish(false, std::move(reply), std::move(response));
               return;
             }
             --Pending().normal;
