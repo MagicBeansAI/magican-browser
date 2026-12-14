@@ -35,6 +35,7 @@
 #endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
@@ -939,6 +940,17 @@ bool MagicanSidePanelCoordinator::FocusLoom() {
       focus_loom_ = false;
       return true;
     }
+  }
+  // On the packaged floor, a missing left-Loom host must not recreate the
+  // retired duplicate in the right panel. Open the same validated Loom in a
+  // tab instead; leave any existing panel and its unfinished work untouched.
+  if (UsesFloorChat()) {
+    const GURL loom = LoomUrl();
+    if (!IsAllowedNavigationUrl(GetUiOrigin(), loom)) {
+      return false;
+    }
+    return chrome::AddSelectedTabWithURL(browser_, loom,
+                                         ui::PAGE_TRANSITION_LINK) != nullptr;
   }
   content::WebContents* contents = web_contents();
   if (contents) {
