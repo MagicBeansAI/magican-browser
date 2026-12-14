@@ -1924,17 +1924,25 @@ void MagicanShellController::OpenInTab(const GURL& url) {
   ::Navigate(&params);
 }
 
+void MagicanShellController::SetLessonProducerTab(
+    int tab_key,
+    const content::WeakDocumentPtr& document) {
+  lesson_producer_tab_ = tab_key;
+  lesson_producer_document_ = document;
+}
+
 void MagicanShellController::SyncLessonTapeScope(
     const std::optional<LessonStepTarget>& step) {
   auto* host = automation::GetBrowserAutomationHost();
   if (!host || !host->wheel_controller()) {
     return;
   }
-  if (!step) {
-    host->SetLessonTapeScope("", "", "");
+  if (!step || step->producer_tab != lesson_producer_tab_) {
+    host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
     return;
   }
-  host->SetLessonTapeScope(step->execution_id, step->lesson_id,
+  host->SetLessonTapeScope(step->producer_tab, lesson_producer_document_,
+                           step->execution_id, step->lesson_id,
                            step->tab_revision);
 }
 

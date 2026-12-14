@@ -27,6 +27,7 @@
 #include "chrome/browser/status_icons/status_icon_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
 
 class Profile;
@@ -284,6 +285,10 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
+  // Binds the exact source tab and live primary document producing the next
+  // lesson steps before ShowLessonStep is called.
+  void SetLessonProducerTab(int tab_key,
+                            const content::WeakDocumentPtr& document);
   void SyncLessonTapeScope(const std::optional<LessonStepTarget>& step);
 
   raw_ptr<Profile> profile_ = nullptr;
@@ -297,6 +302,8 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<DrawOverlayAcquisition> draw_window_;
   std::unique_ptr<DrawTutorEngine> draw_engine_;
   std::unique_ptr<DrawTutorSession> draw_tutor_;
+  int lesson_producer_tab_ = 0;
+  content::WeakDocumentPtr lesson_producer_document_;
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;

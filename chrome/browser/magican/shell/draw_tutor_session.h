@@ -55,6 +55,8 @@ struct LessonStepTarget {
   std::string lesson_id;
   std::string execution_id;
   std::string tab_revision;
+  // Raw automation::TabKey of the source tab that produced this step.
+  int producer_tab = 0;
   std::string step_id;
   size_t step_index = 0;  // 1-based N in "step N of M".
   size_t step_count = 0;  // M in "step N of M".

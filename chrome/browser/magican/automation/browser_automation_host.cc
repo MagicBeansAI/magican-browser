@@ -1055,32 +1055,25 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
 }
 
 void BrowserAutomationHost::SetLessonTapeScope(
+    int producer_tab,
+    const content::WeakDocumentPtr& producer_document,
     const std::string& execution_id,
     const std::string& lesson_id,
     const std::string& tab_revision) {
   if (!wheel_controller_) {
     return;
   }
-  std::optional<TabKey> lesson_tab;
-  if (const auto lane = wheel_controller_->LaneForExecution(execution_id)) {
-    for (TabKey tab : registry_.OwnedTabs(*lane)) {
-      auto* contents = ContentsFor(tab);
-      auto* tab_iface = contents ? tabs::TabInterface::MaybeGetFromContents(
-                                       contents)
-                                 : nullptr;
-      if (tab_iface && tab_iface->IsActive() && tab_iface->IsVisible() &&
-          !magican::NoAiTab(contents)) {
-        lesson_tab = tab;
-        break;
-      }
-    }
-  }
-  if (!lesson_tab) {
+  const auto lane = wheel_controller_->LaneForExecution(execution_id);
+  auto* contents = producer_tab ? ContentsFor(producer_tab) : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!lane || !contents || magican::NoAiTab(contents) ||
+      !registry_.IsOwned(*lane, producer_tab) || !frame ||
+      producer_document.AsRenderFrameHostIfValid() != frame) {
     wheel_controller_->SetLessonTapeScope(std::nullopt);
     return;
   }
   wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
-      *lesson_tab, execution_id, lesson_id, tab_revision});
+      producer_tab, execution_id, lesson_id, tab_revision});
 }
 
 bool BrowserAutomationHost::RecordLessonClick(
