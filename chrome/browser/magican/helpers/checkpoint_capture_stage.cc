@@ -409,6 +409,7 @@ NotchEngineReader MakeConfiguredNotchEngineReader() {
             url.has_password() ||
             (url.path() != "/api/magician/v2/feed/attention" &&
              url.path() != "/api/magician/v2/work/live" &&
+             url.path() != "/api/magician/v2/vibedev/runs/live" &&
              url.path() != "/api/magician/v2/agents")) {
           return std::nullopt;
         }
