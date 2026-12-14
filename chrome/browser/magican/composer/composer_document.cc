@@ -202,6 +202,11 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                uint64_t,
                                base::OnceCallback<void(bool)>)>
       offer_captured_ask;
+  base::RepeatingCallback<void(content::WebContents&,
+                               std::string,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      offer_omnibox_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -632,6 +637,10 @@ class ComposerDocument final
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
                         base::OnceCallback<void(bool)> reply);
+  void BeginOmniboxDraft(content::WebContents& source,
+                         std::string text,
+                         mojom::ComposerMode mode,
+                         base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -813,7 +822,8 @@ class ComposerDocument final
                               const std::string& id,
                               std::optional<FeedStarter> starter,
                               bool blank_starter,
-                              base::OnceCallback<void(bool)> reply);
+                              base::OnceCallback<void(bool)> reply,
+                              bool browser_chrome_draft = false);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1299,6 +1309,8 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
+    session->offer_omnibox_draft = base::BindRepeating(
+        &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->focus_hosted_start = base::BindRepeating(
@@ -1458,6 +1470,7 @@ void ComposerDocument::DisconnectClient() {
     session->runs_attention.Reset();
     session->select_conversation.Reset();
     session->offer_captured_ask.Reset();
+    session->offer_omnibox_draft.Reset();
     session->request_mode.Reset();
     session->focus_hosted_start.Reset();
 #if BUILDFLAG(IS_MAC)
@@ -2936,17 +2949,24 @@ void ComposerDocument::BeginFloorConversation(
     const std::string& id,
     std::optional<FeedStarter> starter,
     bool blank_starter,
-    base::OnceCallback<void(bool)> reply) {
+    base::OnceCallback<void(bool)> reply,
+    bool browser_chrome_draft) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
-  auto* window = loom ? ForegroundConversationWindow(source)
-                      : ForegroundFeedWindow(source);
+  auto* window = browser_chrome_draft
+                     ? (session ? session->browser.get() : nullptr)
+                     : (loom ? ForegroundConversationWindow(source)
+                             : ForegroundFeedWindow(source));
   auto* active_tab = ActiveTab();
   auto* source_contents = content::WebContents::FromRenderFrameHost(&source);
-  if (!session || session->IsPanel() || !window ||
+  const bool admitted_source =
+      browser_chrome_draft
+          ? (source.IsInPrimaryMainFrame() && active_tab == source_contents)
+          : (!loom && active_tab == source_contents);
+  if (!session || session->IsPanel() || !window || !admitted_source ||
       session->browser.get() != window || !active_tab || !source_contents ||
       active_tab->GetController().GetPendingEntry() || pending_feed_ ||
-      !client_.is_bound() || (!loom && active_tab != source_contents) ||
+      !client_.is_bound() ||
       (blank_starter && !FeedComposerIsVisible(*active_tab))) {
     std::move(reply).Run(false);
     return;
@@ -2959,7 +2979,8 @@ void ComposerDocument::BeginFloorConversation(
     }
   }
   auto authority = LiveFeedAuthority(*window);
-  if (!authority || !source.ConsumeTransientUserActivation()) {
+  if (!authority ||
+      (!browser_chrome_draft && !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
     return;
   }
@@ -2997,6 +3018,22 @@ void ComposerDocument::BeginFloorConversation(
         pending.id.ToString(), id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
   }
+}
+
+void ComposerDocument::BeginOmniboxDraft(
+    content::WebContents& source,
+    std::string text,
+    mojom::ComposerMode mode,
+    base::OnceCallback<void(bool)> reply) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      &source != ActiveTab() || !source.GetPrimaryMainFrame()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(*source.GetPrimaryMainFrame(), std::string(),
+                         std::string(), FeedStarter{mode, std::move(text)},
+                         /*blank_starter=*/false, std::move(reply),
+                         /*browser_chrome_draft=*/true);
 }
 
 void ComposerDocument::BeginCapturedAsk(
@@ -4873,6 +4910,28 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
     return;
   }
   owner->second->offer_captured_ask.Run(source, capture_request, std::move(reply));
+}
+
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kDo && mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_omnibox_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
 }
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,

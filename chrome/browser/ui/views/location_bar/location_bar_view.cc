@@ -3469,7 +3469,8 @@ bool LocationBarView::CanUseMagicanVerbs() const {
          browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
          profile_->IsRegularProfile() && !is_popup_mode_ &&
          !is_full_webui_omnibox_ &&
-         !magican::MagicanSidePanelCoordinator::UsesFloorChat() &&
+         (!magican::MagicanSidePanelCoordinator::UsesFloorChat() ||
+          base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanNativeAutomation);
