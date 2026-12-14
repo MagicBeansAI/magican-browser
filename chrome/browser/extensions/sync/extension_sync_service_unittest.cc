@@ -1218,19 +1218,31 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncReceivesCatalogWithoutInstall) {
   auto* entry = specifics.mutable_extension();
   entry->set_id(kGoodCrx);
   entry->set_version("1.2.3.4");
-  entry->set_enabled(true);
+  entry->set_enabled(false);
+  entry->set_incognito_enabled(true);
+  entry->set_withhold_permissions(true);
   entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
   const auto data =
       syncer::SyncData::CreateLocalData(kGoodCrx, "Test extension", specifics);
+  constexpr char kOtherId[] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  entry->set_id(kOtherId);
+  entry->set_update_url("https://updates.example.test/extensions");
+  const auto other =
+      syncer::SyncData::CreateLocalData(kOtherId, "Other extension", specifics);
   auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
   auto* changes = processor.get();
-  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {data},
-                                         std::move(processor));
+  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {data, other},
+                                        std::move(processor));
 
   const auto catalog =
       sync_service->GetAllSyncDataForTesting(syncer::EXTENSIONS);
   ASSERT_EQ(1u, catalog.size());
-  EXPECT_EQ(kGoodCrx, catalog[0].GetSpecifics().extension().id());
+  const auto& stored = catalog[0].GetSpecifics().extension();
+  EXPECT_EQ(kGoodCrx, stored.id());
+  EXPECT_EQ("0", stored.version());
+  EXPECT_TRUE(stored.enabled());
+  EXPECT_FALSE(stored.incognito_enabled());
+  EXPECT_FALSE(stored.has_withhold_permissions());
   EXPECT_FALSE(registry()->GetInstalledExtension(kGoodCrx));
   EXPECT_FALSE(sync_service->IsPendingSyncInstall(kGoodCrx));
   EXPECT_FALSE(extensions::PendingExtensionManager::Get(profile())->IsIdPending(
