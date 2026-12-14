@@ -230,8 +230,8 @@ bool MagicanQuickBox::AllowNavigation(content::NavigationHandle& handle,
     return handle.IsInPrimaryMainFrame() && IsComposerPath(url);
   }
   if (!handle.IsRendererInitiated()) {
-    // The box's own loads: about:blank to go quiet, and magican://hud, whose
-    // URL here is already the alias's resolution and so fixes the UI origin.
+    // The box's own loads: about:blank to go quiet, and the HUD document
+    // (after alias resolution, if used) to fix the UI origin.
     if (url.IsAboutBlank()) {
       return true;
     }
@@ -801,8 +801,8 @@ void MagicanQuickBox::DidFinishNavigation(
     return;
   }
   const GURL& url = navigation_handle->GetURL();
-  // The box's own (browser-initiated) load of magican://hud, resolved by the
-  // alias, fixes the UI origin; renderer-initiated loads never do.
+  // The box's own browser-initiated HUD load fixes the UI origin.
+  // Renderer-initiated loads never do.
   if (!hud_origin_ && !navigation_handle->IsRendererInitiated() &&
       IsHudPath(url)) {
     hud_origin_ = url::Origin::Create(url);
@@ -1003,6 +1003,17 @@ void MagicanQuickBox::EnsureWidget() {
   }
 }
 
+GURL MagicanQuickBox::BoxDocumentUrl() const {
+  if (surface_ == Surface::kQuickAutomate) {
+    return GURL("chrome-untrusted://magican-app/hud");
+  }
+#if BUILDFLAG(IS_MAC)
+  return GURL(composer::kComposerUrl);
+#else
+  return GURL(composer_mode_ ? composer::kComposerUrl : kHudUrl);
+#endif
+}
+
 void MagicanQuickBox::LoadBoxDocument() {
   composer_expanded_ = false;
   composer_command_key_down_ = false;
@@ -1010,12 +1021,7 @@ void MagicanQuickBox::LoadBoxDocument() {
   composer_ready_ = false;
   ResetComposerGeometry();
   composer_height_ = 0;
-#if BUILDFLAG(IS_MAC)
-  const GURL url(composer::kComposerUrl);
-#else
-  const GURL url(composer_mode_ ? composer::kComposerUrl : kHudUrl);
-#endif
-  content::NavigationController::LoadURLParams load_params(url);
+  content::NavigationController::LoadURLParams load_params(BoxDocumentUrl());
   load_params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   web_contents_->GetController().LoadURLWithParams(load_params);
 }
