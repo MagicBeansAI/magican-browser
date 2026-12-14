@@ -57,6 +57,7 @@ source_set("permission_request") {
   # caller routes; the signed helper keeps its own adapter for helper-held
   # grants (os/README.md).
   if (is_mac) {
+    visibility += [ ":unit_tests" ]
     sources += [
       "permission_request_mac.h",
       "permission_request_mac.mm",
