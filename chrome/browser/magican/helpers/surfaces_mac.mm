@@ -731,6 +731,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)dispose;
 - (void)setBlackboard:(BOOL)blackboard;
 - (void)setCoachCardRect:(NSDictionary*)args;
+- (void)setDrawTextInput:(BOOL)editing;
+- (void)releaseDrawTextInput;
 - (void)setTutorDepthRects:(NSArray*)rects;
 - (BOOL)setTutorTestMeControl:(NSDictionary*)args;
 - (void)clearTutorTestMeControl;
@@ -894,6 +896,8 @@ void NoteAssistMenuOpen(bool open);
   BOOL _dockedCaptionVisible;
   uint64_t _dockedCaptionGeneration;
   BOOL _coachCardActive;
+  // Keyboard focus lent to a text field on the Draw card.
+  BOOL _drawTextInput;
   magican::helpers::CoachPageRect _coachPageRect;
   std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
   MagicanTutorTestMeButton* _tutorTestMeButton;
@@ -1853,6 +1857,8 @@ void NoteAssistMenuOpen(bool open);
   }
   if (!magican::helpers::CoachPageRectUsable(page)) {
     _coachCardActive = NO;
+    // The card that held the field is gone.
+    [self releaseDrawTextInput];
     if (_tutorDepthRects.empty() && !_tutorTestMeButton) {
       [self stopCoachHitTimer];
     }
@@ -1863,6 +1869,49 @@ void NoteAssistMenuOpen(bool open);
   _coachCardActive = YES;
   [self startCoachHitTimer];
   [self updateCoachHit];
+}
+
+- (void)setDrawTextInput:(BOOL)editing {
+  if (_spec->kind != Kind::kDraw || _disposed || _blackboard) {
+    return;
+  }
+  if (!editing) {
+    [self releaseDrawTextInput];
+    return;
+  }
+  NSString* owner = self.drawOwner;
+  const NSPoint window_point =
+      [_panel convertPointFromScreen:NSEvent.mouseLocation];
+  const NSPoint view_point = [_view convertPoint:window_point fromView:nil];
+  magican::helpers::DrawTextInputGate gate;
+  gate.shown =
+      _browserPresented && _committed && _wantsVisible && _panel.visible;
+  gate.tutor_or_stage =
+      [owner isEqualToString:@"tutor"] || [owner isEqualToString:@"stage"];
+  gate.blackboard = _blackboard;
+  gate.card_active = _coachCardActive;
+  gate.card = _coachPageRect;
+  gate.pointer_x = view_point.x;
+  gate.pointer_y = view_point.y;
+  if (!magican::helpers::DrawTextInputAdmissible(gate)) {
+    [self releaseDrawTextInput];
+    return;
+  }
+  // The bridge asks only after a trusted click on an editable field, and the
+  // pointer is still on the card. The panel keeps its nonactivating style.
+  _drawTextInput = YES;
+  _panel.admitsKey = YES;
+  [_panel makeKeyWindow];
+}
+
+- (void)releaseDrawTextInput {
+  if (!_drawTextInput) {
+    return;
+  }
+  _drawTextInput = NO;
+  if (!_blackboard) {
+    [self stopTakingKeys];
+  }
 }
 
 - (void)setTutorDepthRects:(NSArray*)rects {
@@ -2097,6 +2146,7 @@ void NoteAssistMenuOpen(bool open);
   const bool was_visible = _wantsVisible;
   _wantsVisible = NO;
   if (_spec->kind == Kind::kDraw) {
+    [self releaseDrawTextInput];
     [self clearTutorTestMeControl];
     [self setTutorDepthRects:nil];
   }
@@ -2286,6 +2336,8 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _blackboard = blackboard;
+  // Either way the blackboard decides keyboard focus from here.
+  _drawTextInput = NO;
   const NSUInteger generation = ++_blackboardGeneration;
   _panel.ignoresMouseEvents = !blackboard;
   if (blackboard) {
@@ -2332,6 +2384,11 @@ void NoteAssistMenuOpen(bool open);
     if (_inserting) {
       return;
     }
+    _panel.admitsKey = NO;
+  }
+  if (_spec->kind == Kind::kDraw && _drawTextInput && !_blackboard) {
+    // A click elsewhere ends the loan. Another click on the field asks again.
+    _drawTextInput = NO;
     _panel.admitsKey = NO;
   }
   if (_blackboard || (_spec->kind == Kind::kPicker && _pickerLocalPreview &&
@@ -3089,6 +3146,14 @@ void NoteAssistMenuOpen(bool open);
       }
       if ([command isEqualToString:@"set_coach_card_rect"]) {
         [self setCoachCardRect:args];
+        return NSNull.null;
+      }
+      if ([command isEqualToString:@"set_draw_text_input"]) {
+        NSNumber* editing = ReadBoolean(args[@"editing"]);
+        if (!editing || args.count != 1) {
+          return nil;
+        }
+        [self setDrawTextInput:editing.boolValue];
         return NSNull.null;
       }
       if ([command isEqualToString:@"set_tutor_depth_rects"]) {
