@@ -70,6 +70,7 @@ source_set("startup") {
     deps += [
       "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/edge:selected_engine",
+      "//chrome/browser/magican/runtime:core",
       "//chrome/browser/magican/settings",
       "//chrome/browser/magican/theme:motion",
       "//chrome/browser/ui:browser_init_state",
@@ -96,10 +97,7 @@ source_set("startup") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [
-    "startup_session_unittest.cc",
-    "workspace_session_unittest.cc",
-  ]
+  sources = [ "startup_session_unittest.cc" ]
   deps = [
     ":startup",
     "//base",

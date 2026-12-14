@@ -55,6 +55,7 @@ struct WheelStripInput {
   // Name from the same snapshot. The strip uses it only for the peer
   // detail. Empty keeps the anonymous peer sentence.
   std::string peer_name;
+  bool tutor = false;
   bool user_hold = false;
   bool window_active = false;
   bool tab_visible = false;

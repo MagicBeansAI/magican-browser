@@ -136,6 +136,9 @@ source_set("tutor_coach_overlay") {
     "//third_party/blink/public/common:headers",
     "//ui/events:events_base",
   ]
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/startup" ]
+  }
 }
 
 # Notch Orb presentation and geometry. The window stub declines

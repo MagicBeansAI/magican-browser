@@ -38,6 +38,7 @@
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
+#include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
@@ -49,6 +50,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -105,6 +107,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
@@ -2929,21 +2932,92 @@ bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
          });
 }
 
+void ConfirmWorkspaceSpend(
+    content::RenderFrameHost& frame,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const base::DictValue& args,
+    SettingsReply reply) {
+  auto* window = ReadyPackagedWorkspaceWindow(frame);
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  const auto* approval = args.FindString("approval");
+  const auto path = frame.GetLastCommittedURL().path();
+  if (!window || !session || !window->IsActive() || !contents ||
+      window->GetTabStripModel()->GetActiveWebContents() != contents ||
+      magican::NoAiTab(contents) ||
+      (path != "/attention" && path != "/work" &&
+       !chrome::IsMagicanFeedPath(frame.GetLastCommittedURL())) ||
+      args.size() != 1 || !approval ||
+      !base::Uuid::ParseLowercase(*approval).is_valid() ||
+      Pending().authorization || !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(
+        SettingsUiError("Select a spending approval to continue."));
+    return;
+  }
+
+  auto live =
+      PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+  auto no_ai = magican::GetNoAiCancellation(contents);
+  auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
+  Pending().authorization = true;
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 scoped_refptr<startup::CustodyLiveness> live,
+                 scoped_refptr<magican::NoAiCancellation> no_ai,
+                 const std::string& approval) {
+                return session->ConfirmSpendWithTouchId(approval, [&] {
+                  return live->data.load() && no_ai && !no_ai->data.IsSet();
+                });
+              },
+              std::move(session), std::move(live), std::move(no_ai), *approval),
+          base::BindOnce(
+              [](SettingsReply reply, startup::MacSpendOutcome outcome) {
+                switch (outcome) {
+                  case startup::MacSpendOutcome::kCommitted:
+                    Finish(true, std::move(reply),
+                           base::DictValue().Set("ok", true));
+                    return;
+                  case startup::MacSpendOutcome::kUnconfirmed:
+                    Finish(true, std::move(reply),
+                           SettingsUiError(
+                               "The confirmation is unverified. Check the "
+                               "original run before trying again."));
+                    return;
+                  case startup::MacSpendOutcome::kRefused:
+                    Finish(true, std::move(reply),
+                           SettingsUiError(
+                               "This spending approval was not confirmed."));
+                    return;
+                }
+              },
+              std::move(settled)))) {
+    Finish(true, std::move(unavailable),
+           SettingsUiError("Touch ID is unavailable."));
+  }
+}
+
 void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
                          SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  if (command == "confirmWorkspaceSpend") {
+    ConfirmWorkspaceSpend(frame, std::move(session), args, std::move(reply));
+    return;
+  }
   if (command == "vibeOpenProject") {
     const auto* project = args.FindString("project");
     const auto* task = args.FindString("task");
     if (!session || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
         !window->GetWindow() || !window->GetWindow()->IsActive() ||
-        frame.IsErrorDocument() || frame.GetLastCommittedURL().path() != "/vibe" ||
-        args.size() != (task ? 2u : 1u) ||
-        !project || !IsVibeDevSelector(*project) ||
-        (task && !IsVibeDevSelector(*task)) ||
+        frame.IsErrorDocument() ||
+        frame.GetLastCommittedURL().path() != "/vibe" ||
+        args.size() != (task ? 2u : 1u) || !project ||
+        !IsVibeDevSelector(*project) || (task && !IsVibeDevSelector(*task)) ||
         Pending().normal >= kMaxPendingOperations ||
         !frame.ConsumeTransientUserActivation()) {
       std::move(reply).Run(

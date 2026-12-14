@@ -59,5 +59,34 @@ TEST(SurfacePanelMacTest, ExpandingAssistLeavesTheSourceWindowKey) {
   [source close];
 }
 
+TEST(SurfacePanelMacTest, DrawKeyboardExitReturnsKeyAndStaysVisible) {
+  [NSApplication sharedApplication];
+  ui::test::ScopedFakeNSWindowFocus focus;
+  MagicanSurfacePanel* draw = [MagicanSurfacePanel
+      nonactivatingPanelWithContentRect:NSMakeRect(0, 0, 320, 240)];
+  [draw orderFrontRegardless];
+
+  // A click on the Test me answer field lends the panel keys.
+  draw.admitsKey = YES;
+  [draw makeKeyWindow];
+  ASSERT_TRUE(draw.isKeyWindow);
+
+  // Tab or Shift+Tab off the card sends editing false. The helper returns
+  // keys and the Draw layer stays on screen.
+  [draw releaseKeyboardFocusKeepingVisible:YES];
+  EXPECT_FALSE(draw.admitsKey);
+  EXPECT_FALSE(draw.canBecomeKeyWindow);
+  EXPECT_FALSE(draw.isKeyWindow);
+  EXPECT_NE(draw, NSApp.keyWindow);
+  EXPECT_TRUE(draw.visible);
+
+  // Only another click on the field asks again, so nothing admits keys now.
+  [draw makeKeyWindow];
+  EXPECT_FALSE(draw.isKeyWindow);
+
+  [draw orderOut:nil];
+  [draw close];
+}
+
 }  // namespace
 }  // namespace magican::helpers

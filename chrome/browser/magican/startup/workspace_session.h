@@ -16,6 +16,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
@@ -272,6 +273,8 @@ base::CallbackListSubscription ObserveWorkspaceMetadata(
 void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                     std::string_view workspace);
 
+enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:
@@ -288,6 +291,12 @@ class WorkspaceWindowSession
   std::optional<credential::InboundHttp> Request(std::string_view method,
                                                  std::string_view path,
                                                  std::string body) const;
+
+  // Worker-only, after an explicit click in the same verified workspace
+  // document. Only the signed local engine sends the terms and challenge.
+  MacSpendOutcome ConfirmSpendWithTouchId(
+      std::string_view approval_id,
+      base::FunctionRef<bool()> document_current) const;
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;

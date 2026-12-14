@@ -60,6 +60,7 @@
 #include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ui/browser_commands.h"
 #if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/linux_studio_pin.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #endif
 #include "chrome/browser/ui/browser_window.h"
@@ -586,6 +587,23 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   return std::nullopt;
 }
 
+std::optional<FeedAuthority> LiveTutorPageAuthority(
+    BrowserWindowInterface& window) {
+#if BUILDFLAG(IS_MAC)
+  return LiveFeedAuthority(window);
+#else
+  const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  auto grant = startup::GetStartupSession().SessionAuthority(key);
+  auto scope = startup::GetStartupSession().VerifiedScope(key);
+  if (!grant || !scope) {
+    return std::nullopt;
+  }
+  return FeedAuthority{.grant = std::move(*grant),
+                       .principal = std::move(scope->principal),
+                       .workspace = std::move(scope->workspace)};
+#endif
+}
+
 bool MatchesDraftCaptureScope(
     [[maybe_unused]] const startup::WindowScopeAuthority& capture,
     [[maybe_unused]] const FeedAuthority& live) {
@@ -990,6 +1008,22 @@ class ComposerDocument final
                                   std::string terminal_thread,
                                   OpenDevStudioCallback reply);
 #endif
+#if BUILDFLAG(IS_LINUX)
+  BrowserWindowInterface* CurrentLinuxStudioSource(
+      const content::WeakDocumentPtr& source,
+      base::UnguessableToken revision,
+      uint64_t mode_revision);
+  void OnLinuxStudioAdmission(
+      content::WeakDocumentPtr source,
+      base::UnguessableToken revision,
+      uint64_t mode_revision,
+      std::string grant,
+      startup::Scope scope,
+      std::string project,
+      std::string task,
+      OpenDevStudioCallback reply,
+      std::optional<LinuxStudioAdmission> admission);
+#endif
   void OpenDrawOverlay(OpenDrawOverlayCallback reply) override;
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
@@ -1127,7 +1161,7 @@ class ComposerDocument final
   std::u16string keyword_;
   bool composing_ = false;
   bool mode_seen_ = false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   bool opening_dev_studio_ = false;
   uint64_t dev_studio_mode_revision_ = 0;
 #endif
@@ -1182,8 +1216,14 @@ class ComposerDocument final
   std::optional<FeedAuthority> runs_attention_authority_;
   std::optional<shell::TutorPageCoach> tutor_page_coach_;
   content::WeakDocumentPtr tutor_page_coach_document_;
-  std::optional<std::string> tutor_page_coach_grant_;
-  std::optional<startup::Scope> tutor_page_coach_scope_;
+  std::optional<FeedAuthority> tutor_page_coach_authority_;
+#if BUILDFLAG(IS_MAC)
+  // A bound Workspace paints its own Stage cue. This session has no HUD or
+  // Wheel callback and cannot publish the cue to another profile's Tape.
+  std::unique_ptr<shell::TutorCoachOverlay> workspace_coach_overlay_;
+  std::unique_ptr<shell::DecliningDrawTutorEngine> workspace_coach_engine_;
+  std::unique_ptr<shell::DrawTutorSession> workspace_coach_session_;
+#endif
   base::OneShotTimer tutor_page_coach_expiry_;
   base::RepeatingTimer tutor_page_coach_sampler_;
   uint64_t tutor_page_coach_generation_ = 0;
@@ -1727,7 +1767,7 @@ void ComposerDocument::ApplyModePolicy() {
       ReportDisplayedRun(tab_revision_.ToString(), {});
       EndGoEdit();
       mode_ = policy->default_mode;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
       ++dev_studio_mode_revision_;
 #endif
     }
@@ -2078,16 +2118,13 @@ void ComposerDocument::ReadTutorPageDigest(const std::string& tab_revision,
   if (!session || session->IsPanel() || !session->IsInteractive() ||
       mode_ != mojom::ComposerMode::kTeach ||
       tab_revision != tab_revision_.ToString() ||
-      !shell::HasTutorPageCoachPublisher() || !source ||
+      !shell::HasTutorPageCoachPublisher() || !source || !session->browser ||
       !shell::IsTutorCoachProducer(*source)) {
     std::move(reply).Run(std::string());
     return;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
   const GURL page = source->GetLastCommittedURL().GetWithoutRef();
-  if (!startup_session.SessionAuthority(key) ||
-      !startup_session.VerifiedScope(key) || page.has_username() ||
+  if (!LiveTutorPageAuthority(*session->browser) || page.has_username() ||
       page.has_password() || page.spec().size() > 4096) {
     std::move(reply).Run(std::string());
     return;
@@ -2111,19 +2148,15 @@ void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
     StopTutorPageCoach();
     return;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
-  auto grant = startup_session.SessionAuthority(key);
-  auto scope = startup_session.VerifiedScope(key);
-  if (!grant || !scope) {
+  auto authority = LiveTutorPageAuthority(*session->browser);
+  if (!authority) {
     StopTutorPageCoach();
     return;
   }
   if (tutor_page_coach_ != cue || TutorPageCoachSource() != source) {
     StopTutorPageCoach();
     tutor_page_coach_ = std::move(cue);
-    tutor_page_coach_grant_ = std::move(grant);
-    tutor_page_coach_scope_ = std::move(scope);
+    tutor_page_coach_authority_ = std::move(authority);
     tutor_page_coach_document_ =
         source->GetPrimaryMainFrame()->GetWeakDocumentPtr();
     tutor_page_coach_sampler_.Start(FROM_HERE, base::Milliseconds(750), this,
@@ -2148,10 +2181,9 @@ content::WebContents* ComposerDocument::TutorPageCoachSource() {
           tutor_page_coach_document_.AsRenderFrameHostIfValid()) {
     return nullptr;
   }
-  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
-  auto& startup_session = startup::GetStartupSession();
-  return startup_session.SessionAuthority(key) == tutor_page_coach_grant_ &&
-                 startup_session.VerifiedScope(key) == tutor_page_coach_scope_
+  return tutor_page_coach_authority_ &&
+                 LiveTutorPageAuthority(*session->browser) ==
+                     tutor_page_coach_authority_
              ? source
              : nullptr;
 }
@@ -2192,6 +2224,35 @@ void ComposerDocument::OnTutorPageCoachSample(
   step.element_rect = *rect;
   step.cursor_x = rect->x + rect->width / 2;
   step.cursor_y = rect->y + rect->height / 2;
+#if BUILDFLAG(IS_MAC)
+  if (tutor_page_coach_authority_->workspace_session) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
+    if (!tab || !step.execution_id.empty()) {
+      ClearTutorPageCoachMark();
+      return;
+    }
+    if (!workspace_coach_session_) {
+      workspace_coach_overlay_ =
+          std::make_unique<shell::TutorCoachOverlay>(base::BindRepeating(
+              [](base::WeakPtr<ComposerDocument> self) {
+                return self && self->TutorPageCoachSource()
+                           ? self->tutor_page_coach_document_
+                           : content::WeakDocumentPtr();
+              },
+              weak_factory_.GetWeakPtr()));
+      workspace_coach_engine_ =
+          std::make_unique<shell::DecliningDrawTutorEngine>();
+      workspace_coach_session_ = std::make_unique<shell::DrawTutorSession>(
+          workspace_coach_overlay_.get(), workspace_coach_engine_.get());
+    }
+    step.producer_tab = tab->GetHandle().raw_value();
+    if (workspace_coach_session_->ShowLessonStep(std::move(step)) !=
+        shell::DrawTutorResult::kOk) {
+      ClearTutorPageCoachMark();
+    }
+    return;
+  }
+#endif
   if (shell::PublishTutorPageCoach(*source, std::move(step))) {
     tutor_page_coach_painted_ = true;
   } else {
@@ -2200,6 +2261,11 @@ void ComposerDocument::OnTutorPageCoachSample(
 }
 
 void ComposerDocument::ClearTutorPageCoachMark() {
+#if BUILDFLAG(IS_MAC)
+  workspace_coach_session_.reset();
+  workspace_coach_engine_.reset();
+  workspace_coach_overlay_.reset();
+#endif
   if (tutor_page_coach_painted_) {
     shell::RetireTutorPageCoach(tutor_page_coach_->step);
     tutor_page_coach_painted_ = false;
@@ -2213,8 +2279,7 @@ void ComposerDocument::StopTutorPageCoach() {
   ClearTutorPageCoachMark();
   tutor_page_coach_.reset();
   tutor_page_coach_document_ = {};
-  tutor_page_coach_grant_.reset();
-  tutor_page_coach_scope_.reset();
+  tutor_page_coach_authority_.reset();
   tutor_page_coach_pending_ = false;
 }
 
@@ -3898,10 +3963,134 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   }
   opening_dev_studio_ = false;
   std::move(replies.second).Run(false);
+#elif BUILDFLAG(IS_LINUX)
+  auto* tab = ActiveTab();
+  auto* frame = tab ? tab->GetPrimaryMainFrame() : nullptr;
+  auto source =
+      frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  auto& startup_session = startup::GetStartupSession();
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  auto grant = startup_session.SessionAuthority(key);
+  auto scope = startup_session.VerifiedScope(key);
+  if (!grant || !scope || opening_dev_studio_ || show_preview ||
+      !diff_request_id.empty() || !terminal_thread.empty() ||
+      !IsLinuxStudioSelector(project) ||
+      (task && !IsLinuxStudioSelector(*task)) ||
+      !CurrentLinuxStudioSource(source, tab_revision_,
+                                dev_studio_mode_revision_) ||
+      !HasUserAction() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+
+  opening_dev_studio_ = true;
+  auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&ReadLinuxStudioAdmission),
+          base::BindOnce(&ComposerDocument::OnLinuxStudioAdmission,
+                         weak_factory_.GetWeakPtr(), std::move(source),
+                         tab_revision_, dev_studio_mode_revision_,
+                         std::move(*grant), std::move(*scope), project,
+                         task.value_or(std::string()), std::move(ready)))) {
+    opening_dev_studio_ = false;
+    std::move(unavailable).Run(false);
+  }
 #else
   std::move(reply).Run(false);
 #endif
 }
+
+#if BUILDFLAG(IS_LINUX)
+BrowserWindowInterface* ComposerDocument::CurrentLinuxStudioSource(
+    const content::WeakDocumentPtr& source,
+    base::UnguessableToken revision,
+    uint64_t mode_revision) {
+  auto* session = CurrentSession();
+  auto* window = session ? session->browser.get() : nullptr;
+  auto* tab = ActiveTab();
+  auto* frame = source.AsRenderFrameHostIfValid();
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  return window && init && frame && !init->RequiresMagicanWorkspaceSession() &&
+                 !window->IsDeleteScheduled() &&
+                 window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 window->GetProfile() == GetProfile() &&
+                 GetProfile()->IsRegularProfile() &&
+                 !GetProfile()->IsOffTheRecord() && session->IsInteractive() &&
+                 mode_ == mojom::ComposerMode::kDev &&
+                 revision == tab_revision_ &&
+                 mode_revision == dev_studio_mode_revision_ && tab &&
+                 tab->GetPrimaryMainFrame() == frame && !NoAiTab(tab) &&
+                 !tab->GetController().GetPendingEntry()
+             ? window
+             : nullptr;
+}
+
+void ComposerDocument::OnLinuxStudioAdmission(
+    content::WeakDocumentPtr source,
+    base::UnguessableToken revision,
+    uint64_t mode_revision,
+    std::string grant,
+    startup::Scope scope,
+    std::string project,
+    std::string task,
+    OpenDevStudioCallback reply,
+    std::optional<LinuxStudioAdmission> admission) {
+  auto& startup_session = startup::GetStartupSession();
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  if (!admission ||
+      !CurrentLinuxStudioSource(source, revision, mode_revision) ||
+      startup_session.SessionAuthority(key) != grant ||
+      startup_session.VerifiedScope(key) != scope ||
+      !startup_session.MatchesSessionBearerTag(key, admission->bearer_tag)) {
+    opening_dev_studio_ = false;
+    std::move(reply).Run(false);
+    return;
+  }
+
+  auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto verify = base::BindOnce(&VerifyLinuxStudioProject, *admission, scope,
+                               project, task);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(verify),
+          base::BindOnce(
+              [](base::WeakPtr<ComposerDocument> self,
+                 content::WeakDocumentPtr source,
+                 base::UnguessableToken revision, uint64_t mode_revision,
+                 LinuxStudioAdmission admission, std::string grant,
+                 startup::Scope scope, std::string project, std::string task,
+                 OpenDevStudioCallback reply, bool verified) {
+                if (!self) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                self->opening_dev_studio_ = false;
+                auto* window = self->CurrentLinuxStudioSource(source, revision,
+                                                              mode_revision);
+                auto& startup_session = startup::GetStartupSession();
+                const auto key =
+                    reinterpret_cast<uintptr_t>(self->GetProfile());
+                const bool opened =
+                    verified && window &&
+                    startup_session.SessionAuthority(key) == grant &&
+                    OpenLinuxStudioPin(*window, admission, scope, project,
+                                       task);
+                std::move(reply).Run(opened);
+              },
+              weak_factory_.GetWeakPtr(), std::move(source), revision,
+              mode_revision, *admission, std::move(grant), std::move(scope),
+              std::move(project), std::move(task), std::move(ready)))) {
+    opening_dev_studio_ = false;
+    std::move(unavailable).Run(false);
+  }
+}
+#endif
 
 #if BUILDFLAG(IS_MAC)
 void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
@@ -4279,8 +4468,10 @@ void ComposerDocument::SetMode(
     ReportDisplayedRun(tab_revision_.ToString(), {});
     EndGoEdit();
     mode_ = mode;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     ++dev_studio_mode_revision_;
+#endif
+#if BUILDFLAG(IS_MAC)
     if (mode_ != mojom::ComposerMode::kGo) {
       ReleaseDropMic();
     }
