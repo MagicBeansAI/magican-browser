@@ -149,6 +149,33 @@ TEST(SharedSettingsPageUrlTest, OnlyPackagedSetupCanResumeWelcome) {
   }
 }
 
+TEST(SharedSettingsPageUrlTest, FloorFocusAdmitsFeedAndChatFamilyOnly) {
+  // AU1.shell.F7 (focusBar): the packaged page's floor-focus request is
+  // admitted on the feed paths and the chat family, nowhere else. Origin and
+  // feature gates are separate (PackagedMagicanFloorOwnsChat).
+  for (const char* admitted : {
+           "chrome-untrusted://magican-app/",
+           "chrome-untrusted://magican-app/chat",
+           "chrome-untrusted://magican-app/chat/",
+           "chrome-untrusted://magican-app/t/team/chat",
+           "chrome-untrusted://magican-app/t/team/chat/",
+           "chrome-untrusted://magican-app/home",
+           "chrome-untrusted://magican-app/feed",
+       }) {
+    EXPECT_TRUE(chrome::IsMagicanFloorFocusPath(GURL(admitted))) << admitted;
+  }
+  for (const char* refused : {
+           "chrome-untrusted://magican-app/settings",
+           "chrome-untrusted://magican-app/vibe",
+           "chrome-untrusted://magican-app/thread",
+           "chrome-untrusted://magican-app/t/team",
+           "chrome-untrusted://magican-app/t/team/other",
+           "https://magican-app/chat",
+       }) {
+    EXPECT_FALSE(chrome::IsMagicanFloorFocusPath(GURL(refused))) << refused;
+  }
+}
+
 TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {
   EXPECT_FALSE(SharedSettingsPageUrl(GURL()).is_valid());
 }

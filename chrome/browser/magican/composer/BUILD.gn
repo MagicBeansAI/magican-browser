@@ -21,6 +21,7 @@ source_set("composer") {
     "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/edge:selected_engine",
     "//chrome/browser/magican/menus",
+    "//chrome/browser/magican/startup",
     "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/search_engines",
@@ -54,7 +55,6 @@ source_set("composer") {
       "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/magican/runtime",
       "//chrome/browser/magican/settings_ui:vibedev_project_tabs",
-      "//chrome/browser/magican/startup",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   }
