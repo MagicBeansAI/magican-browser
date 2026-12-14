@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/files/file_enumerator.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/utf_string_conversions.h"
@@ -428,6 +429,8 @@ TEST_F(ChromiumImporterTest, WorkspaceCopyRefusesAnIncompleteBookmarkTree) {
       {FixtureBookmark("Good", "https://a.example/", "", kT0),
        FixtureBookmark("Unreadable URL", "not a URL", "", kT0)},
       {}, {}));
+  ASSERT_TRUE(base::CopyFile(profile_->path().AppendASCII("Bookmarks"),
+                             temp_root_.GetPath().AppendASCII("Bookmarks")));
   EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
   EXPECT_CALL(*bridge_,
               NotifyItemFailed(user_data_importer::FAVORITES,

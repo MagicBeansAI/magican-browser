@@ -6,9 +6,11 @@
 #define CHROME_BROWSER_IMPORTER_CHROMIUM_IMPORT_SNAPSHOT_DIR_H_
 
 #include <memory>
+#include <string>
 
 #include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
 
 // The private directory a Chromium-family import copies source files into
 // (whole History, Web Data and Login Data copies). The browser process owns
@@ -54,6 +56,14 @@ class ChromiumImportSnapshotDir {
 };
 
 namespace importer {
+
+// Stages each cleartext bookmark store only once its encrypted counterparts
+// are proven identical. The utility reads only the staged copies. An encrypted
+// file without a matching cleartext store is left in the original profile.
+bool StageVerifiedWorkspaceBookmarks(
+    const base::FilePath& source_dir,
+    const base::FilePath& snapshot_dir,
+    base::FunctionRef<bool(const std::string&, std::string*)> decrypt);
 
 // Posts a best-effort sweep of leftover snapshot directories. Called once at
 // browser start.

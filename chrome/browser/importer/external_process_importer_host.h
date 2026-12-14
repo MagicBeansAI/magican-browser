@@ -21,6 +21,10 @@
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "ui/gfx/native_ui_types.h"
 
+namespace os_crypt_async {
+class Encryptor;
+}
+
 class ChromiumImportSnapshotDir;
 class ChromiumPasswordImportSession;
 class ExternalProcessImporterClient;
@@ -150,6 +154,9 @@ class ExternalProcessImporterHost
   void DropPasswordsUnlessSessionBound();
 
   void OnSnapshotDirCreated(std::unique_ptr<ChromiumImportSnapshotDir> dir);
+  void StageWorkspaceBookmarks(
+      scoped_refptr<os_crypt_async::Encryptor> encryptor);
+  void OnWorkspaceBookmarksStaged(bool complete);
 
   // True if UI is not to be shown.
   bool headless_;

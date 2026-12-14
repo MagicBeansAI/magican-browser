@@ -4,7 +4,9 @@
 
 #include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 
+#include <optional>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -13,6 +15,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/synchronization/lock.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
@@ -61,6 +64,24 @@ base::FilePath TempRoot(const base::FilePath& temp_root) {
   }
   base::FilePath system_temp;
   return base::GetTempDir(&system_temp) ? system_temp : base::FilePath();
+}
+
+// Mirrors use the same 64 MiB bound as the utility bookmark reader.
+constexpr size_t kMaxWorkspaceBookmarkBytes = 64 * 1024 * 1024;
+
+bool ReadWorkspaceBookmarkFile(const base::FilePath& path,
+                               std::optional<std::string>& result) {
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid()) {
+    return file.error_details() == base::File::FILE_ERROR_NOT_FOUND;
+  }
+  const int64_t size = file.GetLength();
+  if (size < 0 || static_cast<uint64_t>(size) > kMaxWorkspaceBookmarkBytes) {
+    return false;
+  }
+  result.emplace();
+  return base::ReadFileToStringWithMaxSize(path, &*result,
+                                           kMaxWorkspaceBookmarkBytes);
 }
 
 }  // namespace
@@ -149,6 +170,42 @@ int ChromiumImportSnapshotDir::SweepStale(const base::FilePath& temp_root) {
 }
 
 namespace importer {
+
+bool StageVerifiedWorkspaceBookmarks(
+    const base::FilePath& source_dir,
+    const base::FilePath& snapshot_dir,
+    base::FunctionRef<bool(const std::string&, std::string*)> decrypt) {
+  if (!base::DirectoryExists(source_dir) ||
+      !base::DirectoryExists(snapshot_dir)) {
+    return false;
+  }
+  for (std::string_view name : {"Bookmarks", "AccountBookmarks"}) {
+    std::optional<std::string> cleartext;
+    if (!ReadWorkspaceBookmarkFile(source_dir.AppendASCII(name), cleartext)) {
+      return false;
+    }
+    for (std::string_view suffix : {"", "2"}) {
+      std::optional<std::string> encrypted;
+      const auto filename = base::StrCat({"Encrypted", name, suffix});
+      if (!ReadWorkspaceBookmarkFile(source_dir.AppendASCII(filename),
+                                     encrypted)) {
+        return false;
+      }
+      if (encrypted) {
+        std::string decrypted;
+        if (!cleartext || !decrypt(*encrypted, &decrypted) ||
+            decrypted != *cleartext) {
+          return false;
+        }
+      }
+    }
+    if (cleartext &&
+        !base::WriteFile(snapshot_dir.AppendASCII(name), *cleartext)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 void ScheduleChromiumImportSnapshotSweep() {
   base::ThreadPool::PostTask(

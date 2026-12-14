@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/importer/chromium_import_ledger.h"
 #include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 #include "chrome/browser/importer/chromium_password_import_session.h"
@@ -22,7 +23,8 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/bookmarks/browser/bookmark_model.h"
-#include "components/bookmarks/common/bookmark_features.h"
+#include "components/os_crypt/async/browser/os_crypt_async.h"
+#include "components/os_crypt/async/common/encryptor.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url_service.h"
 #include "content/public/browser/browser_thread.h"
@@ -90,13 +92,6 @@ void ExternalProcessImporterHost::StartImportSettings(
     DropPasswordsUnlessSessionBound();
     source_profile_.require_complete_copy = require_complete_chromium_copy_;
     if (require_complete_chromium_copy_) {
-      // The external importer cannot decrypt the primary bookmark file.
-      if (bookmarks::ShouldUseEncryptedBookmarksAsPrimarySource()) {
-        NotifyImportItemFailed(user_data_importer::FAVORITES,
-                               importer::ImportItemError::kSourceUnreadable);
-        NotifyImportEnded();
-        return;
-      }
       source_profile_.bookmarks_watermark = base::Time();
       source_profile_.history_watermark = base::Time();
     } else {
@@ -161,11 +156,58 @@ void ExternalProcessImporterHost::DropPasswordsUnlessSessionBound() {
 
 void ExternalProcessImporterHost::OnSnapshotDirCreated(
     std::unique_ptr<ChromiumImportSnapshotDir> dir) {
-  waiting_for_snapshot_dir_ = false;
   snapshot_dir_ = std::move(dir);
   // Without a directory the import process reports every item unreadable.
   source_profile_.snapshot_dir =
       snapshot_dir_ ? snapshot_dir_->path() : base::FilePath();
+  if (snapshot_dir_ && require_complete_chromium_copy_) {
+    auto* os_crypt =
+        g_browser_process ? g_browser_process->os_crypt_async() : nullptr;
+    if (os_crypt) {
+      os_crypt->GetInstance(
+          base::BindOnce(&ExternalProcessImporterHost::StageWorkspaceBookmarks,
+                         weak_ptr_factory_.GetWeakPtr()));
+    } else {
+      StageWorkspaceBookmarks(nullptr);
+    }
+    return;
+  }
+  waiting_for_snapshot_dir_ = false;
+  LaunchImportIfReady();
+}
+
+void ExternalProcessImporterHost::StageWorkspaceBookmarks(
+    scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](base::FilePath source, base::FilePath snapshot,
+                 scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+                return importer::StageVerifiedWorkspaceBookmarks(
+                    source, snapshot,
+                    [&encryptor](const std::string& encrypted,
+                                 std::string* cleartext) {
+                      return encryptor &&
+                             encryptor->DecryptString(encrypted, cleartext);
+                    });
+              },
+              source_profile_.source_path, source_profile_.snapshot_dir,
+              std::move(encryptor)),
+          base::BindOnce(
+              &ExternalProcessImporterHost::OnWorkspaceBookmarksStaged,
+              weak_ptr_factory_.GetWeakPtr()))) {
+    OnWorkspaceBookmarksStaged(false);
+  }
+}
+
+void ExternalProcessImporterHost::OnWorkspaceBookmarksStaged(bool complete) {
+  if (!complete) {
+    NotifyImportItemFailed(user_data_importer::FAVORITES,
+                           importer::ImportItemError::kSourceUnreadable);
+    NotifyImportEnded();
+    return;
+  }
+  waiting_for_snapshot_dir_ = false;
   LaunchImportIfReady();
 }
 

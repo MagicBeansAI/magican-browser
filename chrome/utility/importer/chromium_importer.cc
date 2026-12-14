@@ -433,24 +433,14 @@ void ChromiumImporter::ImportBookmarks() {
 bool ChromiumImporter::ReadBookmarksFile(
     std::string_view name,
     std::vector<ImportedBookmarkEntry>* bookmarks) {
-  base::expected<std::string, ChromiumFileSnapshot::Error> contents =
-      snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
+  // The browser verifies every encrypted counterpart against these
+  // exact bytes. Do not re-read the source profile's cleartext mirrors.
+  const auto contents =
+      source_profile_.require_complete_copy
+          ? ChromiumFileSnapshot(source_profile_.snapshot_dir)
+                .ReadSmallFile(name, kMaxBookmarksFileBytes)
+          : snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
   if (!contents.has_value()) {
-    if (source_profile_.require_complete_copy &&
-        contents.error() == ChromiumFileSnapshot::Error::kMissing) {
-      // An encrypted-only store is not an empty store.
-      for (std::string_view suffix : {"", "2"}) {
-        const auto encrypted = snapshot_->ReadSmallFile(
-            base::StrCat({"Encrypted", name, suffix}), /*max_bytes=*/0);
-        if (encrypted.has_value() ||
-            encrypted.error() != ChromiumFileSnapshot::Error::kMissing) {
-          bridge_->NotifyItemFailed(
-              user_data_importer::FAVORITES,
-              importer::ImportItemError::kSourceUnreadable);
-          return false;
-        }
-      }
-    }
     ReportSnapshotError(user_data_importer::FAVORITES, contents.error());
     return contents.error() == ChromiumFileSnapshot::Error::kMissing;
   }
