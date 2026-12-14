@@ -45,7 +45,8 @@ ExternalProcessImporterClient::ExternalProcessImporterClient(
   process_importer_host_->NotifyImportStarted();
 }
 
-void ExternalProcessImporterClient::Start() {
+void ExternalProcessImporterClient::Start(
+    chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks) {
   AddRef();  // balanced in Cleanup.
 
   content::ServiceProcessHost::Launch(
@@ -96,7 +97,8 @@ void ExternalProcessImporterClient::Start() {
   // does.
   profile_import_->StartImport(source_profile_, items_, localized_strings,
                                receiver_.BindNewPipeAndPassRemote(),
-                               std::move(bookmark_html_parser));
+                               std::move(bookmark_html_parser),
+                               std::move(verified_bookmarks));
 }
 
 void ExternalProcessImporterClient::Cancel() {

@@ -11,8 +11,10 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_view_util.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/common/importer/profile_import.mojom.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace {
@@ -67,25 +69,58 @@ TEST_F(ChromiumImportSnapshotDirTest, StaleWorkspaceBookmarkMirrorsRefuseCopy) {
     SCOPED_TRACE(store);
     base::ScopedTempDir source;
     ASSERT_TRUE(source.CreateUniqueTempDir());
-    auto snapshot = ChromiumImportSnapshotDir::Create(root_.GetPath());
-    ASSERT_TRUE(snapshot);
     const auto clear_path = source.GetPath().AppendASCII(store);
     const auto encrypted_path =
         source.GetPath().AppendASCII(base::StrCat({"Encrypted", store, "2"}));
     ASSERT_TRUE(base::WriteFile(clear_path, cleartext));
     ASSERT_TRUE(base::WriteFile(encrypted_path, changed));
-    EXPECT_FALSE(importer::StageVerifiedWorkspaceBookmarks(
-        source.GetPath(), snapshot->path(), decrypt));
-    EXPECT_FALSE(base::PathExists(snapshot->path().AppendASCII(store)));
+    EXPECT_FALSE(
+        importer::ReadVerifiedWorkspaceBookmarks(source.GetPath(), decrypt));
 
     ASSERT_TRUE(base::WriteFile(encrypted_path, cleartext));
-    EXPECT_TRUE(importer::StageVerifiedWorkspaceBookmarks(
-        source.GetPath(), snapshot->path(), decrypt));
-    std::string staged;
-    ASSERT_TRUE(
-        base::ReadFileToString(snapshot->path().AppendASCII(store), &staged));
-    EXPECT_EQ(cleartext, staged);
+    const auto verified =
+        importer::ReadVerifiedWorkspaceBookmarks(source.GetPath(), decrypt);
+    ASSERT_TRUE(verified);
+    const auto& store_bytes =
+        store == "Bookmarks" ? verified->local : verified->account;
+    EXPECT_EQ(cleartext, base::as_string_view(base::span(store_bytes)));
   }
+}
+
+TEST_F(ChromiumImportSnapshotDirTest, EncryptedOnlyWorkspaceBookmarkStores) {
+  const std::string local = R"({"roots":{"bookmark_bar":{"children":[]}}})";
+  const std::string account = R"({"roots":{"other":{"children":[]}}})";
+  const auto decrypt = [](const std::string& input, std::string* output) {
+    constexpr std::string_view prefix = "encrypted:";
+    if (!input.starts_with(prefix)) {
+      return false;
+    }
+    *output = input.substr(prefix.size());
+    return true;
+  };
+
+  const auto& source = root_.GetPath();
+  ASSERT_TRUE(base::WriteFile(source.AppendASCII("EncryptedBookmarks2"),
+                              "encrypted:" + local));
+  ASSERT_TRUE(base::WriteFile(source.AppendASCII("EncryptedAccountBookmarks"),
+                              "encrypted:" + account));
+  const auto verified =
+      importer::ReadVerifiedWorkspaceBookmarks(source, decrypt);
+  ASSERT_TRUE(verified);
+  EXPECT_EQ(local, base::as_string_view(base::span(verified->local)));
+  EXPECT_EQ(account, base::as_string_view(base::span(verified->account)));
+  EXPECT_FALSE(base::PathExists(source.AppendASCII("Bookmarks")));
+  EXPECT_FALSE(base::PathExists(source.AppendASCII("AccountBookmarks")));
+
+  // A conflicting obsolete local copy and a current copy cannot authorize
+  // retirement, even when no unencrypted mirror is present.
+  ASSERT_TRUE(base::WriteFile(source.AppendASCII("EncryptedBookmarks"),
+                              "encrypted:" + account));
+  EXPECT_FALSE(importer::ReadVerifiedWorkspaceBookmarks(source, decrypt));
+  ASSERT_TRUE(base::DeleteFile(source.AppendASCII("EncryptedBookmarks")));
+  ASSERT_TRUE(
+      base::WriteFile(source.AppendASCII("EncryptedBookmarks2"), "bad"));
+  EXPECT_FALSE(importer::ReadVerifiedWorkspaceBookmarks(source, decrypt));
 }
 
 TEST_F(ChromiumImportSnapshotDirTest, SweepKeepsLiveAndFreshDirs) {

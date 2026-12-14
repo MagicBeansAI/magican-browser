@@ -16,12 +16,14 @@
 #include "base/strings/cstring_view.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
+#include "chrome/common/importer/profile_import.mojom.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/strings/grit/components_strings.h"
@@ -184,6 +186,11 @@ ChromiumImporter::ChromiumImporter() = default;
 
 ChromiumImporter::~ChromiumImporter() = default;
 
+void ChromiumImporter::SetVerifiedWorkspaceBookmarks(
+    chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks) {
+  verified_bookmarks_ = std::move(verified_bookmarks);
+}
+
 void ChromiumImporter::StartImport(
     const user_data_importer::SourceProfile& source_profile,
     uint16_t items,
@@ -208,6 +215,7 @@ void ChromiumImporter::StartImport(
   // history or bookmarks.
   RunItem(user_data_importer::HISTORY, &ChromiumImporter::ImportHistory);
   RunItem(user_data_importer::FAVORITES, &ChromiumImporter::ImportBookmarks);
+  verified_bookmarks_.reset();
   RunItem(user_data_importer::SEARCH_ENGINES,
           &ChromiumImporter::ImportSearchEngines);
   RunItem(user_data_importer::AUTOFILL_FORM_DATA,
@@ -433,19 +441,35 @@ void ChromiumImporter::ImportBookmarks() {
 bool ChromiumImporter::ReadBookmarksFile(
     std::string_view name,
     std::vector<ImportedBookmarkEntry>* bookmarks) {
-  // The browser verifies every encrypted counterpart against these
-  // exact bytes. Do not re-read the source profile's cleartext mirrors.
-  const auto contents =
-      source_profile_.require_complete_copy
-          ? ChromiumFileSnapshot(source_profile_.snapshot_dir)
-                .ReadSmallFile(name, kMaxBookmarksFileBytes)
-          : snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
+  if (source_profile_.require_complete_copy) {
+    if (!verified_bookmarks_) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceUnreadable);
+      return false;
+    }
+    const auto& bytes = name == "Bookmarks" ? verified_bookmarks_->local
+                                            : verified_bookmarks_->account;
+    if (bytes.size() > kMaxBookmarksFileBytes) {
+      bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
+                                importer::ImportItemError::kSourceTooLarge);
+      return false;
+    }
+    return bytes.size() == 0 ||
+           ParseBookmarks(base::as_string_view(base::span(bytes)), bookmarks);
+  }
+  const auto contents = snapshot_->ReadSmallFile(name, kMaxBookmarksFileBytes);
   if (!contents.has_value()) {
     ReportSnapshotError(user_data_importer::FAVORITES, contents.error());
     return contents.error() == ChromiumFileSnapshot::Error::kMissing;
   }
+  return ParseBookmarks(*contents, bookmarks);
+}
+
+bool ChromiumImporter::ParseBookmarks(
+    std::string_view contents,
+    std::vector<ImportedBookmarkEntry>* bookmarks) {
   std::optional<base::DictValue> file =
-      base::JSONReader::ReadDict(*contents, base::JSON_PARSE_RFC);
+      base::JSONReader::ReadDict(contents, base::JSON_PARSE_RFC);
   const base::DictValue* roots = file ? file->FindDict("roots") : nullptr;
   if (!roots) {
     bridge_->NotifyItemFailed(user_data_importer::FAVORITES,
