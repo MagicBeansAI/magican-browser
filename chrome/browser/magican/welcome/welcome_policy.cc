@@ -56,14 +56,22 @@ void PrepareBrandUpdate(PrefService& prefs,
   const base::Version previous(prefs.GetString(kBrandVersion));
   if (!previous.IsValid()) {
     prefs.SetString(kBrandVersion, std::string(version));
-    if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
+    if (!build_id.empty()) {
+      prefs.SetString(kBrandBuild, std::string(build_id));
+    } else {
+      prefs.ClearPref(kBrandBuild);
+    }
     prefs.ClearPref(kBrandPendingVersion);
     prefs.ClearPref(kBrandPendingBuild);
   } else if (current.CompareTo(previous) < 0) {
     // A rollback is not a new reveal and must not acknowledge a future build.
     prefs.SetString(kBrandVersion, std::string(version));
     prefs.ClearPref(kBrandPendingVersion);
-    if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
+    if (!build_id.empty()) {
+      prefs.SetString(kBrandBuild, std::string(build_id));
+    } else {
+      prefs.ClearPref(kBrandBuild);
+    }
     prefs.ClearPref(kBrandPendingBuild);
   } else if (current.CompareTo(previous) > 0) {
     // Always bind the pending acknowledgement to the binary running now.
@@ -81,7 +89,10 @@ void PrepareBrandUpdate(PrefService& prefs,
       prefs.ClearPref(kBrandPendingVersion);
       prefs.ClearPref(kBrandPendingBuild);
     }
-    if (!build_id.empty()) {
+    if (build_id.empty()) {
+      // An unknown running revision cannot acknowledge a prior pending build.
+      prefs.ClearPref(kBrandPendingBuild);
+    } else {
       const std::string previous_build = prefs.GetString(kBrandBuild);
       // A missing baseline is a migration/first observation, not evidence that
       // an update occurred. Seed it silently; later same-version builds can be
@@ -110,7 +121,14 @@ void CompleteBrandUpdate(PrefService& prefs) {
   const std::string pending = prefs.GetString(kBrandPendingVersion);
   const std::string pending_build = prefs.GetString(kBrandPendingBuild);
   if (pending.empty() && pending_build.empty()) return;
-  if (!pending.empty()) prefs.SetString(kBrandVersion, pending);
+  if (!pending.empty()) {
+    prefs.SetString(kBrandVersion, pending);
+    if (pending_build.empty()) {
+      // The new product version was shown while its build ID was unavailable;
+      // don't carry the prior version's build baseline into it.
+      prefs.ClearPref(kBrandBuild);
+    }
+  }
   if (!pending_build.empty()) prefs.SetString(kBrandBuild, pending_build);
   prefs.ClearPref(kBrandPendingVersion);
   prefs.ClearPref(kBrandPendingBuild);

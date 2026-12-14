@@ -117,6 +117,37 @@ TEST(WelcomePolicyTest, SameVersionPendingBuildTracksRunningRevision) {
   EXPECT_FALSE(HasPendingBrandUpdate(advanced));
 }
 
+TEST(WelcomePolicyTest, UnknownRunningBuildCannotAcknowledgePendingRevision) {
+  TestingPrefServiceSimple same_version;
+  RegisterWelcomePrefs(*same_version.registry());
+  PrepareBrandUpdate(same_version, "1.0.0.0", "build-a");
+  PrepareBrandUpdate(same_version, "1.0.0.0", "build-b");
+  PrepareBrandUpdate(same_version, "1.0.0.0", "");
+  EXPECT_FALSE(HasPendingBrandUpdate(same_version));
+  PrepareBrandUpdate(same_version, "1.0.0.0", "build-c");
+  EXPECT_TRUE(HasPendingBrandUpdate(same_version));
+  CompleteBrandUpdate(same_version);
+  PrepareBrandUpdate(same_version, "1.0.0.0", "build-c");
+  EXPECT_FALSE(HasPendingBrandUpdate(same_version));
+
+  TestingPrefServiceSimple version_change;
+  RegisterWelcomePrefs(*version_change.registry());
+  PrepareBrandUpdate(version_change, "1.0.0.0", "build-a");
+  PrepareBrandUpdate(version_change, "2.0.0.0", "");
+  EXPECT_TRUE(HasPendingBrandUpdate(version_change));
+  CompleteBrandUpdate(version_change);
+  PrepareBrandUpdate(version_change, "2.0.0.0", "build-c");
+  EXPECT_FALSE(HasPendingBrandUpdate(version_change));
+
+  TestingPrefServiceSimple rollback;
+  RegisterWelcomePrefs(*rollback.registry());
+  PrepareBrandUpdate(rollback, "2.0.0.0", "build-b");
+  PrepareBrandUpdate(rollback, "1.0.0.0", "");
+  EXPECT_FALSE(HasPendingBrandUpdate(rollback));
+  PrepareBrandUpdate(rollback, "1.0.0.0", "build-c");
+  EXPECT_FALSE(HasPendingBrandUpdate(rollback));
+}
+
 TEST(WelcomePolicyTest, BrandUpdateSeedsMissingBuildWithoutReplay) {
   TestingPrefServiceSimple profile;
   RegisterWelcomePrefs(*profile.registry());
