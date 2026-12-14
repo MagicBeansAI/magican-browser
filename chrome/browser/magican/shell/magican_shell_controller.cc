@@ -2158,12 +2158,66 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
   lesson_producer_tab_ = tab->GetHandle().raw_value();
   lesson_producer_document_ = frame->GetWeakDocumentPtr();
   step.producer_tab = lesson_producer_tab_;
+  if (step.target_missing && !step.target_name.empty()) {
+    // The engine could not place this step's target but sent its
+    // accessible name: try resolving that name in the producing tab and
+    // upgrade the held missing-target card when exactly one visible
+    // element matches (the same resolver the composer cue sampler uses).
+    ResolveLessonTargetByName(producer, step);
+  }
   if (draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk) {
     return true;
   }
   lesson_producer_tab_ = previous_tab;
   lesson_producer_document_ = std::move(previous_document);
   return false;
+}
+
+void MagicanShellController::ResolveLessonTargetByName(
+    content::WebContents* producer,
+    const LessonStepTarget& step) {
+  auto* frame = producer->GetPrimaryMainFrame();
+  if (!frame) {
+    return;
+  }
+  const uint64_t generation = ++lesson_target_resolve_generation_;
+  ResolveTutorCoachTarget(
+      *frame, step.target_name,
+      base::BindOnce(&MagicanShellController::OnLessonTargetResolved,
+                     weak_factory_.GetWeakPtr(),
+                     frame->GetWeakDocumentPtr(), generation, step));
+}
+
+void MagicanShellController::OnLessonTargetResolved(
+    content::WeakDocumentPtr producer_document,
+    uint64_t generation,
+    const LessonStepTarget& requested,
+    std::optional<DrawRect> rect) {
+  if (!rect || !draw_tutor_ ||
+      generation != lesson_target_resolve_generation_ ||
+      producer_document.AsRenderFrameHostIfValid() !=
+          lesson_producer_document_.AsRenderFrameHostIfValid()) {
+    return;
+  }
+  auto* frame = producer_document.AsRenderFrameHostIfValid();
+  auto* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  if (!contents || frame != contents->GetPrimaryMainFrame() ||
+      !IsTutorCoachProducer(*contents)) {
+    return;
+  }
+  // Upgrade only when the exact requested presentation (including target
+  // name, instruction and why) is still the held missing-target step.
+  const auto& active = draw_tutor_->active_lesson_step();
+  if (!active || !active->target_missing || *active != requested) {
+    return;
+  }
+  LessonStepTarget resolved = requested;
+  resolved.element_rect = *rect;
+  resolved.cursor_x = rect->x + rect->width / 2;
+  resolved.cursor_y = rect->y + rect->height / 2;
+  resolved.target_missing = false;
+  draw_tutor_->ShowLessonStep(std::move(resolved));
 }
 
 void MagicanShellController::SyncLessonTapeScope(

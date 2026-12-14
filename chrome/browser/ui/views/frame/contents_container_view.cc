@@ -692,40 +692,43 @@ class MagicanPageMarksView : public views::View,
     const auto& raw = step.element_rect;
     const double zoom = blink::ZoomLevelToZoomFactor(coach_zoom_);
     const gfx::Rect viewport = GetLocalBounds();
-    const double tip_x = step.cursor_x * zoom;
-    const double tip_y = step.cursor_y * zoom;
-    if (tip_x < 0 || tip_x >= viewport.width() || tip_y < 0 ||
-        tip_y >= viewport.height()) {
-      return;
+    if (!step.target_missing) {
+      const double tip_x = step.cursor_x * zoom;
+      const double tip_y = step.cursor_y * zoom;
+      if (tip_x < 0 || tip_x >= viewport.width() || tip_y < 0 ||
+          tip_y >= viewport.height()) {
+        return;
+      }
+      const auto clip = [zoom](double edge, int limit) {
+        return static_cast<float>(
+            std::clamp(edge * zoom, 0.0, static_cast<double>(limit)));
+      };
+      const float left = clip(raw.x, viewport.width());
+      const float top = clip(raw.y, viewport.height());
+      const float right = clip(raw.x + raw.width, viewport.width());
+      const float bottom = clip(raw.y + raw.height, viewport.height());
+      const gfx::RectF outline(left, top, right - left, bottom - top);
+      if (outline.IsEmpty()) {
+        return;
+      }
+      const gfx::PointF tip(static_cast<float>(tip_x),
+                            static_cast<float>(tip_y));
+      const SkColor accent = colors.GetColor(ui::kColorSysPrimary);
+      cc::PaintFlags paint;
+      paint.setAntiAlias(true);
+      paint.setColor(accent);
+      paint.setStyle(cc::PaintFlags::kStroke_Style);
+      paint.setStrokeWidth(2);
+      canvas->DrawRoundRect(outline, 6, paint);
+      SkPathBuilder pointer;
+      pointer.moveTo(tip.x(), tip.y())
+          .lineTo(tip.x() + 5, tip.y() + 16)
+          .lineTo(tip.x() + 9, tip.y() + 10)
+          .lineTo(tip.x() + 16, tip.y() + 8)
+          .close();
+      paint.setStyle(cc::PaintFlags::kFill_Style);
+      canvas->DrawPath(pointer.detach(), paint);
     }
-    const auto clip = [zoom](double edge, int limit) {
-      return static_cast<float>(
-          std::clamp(edge * zoom, 0.0, static_cast<double>(limit)));
-    };
-    const float left = clip(raw.x, viewport.width());
-    const float top = clip(raw.y, viewport.height());
-    const float right = clip(raw.x + raw.width, viewport.width());
-    const float bottom = clip(raw.y + raw.height, viewport.height());
-    const gfx::RectF outline(left, top, right - left, bottom - top);
-    if (outline.IsEmpty()) {
-      return;
-    }
-    const gfx::PointF tip(static_cast<float>(tip_x), static_cast<float>(tip_y));
-    const SkColor accent = colors.GetColor(ui::kColorSysPrimary);
-    cc::PaintFlags paint;
-    paint.setAntiAlias(true);
-    paint.setColor(accent);
-    paint.setStyle(cc::PaintFlags::kStroke_Style);
-    paint.setStrokeWidth(2);
-    canvas->DrawRoundRect(outline, 6, paint);
-    SkPathBuilder pointer;
-    pointer.moveTo(tip.x(), tip.y())
-        .lineTo(tip.x() + 5, tip.y() + 16)
-        .lineTo(tip.x() + 9, tip.y() + 10)
-        .lineTo(tip.x() + 16, tip.y() + 8)
-        .close();
-    paint.setStyle(cc::PaintFlags::kFill_Style);
-    canvas->DrawPath(pointer.detach(), paint);
 
     constexpr int padding = 12;
     constexpr int gap = 8;
@@ -735,27 +738,55 @@ class MagicanPageMarksView : public views::View,
     }
     const gfx::FontList font;
     const int line = font.GetHeight();
-    const auto title = base::UTF8ToUTF16(step.title);
-    const auto body = base::UTF8ToUTF16(step.instruction);
     const auto progress =
         base::UTF8ToUTF16("Step " + std::to_string(step.step_index) + " of " +
                           std::to_string(step.step_count));
+    // The recorded element is not on the page: the card sits at the top of
+    // the page area and says so. Skip step and Stop lesson stay on the
+    // interactive card (the draw surface), not on this paint-only layer.
+    const auto title = step.target_missing
+                           ? l10n_util::GetStringUTF16(
+                                 IDS_MAGICAN_TUTOR_TARGET_MISSING)
+                           : base::UTF8ToUTF16(step.title);
+    const auto body = base::UTF8ToUTF16(step.instruction);
     int body_width = width - 2 * padding;
     int body_height = 0;
     gfx::Canvas::SizeStringInt(body, font, &body_width, &body_height, 0,
                                gfx::Canvas::MULTI_LINE);
-    const int height = 2 * padding + 2 * line + body_height + 8;
-    const gfx::Rect target = gfx::ToEnclosingRect(outline);
-    const int below = target.bottom() + gap;
-    const int above = target.y() - gap - height;
-    const int card_top =
-        below + height <= viewport.bottom() - gap ? below : above;
-    if (card_top < gap) {
-      return;
+    int why_height = 0;
+    if (step.why_expanded && !step.why.empty()) {
+      int why_width = width - 2 * padding;
+      gfx::Canvas::SizeStringInt(base::UTF8ToUTF16(step.why), font, &why_width,
+                                 &why_height, 0, gfx::Canvas::MULTI_LINE);
     }
-    const gfx::Rect card(
-        std::clamp(target.x(), gap, viewport.right() - width - gap), card_top,
-        width, height);
+    const int height = 2 * padding + 2 * line + body_height + why_height + 8;
+    int card_top;
+    int card_x;
+    if (step.target_missing) {
+      card_top = gap;
+      card_x = gap;
+    } else {
+      const auto clip = [zoom](double edge, int limit) {
+        return static_cast<float>(
+            std::clamp(edge * zoom, 0.0, static_cast<double>(limit)));
+      };
+      const float left = clip(raw.x, viewport.width());
+      const float top = clip(raw.y, viewport.height());
+      const float right = clip(raw.x + raw.width, viewport.width());
+      const float bottom = clip(raw.y + raw.height, viewport.height());
+      const gfx::Rect target = gfx::ToEnclosingRect(
+          gfx::RectF(left, top, right - left, bottom - top));
+      const int below = target.bottom() + gap;
+      const int above = target.y() - gap - height;
+      card_top = below + height <= viewport.bottom() - gap ? below : above;
+      if (card_top < gap) {
+        return;
+      }
+      card_x = std::clamp(target.x(), gap, viewport.right() - width - gap);
+    }
+    const gfx::Rect card(card_x, card_top, width, height);
+    cc::PaintFlags paint;
+    paint.setAntiAlias(true);
     paint.setColor(colors.GetColor(ui::kColorSysSurfaceContainerHigh));
     canvas->DrawRoundRect(gfx::RectF(card), 10, paint);
     const SkColor text = colors.GetColor(ui::kColorSysOnSurface);
@@ -773,6 +804,13 @@ class MagicanPageMarksView : public views::View,
     canvas->DrawStringRectWithFlags(
         body, font, text, gfx::Rect(x, y, text_width, body_height),
         gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::MULTI_LINE);
+    if (why_height > 0) {
+      y += body_height + 4;
+      canvas->DrawStringRectWithFlags(
+          base::UTF8ToUTF16(step.why), font, text,
+          gfx::Rect(x, y, text_width, why_height),
+          gfx::Canvas::TEXT_ALIGN_LEFT | gfx::Canvas::MULTI_LINE);
+    }
   }
 
   std::optional<magican::shell::TutorCoachMark> coach_;

@@ -92,14 +92,22 @@ bool FiniteControls(const DrawControls& controls) {
 }
 
 bool ValidLessonStep(const LessonStepTarget& step) {
-  return !Trimmed(step.lesson_id).empty() &&
-         (!Trimmed(step.execution_id).empty() ||
-          (!Trimmed(step.stage_id).empty() &&
-           !Trimmed(step.step_id).empty())) &&
-         !Trimmed(step.tab_revision).empty() && step.step_count > 0 &&
-         step.step_index >= 1 && step.step_index <= step.step_count &&
-         FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
-         std::isfinite(step.cursor_y) && step.cursor_x >= step.element_rect.x &&
+  if (Trimmed(step.lesson_id).empty() ||
+      (Trimmed(step.execution_id).empty() &&
+       (Trimmed(step.stage_id).empty() ||
+        Trimmed(step.step_id).empty())) ||
+      Trimmed(step.tab_revision).empty() || step.step_count == 0 ||
+      step.step_index < 1 || step.step_index > step.step_count) {
+    return false;
+  }
+  if (step.target_missing) {
+    // The recorded element is not on the page: there is nothing to outline
+    // or point at, so the rect and cursor stay unused.
+    return true;
+  }
+  return FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
+         std::isfinite(step.cursor_y) &&
+         step.cursor_x >= step.element_rect.x &&
          step.cursor_x <= step.element_rect.x + step.element_rect.width &&
          step.cursor_y >= step.element_rect.y &&
          step.cursor_y <= step.element_rect.y + step.element_rect.height;
@@ -431,6 +439,9 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
   step.step_id = Trimmed(step.step_id);
   step.title = TakeCodePoints(Trimmed(step.title), kDetailCodePoints);
   step.instruction = TakeCodePoints(Trimmed(step.instruction), 400);
+  step.why = TakeCodePoints(Trimmed(step.why), kDetailCodePoints);
+  step.target_name =
+      TakeCodePoints(Trimmed(step.target_name), kDetailCodePoints);
   if (lesson_step_) {
     if (*lesson_step_ == step) {
       return DrawTutorResult::kOk;
@@ -448,33 +459,48 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
          wheel_loan_->step_id != step.step_id)))) {
     SetWheelLoan(std::nullopt);
   }
-  if (!step.execution_id.empty() && pending_.size() + 3 <= kMaxPendingShapes) {
+  const size_t shape_count = step.target_missing ? 1 : 3;
+  if (!step.execution_id.empty() &&
+      pending_.size() + shape_count <= kMaxPendingShapes) {
     const std::string progress = "step " + std::to_string(step.step_index) +
                                  " of " + std::to_string(step.step_count);
-    pending_.push_back(base::DictValue()
-                           .Set("type", "element_highlight")
-                           .Set("coordinate_space", "overlay")
-                           .Set("lesson_id", step.lesson_id)
-                           .Set("tab_revision", step.tab_revision)
-                           .Set("rect", RectValue(step.element_rect)));
-    pending_.push_back(base::DictValue()
-                           .Set("type", "ghost_cursor")
-                           .Set("coordinate_space", "overlay")
-                           .Set("lesson_id", step.lesson_id)
-                           .Set("tab_revision", step.tab_revision)
-                           .Set("x", step.cursor_x)
-                           .Set("y", step.cursor_y)
-                           .Set("step_index", static_cast<int>(step.step_index))
-                           .Set("step_count", static_cast<int>(step.step_count)));
-    pending_.push_back(base::DictValue()
-                           .Set("type", "coach_card")
-                           .Set("coordinate_space", "overlay")
-                           .Set("lesson_id", step.lesson_id)
-                           .Set("tab_revision", step.tab_revision)
-                           .Set("title", step.title)
-                           .Set("body", step.instruction)
-                           .Set("progress", progress)
-                           .Set("anchor", RectValue(step.element_rect)));
+    if (!step.target_missing) {
+      pending_.push_back(base::DictValue()
+                             .Set("type", "element_highlight")
+                             .Set("coordinate_space", "overlay")
+                             .Set("lesson_id", step.lesson_id)
+                             .Set("tab_revision", step.tab_revision)
+                             .Set("rect", RectValue(step.element_rect)));
+      pending_.push_back(base::DictValue()
+                             .Set("type", "ghost_cursor")
+                             .Set("coordinate_space", "overlay")
+                             .Set("lesson_id", step.lesson_id)
+                             .Set("tab_revision", step.tab_revision)
+                             .Set("x", step.cursor_x)
+                             .Set("y", step.cursor_y)
+                             .Set("step_index",
+                                  static_cast<int>(step.step_index))
+                             .Set("step_count",
+                                  static_cast<int>(step.step_count)));
+    }
+    base::DictValue card;
+    card.Set("type", "coach_card")
+        .Set("coordinate_space", "overlay")
+        .Set("lesson_id", step.lesson_id)
+        .Set("tab_revision", step.tab_revision)
+        .Set("title", step.title)
+        .Set("body", step.instruction)
+        .Set("progress", progress)
+        .Set("why", step.why)
+        .Set("why_expanded", step.why_expanded)
+        .Set("name", step.target_name);
+    if (step.target_missing) {
+      // No anchor: the painters pin the card to the top of the page area.
+      card.Set("missing", true);
+    } else {
+      card.Set("anchor", RectValue(step.element_rect));
+    }
+    pending_.push_back(std::move(card));
   }
   lesson_step_ = std::move(step);
   NotifyLessonStep();
