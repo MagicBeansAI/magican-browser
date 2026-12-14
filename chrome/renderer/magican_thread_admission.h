@@ -16,7 +16,7 @@ namespace magican {
 inline bool IsAdmittedThreadDocument(const GURL& url) {
   if (!url.is_valid() || url.has_username() || url.has_password() ||
       url.path() != chrome::kMagicanLegacyThreadDocumentPath ||
-      chrome::PackagedMagicanFloorOwnsChat(url)) {
+      chrome::MagicanFloorOwnsChat(url)) {
     return false;
   }
   return url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url);

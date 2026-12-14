@@ -191,9 +191,14 @@ class ThreadPanelAutomationLink : public magican::AutomationLink {
 class MagicanThreadPanelBrowserTest : public InProcessBrowserTest {
  public:
   MagicanThreadPanelBrowserTest() {
-    feature_list_.InitWithFeatures({chrome::features::kMagicanPhase3,
-                                    chrome::features::kMagicanNativeAutomation},
-                                   {});
+    // The fixture drives the development origin (the embedded test server),
+    // which AU2.composer.77 made a floor host while the Composer bar is
+    // enabled. Keep the bar off so the origin stays a legacy Thread host;
+    // the floor-host policy is covered by the unit fixtures.
+    feature_list_.InitWithFeatures(
+        {chrome::features::kMagicanPhase3,
+         chrome::features::kMagicanNativeAutomation},
+        {chrome::features::kMagicanComposerBar});
   }
 
   void SetUpOnMainThread() override {
