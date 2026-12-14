@@ -93,6 +93,7 @@ class AvatarToolbarButton : public ToolbarButton,
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
 #if BUILDFLAG(IS_MAC)
   void RefreshWorkspaceIdentity();
+  std::optional<SkColor> GetCurrentWorkspaceColor() const;
 #endif
 
  private:
@@ -128,6 +129,7 @@ class AvatarToolbarButton : public ToolbarButton,
   bool OpenMagicanSignIn();
   bool ShowWorkspaceIdentity() const;
   void ClearWorkspaceIdentity();
+  void InvalidateWorkspaceFrame();
   void OnWorkspaceAuthorityChanged(uintptr_t profile_key, bool auth_lost);
   void OnWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                   std::string_view workspace);
