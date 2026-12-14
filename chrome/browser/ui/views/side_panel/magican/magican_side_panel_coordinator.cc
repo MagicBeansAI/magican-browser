@@ -111,6 +111,13 @@ bool IsRightPanelLoom(const GURL& url) {
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
 
+// AU2.composer.77 host 3: on the platforms with no Composer bar (the
+// BrowserView constructs the bar only on Mac/Linux, browser_view.cc; the
+// composer panel is Mac-only, magican_features.cc) the floor cannot own
+// chat — MagicanFloorOwnsChat is false there (magican_ui_origin.h) — so
+// the Thread document stays compiled out and the panel's web chat routes
+// and the Thread toolbar action remain that platform's only chat surface.
+// Never-drop: they stay until a floor exists there to receive chat.
 bool ThreadBindingEnabled() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return magican::IsThreadBindingEnabled();
