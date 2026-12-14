@@ -19,6 +19,8 @@
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
+#include "chrome/browser/magican/menus/thread_ask_handler.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 
@@ -156,6 +158,30 @@ void RunSelectionAssist(MenuClick click,
                      std::move(action_id), open_menu));
 }
 
+// The packaged floor owns chat (PackagedMagicanFloorOwnsChat; the side panel
+// coordinator's UsesFloorChat() wraps the same check). On the floor the page
+// and selection Ask entries belong to the Composer, so they route through
+// the same capture/claim plumbing as the native Thread Ask instead of
+// posting a contextual-assist open to the desktop Assist panel; that panel
+// path remains only on explicit legacy hosts, mirroring
+// AllowsLegacyThreadEntry(). The capture may refuse (secure field, Web
+// Store, capture feature off); the Thread Ask's floor route no-ops the same
+// way, and the panel is not a fallback once the floor owns the Ask.
+bool RouteAskToFloor(const MenuClick& click,
+                     content::RenderFrameHost* selection_frame) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
+    return false;
+  }
+  auto* document = click.document.AsRenderFrameHostIfValid();
+  auto* contents =
+      document ? content::WebContents::FromRenderFrameHost(document) : nullptr;
+  if (contents) {
+    ThreadAskHandler::TryOpen(contents, selection_frame,
+                              /*require_selection=*/false);
+  }
+  return true;
+}
+
 void OnSaveContext(MenuClick click,
                    content::GlobalRenderFrameHostId frame_id,
                    int64_t navigation_id,
@@ -198,10 +224,16 @@ bool SelectionProbeAdmits(bool may_read,
 void RunAskFromMenu(MenuClick click,
                     content::GlobalRenderFrameHostId frame,
                     bool open_menu) {
+  if (RouteAskToFloor(click, click.document.AsRenderFrameHostIfValid())) {
+    return;
+  }
   RunSelectionAssist(std::move(click), frame, std::string(), open_menu);
 }
 
 void RunAskAboutPage(MenuClick click, bool open_menu) {
+  if (RouteAskToFloor(click, /*selection_frame=*/nullptr)) {
+    return;
+  }
   auto* frame = click.document.AsRenderFrameHostIfValid();
   if (!MayReadMenuSource(frame) ||
       click.frame_url != frame->GetLastCommittedURL()) {
