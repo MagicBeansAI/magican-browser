@@ -1000,7 +1000,8 @@ bool HandleMagicanImportSettingsRewrite(GURL* url, content::BrowserContext*) {
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
   if (!url->SchemeIs(chrome::kMagicanScheme)) {
-    const GURL retired_thread = chrome::RetiredPackagedThreadDestination(*url);
+    const GURL retired_thread =
+        chrome::RetiredThreadDestination(*url, chrome::GetMagicanUiOrigin());
     if (!retired_thread.is_valid()) {
       return false;
     }
