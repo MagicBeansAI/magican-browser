@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include "components/sync/base/user_selectable_type.h"
+
 class PrefService;
 
 namespace user_prefs {
@@ -68,6 +70,14 @@ struct SyncSettings {
 };
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// The user-selectable types left on for this profile (design profile.html
+// §4): Bookmarks, Open tabs, Settings (PREFERENCES, which carries the
+// syncable theme and Look prefs), and History only when opted in and the
+// active Nigori policy encrypts both history types.
+syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
+    const PrefService& prefs,
+    bool history_encrypted);
 
 // Whether `id` has the shape the hub mints.
 bool IsValidSyncProfileId(std::string_view id);

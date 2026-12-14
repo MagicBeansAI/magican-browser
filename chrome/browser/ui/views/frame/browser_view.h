@@ -317,6 +317,10 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   views::WebView* composer_bar_for_testing() const;
   bool FocusComposerCommand();
+  // AU1.language.DL6 slice 2: the Go location entry delegates its focus to
+  // the admitted bar through this path. Returns false when the bar is not
+  // admitted or cannot take focus, preserving the Go location fallback.
+  bool FocusComposerBarEntry();
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
   bool StartListeningToActiveTab();

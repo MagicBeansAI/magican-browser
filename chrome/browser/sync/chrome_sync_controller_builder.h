@@ -116,7 +116,8 @@ class ChromeSyncControllerBuilder {
   void SetSecurityEventRecorder(SecurityEventRecorder* security_event_recorder);
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  void SetExtensionSyncService(ExtensionSyncService* extension_sync_service);
+  void SetExtensionSyncService(ExtensionSyncService* extension_sync_service,
+                               bool magican_list_only);
   void SetExtensionSystemProfile(Profile* profile);
 #endif
 
@@ -195,6 +196,7 @@ class ChromeSyncControllerBuilder {
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
   SafeOptional<raw_ptr<ExtensionSyncService>> extension_sync_service_;
+  bool magican_extension_list_only_ = false;
   // This Profile instance has nothing special and is just the profile being
   // exercised by the factory. A more tailored name is used simply to limit its
   // usage beyond extensions.
