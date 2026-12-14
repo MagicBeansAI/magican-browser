@@ -1539,6 +1539,7 @@ void ComposerDocument::ApplyModePolicy() {
   }
   if (entered_studio || !ModeAllowed(*policy, mode_)) {
     if (mode_ != policy->default_mode) {
+      ReportDisplayedRun(tab_revision_.ToString(), {});
       EndGoEdit();
       mode_ = policy->default_mode;
 #if BUILDFLAG(IS_MAC)
@@ -1857,7 +1858,10 @@ void ComposerDocument::ReportDisplayedRun(const std::string& tab_revision,
     session->publish_displayed_run.Run({});
     return;
   }
-  if (mode_ == mojom::ComposerMode::kDev && run_id.size() <= 128 &&
+  if ((mode_ == mojom::ComposerMode::kDev ||
+       mode_ == mojom::ComposerMode::kDo ||
+       mode_ == mojom::ComposerMode::kTeach) &&
+      run_id.size() <= 128 &&
       base::ContainsOnlyChars(
           run_id,
           "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.:") &&
@@ -3781,9 +3785,7 @@ void ComposerDocument::SetMode(
   }
   const bool changed_mode = mode_ != mode;
   if (changed_mode) {
-    if (mode_ == mojom::ComposerMode::kDev) {
-      ReportDisplayedRun(tab_revision_.ToString(), {});
-    }
+    ReportDisplayedRun(tab_revision_.ToString(), {});
     EndGoEdit();
     mode_ = mode;
 #if BUILDFLAG(IS_MAC)
