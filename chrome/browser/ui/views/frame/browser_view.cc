@@ -4405,10 +4405,16 @@ void BrowserView::WheelStripPickScreenRegion() {
   auto* contents = GetActiveWebContents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   auto authority = magican::startup::LiveWindowScope(*browser_);
-  if (!GetWidget() || !GetWidget()->IsActive() || !frame || !authority ||
+  if (!GetWidget() || !GetWidget()->IsActive() || !frame ||
+      !frame->IsActive() || !authority ||
+      browser_->GetProfile()->IsOffTheRecord() ||
+      browser_->GetProfile()->GetPrefs()->GetBoolean(
+          prefs::kDisableScreenshots) ||
       contents->GetController().GetPendingEntry()) {
     return;
   }
+  magican::helpers::ScreenCaptureScope scope{authority->scope.principal,
+                                             authority->scope.workspace};
   auto* helper = ActiveNotifiersEar();
   const auto custody = helper ? helper->CaptureSnapshot(/*active_tab=*/true)
                               : magican::em::TabCaptureSnapshot{};
@@ -4425,8 +4431,8 @@ void BrowserView::WheelStripPickScreenRegion() {
   // The blocking supervisor can only ask the UI to revalidate the action.
   // If the UI is unavailable, fail closed promptly. A late reply owns its
   // result independently and cannot revive the rejected picker.
-  magican::helpers::TriggerDesktopScreenAction(
-      magican::helpers::ScreenAction::kRegion,
+  magican::helpers::TriggerScopedDesktopRegion(
+      std::move(scope),
       base::BindRepeating(
           [](scoped_refptr<base::SequencedTaskRunner> ui_sequence,
              base::RepeatingCallback<bool()> current) {
@@ -4461,14 +4467,17 @@ bool BrowserView::WheelStripScreenCaptureCustodyCurrent(
     const magican::em::TabCaptureSnapshot& expected,
     const magican::startup::WindowScopeAuthority& authority) {
   const auto current_authority = magican::startup::LiveWindowScope(*browser_);
-  const bool window_active = GetWidget() && GetWidget()->IsActive();
+  const bool window_active = GetWidget() && GetWidget()->IsActive() &&
+                             !browser_->GetProfile()->IsOffTheRecord() &&
+                             !browser_->GetProfile()->GetPrefs()->GetBoolean(
+                                 prefs::kDisableScreenshots);
   auto* source = document.AsRenderFrameHostIfValid();
   auto* active = GetActiveWebContents();
   auto* source_contents =
       source ? content::WebContents::FromRenderFrameHost(source) : nullptr;
-  const bool same_document =
-      source_contents && source_contents->GetPrimaryMainFrame() == source &&
-      active == source_contents;
+  const bool same_document = source_contents && source->IsActive() &&
+                             source_contents->GetPrimaryMainFrame() == source &&
+                             active == source_contents;
   const bool pending_entry =
       same_document && source_contents->GetController().GetPendingEntry();
   const int64_t current_navigation = source ? source->GetNavigationId() : 0;

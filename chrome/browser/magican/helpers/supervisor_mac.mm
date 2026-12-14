@@ -839,7 +839,9 @@ bool Supervise(Channel& channel,
   const auto dispatch_screen_action = [&](base::DictValue body,
                                           DesktopRouteCallback preview = {},
                                           base::RepeatingCallback<bool()>
-                                              authorize_region = {}) {
+                                              authorize_region = {},
+                                          std::optional<ScreenCaptureScope>
+                                              region_scope = std::nullopt) {
     const auto choice =
         preview ? std::make_optional(static_cast<int>(ScreenAction::kRegion))
                 : body.FindInt("action");
@@ -863,9 +865,10 @@ bool Supervise(Channel& channel,
         return true;
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-      const bool local_preview = !preview.is_null();
+      const bool await_browser_selection = preview || region_scope;
       capture.ArmScreenCapture(capture_id, std::move(preview),
-                               std::move(authorize_region));
+                               std::move(authorize_region),
+                               std::move(region_scope));
       const auto reply = request_voice.Run(
           action == ScreenAction::kRegion ? "desktop.screen_picker_open"
                                           : "desktop.screen_capture_ask",
@@ -875,7 +878,7 @@ bool Supervise(Channel& channel,
                                 : capture_lease)
               .Set("capture_lease", capture_lease)
               .Set("capture_id", capture_id)
-              .Set("local_preview", local_preview));
+              .Set("local_preview", await_browser_selection));
       if (reply && reply->kind == Message::Kind::kError) {
         capture.TakeScreenCaptureResult(capture_id);
         const auto* code = reply->payload.FindString("code");
@@ -1124,11 +1127,18 @@ bool Supervise(Channel& channel,
             }
             continue;
           }
-          if (!dispatch_screen_action(std::move(request->body))) {
+          if (!dispatch_screen_action(
+                  std::move(request->body), {},
+                  std::move(request->authorize_screen_capture),
+                  std::move(request->screen_capture_scope))) {
             break;
           }
         } else {
           if (request->method == "desktop.screen_capture_present") {
+            if (request->authorize_screen_capture &&
+                !request->authorize_screen_capture.Run()) {
+              continue;
+            }
             if (const auto* request_id =
                     request->body.FindString("request_id");
                 request_id && !capture.TakeScreenCaptureResult(*request_id)) {

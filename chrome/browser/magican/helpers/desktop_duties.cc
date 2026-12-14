@@ -692,26 +692,35 @@ scoped_refptr<DesktopDutyQueue> ScreenQueue() {
   return registration.queue;
 }
 
-bool EnqueueScreenAction(DesktopDutyQueue& queue,
-                         ScreenAction action,
-                         base::RepeatingCallback<bool()> authorize) {
-  return queue.Push({"screen.capture.action",
-                     base::DictValue().Set("action", static_cast<int>(action)),
-                     base::TimeTicks::Now() + base::Seconds(2),
-                     base::BindOnce([](DesktopRouteReply) {}),
-                     /*browser_assist=*/std::nullopt,
-                     /*authorize_data_reply=*/{}, std::move(authorize)});
+bool EnqueueScreenAction(
+    DesktopDutyQueue &queue, ScreenAction action,
+    base::RepeatingCallback<bool()> authorize = {},
+    std::optional<ScreenCaptureScope> scope = std::nullopt) {
+  return queue.Push({
+      .method = "screen.capture.action",
+      .body = base::DictValue().Set("action", static_cast<int>(action)),
+      .expires = base::TimeTicks::Now() + base::Seconds(2),
+      .reply = base::BindOnce([](DesktopRouteReply) {}),
+      .authorize_screen_capture = std::move(authorize),
+      .screen_capture_scope = std::move(scope),
+  });
 }
 
 }  // namespace
 
-bool TriggerDesktopScreenAction(
-    ScreenAction action,
-    base::RepeatingCallback<bool()> authorize_screen_capture) {
+bool TriggerDesktopScreenAction(ScreenAction action) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action) &&
-         EnqueueScreenAction(*queue, action,
-                             std::move(authorize_screen_capture));
+         EnqueueScreenAction(*queue, action);
+}
+
+bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
+                                base::RepeatingCallback<bool()> is_current) {
+  const auto queue = ScreenQueue();
+  return is_current && queue &&
+         queue->SupportsScreenAction(ScreenAction::kRegion) &&
+         EnqueueScreenAction(*queue, ScreenAction::kRegion,
+                             std::move(is_current), std::move(scope));
 }
 
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,

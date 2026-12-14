@@ -107,9 +107,12 @@ action while its browser floor has no matching authority.
 
 
 The macOS capture strip's **Region** action opens the signed screen-region
-picker from the active document in a verified Workspace. While the action is
-queued, the UI rechecks the window authority, navigation and capture
-instance. A changed context or an unavailable UI cancels the queued action.
+picker from the active document in a verified Workspace. The helper reports
+the selected region before it takes an image. The browser rechecks the
+window authority, document and capture instance at selection, before upload
+and before the HUD opens. The HUD's authenticated engine session must belong
+to the same owner and Workspace. The tray's separate Region action keeps
+using its configured session.
 
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear
 drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,

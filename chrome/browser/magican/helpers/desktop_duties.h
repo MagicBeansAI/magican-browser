@@ -96,23 +96,24 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 // Browser-only stage adapter. It takes an already captured PNG and the
 // existing /screen/capture metadata. The selected engine and credentials are
 // resolved by the browser. No callback means the HUD capture duty stays off.
+struct ScreenCaptureScope {
+  std::string principal;
+  std::string workspace;
+};
 using ScreenCaptureStager =
-    base::RepeatingCallback<std::optional<base::DictValue>(base::DictValue,
-                                                           std::string)>;
+    base::RepeatingCallback<std::optional<base::DictValue>(
+        base::DictValue, std::string, const std::optional<ScreenCaptureScope> &,
+        base::RepeatingCallback<bool()>)>;
 void RegisterScreenCaptureStager(ScreenCaptureStager stager);
 ScreenCaptureStager GetScreenCaptureStager();
 
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
-// A caller that pins a capture context (the strip's region control) passes
-// `authorize_screen_capture`; the supervisor re-runs it when the queued
-// request runs, so a context that retires before the helper acts is refused.
-// The callback runs on the supervisor's blocking worker: it must not read UI
-// objects — post the check to the UI sequence and wait for the bool (the
-// region pick in BrowserView does; verify-X2-K2-c76-capture-picker-call-r2).
-bool TriggerDesktopScreenAction(
-    ScreenAction action,
-    base::RepeatingCallback<bool()> authorize_screen_capture = {});
+bool TriggerDesktopScreenAction(ScreenAction action);
+// The strip retains its Workspace and document through selection and staging.
+// The callback is safe on a blocking worker and owns its UI sequence hop.
+bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
+                                base::RepeatingCallback<bool()> is_current);
 // A composer-owned, local-only region image. The caller pins its document and
 // posts the reply back to the UI sequence before consuming the preview.
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
@@ -185,6 +186,7 @@ struct DesktopRequest {
   // Assist data is scoped. The supervisor checks this again before delivery.
   base::RepeatingCallback<bool()> authorize_data_reply = {};
   base::RepeatingCallback<bool()> authorize_screen_capture = {};
+  std::optional<ScreenCaptureScope> screen_capture_scope = std::nullopt;
 };
 
 using NotchEngineReader =
