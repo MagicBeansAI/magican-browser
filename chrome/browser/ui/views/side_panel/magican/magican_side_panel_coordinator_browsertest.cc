@@ -406,7 +406,8 @@ IN_PROC_BROWSER_TEST_F(MagicanFloorPanelBrowserTest,
   panel->Show(SidePanelEntryKey(SidePanelEntryId::kMagican));
   EXPECT_FALSE(panel->IsSidePanelShowing());
   EXPECT_FALSE(coordinator->web_contents());
-  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican));
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican),
+                SidePanelOpenTrigger::kToolbarButton);
   EXPECT_FALSE(panel->IsSidePanelShowing());
   EXPECT_FALSE(coordinator->web_contents());
 }
