@@ -586,7 +586,7 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
       ask_document_ = frame->GetWeakDocumentPtr();
     }
   }
-  const ui::ImageModel star = MakeFrameBrandMark();
+  const ui::ImageModel star = MakeStaticFrameBrandMark16();
   if (layout.top_level_ask) {
     top_level_ask_ = true;
     proxy_->AddMenuItemWithIcon(
