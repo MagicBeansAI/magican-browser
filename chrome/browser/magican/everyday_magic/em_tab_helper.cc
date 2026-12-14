@@ -809,6 +809,39 @@ bool EmTabHelper::IsRecording() const {
          (tab_audio_ && tab_audio_->IsActive() && !tab_audio_->IsPaused());
 }
 
+bool EmTabHelper::ControlBackgroundTabAudio(
+    bool stop,
+    const content::WeakDocumentPtr& expected_document) {
+  auto* contents = web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!tab_audio_ || !frame ||
+      expected_document.AsRenderFrameHostIfValid() != frame) {
+    return false;
+  }
+  if (stop) {
+    StopTabAudioCapture();
+    stopped_document_ = frame->GetWeakDocumentPtr();
+    paused_document_ = {};
+    RetireForeground();
+    Revoke("excluded");
+    listening_observers_.Notify();
+    return true;
+  }
+  if (!IsListeningPaused() || !tab_audio_->IsPaused()) {
+    return false;
+  }
+  if (!service_ || !service_->CaptureEnabled() ||
+      ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                  service_->CurrentDenylist()) != Exclusion::kNone) {
+    StopTabAudioCapture();
+  } else {
+    tab_audio_->Resume();
+  }
+  paused_document_ = {};
+  listening_observers_.Notify();
+  return true;
+}
+
 void EmTabHelper::PauseListening() {
   if (!IsListening()) {
     return;

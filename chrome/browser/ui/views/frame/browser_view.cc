@@ -4129,23 +4129,32 @@ magican::em::EmTabHelper* BrowserView::BackgroundNotifiersEar() const {
 
 void BrowserView::WatchNotifiersCapture() {
   notifiers_capture_subscriptions_.clear();
+  auto* active = ActiveNotifiersEar();
+  auto* background = BackgroundNotifiersEar();
+  watched_background_ear_ = background;
   if (!notifiers_) {
     return;
   }
-  auto* active = ActiveNotifiersEar();
-  auto* background = BackgroundNotifiersEar();
-  for (auto* helper : {active, background}) {
-    if (helper && (helper != active || !background)) {
+  auto watch = [this](magican::em::EmTabHelper* helper) {
+    if (helper) {
       notifiers_capture_subscriptions_.push_back(helper->ObserveListening(
           base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
                               weak_ptr_factory_.GetWeakPtr())));
     }
+  };
+  watch(active);
+  if (background != active) {
+    watch(background);
   }
   UpdateNotifiersCapture();
 }
 
 void BrowserView::UpdateNotifiersCapture() {
   if (!notifiers_) {
+    return;
+  }
+  if (watched_background_ear_ != BackgroundNotifiersEar()) {
+    WatchNotifiersCapture();
     return;
   }
   auto* helper = ActiveNotifiersEar();
@@ -4249,9 +4258,17 @@ void BrowserView::UpdateNotifiersCapture() {
           return;
         }
         if (stopping) {
-          current_helper->StopListening();
+          if (is_active) {
+            current_helper->StopListening();
+          } else {
+            current_helper->ControlBackgroundTabAudio(/*stop=*/true, document);
+          }
         } else if (expected == magican::em::TabCaptureState::kPaused) {
-          current_helper->ResumeListening();
+          if (is_active) {
+            current_helper->ResumeListening();
+          } else {
+            current_helper->ControlBackgroundTabAudio(/*stop=*/false, document);
+          }
         } else {
           current_helper->PauseListening();
         }
