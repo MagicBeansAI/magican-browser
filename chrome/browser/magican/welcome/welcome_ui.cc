@@ -564,6 +564,10 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            IsSetupIdentifier(args.Find("setup_id")) &&
            IsSpeechId(args.FindString("approval_attempt_id"));
   }
+  if (operation == "reclaimCache") {
+    return args.size() == 4 && IsSetupWrite(args) &&
+           IsSetupIdentifier(args.Find("setup_id"));
+  }
   if (args.size() != 5 || !IsSetupWrite(args)) {
     return false;
   }
@@ -721,6 +725,8 @@ base::DictValue FetchSetup(std::string operation,
   } else if (operation == "cancelAccountApproval") {
     path += "/" + *args.FindString("setup_id") +
             "/credit-approval/cancel";
+  } else if (operation == "reclaimCache") {
+    path += "/" + *args.FindString("setup_id") + "/download-cache/reclaim";
   } else if (operation == "continueStep") {
     path += "/" + *args.FindString("setup_id") + "/steps/" +
             *args.FindString("step_id") + "/continue";
@@ -828,6 +834,15 @@ base::DictValue FetchSetup(std::string operation,
       (*conflict == "stale_revision" || *conflict == "wrong_engine" ||
        *conflict == "idempotency_mismatch")) {
     return SetupError(*conflict, "Setup changed. Review the current plan.");
+  }
+  if (operation == "reclaimCache" && conflict &&
+      ((status == 409 && *conflict == "installer_busy") ||
+       (status == 503 && *conflict == "reclaim_unavailable"))) {
+    return SetupError(*conflict,
+                      status == 409
+                          ? "Private memory is installing. Try again when it "
+                            "stops."
+                          : "Couldn’t empty Magican’s download cache.");
   }
   return SetupError("setup_outcome_unknown",
                     "Couldn’t confirm setup on the current engine.");
@@ -1359,7 +1374,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
          operation == "command" || operation == "cancelAccountApproval" ||
-         operation == "enableReach" || operation == "setOwnReachOff" ||
+         operation == "reclaimCache" || operation == "enableReach" ||
+         operation == "setOwnReachOff" ||
          operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",

@@ -433,6 +433,7 @@ source_set("frame") {
 
   deps = [
     "//base",
+    "//chrome/browser/magican/theme:window_motion_lease",
     "//chrome/browser/ui/tabs",
     "//chrome/browser/ui/views",
     "//components/tab_groups",

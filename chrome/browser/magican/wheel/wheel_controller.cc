@@ -294,8 +294,16 @@ void WheelController::SetLessonTapeScope(
   if (scope == lesson_scope_) {
     return;
   }
+  const auto previous = lesson_scope_;
   lesson_scope_ = std::move(scope);
   last_lesson_click_at_ = base::TimeTicks();
+  if (previous) {
+    RefreshTab(previous->tab);
+  }
+  if (lesson_scope_) {
+    RefreshTab(lesson_scope_->tab);
+  }
+  NotifyUpdates();
 }
 
 std::optional<std::string> WheelController::LaneForExecution(
@@ -689,6 +697,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   uint64_t epoch = 0;
   std::optional<WheelDriver> driver;
   bool resume_pending = false;
+  bool tutor = false;
   std::string peer_name;
   if (entry->available) {
     const std::optional<std::string> lane = registry_->LaneOf(tab);
@@ -715,6 +724,10 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
           peer_name = run->second.peer_name;
         } else {
           driver = WheelDriver::kMagican;
+          tutor = lesson_scope_ && lesson_scope_->tab == tab &&
+                  lesson_scope_->execution_id == run->second.execution_id &&
+                  lesson_scope_->document_generation ==
+                      entry->document_generation;
         }
       }
     }
@@ -722,6 +735,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
 
   const bool revision_changed = entry->snapshot.driver != driver ||
                                 entry->snapshot.peer_name != peer_name ||
+                                entry->snapshot.tutor != tutor ||
                                 entry->run_epoch != epoch ||
                                 (driver && invalidate_revision);
   if (!revision_changed && entry->snapshot.resume_pending == resume_pending) {
@@ -735,6 +749,7 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
       .driver = driver,
       .revision = revision_changed ? ++revision_ : entry->snapshot.revision,
       .resume_pending = resume_pending,
+      .tutor = tutor,
       .peer_name = peer_name,
   };
   if (!entry->changed.empty()) {

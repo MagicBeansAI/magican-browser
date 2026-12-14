@@ -16,7 +16,7 @@ namespace magican::apps_owner {
 // This channel uses the existing bootstrap wire: big-endian u32 length and a
 // closed JSON message. Verify the live runtime and its static code before
 // sending readiness or accepting any bootstrap material.
-bool VerifyAndroidBootstrapRuntime(int socket);
+bool VerifySignedMagicianSocketPeer(int socket);
 std::optional<std::string> ReadAndroidBootstrapFrame(int socket,
                                                      base::TimeTicks deadline);
 bool WriteAndroidBootstrapFrame(int socket,

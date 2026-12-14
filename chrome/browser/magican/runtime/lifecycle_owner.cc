@@ -446,13 +446,9 @@ std::optional<std::string> ExchangeEnrollmentFrame(int fd,
   return response;
 }
 
-base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
+std::optional<base::ScopedFD> ConnectOwnedEnrollmentSocket(
     const base::FilePath& run_path,
-    const base::ScopedFD& run,
-    const std::optional<std::string>& launch,
-    std::string_view origin,
-    std::string_view login_json) {
-  std::string_view listener;
+    const base::ScopedFD& run) {
   const base::ScopedFD dir(HANDLE_EINTR(openat(
       run.get(), "enroll", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
   struct stat dir_info = {};
@@ -462,14 +458,14 @@ base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
       dir_info.st_uid != geteuid() || (dir_info.st_mode & 07777) != 0700 ||
       !OwnershipEnforced(dir.get(), &fstatfs) ||
       !OwnedSocket(dir.get(), &before)) {
-    return base::unexpected(std::string(kEnrollmentUnavailable));
+    return std::nullopt;
   }
   const auto path = PrivateRunSocketPath(run_path, "enroll/s");
   sockaddr_un address = {};
   address.sun_family = AF_UNIX;
   address.sun_len = sizeof(address);
   if (!path.has_value()) {
-    return base::unexpected(std::string(kEnrollmentUnavailable));
+    return std::nullopt;
   }
   base::span(address.sun_path).copy_prefix_from(base::span(path->value()));
   base::ScopedFD socket_fd(socket(AF_UNIX, SOCK_STREAM, 0));
@@ -480,7 +476,7 @@ base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
       getpeereid(socket_fd.get(), &peer, &peer_group) != 0 ||
       peer != geteuid() || !OwnedSocket(dir.get(), &after) ||
       before.st_dev != after.st_dev || before.st_ino != after.st_ino) {
-    return base::unexpected(std::string(kEnrollmentUnavailable));
+    return std::nullopt;
   }
 
   // Check the pathname reached the pinned directory as well as the socket
@@ -490,6 +486,21 @@ base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
   if (!opened.is_valid() || fstat(opened.get(), &current_dir) != 0 ||
       current_dir.st_dev != dir_info.st_dev ||
       current_dir.st_ino != dir_info.st_ino) {
+    return std::nullopt;
+  }
+
+  return std::optional(std::move(socket_fd));
+}
+
+base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
+    const base::FilePath& run_path,
+    const base::ScopedFD& run,
+    const std::optional<std::string>& launch,
+    std::string_view origin,
+    std::string_view login_json) {
+  std::string_view listener;
+  auto socket_fd = ConnectOwnedEnrollmentSocket(run_path, run);
+  if (!socket_fd) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
   }
 
@@ -507,7 +518,7 @@ base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
     }
     auto probe = base::WriteJson(request);
     auto response =
-        probe ? ExchangeEnrollmentFrame(socket_fd.get(), std::move(*probe))
+        probe ? ExchangeEnrollmentFrame(socket_fd->get(), std::move(*probe))
               : std::nullopt;
     auto status =
         response ? base::JSONReader::ReadDict(*response, base::JSON_PARSE_RFC)
@@ -542,7 +553,7 @@ base::expected<credential::LocalEnrollmentResult, std::string> SignInAt(
     std::ranges::fill(*password, '\0');
   }
   auto reply =
-      outbound ? ExchangeEnrollmentFrame(socket_fd.get(), std::move(*outbound))
+      outbound ? ExchangeEnrollmentFrame(socket_fd->get(), std::move(*outbound))
                : std::nullopt;
   if (!reply) {
     return base::unexpected(std::string(kEnrollmentUnavailable));
@@ -630,6 +641,54 @@ SignInOverSetupSocket(const base::FilePath& runtime_root,
   return SignInOverSetupSocketAt(
       runtime_root, GetPrivateRunDirectory().value_or(base::FilePath()), origin,
       login_json, verified_container);
+}
+
+std::optional<MacSpendFrameReply> ExchangeMacSpendFrame(
+    std::string_view origin,
+    std::string_view bearer,
+    base::DictValue operation,
+    std::optional<std::string_view> expected_launch,
+    base::FunctionRef<bool(int)> verify_peer,
+    base::FunctionRef<bool()> current) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto run_path = GetPrivateRunDirectory();
+  if (!run_path || bearer.empty() || bearer.size() > 2048 || !current()) {
+    return std::nullopt;
+  }
+  auto run = OpenPrivateRunDirectory(*run_path);
+  if (!run.has_value()) {
+    return std::nullopt;
+  }
+  auto launch =
+      ReadPrivateRunToken(run->get(), kEnrollmentStatusFile, &fstatfs);
+  if (!launch || (expected_launch && *launch != *expected_launch)) {
+    return std::nullopt;
+  }
+  auto socket = ConnectOwnedEnrollmentSocket(*run_path, *run);
+  if (!socket || !verify_peer(socket->get()) || !current()) {
+    return std::nullopt;
+  }
+  base::DictValue payload;
+  payload.Set("launch", *launch);
+  payload.Set("origin", origin);
+  payload.Set("bearer", bearer);
+  payload.Set("mac_spend", std::move(operation));
+  auto encoded = base::WriteJson(payload);
+  std::ranges::fill(*payload.FindString("bearer"), '\0');
+  if (!encoded || !current()) {
+    if (encoded) {
+      std::ranges::fill(*encoded, '\0');
+    }
+    return std::nullopt;
+  }
+  auto response = ExchangeEnrollmentFrame(socket->get(), std::move(*encoded));
+  auto value = response
+                   ? base::JSONReader::ReadDict(*response, base::JSON_PARSE_RFC)
+                   : std::nullopt;
+  if (!value) {
+    return std::nullopt;
+  }
+  return MacSpendFrameReply{std::move(*launch), std::move(*value)};
 }
 
 bool IsHostGatewayToken(std::string_view token) {

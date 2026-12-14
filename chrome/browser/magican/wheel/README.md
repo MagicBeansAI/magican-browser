@@ -4,6 +4,9 @@ A Wheel row already visible while a run is driving settles from 8 DIP above when
 
 Wheel chips observe the bound tab profile’s saved motion preference. A setting change updates the active handoff, Done draw and needs-you halo immediately; the observer is replaced on tab rebinding and released with the chip. OS preference changes while the saved preference is default still require separate host notification.
 
+For You-to-agent handoffs the outgoing human ring keeps tracking the real pointer while the existing driver hue wipe runs, then its event monitor is released. It is never a stored or synthetic agent target.
+During an agent-to-You handoff the last agent arrow wipes away for the handoff interval while the You ring follows the actual pointer. The outgoing point is a noninteractive visual only, and is discarded when the mark or handoff ends.
+
 ### Peer pointers
 
 The verified owner control session can read a peer target pin with

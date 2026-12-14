@@ -47,8 +47,11 @@ source_set("browser_ui") {
     "//chrome/browser:resources",
     "//chrome/browser/magican/common",
     "//chrome/browser/magican/everyday_magic:enabled",
+    "//chrome/browser/magican/theme:window_motion_lease",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_window_header",
     "//chrome/common:magican_ui_origin",
+    "//components/tabs:public",
     "//content/public/browser",
     "//content/public/common",
     "//net",
@@ -60,6 +63,9 @@ source_set("browser_ui") {
   ]
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
+  }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/startup" ]
   }
   # browser_ui.h exposes ui::UntrustedWebUIController.
   public_deps = [

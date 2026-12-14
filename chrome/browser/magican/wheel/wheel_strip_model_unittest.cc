@@ -52,6 +52,13 @@ TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
   EXPECT_TRUE(decision.detail.empty());
 }
 
+TEST(WheelStripModelTest, NamesTheAdmittedLessonDriverTutor) {
+  WheelStripInput input = Driving();
+  input.tutor = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Tutor has the wheel");
+}
+
 TEST(WheelStripModelTest, EarAudioAndConsentKeepTheirControlsWhileSharing) {
   using Ear = WheelEarCapture;
   EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kRecordingAudio));

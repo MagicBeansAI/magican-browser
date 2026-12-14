@@ -125,6 +125,59 @@ IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
   EXPECT_FALSE(state->magican_workspace());
   EXPECT_TRUE(state->create_params().magican_workspace_session_key.is_empty());
 }
+
+// AU3.onboard.104: the packaged Welcome exposes the download-cache reclaim,
+// admits only the four-field SetupWrite and refuses it without a user
+// activation, before any request reaches the engine.
+IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
+                       ReclaimCacheRequiresSetupWriteAndActivation) {
+  if (!magican::welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Requires a bundled Welcome page";
+  }
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
+      switches::kTestType);
+  Profile& profile = *browser()->GetProfile();
+  ASSERT_TRUE(magican::welcome::ResumePackagedWelcomeWindow(profile));
+
+  content::WebContents* welcome = nullptr;
+  for (auto* contents : content::GetAllWebContents()) {
+    if (magican::welcome::IsPackagedWelcomeWindow(*contents)) {
+      welcome = contents;
+    }
+  }
+  ASSERT_TRUE(welcome);
+  ASSERT_TRUE(content::WaitForLoadStop(welcome));
+
+  constexpr char kScript[] = R"((async () => {
+    const setup = window.magicanWelcome?.setup;
+    if (typeof setup?.reclaimCache !== 'function') {
+      return 'missing';
+    }
+    const request = {
+      engine_id: 'eng-1',
+      setup_id: 'setup_1',
+      expected_revision: 3,
+      idempotency_key: 'reclaim-1',
+    };
+    const outcome = async args => {
+      try {
+        await setup.reclaimCache(args);
+        return 'resolved';
+      } catch (error) {
+        return error.code;
+      }
+    };
+    return [
+      await outcome({...request, step_id: 'embedding'}),
+      await outcome({...request, setup_id: null}),
+      await outcome(request),
+    ].join(',');
+  })())";
+  EXPECT_EQ("invalid_request,invalid_request,interaction_required",
+            content::EvalJs(welcome, kScript,
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+}
 #endif
 
 class BrowserCommandsTest : public InProcessBrowserTest {

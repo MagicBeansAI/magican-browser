@@ -179,6 +179,8 @@ constexpr char kCreateBridge[] = R"js(
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
         });
+        host.confirmWorkspaceSpend = approval =>
+          invoke('confirmWorkspaceSpend', {approval});
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }

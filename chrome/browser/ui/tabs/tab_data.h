@@ -72,6 +72,7 @@ struct TabData {
   // Alert properties:
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
+  bool wheel_tutor = false;
   // The peer's name while wheel_driver is kPeer: the chip paints it in place
   // of the static Peer label so the owner sees who drives.
   std::u16string wheel_peer_name;

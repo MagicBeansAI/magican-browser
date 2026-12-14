@@ -158,10 +158,21 @@ active recording (not paused state) and keeps its slot beside a competing
 driver, while the native capture strip and Ear notifier reflect the same
 `EmTabHelper` state.
 
+The tab deck shares its native one-shot reservation with the packaged motion
+lease for the same browser window. The packaged app reports its visible
+moment count to the browser-owned window route. The browser resolves the
+committed document, reports the native count and supplies the canonical
+session window ID. The count expires if the source retires or stops reporting.
+
 The horizontal tab deck borrows the compositor clip only while its height
 animates and restores the previous clip before the final page layout. A
 deferred Loom fold keeps its old reservation only within the current page
 budget, including after a window resize or a change to the other rail.
+
+The Personal Tutor Draw cue in a signed Workspace is presented by that
+window's Composer document. Each sample verifies the same live Workspace
+grant, tab and document. The cue remains a visual Stage lesson and has no
+route to the global HUD, Wheel grant or Tape.
 
 A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
 only after the new window grant verifies the current Workspace generation,

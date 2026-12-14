@@ -495,6 +495,7 @@ int HorizontalTabStripRegionViewOld::MagicanUpperDeckHeight(
       (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
                                     : 0);
   return AnimateMagicanUpperDeckHeight(
+      *browser_view_->browser(),
       model->MagicanUpperDeckHeight(available_width - pinned_width -
                                     controls_width),
       browser_view_->LeftRailAnimationDuration(/*peek=*/false)
@@ -949,6 +950,7 @@ int HorizontalTabStripRegionViewNew::MagicanUpperDeckHeight(
       (purpose_chips_->GetVisible() ? purpose_chips_->GetPreferredSize().width()
                                     : 0);
   return AnimateMagicanUpperDeckHeight(
+      *browser_view()->browser(),
       model->MagicanUpperDeckHeight(available_width - pinned_width -
                                     controls_width),
       browser_view()
