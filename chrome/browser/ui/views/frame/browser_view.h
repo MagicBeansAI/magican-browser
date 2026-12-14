@@ -1335,7 +1335,6 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
-  base::CallbackListSubscription notifiers_ear_prefs_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

@@ -1366,7 +1366,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                   !helper || !helper->IsListening()) {
                 return;
               }
-              auto* service = magican::em::EmProfileService::Get(view->GetProfile());
+              auto* service = helper->capture_service();
               if (!service) {
                 return;
               }
@@ -3905,7 +3905,7 @@ void BrowserView::UpdateComposerDock() {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
-  if (!notifiers_ || !notifiers_->profile_publishers_allowed()) {
+  if (!notifiers_) {
     return nullptr;
   }
   auto* active = browser_->GetTabStripModel()->GetActiveTab();
@@ -3915,17 +3915,12 @@ magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
 
 void BrowserView::WatchNotifiersCapture() {
   notifiers_capture_subscription_ = {};
-  notifiers_ear_prefs_subscription_ = {};
   if (!notifiers_) {
     return;
   }
   if (auto* helper = ActiveNotifiersEar()) {
-    auto update = base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
-                                     weak_ptr_factory_.GetWeakPtr());
-    notifiers_capture_subscription_ = helper->ObserveListening(update);
-    if (auto* service = magican::em::EmProfileService::Get(GetProfile())) {
-      notifiers_ear_prefs_subscription_ = service->AddListener(update);
-    }
+    notifiers_capture_subscription_ = helper->ObserveListening(base::BindRepeating(
+        &BrowserView::UpdateNotifiersCapture, weak_ptr_factory_.GetWeakPtr()));
   }
   UpdateNotifiersCapture();
 }
@@ -3935,12 +3930,11 @@ void BrowserView::UpdateNotifiersCapture() {
     return;
   }
   auto* helper = ActiveNotifiersEar();
-  auto* service = helper && helper->IsListening()
-                      ? magican::em::EmProfileService::Get(GetProfile())
-                      : nullptr;
+  auto* service =
+      helper && helper->IsListening() ? helper->capture_service() : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
   // The helper is the active tab's, so a listening Ear is on the tab the person
-  // is looking at. A scoped window has no helper here and reads as stopped.
+  // is looking at. A bound workspace needs its own live capture grant.
   using Capture = magican::mojom::NotifiersCaptureState;
   const auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
                               : magican::em::TabCaptureState::kStopped;

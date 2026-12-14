@@ -25,6 +25,10 @@
 
 class BrowserWindowInterface;
 
+namespace magican::em {
+class EmProfileService;
+}
+
 namespace magican::startup {
 
 struct WorkspaceRow {
@@ -247,6 +251,9 @@ class WorkspaceWindowSession
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
+  // Native Everyday Magic uses the pinned window grant for its existing
+  // fixed loopback stream and moment routes. It never returns a credential.
+  friend class magican::em::EmProfileService;
   ~WorkspaceWindowSession();
 
   const WorkspaceRoster roster_;
