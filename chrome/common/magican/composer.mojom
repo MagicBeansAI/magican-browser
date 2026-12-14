@@ -342,7 +342,8 @@ interface ComposerHost {
   FinishFeedConversation(string request_id, bool accepted);
   // The admitted floor can take over the active Lite Drop recorder's control.
   ReportDropMicMounted(string tab_revision, bool mounted);
-  // Presentation only. The empty ID clears the corresponding notifier filter.
+  // Presentation only. Report the exact Work run shown by the floor in Dev,
+  // Do or Teach. The empty ID clears this window's notifier filter.
   ReportDisplayedRun(string tab_revision, string run_id);
   ToggleDropMic(string tab_revision) => (bool accepted);
   // Live execution owned by this exact active tab and open browser lane.
