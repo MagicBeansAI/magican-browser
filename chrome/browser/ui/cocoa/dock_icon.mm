@@ -575,6 +575,10 @@ NSImage* DockLayerImage(int resource_id) {
   [NSApp.dockTile display];
 }
 
+- (void)cancelAttentionBounce {
+  [self stopBounce];
+}
+
 @end
 
 namespace chrome {
@@ -604,6 +608,7 @@ void MagicanCancelDockAttention() {
   }
   [NSApp cancelUserAttentionRequest:g_dock_attention_request];
   g_dock_attention_request = 0;
+  [[DockIcon sharedDockIcon] cancelAttentionBounce];
 }
 
 }  // namespace chrome

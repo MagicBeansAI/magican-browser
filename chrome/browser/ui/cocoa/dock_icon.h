@@ -41,6 +41,9 @@
 // on; the resting icon then stays.
 - (void)noteAttentionBounce;
 
+// Stops the inner motion as soon as the waiting state clears.
+- (void)cancelAttentionBounce;
+
 @end
 
 #endif  // CHROME_BROWSER_UI_COCOA_DOCK_ICON_H_
