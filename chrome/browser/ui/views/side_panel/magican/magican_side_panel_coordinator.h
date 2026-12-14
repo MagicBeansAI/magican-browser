@@ -135,6 +135,12 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   static RetiredPanelSurface RetiredPanelSurfaceForUrl(const GURL& ui_origin,
                                                        const GURL& url);
 
+  // On the packaged floor, Ear and Runs surfaces live in the floating
+  // notifiers (or a tab), including after a session restore. A pending Ask
+  // or Thread action keeps the panel open.
+  static bool ShouldSteerRetiredPanelSurface(RetiredPanelSurface surface,
+                                             bool has_pending_action);
+
   // Full-page Ear fallback when the floating Ear notifier is not showing:
   // native Magican Settings on Mac, the frameless Everyday Magic page on Linux.
   static GURL EarSettingsUrlForOrigin(const GURL& ui_origin);
