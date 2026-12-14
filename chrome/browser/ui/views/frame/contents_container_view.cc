@@ -512,15 +512,26 @@ class MagicanPageMarksView : public views::View,
       return;
     }
     const gfx::PointF point = *retiring_agent_;
-    constexpr float kWidth = 18.f;
+    const std::u16string label =
+        l10n_util::GetStringUTF16(IDS_MAGICAN_OVERLAY_CURSOR_TAG);
+    const gfx::FontList font;
+    gfx::Rect badge(gfx::ToRoundedPoint(point).x() + 14,
+                    gfx::ToRoundedPoint(point).y() + 17,
+                    gfx::Canvas::GetStringWidth(label, font) + 12,
+                    font.GetHeight() + 6);
+    badge.AdjustToFit(GetLocalBounds());
+    const float left_edge = std::min(point.x(), static_cast<float>(badge.x())) - 1.f;
+    const float top = std::min(point.y(), static_cast<float>(badge.y())) - 1.f;
+    const float right = std::max(point.x() + 18.f, static_cast<float>(badge.right())) + 1.f;
+    const float bottom = std::max(point.y() + 18.f, static_cast<float>(badge.bottom())) + 1.f;
     const float progress = static_cast<float>(
         magican::motion::EaseSettle(handoff_.GetCurrentValue()));
-    const float remaining = kWidth * (1.f - progress);
+    const float remaining = (right - left_edge) * (1.f - progress);
     gfx::ScopedCanvas clip(canvas);
     const float left = base::i18n::IsRTL()
-                           ? point.x()
-                           : point.x() + kWidth - remaining;
-    canvas->ClipRect(gfx::RectF(left, point.y() - 1.f, remaining, 19.f));
+                           ? left_edge
+                           : right - remaining;
+    canvas->ClipRect(gfx::RectF(left, top, remaining, bottom - top));
     SkPathBuilder pointer;
     pointer.moveTo(point.x(), point.y())
         .lineTo(point.x() + 5.f, point.y() + 16.f)
@@ -530,8 +541,13 @@ class MagicanPageMarksView : public views::View,
     cc::PaintFlags paint;
     paint.setAntiAlias(true);
     paint.setStyle(cc::PaintFlags::kFill_Style);
-    paint.setColor(colors.GetColor(kColorMagicanDriverAgent));
+    const SkColor agent = colors.GetColor(kColorMagicanDriverAgent);
+    paint.setColor(agent);
     canvas->DrawPath(pointer.detach(), paint);
+    canvas->DrawRoundRect(badge, 6, paint);
+    canvas->DrawStringRectWithFlags(
+        label, font, color_utils::GetColorWithMaxContrast(agent), badge,
+        gfx::Canvas::TEXT_ALIGN_CENTER);
   }
 
   void OnPaint(gfx::Canvas* canvas) override {
