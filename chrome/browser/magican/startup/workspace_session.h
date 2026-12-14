@@ -25,6 +25,11 @@
 
 class BrowserWindowInterface;
 
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
+
 namespace magican::em {
 class EmProfileService;
 }
@@ -288,6 +293,19 @@ class WorkspaceWindowSession
   CustodySession session_;
 };
 
+struct PrincipalThemePreference {
+  std::string theme;
+  bool saved;
+};
+
+// Blocking, on the profile's native custody sequence. Only the verified
+// owner at the configured local engine can read or update this record.
+std::optional<PrincipalThemePreference> RequestPrincipalTheme(
+    CustodyOwner owner,
+    CustodyTicket ticket,
+    uint64_t route_revision,
+    std::optional<std::string> theme);
+
 // Fixed count-only Notes read. Untagged windows pass the authenticated
 // default roster. Workspace windows use only their own bound session.
 std::optional<int> ReadGlancePageNoteCount(
@@ -317,6 +335,13 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
 
+// Ask the current engine to exchange a pending Circle request for its fixed
+// viewer.
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body);
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
@@ -331,6 +356,14 @@ void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+// Browser-owned WebViews register before navigation. An ordinary tab at the
+// same URL cannot obtain their owning window from this registration.
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser);
+void UnregisterWorkspaceHostedView(content::WebContents& contents);
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame);
 
 // The native authority a long-lived native hold binds to: the bound
 // workspace window session's roster scope plus the exact credential behind

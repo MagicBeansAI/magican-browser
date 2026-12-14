@@ -1635,11 +1635,25 @@ gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
   return composer_identity_ ? composer_identity_->HostBounds() : gfx::Rect();
 }
 
+std::u16string LocationBarView::ComposerAddressForDisplay() const {
+#if BUILDFLAG(IS_MAC)
+  const auto* view =
+      browser_ ? BrowserView::GetBrowserViewForBrowser(browser_) : nullptr;
+  if (view) {
+    auto address = view->GetInstalledAppAddressForDisplay();
+    if (!address.empty()) {
+      return address;
+    }
+  }
+#endif
+  return GetLocationBarModel()->GetURLForDisplay();
+}
+
 std::u16string LocationBarView::ComposerTopRowHost() const {
   if (composer_identity_ && composer_identity_->GetVisible()) {
     return std::u16string(composer_identity_->DisplayedHost());
   }
-  const auto address = GetLocationBarModel()->GetURLForDisplay();
+  const auto address = ComposerAddressForDisplay();
   return std::u16string(magican::SplitLinkViewAddress(address).host);
 }
 
@@ -2125,7 +2139,7 @@ void LocationBarView::Layout(PassKey) {
   const std::vector<int> previous_rules =
       std::exchange(composer_link_rules_, {});
   if (showing_identity) {
-    const auto address = GetLocationBarModel()->GetURLForDisplay();
+    const auto address = ComposerAddressForDisplay();
     const auto [host, path] = magican::SplitLinkViewAddress(address);
     composer_identity_->SetAddress(host, path,
                                    GetLocationBarModel()->GetURL());

@@ -778,6 +778,7 @@ bool EmTabHelper::StartTabAudioCapture() {
   }
   paused_document_ = {};
   stopped_document_ = {};
+  tab_audio_id_ = base::UnguessableToken::Create();
   tab_audio_ = std::move(session);
   listening_observers_.Notify();
   return true;
@@ -789,6 +790,7 @@ void EmTabHelper::StopTabAudioCapture() {
   }
   tab_audio_->Stop();
   tab_audio_.reset();
+  tab_audio_id_ = {};
   listening_observers_.Notify();
 }
 
@@ -798,10 +800,16 @@ void EmTabHelper::StopTabAudioCaptureForLifecycle() {
   }
   tab_audio_->Stop();
   tab_audio_.reset();
+  tab_audio_id_ = {};
 }
 
 bool EmTabHelper::IsTabAudioCapturing() const {
   return tab_audio_ && tab_audio_->IsActive();
+}
+
+std::optional<std::pair<std::string, std::string>>
+EmTabHelper::ActiveTabAudioMeeting() const {
+  return tab_audio_ ? tab_audio_->ActiveMeeting() : std::nullopt;
 }
 
 bool EmTabHelper::CanControlBackgroundTabAudio() const {
@@ -812,41 +820,43 @@ bool EmTabHelper::CanControlBackgroundTabAudio() const {
       frame != nullptr);
 }
 
-bool EmTabHelper::IsRecording() const {
-  return AcceptingReports() ||
-         (tab_audio_ && tab_audio_->IsActive() && !tab_audio_->IsPaused());
+bool EmTabHelper::IsTabAudioRecording() const {
+  return CaptureSnapshot(/*active_tab=*/true).audio_recording();
 }
 
-bool EmTabHelper::ControlBackgroundTabAudio(
-    bool stop,
-    const content::WeakDocumentPtr& expected_document) {
+bool EmTabHelper::ControlTabAudio(
+    TabAudioControl action,
+    const content::WeakDocumentPtr& expected_document,
+    const base::UnguessableToken& expected_session) {
   auto* contents = web_contents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!tab_audio_ || !frame ||
+  auto* owner = capture_service();
+  if (!owner || !IsTabAudioCapturing() || !frame ||
+      expected_session.is_empty() || expected_session != tab_audio_id_ ||
       expected_document.AsRenderFrameHostIfValid() != frame) {
     return false;
   }
-  if (stop) {
-    StopTabAudioCapture();
-    stopped_document_ = frame->GetWeakDocumentPtr();
-    paused_document_ = {};
-    RetireForeground();
-    Revoke("excluded");
-    listening_observers_.Notify();
-    return true;
+
+  // The session notifies listeners synchronously. Retain it across those
+  // callbacks in case the helper drops its copy.
+  auto audio = tab_audio_;
+  switch (action) {
+    case TabAudioControl::kPause:
+      audio->Pause();
+      break;
+    case TabAudioControl::kResume:
+      if (!owner->CaptureEnabled() ||
+          contents->GetController().GetPendingEntry() ||
+          ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                      owner->CurrentDenylist()) != Exclusion::kNone) {
+        return false;
+      }
+      audio->Resume();
+      break;
+    case TabAudioControl::kStop:
+      StopTabAudioCapture();
+      break;
   }
-  if (!IsListeningPaused() || !tab_audio_->IsPaused()) {
-    return false;
-  }
-  if (!service_ || !service_->CaptureEnabled() ||
-      ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
-                  service_->CurrentDenylist()) != Exclusion::kNone) {
-    StopTabAudioCapture();
-  } else {
-    tab_audio_->Resume();
-  }
-  paused_document_ = {};
-  listening_observers_.Notify();
   return true;
 }
 
@@ -903,11 +913,18 @@ void EmTabHelper::StopListening() {
   listening_observers_.Notify();
 }
 
-TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
+TabCaptureSnapshot EmTabHelper::CaptureSnapshot(bool active_tab) const {
   if (!capture_service()) {
-    return TabCaptureState::kStopped;
+    return {};
   }
-  return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
+  if (IsTabAudioCapturing()) {
+    return {DeriveTabCaptureState(!tab_audio_->IsPaused(),
+                                  tab_audio_->IsPaused(), active_tab),
+            tab_audio_id_};
+  }
+  return {DeriveTabCaptureState(AcceptingReports(), IsListeningPaused(),
+                                active_tab),
+          {}};
 }
 
 bool EmTabHelper::IsListeningPaused() const {

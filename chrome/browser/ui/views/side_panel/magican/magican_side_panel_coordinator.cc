@@ -33,6 +33,7 @@
 #include "chrome/browser/magican_url.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -406,7 +407,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurface
 MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
     const GURL& ui_origin,
     const GURL& url) {
-  if (!chrome::PackagedMagicanFloorOwnsChat(ui_origin) ||
+  if (!chrome::MagicanFloorOwnsChat(ui_origin) ||
       !IsAllowedNavigationUrl(ui_origin, url)) {
     return RetiredPanelSurface::kNone;
   }
@@ -420,7 +421,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
   if (url.path() == kSidePanelPath || url.path() == "/side-panel/") {
     return RetiredPanelSurface::kRuns;
   }
-  return RetiredPanelSurface::kNone;
+  return RetiredPanelSurface::kFullPage;
 }
 
 // static
@@ -884,11 +885,23 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // Steer before the fragment restore so a #focus-left-loom request is seen
   // before UpdateTabFragment clears it. Neither task loads from inside this
   // callback.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
-                     weak_factory_.GetWeakPtr(),
-                     navigation_handle->HasUserGesture()));
+  // A cancelled own push may finish before a frame is selected; only a
+  // committed navigation has a frame to pin the deferred steering task to.
+  if (navigation_handle->HasCommitted()) {
+    content::RenderFrameHost* committed_frame =
+        navigation_handle->GetRenderFrameHost();
+    const auto* committed_entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    const GURL committed_url = web_contents()->GetLastCommittedURL();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
+                       weak_factory_.GetWeakPtr(),
+                       committed_frame ? committed_frame->GetWeakDocumentPtr()
+                                       : content::WeakDocumentPtr(),
+                       committed_entry ? committed_entry->GetUniqueID() : 0,
+                       committed_url, navigation_handle->HasUserGesture()));
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
@@ -927,6 +940,7 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   content::WebContents* contents = web_view->GetWebContents(initial_url);
 #if BUILDFLAG(IS_MAC)
   magican::theme::AssociateThemeWindow(*contents, *browser_);
+  magican::startup::RegisterWorkspaceHostedView(*contents, *browser_);
   magican::composer::RegisterPanelSearchConversationHost(
       *contents, *browser_,
       base::BindRepeating(
@@ -1171,11 +1185,11 @@ void MagicanSidePanelCoordinator::PublishPackagedPanelState() {
       {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
-void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
+bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
   if (!IsSupported(browser_->GetProfile()) ||
       !chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) ||
       !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
-    return;
+    return false;
   }
   if (UsesFloorChat()) {
     // On the packaged floor, Ear lives in the floating Ear notifier. Never
@@ -1183,18 +1197,16 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
     // unavailable, open the full-page Ear fallback in a tab instead.
     if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
         view && view->OpenEarNotifier()) {
-      return;
+      return true;
     }
     const GURL settings = EarSettingsUrlForOrigin(GetUiOrigin());
-    if (settings.is_valid()) {
-      chrome::AddSelectedTabWithURL(browser_, settings,
-                                    ui::PAGE_TRANSITION_LINK);
-    }
-    return;
+    return settings.is_valid() &&
+           chrome::AddSelectedTabWithURL(browser_, settings,
+                                         ui::PAGE_TRANSITION_LINK);
   }
   SidePanelUI* panel = SidePanelUI::From(browser_);
   if (!panel) {
-    return;
+    return false;
   }
   explicit_ear_open_ = true;
   focus_loom_ = false;
@@ -1203,7 +1215,7 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
   panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   // A newly created view already loads the Ear as its initial document.
   if (!existing || existing != web_contents()) {
-    return;
+    return web_contents() != nullptr;
   }
   if (magican::browser_ui::IsEverydayMagicEarDocument(*existing)) {
     explicit_ear_open_ = false;
@@ -1211,12 +1223,13 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
             magican::em::EmProfileService::Get(browser_->GetProfile())) {
       service->NoteEarOpened();
     }
-    return;
+    return true;
   }
   content::NavigationController::LoadURLParams params(
       GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath));
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   existing->GetController().LoadURLWithParams(params);
+  return true;
 }
 #endif
 
@@ -1256,18 +1269,37 @@ bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
     RetiredPanelSurface surface,
     bool has_pending_action) {
   return (surface == RetiredPanelSurface::kEar ||
-          surface == RetiredPanelSurface::kRuns) &&
+          surface == RetiredPanelSurface::kRuns ||
+          surface == RetiredPanelSurface::kFullPage) &&
          !has_pending_action;
 }
 
+// static
+bool MagicanSidePanelCoordinator::IsCurrentPanelCommit(bool same_document,
+                                                       bool same_entry,
+                                                       bool same_url) {
+  return same_document && same_entry && same_url;
+}
+
 void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
+    content::WeakDocumentPtr document,
+    int entry_unique_id,
+    const GURL& committed_url,
     bool user_initiated) {
   content::WebContents* contents = web_contents();
   if (!UsesFloorChat() || !contents) {
     return;
   }
+  const auto* frame = contents->GetPrimaryMainFrame();
+  const auto* entry = contents->GetController().GetLastCommittedEntry();
+  if (!IsCurrentPanelCommit(
+          frame && document.AsRenderFrameHostIfValid() == frame,
+          entry && entry->GetUniqueID() == entry_unique_id,
+          contents->GetLastCommittedURL() == committed_url)) {
+    return;
+  }
   const RetiredPanelSurface surface =
-      RetiredPanelSurfaceForUrl(GetUiOrigin(), contents->GetLastCommittedURL());
+      RetiredPanelSurfaceForUrl(GetUiOrigin(), committed_url);
   const bool has_pending_action =
       pending_ask_capture_ || pending_thread_action_ || omnibox_thread_draft_;
   if (!ShouldSteerRetiredPanelSurface(surface, has_pending_action)) {
@@ -1279,24 +1311,38 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   explicit_ear_open_ = false;
-  panel->Close();
-  // A restored or programmatically opened Runs/Ear panel gives its width back
-  // without popping a notifier at startup; the toolbar pills stay available.
+  // A restored or programmatically opened floor panel gives its width back
+  // without popping a notifier or tab at startup; the toolbar pills stay
+  // available.
   if (!user_initiated) {
+    panel->Close();
     return;
   }
   if (surface == RetiredPanelSurface::kEar) {
-    ShowEverydayMagicEar();
+    // As with Runs, do not discard the old view unless its replacement opens.
+    if (ShowEverydayMagicEar()) panel->Close();
     return;
   }
+  if (surface == RetiredPanelSurface::kFullPage) {
+    if (IsAllowedNavigationUrl(GetUiOrigin(), committed_url) &&
+        chrome::AddSelectedTabWithURL(browser_, committed_url,
+                                      ui::PAGE_TRANSITION_LINK)) {
+      panel->Close();
+    }
+    return;
+  }
+  // Keep the existing Runs view until its replacement is actually open.
+  // Otherwise an unavailable overlay and a failed tab open lose the view.
   if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
       view && view->OpenRunsNotifier()) {
+    panel->Close();
     return;
   }
   const GURL live_work = GetUiOrigin().Resolve("/live-work");
-  if (IsAllowedNavigationUrl(GetUiOrigin(), live_work)) {
-    chrome::AddSelectedTabWithURL(browser_, live_work,
-                                  ui::PAGE_TRANSITION_LINK);
+  if (IsAllowedNavigationUrl(GetUiOrigin(), live_work) &&
+      chrome::AddSelectedTabWithURL(browser_, live_work,
+                                    ui::PAGE_TRANSITION_LINK)) {
+    panel->Close();
   }
 }
 
@@ -1322,8 +1368,13 @@ void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
       return;
     }
     if (UsesFloorChat()) {
-      // The Left Loom now owns this Loom request; close the duplicate panel
-      // rather than replacing it with the retired Runs document.
+      // Do not retire the duplicate while it still owns an in-flight action.
+      // The Left Loom is already focused; the old panel can close after that
+      // action has been delivered or cancelled.
+      if (pending_ask_capture_ || pending_thread_action_ ||
+          omnibox_thread_draft_) {
+        return;
+      }
       if (auto* panel = SidePanelUI::From(browser_)) {
         panel->Close();
       }
@@ -1643,6 +1694,9 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
+#if BUILDFLAG(IS_MAC)
+    magican::startup::UnregisterWorkspaceHostedView(*contents);
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     magican::browser_ui::SetEverydayMagicPanel(*contents, false);
 #endif

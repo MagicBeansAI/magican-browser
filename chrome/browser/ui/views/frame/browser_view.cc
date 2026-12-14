@@ -189,12 +189,13 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
-#include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
-#include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
+#include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
+#include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
@@ -245,7 +246,9 @@
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/site_instance.h"
 #endif
@@ -2194,6 +2197,14 @@ WebContents* BrowserView::GetActiveWebContents() {
   return browser_->GetTabStripModel()->GetActiveWebContents();
 }
 
+#if BUILDFLAG(IS_MAC)
+std::u16string BrowserView::GetInstalledAppAddressForDisplay() const {
+  auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
+  return contents ? magican::InstalledAppAddressForDisplay(*contents)
+                  : std::u16string();
+}
+#endif
+
 bool BrowserView::GetSupportsTabStrip() const {
   return WindowFeatureController::From(browser_)->CanSupportWindowFeature(
       WindowFeatureController::WindowFeature::kFeatureTabStrip);
@@ -2591,7 +2602,8 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
 
 bool BrowserView::IsMagicanPanelOnLeft() const {
   auto* side_panel_ui = SidePanelUI::From(browser_);
-  return side_panel_ui && side_panel_->GetVisible() &&
+  return side_panel_ui && side_panel_ &&
+         side_panel_->HasVisibleLayoutColumn() &&
          !side_panel_->IsRightAligned() &&
          side_panel_ui->GetCurrentEntryId() == SidePanelEntryId::kMagican;
 }
@@ -2771,7 +2783,7 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 }
 
 int BrowserView::LeftLoomPageBudgetWidth() const {
-  if (!side_panel_ || !side_panel_->GetVisible()) {
+  if (!side_panel_ || !side_panel_->HasVisibleLayoutColumn()) {
     return width();
   }
   return width() - side_panel_->GetPreferredSize().width() -
@@ -4161,6 +4173,7 @@ void BrowserView::WatchNotifiersCapture() {
 }
 
 void BrowserView::UpdateNotifiersCapture() {
+  magican::composer::RevalidateNativeMeetingQuickChat(*browser_);
   if (!notifiers_) {
     return;
   }
@@ -4194,26 +4207,30 @@ void BrowserView::UpdateNotifiersCapture() {
   auto* service = helper && helper->IsListening() ? owner : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
   using Capture = magican::mojom::NotifiersCaptureState;
-  auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
-                        : magican::em::TabCaptureState::kStopped;
+  using TabCaptureSnapshot = magican::em::TabCaptureSnapshot;
+  using TabCaptureState = magican::em::TabCaptureState;
+  using TabAudioControl = magican::em::TabAudioControl;
+  auto capture = helper ? helper->CaptureSnapshot(/*active_tab=*/true)
+                        : TabCaptureSnapshot{};
   bool background_capture = false;
-  if (capture == magican::em::TabCaptureState::kStopped) {
+  // Passive foreground observation must not hide a live background recorder.
+  if (!capture.has_audio()) {
     if (auto* background = BackgroundNotifiersEar()) {
       helper = background;
-      capture = helper->CaptureState(/*active_tab=*/false);
-      background_capture = capture != magican::em::TabCaptureState::kStopped;
+      capture = helper->CaptureSnapshot(/*active_tab=*/false);
+      background_capture = true;
     }
   }
   std::u16string capture_status;
   std::u16string capture_scope;
-  switch (capture) {
-    case magican::em::TabCaptureState::kStopped:
+  switch (capture.state) {
+    case TabCaptureState::kStopped:
       notifiers_->SetEarCaptureState(Capture::kStopped);
       break;
-    case magican::em::TabCaptureState::kRecording:
-    case magican::em::TabCaptureState::kOwnTab:
-    case magican::em::TabCaptureState::kPaused: {
-      const bool paused = capture == magican::em::TabCaptureState::kPaused;
+    case TabCaptureState::kRecording:
+    case TabCaptureState::kOwnTab:
+    case TabCaptureState::kPaused: {
+      const bool paused = capture.state == TabCaptureState::kPaused;
       notifiers_->SetEarCaptureState(
           paused ? Capture::kPaused
                  : (background_capture ? Capture::kRecording
@@ -4231,21 +4248,24 @@ void BrowserView::UpdateNotifiersCapture() {
       capture_scope = background_capture
                           ? magican::em::BackgroundTabCaptureScopeLabel(paused)
                           : magican::em::TabCaptureScopeLabel(
-                                capture,
-                                helper && helper->IsTabAudioCapturing());
+                                capture.state, capture.has_audio());
+      if (capture.has_audio()) {
+        capture_scope += u" · notes go to the conversation, then to Notes";
+      }
       break;
     }
   }
   if (toolbar_) {
     base::RepeatingClosure toggle;
     base::RepeatingClosure stop;
+    base::RepeatingClosure open_notes;
     auto* contents = helper ? helper->web_contents() : nullptr;
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-    const bool paused = capture == magican::em::TabCaptureState::kPaused;
+    const bool paused = capture.state == TabCaptureState::kPaused;
     if (frame && !capture_status.empty()) {
       auto act = [](base::WeakPtr<BrowserView> view,
-                    content::WeakDocumentPtr document,
-                    magican::em::TabCaptureState expected, bool stopping) {
+                    content::WeakDocumentPtr document, int64_t navigation_id,
+                    TabCaptureSnapshot expected, TabAudioControl action) {
         if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
           return;
         }
@@ -4255,43 +4275,103 @@ void BrowserView::UpdateNotifiersCapture() {
                    : nullptr;
         if (!source_contents ||
             source_contents->GetPrimaryMainFrame() != source ||
-            (!stopping && source_contents->GetController().GetPendingEntry())) {
+            source->GetNavigationId() != navigation_id ||
+            (action != TabAudioControl::kStop &&
+             source_contents->GetController().GetPendingEntry())) {
           return;
         }
         auto* tab = tabs::TabInterface::MaybeGetFromContents(source_contents);
-        auto* features = tab ? tab->GetTabFeatures() : nullptr;
+        if (!tab || tab->GetBrowserWindowInterface() != view->browser_) {
+          return;
+        }
+        auto* features = tab->GetTabFeatures();
         auto* current_helper =
             features ? features->magican_em_tab_helper() : nullptr;
         const bool is_active =
             tab == view->browser_->GetTabStripModel()->GetActiveTab();
         if (!current_helper ||
-            current_helper->CaptureState(is_active) != expected) {
+            current_helper->CaptureSnapshot(is_active) != expected) {
           return;
         }
-        if (stopping) {
-          if (is_active) {
-            current_helper->StopListening();
-          } else {
-            current_helper->ControlBackgroundTabAudio(/*stop=*/true, document);
-          }
-        } else if (expected == magican::em::TabCaptureState::kPaused) {
-          if (is_active) {
+        if (expected.has_audio()) {
+          current_helper->ControlTabAudio(action, document,
+                                          expected.audio_session);
+          return;
+        }
+
+        if (!is_active) {
+          return;
+        }
+        switch (action) {
+          case TabAudioControl::kPause:
+            current_helper->PauseListening();
+            break;
+          case TabAudioControl::kResume:
             current_helper->ResumeListening();
-          } else {
-            current_helper->ControlBackgroundTabAudio(/*stop=*/false, document);
-          }
-        } else {
-          current_helper->PauseListening();
+            break;
+          case TabAudioControl::kStop:
+            current_helper->StopListening();
+            break;
         }
       };
-      toggle = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
-                                   frame->GetWeakDocumentPtr(), capture, false);
-      stop = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
-                                 frame->GetWeakDocumentPtr(), capture, true);
+      toggle = base::BindRepeating(
+          act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), capture,
+          paused ? TabAudioControl::kResume : TabAudioControl::kPause);
+      stop = base::BindRepeating(
+          act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), capture, TabAudioControl::kStop);
     }
-    toolbar_->SetWheelCaptureControls(paused, std::move(toggle), std::move(stop));
-    toolbar_->SetWheelCaptureStatus(std::move(capture_status),
-                                    std::move(capture_scope));
+#if BUILDFLAG(IS_MAC)
+    // Linux does not yet have the scoped floor authority for this action.
+    if (frame && !background_capture && !capture_status.empty() && helper &&
+        chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
+      if (auto meeting = helper->ActiveTabAudioMeeting()) {
+        auto current = base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               content::WeakDocumentPtr document, int64_t navigation_id,
+               const std::pair<std::string, std::string>& expected) {
+              auto* source = document.AsRenderFrameHostIfValid();
+              auto* active = view ? view->GetActiveWebContents() : nullptr;
+              auto* owner = view ? view->ActiveNotifiersEar() : nullptr;
+              return view && view->GetWidget() &&
+                     view->GetWidget()->IsActive() && source && active &&
+                     source == active->GetPrimaryMainFrame() &&
+                     source->GetNavigationId() == navigation_id &&
+                     !active->GetController().GetPendingEntry() && owner &&
+                     owner->ActiveTabAudioMeeting() == expected;
+            },
+            weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+            frame->GetNavigationId(), *meeting);
+        open_notes = base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               content::WeakDocumentPtr document, std::string thread,
+               base::RepeatingCallback<bool()> current) {
+              auto* source = document.AsRenderFrameHostIfValid();
+              if (view && source && current.Run()) {
+                magican::composer::OpenNativeMeetingQuickChat(
+                    *view->browser_, *source, thread, current,
+                    base::BindOnce(
+                        [](base::WeakPtr<BrowserView> view,
+                           base::RepeatingCallback<bool()> current,
+                           bool opened) {
+                          if (view && view->toolbar_ && current.Run()) {
+                            view->toolbar_->SetWheelCaptureNotesResult(opened);
+                          }
+                        },
+                        view, current));
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+            meeting->second, std::move(current));
+      }
+    }
+#endif
+    toolbar_->SetWheelCaptureControls(paused, std::move(toggle),
+                                      std::move(stop), std::move(open_notes));
+    toolbar_->SetWheelCaptureStatus(
+        std::move(capture_status), std::move(capture_scope),
+        capture.has_audio(), capture.audio_recording());
   }
   if (!service) {
     notifiers_->SetEarListening(false);
@@ -6481,6 +6561,9 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
   }
 #endif
 #if BUILDFLAG(IS_MAC)
+  if (active && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
+  }
   if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
     toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
   }
@@ -7360,6 +7443,12 @@ void BrowserView::AddedToWidget() {
 
   widget_observation_.Observe(GetWidget());
 
+#if BUILDFLAG(IS_MAC)
+  if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+    magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
+  }
+#endif
+
   auto* browser_elements =
       BrowserElements::From(browser_)->AsA<BrowserElementsViewsImpl>();
   browser_elements->Init(this);
@@ -7571,7 +7660,7 @@ void BrowserView::AddedToWidget() {
     composer_bar_->Load();
   }
   if (notifiers_) {
-    notifiers_->Load();
+    notifiers_->Load(&*browser_);
   }
 #endif
   if (left_loom_rail_) {

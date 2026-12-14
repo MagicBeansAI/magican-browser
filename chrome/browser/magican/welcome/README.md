@@ -99,3 +99,43 @@ The Own Reach registrar guide can read the selected Cloudflare zone through
 the selected loopback engine's administrator-only Cloudflare token preflight.
 It sends only the zone and the candidate read token, holds neither in the
 browser broker, and uses the same document and engine-route fence as setup.
+
+## Join your Magican
+
+`window.magicanWelcome.join` carries the ten-method JoinHost contract from
+designs/profile.html §5 (`findEngine`, `checkApproval`, `readSyncBinding`,
+`confirmSyncBinding`, `submitCode`, `loadWorkspaces`, `bookmarkSets`,
+`bookmarkChoice`, `finish`, `setUpNew`). The packaged page passes it through
+the `isJoinHost` gate before mounting the join flow; the bridge also exposes
+the same frozen host as `window.magicanHost.join` and fires
+`magicanhostready` for the standalone `/join` route. The binding ops reuse the
+paired-offer fetch and require the page's sign-in set and profile id to match
+the stashed offer exactly; `submitCode` verifies the code over the device pipe
+and never stores or forwards it. `bookmarkSets` reads only the local
+workspace-profile mapping — a profile whose bookmark model has not loaded,
+or a mapped profile that failed to load, rejects the read
+(`bookmark_sets_unavailable`) instead of reporting "no bookmarks" — and
+`bookmarkChoice` reuses the staged bookmark
+merge. `bookmarkChoice` and `finish` are one confirmed join operation: the
+choice does not consume the transient activation, so the Join button's
+gesture settles the enrollment at `finish`. `finish` enrolls the target
+sign-in set through the pipe route: a set with no local mapping is created
+fresh (the workspace switcher's creation path); with a verified code it
+installs the verified key before any restart and settles the staged join
+before reporting applied, and without one it admits membership against the
+exact confirmed binding (`join-verified`), so the passphrase glue keeps
+bookmarks, tabs and passwords off until a code joins later. `finish` never
+reports `applied` without that settlement: a lost target profile replies
+`sync_unavailable`, a pending record that drifted from the staged join replies
+`wrong_sign_in_set`, an unreadable bookmark model replies
+`bookmark_sets_unavailable`, a target still holding local bookmarks
+replies `bookmark_choice_required`. The verified code-free finish is the
+one membership-only completion: resumed after the restart, it reports
+`applied` only at the exact staged join (pending record intact, enrolled
+route is the staged pipe), because the passphrase glue keeps the encrypted
+types off until a code joins later. A resumed finish that cannot be matched
+to the staged join exactly replies `sync_unavailable` — each refusal
+retryable, never completion. Workspace listing
+(`loadWorkspaces`) asks the engine for the principal's workspace rows
+(`GET /api/magician/v2/browser-sync/join-workspaces`) and fails closed until
+the engine serves them.

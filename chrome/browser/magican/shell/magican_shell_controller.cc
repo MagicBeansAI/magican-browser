@@ -2,7 +2,6 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
 #include <algorithm>
@@ -39,6 +38,8 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/magican/shell/orb_session.h"
+#include "chrome/browser/magican/shell/tutor_coach_overlay.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
@@ -55,9 +56,12 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/policy/core/common/policy_pref_names.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/web_contents.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/accelerators/command.h"
@@ -722,9 +726,12 @@ void MagicanShellController::Start(Profile* profile) {
       profile, ProfileKeepAliveOrigin::kMagicanShell);
   hud_window_ = std::make_unique<StubHudWindowAcquisition>();
   hud_session_ = std::make_unique<HudSession>(hud_window_.get());
-  // The draw window is declined until lane H. The engine seam declines
-  // until a client exists. Neither call reaches the helper.
-  draw_window_ = std::make_unique<StubDrawOverlayAcquisition>();
+  draw_window_ = std::make_unique<TutorCoachOverlay>(base::BindRepeating(
+      [](base::WeakPtr<MagicanShellController> controller) {
+        return controller ? controller->lesson_producer_document_
+                          : content::WeakDocumentPtr();
+      },
+      weak_factory_.GetWeakPtr()));
   draw_engine_ = std::make_unique<DecliningDrawTutorEngine>();
   auto* draw_window = draw_window_.get();
   auto* draw_engine = draw_engine_.get();
@@ -733,6 +740,22 @@ void MagicanShellController::Start(Profile* profile) {
   draw_tutor_->SetLessonStepCallback(base::BindRepeating(
       &MagicanShellController::SyncLessonTapeScope,
       weak_factory_.GetWeakPtr()));
+  SetTutorPageCoachPublisher(
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanShellController> controller,
+             content::WebContents* source, LessonStepTarget step) {
+            return controller &&
+                   controller->PresentLessonStep(source, std::move(step));
+          },
+          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanShellController> controller,
+             const LessonStepTarget& step) {
+            if (controller && controller->draw_tutor_) {
+              controller->draw_tutor_->ClearPageLessonStep(step);
+            }
+          },
+          weak_factory_.GetWeakPtr()));
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -1004,6 +1027,7 @@ void MagicanShellController::Stop() {
   orb_geometry_.reset();
   orb_window_.reset();
   // The draw session holds the HUD session, so it goes first.
+  SetTutorPageCoachPublisher({}, {});
   if (draw_tutor_) {
     draw_tutor_->SetHudSession(nullptr);
   }
@@ -2013,18 +2037,24 @@ void MagicanShellController::OpenInTab(const GURL& url) {
 
 bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
                                                LessonStepTarget step) {
-  if (!producer || !draw_tutor_) {
+  if (!producer || !draw_tutor_ || !profile_ ||
+      producer->GetBrowserContext() != profile_.get() ||
+      profile_->IsOffTheRecord() || !IsTutorCoachProducer(*producer)) {
     return false;
   }
   auto* frame = producer->GetPrimaryMainFrame();
   auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
-  if (!frame || !tab) {
-    return false;
-  }
+  const int previous_tab = lesson_producer_tab_;
+  auto previous_document = lesson_producer_document_;
   lesson_producer_tab_ = tab->GetHandle().raw_value();
   lesson_producer_document_ = frame->GetWeakDocumentPtr();
   step.producer_tab = lesson_producer_tab_;
-  return draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk;
+  if (draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk) {
+    return true;
+  }
+  lesson_producer_tab_ = previous_tab;
+  lesson_producer_document_ = std::move(previous_document);
+  return false;
 }
 
 void MagicanShellController::SyncLessonTapeScope(
@@ -2035,6 +2065,10 @@ void MagicanShellController::SyncLessonTapeScope(
   }
   if (!step) {
     lesson_producer_document_ = content::WeakDocumentPtr();
+    host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
+    return;
+  }
+  if (step->execution_id.empty()) {
     host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
     return;
   }

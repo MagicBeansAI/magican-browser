@@ -325,6 +325,12 @@ class WheelStripView::PositionView : public views::LabelButton {
 BEGIN_METADATA(WheelStripView, PositionView)
 END_METADATA
 
+// The capture band under the wheel band. Both use the shared status-strip row.
+class WheelStripView::CaptureStrip : public views::View {
+ public:
+  CaptureStrip() { SetPreferredSize(gfx::Size(0, kStatusStripRowDip)); }
+};
+
 WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this), settle_(this) {
   SetID(kWheelStripViewId);
@@ -340,7 +346,7 @@ WheelStripView::WheelStripView(ActionCallback action)
   bands_->SetLayoutManager(std::make_unique<views::BoxLayout>(
       views::BoxLayout::Orientation::kVertical));
   wheel_row_ = bands_->AddChildView(std::make_unique<WheelRow>());
-  wheel_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  wheel_row_->SetPreferredSize(gfx::Size(0, kStatusStripRowDip));
   auto* layout =
       wheel_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
@@ -379,7 +385,7 @@ WheelStripView::WheelStripView(ActionCallback action)
       base::BindRepeating(&WheelStripView::OnAction, base::Unretained(this)),
       std::u16string()));
   button_->SetVisible(false);
-  capture_row_ = bands_->AddChildView(std::make_unique<views::View>());
+  capture_row_ = bands_->AddChildView(std::make_unique<CaptureStrip>());
   auto* capture_layout =
       capture_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
@@ -411,9 +417,15 @@ WheelStripView::WheelStripView(ActionCallback action)
           base::BindRepeating(&WheelStripView::OnCaptureStop,
                               base::Unretained(this)),
           u"Stop"));
+  capture_open_notes_ =
+      capture_row_->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&WheelStripView::OnCaptureOpenNotes,
+                              base::Unretained(this)),
+          u"Meeting notes"));
+  capture_open_notes_->SetVisible(false);
   capture_toggle_->SetVisible(false);
   capture_stop_->SetVisible(false);
-  capture_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
+  capture_row_->SetPreferredSize(gfx::Size(0, kStatusStripRowDip));
   capture_row_->SetVisible(false);
   SetPreferredSize(gfx::Size());
 }
@@ -452,8 +464,10 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
   capture_scope_->SetText(capture_scope);
   capture_scope_->SetVisible(!capture_scope.empty());
   capture_row_->SetVisible(!capture_status.empty());
-  const int rows = static_cast<int>(wheel_row_->GetVisible()) +
-                   static_cast<int>(capture_row_->GetVisible());
+  const bool wheel_band = wheel_row_->GetVisible();
+  const bool capture_band = capture_row_->GetVisible();
+  const int rows =
+      static_cast<int>(wheel_band) + static_cast<int>(capture_band);
   // A running lane can already have a Wheel row when it reaches a stop.
   // That transition still has the needs-you strip's arrival, even though
   // adding the message does not increase the number of rows.
@@ -466,16 +480,17 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
   const bool showing_more = rows > row_count_;
   if (rows != row_count_) {
     row_count_ = rows;
-    SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+    SetPreferredSize(
+        gfx::Size(0, StatusStripStackHeight(wheel_band, capture_band)));
   }
   settle_.Stop();
   const base::TimeDelta duration = HandoffDuration();
   if ((showing_more || entered_needs_you) && !duration.is_zero()) {
-    SetSettleOffset(-8.f);
+    SetSettleOffset(StatusStripSettleOffsetDip(0.0, /*still=*/false));
     settle_.SetDuration(duration);
     settle_.Start();
   } else {
-    SetSettleOffset(0.f);
+    SetSettleOffset(StatusStripSettleOffsetDip(1.0, /*still=*/true));
   }
 }
 
@@ -588,7 +603,13 @@ void WheelStripView::SetCaptureControlsWithLabel(
     base::RepeatingClosure toggle,
     base::RepeatingClosure stop,
     std::u16string_view toggle_label,
-    std::u16string_view stop_label) {
+    std::u16string_view stop_label,
+    base::RepeatingClosure open_notes,
+    bool retry_notes) {
+  open_capture_notes_ = std::move(open_notes);
+  capture_open_notes_->SetVisible(!open_capture_notes_.is_null());
+  capture_open_notes_->SetText(retry_notes ? u"Retry meeting notes"
+                                           : u"Meeting notes");
   toggle_capture_ = std::move(toggle);
   stop_capture_ = std::move(stop);
   capture_toggle_->SetText(toggle_label.empty()
@@ -609,6 +630,20 @@ void WheelStripView::OnCaptureToggle() {
 
 void WheelStripView::OnCaptureStop() {
   auto callback = stop_capture_;
+  if (callback) {
+    callback.Run();
+  }
+}
+
+void WheelStripView::AnnounceCaptureNotesUnavailable() {
+  if (capture_row_->GetVisible() && capture_open_notes_->GetVisible()) {
+    GetViewAccessibility().AnnounceText(
+        u"Could not open meeting notes. Try again.");
+  }
+}
+
+void WheelStripView::OnCaptureOpenNotes() {
+  auto callback = open_capture_notes_;
   if (callback) {
     callback.Run();
   }
@@ -642,6 +677,7 @@ void WheelStripView::ApplyColors() {
   capture_scope_->SetEnabledColor(capture_ink);
   capture_toggle_->SetEnabledTextColors(capture_ink);
   capture_stop_->SetEnabledTextColors(capture_ink);
+  capture_open_notes_->SetEnabledTextColors(capture_ink);
 }
 
 void WheelStripView::OnThemeChanged() {
@@ -669,8 +705,8 @@ void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
     return;
   }
   if (animation == &settle_) {
-    SetSettleOffset(
-        -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
+    SetSettleOffset(StatusStripSettleOffsetDip(
+        animation->GetCurrentValue(), /*still=*/false));
   } else if (animation == &handover_ && outgoing_driver_) {
     // Send raw clock progress; the row uses the shared settle easing.
     wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),

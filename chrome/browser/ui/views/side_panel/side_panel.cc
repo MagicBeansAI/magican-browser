@@ -571,6 +571,10 @@ bool SidePanel::DropsRetiredMagicanHostColumn() const {
       MagicanSidePanelCoordinator::UsesFloorChat(), magican_host);
 }
 
+bool SidePanel::HasVisibleLayoutColumn() const {
+  return GetVisible() && !DropsRetiredMagicanHostColumn();
+}
+
 void SidePanel::Open(bool animated) {
   UpdateVisibility(/*should_be_open=*/true, animated);
 }

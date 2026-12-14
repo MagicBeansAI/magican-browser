@@ -761,18 +761,32 @@ views::View* ToolbarView::wheel_strip_view() const {
 }
 
 void ToolbarView::SetWheelCaptureStatus(std::u16string status,
-                                        std::u16string scope) {
+                                        std::u16string scope,
+                                        bool has_tab_audio,
+                                        bool audio_recording) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
+    using Ear = magican::wheel::WheelEarCapture;
+    Ear ear = Ear::kPageActivity;
+    if (has_tab_audio) {
+      ear = audio_recording ? Ear::kRecordingAudio : Ear::kPausedAudio;
+    }
+    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope), ear);
   }
 }
 
 void ToolbarView::SetWheelCaptureControls(bool paused,
-                                         base::RepeatingClosure toggle,
-                                         base::RepeatingClosure stop) {
+                                          base::RepeatingClosure toggle,
+                                          base::RepeatingClosure stop,
+                                          base::RepeatingClosure open_notes) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureControls(paused, std::move(toggle),
-                                    std::move(stop));
+    wheel_strip_->SetCaptureControls(paused, std::move(toggle), std::move(stop),
+                                     std::move(open_notes));
+  }
+}
+
+void ToolbarView::SetWheelCaptureNotesResult(bool opened) {
+  if (wheel_strip_) {
+    wheel_strip_->SetCaptureNotesResult(opened);
   }
 }
 
@@ -782,10 +796,12 @@ void ToolbarView::SetWheelCaptureDisclosure(
     base::RepeatingClosure confirm,
     base::RepeatingClosure cancel) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
-    wheel_strip_->SetCaptureControlsWithLabel(
-        false, std::move(confirm), std::move(cancel), u"Start listening",
-        u"Cancel");
+    wheel_strip_->SetCaptureStatus(
+        std::move(status), std::move(scope),
+        magican::wheel::WheelEarCapture::kDisclosure);
+    wheel_strip_->SetCaptureControls(false, std::move(confirm),
+                                     std::move(cancel), {}, u"Start listening",
+                                     u"Cancel");
   }
 }
 

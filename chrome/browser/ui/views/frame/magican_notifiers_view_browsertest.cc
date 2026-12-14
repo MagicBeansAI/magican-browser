@@ -173,12 +173,28 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           browser()->GetProfile(), /*profile_publishers_allowed=*/true));
   overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
                       /*presentation=*/false);
-  overlay.Load();
+  overlay.Load(browser());
   auto* contents = overlay.GetWebContents();
   ASSERT_TRUE(content::WaitForLoadStop(contents));
   auto* frame = contents->GetPrimaryMainFrame();
   ASSERT_TRUE(frame);
   ASSERT_TRUE(overlay.CanBind(*frame));
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ("true,false,false,undefined", content::EvalJs(frame, R"(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound,
+                   typeof host.workspaceFetch].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )"));
+#endif
   auto* ordinary_tab = browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(ordinary_tab);
   ASSERT_TRUE(ordinary_tab->GetPrimaryMainFrame());

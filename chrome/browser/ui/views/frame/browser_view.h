@@ -450,6 +450,9 @@ class BrowserView : public BrowserWindow,
 
   // Returns the active WebContents.
   content::WebContents* GetActiveWebContents();
+#if BUILDFLAG(IS_MAC)
+  std::u16string GetInstalledAppAddressForDisplay() const;
+#endif
 
   // Returns true if the Browser object associated with this BrowserView
   // supports tabs, such as all normal browsers, and tabbed apps like terminal.

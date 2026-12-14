@@ -132,6 +132,8 @@ bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
 // the same address cannot claim the native registration.
 BrowserWindowInterface* HostedConversationWindow(
     content::RenderFrameHost& source);
+BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source);
+bool IsProfileComposerPanel(content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
@@ -161,6 +163,13 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
                            const std::string& text,
                            mojom::ComposerMode mode,
                            base::OnceCallback<void(bool)> reply);
+// Native capture strip only: offer the verified meeting thread to Quick Chat.
+void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
+                                content::RenderFrameHost& source,
+                                const std::string& thread_id,
+                                base::RepeatingCallback<bool()> capture_current,
+                                base::OnceCallback<void(bool)> reply);
+void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,

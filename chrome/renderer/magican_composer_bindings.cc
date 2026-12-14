@@ -162,6 +162,17 @@ constexpr char kInstall[] = R"js(
             invoke('reportDisplayedRun', tabRevision, runId);
           }
         },
+        setTutorPageCoach(tabRevision, step) {
+          if (typeof tabRevision !== 'string' || tabRevision.length > 64) return;
+          const cue = step === null ? '' : JSON.stringify(step);
+          if (typeof cue === 'string' && cue.length <= 8192) {
+            invoke('setTutorPageCoach', tabRevision, cue);
+          }
+        },
+        readTutorPageDigest(tabRevision) {
+          return new Promise(resolve =>
+            invoke('readTutorPageDigest', String(tabRevision), resolve));
+        },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
         },
@@ -656,6 +667,24 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     std::string id;
     if (args->GetNext(&revision) && args->GetNext(&id)) {
       host_->ReportDisplayedRun(revision, id);
+    }
+  } else if (method == "setTutorPageCoach") {
+    std::string revision;
+    std::string cue;
+    if (args->GetNext(&revision) && args->GetNext(&cue)) {
+      host_->SetTutorPageCoach(revision, cue);
+    }
+  } else if (method == "readTutorPageDigest") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadTutorPageDigest(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
     }
   } else if (method == "reportDropMicMounted") {
     std::string revision;

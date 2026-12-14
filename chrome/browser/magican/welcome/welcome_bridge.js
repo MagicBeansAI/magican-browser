@@ -38,6 +38,7 @@ const setup = Object.freeze({
   plan: request => invoke('plan', request),
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
+  cancelAccountApproval: request => invoke('cancelAccountApproval', request),
   enableReach: request => invoke('enableReach', request),
   readRegistrarZone: request => invoke('readRegistrarZone', request),
   verifySecondaryProviderKey: request => invoke('verifySecondaryProviderKey', request),
@@ -177,13 +178,47 @@ const firstDrop = Object.freeze({
       invoke('firstDropConnectedApps', {scope: dropScope(scope)}),
 });
 
+// The Join your Magican host (designs/profile.html §5). The packaged Welcome
+// page reads window.magicanWelcome.join through the isJoinHost gate; the
+// standalone /join route reads window.magicanHost.join and waits for
+// magicanhostready. Both names get the same frozen host. The sync code goes
+// to submitCode and nowhere else: the bridge maps a wrong_code refusal to the
+// contract's 'wrong' result and drops the code after the invoke.
+const joinHost = Object.freeze({
+  findEngine: () => invoke('findJoinEngine'),
+  checkApproval: () => invoke('checkJoinApproval'),
+  readSyncBinding: set => invoke('readJoinSyncBinding', {set}),
+  confirmSyncBinding: binding => invoke('confirmJoinSyncBinding', {binding}),
+  submitCode: async (set, profileId, code) => {
+    try {
+      await invoke('submitJoinCode', {set, profileId, code});
+      return 'ok';
+    } catch (error) {
+      if (error?.code === 'wrong_code') {
+        return 'wrong';
+      }
+      throw error;
+    }
+  },
+  loadWorkspaces: () => invoke('loadJoinWorkspaces'),
+  bookmarkSets: sets => invoke('bookmarkJoinSets', {sets}),
+  bookmarkChoice: async (set, choice) => {
+    try {
+      await invoke('bookmarkJoinChoice', {set, choice});
+      return {ok: true};
+    } catch (error) {
+      return {ok: false, error: error?.message ?? 'Bookmark choice failed.'};
+    }
+  },
+  finish: workspaceIds => invoke('finishJoin', {workspaceIds}),
+  setUpNew: () => invoke('setUpNew'),
+});
+
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
-    join: Object.freeze({
-      findEngine: () => invoke('findJoinEngine'),
-      checkApproval: () => invoke('checkJoinApproval'),
-    }),
+    brandUpdateAdmitted: () => sendWithPromise('magicanBrandUpdateCheck'),
+    join: joinHost,
     speech,
     voicePreview,
     firstDrop,
@@ -214,3 +249,12 @@ Object.defineProperty(window, 'magicanWelcome', {
     checkPermission: permission => invoke('checkPermission', {permission}),
   }),
 });
+
+// The standalone /join route (unified-ui) discovers its host on
+// window.magicanHost and re-checks on magicanhostready. Only the join port is
+// admitted here; every other magicanHost capability stays absent.
+Object.defineProperty(window, 'magicanHost', {
+  value: Object.freeze({join: joinHost}),
+  configurable: true,
+});
+window.dispatchEvent(new Event('magicanhostready'));

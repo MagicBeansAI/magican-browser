@@ -26,6 +26,7 @@
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/widget/widget.h"
 
 namespace magican {
@@ -508,6 +509,49 @@ void ReadCircle(MenuOwner owner,
   }
 }
 
+void FinishCircleWheel(MenuOwner owner,
+                       content::WeakDocumentPtr document,
+                       const WorkspaceRoster& roster,
+                       WorkspaceMenuReply reply,
+                       std::optional<GURL> viewer) {
+  if (!viewer || !owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    std::move(reply).Run(Failed("This handoff is no longer available."));
+    return;
+  }
+  owner.window->OpenGURL(*viewer, WindowOpenDisposition::NEW_FOREGROUND_TAB);
+  std::move(reply).Run(Success());
+  if (owner.widget) {
+    owner.widget->Close();
+  }
+}
+
+void TakeCircleWheel(MenuOwner owner,
+                     content::WeakDocumentPtr document,
+                     std::string body,
+                     WorkspaceMenuReply reply,
+                     std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Circle authorization is unavailable."));
+    return;
+  }
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto task = base::BindOnce(&startup::LaunchCircleWheel, *roster,
+                             owner.session, std::move(body));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(&FinishCircleWheel, std::move(owner), document,
+                         std::move(*roster), std::move(replies.first)))) {
+    std::move(replies.second).Run(Failed("The handoff could not be opened."));
+  }
+}
+
 void FinishShare(MenuOwner owner,
                  content::WeakDocumentPtr document,
                  std::optional<WorkspaceRoster> roster,
@@ -641,6 +685,26 @@ void InvokeMenu(MenuOwner owner,
     ReadWorkspaceMenu(*window,
                       base::BindOnce(&ReadCircle, std::move(owner), document,
                                      std::move(reply)));
+    return;
+  }
+  if (command == "workspaceMenuTakeWheel") {
+    const auto* request = args.FindString("request_id");
+    const auto* execution = args.FindString("execution_id");
+    if (args.size() != 2 || !request ||
+        !base::Uuid::ParseLowercase(*request).is_valid() || !execution ||
+        execution->empty() || execution->size() > 160) {
+      std::move(reply).Run(Failed("Choose a current browser handoff."));
+      return;
+    }
+    auto body = base::WriteJson(args);
+    if (!body) {
+      std::move(reply).Run(Failed("Choose a current browser handoff."));
+      return;
+    }
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window, base::BindOnce(&TakeCircleWheel, std::move(owner), document,
+                                std::move(*body), std::move(reply)));
     return;
   }
   if (command == "workspaceMenuCreate") {
