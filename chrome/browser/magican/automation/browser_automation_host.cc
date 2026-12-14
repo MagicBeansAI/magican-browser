@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -42,6 +43,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
@@ -1008,6 +1010,67 @@ bool BrowserAutomationHost::IsTabVisible(TabKey tab) const {
 
 bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
+}
+
+std::optional<base::DictValue> BrowserAutomationHost::PeerPointer(
+    const base::DictValue& params) {
+  const auto* lane = params.FindString("lane");
+  const auto* execution = params.FindString("executionId");
+  const auto* target = params.FindString("targetId");
+  const auto* peer = params.FindString("peer");
+  if (!wheel_controller_ || !HasControlConnection() || !lane ||
+      !execution || !target || !peer ||
+      !registry_.RunIsOpen(*lane) || IsTablessLane(*lane)) {
+    return std::nullopt;
+  }
+  const auto* status = registry_.observers().GetStatus(*lane);
+  if (!status || status->status != LaneRunStatus::kRunning ||
+      status->execution_id != *execution || status->peer != *peer) {
+    return std::nullopt;
+  }
+  const auto owned = FindTarget(*target);
+  if (!owned || !registry_.IsOwned(*lane, owned->tab) ||
+      IsTabPrivate(owned->tab)) {
+    return std::nullopt;
+  }
+  auto* contents = ContentsFor(owned->tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  const auto snapshot = wheel::ReadWheelState(owned->tab);
+  if (!frame || !frame->IsActive() ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      snapshot.driver != wheel::WheelDriver::kPeer ||
+      snapshot.peer_name != *peer) {
+    return std::nullopt;
+  }
+
+  const std::string navigation_id = base::NumberToString(frame->GetNavigationId());
+  const std::string revision = base::NumberToString(snapshot.revision);
+  base::DictValue result;
+  if (params.size() == 4) {
+    result.Set("navigationId", navigation_id);
+    result.Set("wheelRevision", revision);
+    return result;
+  }
+
+  const auto* provided_navigation = params.FindString("navigationId");
+  const auto* provided_revision = params.FindString("wheelRevision");
+  const auto x = params.FindDouble("x");
+  const auto y = params.FindDouble("y");
+  if (params.size() != 8 || !provided_navigation || !provided_revision ||
+      *provided_navigation != navigation_id || *provided_revision != revision ||
+      !x || !y || !std::isfinite(*x) || !std::isfinite(*y) ||
+      *x < 0 || *x >= 1 || *y < 0 || *y >= 1) {
+    return std::nullopt;
+  }
+  PublishPeerPagePointer(
+      contents,
+      PeerPagePointer{.document = frame->GetWeakDocumentPtr(),
+                      .navigation_id = frame->GetNavigationId(),
+                      .wheel_revision = snapshot.revision,
+                      .peer_name = snapshot.peer_name,
+                      .viewport_fraction = gfx::PointF(
+                          static_cast<float>(*x), static_cast<float>(*y))});
+  return result;
 }
 
 bool BrowserAutomationHost::IsUserDrivingLane(

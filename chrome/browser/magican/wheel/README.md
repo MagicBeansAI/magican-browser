@@ -6,3 +6,18 @@ Wheel chips observe the bound tab profile’s saved motion preference. A setting
 
 For You-to-agent handoffs the outgoing human ring keeps tracking the real pointer while the existing driver hue wipe runs, then its event monitor is released. It is never a stored or synthetic agent target.
 During an agent-to-You handoff the last agent arrow wipes away for the handoff interval while the You ring follows the actual pointer. The outgoing point is a noninteractive visual only, and is discarded when the mark or handoff ends.
+
+### Peer pointers
+
+The verified owner control session can read a peer target pin with
+`Magican.peerPointer` and `lane`, `executionId`, `targetId` and `peer`.
+The browser returns string-valued `navigationId` and `wheelRevision` for
+that exact visible, owned target while the run names that peer. A sample
+must echo both pins with normalized viewport fractions `x` and `y` in
+[0, 1). The browser paints the peer name and colour for 600 ms. A peer change
+invalidates the pin while the Wheel stays peer-driven. Painting rechecks
+the live primary document, peer and Wheel revision.
+
+Only a producer that has verified the peer and matched its sample to that
+exact run and document may use this control seam. It is not a pointer input
+route. Wheel input admission, the OS cursor and renderer events are unchanged.
