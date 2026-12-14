@@ -370,19 +370,20 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
   QueueClaimDecision decision;
   Profile* profile = Find(document.profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
-  bool lease_held = false;
-  if (profile) {
-    for (const StartupQueueRow& candidate : profile->queue) {
-      lease_held = lease_held || !candidate.lease.empty();
-    }
-  }
   if (!profile || !row || !QueueDocumentOk(document, allow_dev) ||
-      lease_held || !SameBytes(authority, row->authority) ||
+      !SameBytes(authority, row->authority) ||
       !SameBytes(authority, profile->display_handle) ||
       row->stage == "canceled" || row->stage == "accepted" ||
-      !SameScope(row->scope, Scope{std::string(principal),
-                                  std::string(workspace)})) {
+      !SameScope(row->scope,
+                 Scope{std::string(principal), std::string(workspace)})) {
     return decision;
+  }
+  // Signing in again can restore the same scope under a new authority.
+  // A lease from the retired authority must not block that queue.
+  for (const StartupQueueRow& candidate : profile->queue) {
+    if (!candidate.lease.empty() && SameBytes(candidate.authority, authority)) {
+      return decision;
+    }
   }
   const bool is_dev = row->kind == "dev";
   if (is_dev && (!IsFeedFirstDocument(document, /*allow_dev=*/false) ||
@@ -424,6 +425,7 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
   StartupQueueRow* head = nullptr;
   for (StartupQueueRow& candidate : profile->queue) {
     if (candidate.stage != "queued" || candidate.kind != row->kind ||
+        !SameBytes(candidate.authority, authority) ||
         !SameScope(candidate.scope, *row->scope)) {
       continue;
     }
@@ -486,7 +488,8 @@ std::string StartupSession::FinishQueueClaim(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
-  if (!profile || !row || row->stage != "sending") {
+  if (!profile || !row || row->stage != "sending" ||
+      !SameBytes(row->authority, profile->display_handle)) {
     return std::string();
   }
   if (current_navigation != minted_navigation) {
