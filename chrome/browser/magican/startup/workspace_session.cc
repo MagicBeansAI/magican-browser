@@ -35,6 +35,7 @@ namespace {
 constexpr char kAuthSession[] = "/api/magician/v2/auth/session";
 constexpr char kWindowSession[] =
     "/api/magician/v2/auth/session/workspace-window";
+constexpr char kBrowserSyncStatus[] = "/api/magician/v2/settings/browser-sync";
 constexpr size_t kRosterLimit = 512;
 
 bool IsSlug(std::string_view value) {
@@ -539,6 +540,25 @@ std::optional<int> ReadGlancePageNoteCount(
                          ? response->FindInt("noteCount")
                          : std::nullopt;
   return count && *count >= 0 ? count : std::nullopt;
+}
+
+std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
+    const WorkspaceRoster& roster) {
+  if (roster.login_scope.workspace != "default" ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto login = ReadCustody(roster.login_owner, roster.engine);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!login || !transport ||
+      VerifyCustodySession(*login, *transport) != roster.login_scope ||
+      !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto reply =
+      Send(*login, "GET", roster.engine.Resolve(kBrowserSyncStatus), {});
+  return IsWorkspaceRosterCurrent(roster) ? std::move(reply) : std::nullopt;
 }
 
 std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
