@@ -75,6 +75,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/test/test_browser_dialog.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/profiles/avatar_toolbar_button_state_manager.h"
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/profiles/profile_menu_view_base.h"
 #include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
@@ -436,6 +437,38 @@ IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
 }
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
+                       ChromeSigninErrorYieldsToWorkspaceAvatar) {
+  auto* identity =
+      IdentityManagerFactory::GetForProfile(browser()->GetProfile());
+  signin::MakePrimaryAccountAvailable(identity, kTestEmail,
+                                      signin::ConsentLevel::kSignin);
+  signin::SetInvalidRefreshTokenForPrimaryAccount(
+      identity, signin_metrics::SourceForRefreshTokenOperation::kUnknown);
+  AvatarToolbarButtonTestAccessor avatar(browser());
+  ASSERT_TRUE(avatar.WaitForState(AvatarToolbarButtonState::kSigninPending));
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+
+  auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
+  ASSERT_TRUE(widget);
+  widget->Activate();
+  views::test::WaitForWidgetActive(widget, /*active=*/true);
+  avatar.Click();
+
+  EXPECT_TRUE(avatar.WaitForState(AvatarToolbarButtonState::kNormal));
+  auto* menu = ProfileMenuCoordinator::From(browser());
+  ASSERT_TRUE(menu);
+  ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
+  EXPECT_EQ(nullptr, menu->GetProfileMenuViewBaseForTesting());
+}
+
 IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
                        PendingStockPromoOpensWorkspaceMenuAfterRestore) {
   auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();

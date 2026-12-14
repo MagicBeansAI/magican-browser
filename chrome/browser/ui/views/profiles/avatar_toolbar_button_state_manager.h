@@ -12,6 +12,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button_types.h"
@@ -243,6 +244,10 @@ class AvatarToolbarButtonStateManager
   // initialization.
   StateProvider* GetActiveStateProvider() const;
   ::AvatarToolbarButtonState GetActiveState() const;
+
+#if BUILDFLAG(IS_MAC)
+  void RefreshWorkspaceState();
+#endif
 
   // Methods to register or remove observers of the button.
   void AddObserver(AvatarToolbarButtonInterface::Observer* observer);
