@@ -150,13 +150,23 @@ WorkspaceFocusTarget FocusTargetFor(const WorkspaceRoster& roster,
 }
 
 struct WorkspaceFocusState {
-  base::UnguessableToken latest_shortcut;
+  base::UnguessableToken latest_switch_request;
   std::optional<WorkspaceFocusTarget> target;
 };
 
 WorkspaceFocusState& GetWorkspaceFocusState() {
   static base::NoDestructor<WorkspaceFocusState> state;
   return *state;
+}
+
+base::UnguessableToken RecordWorkspaceSwitchRequest(
+    base::UnguessableToken request) {
+  auto& focus = GetWorkspaceFocusState();
+  focus.latest_switch_request = request;
+  // An older window must not activate while this selection awaits the roster.
+  // That would close the initiating menu on blur and drop its newer request.
+  focus.target.reset();
+  return request;
 }
 
 using WorkspaceLaunchSource =
@@ -1911,6 +1921,15 @@ void ReadWorkspaceMenu(
   }
 }
 
+base::UnguessableToken BeginWorkspaceSwitchRequest() {
+  return RecordWorkspaceSwitchRequest(base::UnguessableToken::Create());
+}
+
+bool IsCurrentWorkspaceSwitchRequest(const base::UnguessableToken& request) {
+  return !request.is_empty() &&
+         GetWorkspaceFocusState().latest_switch_request == request;
+}
+
 void ActivateWorkspace(BrowserWindowInterface& source,
                        WorkspaceRoster roster,
                        std::string workspace_id) {
@@ -1928,7 +1947,7 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   }
   const auto focus_target = FocusTargetFor(roster, *row);
   auto& focus = GetWorkspaceFocusState();
-  focus.latest_shortcut = {};
+  focus.latest_switch_request = {};
   focus.target = focus_target;
   auto& pending = PendingTargets();
   const auto existing = pending.find(focus_target);
@@ -2161,8 +2180,8 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
     return false;
   }
   if (!accelerator.IsRepeat()) {
-    const auto shortcut = init->BeginWorkspaceShortcut();
-    GetWorkspaceFocusState().latest_shortcut = shortcut;
+    const auto shortcut =
+        RecordWorkspaceSwitchRequest(init->BeginWorkspaceShortcut());
     ReadWorkspaceMenu(
         browser,
         base::BindOnce(
@@ -2173,8 +2192,8 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
                   window ? BrowserInitState::From(window.get()) : nullptr;
               if (!current_init ||
                   !current_init->IsCurrentWorkspaceShortcut(shortcut) ||
-                  GetWorkspaceFocusState().latest_shortcut != shortcut ||
-                  !roster || index >= roster->rows.size()) {
+                  !IsCurrentWorkspaceSwitchRequest(shortcut) || !roster ||
+                  index >= roster->rows.size()) {
                 return;
               }
               std::string id = roster->rows[index].id;
