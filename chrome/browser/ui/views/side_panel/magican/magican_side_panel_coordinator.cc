@@ -120,6 +120,22 @@ bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
 }
 
+bool IsPanelChatRoute(std::string_view path) {
+  if (path.ends_with('/')) {
+    path.remove_suffix(1);
+  }
+  if (path == "/chat" || path == kThreadPath) {
+    return true;
+  }
+  if (!path.starts_with("/t/")) {
+    return false;
+  }
+  const std::string_view thread = path.substr(3);
+  const size_t separator = thread.find('/');
+  return separator != 0 && separator != std::string_view::npos &&
+         thread.substr(separator) == "/chat";
+}
+
 bool IsBindTicketPath(std::string_view path) {
   return path == kSidePanelPath || path == "/side-panel/" ||
          (ThreadBindingEnabled() && path == kThreadPath);
@@ -342,12 +358,11 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& url,
     bool allow_offline_ui) {
   const std::string_view path = url.path();
-  if (path == "/thread" || path == "/thread/" ||
-      (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
-       (path == kThreadPath || path == "/side-panel/thread/"))) {
+  if (path == "/thread" || path == "/thread/") {
     return false;
   }
-  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+      (IsPanelChatRoute(path) || IsPanelSearchRoute(url))) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {

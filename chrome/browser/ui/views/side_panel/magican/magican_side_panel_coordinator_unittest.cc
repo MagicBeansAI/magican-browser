@@ -374,6 +374,25 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
       /*allow_offline_ui=*/false));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRejectsChatInToolPanel) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  for (const auto* path :
+       {"/chat?session=one", "/chat/", "/t/example/chat", "/t/example/chat/"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  }
+  for (const auto* path : {"/side-panel", "/chat/files", "/t/example/tasks"}) {
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  }
+  const GURL development("http://localhost:5173");
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      development, development.Resolve("/t/example/chat"),
+      /*allow_offline_ui=*/true));
+}
+
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor;
