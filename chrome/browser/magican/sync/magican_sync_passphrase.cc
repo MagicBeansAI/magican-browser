@@ -279,6 +279,10 @@ void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service) {
                     &profile, std::move(settings->sync_profile_id), service));
 }
 
+void ReloadSyncKey(Profile& profile) {
+  NotifyKeyChanged(profile.GetWeakPtr());
+}
+
 void CreateSyncKey(Profile& profile,
                    base::OnceCallback<void(std::optional<std::string>)> reply) {
   std::optional<SyncSettings> settings = ReadSyncSettings(*profile.GetPrefs());

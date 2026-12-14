@@ -11,6 +11,7 @@
 
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
+#include "chrome/browser/magican/sync/magican_sync_rotation.h"
 
 namespace magican::sync {
 
@@ -31,13 +32,19 @@ void WriteSyncKey(const std::string& sync_profile_id,
                   bool replace,
                   base::OnceCallback<void(bool)> reply);
 
-// Prepared rotation leaves Chromium and the old hub untouched. The replacement
-// key and stable operation ID are saved together in Keychain before any later
-// cutover. This API does not return either secret to the caller.
-void PrepareSyncCodeRotation(const std::string& sync_profile_id,
-                             const std::string& birthday,
-                             int64_t version,
-                             base::OnceCallback<void(bool)> reply);
+// Runs on a blocking browser worker under a verified Workspace session. The
+// pending operation survives interruption. The active item changes only after
+// the exact durable hub receipt. The transport closure rechecks liveness.
+std::optional<std::string> RotateStoredSyncKey(
+    const std::string& sync_profile_id,
+    const SyncRotationCheckpoint& checkpoint,
+    bool may_start,
+    SyncRotationExchange exchange);
+
+// Retire a completed operation once the initiating document can receive its
+// success. If that document went away, the next gesture recovers the receipt.
+void AcknowledgeStoredSyncRotation(const std::string& sync_profile_id,
+                                   const std::string& request_id);
 
 }  // namespace magican::sync
 

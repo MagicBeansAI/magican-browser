@@ -58,88 +58,58 @@ bool WriteBlocking(const std::string& account,
 }
 
 #if BUILDFLAG(IS_MAC)
-bool IsSamePreparedRotation(std::string_view encoded,
-                            const std::string& birthday,
-                            const std::string& version,
-                            const std::string& source_key) {
-  const auto entry = base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
-  const std::string* stored_birthday =
-      entry ? entry->FindString("birthday") : nullptr;
-  const std::string* stored_version =
-      entry ? entry->FindString("version") : nullptr;
-  const std::string* stored_source_key =
-      entry ? entry->FindString("source_key") : nullptr;
-  const std::string* operation =
-      entry ? entry->FindString("operation") : nullptr;
-  const std::string* key = entry ? entry->FindString("replacement") : nullptr;
-  const auto stored = key ? DecodeStoredSyncKey(*key) : std::nullopt;
-  return stored_birthday && *stored_birthday == birthday && stored_version &&
-         *stored_version == version && stored_source_key &&
-         *stored_source_key == source_key && operation &&
-         base::Uuid::ParseLowercase(*operation).is_valid() && stored &&
-         stored->role == SyncKeyRole::kCreated;
+std::string SourceKey(const StoredSyncKey& active) {
+  return base::HexEncodeLower(crypto::hash::Sha256(active.key));
 }
-#endif
 
-bool PrepareRotationBlocking(const std::string& sync_profile_id,
-                             const std::string& birthday,
-                             int64_t version) {
-#if BUILDFLAG(IS_MAC)
-  // The pending entry cannot alias a sync profile ID. Keep the active key in
-  // its original item so an interruption never changes decryption authority.
-  if (!IsValidSyncProfileId(sync_profile_id) || birthday.empty() ||
-      birthday.size() > 128 || version < 0) {
-    return false;
+struct PendingRotation {
+  SyncRotationRequest request;
+  std::string source_key;
+};
+
+std::optional<PendingRotation> DecodePendingRotation(std::string_view encoded) {
+  const auto entry = base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
+  const auto* birthday = entry ? entry->FindString("birthday") : nullptr;
+  const auto* version = entry ? entry->FindString("version") : nullptr;
+  const auto* source_key = entry ? entry->FindString("source_key") : nullptr;
+  const auto* operation = entry ? entry->FindString("operation") : nullptr;
+  const auto* key = entry ? entry->FindString("replacement") : nullptr;
+  const auto stored = key ? DecodeStoredSyncKey(*key) : std::nullopt;
+  int64_t version_number = 0;
+  if (!birthday || birthday->empty() || birthday->size() > 128 || !version ||
+      !base::StringToInt64(*version, &version_number) || version_number < 0 ||
+      !source_key || source_key->size() != 64 || !operation ||
+      !base::Uuid::ParseLowercase(*operation).is_valid() || !stored ||
+      stored->role != SyncKeyRole::kCreated) {
+    return std::nullopt;
   }
-  const auto active = ReadBlocking(sync_profile_id);
-  if (!active) {
-    return false;
-  }
-  // The verified set owner can prepare on a remaining Mac after the Mac
-  // that created the old code is lost. The replacement is owned locally.
-  const std::string account = base::StrCat({"reset:", sync_profile_id});
-  const std::string checkpoint = base::NumberToString(version);
-  // A new local key must not inherit an outstanding rotation, even if the
-  // engine checkpoint has not changed. This proof is Keychain-local.
-  const std::string source_key =
-      base::HexEncodeLower(crypto::hash::Sha256(active->key));
-  const auto read = [&] {
-    return credential::CopyGenericPassword(credential::kSyncKeyKeychainService,
-                                           account, /*allow_ui=*/false);
+  return PendingRotation{
+      SyncRotationRequest{{*birthday, version_number}, *operation, *stored},
+      *source_key,
   };
-  auto previous = read();
-  if (!previous.has_value()) {
-    return false;
-  }
-  if (previous->has_value()) {
-    return IsSamePreparedRotation(**previous, birthday, checkpoint, source_key);
-  }
+}
 
+bool WritePendingRotation(const std::string& account,
+                          const PendingRotation& pending,
+                          bool replace) {
   auto encoded = base::WriteJson(
       base::DictValue()
-          .Set("birthday", birthday)
-          .Set("version", checkpoint)
-          .Set("source_key", source_key)
-          .Set("operation", base::Uuid::GenerateRandomV4().AsLowercaseString())
-          .Set("replacement", EncodeStoredSyncKey(
-                                  {GenerateSyncKey(), SyncKeyRole::kCreated})));
+          .Set("birthday", pending.request.checkpoint.birthday)
+          .Set("version",
+               base::NumberToString(pending.request.checkpoint.version))
+          .Set("source_key", pending.source_key)
+          .Set("operation", pending.request.id)
+          .Set("replacement",
+               EncodeStoredSyncKey(pending.request.replacement)));
   if (!encoded) {
     return false;
   }
-  const bool saved = WriteBlocking(account, *encoded, /*replace=*/false);
+  const bool saved = WriteBlocking(account, *encoded, replace);
   std::ranges::fill(*encoded, '\0');
-  if (saved) {
-    return true;
-  }
-  // Another Settings window may have prepared the same exact generation.
-  // Adopt only its durable matching entry and never replace a pending key.
-  previous = read();
-  return previous.has_value() && previous->has_value() &&
-         IsSamePreparedRotation(**previous, birthday, checkpoint, source_key);
-#else
-  return false;
-#endif
+  return saved;
 }
+
+#endif
 
 }  // namespace
 
@@ -161,18 +131,120 @@ void WriteSyncKey(const std::string& sync_profile_id,
       std::move(reply));
 }
 
-void PrepareSyncCodeRotation(const std::string& sync_profile_id,
-                             const std::string& birthday,
-                             int64_t version,
-                             base::OnceCallback<void(bool)> reply) {
-  auto callbacks = base::SplitOnceCallback(std::move(reply));
-  if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, kKeychainTraits,
-          base::BindOnce(&PrepareRotationBlocking, sync_profile_id, birthday,
-                         version),
-          std::move(callbacks.first))) {
-    std::move(callbacks.second).Run(false);
+std::optional<std::string> RotateStoredSyncKey(
+    const std::string& sync_profile_id,
+    const SyncRotationCheckpoint& checkpoint,
+    bool may_start,
+    SyncRotationExchange exchange) {
+#if BUILDFLAG(IS_MAC)
+  if (!IsValidSyncProfileId(sync_profile_id) || checkpoint.birthday.empty() ||
+      checkpoint.birthday.size() > 128 || checkpoint.version < 0) {
+    return std::nullopt;
   }
+  const auto active = ReadBlocking(sync_profile_id);
+  if (!active) {
+    return std::nullopt;
+  }
+  const std::string account = base::StrCat({"reset:", sync_profile_id});
+  auto previous = credential::CopyGenericPassword(
+      credential::kSyncKeyKeychainService, account, /*allow_ui=*/false);
+  if (!previous.has_value()) {
+    return std::nullopt;
+  }
+  std::optional<PendingRotation> pending;
+  if (previous->has_value()) {
+    pending = DecodePendingRotation(**previous);
+    std::ranges::fill(**previous, '\0');
+  } else if (may_start) {
+    pending = PendingRotation{
+        {checkpoint,
+         base::Uuid::GenerateRandomV4().AsLowercaseString(),
+         {GenerateSyncKey(), SyncKeyRole::kCreated}},
+        SourceKey(*active),
+    };
+    if (!WritePendingRotation(account, *pending, /*replace=*/false)) {
+      return std::nullopt;
+    }
+  }
+  if (!pending) {
+    return std::nullopt;
+  }
+
+  const bool already_promoted = active->key == pending->request.replacement.key;
+  if (!already_promoted && pending->source_key != SourceKey(*active)) {
+    return std::nullopt;
+  }
+  // Ordinary writes may advance the source version during a long upload.
+  // The same birthday proves this operation never cut over. Reuse the staged
+  // local key at the new checkpoint and let the hub replace stale batches.
+  if (may_start && !already_promoted &&
+      pending->request.checkpoint.birthday == checkpoint.birthday &&
+      pending->request.checkpoint.version < checkpoint.version) {
+    pending->request.checkpoint = checkpoint;
+    if (!WritePendingRotation(account, *pending, /*replace=*/true)) {
+      return std::nullopt;
+    }
+  }
+  const bool current_checkpoint =
+      pending->request.checkpoint.birthday == checkpoint.birthday &&
+      pending->request.checkpoint.version == checkpoint.version;
+  if (!UploadSyncRotation(pending->request, *active,
+                          may_start && current_checkpoint && !already_promoted,
+                          exchange)) {
+    return std::nullopt;
+  }
+
+  // Re-read after the network wait. A key changed outside this operation
+  // cannot be replaced based on the earlier window's snapshot.
+  const auto current = ReadBlocking(sync_profile_id);
+  if (!current) {
+    return std::nullopt;
+  }
+  if (current->key != pending->request.replacement.key) {
+    if (SourceKey(*current) != pending->source_key) {
+      return std::nullopt;
+    }
+    auto encoded = EncodeStoredSyncKey(pending->request.replacement);
+    const bool promoted =
+        WriteBlocking(sync_profile_id, encoded, /*replace=*/true);
+    std::ranges::fill(encoded, '\0');
+    if (!promoted) {
+      return std::nullopt;
+    }
+  }
+  return pending->request.id;
+#else
+  return std::nullopt;
+#endif
+}
+
+void AcknowledgeStoredSyncRotation(const std::string& sync_profile_id,
+                                   const std::string& request_id) {
+#if BUILDFLAG(IS_MAC)
+  base::ThreadPool::PostTask(
+      FROM_HERE, kKeychainTraits,
+      base::BindOnce(
+          [](const std::string& profile_id, const std::string& id) {
+            const std::string account = base::StrCat({"reset:", profile_id});
+            auto secret = credential::CopyGenericPassword(
+                credential::kSyncKeyKeychainService, account,
+                /*allow_ui=*/false);
+            if (!secret.has_value() || !secret->has_value()) {
+              return;
+            }
+            const auto pending = DecodePendingRotation(**secret);
+            std::ranges::fill(**secret, '\0');
+            const auto active = ReadBlocking(profile_id);
+            if (!pending || pending->request.id != id || !active ||
+                active->key != pending->request.replacement.key) {
+              return;
+            }
+            credential::DeleteGenericPassword(
+                credential::kSyncKeyKeychainService, account,
+                /*allow_ui=*/false, /*missing_ok=*/true);
+          },
+          sync_profile_id, request_id));
+#endif
 }
 
 }  // namespace magican::sync
