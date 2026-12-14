@@ -19,6 +19,15 @@ WheelStripInput Driving() {
   return input;
 }
 
+TEST(WheelStripModelTest, ExistingNeedsYouRowSettlesOnlyOnEntry) {
+  EXPECT_TRUE(ExistingWheelRowEntersNeedsYou(true, true, false, true));
+  EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, true, true));
+  EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, true, false));
+  EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, false, false));
+  EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(false, true, false, true));
+  EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, false, false, true));
+}
+
 TEST(WheelStripModelTest, HiddenWithoutPhase3OrAProvider) {
   WheelStripInput input = Driving();
   input.wheel_ui_enabled = false;
