@@ -2180,26 +2180,36 @@ void MagicanShellController::ResolveLessonTargetByName(
   if (!frame) {
     return;
   }
+  const uint64_t generation = ++lesson_target_resolve_generation_;
   ResolveTutorCoachTarget(
       *frame, step.target_name,
       base::BindOnce(&MagicanShellController::OnLessonTargetResolved,
-                     weak_factory_.GetWeakPtr(), step));
+                     weak_factory_.GetWeakPtr(),
+                     frame->GetWeakDocumentPtr(), generation, step));
 }
 
 void MagicanShellController::OnLessonTargetResolved(
+    content::WeakDocumentPtr producer_document,
+    uint64_t generation,
     const LessonStepTarget& requested,
     std::optional<DrawRect> rect) {
-  if (!rect || !draw_tutor_) {
+  if (!rect || !draw_tutor_ ||
+      generation != lesson_target_resolve_generation_ ||
+      producer_document.AsRenderFrameHostIfValid() !=
+          lesson_producer_document_.AsRenderFrameHostIfValid()) {
     return;
   }
-  // Upgrade only the step still held as missing; a newer step, a cleared
-  // lesson or a different target answer leaves the card alone.
+  auto* frame = producer_document.AsRenderFrameHostIfValid();
+  auto* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  if (!contents || frame != contents->GetPrimaryMainFrame() ||
+      !IsTutorCoachProducer(*contents)) {
+    return;
+  }
+  // Upgrade only when the exact requested presentation (including target
+  // name, instruction and why) is still the held missing-target step.
   const auto& active = draw_tutor_->active_lesson_step();
-  if (!active || !active->target_missing ||
-      active->lesson_id != requested.lesson_id ||
-      active->stage_id != requested.stage_id ||
-      active->step_id != requested.step_id ||
-      active->tab_revision != requested.tab_revision) {
+  if (!active || !active->target_missing || *active != requested) {
     return;
   }
   LessonStepTarget resolved = requested;

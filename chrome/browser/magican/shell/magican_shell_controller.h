@@ -188,10 +188,13 @@ class MagicanShellController : public ProfileManagerObserver,
  private:
   // Asks the producing tab to resolve `step.target_name` (accessible name,
   // #id, or "the <name> <role>" phrase) and upgrades the held
-  // missing-target card when exactly one visible element matches.
+  // missing-target card when exactly one visible element matches and the
+  // exact requested presentation is still current in the same document.
   void ResolveLessonTargetByName(content::WebContents* producer,
                                  const LessonStepTarget& step);
-  void OnLessonTargetResolved(const LessonStepTarget& requested,
+  void OnLessonTargetResolved(content::WeakDocumentPtr producer_document,
+                              uint64_t generation,
+                              const LessonStepTarget& requested,
                               std::optional<DrawRect> rect);
 
   class HotkeyRegistrar;
@@ -326,6 +329,7 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<DrawTutorSession> draw_tutor_;
   int lesson_producer_tab_ = 0;
   content::WeakDocumentPtr lesson_producer_document_;
+  uint64_t lesson_target_resolve_generation_ = 0;
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;
