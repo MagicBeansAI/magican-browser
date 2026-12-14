@@ -89,6 +89,39 @@ class WheelStripView::WheelRow : public views::View {
   double progress_ = 1.0;
 };
 
+// The capture strip's rec dot (design-language.html, .recdot): a nine-point
+// circle in the rec hue with a soft four-point ring, leading the copy. It is
+// a fact marker, not an alarm, and it shows only while capture is live.
+class WheelStripView::RecDot : public views::View {
+ public:
+  RecDot() {
+    SetVisible(false);
+    const int extent = 2 * kRing + kDot;
+    SetPreferredSize(gfx::Size(extent, extent));
+  }
+
+  void OnPaint(gfx::Canvas* canvas) override {
+    const ui::ColorProvider* colors = GetColorProvider();
+    if (!colors) {
+      return;
+    }
+    const SkColor rec = colors->GetColor(kColorMagicanDriverRec);
+    const gfx::PointF center(width() / 2.0, height() / 2.0);
+    cc::PaintFlags ring;
+    ring.setAntiAlias(true);
+    ring.setColor(SkColorSetA(rec, 51));  // The design's 20% ring.
+    canvas->DrawCircle(center, kRing + kDot / 2.0, ring);
+    cc::PaintFlags dot;
+    dot.setAntiAlias(true);
+    dot.setColor(rec);
+    canvas->DrawCircle(center, kDot / 2.0, dot);
+  }
+
+ private:
+  static constexpr float kDot = 9.f;
+  static constexpr float kRing = 4.f;
+};
+
 class WheelStripView::PositionView : public views::LabelButton {
   METADATA_HEADER(PositionView, views::LabelButton)
 
@@ -354,6 +387,8 @@ WheelStripView::WheelStripView(ActionCallback action)
       capture_row_->SetLayoutManager(std::make_unique<views::BoxLayout>(
           views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(2, 10),
           8));
+  rec_dot_ = capture_row_->AddChildView(std::make_unique<RecDot>());
+  capture_layout->SetFlexForView(rec_dot_, 0);
   auto* capture_copy =
       capture_row_->AddChildView(std::make_unique<views::View>());
   capture_layout->SetFlexForView(capture_copy, 1);
@@ -413,6 +448,7 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
                               bool live_capture) {
   live_capture_ = live_capture;
   SetDecision(decision);
+  rec_dot_->SetVisible(live_capture);
   capture_->SetText(capture_status);
   capture_scope_->SetText(capture_scope);
   capture_scope_->SetVisible(!capture_scope.empty());
