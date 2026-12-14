@@ -16,6 +16,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/color/color_id.h"
@@ -281,6 +282,9 @@ class WheelChipView : public views::View,
   // `end` of the draw (fractions of it). 1 when nothing is drawing.
   float DoneDrawPhase(double start, double end) const;
 
+  // Refreshes the saved motion level for this tab's current profile.
+  void RefreshMotionPreference();
+
   // Starts or stops the halo for the current driver.
   void UpdateHalo();
   void StartHaloPulse();
@@ -293,6 +297,7 @@ class WheelChipView : public views::View,
   std::optional<TabPurposeLabel> purpose_;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
+  PrefChangeRegistrar motion_pref_changes_;
   // Measured once per driver change; layout asks for it often.
   int chip_width_ = 0;
   struct DriverBand {
