@@ -115,6 +115,26 @@ source_set("draw_tutor") {
   ]
 }
 
+source_set("tutor_coach_overlay") {
+  sources = [
+    "tutor_coach_overlay.cc",
+    "tutor_coach_overlay.h",
+  ]
+  public_deps = [
+    ":draw_tutor",
+    "//base",
+    "//content/public/browser",
+  ]
+  deps = [
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/ui:browser_init_state",
+    "//components/tabs:public",
+    "//third_party/blink/public/common:headers",
+    "//ui/events:events_base",
+    "//url",
+  ]
+}
+
 # Notch Orb presentation and geometry. The window stub declines
 # magician-notch-orb. The geometry source reports no notch. The shell
 # unit tests link this.
@@ -176,6 +196,7 @@ source_set("shell") {
     ":draw_tutor",
     ":hud",
     ":orb",
+    ":tutor_coach_overlay",
     "//chrome/app:generated_resources",
     "//chrome/app/vector_icons",
     "//chrome/browser:browser_process",
@@ -212,6 +233,7 @@ source_set("shell") {
     "//components/input",
     "//components/permissions",
     "//components/policy/core/common:common_constants",
+    "//components/tabs:public",
 
     # safe_browsing_triggered_popup_blocker.h pulls in its generated protos.
     "//components/safe_browsing/core/browser/db:util",
