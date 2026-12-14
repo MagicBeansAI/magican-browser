@@ -389,7 +389,9 @@ std::optional<base::DictValue> JoinBindingForSet(const base::DictValue& offer,
 
 // Whether the local profile already holds bookmarks the join picker must ask
 // about. Folders alone do not count; only a non-empty bar/other/mobile tree.
-bool ProfileHasBookmarks(Profile& profile) {
+// std::nullopt means the host cannot tell (the model has not loaded): the
+// JoinHost contract rejects that read instead of reporting "no bookmarks".
+std::optional<bool> ProfileHasBookmarks(Profile& profile) {
   if (!profile.IsRegularProfile() || profile.IsOffTheRecord()) {
     return false;
   }
@@ -398,7 +400,7 @@ bool ProfileHasBookmarks(Profile& profile) {
   auto* model = service ? service->bookmark_model_view() : nullptr;
   if (!model || !model->loaded() || !model->bookmark_bar_node() ||
       !model->other_node() || !model->mobile_node()) {
-    return false;
+    return std::nullopt;
   }
   return !model->bookmark_bar_node()->children().empty() ||
          !model->other_node()->children().empty() ||
@@ -1890,7 +1892,17 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       size_t next,
       base::ListValue matches,
       Profile* target) {
-    if (target && ProfileHasBookmarks(*target)) {
+    const auto has_bookmarks =
+        target ? ProfileHasBookmarks(*target) : std::optional<bool>(false);
+    if (!has_bookmarks) {
+      // The host cannot tell whether this set holds bookmarks: fail the read
+      // (the JoinHost contract rejects an unknown answer) instead of letting
+      // the picker treat an unloaded model as "no bookmarks".
+      ReplyError(callback_id, "bookmark_sets_unavailable",
+                 "This Mac's bookmarks could not be checked.");
+      return;
+    }
+    if (*has_bookmarks) {
       matches.Append(directories[next].first);
     }
     LoadBookmarkJoinSetProfiles(document, std::move(callback_id),
@@ -2322,15 +2334,26 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if (!restart && target &&
         target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) ==
-            expected &&
-        !ProfileHasBookmarks(*target)) {
-      // Report the set enabled only once the staged join this handler
-      // started has settled. With no local bookmarks the keep settlement
-      // cannot lose anything; a set with local bookmarks was settled by the
-      // bookmark choice machinery instead.
-      SettleJoinFinish(document, std::move(callback_id), std::move(target),
-                       std::move(expected), sync_id);
-      return;
+            expected) {
+      const auto has_bookmarks = ProfileHasBookmarks(*target);
+      if (!has_bookmarks) {
+        // The host cannot tell whether the set holds local bookmarks, so it
+        // cannot choose between settling here and deferring to the bookmark
+        // choice: keep the enrollment retryable instead of reporting a
+        // settlement that may never run.
+        ReplyError(callback_id, "bookmark_sets_unavailable",
+                   "This Mac's bookmarks could not be checked.");
+        return;
+      }
+      if (!*has_bookmarks) {
+        // Report the set enabled only once the staged join this handler
+        // started has settled. With no local bookmarks the keep settlement
+        // cannot lose anything; a set with local bookmarks was settled by the
+        // bookmark choice machinery instead.
+        SettleJoinFinish(document, std::move(callback_id), std::move(target),
+                         std::move(expected), sync_id);
+        return;
+      }
     }
     ResolveJavascriptCallback(
         callback_id,

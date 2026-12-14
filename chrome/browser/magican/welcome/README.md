@@ -112,7 +112,9 @@ the same frozen host as `window.magicanHost.join` and fires
 paired-offer fetch and require the page's sign-in set and profile id to match
 the stashed offer exactly; `submitCode` verifies the code over the device pipe
 and never stores or forwards it. `bookmarkSets` reads only the local
-workspace-profile mapping, and `bookmarkChoice` reuses the staged bookmark
+workspace-profile mapping — a profile whose bookmark model has not loaded
+rejects the read (`bookmark_sets_unavailable`) instead of reporting "no
+bookmarks" — and `bookmarkChoice` reuses the staged bookmark
 merge. `bookmarkChoice` and `finish` are one confirmed join operation: the
 choice does not consume the transient activation, so the Join button's
 gesture settles the enrollment at `finish`. `finish` enrolls the target
