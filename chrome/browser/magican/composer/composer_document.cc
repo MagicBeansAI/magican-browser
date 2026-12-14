@@ -1319,7 +1319,11 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
                                        QueueStartupDevCallback reply) {
   auto& frame = render_frame_host();
   const auto scope = StartupDevScope();
-  if (scope && scope->principal == principal && scope->workspace == workspace &&
+  // Availability is published even before Dev is selected. A queued Dev
+  // request belongs to the active Dev editor, not another mode that happens
+  // to allow switching to Dev.
+  if (mode_ == mojom::ComposerMode::kDev && scope &&
+      scope->principal == principal && scope->workspace == workspace &&
       revision == tab_revision_.ToString() &&
       frame.ConsumeTransientUserActivation()) {
     startup::StartupDocument document;
