@@ -7,12 +7,19 @@
 #include <AppKit/AppKit.h>
 #include <stdint.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "base/apple/bundle_locations.h"
 #include "base/apple/foundation_util.h"
 #include "base/check_op.h"
 #include "base/time/time.h"
 #include "content/public/browser/browser_thread.h"
 #include "ui/gfx/scoped_ns_graphics_context_save_gstate_mac.h"
+
+#include "chrome/grit/chrome_unscaled_resources.h"
+#include "ui/base/resource/resource_bundle.h"
+#include "ui/gfx/image/image.h"
 
 using content::BrowserThread;
 
@@ -34,6 +41,95 @@ constexpr struct {
     {1, 3, 0.2},
 };
 
+
+constexpr CGFloat kDockCycleSeconds = 1.2;
+constexpr NSTimeInterval kDockBounceCapSeconds = 30;
+constexpr CGFloat kGroupScale = 0.8046875;
+constexpr CGFloat kGroupOrigin = 100;
+
+// cubic-bezier(0.42, 0, 0.58, 1), the ease between the dock keyframes.
+CGFloat EaseInOut(CGFloat x) {
+  const CGFloat x1 = 0.42;
+  const CGFloat x2 = 0.58;
+  CGFloat t = x;
+  for (int i = 0; i < 8; ++i) {
+    const CGFloat u = 1 - t;
+    const CGFloat xt = 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t;
+    const CGFloat dx =
+        3 * u * u * x1 + 6 * u * t * (x2 - x1) + 3 * t * t * (1 - x2);
+    if (dx < 0.000001) {
+      break;
+    }
+    t -= (xt - x) / dx;
+    t = std::clamp(t, static_cast<CGFloat>(0), static_cast<CGFloat>(1));
+  }
+  const CGFloat u = 1 - t;
+  return 3 * u * t * t + t * t * t;
+}
+
+CGFloat Ramp(CGFloat t, CGFloat start, CGFloat end) {
+  if (t <= start) {
+    return 0;
+  }
+  if (t >= end) {
+    return 1;
+  }
+  return EaseInOut((t - start) / (end - start));
+}
+
+// Rest at the ends, 1.1 at 18% of the 1.2 s cycle, back to rest by 60%.
+CGFloat OrbScale(CGFloat phase) {
+  if (phase < 0.18) {
+    return 1 + 0.1 * Ramp(phase, 0, 0.18);
+  }
+  if (phase < 0.60) {
+    return 1.1 - 0.1 * Ramp(phase, 0.18, 0.60);
+  }
+  return 1;
+}
+
+struct LinePose {
+  CGFloat travel;
+  CGFloat opacity;
+};
+
+// Flick out by 30%, back and dim to 0.35 at 55%, opaque again at 80%.
+LinePose PoseForLine(CGFloat phase) {
+  if (phase < 0.12) {
+    return {0, 1};
+  }
+  if (phase < 0.30) {
+    return {Ramp(phase, 0.12, 0.30), 1};
+  }
+  if (phase < 0.55) {
+    const CGFloat ramp = Ramp(phase, 0.30, 0.55);
+    return {1 - ramp, 1 - 0.65 * ramp};
+  }
+  if (phase < 0.80) {
+    return {0, 0.35 + 0.65 * Ramp(phase, 0.55, 0.80)};
+  }
+  return {0, 1};
+}
+
+CGFloat CyclePhase(NSTimeInterval elapsed, NSTimeInterval delay) {
+  if (elapsed < delay) {
+    return 0;
+  }
+  return std::fmod(elapsed - delay, kDockCycleSeconds) / kDockCycleSeconds;
+}
+
+NSImage* DockLayerImage(int resource_id) {
+  if (!ui::ResourceBundle::HasSharedInstance()) {
+    return nil;
+  }
+  gfx::Image image =
+      ui::ResourceBundle::GetSharedInstance().GetNativeImageNamed(resource_id);
+  if (image.IsEmpty()) {
+    return nil;
+  }
+  return [image.ToNSImage() copy];
+}
+
 }  // namespace
 
 // A view that draws our dock tile.
@@ -48,6 +144,10 @@ constexpr struct {
 
 // Indicates the amount of progress made of the download. Ranges from [0..1].
 @property(nonatomic) float progress;
+
+// Seconds since the reference date when the bounce cycle started. Zero when
+// the resting icon is drawn.
+@property(nonatomic) NSTimeInterval bounceStart;
 
 @end
 
@@ -73,11 +173,13 @@ constexpr struct {
   //
   // Therefore, use [NSImage imageNamed:NSImageNameApplicationIcon].
 
-  NSImage* appIcon = [NSImage imageNamed:NSImageNameApplicationIcon];
-  [appIcon drawInRect:self.bounds
-             fromRect:NSZeroRect
-            operation:NSCompositingOperationSourceOver
-             fraction:1.0];
+  if (![self drawMovingMark]) {
+    NSImage* appIcon = [NSImage imageNamed:NSImageNameApplicationIcon];
+    [appIcon drawInRect:self.bounds
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:1.0];
+  }
 
   if (_downloads == 0) {
     return;
@@ -182,6 +284,107 @@ constexpr struct {
   [countAttrString drawAtPoint:countOrigin];
 }
 
+
+- (BOOL)drawMovingMark {
+  if (_bounceStart == 0 ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    return NO;
+  }
+  static NSImage* star;
+  static NSImage* orb;
+  static NSImage* line1;
+  static NSImage* line2;
+  static NSImage* line3;
+  if (!star || !orb || !line1 || !line2 || !line3) {
+    star = DockLayerImage(IDR_MAGICAN_DOCK_STAR);
+    orb = DockLayerImage(IDR_MAGICAN_DOCK_ORB);
+    line1 = DockLayerImage(IDR_MAGICAN_DOCK_LINE_1);
+    line2 = DockLayerImage(IDR_MAGICAN_DOCK_LINE_2);
+    line3 = DockLayerImage(IDR_MAGICAN_DOCK_LINE_3);
+    if (!star || !orb || !line1 || !line2 || !line3) {
+      return NO;
+    }
+  }
+
+  const NSRect bounds = self.bounds;
+  const CGFloat side = std::min(NSWidth(bounds), NSHeight(bounds));
+  const CGFloat unit = side / 1024.0;
+  const CGFloat origin_x = (NSWidth(bounds) - side) / 2;
+  const CGFloat origin_y = (NSHeight(bounds) - side) / 2;
+  auto box = [&](CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+    return NSMakeRect(origin_x + x * unit, origin_y + (1024 - (y + h)) * unit,
+                      w * unit, h * unit);
+  };
+  const NSRect tile = box(100, 100, 824, 824);
+  NSBezierPath* tile_path = [NSBezierPath bezierPathWithRoundedRect:tile
+                                                            xRadius:185 * unit
+                                                            yRadius:185 * unit];
+  {
+    gfx::ScopedNSGraphicsContextSaveGState scoped_shadow;
+    NSShadow* shadow = [[NSShadow alloc] init];
+    shadow.shadowOffset = NSMakeSize(0, -12 * unit);
+    shadow.shadowBlurRadius = 14 * unit;
+    shadow.shadowColor = [NSColor colorWithCalibratedWhite:0 alpha:0.28];
+    [shadow set];
+    [[NSColor colorWithSRGBRed:1
+                         green:0xee / 255.0
+                          blue:0xd3 / 255.0
+                         alpha:1] setFill];
+    [tile_path fill];
+  }
+  {
+    gfx::ScopedNSGraphicsContextSaveGState scoped_layers;
+    [tile_path addClip];
+    const CGFloat stops[] = {0, 0.25, 0.5, 0.75, 1};
+    NSGradient* gradient = [[NSGradient alloc]
+        initWithColors:@[
+          [NSColor colorWithSRGBRed:1 green:0xfb / 255.0 blue:0xf6 / 255.0 alpha:1],
+          [NSColor colorWithSRGBRed:1 green:0xf8 / 255.0 blue:0xed / 255.0 alpha:1],
+          [NSColor colorWithSRGBRed:1 green:0xf4 / 255.0 blue:0xe5 / 255.0 alpha:1],
+          [NSColor colorWithSRGBRed:1 green:0xf1 / 255.0 blue:0xdc / 255.0 alpha:1],
+          [NSColor colorWithSRGBRed:1 green:0xee / 255.0 blue:0xd3 / 255.0 alpha:1],
+        ]
+              atLocations:stops
+               colorSpace:NSColorSpace.sRGBColorSpace];
+    [gradient drawFromPoint:NSMakePoint(NSMidX(tile), NSMaxY(tile))
+                    toPoint:NSMakePoint(NSMidX(tile), NSMinY(tile))
+                    options:NSGradientDrawsBeforeStartingLocation |
+                            NSGradientDrawsAfterEndingLocation];
+    NSGraphicsContext.currentContext.imageInterpolation =
+        NSImageInterpolationHigh;
+
+    const NSTimeInterval elapsed =
+        NSDate.timeIntervalSinceReferenceDate - _bounceStart;
+    auto place = [&](NSImage* image, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
+                     CGFloat scale, CGFloat tx, CGFloat ty, CGFloat opacity) {
+      const CGFloat base_w = w * kGroupScale;
+      const CGFloat base_h = h * kGroupScale;
+      const CGFloat cx = kGroupOrigin + (x + tx) * kGroupScale + base_w / 2;
+      const CGFloat cy = kGroupOrigin + (y + ty) * kGroupScale + base_h / 2;
+      const CGFloat dw = base_w * scale;
+      const CGFloat dh = base_h * scale;
+      const NSRect dest = box(cx - dw / 2, cy - dh / 2, dw, dh);
+      [image drawInRect:dest
+               fromRect:NSZeroRect
+              operation:NSCompositingOperationSourceOver
+               fraction:opacity];
+    };
+    place(star, 147, 275, 581, 626, 1, 0, 0, 1);
+    place(orb, 629, 219, 135, 136, OrbScale(CyclePhase(elapsed, 0)), 0, 0, 1);
+    auto line = [&](NSImage* image, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
+                    CGFloat dx, CGFloat dy, NSTimeInterval delay) {
+      const LinePose pose = PoseForLine(CyclePhase(elapsed, delay));
+      place(image, x, y, w, h, 1, pose.travel * 16 * dx, pose.travel * 16 * dy,
+            pose.opacity);
+    };
+    line(line1, 756, 122, 50, 74, 0.543, -0.84, 0);
+    line(line2, 788, 179, 74, 53, 0.846, -0.534, 0.06);
+    line(line3, 802, 261, 75, 36, 0.999, -0.053, 0.12);
+  }
+  return YES;
+}
+
+
 @end
 
 @implementation DockIcon {
@@ -191,6 +394,9 @@ constexpr struct {
   // If true, the state has changed in a significant way since the last icon
   // update and throttling should not prevent icon redraw.
   BOOL _forceUpdate;
+
+  NSTimer* _bounceTimer;
+  BOOL _bounceWatching;
 }
 
 + (DockIcon*)sharedDockIcon {
@@ -217,6 +423,7 @@ constexpr struct {
 }
 
 - (void)dealloc {
+  [_bounceTimer invalidate];
   [NSWorkspace.sharedWorkspace.notificationCenter
       removeObserver:self
                 name:kIconAppearanceConfigurationDidChangeNotification
@@ -273,6 +480,75 @@ constexpr struct {
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
 
   dockTileView.progress = progress;
+}
+
+
+- (void)stopBounce {
+  [_bounceTimer invalidate];
+  _bounceTimer = nil;
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (view.bounceStart != 0) {
+    view.bounceStart = 0;
+    [NSApp.dockTile display];
+  }
+}
+
+- (void)bounceTick {
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  const NSTimeInterval elapsed =
+      NSDate.timeIntervalSinceReferenceDate - view.bounceStart;
+  if (!view || view.bounceStart == 0 || NSApp.active || NSApp.hidden ||
+      elapsed > kDockBounceCapSeconds ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [self stopBounce];
+    return;
+  }
+  [NSApp.dockTile display];
+}
+
+- (void)bounceShouldStop:(NSNotification*)note {
+  [self stopBounce];
+}
+
+- (void)bounceMotionChanged:(NSNotification*)note {
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    [self stopBounce];
+  }
+}
+
+- (void)noteLaunchBounce {
+  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    return;
+  }
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (!view || view.bounceStart != 0) {
+    return;
+  }
+  if (!_bounceWatching) {
+    _bounceWatching = YES;
+    [NSNotificationCenter.defaultCenter
+        addObserver:self
+           selector:@selector(bounceShouldStop:)
+               name:NSApplicationDidBecomeActiveNotification
+             object:nil];
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserver:self
+           selector:@selector(bounceMotionChanged:)
+               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+             object:nil];
+  }
+  view.bounceStart = NSDate.timeIntervalSinceReferenceDate;
+  _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
+                                         target:self
+                                       selector:@selector(bounceTick)
+                                       userInfo:nil
+                                        repeats:YES];
+  [NSRunLoop.mainRunLoop addTimer:_bounceTimer forMode:NSRunLoopCommonModes];
+  [NSApp.dockTile display];
 }
 
 @end

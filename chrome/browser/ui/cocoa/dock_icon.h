@@ -33,6 +33,11 @@
 // Indicates the amount of progress made of the download. Ranges from [0..1].
 - (void)setProgress:(float)progress;
 
+// Plays the 1.2 s orb and line cycle while a launch bounce can still be
+// running. The star and the tile stay still. Stops when the app becomes
+// active, when the app is hidden, or when reduced motion is on.
+- (void)noteLaunchBounce;
+
 @end
 
 #endif  // CHROME_BROWSER_UI_COCOA_DOCK_ICON_H_

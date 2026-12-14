@@ -38,6 +38,7 @@
 #include "chrome/browser/magican/power/power_holds.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 #include "chrome/browser/profiles/profile.h"
+#import "chrome/browser/ui/cocoa/dock_icon.h"
 #include "chrome/browser/ui/cocoa/main_menu_builder.h"
 #include "chrome/browser/ui/cocoa/renderer_context_menu/chrome_swizzle_services_menu_updater.h"
 #include "chrome/browser/updater/updater.h"
@@ -172,6 +173,10 @@ int ChromeBrowserMainPartsMac::PreCreateThreads() {
                         /*is_pwa=*/false,
                         /*is_rtl=*/base::i18n::IsRTL());
   [app_controller mainMenuCreated];
+
+  // A normal launch is still bouncing the Dock icon. The inner motion stops
+  // once the app is active.
+  [[DockIcon sharedDockIcon] noteLaunchBounce];
 
   return content::RESULT_CODE_NORMAL_EXIT;
 }
