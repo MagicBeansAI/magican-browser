@@ -1928,13 +1928,14 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count {
-  if (!_browserPresented || !_committed || _disposed) {
+  if (!_browserPresented || _disposed) {
     return NO;
   }
+  // Retain changes while the document is loading so commit can show the
+  // latest inbox without waiting for the next publisher retry.
   [self updateNotchInbox:items count:count];
-  // Updating the inbox can reveal a hidden attention-only ear. An expanded
-  // Orb may retain the inbox, but its side drawer is unavailable until docked.
-  return _panel.visible && [_latest[@"orb://presentation"][@"docked"] boolValue];
+  return _committed && _panel.visible &&
+         [_latest[@"orb://presentation"][@"docked"] boolValue];
 }
 
 - (void)show {
