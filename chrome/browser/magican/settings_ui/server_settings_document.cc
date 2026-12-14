@@ -317,16 +317,21 @@ class ServerSettingsDocument final
     const bool settings = allowed && CanUseServerSettings(render_frame_host());
 #if BUILDFLAG(IS_MAC)
     const bool wake_inventory = CanReadWakeInventory(render_frame_host());
+    const auto surface = settings ? GetDocumentSurface(render_frame_host())
+                                  : std::nullopt;
     const bool workspace_identity_only =
-        settings && GetDocumentSurface(render_frame_host()) ==
-                        SettingsSurface::kWorkspaceIdentityOnly;
+        surface == SettingsSurface::kWorkspaceIdentityOnly;
+    const bool panel_search =
+        surface == SettingsSurface::kPanelSearchConversation;
 #else
     const bool wake_inventory = false;
     const bool workspace_identity_only = false;
+    const bool panel_search = false;
 #endif
     settings_admitted_ |= settings;
     wake_inventory_admitted_ |= wake_inventory;
-    std::move(reply).Run(settings, wake_inventory, workspace_identity_only);
+    std::move(reply).Run(settings, wake_inventory, workspace_identity_only,
+                         panel_search);
   }
 
   void Invoke(const std::string& command,

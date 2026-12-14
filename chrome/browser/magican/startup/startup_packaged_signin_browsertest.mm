@@ -504,6 +504,15 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
       window.magicanHost.credentialStatus()
     ]).then(replies => replies.some(reply => reply.ok))
   )JS"));
+
+  // A full-page Search tab is not the browser-owned panel search host. It
+  // still needs its window's workspace authority and scoped request bridge.
+  ASSERT_TRUE(content::NavigateToURL(work, work_url.Resolve("/search")));
+  EXPECT_EQ("true,true,false,function,function",
+            content::EvalJs(work, kReadAuthority));
+  EXPECT_EQ("undefined",
+            content::EvalJs(
+                work, "typeof window.magicanHost.selectSearchConversation"));
 }
 
 }  // namespace

@@ -8,8 +8,9 @@ module chrome.mojom;
 // against the current primary Settings page and the closed command list.
 interface MagicanSettings {
   // A wake inventory or workspace-identity-only surface cannot authorize
-  // general Settings commands.
+  // general Settings commands. A panel search admits conversation selection
+  // only. A normal packaged Search tab uses its window's workspace admission.
   Probe() => (bool settings_admitted, bool wake_inventory_admitted,
-              bool workspace_identity_only);
+              bool workspace_identity_only, bool panel_search);
   Invoke(string command, string arguments_json) => (string reply_json);
 };
