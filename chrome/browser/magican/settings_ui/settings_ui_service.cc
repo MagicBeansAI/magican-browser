@@ -1740,18 +1740,23 @@ void FinishEdgeAction(content::WeakDocumentPtr document,
                        expected_device, allowed));
 }
 
-BrowserWindowInterface* PackagedWorkspaceWindow(
-    content::RenderFrameHost& frame) {
+BrowserWindowInterface* PackagedAppTabWindow(content::RenderFrameHost& frame) {
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
-      !chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL())) {
+      frame.IsErrorDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL()) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(
+          frame.GetLastCommittedURL())) {
     return nullptr;
   }
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
-  if (!contents) {
-    return nullptr;
-  }
-  auto* window =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  return contents ? GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                        contents)
+                  : nullptr;
+}
+
+BrowserWindowInterface* PackagedWorkspaceWindow(
+    content::RenderFrameHost& frame) {
+  auto* window = PackagedAppTabWindow(frame);
   // Keep a tagged document out of the legacy Settings bridge even when the
   // workspace session has not been issued or its feature is unavailable.
   return window && startup::RequiresWorkspaceWindowSession(*window)
@@ -2414,16 +2419,6 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
-  if (command == "workspaceIdentity" && args.empty()) {
-    auto identity = base::DictValue().Set("ok", true).Set("bound", !!session);
-    if (session) {
-      identity.Set("principal", session->roster().login_scope.principal);
-      identity.Set("workspace", session->workspace().id);
-      identity.Set("displayName", session->workspace().label);
-    }
-    std::move(reply).Run(std::move(identity));
-    return;
-  }
   if (command == "vibeOpenProject") {
     const auto* project = args.FindString("project");
     const auto* task = args.FindString("task");
@@ -2464,13 +2459,14 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          body ? std::string(*body) : std::string()),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
                  SettingsReply reply,
                  std::optional<credential::InboundHttp> result) {
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window =
                     frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
-                if (!result || !window ||
+                if (!result || !window || window != owner.get() ||
                     startup::WorkspaceSessionForWindow(*window) != session) {
                   Finish(false, std::move(reply),
                          SettingsUiError("Workspace authorization changed"));
@@ -2482,7 +2478,8 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                            .Set("status", result->status)
                            .Set("body", std::move(result->body)));
               },
-              frame.GetWeakDocumentPtr(), session, std::move(replies.first)))) {
+              frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
+              std::move(replies.first)))) {
     Finish(false, std::move(replies.second),
            SettingsUiError("Workspace request is unavailable"));
   }
@@ -2498,6 +2495,43 @@ std::optional<base::UnguessableToken> WorkspaceDocumentKey(
     }
   }
   return std::nullopt;
+}
+
+bool IsPackagedWorkspaceIdentityFrame(content::RenderFrameHost& frame) {
+  const auto* window = PackagedAppTabWindow(frame);
+  return window && !window->IsDeleteScheduled() &&
+         window->GetType() == BrowserWindowInterface::TYPE_NORMAL;
+}
+
+base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
+  auto* window = PackagedAppTabWindow(frame);
+  if (!window || window->IsDeleteScheduled() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      content::WebContents::FromRenderFrameHost(&frame)
+          ->GetController()
+          .GetPendingEntry()) {
+    return SettingsUiError("Workspace authority is unavailable");
+  }
+  if (!startup::RequiresWorkspaceWindowSession(*window)) {
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("required", false)
+        .Set("bound", false);
+  }
+  const auto session =
+      base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)
+          ? startup::WorkspaceSessionForWindow(*window)
+          : nullptr;
+  auto identity = base::DictValue()
+                      .Set("ok", true)
+                      .Set("required", true)
+                      .Set("bound", !!session);
+  if (session) {
+    identity.Set("principal", session->roster().login_scope.principal);
+    identity.Set("workspace", session->workspace().id);
+    identity.Set("displayName", session->workspace().label);
+  }
+  return identity;
 }
 
 bool IsServerSettingsUrl(const GURL& url) {
@@ -2846,10 +2880,6 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     } else {
       RunWorkspaceCommand(frame, name, std::move(args), std::move(reply));
     }
-    return;
-  }
-  if (name == "workspaceIdentity" && args.empty()) {
-    std::move(reply).Run(base::DictValue().Set("ok", true).Set("bound", false));
     return;
   }
   if (*surface == SettingsSurface::kVibeDevTerminal) {

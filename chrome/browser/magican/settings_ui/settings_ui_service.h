@@ -36,6 +36,7 @@ enum class SettingsSurface {
   kLoomConversation,
   kPanelSearchConversation,
   kWorkspace,
+  kWorkspaceIdentityOnly,
   kWorkspaceMenu,
   kVibeDevTerminal,
   kVoiceSettings,
@@ -45,6 +46,10 @@ enum class SettingsSurface {
 };
 
 bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame);
+
+// A packaged top-level tab may ask which source owns its API authority.
+bool IsPackagedWorkspaceIdentityFrame(content::RenderFrameHost& frame);
+base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame);
 
 std::optional<SettingsSurface> GetSettingsSurface(
     content::RenderFrameHost& frame);
