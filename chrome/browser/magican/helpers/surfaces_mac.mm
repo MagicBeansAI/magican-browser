@@ -798,6 +798,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)showAssistChip:(const base::DictValue&)body;
 - (void)hideAssistChip;
 - (void)updateNotchRuns:(NSArray*)runs;
+- (void)updateNotchRunProjection:(NSArray*)runs
+                     completions:(NSDictionary*)rows
+                    scopeRevision:(NSNumber*)scopeRevision;
 - (void)updateNotchCompletions:(NSDictionary*)rows
                  scopeRevision:(NSNumber*)scopeRevision;
 - (void)showNotchCompletion:(NSDictionary*)run;
@@ -840,6 +843,7 @@ void NoteAssistMenuOpen(bool open);
   dispatch_source_t _notchRunsExpiry;
   uint64_t _notchRunsExpiryRevision;
   uint64_t _notchRunsOwnerRevision;
+  uint64_t _notchRunLabelRevision;
   NSSet<NSString*>* _notchWaitingRuns;
   NSMutableSet<NSString*>* _notchActedNeedsYouRuns;
   BOOL _notchNeedsYouBadgeVisible;
@@ -1305,6 +1309,7 @@ void NoteAssistMenuOpen(bool open);
                      @"runs_panel_open" : @(_runsOpen),
                      @"actions_open" : @(_orbActionsOpen),
                      @"attention_count" : _notchCount ?: @0,
+                     @"runs_owner_revision" : @(_notchRunLabelRevision),
                      @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
                    }];
@@ -1425,6 +1430,8 @@ void NoteAssistMenuOpen(bool open);
   _notchWorkingRuns = nil;
   _notchSeenCompletions = nil;
   _notchCompletionScopeRevision = nil;
+  _runLabelOpen = NO;
+  ++_notchRunLabelRevision;
   ++_notchRunsOwnerRevision;
   _notchRunsViewedAt = 0;
   [self updateNotchRuns:@[]];
@@ -1521,10 +1528,23 @@ void NoteAssistMenuOpen(bool open);
   }
   if (_notchRuns.count == 0) {
     _runsOpen = NO;
+    _runLabelOpen = NO;
   }
   NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
   [self presentOrb:mode];
   [self updateNotchOrbVisibility];
+}
+
+- (void)updateNotchRunProjection:(NSArray*)runs
+                     completions:(NSDictionary*)rows
+                    scopeRevision:(NSNumber*)scopeRevision {
+  if (scopeRevision != _notchCompletionScopeRevision &&
+      ![scopeRevision isEqual:_notchCompletionScopeRevision]) {
+    _runLabelOpen = NO;
+    ++_notchRunLabelRevision;
+  }
+  [self updateNotchRuns:runs];
+  [self updateNotchCompletions:rows scopeRevision:scopeRevision];
 }
 
 - (void)updateNotchCompletions:(NSDictionary*)rows
@@ -4756,9 +4776,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
       [waiting addObject:overflow];
     }
     PublishedNotchRuns() = [waiting copy];
-    [orb updateNotchRuns:PublishedNotchRuns()];
-    [orb updateNotchCompletions:completion_rows
-                  scopeRevision:completion_scope_revision];
+    [orb updateNotchRunProjection:PublishedNotchRuns()
+                       completions:completion_rows
+                      scopeRevision:completion_scope_revision];
   } else {
     NSNumber* count = FiniteNumber(args[@"totalCount"]);
     if (args[@"totalCount"] && !count) {
