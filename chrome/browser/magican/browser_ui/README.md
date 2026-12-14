@@ -162,3 +162,15 @@ The horizontal tab deck borrows the compositor clip only while its height
 animates and restores the previous clip before the final page layout. A
 deferred Loom fold keeps its old reservation only within the current page
 budget, including after a window resize or a change to the other rail.
+
+A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
+only after the new window grant verifies the current Workspace generation,
+sign-in set and this Mac's membership. Older engines that omit the roster ID
+still need the matching generation on both the Workspace and sync profile.
+
+For a fresh signed-out set, Devices & sync shows “Sign in again on this Mac.”
+Before the sync transport starts, the status-only response requires the
+fresh-apply preference and the exact sync profile from the authenticated
+Workspace roster. The pending status exposes no sync types or actions.
+The verified live-status path carries the same cue until the native
+passphrase service confirms the first apply.
