@@ -410,6 +410,12 @@ interface ComposerHost {
   // Read-only Stage cue, resolved locally on the exact Teach document.
   SetTutorPageCoach(string tab_revision, string cue_json);
   ReadTutorPageDigest(string tab_revision) => (string digest);
+  // Presents the Draw overlay surface the Tutor drives. The same path as
+  // the Ask menus' Draw row and the settings-side openDrawOverlay command:
+  // a working status on the loopback gateway acquires the surface; on macOS
+  // the signed helper shows the panel. Best effort, like the menus row: a
+  // missing gateway token or a down helper logs and drops there.
+  OpenDrawOverlay() => (bool opened);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

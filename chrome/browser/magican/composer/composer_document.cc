@@ -46,6 +46,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
@@ -989,6 +990,7 @@ class ComposerDocument final
                                   std::string terminal_thread,
                                   OpenDevStudioCallback reply);
 #endif
+  void OpenDrawOverlay(OpenDrawOverlayCallback reply) override;
   void SetGoKeyword(const std::string& keyword) override;
   void OpenTypedInput(const std::string& text, const std::string& keyword);
   bool ShowGoEditMenu(const content::ContextMenuParams& params);
@@ -3763,6 +3765,16 @@ void ComposerDocument::OpenDevStudioTerminal(
   }
 #endif
   std::move(reply).Run(false);
+}
+
+void ComposerDocument::OpenDrawOverlay(OpenDrawOverlayCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  // The helper post is best effort; true means the request was queued.
+  menus::PostDrawOverlayOpen();
+  std::move(reply).Run(true);
+#else
+  std::move(reply).Run(false);
+#endif
 }
 
 void ComposerDocument::OpenDevStudioAt(const std::string& project,

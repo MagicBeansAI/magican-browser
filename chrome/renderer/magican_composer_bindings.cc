@@ -190,6 +190,9 @@ constexpr char kInstall[] = R"js(
       searchWeb(text) {
         return new Promise(resolve => invoke('searchWeb', text, resolve));
       },
+      openDrawOverlay() {
+        return new Promise(resolve => invoke('openDrawOverlay', resolve));
+      },
       ...(verifiedStudio ? {
         openDevStudio(project, task) {
           return new Promise(resolve =>
@@ -874,6 +877,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    weak_factory_.GetWeakPtr(),
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
+    }
+  } else if (method == "openDrawOverlay") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->OpenDrawOverlay(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false));
     }
   } else if (method == "openDevStudio" || method == "openDevStudioPreview" ||
              method == "openDevStudioDiff" ||
