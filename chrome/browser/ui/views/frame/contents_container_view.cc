@@ -493,13 +493,43 @@ class MagicanPageMarksView : public views::View,
       ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*outgoing_driver_)));
       canvas->DrawCircle(center, radius, ring);
     }
-    gfx::ScopedCanvas clip(canvas);
-    const float span = (radius + 2.f) * 2.f * progress;
-    const float left = at.x() - radius - 2.f;
-    canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? left + (radius + 2.f) * 2.f - span : left,
-                                at.y() - radius - 2.f, span, (radius + 2.f) * 2.f));
-    ring.setColor(colors.GetColor(magican::wheel::DriverHueColorId(*wheel_driver_)));
-    canvas->DrawCircle(center, radius, ring);
+    const SkColor incoming = colors.GetColor(
+        magican::wheel::DriverHueColorId(*wheel_driver_));
+    {
+      gfx::ScopedCanvas clip(canvas);
+      const float span = (radius + 2.f) * 2.f * progress;
+      const float left = at.x() - radius - 2.f;
+      canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? left + (radius + 2.f) * 2.f - span : left,
+                                  at.y() - radius - 2.f, span, (radius + 2.f) * 2.f));
+      ring.setColor(incoming);
+      canvas->DrawCircle(center, radius, ring);
+    }
+
+    // The local label is only truthful while You owns the Wheel. Reveal it
+    // with the same handoff clock; it never turns a peer or agent into You.
+    if (*wheel_driver_ == magican::wheel::WheelDriver::kYou) {
+      const std::u16string label =
+          l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_YOU);
+      const gfx::FontList font;
+      gfx::Rect badge(at.x() + 14, at.y() + 17,
+                      gfx::Canvas::GetStringWidth(label, font) + 12,
+                      font.GetHeight() + 6);
+      badge.AdjustToFit(GetLocalBounds());
+      gfx::ScopedCanvas clip(canvas);
+      const float span = badge.width() * progress;
+      canvas->ClipRect(gfx::RectF(
+          base::i18n::IsRTL() ? badge.right() - span : badge.x(), badge.y(),
+          span, badge.height()));
+      cc::PaintFlags fill;
+      fill.setAntiAlias(true);
+      fill.setColor(incoming);
+      fill.setStyle(cc::PaintFlags::kFill_Style);
+      canvas->DrawRoundRect(badge, 6, fill);
+      badge.Inset(gfx::Insets::VH(0, 6));
+      canvas->DrawStringRectWithFlags(
+          label, font, color_utils::GetColorWithMaxContrast(incoming), badge,
+          gfx::Canvas::TEXT_ALIGN_CENTER);
+    }
   }
 
   void PaintYieldingAgent(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
