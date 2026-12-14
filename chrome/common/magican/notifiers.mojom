@@ -89,8 +89,8 @@ interface NotifiersHost {
   // An empty result means the publisher has no current scoped snapshot.
   ReadWorkspaceRuns(uint32 revision) => (string json);
   // Click-bound read of the active page in the native window's workspace.
-  // The JSON has a notes and/or threads projection. An empty result means
-  // neither was available. The read does not create a thread.
+  // The JSON has a notes and/or threads projection and an opaque note lease.
+  // An empty result means neither was available. This cannot create a thread.
   ReadWorkspacePageMemory(uint32 revision) => (string json);
   // Presentation-only signal for the Composer in the same admitted window.
   SetRunsAttention(uint32 revision, bool active);
@@ -101,4 +101,9 @@ interface NotifiersHost {
   // Empty JSON means the item, snapshot or window is no longer current.
   ReadWorkspaceRunsQuestion(uint32 revision, string pending_item_id)
       => (string json);
+  // Save through the same live page and workspace captured by the read.
+  SaveWorkspacePageNote(uint32 revision,
+                        string lease,
+                        string text,
+                        string capture_id) => (bool saved);
 };
