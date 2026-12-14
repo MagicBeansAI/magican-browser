@@ -640,15 +640,11 @@ class ThemeDocument final
       return;
     }
     AmbientState state = AmbientState::kInactive;
-    if (!tab_detached_ && tab_active_ && web_contents() &&
-        IsAdmittedThemeDocument(render_frame_host())) {
-      const bool visible =
-          web_contents()->GetVisibility() == content::Visibility::VISIBLE;
+    if (web_contents() && IsAdmittedThemeDocument(render_frame_host())) {
       const auto* battery_saver = battery_saver_.GetSource();
-      state =
-          visible && (!battery_saver || !battery_saver->IsBatterySaverActive())
-              ? AmbientState::kRunning
-              : AmbientState::kPaused;
+      state = AmbientStateFor(
+          !tab_detached_ && tab_active_, web_contents()->GetVisibility(),
+          battery_saver && battery_saver->IsBatterySaverActive());
     }
     if (state != last_ambient_) {
       last_ambient_ = state;
@@ -697,6 +693,17 @@ class ThemeDocument final
 };
 
 }  // namespace
+
+AmbientState AmbientStateFor(bool owns_window_slot,
+                             content::Visibility visibility,
+                             bool battery_saver_active) {
+  if (!owns_window_slot) {
+    return AmbientState::kInactive;
+  }
+  return visibility == content::Visibility::VISIBLE && !battery_saver_active
+             ? AmbientState::kRunning
+             : AmbientState::kPaused;
+}
 
 Appearance ReadAppearance(Profile& profile, bool include_frame) {
   const auto& value = profile.GetPrefs()->GetDict(kAppearancePref);

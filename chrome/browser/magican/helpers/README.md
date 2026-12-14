@@ -133,6 +133,16 @@ accepts the window's local lifecycle commands and event subscriptions.
 The package blocks network requests, child frames, WebKit media capture and
 file panels. The browser owns backend calls and credentials.
 
+Each committed surface document carries `data-magican-ambient` on its root:
+`running` only while the browser presents the label, the lease wants it shown,
+the panel is ordered in and AppKit reports it unoccluded; `paused` otherwise.
+The panel's occlusion notification, show, hide and navigation commit refresh
+it, and a new navigation clears the last value. While `paused`, the bridge
+holds every CSS animation in the document on its current frame, because these
+documents do not all load the main app stylesheet. Reduce Motion and the
+Full, Calm and Still level stay with the document's own motion rules. The
+browser-window counterpart is the theme state in `../theme/README.md`.
+
 ### Window messages
 
 These are requests on the authenticated browser-to-helper channel. Each
