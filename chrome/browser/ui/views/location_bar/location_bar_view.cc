@@ -1021,7 +1021,7 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
       if (!domain.empty() && domain != url.host()) {
         GURL::Replacements replacements;
         replacements.SetHostStr(domain);
-        compact_host_ = u"…." + url_formatter::FormatUrlForSecurityDisplay(
+        compact_host_ = url_formatter::FormatUrlForSecurityDisplay(
             url.ReplaceComponents(replacements),
             url_formatter::SchemeDisplay::OMIT_HTTP_AND_HTTPS);
       }
@@ -1052,14 +1052,14 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     const bool full = full_host_width_ <= available;
     std::u16string_view visible_host = full_host_;
     if (!full) {
+      // Drop subdomains to the bare registrable domain without an ellipsis;
+      // if even that does not fit, leave the site icon and security glyph
+      // alone and keep the full host in the tooltip and accessible name.
       const bool compact_fits =
           !compact_host_.empty() &&
           gfx::GetStringWidth(compact_host_, host_->font_list()) <= available;
       visible_host = compact_fits ? std::u16string_view(compact_host_)
-                                 : std::u16string_view(u"Address");
-      if (gfx::GetStringWidth(visible_host, host_->font_list()) > available) {
-        visible_host = {};
-      }
+                                 : std::u16string_view();
     }
     host_->SetText(visible_host);
     const int host_width = gfx::GetStringWidth(visible_host, host_->font_list());

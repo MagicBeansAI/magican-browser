@@ -81,8 +81,10 @@ class InProcessImporterBridge : public ImporterBridge {
   // Marks this import as coming from the Chromium-family source profile
   // `source_key` (MakeChromiumImportSourceKey()). Its bookmarks then go under
   // the source's import root, deduplicated, instead of AddBookmarks().
-  void set_chromium_source_key(std::string source_key) {
+  void set_chromium_source_key(std::string source_key,
+                               bool require_complete_copy) {
     chromium_source_key_ = std::move(source_key);
+    require_complete_copy_ = require_complete_copy;
   }
 
   // The consented password session that receives this import's encrypted
@@ -111,6 +113,7 @@ class InProcessImporterBridge : public ImporterBridge {
   const base::WeakPtr<ExternalProcessImporterHost> host_;
   bool is_chromium_source_ = false;
   std::string chromium_source_key_;
+  bool require_complete_copy_ = false;
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
   // What this Chromium-family import has seen so far, for the ledger.
   importer::ChromiumImportRunSummary chromium_run_;

@@ -7,6 +7,7 @@
 
 #include <set>
 #include <string>
+#include <string_view>
 
 #include "base/memory/ref_counted.h"
 #include "base/memory/scoped_refptr.h"
@@ -15,12 +16,18 @@
 class PrefService;
 
 namespace base {
+class DictValue;
 class FilePath;
 }  // namespace base
 
 namespace magican::settings_ui {
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state);
+
+bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
+                                 const base::DictValue& profile,
+                                 std::string_view sign_in_set,
+                                 std::string_view generation);
 
 struct WorkspaceSyncHistoryState {
   bool supported;

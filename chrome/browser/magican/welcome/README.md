@@ -60,6 +60,21 @@ audio and cancels pending work. The preview does not request microphone access.
 The separate Apple Speech executable is built for macOS 14 and later.
 The UI keeps captions usable on systems where the helper cannot run.
 
+The `firstDrop` port serves the Welcome First Drop. `status` reads the Drop
+for the admitted setup scope from the selected loopback engine and adds
+opaque offers for the profile's open http(s) tabs that allow AI context:
+`page_offer_id` for the front tab and `tab_offers` (`offer_id`, `title`,
+`site`, at most 12) for the Compare these tabs starter. An offer names one
+tab document at one URL and lapses when the tab navigates or closes. `submit`
+consumes a user activation, accepts one offer or two to four chosen offers,
+and binds each to its exact current document before sending only `{url,
+title}` pages with the request. A tab that changed or turned off AI context
+is refused only after the engine reports this request unadmitted; an
+admitted request returns its receipt. `open` consumes a user activation,
+re-reads the receipt and opens its task in Work. `connectedApps` forwards
+`GET /server/setup/{setup_id}/first-drop/connected-apps`. Receipts reach the
+page with their known fields only.
+
 The explicit permission stub returns unavailable. The standalone onboarding
 preview continues to use its fixtures.
 

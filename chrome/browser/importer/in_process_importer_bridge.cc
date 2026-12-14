@@ -130,7 +130,8 @@ void InProcessImporterBridge::AddBookmarks(
           std::max(chromium_run_.newest_bookmark, bookmark.creation_time);
     }
     writer_->AddBookmarksUnderImportRoot(bookmarks, first_folder_name,
-                                         chromium_source_key_);
+                                         chromium_source_key_,
+                                         require_complete_copy_);
     return;
   }
   writer_->AddBookmarks(bookmarks, first_folder_name);

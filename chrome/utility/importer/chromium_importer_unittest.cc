@@ -390,6 +390,54 @@ TEST_F(ChromiumImporterTest, HistoryWatermarkReadsOnlyNewerVisits) {
   EXPECT_EQ(GURL("https://new.example/"), rows[0].url);
 }
 
+TEST_F(ChromiumImporterTest, WorkspaceCopyPreservesEarlierVisitsForOneUrl) {
+  const base::Time recent = kT0 + base::Hours(1);
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://a.example/", .last_visit = recent}}));
+  ASSERT_TRUE(profile_->WriteHistoryVisits({kT0, recent}));
+
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).WillOnce(SaveArg<0>(&rows));
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
+
+  ASSERT_EQ(2u, rows.size());
+  EXPECT_EQ(recent, rows[0].last_visit);
+  EXPECT_EQ(kT0, rows[1].last_visit);
+  EXPECT_EQ(rows[0].url, rows[1].url);
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyRefusesHistoryWithoutVisits) {
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://a.example/", .last_visit = kT0}}));
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::HISTORY,
+                               importer::ImportItemError::kSourceMalformed));
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyRefusesAnIncompleteBookmarkTree) {
+  ASSERT_TRUE(profile_->WriteBookmarks(
+      {FixtureBookmark("Good", "https://a.example/", "", kT0),
+       FixtureBookmark("Unreadable URL", "not a URL", "", kT0)},
+      {}, {}));
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::FAVORITES,
+                               importer::ImportItemError::kSourceMalformed));
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+}
+
 TEST_F(ChromiumImporterTest, HistoryUsesBrowserImportedSource) {
   ASSERT_TRUE(profile_->WriteHistory(
       {{.url = "https://a.example/", .last_visit = kT0}}));

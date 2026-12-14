@@ -8,6 +8,7 @@
 
 #include "base/files/file_path.h"
 #include "base/no_destructor.h"
+#include "base/values.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/browser_thread.h"
@@ -42,6 +43,23 @@ bool CanCreateSyncBrowserProfile(const PrefService* local_state) {
   return local_state &&
          local_state->GetBoolean(prefs::kBrowserAddPersonEnabled) &&
          !local_state->GetBoolean(prefs::kForceBrowserSignin);
+}
+
+bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
+                                 const base::DictValue& profile,
+                                 std::string_view sign_in_set,
+                                 std::string_view generation) {
+  const auto matches = [&](const base::DictValue* binding) {
+    if (!binding) {
+      return false;
+    }
+    const auto* set = binding->FindString("sign_in_set");
+    const auto* revision = binding->FindString("workspace_generation");
+    return set && *set == sign_in_set && revision && *revision == generation;
+  };
+  return !sign_in_set.empty() && !generation.empty() &&
+         matches(status.FindDict("binding_target")) &&
+         matches(profile.FindDict("sign_in_binding"));
 }
 
 // static

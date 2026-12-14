@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/settings_ui/sync_settings_state.h"
 
 #include "base/files/file_path.h"
+#include "base/values.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
@@ -54,6 +55,30 @@ TEST(SyncSettingsStateTest, HistoryNeedsBothEncryptedTypesAndUnlock) {
                   syncer::kMagicanEncryptedHistoryTypes, /*unlocked=*/true,
                   /*opted_in=*/true)
                   .enabled);
+}
+
+TEST(SyncSettingsStateTest, OpenTabsRequiresTheSelectedSetAndLiveGeneration) {
+  const auto binding = base::DictValue()
+                           .Set("sign_in_set", "personal")
+                           .Set("workspace_generation", "current");
+  auto status = base::DictValue().Set("binding_target", binding.Clone());
+  auto profile = base::DictValue().Set("sign_in_binding", binding.Clone());
+  EXPECT_TRUE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+
+  profile.FindDict("sign_in_binding")->Set("sign_in_set", "shared");
+  EXPECT_FALSE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+
+  profile.Set("sign_in_binding", binding.Clone());
+  status.FindDict("binding_target")->Set("workspace_generation", "replacement");
+  EXPECT_FALSE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+
+  status.Set("binding_target", binding.Clone());
+  profile.Remove("sign_in_binding");
+  EXPECT_FALSE(
+      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
 }
 
 TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {

@@ -33,6 +33,7 @@
 #include "chrome/browser/importer/external_process_importer_host.h"
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -205,13 +206,34 @@ bool MatchesCurrentWorkspaceProfile(Profile* profile,
                                    path.BaseName().AsUTF8Unsafe());
 }
 
+bool IsVerifiedPersonalWindow(BrowserWindowInterface& browser,
+                              const WorkspaceRoster& roster) {
+  if (!CanUseWorkspaceRoster(browser, roster, /*session=*/nullptr)) {
+    return false;
+  }
+  const auto profile_key = reinterpret_cast<uintptr_t>(browser.GetProfile());
+  const auto& startup_session = startup::GetStartupSession();
+  return startup_session.RequiresNativeCustody(profile_key) &&
+         startup_session.VerifiedScope(profile_key) == roster.login_scope;
+}
+
 bool FocusOpenWorkspace(const WorkspaceRoster& roster,
-                        const WorkspaceRow& target) {
+                        const WorkspaceRow& target,
+                        bool allow_profile_window = false) {
+  // A normal window can already own Personal through the verified profile
+  // grant. Other workspaces and pending restores require a window credential.
+  const bool allow_personal = allow_profile_window &&
+                              target.id == roster.login_scope.workspace &&
+                              target.sign_in_set == "personal";
   BrowserWindowInterface* candidate = nullptr;
   GlobalBrowserCollection::GetInstance()->ForEach(
       [&](BrowserWindowInterface* browser) {
+        if (browser->IsDeleteScheduled() || !browser->GetWindow()) {
+          return true;
+        }
         auto session = startup::WorkspaceSessionForWindow(*browser);
-        if (session &&
+        const bool matches_window_session =
+            session &&
             session->roster().login_owner.path == roster.login_owner.path &&
             session->roster().route_revision == roster.route_revision &&
             session->roster().login_scope.principal ==
@@ -220,8 +242,10 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
             session->workspace().sign_in_set == target.sign_in_set &&
             session->workspace().generation == target.generation &&
             MatchesCurrentWorkspaceProfile(browser->GetProfile(), roster,
-                                           target) &&
-            !browser->IsDeleteScheduled() && browser->GetWindow()) {
+                                           target);
+        if (matches_window_session ||
+            (!session && allow_personal &&
+             IsVerifiedPersonalWindow(*browser, roster))) {
           candidate = browser;
           return false;
         }
@@ -1204,6 +1228,15 @@ bool CommittedSignInMove(const WorkspaceRoster& roster,
          *target == target_path.AsUTF8Unsafe();
 }
 
+bool CanRetireSignInProfile(const WorkspaceSignInMigration& migration,
+                            const base::FilePath& profile_path) {
+  auto* manager = SignInProfileManager();
+  base::Time expiry;
+  return manager && !manager->HasUsedProfilePath(profile_path) &&
+         base::Time::FromUTCString(migration.purge_after.c_str(), &expiry) &&
+         expiry <= base::Time::Now();
+}
+
 struct SignInMoveWindow {
   base::WeakPtr<BrowserWindowInterface> window;
   scoped_refptr<startup::WorkspaceWindowSession> session;
@@ -1227,12 +1260,14 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
                        WorkspaceRoster roster,
                        WorkspaceSignInMigration migration,
                        SignInMoveWindow reopen,
+                       bool retire_source,
                        base::FilePath source_path,
                        base::OnceCallback<void(bool)> on_migrated)
       : key_(std::move(key)),
         roster_(std::move(roster)),
         migration_(std::move(migration)),
         reopen_(std::move(reopen)),
+        retire_source_(retire_source),
         source_path_(std::move(source_path)),
         on_migrated_(std::move(on_migrated)) {}
 
@@ -1355,7 +1390,13 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
       return;
     }
     roster_ = std::move(*current);
-    if (CommittedSignInMove(roster_, migration_, source_path_, target_path_)) {
+    if (retire_source_) {
+      if (!CanRetireSignInProfile(migration_, source_path_)) {
+        Finish(false);
+        return;
+      }
+    } else if (CommittedSignInMove(roster_, migration_, source_path_,
+                                   target_path_)) {
       Finish(true);
       return;
     }
@@ -1386,6 +1427,11 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
       return;
     }
     roster_ = std::move(*current);
+    if (retire_source_) {
+      // A successful final copy belongs to this retirement attempt only.
+      Finish(true);
+      return;
+    }
     auto* local = g_browser_process->local_state();
     {
       ScopedDictPrefUpdate receipts(local,
@@ -1429,7 +1475,17 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
     if (migrated && !ProfilesStillMatch(roster_)) {
       migrated = false;
     }
-    if (migrated && reopen_.current()) {
+    if (migrated && retire_source_) {
+      migrated = CanRetireSignInProfile(migration_, source_path_);
+      if (migrated) {
+        // Profile creation and the deletion claim share this UI sequence.
+        SignInProfileManager()
+            ->GetDeleteProfileHelper()
+            .MaybeScheduleProfileForDeletion(
+                source_path_, base::DoNothing(),
+                ProfileMetrics::DELETE_PROFILE_SETTINGS);
+      }
+    } else if (migrated && reopen_.current()) {
       ReopenConfirmedWorkspace();
     }
     std::move(on_migrated_).Run(migrated);
@@ -1464,6 +1520,7 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
   WorkspaceRoster roster_;
   const WorkspaceSignInMigration migration_;
   const SignInMoveWindow reopen_;
+  const bool retire_source_;
   const base::FilePath source_path_;
   base::FilePath target_path_;
   base::OnceCallback<void(bool)> on_migrated_;
@@ -1478,6 +1535,7 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
 void BeginSignInMove(WorkspaceRoster roster,
                      WorkspaceSignInMigration migration,
                      SignInMoveWindow reopen,
+                     bool retire_source,
                      base::OnceCallback<void(bool)> on_migrated) {
   if (!startup::IsWorkspaceRosterEpochCurrent(roster) ||
       !startup::WorkspaceSignInMigrationMatchesRows(roster, migration)) {
@@ -1497,8 +1555,8 @@ void BeginSignInMove(WorkspaceRoster roster,
     return;
   }
   auto observer = std::make_unique<SignInImportObserver>(
-      key, std::move(roster), std::move(migration), std::move(reopen), *source,
-      std::move(on_migrated));
+      key, std::move(roster), std::move(migration), std::move(reopen),
+      retire_source, *source, std::move(on_migrated));
   auto* request = observer.get();
   pending.emplace(std::move(key), std::move(observer));
   request->LoadTarget();
@@ -1528,8 +1586,8 @@ void ReconcileSignInMigrations(WorkspaceRoster roster) {
           return;
         }
         const auto& [roster, migrations] = *snapshot;
-        const auto now = base::Time::Now();
-        bool started_move = false;
+        // Closing the last window does not flush every file writer. Retire
+        // only after a fresh complete copy of a source unused this process.
         for (const auto& migration : migrations) {
           if (!startup::WorkspaceSignInMigrationMatchesRows(roster,
                                                             migration)) {
@@ -1548,34 +1606,13 @@ void ReconcileSignInMigrations(WorkspaceRoster roster) {
           if (SignInImportObserver::PendingImports().contains(key)) {
             continue;
           }
-          if (!target ||
+          const bool retire_source = CanRetireSignInProfile(migration, *source);
+          if (retire_source || !target ||
               !CommittedSignInMove(roster, migration, *source, *target)) {
-            if (!started_move) {
-              // This menu merely triggered recovery. It does not own a
-              // window to reopen after a previous move finishes.
-              BeginSignInMove(roster, migration, {},
-                              base::BindOnce([](bool) {}));
-              started_move = true;
-            }
-            continue;
-          }
-          base::Time purge_after;
-          if (!base::Time::FromUTCString(migration.purge_after.c_str(),
-                                         &purge_after) ||
-              purge_after > now) {
-            continue;
-          }
-          bool in_use = false;
-          GlobalBrowserCollection::GetInstance()->ForEach(
-              [&](BrowserWindowInterface* browser) {
-                in_use = browser->GetProfile()->GetPath() == *source;
-                return !in_use;
-              },
-              BrowserCollection::Order::kActivation);
-          if (!in_use) {
-            manager->GetDeleteProfileHelper().MaybeScheduleProfileForDeletion(
-                *source, base::DoNothing(),
-                ProfileMetrics::DELETE_PROFILE_SETTINGS);
+            // A menu refresh starts one move and owns no window to reopen.
+            BeginSignInMove(roster, migration, {}, retire_source,
+                            base::BindOnce([](bool) {}));
+            break;
           }
         }
       }));
@@ -1605,7 +1642,8 @@ void MigrateWorkspaceSignIns(BrowserWindowInterface& source,
                   return;
                 }
                 BeginSignInMove(std::move(*current), std::move(migration),
-                                std::move(reopen), std::move(done));
+                                std::move(reopen), /*retire_source=*/false,
+                                std::move(done));
               },
               std::move(migration), std::move(reopen), std::move(started)))) {
     std::move(refused).Run(false);
@@ -1666,7 +1704,8 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   }
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
-  if (row == roster.rows.end() || FocusOpenWorkspace(roster, *row)) {
+  if (row == roster.rows.end() ||
+      FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
     return;
   }
   const TargetKey key{roster.login_scope.principal, workspace_id};

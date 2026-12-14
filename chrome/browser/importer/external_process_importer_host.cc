@@ -22,6 +22,7 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/common/importer/chromium_browser_registry.h"
 #include "components/bookmarks/browser/bookmark_model.h"
+#include "components/bookmarks/common/bookmark_features.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url_service.h"
 #include "content/public/browser/browser_thread.h"
@@ -87,7 +88,15 @@ void ExternalProcessImporterHost::StartImportSettings(
     // Passwords need the user's consent, expressed by a password session
     // bound to exactly this source and target. Otherwise they are not read.
     DropPasswordsUnlessSessionBound();
+    source_profile_.require_complete_copy = require_complete_chromium_copy_;
     if (require_complete_chromium_copy_) {
+      // The external importer cannot decrypt the primary bookmark file.
+      if (bookmarks::ShouldUseEncryptedBookmarksAsPrimarySource()) {
+        NotifyImportItemFailed(user_data_importer::FAVORITES,
+                               importer::ImportItemError::kSourceUnreadable);
+        NotifyImportEnded();
+        return;
+      }
       source_profile_.bookmarks_watermark = base::Time();
       source_profile_.history_watermark = base::Time();
     } else {
@@ -231,8 +240,10 @@ void ExternalProcessImporterHost::LaunchImportIfReady() {
                                   weak_ptr_factory_.GetWeakPtr());
   if (source_profile_.importer_type == user_data_importer::TYPE_CHROMIUM) {
     bridge->mark_chromium_source();
-    bridge->set_chromium_source_key(importer::MakeChromiumImportSourceKey(
-        source_profile_.browser_id, source_profile_.profile_dir));
+    bridge->set_chromium_source_key(
+        importer::MakeChromiumImportSourceKey(source_profile_.browser_id,
+                                              source_profile_.profile_dir),
+        source_profile_.require_complete_copy);
     if (items_ & user_data_importer::PASSWORDS) {
       bridge->set_chromium_password_session(chromium_password_session_);
     }
