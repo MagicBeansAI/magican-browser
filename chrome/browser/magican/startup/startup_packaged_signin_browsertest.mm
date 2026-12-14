@@ -538,5 +538,39 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
                 work, "typeof window.magicanHost.selectSearchConversation"));
 }
 
+class PackagedWorkspaceIdentityBrowserTest : public InProcessBrowserTest {
+ public:
+  PackagedWorkspaceIdentityBrowserTest() {
+    feature_list_.InitWithFeatures(
+        {}, {chrome::features::kMagicanWorkspaces, ::features::kInitialWebUI});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(PackagedWorkspaceIdentityBrowserTest,
+                       PersonalIdentityWithWorkspacesDisabled) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<PackagedTestDocuments>());
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      tab, GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work")));
+  EXPECT_EQ("true,false,false,undefined,undefined", content::EvalJs(tab, R"(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound,
+                   typeof host.workspaceFetch, typeof host.workspaceMetadataChanged].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )"));
+}
+
 }  // namespace
 }  // namespace magican::startup

@@ -318,18 +318,10 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool setup_candidate =
       url.SchemeIs("chrome") && path == "/" &&
       (url.host() == "magican-setup" || url.host() == "magican-run");
-  const bool workspace_candidate =
-      base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
-      chrome::IsPackagedMagicanUiUrl(url);
-  const bool terminal_candidate =
-      base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
-      chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
-  const bool voice_inventory_candidate =
-      chrome::IsPackagedMagicanUiUrl(url) &&
-      (path == "/settings/voice" || path == "/settings/voice/");
-  if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !voice_inventory_candidate && !terminal_candidate &&
-      !chrome::IsPackagedWelcomeResumeUrl(url) &&
+  // Even with Workspaces disabled, packaged tabs need native proof that
+  // they are Personal. Install separately gates the Workspace commands.
+  const bool packaged_identity_candidate = chrome::IsPackagedMagicanUiUrl(url);
+  if (!server_candidate && !setup_candidate && !packaged_identity_candidate &&
       !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
