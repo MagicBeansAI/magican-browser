@@ -351,6 +351,16 @@ TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
             magican::MagicanPanelDocumentPath(false));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
+  EXPECT_TRUE(MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, false));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, false));
+}
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;

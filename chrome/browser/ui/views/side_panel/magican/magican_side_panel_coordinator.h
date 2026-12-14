@@ -108,6 +108,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The packaged Composer owns chat when its floor bar is enabled.
   static bool UsesFloorChat();
 
+  // The retired host column drops only when floor chat is on and the visible
+  // entry is the Magican host. Bookmarks and the other tools keep a column.
+  static constexpr bool RetiredHostDropsColumn(bool floor_chat,
+                                               bool magican_host_showing) {
+    return floor_chat && magican_host_showing;
+  }
+
   // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
   // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
   // accepts only that packaged origin.

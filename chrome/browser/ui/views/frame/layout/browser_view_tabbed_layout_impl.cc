@@ -462,7 +462,10 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
   layout.is_split_view = delegate().IsActiveTabSplit();
 
   if (views().side_panel &&
-      views().side_panel->GetCurrentEntryType() == SidePanelType::kContent) {
+      views().side_panel->GetCurrentEntryType() == SidePanelType::kContent &&
+      !(IsParentedToAndVisible(views().side_panel.get(),
+                               views().browser_view) &&
+        views().side_panel->DropsRetiredMagicanHostColumn())) {
     layout.force_top_container_to_top = true;
   }
 
@@ -552,22 +555,32 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     preferred_side_panel_width =
         std::max(min_side_panel_width, preferred_side_panel_width);
 
-    // Add additional padding.
-    layout.side_panel_padding =
-        GetLayoutConstant(LayoutConstant::kSidePanelInset);
+    // A retired Magican host already lives on the floor. Keep its column at
+    // zero so bookmarks and the other tools are the panels that still take
+    // width.
+    if (panel->DropsRetiredMagicanHostColumn()) {
+      min_side_panel_width = 0;
+      preferred_side_panel_width = 0;
+      layout.side_panel_padding = 0;
+    } else {
+      // Add additional padding.
+      layout.side_panel_padding =
+          GetLayoutConstant(LayoutConstant::kSidePanelInset);
 
-    // See if the toolbar-height side panel can fit next to the toolbar. If not,
-    // it is forced into content height.
-    if (!layout.force_top_container_to_top) {
-      const int remainder = params.visual_client_area.width() -
-                            (toolbar_minimum_width + layout.side_panel_padding);
-      layout.force_top_container_to_top = remainder < min_side_panel_width;
-
-      // If still allowing toolbar height, clamp the side panel based on what
-      // the toolbar actually supports.
+      // See if the toolbar-height side panel can fit next to the toolbar. If
+      // not, it is forced into content height.
       if (!layout.force_top_container_to_top) {
-        preferred_side_panel_width =
-            std::min(preferred_side_panel_width, remainder);
+        const int remainder =
+            params.visual_client_area.width() -
+            (toolbar_minimum_width + layout.side_panel_padding);
+        layout.force_top_container_to_top = remainder < min_side_panel_width;
+
+        // If still allowing toolbar height, clamp the side panel based on
+        // what the toolbar actually supports.
+        if (!layout.force_top_container_to_top) {
+          preferred_side_panel_width =
+              std::min(preferred_side_panel_width, remainder);
+        }
       }
     }
   }
