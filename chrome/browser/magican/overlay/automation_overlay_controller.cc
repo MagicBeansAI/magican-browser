@@ -75,9 +75,11 @@ AutomationOverlayController::AutomationOverlayController(
 
 AutomationOverlayController::~AutomationOverlayController() = default;
 
-void AutomationOverlayController::Update(mojom::OverlayState state) {
+void AutomationOverlayController::Update(mojom::OverlayState state,
+                                         std::string cursor_name) {
   ++revision_;
   state_ = state;
+  cursor_name_ = std::move(cursor_name);
   terminal_timer_.Stop();
   PublishState();
   if (IsTerminal(state)) {
@@ -89,6 +91,7 @@ void AutomationOverlayController::Update(mojom::OverlayState state) {
 void AutomationOverlayController::Clear() {
   ++revision_;
   state_.reset();
+  cursor_name_.clear();
   terminal_timer_.Stop();
   DisconnectAgent();
 }
@@ -196,6 +199,7 @@ void AutomationOverlayController::PublishState() {
     pending_move_.reset();
     PageMarkObservers().Notify(web_contents(), nullptr);
   }
+  agent_->SetCursorName(cursor_name_);
   agent_->Update(*state_, effects_enabled);
 }
 

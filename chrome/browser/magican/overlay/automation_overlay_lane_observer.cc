@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
@@ -276,8 +277,12 @@ void AutomationOverlayLaneObserver::UpdateTab(
             weak_factory_.GetWeakPtr(), tab));
   }
   if (status && AllowsAgentEffects(snapshot)) {
+    std::string cursor_name;
+    if (status->lane == lane) {
+      base::TruncateUTF8ToByteSize(lane, 48, &cursor_name);
+    }
     AutomationOverlayController::GetOrCreateForWebContents(contents)->Update(
-        ToOverlayState(*status));
+        ToOverlayState(*status), std::move(cursor_name));
   } else if (auto* controller = FindController(contents)) {
     controller->Clear();
   }
