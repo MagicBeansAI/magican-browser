@@ -48,6 +48,7 @@
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
@@ -131,7 +132,6 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
-#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
@@ -628,9 +628,9 @@ class ComposerDocument final
   ~ComposerDocument() override;
 
   ComposerSession* CurrentSession();
-#if BUILDFLAG(IS_MAC)
-  bool IsCurrentRecoveryFloor();
+  bool IsCurrentStartupFloor();
   std::optional<startup::Scope> StartupDevScope();
+#if BUILDFLAG(IS_MAC)
   void RevokeRecoveryTicket();
   void OnRecoveryStatus(uint64_t document_generation,
                         uint64_t recovery_epoch,
@@ -1036,9 +1036,9 @@ class ComposerDocument final
   std::optional<base::UnguessableToken> picked_preview_revision_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
+#endif
   // One registration per navigation ID accepted by this document service.
   std::vector<int64_t> startup_dev_sources_;
-#endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
   // Cancels a running "+ Context" capture when the tab or context changes.
@@ -1126,7 +1126,6 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
-#if BUILDFLAG(IS_MAC)
   if (!startup_dev_sources_.empty()) {
     const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
     for (const int64_t navigation : startup_dev_sources_) {
@@ -1134,6 +1133,7 @@ ComposerDocument::~ComposerDocument() {
                                                          navigation);
     }
   }
+#if BUILDFLAG(IS_MAC)
   tape_control_subscription_ = {};
   if (observing_tape_runs_) {
     if (auto* host = automation::GetBrowserAutomationHost()) {
@@ -1168,14 +1168,19 @@ void ComposerDocument::Probe(ProbeCallback reply) {
   std::move(reply).Run(session != nullptr, session && session->IsPanel());
 }
 
-#if BUILDFLAG(IS_MAC)
-bool ComposerDocument::IsCurrentRecoveryFloor() {
+bool ComposerDocument::IsCurrentStartupFloor() {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->browser ||
-      !session->IsInteractive() || session->browser->IsDeleteScheduled() ||
-      startup::RequiresWorkspaceWindowSession(*session->browser)) {
+      !session->IsInteractive() || session->browser->IsDeleteScheduled()) {
     return false;
   }
+#if BUILDFLAG(IS_MAC)
+  // The startup queue is profile-owned. A bound workspace window needs its
+  // own queue authority before it can use this path.
+  if (startup::RequiresWorkspaceWindowSession(*session->browser)) {
+    return false;
+  }
+#endif
   const auto owner = FloorOwners().find(session->browser->GetSessionID().id());
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
@@ -1186,7 +1191,7 @@ bool ComposerDocument::IsCurrentRecoveryFloor() {
 std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
   auto* contents =
       content::WebContents::FromRenderFrameHost(&render_frame_host());
-  if (!IsCurrentRecoveryFloor() || !contents ||
+  if (!IsCurrentStartupFloor() || !contents ||
       contents->GetVisibility() != content::Visibility::VISIBLE) {
     return std::nullopt;
   }
@@ -1198,6 +1203,7 @@ std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
       reinterpret_cast<uintptr_t>(GetProfile()));
 }
 
+#if BUILDFLAG(IS_MAC)
 void ComposerDocument::RevokeRecoveryTicket() {
   ++recovery_epoch_;
   recovery_ticket_.reset();
@@ -1208,7 +1214,7 @@ void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
                                         ReadRecoveryCallback reply,
                                         std::string status) {
   if (generation_ != document_generation || recovery_epoch_ != recovery_epoch ||
-      !IsCurrentRecoveryFloor()) {
+      !IsCurrentStartupFloor()) {
     std::move(reply).Run(std::string());
     return;
   }
@@ -1239,7 +1245,6 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
                                        const std::string& project_id,
                                        const std::string& text,
                                        QueueStartupDevCallback reply) {
-#if BUILDFLAG(IS_MAC)
   auto& frame = render_frame_host();
   const auto scope = StartupDevScope();
   if (scope && scope->principal == principal && scope->workspace == workspace &&
@@ -1262,13 +1267,12 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
       return;
     }
   }
-#endif
   std::move(reply).Run(false);
 }
 
 void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
-  if (IsCurrentRecoveryFloor()) {
+  if (IsCurrentStartupFloor()) {
     runtime::RuntimeLifecycleService::GetInstance().ReadFeedRecovery(
         base::BindOnce(&ComposerDocument::OnRecoveryStatus,
                        weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
@@ -1283,7 +1287,7 @@ void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 void ComposerDocument::RetryRecovery(const std::string& ticket,
                                      RetryRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
-  if (!IsCurrentRecoveryFloor()) {
+  if (!IsCurrentStartupFloor()) {
     RevokeRecoveryTicket();
   } else if (recovery_ticket_ && recovery_ticket_->token == ticket &&
              render_frame_host().ConsumeTransientUserActivation()) {
@@ -1301,7 +1305,7 @@ void ComposerDocument::RetryRecovery(const std::string& ticket,
               std::move(reply).Run(accepted && self &&
                                    self->generation_ == document_generation &&
                                    self->recovery_epoch_ == recovery_epoch &&
-                                   self->IsCurrentRecoveryFloor());
+                                   self->IsCurrentStartupFloor());
             },
             weak_factory_.GetWeakPtr(), generation_, recovery_epoch_,
             std::move(reply)));
@@ -1694,14 +1698,12 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
        (session->IsInteractive() && PanelContextAuthority().has_value()));
   bool startup_dev_queue_available = false;
   std::string startup_dev_queue_json;
-#if BUILDFLAG(IS_MAC)
   if (const auto scope = StartupDevScope()) {
     startup_dev_queue_available = true;
     startup_dev_queue_json =
         startup::GetStartupSession().ReadStartupFloorDevQueue(
             reinterpret_cast<uintptr_t>(GetProfile()), *scope);
   }
-#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
