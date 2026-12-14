@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -119,6 +120,27 @@ bool ThreadBindingEnabled() {
 
 bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
+}
+
+bool IsPanelChatRoute(std::string_view escaped_path) {
+  // Match encoded route names as the packaged router does, while keeping
+  // escaped separators inside their original path segment.
+  const std::string decoded =
+      base::UnescapeURLComponent(escaped_path, base::UnescapeRule::NORMAL);
+  std::string_view path = decoded;
+  if (path.ends_with('/')) {
+    path.remove_suffix(1);
+  }
+  if (path == "/chat" || path == "/thread" || path == kThreadPath) {
+    return true;
+  }
+  if (!path.starts_with("/t/")) {
+    return false;
+  }
+  const std::string_view thread = path.substr(3);
+  const size_t separator = thread.find('/');
+  return separator != 0 && separator != std::string_view::npos &&
+         thread.substr(separator) == "/chat";
 }
 
 bool IsBindTicketPath(std::string_view path) {
@@ -343,12 +365,11 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& url,
     bool allow_offline_ui) {
   const std::string_view path = url.path();
-  if (path == "/thread" || path == "/thread/" ||
-      (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
-       (path == kThreadPath || path == "/side-panel/thread/"))) {
+  if (path == "/thread" || path == "/thread/") {
     return false;
   }
-  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+      (IsPanelChatRoute(path) || IsPanelSearchRoute(url))) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
