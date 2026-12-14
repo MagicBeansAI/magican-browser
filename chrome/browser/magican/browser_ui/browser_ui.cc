@@ -146,7 +146,8 @@ std::string EverydayMagicHost(content::WebContents* contents) {
     if (IsEverydayMagicEarDocument(*contents)) {
       return "ear";
     }
-    if (path == "/thread" || path == "/loom" || path == "/side-panel" ||
+    if (path == chrome::kMagicanLegacyThreadDocumentPath || path == "/loom" ||
+        path == "/side-panel" ||
         path == "/side-panel/") {
       return "panel";
     }
