@@ -978,15 +978,31 @@ bool BrowserAutomationHost::IsUserDrivingLane(
   if (!wheel_controller_ || !HasControlConnection() || IsTablessLane(lane)) {
     return false;
   }
-  const auto tabs = registry_.OwnedTabs(lane);
-  if (tabs.size() != 1) {
-    return false;
+  size_t visible_count = 0;
+  std::optional<TabKey> visible;
+  std::optional<TabKey> foreground;
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    if (!IsTabVisible(key)) {
+      continue;
+    }
+    ++visible_count;
+    visible = key;
+    const auto* tab = tabs::TabHandle(key).Get();
+    const auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (window && window->IsActive() && tab->IsActivated()) {
+      if (foreground) {
+        return false;
+      }
+      foreground = key;
+    }
   }
-  const TabKey tab = tabs.front();
-  // An actual hold on the visible tab, in the exact running Wheel epoch.
+
+  // Hidden siblings do not obscure the visible lane. With several visible
+  // targets, only the active pane in the active window can speak for it.
+  const auto target = visible_count == 1 ? visible : foreground;
   // A generic paused status, sign-in handoff, or pending Resume is not a hold.
-  return IsTabVisible(tab) && wheel_controller_->HasUserHold(tab) &&
-         wheel_controller_->CanRequestResume(tab, lane, execution_id);
+  return target && wheel_controller_->HasUserHold(*target) &&
+         wheel_controller_->CanRequestResume(*target, lane, execution_id);
 }
 
 bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
