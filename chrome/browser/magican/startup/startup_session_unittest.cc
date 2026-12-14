@@ -1905,6 +1905,72 @@ TEST_F(FeedFirstSessionTest, FloorDevCanWaitForAnExactScopedFeed) {
   EXPECT_TRUE(SeenRows(session_.get(), feed).empty());
 }
 
+TEST_F(FeedFirstSessionTest, ReauthDoesNotBlockNewFloorDevWithRetiredRows) {
+  const Scope scope{"ada", "studio"};
+  const auto floor = Doc("/composer");
+  auto feed = Doc();
+  ++feed.navigation_id;
+  auto verify_scope = [&] {
+    session_->NoteBearer(kProfile, std::string("sekret-token"));
+    auto grant = Envelope();
+    const base::Time now = base::Time::Now();
+    grant.expiry = now + base::Hours(2);
+    return session_->ConsumeAuthenticatedGrant(
+        kProfile, grant, session_->publish_generation_for_testing(kProfile),
+        now);
+  };
+  ASSERT_EQ(verify_scope(), StartupSession::GrantConsumeResult::kPublished);
+  const auto retired_handle = Handle();
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "Retired Do request", retired_handle, scope));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "old-project",
+                                               "Retired Dev request"));
+  const auto retired_rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(retired_rows.size(), 2u);
+  ASSERT_EQ(ClaimRow(session_.get(), feed, retired_rows[0].id, "queued",
+                     retired_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kPost);
+
+  ASSERT_TRUE(session_->SignOut(feed, true));
+  const auto retire_post = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(retire_post.started);
+  session_->CompleteRetireFetch(kProfile, retire_post.retire_post_id, 200);
+  ASSERT_EQ(verify_scope(), StartupSession::GrantConsumeResult::kPublished);
+  const auto current_handle = Handle();
+  ASSERT_NE(current_handle, retired_handle);
+  EXPECT_TRUE(session_
+                  ->FinishQueueClaim(kProfile, retired_rows[0].id,
+                                     feed.navigation_id, feed.navigation_id,
+                                     200)
+                  .empty());
+  ++feed.navigation_id;
+  EXPECT_TRUE(SeenRows(session_.get(), feed).empty());
+  EXPECT_EQ(ClaimRow(session_.get(), feed, retired_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "current-project",
+                                               "First current request"));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "next-project",
+                                               "Second current request"));
+  const auto current_rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(current_rows.size(), 2u);
+  EXPECT_EQ(ClaimRow(session_.get(), feed, current_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  const auto claimed = ClaimRow(session_.get(), feed, current_rows[0].id,
+                                "queued", current_handle, feed.navigation_id);
+  ASSERT_EQ(claimed.send, QueueClaimSend::kDirectDev);
+  EXPECT_NE(claimed.page_json.find("First current request"), std::string::npos);
+  EXPECT_EQ(ClaimRow(session_.get(), feed, current_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+}
+
 TEST_F(FeedFirstSessionTest, DevSourceRetiredBeforeClaimPreservesTheIntent) {
   const Scope scope{"ada", "studio"};
   ASSERT_TRUE(session_->ChangeScope(kProfile, scope));
