@@ -1327,8 +1327,13 @@ void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
       return;
     }
     if (UsesFloorChat()) {
-      // The Left Loom now owns this Loom request; close the duplicate panel
-      // rather than replacing it with the retired Runs document.
+      // Do not retire the duplicate while it still owns an in-flight action.
+      // The Left Loom is already focused; the old panel can close after that
+      // action has been delivered or cancelled.
+      if (pending_ask_capture_ || pending_thread_action_ ||
+          omnibox_thread_draft_) {
+        return;
+      }
       if (auto* panel = SidePanelUI::From(browser_)) {
         panel->Close();
       }
