@@ -725,15 +725,14 @@ class ServerSettingsDocument final
 #if BUILDFLAG(IS_LINUX)
     if (GetDocumentSurface(render_frame_host()) ==
         SettingsSurface::kVibeDevTerminal) {
-      const bool for_frame = command == "readVibeDevPreviewFrame";
-      if (for_frame || command == "readVibeDevLocalPreview") {
+      if (command == "readVibeDevPreviewFrame") {
         const auto* project = args->FindString("project");
         if (!project || args->size() != 1) {
           std::move(finish).Run(base::DictValue().Set("ok", false));
           return;
         }
         composer::ReadLinuxStudioPreview(render_frame_host(), *project,
-                                         for_frame, std::move(finish));
+                                         std::move(finish));
         return;
       }
       const auto focused = args->FindBool("focused");

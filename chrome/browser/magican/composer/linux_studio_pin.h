@@ -47,10 +47,9 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         bool show_preview);
 
 // Dispatch only from the native Studio settings document. A current pinned
-// project is required before the worker can receive its local listener proof.
+// project is required before the worker can issue a revalidated frame.
 void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                             std::string project,
-                            bool for_frame,
                             base::OnceCallback<void(base::DictValue)> reply);
 
 }  // namespace magican::composer

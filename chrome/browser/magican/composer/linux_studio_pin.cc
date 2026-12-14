@@ -437,7 +437,6 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
 
 void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                             std::string project,
-                            bool for_frame,
                             base::OnceCallback<void(base::DictValue)> reply) {
   const auto* pin = IsLinuxStudioSelector(project)
                         ? CurrentProject(&frame, project)
@@ -470,7 +469,7 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  LinuxStudioAdmission admission, startup::Scope scope,
-                 std::string project, GURL source, bool for_frame,
+                 std::string project, GURL source,
                  base::OnceCallback<void(base::DictValue)> reply,
                  std::optional<LinuxPreviewProof> preview) {
                 auto* frame = document.AsRenderFrameHostIfValid();
@@ -494,40 +493,34 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                   std::move(reply).Run(PreviewUnavailable());
                   return;
                 }
-                GURL target = preview->origin;
-                if (for_frame) {
-                  const std::vector<std::string> sockets(
-                      preview->sockets.begin(), preview->sockets.end());
-                  target = browser_ui::IssueVibeDevPreviewFrame(
-                      *frame, preview->origin,
-                      base::StrCat(
-                          {project, "/",
-                           preview->generation.AsLowercaseString(), "/",
-                           base::NumberToString(preview->engine.process_id),
-                           "/", base::JoinString(sockets, ",")}),
-                      std::move(current),
-                      base::BindRepeating(
-                          [](const LinuxStudioAdmission& admission,
-                             const startup::Scope& scope,
-                             const std::string& project,
-                             const LinuxPreviewProof& expected) {
-                            return ReadProjectPreview(admission, scope,
-                                                      project) == expected;
-                          },
-                          admission, scope, project, *preview));
-                }
+                const std::vector<std::string> sockets(preview->sockets.begin(),
+                                                       preview->sockets.end());
+                const GURL target = browser_ui::IssueVibeDevPreviewFrame(
+                    *frame, preview->origin,
+                    base::StrCat(
+                        {project, "/", preview->generation.AsLowercaseString(),
+                         "/", base::NumberToString(preview->engine.process_id),
+                         "/", base::JoinString(sockets, ",")}),
+                    std::move(current),
+                    base::BindRepeating(
+                        [](const LinuxStudioAdmission& admission,
+                           const startup::Scope& scope,
+                           const std::string& project,
+                           const LinuxPreviewProof& expected) {
+                          return ReadProjectPreview(admission, scope,
+                                                    project) == expected;
+                        },
+                        admission, scope, project, *preview));
                 if (!target.is_valid()) {
                   std::move(reply).Run(PreviewUnavailable());
                   return;
                 }
-                std::move(reply).Run(
-                    base::DictValue()
-                        .Set("ok", true)
-                        .Set("url", target.spec())
-                        .Set("openUrl", preview->origin.spec()));
+                std::move(reply).Run(base::DictValue()
+                                         .Set("ok", true)
+                                         .Set("url", target.spec()));
               },
               frame.GetWeakDocumentPtr(), admission, scope, std::move(project),
-              source, for_frame, std::move(finished)))) {
+              source, std::move(finished)))) {
     request->pending = false;
     std::move(unavailable).Run(PreviewUnavailable());
   }
