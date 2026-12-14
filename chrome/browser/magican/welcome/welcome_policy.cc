@@ -22,6 +22,8 @@ namespace {
 
 constexpr char kBrandVersion[] = "magican.welcome.brand_version";
 constexpr char kBrandPendingVersion[] = "magican.welcome.brand_pending_version";
+constexpr char kBrandBuild[] = "magican.welcome.brand_build";
+constexpr char kBrandPendingBuild[] = "magican.welcome.brand_pending_build";
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
 constexpr char kNewDesktopLite[] = "magican.welcome.new_desktop_lite";
 constexpr char kWelcomeImportRelaunchPending[] =
@@ -38,40 +40,68 @@ int Stored(DisplayState state) {
 void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
   registry.RegisterStringPref(kBrandVersion, "");
   registry.RegisterStringPref(kBrandPendingVersion, "");
+  registry.RegisterStringPref(kBrandBuild, "");
+  registry.RegisterStringPref(kBrandPendingBuild, "");
   registry.RegisterIntegerPref(kWelcomeDisplayState,
                                Stored(DisplayState::kUnscheduled));
   registry.RegisterBooleanPref(kNewDesktopLite, false);
   registry.RegisterBooleanPref(kWelcomeImportRelaunchPending, false);
 }
 
-void PrepareBrandUpdate(PrefService& prefs, std::string_view version) {
+void PrepareBrandUpdate(PrefService& prefs,
+                        std::string_view version,
+                        std::string_view build_id) {
   const base::Version current{std::string(version)};
   if (!current.IsValid()) return;
   const base::Version previous(prefs.GetString(kBrandVersion));
   if (!previous.IsValid()) {
     prefs.SetString(kBrandVersion, std::string(version));
+    if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
   } else if (current.CompareTo(previous) > 0) {
     prefs.SetString(kBrandPendingVersion, std::string(version));
+    if (!build_id.empty()) {
+      prefs.SetString(kBrandPendingBuild, std::string(build_id));
+    } else {
+      prefs.ClearPref(kBrandPendingBuild);
+    }
   } else if (current.CompareTo(previous) == 0 &&
              !prefs.GetString(kBrandPendingVersion).empty()) {
     prefs.ClearPref(kBrandPendingVersion);
+    prefs.ClearPref(kBrandPendingBuild);
+  } else if (current.CompareTo(previous) == 0 && !build_id.empty()) {
+    const std::string previous_build = prefs.GetString(kBrandBuild);
+    // A missing baseline is a migration/first observation, not evidence that
+    // an update occurred. Seed it silently; later same-version builds can be
+    // admitted and acknowledged like version upgrades.
+    if (previous_build.empty()) {
+      prefs.SetString(kBrandBuild, std::string(build_id));
+    } else if (previous_build != build_id &&
+               prefs.GetString(kBrandPendingBuild).empty()) {
+      prefs.SetString(kBrandPendingBuild, std::string(build_id));
+    }
   } else if (current.CompareTo(previous) < 0) {
     // A rollback is not a new reveal and must not acknowledge a future build.
     prefs.SetString(kBrandVersion, std::string(version));
     prefs.ClearPref(kBrandPendingVersion);
+    if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
+    prefs.ClearPref(kBrandPendingBuild);
   }
   prefs.CommitPendingWrite();
 }
 
 bool HasPendingBrandUpdate(const PrefService& prefs) {
-  return !prefs.GetString(kBrandPendingVersion).empty();
+  return !prefs.GetString(kBrandPendingVersion).empty() ||
+         !prefs.GetString(kBrandPendingBuild).empty();
 }
 
 void CompleteBrandUpdate(PrefService& prefs) {
   const std::string pending = prefs.GetString(kBrandPendingVersion);
-  if (pending.empty()) return;
-  prefs.SetString(kBrandVersion, pending);
+  const std::string pending_build = prefs.GetString(kBrandPendingBuild);
+  if (pending.empty() && pending_build.empty()) return;
+  if (!pending.empty()) prefs.SetString(kBrandVersion, pending);
+  if (!pending_build.empty()) prefs.SetString(kBrandBuild, pending_build);
   prefs.ClearPref(kBrandPendingVersion);
+  prefs.ClearPref(kBrandPendingBuild);
   prefs.CommitPendingWrite();
 }
 

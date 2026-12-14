@@ -60,21 +60,49 @@ TEST(WelcomePolicyTest, ForwardedLaunchControlsPendingWelcome) {
 TEST(WelcomePolicyTest, BrandUpdateWaitsForVisibleAcknowledgement) {
   TestingPrefServiceSimple profile;
   RegisterWelcomePrefs(*profile.registry());
-  PrepareBrandUpdate(profile, "1.0.0.0");
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-a");
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "1.0.0.0");
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-a");
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "2.0.0.0");
+  PrepareBrandUpdate(profile, "2.0.0.0", "build-b");
   EXPECT_TRUE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "2.0.0.0");
+  PrepareBrandUpdate(profile, "2.0.0.0", "build-b");
   EXPECT_TRUE(HasPendingBrandUpdate(profile));
   CompleteBrandUpdate(profile);
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "2.0.0.0");
+  PrepareBrandUpdate(profile, "2.0.0.0", "build-b");
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "3.0.0.0");
+  PrepareBrandUpdate(profile, "3.0.0.0", "build-c");
   EXPECT_TRUE(HasPendingBrandUpdate(profile));
-  PrepareBrandUpdate(profile, "2.0.0.0");
+  PrepareBrandUpdate(profile, "2.0.0.0", "build-b");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+}
+
+TEST(WelcomePolicyTest, BrandUpdateDetectsNewBuildAtSameVersion) {
+  TestingPrefServiceSimple profile;
+  RegisterWelcomePrefs(*profile.registry());
+
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-a");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-b");
+  EXPECT_TRUE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-b");
+  EXPECT_TRUE(HasPendingBrandUpdate(profile));
+
+  CompleteBrandUpdate(profile);
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-b");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+}
+
+TEST(WelcomePolicyTest, BrandUpdateSeedsMissingBuildWithoutReplay) {
+  TestingPrefServiceSimple profile;
+  RegisterWelcomePrefs(*profile.registry());
+  PrepareBrandUpdate(profile, "1.0.0.0", "");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+
+  PrepareBrandUpdate(profile, "1.0.0.0", "build-a");
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
 }
 
