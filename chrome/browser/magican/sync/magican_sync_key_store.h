@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_KEY_STORE_H_
 #define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_KEY_STORE_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -29,6 +30,14 @@ void WriteSyncKey(const std::string& sync_profile_id,
                   const StoredSyncKey& key,
                   bool replace,
                   base::OnceCallback<void(bool)> reply);
+
+// Prepared rotation leaves Chromium and the old hub untouched. The replacement
+// key and stable operation ID are saved together in Keychain before any later
+// cutover. This API does not return either secret to the caller.
+void PrepareSyncCodeRotation(const std::string& sync_profile_id,
+                             const std::string& birthday,
+                             int64_t version,
+                             base::OnceCallback<void(bool)> reply);
 
 }  // namespace magican::sync
 

@@ -4,12 +4,20 @@
 
 #include "chrome/browser/magican/sync/magican_sync_key_store.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/credential/credential_mac.h"  // nogncheck
@@ -48,6 +56,79 @@ bool WriteBlocking(const std::string& account,
 #endif
 }
 
+#if BUILDFLAG(IS_MAC)
+bool IsSamePreparedRotation(std::string_view encoded,
+                            const std::string& birthday,
+                            const std::string& version) {
+  const auto entry = base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
+  const std::string* stored_birthday =
+      entry ? entry->FindString("birthday") : nullptr;
+  const std::string* stored_version =
+      entry ? entry->FindString("version") : nullptr;
+  const std::string* operation =
+      entry ? entry->FindString("operation") : nullptr;
+  const std::string* key = entry ? entry->FindString("replacement") : nullptr;
+  const auto stored = key ? DecodeStoredSyncKey(*key) : std::nullopt;
+  return stored_birthday && *stored_birthday == birthday && stored_version &&
+         *stored_version == version && operation &&
+         base::Uuid::ParseLowercase(*operation).is_valid() && stored &&
+         stored->role == SyncKeyRole::kCreated;
+}
+#endif
+
+bool PrepareRotationBlocking(const std::string& sync_profile_id,
+                             const std::string& birthday,
+                             int64_t version) {
+#if BUILDFLAG(IS_MAC)
+  // The pending entry cannot alias a sync profile ID. Keep the active key in
+  // its original item so an interruption never changes decryption authority.
+  if (!IsValidSyncProfileId(sync_profile_id) || birthday.empty() ||
+      birthday.size() > 128 || version < 0) {
+    return false;
+  }
+  const auto active = ReadBlocking(sync_profile_id);
+  if (!active || active->role != SyncKeyRole::kCreated) {
+    return false;
+  }
+  const std::string account = base::StrCat({"reset:", sync_profile_id});
+  const std::string checkpoint = base::NumberToString(version);
+  const auto read = [&] {
+    return credential::CopyGenericPassword(credential::kSyncKeyKeychainService,
+                                           account, /*allow_ui=*/false);
+  };
+  auto previous = read();
+  if (!previous.has_value()) {
+    return false;
+  }
+  if (previous->has_value()) {
+    return IsSamePreparedRotation(**previous, birthday, checkpoint);
+  }
+
+  auto encoded = base::WriteJson(
+      base::DictValue()
+          .Set("birthday", birthday)
+          .Set("version", checkpoint)
+          .Set("operation", base::Uuid::GenerateRandomV4().AsLowercaseString())
+          .Set("replacement", EncodeStoredSyncKey(
+                                  {GenerateSyncKey(), SyncKeyRole::kCreated})));
+  if (!encoded) {
+    return false;
+  }
+  const bool saved = WriteBlocking(account, *encoded, /*replace=*/false);
+  std::ranges::fill(*encoded, '\0');
+  if (saved) {
+    return true;
+  }
+  // Another Settings window may have prepared the same exact generation.
+  // Adopt only its durable matching entry and never replace a pending key.
+  previous = read();
+  return previous.has_value() && previous->has_value() &&
+         IsSamePreparedRotation(**previous, birthday, checkpoint);
+#else
+  return false;
+#endif
+}
+
 }  // namespace
 
 void ReadSyncKey(const std::string& sync_profile_id,
@@ -66,6 +147,20 @@ void WriteSyncKey(const std::string& sync_profile_id,
       base::BindOnce(&WriteBlocking, sync_profile_id, EncodeStoredSyncKey(key),
                      replace),
       std::move(reply));
+}
+
+void PrepareSyncCodeRotation(const std::string& sync_profile_id,
+                             const std::string& birthday,
+                             int64_t version,
+                             base::OnceCallback<void(bool)> reply) {
+  auto callbacks = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, kKeychainTraits,
+          base::BindOnce(&PrepareRotationBlocking, sync_profile_id, birthday,
+                         version),
+          std::move(callbacks.first))) {
+    std::move(callbacks.second).Run(false);
+  }
 }
 
 }  // namespace magican::sync

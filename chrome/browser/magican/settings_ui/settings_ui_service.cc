@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -90,6 +91,7 @@
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/sync/magican_sync_hub.h"
+#include "chrome/browser/magican/sync/magican_sync_key_store.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/sync/magican_sync_service.h"
@@ -2139,6 +2141,89 @@ bool WorkspaceSyncUnlocked(Profile& profile,
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
 }
 
+struct SyncResetCheckpoint {
+  std::string birthday;
+  int64_t version;
+};
+
+std::optional<SyncResetCheckpoint> ReadWorkspaceResetCheckpoint(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& id) {
+  const auto profile = ReadLocalSyncProfile(session, id);
+  if (!profile || !profile->tabs_binding_matches) {
+    return std::nullopt;
+  }
+  const auto reply = session->Request(
+      "GET",
+      base::StrCat(
+          {"/api/magician/v2/settings/browser-sync/profiles/", id, "/reset"}),
+      {});
+  if (!reply || reply->status != 200 || reply->body.size() > 1024) {
+    return std::nullopt;
+  }
+  const auto point =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* birthday = point ? point->FindString("birthday") : nullptr;
+  const auto version = point ? point->FindDouble("version") : std::nullopt;
+  constexpr double kMaxExactInteger = 9007199254740991.0;
+  if (!birthday || birthday->empty() || birthday->size() > 128 || !version ||
+      !std::isfinite(*version) || *version < 0 || *version > kMaxExactInteger ||
+      std::trunc(*version) != *version) {
+    return std::nullopt;
+  }
+  return SyncResetCheckpoint{*birthday, static_cast<int64_t>(*version)};
+}
+
+bool WorkspaceResetStillCurrent(content::WeakDocumentPtr document,
+                                const startup::WorkspaceWindowSession* session,
+                                const std::string& profile_id,
+                                uint64_t endpoint_generation) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  return window &&
+         startup::WorkspaceSessionForWindow(*window).get() == session &&
+         sync::GetLocalSyncEndpointGeneration() == endpoint_generation &&
+         ActiveLocalSyncProfile(*window->GetProfile(),
+                                session->roster().engine) == profile_id &&
+         WorkspaceSyncUnlocked(
+             *window->GetProfile(),
+             SyncServiceFactory::GetForProfile(window->GetProfile()));
+}
+
+void StageWorkspaceSyncReset(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    SettingsReply reply,
+    std::optional<SyncResetCheckpoint> checkpoint) {
+  if (!checkpoint ||
+      !WorkspaceResetStillCurrent(document, session.get(), profile_id,
+                                  endpoint_generation)) {
+    Finish(false, std::move(reply),
+           SettingsUiError("This sign-in set's reset could not be prepared."));
+    return;
+  }
+  sync::PrepareSyncCodeRotation(
+      profile_id, checkpoint->birthday, checkpoint->version,
+      base::BindOnce(
+          [](content::WeakDocumentPtr document,
+             scoped_refptr<startup::WorkspaceWindowSession> session,
+             const std::string& profile_id, uint64_t endpoint_generation,
+             SettingsReply reply, bool prepared) {
+            const bool current = WorkspaceResetStillCurrent(
+                document, session.get(), profile_id, endpoint_generation);
+            Finish(
+                false, std::move(reply),
+                prepared && current
+                    ? base::DictValue().Set("ok", true).Set("prepared", true)
+                    : SettingsUiError(
+                          "This sign-in set's reset could not be prepared."));
+          },
+          document, session, profile_id, endpoint_generation,
+          std::move(reply)));
+}
+
 void FinishWorkspaceSyncCode(
     content::WeakDocumentPtr document,
     scoped_refptr<startup::WorkspaceWindowSession> session,
@@ -2684,12 +2769,14 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   const bool memory_write = command == "workspaceSyncSetHistoryMemory";
   const bool open_tabs = command == "workspaceSyncOpenTabs";
   const bool show_code = command == "workspaceSyncShowCode";
+  const bool prepare_reset = command == "workspaceSyncPrepareReset";
   const auto enabled = args.FindBool("on");
   const auto selection = std::ranges::find(
       kWorkspaceSyncTypes, type ? std::string_view(*type) : std::string_view(),
       &WorkspaceSyncType::name);
   if (!session || !set || *set != session->workspace().sign_in_set ||
-      (!read && !write && !memory_write && !open_tabs && !show_code) ||
+      (!read && !write && !memory_write && !open_tabs && !show_code &&
+       !prepare_reset) ||
       args.size() != (write          ? 3u
                       : memory_write ? 2u
                                      : 1u) ||
@@ -2732,6 +2819,30 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
     change.Set(selection->field, *enabled);
   }
   const uint64_t endpoint_generation = sync::GetLocalSyncEndpointGeneration();
+  if (prepare_reset) {
+    const auto& roster_id = session->workspace().sync_profile_id;
+    if (!roster_id || *roster_id != *id ||
+        !WorkspaceSyncUnlocked(profile,
+                               SyncServiceFactory::GetForProfile(&profile))) {
+      std::move(reply).Run(
+          SettingsUiError("This sign-in set's reset could not be prepared."));
+      return;
+    }
+    ++Pending().normal;
+    auto [task_reply, refused_reply] =
+        base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&ReadWorkspaceResetCheckpoint, session, *id),
+            base::BindOnce(&StageWorkspaceSyncReset, frame.GetWeakDocumentPtr(),
+                           session, *id, endpoint_generation,
+                           std::move(task_reply)))) {
+      Finish(
+          false, std::move(refused_reply),
+          SettingsUiError("This sign-in set's reset could not be prepared."));
+    }
+    return;
+  }
   if (show_code) {
     if (!WorkspaceSyncUnlocked(profile,
                                SyncServiceFactory::GetForProfile(&profile))) {

@@ -178,6 +178,9 @@ constexpr char kCreateBridge[] = R"js(
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          // Preparation stages only an unused replacement key. The public
+          // Reset action requires a later encrypted-copy and reset receipt.
+          prepareReset: set => invoke('workspaceSyncPrepareReset', {set}),
         });
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
