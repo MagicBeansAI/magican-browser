@@ -1488,7 +1488,7 @@ void NoteAssistMenuOpen(bool open);
   panel.ignoresMouseEvents = YES;
   NSImage* star_image = NSImageFromImageSkia(
       gfx::CreateVectorIcon(kMagicanStarIcon, 16, SK_ColorBLACK));
-  star_image.template = YES;
+  [star_image setTemplate:YES];
   NSImageView* star = [NSImageView imageViewWithImage:star_image];
   star.frame = NSMakeRect(9, 9, 16, 16);
   star.imageScaling = NSImageScaleProportionallyUpOrDown;
