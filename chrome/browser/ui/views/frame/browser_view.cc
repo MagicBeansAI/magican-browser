@@ -2286,7 +2286,8 @@ void BrowserView::OnLeftLoomDocumentEvent(
   switch (event) {
     case Event::kLiteDisplayMode:
     case Event::kWorkDisplayMode:
-    case Event::kPowerDisplayMode:
+    case Event::kPowerDisplayMode: {
+      const auto previous_policy = left_loom_rail_policy_;
       left_loom_rail_policy_ =
           event == Event::kLiteDisplayMode ? LeftLoomRailPolicy::kLite
           : event == Event::kPowerDisplayMode
@@ -2296,10 +2297,65 @@ void BrowserView::OnLeftLoomDocumentEvent(
         vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
             left_loom_rail_policy_ != LeftLoomRailPolicy::kLite);
       }
+      // Lite keeps real tabs available. When Work adds its surrounding
+      // structure, the visible horizontal strip arrives from its own edge.
+      auto* strip = horizontal_tab_strip_region_view_.get();
+      const bool entering_work = previous_policy == LeftLoomRailPolicy::kLite &&
+          left_loom_rail_policy_ != LeftLoomRailPolicy::kLite;
+      if (strip && magican_tab_strip_arrival_layer_ && strip->layer() &&
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
+        strip->layer()->GetAnimator()->AbortAllAnimations();
+        strip->layer()->SetTransform(gfx::Transform());
+      }
+      if (entering_work && strip && strip->IsDrawn() &&
+          (!strip->layer() || magican_tab_strip_arrival_layer_)) {
+        namespace motion = magican::motion;
+        const auto level = motion::MotionLevelFor(GetProfile()->GetPrefs());
+        if (level != motion::Level::kStill) {
+          if (!strip->layer()) {
+            strip->SetPaintToLayer();
+            strip->layer()->SetFillsBoundsOpaquely(false);
+            magican_tab_strip_arrival_layer_ = true;
+          }
+          strip->layer()->GetAnimator()->AbortAllAnimations();
+          const bool calm = level == motion::Level::kCalm;
+          const int distance = calm ? motion::kRisePremium : motion::kRise;
+          gfx::Transform start;
+          start.Translate(0, -distance);
+          strip->layer()->SetTransform(start);
+          views::AnimationBuilder builder;
+          auto* block = &builder.Once();
+          if (calm) {
+            block->SetDuration(motion::kDurBase)
+                .SetTransform(strip, gfx::Transform(), gfx::Tween::EASE_OUT_3);
+          } else {
+            constexpr motion::LinearStop kStops[] = {
+                {0.08, 0.12}, {0.20, 0.45}, {0.34, 0.80},
+                {0.48, 0.97}, {0.62, 1.01}, {1.00, 1.00}};
+            base::TimeDelta elapsed;
+            for (const auto& stop : kStops) {
+              const auto end = motion::kDurSlow * stop.x;
+              gfx::Transform pose;
+              pose.Translate(0, distance * (stop.y - 1));
+              block->SetDuration(end - elapsed).SetTransform(strip, pose);
+              elapsed = end;
+              if (end < motion::kDurSlow) block = &block->Then();
+            }
+          }
+        }
+      }
       return;
+    }
     case Event::kFullMotion:
     case Event::kCalmMotion:
     case Event::kStillMotion:
+      if (event == Event::kStillMotion && magican_tab_strip_arrival_layer_ &&
+          horizontal_tab_strip_region_view_ &&
+          horizontal_tab_strip_region_view_->layer()) {
+        auto* layer = horizontal_tab_strip_region_view_->layer();
+        layer->GetAnimator()->AbortAllAnimations();
+        layer->SetTransform(gfx::Transform());
+      }
       if (left_loom_input_) {
         const auto motion = event == Event::kFullMotion ? Loom::Motion::kFull
                             : event == Event::kCalmMotion

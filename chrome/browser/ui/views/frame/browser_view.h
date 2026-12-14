@@ -1364,6 +1364,8 @@ class BrowserView : public BrowserWindow,
   // names Lite, Work, or Power.
   enum class LeftLoomRailPolicy { kPending, kLite, kWork, kPower };
   LeftLoomRailPolicy left_loom_rail_policy_ = LeftLoomRailPolicy::kPending;
+  // This view owns the horizontal strip layer only when it created it.
+  bool magican_tab_strip_arrival_layer_ = false;
 #if BUILDFLAG(IS_MAC)
   uint64_t magican_startup_listener_ = 0;
   bool magican_account_chrome_hidden_ = false;
