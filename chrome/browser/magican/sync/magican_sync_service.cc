@@ -12,6 +12,8 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/strcat.h"
 #include "base/supports_user_data.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/sync/magican_sync_cycle_reporter.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "chrome/browser/magican/sync/magican_sync_transport.h"
