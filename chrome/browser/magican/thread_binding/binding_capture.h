@@ -111,6 +111,11 @@ bool CanCaptureThreadBinding(content::WebContents& source);
 void CaptureBindingForAction(content::WebContents& source,
                              ThreadBindingCallback callback);
 
+// Keep this page attached carries the page across turns. A selection is
+// admitted separately for one turn.
+void CaptureBindingForKeptPage(content::WebContents& source,
+                               ThreadBindingCallback callback);
+
 // The Ask action optionally names the clicked frame. A null frame and a
 // false require_selection mean an explicit page-context capture. Only an
 // explicit Ask can finish probing its original document after a tab switch.

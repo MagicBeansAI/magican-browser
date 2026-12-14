@@ -79,8 +79,9 @@ namespace {
 class TabMotionSlideAnimation final : public gfx::SlideAnimation {
  public:
   TabMotionSlideAnimation(gfx::AnimationDelegate* delegate,
-                          magican::motion::Level level)
-      : gfx::SlideAnimation(delegate), level_(level) {}
+                          magican::motion::Level level,
+                          TabContainer::TabAnimationStyle style)
+      : gfx::SlideAnimation(delegate), level_(level), style_(style) {}
 
   double GetCurrentValue() const override {
     const double progress = gfx::LinearAnimation::GetCurrentValue();
@@ -92,6 +93,10 @@ class TabMotionSlideAnimation final : public gfx::SlideAnimation {
     }
     if (level_ == magican::motion::Level::kStill) {
       return progress;
+    }
+
+    if (style_ == TabContainer::TabAnimationStyle::kMagicanArrival) {
+      return magican::motion::SpringPop(progress);
     }
 
     // D1's --spring-bouncy curve and the shared 560 ms slow duration.
@@ -107,6 +112,7 @@ class TabMotionSlideAnimation final : public gfx::SlideAnimation {
 
  private:
   const magican::motion::Level level_;
+  const TabContainer::TabAnimationStyle style_;
 };
 
 }  // namespace
@@ -116,16 +122,19 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
   explicit TabBoundsAnimator(views::View* parent)
       : views::BoundsAnimator(parent) {}
 
-  void SetSpringEnabled(bool enabled) { spring_enabled_ = enabled; }
+  void SetAnimationStyle(TabAnimationStyle style) { animation_style_ = style; }
   void SetMotionLevel(magican::motion::Level level) { motion_level_ = level; }
 
  protected:
   std::unique_ptr<gfx::SlideAnimation> CreateAnimation() override {
-    if (!spring_enabled_) {
+    if (animation_style_ != TabAnimationStyle::kOpen &&
+        animation_style_ != TabAnimationStyle::kMagicanArrival &&
+        animation_style_ != TabAnimationStyle::kReorder &&
+        animation_style_ != TabAnimationStyle::kActiveIndicator) {
       return views::BoundsAnimator::CreateAnimation();
     }
-    auto animation =
-        std::make_unique<TabMotionSlideAnimation>(this, motion_level_);
+    auto animation = std::make_unique<TabMotionSlideAnimation>(
+        this, motion_level_, animation_style_);
     animation->SetContainer(container());
     animation->SetSlideDuration(GetAnimationDuration());
     animation->SetTweenType(gfx::Tween::LINEAR);
@@ -133,7 +142,7 @@ class TabContainer::TabBoundsAnimator final : public views::BoundsAnimator {
   }
 
  private:
-  bool spring_enabled_ = false;
+  TabAnimationStyle animation_style_ = TabAnimationStyle::kDefault;
   magican::motion::Level motion_level_ = magican::motion::Level::kFull;
 };
 
@@ -162,8 +171,12 @@ class TabActiveIndicatorView final : public views::View {
 
 TabContainer::TabInsertionParams::TabInsertionParams(std::unique_ptr<Tab> tab,
                                                      int index,
-                                                     TabPinned pinned)
-    : tab(std::move(tab)), model_index(index), pinned(pinned) {}
+                                                     TabPinned pinned,
+                                                     bool magican_arrival)
+    : tab(std::move(tab)),
+      model_index(index),
+      pinned(pinned),
+      magican_arrival(magican_arrival) {}
 
 TabContainer::TabInsertionParams::~TabInsertionParams() = default;
 
@@ -171,7 +184,8 @@ TabContainer::TabInsertionParams::TabInsertionParams(
     TabInsertionParams&& other) noexcept
     : tab(std::move(other.tab)),
       model_index(other.model_index),
-      pinned(other.pinned) {}
+      pinned(other.pinned),
+      magican_arrival(other.magican_arrival) {}
 
 TabContainer::TabInsertionParams& TabContainer::TabInsertionParams::operator=(
     TabInsertionParams&& other) noexcept {
@@ -179,6 +193,7 @@ TabContainer::TabInsertionParams& TabContainer::TabInsertionParams::operator=(
     tab = std::move(other.tab);
     model_index = other.model_index;
     pinned = other.pinned;
+    magican_arrival = other.magican_arrival;
   }
   return *this;
 }
@@ -308,7 +323,7 @@ std::vector<Tab*> TabContainer::AddTabs(
   // if the containing window isn't visible yet.
   if (GetTabCount() > 1 && GetWidget() && GetWidget()->IsVisible()) {
     for (auto& param : tabs_params) {
-      StartInsertTabAnimation(param.model_index);
+      StartInsertTabAnimation(param.model_index, param.magican_arrival);
     }
   } else if (GetWidget() && !GetWidget()->IsVisible() && !IsAnimating()) {
     // Nothing can be seen until the widget is shown, and Layout() then does
@@ -811,7 +826,8 @@ void TabContainer::InvalidateIdealBounds() {
   // container or other mechanisms.
 }
 
-void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
+void TabContainer::AnimateToIdealBounds(TabAnimationStyle style,
+                                        Tab* arriving_tab) {
   const uint64_t generation = ++reorder_animation_generation_;
   constexpr int kReorderStaggerStepMs = 40;
   constexpr int kMaxReorderStaggerMs = 160;
@@ -827,6 +843,17 @@ void TabContainer::AnimateToIdealBounds(TabAnimationStyle style) {
   for (int i = 0; i < GetTabCount(); ++i) {
     Tab* tab = GetTabAtModelIndex(i);
     const gfx::Rect& target_bounds = tabs_view_model_.ideal_bounds(i);
+    if (tab == arriving_tab) {
+      // A prior batch member may have scheduled the ordinary open animation.
+      bounds_animator_->StopAnimatingView(tab);
+      // Keep the final width so overshoot cannot hide the tab at the edge.
+      gfx::Rect start = target_bounds;
+      start.Offset(0, magican::motion::kRisePremium);
+      tab->SetBoundsRect(start);
+      AnimateTabSlotViewTo(tab, target_bounds,
+                           TabAnimationStyle::kMagicanArrival);
+      continue;
+    }
 
     const bool changes_bounds =
         bounds_animator_->GetTargetBounds(tab) != target_bounds;
@@ -1409,6 +1436,8 @@ void TabContainer::AnimateViewTo(
     const gfx::Rect& target,
     std::unique_ptr<gfx::AnimationDelegate> delegate,
     TabAnimationStyle style) {
+  const magican::motion::Level motion_level =
+      GetTabMotionLevel(*tab_slot_controller_);
   base::TimeDelta duration = base::Milliseconds(200);
   gfx::Tween::Type tween = gfx::Tween::EASE_OUT;
   switch (style) {
@@ -1417,6 +1446,12 @@ void TabContainer::AnimateViewTo(
     case TabAnimationStyle::kOpen:
       duration = magican::motion::kDurSlow;
       tween = gfx::Tween::FAST_OUT_SLOW_IN_3;
+      break;
+    case TabAnimationStyle::kMagicanArrival:
+      duration = motion_level == magican::motion::Level::kCalm
+                     ? magican::motion::kDurQuick
+                     : magican::motion::kDurBase;
+      tween = gfx::Tween::LINEAR;
       break;
     case TabAnimationStyle::kClose:
       duration = base::Milliseconds(220);
@@ -1431,18 +1466,13 @@ void TabContainer::AnimateViewTo(
       tween = gfx::Tween::LINEAR;
       break;
   }
-  const magican::motion::Level motion_level =
-      GetTabMotionLevel(*tab_slot_controller_);
   duration = magican::motion::DurationFor(motion_level, duration);
-  bounds_animator_->SetSpringEnabled(
-      style == TabAnimationStyle::kOpen ||
-      style == TabAnimationStyle::kReorder ||
-      style == TabAnimationStyle::kActiveIndicator);
+  bounds_animator_->SetAnimationStyle(style);
   bounds_animator_->SetMotionLevel(motion_level);
   bounds_animator_->SetAnimationDuration(duration);
   bounds_animator_->set_tween_type(tween);
   bounds_animator_->AnimateViewTo(view, target, std::move(delegate));
-  bounds_animator_->SetSpringEnabled(false);
+  bounds_animator_->SetAnimationStyle(TabAnimationStyle::kDefault);
 }
 
 void TabContainer::AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
@@ -1614,10 +1644,21 @@ int TabContainer::CalculateAvailableWidthForTabs() const {
   return available_width;
 }
 
-void TabContainer::StartInsertTabAnimation(int model_index) {
+void TabContainer::StartInsertTabAnimation(int model_index,
+                                           bool magican_arrival) {
   ExitTabClosingMode();
 
-  gfx::Rect bounds = GetTabAtModelIndex(model_index)->bounds();
+  Tab* tab = GetTabAtModelIndex(model_index);
+  if (magican_arrival && !IsDragSessionActive() &&
+      !IsHiddenByMagicanQuiet(*tab) &&
+      !tab->tab_style_views()->UsesTerminalLook() &&
+      GetTabMotionLevel(*tab_slot_controller_) !=
+          magican::motion::Level::kStill) {
+    AnimateToIdealBounds(TabAnimationStyle::kOpen, tab);
+    return;
+  }
+
+  gfx::Rect bounds = tab->bounds();
   bounds.set_height(GetLayoutConstant(LayoutConstant::kTabStripHeight));
 
   // Adjust the starting bounds of the new tab.
@@ -1637,7 +1678,7 @@ void TabContainer::StartInsertTabAnimation(int model_index) {
   // the surrounding tabs are moving, since at this width the subsequent tab
   // is naturally positioned at the same X coordinate.
   bounds.set_width(tab_overlap);
-  GetTabAtModelIndex(model_index)->SetBoundsRect(bounds);
+  tab->SetBoundsRect(bounds);
 
   // Animate in to the full width.
   AnimateToIdealBounds(TabAnimationStyle::kOpen);

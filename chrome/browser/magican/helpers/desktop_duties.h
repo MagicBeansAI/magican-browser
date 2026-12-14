@@ -95,6 +95,10 @@ ScreenCaptureStager GetScreenCaptureStager();
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
+// A composer-owned, local-only region image. The caller pins its document and
+// posts the reply back to the UI sequence before consuming the preview.
+bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+                                 DesktopRouteCallback reply);
 bool DesktopScreenActionsAvailable();
 bool DesktopScreenActionAvailable(ScreenAction action);
 
@@ -162,6 +166,7 @@ struct DesktopRequest {
   std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
   // Assist data is scoped. The supervisor checks this again before delivery.
   base::RepeatingCallback<bool()> authorize_data_reply = {};
+  base::RepeatingCallback<bool()> authorize_screen_capture = {};
 };
 
 using NotchEngineReader =

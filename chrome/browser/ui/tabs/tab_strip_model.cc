@@ -4144,9 +4144,11 @@ int TabStripModel::InsertTabAtImpl(
     had_pinned_tabs_in_focus_session_ = true;
   }
   index = ConstrainInsertionIndex(index, pin);
+  bool magican_arrival = false;
   if (!pin) {
     if ((add_types & ADD_MAGICAN_OWNED) != 0 && profile()->IsRegularProfile() &&
         !profile()->IsOffTheRecord()) {
+      magican_arrival = !tab->IsMagicanOwned();
       tab->SetMagicanOwned(true, base::PassKey<TabStripModel>());
       if ((add_types & ADD_MAGICAN_FINISHED) != 0) {
         tab->MarkMagicanTabFinished(true);
@@ -4194,7 +4196,8 @@ int TabStripModel::InsertTabAtImpl(
     tab->SetBlocked(manager->IsDialogActive());
   }
 
-  InsertTabAtIndexImpl(std::move(tab), index, group, pin, active);
+  InsertTabAtIndexImpl(std::move(tab), index, group, pin, active,
+                       magican_arrival);
 
   return index;
 }
@@ -5226,7 +5229,8 @@ void TabStripModel::InsertTabAtIndexImpl(
     int index,
     std::optional<tab_groups::TabGroupId> group,
     bool pin,
-    bool active) {
+    bool active,
+    bool magican_arrival) {
   tabs::TabModel* const tab_ptr = tab_model.get();
 
   if (std::optional<split_tabs::SplitTabId> split_id =
@@ -5268,7 +5272,8 @@ void TabStripModel::InsertTabAtIndexImpl(
   selection.new_tab = GetActiveTab();
   selection.new_contents = GetActiveWebContents();
   TabStripModelChange::Insert insert;
-  insert.contents.push_back({tab_ptr, tab_ptr->GetContents(), index});
+  insert.contents.push_back({tab_ptr, tab_ptr->GetContents(), index,
+                             magican_arrival});
   TabStripModelChange change(std::move(insert));
   OnChange(change, selection);
 

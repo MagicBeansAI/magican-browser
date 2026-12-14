@@ -381,6 +381,34 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       KeptPageLeavesSelectionForOneTurn) {
+  const GURL source_url =
+      embedded_test_server()->GetURL("localhost", "/source");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), source_url));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_EQ("one turn only", content::EvalJs(source, R"js(
+    document.body.textContent = 'one turn only';
+    getSelection().selectAllChildren(document.body);
+    getSelection().toString();
+  )js"));
+
+  base::test::TestFuture<std::unique_ptr<magican::ThreadBindingCapture>> result;
+  magican::CaptureBindingForKeptPage(*source, result.GetCallback());
+  auto capture = result.Take();
+  ASSERT_TRUE(capture && capture->snapshot());
+  EXPECT_EQ(source_url.spec(), capture->snapshot()->url);
+  EXPECT_FALSE(capture->snapshot()->context_text);
+  EXPECT_FALSE(capture->snapshot()->frame_url);
+  EXPECT_EQ(0u, capture->snapshot()->selected_text_length);
+
+  magican::CaptureBindingForAction(*source, result.GetCallback());
+  capture = result.Take();
+  ASSERT_TRUE(capture && capture->snapshot() &&
+              capture->snapshot()->context_text);
+  EXPECT_EQ("one turn only", *capture->snapshot()->context_text);
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
                        PurposeRequiresTheClaimingDocumentAndGeneration) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("localhost", "/source")));

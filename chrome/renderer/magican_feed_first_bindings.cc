@@ -402,8 +402,16 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
     auto focus = NativeFunction(
         isolate, context,
         base::BindRepeating(&FeedFirstBindings::FocusStudioReply, weak));
-    if (focus.IsEmpty() ||
-        !SetProperty(context, host_object, "focusBar", focus)) {
+    auto transfer = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::TransferStudioDraft, weak));
+    auto pick = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::PickStudioPreviewElement, weak));
+    if (focus.IsEmpty() || transfer.IsEmpty() || pick.IsEmpty() ||
+        !SetProperty(context, host_object, "focusBar", focus) ||
+        !SetProperty(context, host_object, "transferStudioDraft", transfer) ||
+        !SetProperty(context, host_object, "pickStudioPreviewElement", pick)) {
       return false;
     }
   }
@@ -630,6 +638,55 @@ void FeedFirstBindings::FocusStudioReply(gin::Arguments* arguments) {
       false));
 }
 
+void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  std::string text;
+  std::string context_json;
+  if (!arguments->GetNext(&text) || text.size() > 16384 ||
+      (arguments->Length() > 1 && !arguments->GetNext(&context_json)) ||
+      context_json.size() > 256 * 1024 || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->TransferDraft(
+      text, context_json,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
+void FeedFirstBindings::PickStudioPreviewElement(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  double x;
+  double y;
+  if (arguments->Length() != 2 || !arguments->GetNext(&x) ||
+      !arguments->GetNext(&y) || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->PickPreviewElement(
+      x, y,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
 void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
@@ -748,8 +805,17 @@ void FeedFirstBindings::QueueEnqueue(gin::Arguments* arguments) {
           (scope->IsObject() &&
            ReadScopeFields(context, scope.As<v8::Object>(), &principal,
                            &workspace))) {
-        remote_->QueueEnqueue(kind, text, authority, present, principal,
-                              workspace, &accepted);
+        if (kind == "dev") {
+          std::string project;
+          if (present &&
+              ReadString(context, input, "devProjectId", &project, 256)) {
+            remote_->QueueEnqueueDev(text, project, authority, principal,
+                                     workspace, &accepted);
+          }
+        } else {
+          remote_->QueueEnqueue(kind, text, authority, present, principal,
+                                workspace, &accepted);
+        }
       }
     }
   }

@@ -29,6 +29,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/cancelable_task_tracker.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -56,6 +57,8 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
+#include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 #include "chrome/browser/ui/navigator/browser_navigator.h"
@@ -176,6 +179,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
       panel_mode;
   base::RepeatingCallback<void(content::WebContents&)> panel_page_info;
   bool panel_visible = false;
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<menus::VisibleTabCaptureCancellation> region_preview;
+#endif
   base::RepeatingClosure panel_visibility_changed;
   base::RepeatingCallback<void(bool)> runs_attention;
   ToolbarModeCallback toolbar_mode;
@@ -200,6 +206,16 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(content::RenderFrameHost&)> studio_reply_ready;
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_studio_reply;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               double,
+                               double,
+                               base::OnceCallback<void(bool)>)>
+      pick_studio_element;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               const std::string&,
+                               const std::string&,
+                               base::OnceCallback<void(bool)>)>
+      offer_studio_draft;
 #endif
   base::RepeatingCallback<bool(const content::ContextMenuParams&)> go_edit_menu;
   std::unique_ptr<GoChrome> go_chrome;
@@ -577,6 +593,7 @@ class ComposerDocument final
   ComposerSession* CurrentSession();
 #if BUILDFLAG(IS_MAC)
   bool IsCurrentRecoveryFloor();
+  std::optional<startup::Scope> StartupDevScope();
   void RevokeRecoveryTicket();
   void OnRecoveryStatus(uint64_t document_generation,
                         uint64_t recovery_epoch,
@@ -723,6 +740,8 @@ class ComposerDocument final
   std::map<int, OfferedContextTab> offered_context_tabs_;
   struct BoundTab {
     std::unique_ptr<ThreadBindingCapture> capture;
+    base::WeakPtr<BrowserWindowInterface> window;
+    std::optional<FeedAuthority> authority;
     bool follow;
     uint64_t revision;
   };
@@ -730,6 +749,8 @@ class ComposerDocument final
                            uint64_t revision,
                            bool follow,
                            bool create,
+                           base::WeakPtr<BrowserWindowInterface> window,
+                           std::optional<FeedAuthority> authority,
                            CaptureThreadTabCallback reply,
                            std::unique_ptr<ThreadBindingCapture> capture);
   std::map<std::string, BoundTab> bound_tabs_;
@@ -749,7 +770,16 @@ class ComposerDocument final
   bool FocusHostedStart(content::RenderFrameHost& source);
 #if BUILDFLAG(IS_MAC)
   bool StudioReplyReady(content::RenderFrameHost& source);
+  bool StudioDraftOfferIsCurrent();
   bool FocusStudioReply(content::RenderFrameHost& source);
+  void PickStudioElement(content::RenderFrameHost& source,
+                         double x,
+                         double y,
+                         base::OnceCallback<void(bool)> reply);
+  void BeginStudioDraft(content::RenderFrameHost& source,
+                        const std::string& text,
+                        const std::string& context_json,
+                        base::OnceCallback<void(bool)> reply);
 #endif
   void BeginModeRequest(content::RenderFrameHost& source,
                         mojom::ComposerMode mode,
@@ -762,6 +792,11 @@ class ComposerDocument final
                               base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
+  void PrepareStudioDraft(const std::string& request_id,
+                          PrepareStudioDraftCallback reply) override;
+  void FinishStudioDraft(const std::string& request_id,
+                         bool delivered,
+                         FinishStudioDraftCallback reply) override;
   void ResolveFeedConversation(bool accepted);
   void SelectionFor(content::RenderFrameHost* frame, std::u16string_view text);
   bool HasUserAction();
@@ -773,6 +808,12 @@ class ComposerDocument final
   void Probe(ProbeCallback reply) override;
   void SetClient(mojo::PendingRemote<mojom::ComposerClient> client) override;
   void GetState(GetStateCallback reply) override;
+  void QueueStartupDev(const std::string& revision,
+                       const std::string& principal,
+                       const std::string& workspace,
+                       const std::string& project_id,
+                       const std::string& text,
+                       QueueStartupDevCallback reply) override;
   void ReadRecovery(ReadRecoveryCallback reply) override;
   void RetryRecovery(const std::string& ticket,
                      RetryRecoveryCallback reply) override;
@@ -801,15 +842,27 @@ class ComposerDocument final
   void OpenDevStudioPreview(const std::string& project,
                             const std::string& task,
                             OpenDevStudioPreviewCallback reply) override;
+  void OpenDevStudioDiff(const std::string& project,
+                         const std::string& task,
+                         const std::string& request_id,
+                         OpenDevStudioDiffCallback reply) override;
+  void OpenDevStudioTerminal(const std::string& project,
+                             const std::string& task,
+                             const std::string& thread,
+                             OpenDevStudioTerminalCallback reply) override;
   void OpenDevStudioAt(const std::string& project,
                        const std::optional<std::string>& task,
                        bool show_preview,
+                       const std::string& diff_request_id,
+                       const std::string& terminal_thread,
                        OpenDevStudioCallback reply);
 #if BUILDFLAG(IS_MAC)
   void OpenDevStudioWithoutWindow(PanelGrant panel_grant,
                                   std::string project,
                                   std::string task_id,
                                   bool show_preview,
+                                  std::string diff_request_id,
+                                  std::string terminal_thread,
                                   OpenDevStudioCallback reply);
 #endif
   void SetGoKeyword(const std::string& keyword) override;
@@ -916,8 +969,11 @@ class ComposerDocument final
     std::string token;
   };
   gfx::Rect studio_mode_anchor_;
+  std::optional<base::UnguessableToken> picked_preview_revision_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
+  // One registration per navigation ID accepted by this document service.
+  std::vector<int64_t> startup_dev_sources_;
 #endif
   base::UnguessableToken context_token_ = base::UnguessableToken::Create();
   base::UnguessableToken tab_revision_ = base::UnguessableToken::Create();
@@ -963,6 +1019,8 @@ class ComposerDocument final
     bool blank_starter;
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
+    std::optional<GURL> studio_draft_url = std::nullopt;
+    bool studio_draft_reserved = false;
   };
   struct CapturedAsk {
     std::string id;
@@ -1004,6 +1062,13 @@ ComposerDocument::ComposerDocument(
 
 ComposerDocument::~ComposerDocument() {
 #if BUILDFLAG(IS_MAC)
+  if (!startup_dev_sources_.empty()) {
+    const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
+    for (const int64_t navigation : startup_dev_sources_) {
+      startup::GetStartupSession().RetireQueuedDevSource(profile_key,
+                                                         navigation);
+    }
+  }
   tape_control_subscription_ = {};
   if (observing_tape_runs_) {
     if (auto* host = automation::GetBrowserAutomationHost()) {
@@ -1053,6 +1118,21 @@ bool ComposerDocument::IsCurrentRecoveryFloor() {
          !contents->GetController().GetPendingEntry();
 }
 
+std::optional<startup::Scope> ComposerDocument::StartupDevScope() {
+  auto* contents =
+      content::WebContents::FromRenderFrameHost(&render_frame_host());
+  if (!IsCurrentRecoveryFloor() || !contents ||
+      contents->GetVisibility() != content::Visibility::VISIBLE) {
+    return std::nullopt;
+  }
+  const auto policy = ReadModePolicy(ActiveTab());
+  if (!policy || !ModeAllowed(*policy, mojom::ComposerMode::kDev)) {
+    return std::nullopt;
+  }
+  return startup::GetStartupSession().VerifiedScope(
+      reinterpret_cast<uintptr_t>(GetProfile()));
+}
+
 void ComposerDocument::RevokeRecoveryTicket() {
   ++recovery_epoch_;
   recovery_ticket_.reset();
@@ -1087,6 +1167,39 @@ void ComposerDocument::OnRecoveryStatus(uint64_t document_generation,
   std::move(reply).Run(base::WriteJson(*parsed).value_or(std::string()));
 }
 #endif
+
+void ComposerDocument::QueueStartupDev(const std::string& revision,
+                                       const std::string& principal,
+                                       const std::string& workspace,
+                                       const std::string& project_id,
+                                       const std::string& text,
+                                       QueueStartupDevCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  auto& frame = render_frame_host();
+  const auto scope = StartupDevScope();
+  if (scope && scope->principal == principal && scope->workspace == workspace &&
+      revision == tab_revision_.ToString() &&
+      frame.ConsumeTransientUserActivation()) {
+    startup::StartupDocument document;
+    document.profile_key = reinterpret_cast<uintptr_t>(GetProfile());
+    document.navigation_id = frame.GetNavigationId();
+    document.primary_main_frame = frame.IsInPrimaryMainFrame();
+    document.visible = true;
+    document.origin = frame.GetLastCommittedOrigin().Serialize();
+    document.path = std::string(frame.GetLastCommittedURL().path());
+    if (startup::GetStartupSession().EnqueueStartupFloorDev(document, *scope,
+                                                            project_id, text)) {
+      if (!std::ranges::contains(startup_dev_sources_,
+                                 document.navigation_id)) {
+        startup_dev_sources_.push_back(document.navigation_id);
+      }
+      std::move(reply).Run(true);
+      return;
+    }
+  }
+#endif
+  std::move(reply).Run(false);
+}
 
 void ComposerDocument::ReadRecovery(ReadRecoveryCallback reply) {
 #if BUILDFLAG(IS_MAC)
@@ -1182,6 +1295,30 @@ void ComposerDocument::SetClient(
           return document && document->FocusStudioReply(source);
         },
         weak_factory_.GetWeakPtr());
+    session->pick_studio_element = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, double x, double y,
+           base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          document->PickStudioElement(source, x, y, std::move(reply));
+        },
+        weak_factory_.GetWeakPtr());
+    session->offer_studio_draft = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& text,
+           const std::string& context_json,
+           base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          document->BeginStudioDraft(source, text, context_json,
+                                     std::move(reply));
+        },
+        weak_factory_.GetWeakPtr());
 #endif
     if (auto* collection = GlobalBrowserCollection::GetInstance()) {
       browsers_.Observe(collection);
@@ -1223,6 +1360,16 @@ void ComposerDocument::SetClient(
   dock_pref_.Add(prefs::kMagicanComposerAtTop,
                  base::BindRepeating(&ComposerDocument::PublishState,
                                      weak_factory_.GetWeakPtr()));
+#if BUILDFLAG(IS_MAC)
+  dock_pref_.Add(prefs::kDisableScreenshots,
+                 base::BindRepeating(
+                     [](base::WeakPtr<ComposerDocument> document) {
+                       if (document && document->tab_view_cancellation_) {
+                         document->tab_view_cancellation_->data.Set();
+                       }
+                     },
+                     weak_factory_.GetWeakPtr()));
+#endif
   WatchActiveTab();
   if (session->IsPanel() && session->panel_visible) {
     OnPanelVisibilityChanged();
@@ -1233,6 +1380,9 @@ void ComposerDocument::SetClient(
 
 void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
+  if (tab_view_cancellation_) {
+    tab_view_cancellation_->data.Set();
+  }
   drop_mic_subscription_ = {};
   ReleaseDropMic();
   RevokeRecoveryTicket();
@@ -1271,6 +1421,8 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->studio_reply_ready.Reset();
     session->focus_studio_reply.Reset();
+    session->pick_studio_element.Reset();
+    session->offer_studio_draft.Reset();
 #endif
     session->go_edit_menu.Reset();
     session->panel_visibility_changed.Reset();
@@ -1433,6 +1585,14 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   const bool runs_attention =
       runs_attention_authority_ && !session->IsPanel() && session->browser &&
       runs_attention_authority_ == LiveFeedAuthority(*session->browser);
+  const bool can_bind_tab =
+      CanSharePageContext(*tab) && CanCaptureThreadBinding(*tab) &&
+      (!session->IsPanel() ||
+       (session->IsInteractive() && PanelContextAuthority().has_value()));
+  bool startup_dev_queue_available = false;
+#if BUILDFLAG(IS_MAC)
+  startup_dev_queue_available = StartupDevScope().has_value();
+#endif
   return mojom::ComposerTabState::New(
       displayed.possibly_invalid_spec(), base::UTF16ToUTF8(tab->GetTitle()),
       SecurityFor(*tab),
@@ -1457,10 +1617,8 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
           : std::nullopt,
       chrome::CanReload(session->browser.get()),
       panel_room && panel_room->opens_above, std::move(committed_app_url),
-      !session->IsPanel() && CanSharePageContext(*tab) &&
-          CanCaptureThreadBinding(*tab),
-      std::move(policy), drop_mic_available, drop_mic_recording,
-      std::move(preview_project), runs_attention);
+      can_bind_tab, std::move(policy), drop_mic_available, drop_mic_recording,
+      std::move(preview_project), runs_attention, startup_dev_queue_available);
 }
 
 void ComposerDocument::SetRunsAttention(bool active) {
@@ -1482,29 +1640,35 @@ void ComposerDocument::SetRunsAttention(bool active) {
 
 void ComposerDocument::CaptureThreadTab(bool follow,
                                         CaptureThreadTabCallback reply) {
+  RefreshPanelTarget();
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
-  if (!session || session->IsPanel() || !HasUserAction() || !tab ||
-      !CanSharePageContext(*tab) || !CanCaptureThreadBinding(*tab) ||
-      bound_tabs_.size() >= 256) {
+  auto authority = PanelContextAuthority();
+  if (!session || !HasUserAction() || !tab ||
+      !MatchesPanelContextAuthority(authority) || !CanSharePageContext(*tab) ||
+      !CanCaptureThreadBinding(*tab) || bound_tabs_.size() >= 256) {
     std::move(reply).Run(nullptr);
     return;
   }
-  CaptureBindingForAction(
+  CaptureBindingForKeptPage(
       *tab,
       base::BindOnce(&ComposerDocument::FinishThreadCapture,
                      weak_factory_.GetWeakPtr(),
                      base::UnguessableToken::Create().ToString(),
-                     ++next_binding_revision_, follow, true, std::move(reply)));
+                     ++next_binding_revision_, follow, true, session->browser,
+                     std::move(authority), std::move(reply)));
 }
 
 void ComposerDocument::ReadThreadTab(const std::string& id,
                                      bool for_send,
                                      ReadThreadTabCallback reply) {
+  RefreshPanelTarget();
   auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  if (!session || session->IsPanel() || pos == bound_tabs_.end() ||
-      (for_send && !session->IsInteractive())) {
+  if (!session || pos == bound_tabs_.end() || !pos->second.window ||
+      pos->second.window.get() != session->browser.get() ||
+      !MatchesPanelContextAuthority(pos->second.authority) ||
+      ((for_send || session->IsPanel()) && !session->IsInteractive())) {
     std::move(reply).Run(nullptr);
     return;
   }
@@ -1517,10 +1681,11 @@ void ComposerDocument::ReadThreadTab(const std::string& id,
       std::move(reply).Run(nullptr);
       return;
     }
-    CaptureBindingForAction(
-        *tab, base::BindOnce(&ComposerDocument::FinishThreadCapture,
-                             weak_factory_.GetWeakPtr(), id, bound.revision,
-                             true, false, std::move(reply)));
+    CaptureBindingForKeptPage(
+        *tab,
+        base::BindOnce(&ComposerDocument::FinishThreadCapture,
+                       weak_factory_.GetWeakPtr(), id, bound.revision, true,
+                       false, bound.window, bound.authority, std::move(reply)));
     return;
   }
   if (!source || !CanSharePageContext(*source)) {
@@ -1536,20 +1701,24 @@ void ComposerDocument::FinishThreadCapture(
     uint64_t revision,
     bool follow,
     bool create,
+    base::WeakPtr<BrowserWindowInterface> window,
+    std::optional<FeedAuthority> authority,
     CaptureThreadTabCallback reply,
     std::unique_ptr<ThreadBindingCapture> capture) {
   auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  if (!session || !session->IsInteractive() || !capture ||
-      !capture->IsActive() ||
+  if (!session || !window || window.get() != session->browser.get() ||
+      !MatchesPanelContextAuthority(authority) || !session->IsInteractive() ||
+      !capture || !capture->IsActive() ||
       (create ? bound_tabs_.size() >= 256
               : pos == bound_tabs_.end() || pos->second.revision != revision)) {
     std::move(reply).Run(nullptr);
     return;
   }
   auto snapshot = capture->snapshot()->Clone();
-  bound_tabs_.insert_or_assign(id,
-                               BoundTab{std::move(capture), follow, revision});
+  bound_tabs_.insert_or_assign(
+      id, BoundTab{std::move(capture), std::move(window), std::move(authority),
+                   follow, revision});
   std::move(reply).Run(
       mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
 }
@@ -1557,8 +1726,13 @@ void ComposerDocument::FinishThreadCapture(
 void ComposerDocument::SetThreadTabFollow(const std::string& id,
                                           bool follow,
                                           SetThreadTabFollowCallback reply) {
+  RefreshPanelTarget();
+  auto* session = CurrentSession();
   auto pos = bound_tabs_.find(id);
-  const bool applied = HasUserAction() && pos != bound_tabs_.end();
+  const bool applied = session && HasUserAction() && pos != bound_tabs_.end() &&
+                       pos->second.window &&
+                       pos->second.window.get() == session->browser.get() &&
+                       MatchesPanelContextAuthority(pos->second.authority);
   if (applied) {
     pos->second.follow = follow;
     pos->second.revision = ++next_binding_revision_;
@@ -1689,6 +1863,30 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   auto authority = PanelContextAuthority();
+#if BUILDFLAG(IS_MAC)
+  if (auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+      frame && picked_preview_revision_ == tab_revision_ &&
+      StudioReplyReady(*frame)) {
+    auto pick = browser_ui::ReadVibeDevPickedElement(*frame);
+    const int tab_id = sessions::SessionTabHelper::IdForTab(source).id();
+    if (pick && tab_id > 0) {
+      const std::string frame_url = pick->frame_url;
+      auto snapshot = chrome::mojom::ThreadBindingSnapshot::New();
+      snapshot->url = frame_url;
+      snapshot->tab_id = tab_id;
+      std::move(reply).Run(mojom::ComposerPageContext::New(
+          tab_revision_.ToString(), std::move(snapshot), std::string(),
+          std::string(), std::vector<mojom::ComposerContextTabPtr>(),
+          mojom::ComposerPickedElement::New(frame_url, std::move(pick->tag),
+                                            std::move(pick->selector),
+                                            std::move(pick->text))));
+      return;
+    }
+    // The child can retire within the same Studio document. Let the usual
+    // page-context admission run when there is no longer an element to offer.
+    picked_preview_revision_.reset();
+  }
+#endif
   if (!session || !session->IsInteractive() || !source ||
       !MatchesPanelContextAuthority(authority) ||
       !CanSharePageContext(*source) || !CanCaptureThreadBinding(*source)) {
@@ -2030,6 +2228,7 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
   if (!session || !HasUserAction() || !source ||
       !CanSharePageContext(*source) ||
       !MatchesPanelContextAuthority(authority) ||
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
       tab_revision != tab_revision_.ToString() ||
       !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(nullptr);
@@ -2040,6 +2239,55 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
   }
   tab_view_cancellation_ =
       base::MakeRefCounted<menus::VisibleTabCaptureCancellation>();
+#if BUILDFLAG(IS_MAC)
+  if (session->IsPanel()) {
+    session->region_preview = tab_view_cancellation_;
+    auto [success_reply, refused_reply] =
+        base::SplitOnceCallback(std::move(reply));
+    auto on_preview = base::BindOnce(
+        [](base::WeakPtr<ComposerDocument> document,
+           CaptureTabViewCallback reply,
+           base::WeakPtr<content::WebContents> tab,
+           scoped_refptr<menus::VisibleTabCaptureCancellation> cancellation,
+           std::string revision, std::optional<FeedAuthority> authority,
+           helpers::DesktopRouteReply result) {
+          base::ScopedClosureRunner settle(base::BindOnce(
+              [](scoped_refptr<menus::VisibleTabCaptureCancellation> request) {
+                request->data.Set();
+              },
+              cancellation));
+          if (!document) {
+            std::move(reply).Run(nullptr);
+            return;
+          }
+          auto* data = result.body.FindString("data");
+          const auto width = result.body.FindInt("width");
+          const auto height = result.body.FindInt("height");
+          if (result.status != 200 || !data || !width || !height) {
+            std::move(reply).Run(nullptr);
+            return;
+          }
+          document->FinishTabView(
+              std::move(reply), std::move(tab), std::move(cancellation),
+              std::move(revision), std::move(authority),
+              base::ok(menus::VisibleTabJpeg{std::move(*data), *width, *height}));
+        },
+        weak_factory_.GetWeakPtr(), std::move(success_reply),
+        source->GetWeakPtr(), tab_view_cancellation_, tab_revision, authority);
+    auto is_current = base::BindRepeating(
+        [](const scoped_refptr<menus::VisibleTabCaptureCancellation>& request) {
+          return !request->data.IsSet();
+        },
+        tab_view_cancellation_);
+    if (!helpers::RequestDesktopRegionPreview(
+            std::move(is_current),
+            base::BindPostTaskToCurrentDefault(std::move(on_preview)))) {
+      tab_view_cancellation_->data.Set();
+      std::move(refused_reply).Run(nullptr);
+    }
+    return;
+  }
+#endif
   menus::CaptureVisibleTabJpeg(
       source,
       base::BindRepeating(
@@ -2076,10 +2324,18 @@ void ComposerDocument::FinishTabView(
     base::expected<menus::VisibleTabJpeg, std::string> jpeg) {
   RefreshPanelTarget();
   auto* session = CurrentSession();
-  if (!jpeg.has_value() || !session || !session->IsInteractive() || !source ||
+  bool can_receive = session && session->IsInteractive();
+#if BUILDFLAG(IS_MAC)
+  // The signed screen picker borrows key status. Deliver only to the still
+  // visible document that requested this exact region.
+  can_receive = can_receive || (session && session->panel_visible &&
+                                session->region_preview == cancellation);
+#endif
+  if (!jpeg.has_value() || !can_receive || !source ||
       source.get() != ActiveTab() || cancellation != tab_view_cancellation_ ||
       cancellation->data.IsSet() || revision != tab_revision_.ToString() ||
       !MatchesPanelContextAuthority(authority) ||
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) ||
       !CanSharePageContext(*source)) {
     std::move(reply).Run(nullptr);
     return;
@@ -2183,7 +2439,8 @@ void ComposerDocument::FinishPageContext(
   const auto* og = metadata ? metadata->FindString("ogUrl") : nullptr;
   std::move(reply).Run(mojom::ComposerPageContext::New(
       std::move(revision), capture->snapshot()->Clone(),
-      canonical ? *canonical : "", og ? *og : "", std::move(other_tabs)));
+      canonical ? *canonical : "", og ? *og : "", std::move(other_tabs),
+      nullptr));
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -2313,6 +2570,7 @@ void ComposerDocument::InvalidateContext() {
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
+  picked_preview_revision_.reset();
   tape_run_.reset();
   ClearCommittedPreview();
 #endif
@@ -2388,6 +2646,65 @@ bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
 }
 
 #if BUILDFLAG(IS_MAC)
+namespace {
+
+bool BoundedStudioDraftText(const std::string* text, size_t max_bytes) {
+  return text && !text->empty() && text->size() <= max_bytes &&
+         text->find('\0') == std::string::npos;
+}
+
+bool ValidStudioDraftAttachment(const base::Value& attachment) {
+  const auto* item = attachment.GetIfDict();
+  if (!item) {
+    return false;
+  }
+  const int size = item->FindInt("size").value_or(-1);
+  const bool has_label = item->contains("label");
+  return item->size() == (has_label ? 5u : 4u) && size >= 0 &&
+         BoundedStudioDraftText(item->FindString("attachment_id"), 512) &&
+         BoundedStudioDraftText(item->FindString("filename"), 1024) &&
+         BoundedStudioDraftText(item->FindString("mime_type"), 256) &&
+         (!has_label ||
+          BoundedStudioDraftText(item->FindString("label"), 1024));
+}
+
+bool ValidStudioDraftContext(const std::string& json) {
+  if (json.size() > 256 * 1024) {
+    return false;
+  }
+  auto context = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  if (!context || context->empty()) {
+    return false;
+  }
+  size_t known_fields = 0;
+  if (context->contains("seedContent")) {
+    if (!BoundedStudioDraftText(context->FindString("seedContent"),
+                                100 * 1024)) {
+      return false;
+    }
+    ++known_fields;
+    if (context->contains("seedLabel")) {
+      if (!BoundedStudioDraftText(context->FindString("seedLabel"), 1024)) {
+        return false;
+      }
+      ++known_fields;
+    }
+  }
+  if (context->contains("attachments")) {
+    const auto* items = context->FindList("attachments");
+    if (!items || items->empty() || items->size() > 32 ||
+        !BoundedStudioDraftText(context->FindString("attachmentSessionId"),
+                                512) ||
+        !std::ranges::all_of(*items, ValidStudioDraftAttachment)) {
+      return false;
+    }
+    known_fields += 2;
+  }
+  return known_fields == context->size();
+}
+
+}  // namespace
+
 bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
@@ -2406,6 +2723,20 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
          ModeAllowed(*policy, mojom::ComposerMode::kDev);
 }
 
+bool ComposerDocument::StudioDraftOfferIsCurrent() {
+  if (!pending_feed_ || !pending_feed_->studio_draft_url ||
+      !client_.is_bound()) {
+    return false;
+  }
+  auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
+  return source && StudioReplyReady(*source) &&
+         source->GetLastCommittedURL() == *pending_feed_->studio_draft_url &&
+         pending_feed_->tab_revision == tab_revision_ &&
+         base::Time::Now() < pending_feed_->deadline &&
+         LiveFeedAuthority(*CurrentSession()->browser) ==
+             pending_feed_->authority;
+}
+
 bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
   if (!StudioReplyReady(source) || !source.ConsumeTransientUserActivation()) {
     return false;
@@ -2422,6 +2753,85 @@ bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
   }
   client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
   return true;
+}
+
+void ComposerDocument::PickStudioElement(
+    content::RenderFrameHost& source,
+    double x,
+    double y,
+    base::OnceCallback<void(bool)> reply) {
+  if (!client_.is_bound() || !StudioReplyReady(source) ||
+      !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  picked_preview_revision_.reset();
+  browser_ui::PickVibeDevPreviewElement(
+      source, x, y,
+      base::BindOnce(
+          [](base::WeakPtr<ComposerDocument> self,
+             content::WeakDocumentPtr studio, base::UnguessableToken revision,
+             base::OnceCallback<void(bool)> reply, bool picked) {
+            auto* source = studio.AsRenderFrameHostIfValid();
+            if (!picked || !self || !source || !self->client_.is_bound() ||
+                self->tab_revision_ != revision ||
+                !self->StudioReplyReady(*source) ||
+                !browser_ui::ReadVibeDevPickedElement(*source)) {
+              std::move(reply).Run(false);
+              return;
+            }
+            self->picked_preview_revision_ = revision;
+            self->client_->OnPreviewElementPicked(revision.ToString());
+            std::move(reply).Run(true);
+          },
+          weak_factory_.GetWeakPtr(), source.GetWeakDocumentPtr(),
+          tab_revision_, std::move(reply)));
+}
+
+void ComposerDocument::BeginStudioDraft(content::RenderFrameHost& source,
+                                        const std::string& text,
+                                        const std::string& context_json,
+                                        base::OnceCallback<void(bool)> reply) {
+  if (pending_feed_ || !client_.is_bound() || !StudioReplyReady(source) ||
+      text.size() > kMaxInputBytes || text.find('\0') != std::string::npos ||
+      !base::IsStringUTF8(text) ||
+      (context_json.empty()
+           ? base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()
+           : !ValidStudioDraftContext(context_json))) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*CurrentSession()->browser);
+  if (!authority || !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+
+  constexpr auto kReplyWindow = base::Seconds(5);
+  const auto& studio_url = source.GetLastCommittedURL();
+  PublishState();
+  pending_feed_.emplace(
+      PendingFeedConversation{.id = base::UnguessableToken::Create(),
+                              .tab_revision = tab_revision_,
+                              .source = source.GetWeakDocumentPtr(),
+                              .loom = false,
+                              .authority = std::move(*authority),
+                              .deadline = base::Time::Now() + kReplyWindow,
+                              .is_starter = true,
+                              .blank_starter = false,
+                              .reply = std::move(reply),
+                              .ask_capture_request = std::nullopt,
+                              .studio_draft_url = studio_url});
+  feed_timer_.Start(FROM_HERE, kReplyWindow,
+                    base::BindOnce(&ComposerDocument::ResolveFeedConversation,
+                                   weak_factory_.GetWeakPtr(), false));
+  const auto& pending = *pending_feed_;
+  client_->OnStudioDraft(
+      pending.id.ToString(), text,
+      chrome::PublicMagicanAppUrl(studio_url).spec(),
+      pending.tab_revision.ToString(), pending.authority.principal,
+      pending.authority.workspace,
+      pending.deadline.InMillisecondsSinceUnixEpoch(), context_json);
 }
 #endif
 
@@ -2651,7 +3061,8 @@ void ComposerDocument::ReleaseCapturedAsk() {
 
 void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                                               bool accepted) {
-  if (!pending_feed_ || request_id != pending_feed_->id.ToString()) {
+  if (!pending_feed_ || pending_feed_->studio_draft_url ||
+      request_id != pending_feed_->id.ToString()) {
     return;
   }
   if (pending_feed_->ask_capture_request) {
@@ -2682,6 +3093,44 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
   if (focus) {
     focus.Run();
   }
+}
+
+void ComposerDocument::PrepareStudioDraft(const std::string& request_id,
+                                          PrepareStudioDraftCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (pending_feed_ && pending_feed_->studio_draft_url &&
+      request_id == pending_feed_->id.ToString() &&
+      !pending_feed_->studio_draft_reserved) {
+    if (StudioDraftOfferIsCurrent()) {
+      pending_feed_->studio_draft_reserved = true;
+      std::move(reply).Run(true);
+      return;
+    }
+    ResolveFeedConversation(false);
+  }
+#endif
+  std::move(reply).Run(false);
+}
+
+void ComposerDocument::FinishStudioDraft(const std::string& request_id,
+                                         bool delivered,
+                                         FinishStudioDraftCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (pending_feed_ && pending_feed_->studio_draft_url &&
+      request_id == pending_feed_->id.ToString()) {
+    const bool current = delivered && pending_feed_->studio_draft_reserved &&
+                         StudioDraftOfferIsCurrent();
+    auto focus = current ? CurrentSession()->focus_dock
+                         : base::RepeatingCallback<bool()>();
+    ResolveFeedConversation(current);
+    std::move(reply).Run(current);
+    if (focus) {
+      focus.Run();
+    }
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
 }
 
 void ComposerDocument::ResolveFeedConversation(bool accepted) {
@@ -2742,7 +3191,9 @@ void ComposerDocument::SearchWeb(const std::string& text,
 void ComposerDocument::OpenDevStudio(const std::string& project,
                                      const std::optional<std::string>& task,
                                      OpenDevStudioCallback reply) {
-  OpenDevStudioAt(project, task, /*show_preview=*/false, std::move(reply));
+  OpenDevStudioAt(project, task, /*show_preview=*/false,
+                  /*diff_request_id=*/{}, /*terminal_thread=*/{},
+                  std::move(reply));
 }
 
 void ComposerDocument::OpenDevStudioPreview(const std::string& project,
@@ -2753,12 +3204,44 @@ void ComposerDocument::OpenDevStudioPreview(const std::string& project,
     return;
   }
   OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/true,
+                  /*diff_request_id=*/{}, /*terminal_thread=*/{},
                   std::move(reply));
+}
+
+void ComposerDocument::OpenDevStudioDiff(const std::string& project,
+                                       const std::string& task,
+                                       const std::string& request_id,
+                                       OpenDevStudioDiffCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (!task.empty() && IsVibeDevDiffRequestId(request_id)) {
+    OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/false,
+                    request_id, /*terminal_thread=*/{}, std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
+}
+
+void ComposerDocument::OpenDevStudioTerminal(
+    const std::string& project,
+    const std::string& task,
+    const std::string& thread,
+    OpenDevStudioTerminalCallback reply) {
+#if BUILDFLAG(IS_MAC)
+  if (!task.empty() && IsVibeDevSelector(thread)) {
+    OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/false,
+                    /*diff_request_id=*/{}, thread, std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(false);
 }
 
 void ComposerDocument::OpenDevStudioAt(const std::string& project,
                                        const std::optional<std::string>& task,
                                        bool show_preview,
+                                       const std::string& diff_request_id,
+                                       const std::string& terminal_thread,
                                        OpenDevStudioCallback reply) {
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
@@ -2801,7 +3284,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   const std::string task_id = task.value_or(std::string());
   if (detached) {
     OpenDevStudioWithoutWindow(std::move(*panel_grant), project, task_id,
-                               show_preview, std::move(reply));
+                               show_preview, diff_request_id,
+                               terminal_thread, std::move(reply));
     return;
   }
   auto replies = base::SplitOnceCallback(std::move(reply));
@@ -2822,8 +3306,9 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                  std::optional<PanelGrant> panel_grant,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  const std::string& project, const std::string& task_id,
-                 bool show_preview, OpenDevStudioCallback reply,
-                 bool verified) {
+                 bool show_preview, const std::string& diff_request_id,
+                 const std::string& terminal_thread,
+                 OpenDevStudioCallback reply, bool verified) {
                 if (!document) {
                   std::move(reply).Run(false);
                   return;
@@ -2858,7 +3343,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                 }
                 auto dismiss = session->panel_dismiss;
                 const bool opened = OpenVibeDevProjectTab(
-                    *window, *workspace, project, task_id, show_preview);
+                    *window, *workspace, project, task_id, show_preview,
+                    diff_request_id, terminal_thread);
                 if (opened && dismiss) {
                   dismiss.Run();
                 }
@@ -2866,7 +3352,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
               panel_grant, tab_revision_, dev_studio_mode_revision_, project,
-              task_id, show_preview, std::move(replies.first)))) {
+              task_id, show_preview, diff_request_id, terminal_thread,
+              std::move(replies.first)))) {
     return;
   }
   opening_dev_studio_ = false;
@@ -2881,6 +3368,8 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
                                                   std::string project,
                                                   std::string task_id,
                                                   bool show_preview,
+                                                  std::string diff_request_id,
+                                                  std::string terminal_thread,
                                                   OpenDevStudioCallback reply) {
   auto owner = startup::MakeCustodyOwner(GetProfile()->GetPath());
   auto ticket = startup::ObserveCustody(owner);
@@ -2906,7 +3395,8 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
   auto finish = base::BindOnce(
       [](base::WeakPtr<ComposerDocument> document, PanelGrant grant,
          uint64_t mode_revision, std::string project, std::string task_id,
-         bool show_preview, OpenDevStudioCallback reply,
+         bool show_preview, std::string diff_request_id,
+         std::string terminal_thread, OpenDevStudioCallback reply,
          scoped_refptr<startup::WorkspaceWindowSession> workspace) {
         if (!document) {
           std::move(reply).Run(false);
@@ -2927,6 +3417,7 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
                uint64_t mode_revision,
                scoped_refptr<startup::WorkspaceWindowSession> workspace,
                std::string project, std::string task_id, bool show_preview,
+               std::string diff_request_id, std::string terminal_thread,
                OpenDevStudioCallback reply, BrowserWindowInterface* browser) {
               if (!document) {
                 std::move(reply).Run(false);
@@ -2955,7 +3446,8 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
               }
               auto dismiss = session->panel_dismiss;
               const bool opened = OpenVibeDevProjectTab(
-                  *browser, *target, project, task_id, show_preview);
+                  *browser, *target, project, task_id, show_preview,
+                  diff_request_id, terminal_thread);
               if (opened && dismiss) {
                 dismiss.Run();
               }
@@ -2963,7 +3455,8 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
               return opened;
             },
             document, grant, mode_revision, workspace, project,
-            std::move(task_id), show_preview, std::move(reply));
+            std::move(task_id), show_preview, std::move(diff_request_id),
+            std::move(terminal_thread), std::move(reply));
         auto* existing = FindVibeDevStudioWindow(*document->GetProfile(),
                                                  grant.scope, project);
         if (existing) {
@@ -2975,7 +3468,8 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
       },
       weak_factory_.GetWeakPtr(), std::move(panel_grant),
       dev_studio_mode_revision_, std::move(project), std::move(task_id),
-      show_preview, std::move(replies.first));
+      show_preview, std::move(diff_request_id), std::move(terminal_thread),
+      std::move(replies.first));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -4367,12 +4861,26 @@ bool IsComposerMenuShowing(content::WebContents& contents) {
   return session && session->go_chrome && session->go_chrome->IsMenuShowing();
 }
 
+#if BUILDFLAG(IS_MAC)
+bool IsComposerRegionPreviewPending(content::WebContents& contents) {
+  const auto* session = ComposerSession::FromWebContents(&contents);
+  return session && session->panel_visible && session->region_preview &&
+         !session->region_preview->data.IsSet();
+}
+#endif
+
 void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   auto* session = ComposerSession::FromWebContents(&contents);
   if (!session || !session->IsPanel()) {
     return;
   }
   session->panel_visible = visible;
+#if BUILDFLAG(IS_MAC)
+  if (!visible && session->region_preview) {
+    session->region_preview->data.Set();
+    session->region_preview.reset();
+  }
+#endif
   if (session->panel_visibility_changed) {
     session->panel_visibility_changed.Run();
   }
@@ -4464,6 +4972,19 @@ class StudioReplyDocument final
       : DocumentService(frame, std::move(receiver), key) {}
 
  private:
+  void PickPreviewElement(double x,
+                          double y,
+                          PickPreviewElementCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    if (!owner || !owner->pick_studio_element) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto pick = owner->pick_studio_element;
+    pick.Run(source, x, y, std::move(reply));
+  }
+
   void Read(ReadCallback reply) override {
     auto& source = render_frame_host();
     auto* owner = StudioReplyOwner(source);
@@ -4480,6 +5001,19 @@ class StudioReplyDocument final
     }
     auto focus = owner->focus_studio_reply;
     std::move(reply).Run(focus.Run(source));
+  }
+
+  void TransferDraft(const std::string& text,
+                     const std::string& context_json,
+                     TransferDraftCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    if (!owner || !owner->offer_studio_draft) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto offer = owner->offer_studio_draft;
+    offer.Run(source, text, context_json, std::move(reply));
   }
 };
 

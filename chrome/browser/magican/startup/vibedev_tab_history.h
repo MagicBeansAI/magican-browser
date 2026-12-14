@@ -23,10 +23,16 @@ class WorkspaceWindowSession;
 
 bool IsVibeDevProjectUrl(const GURL& url, std::string_view project);
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task);
-// Apply the verified task and optional literal Diff stage to a Studio URL.
+// Apply the verified task and an optional explicit landing to a Studio URL.
 GURL VibeDevStudioDestination(const GURL& studio,
                               std::string_view task,
-                              bool show_preview);
+                              bool show_preview,
+                              std::string_view diff_request_id = {});
+// Start from verified selectors so a previous tab URL cannot supply the
+// project, task, drawer or nonce for an explicit terminal landing.
+GURL VibeDevTerminalDestination(std::string_view project,
+                                std::string_view task,
+                                std::string_view terminal_thread);
 
 // Call after the engine has verified the project in this workspace.
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -53,7 +59,9 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
                                 std::string_view task,
-                                bool show_preview = false);
+                                bool show_preview = false,
+                                std::string_view diff_request_id = {},
+                                std::string_view terminal_thread = {});
 
 }  // namespace magican::startup
 

@@ -17,6 +17,7 @@
 #include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/common/headless_gate.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
@@ -29,6 +30,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/input/native_web_keyboard_event.h"
+#include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
@@ -462,7 +464,8 @@ bool ShouldShowWelcomeOnStartup(Profile& profile,
     return allow_dev_preview && !preview_auto_opened;
   }
   return HasWelcomeAssets() &&
-         first_run_policy.ShouldShow(*profile.GetPrefs(), command_line);
+         (profile.GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref) ||
+          first_run_policy.ShouldShow(*profile.GetPrefs(), command_line));
 }
 
 }  // namespace
@@ -552,6 +555,7 @@ void MaybeShowWelcomeOnStartup(Profile& profile,
   if (dev_url) {
     preview_auto_opened = true;
   } else {
+    profile.GetPrefs()->ClearPref(sync::kResumePairedBookmarkJoinPref);
     first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
   }
 }

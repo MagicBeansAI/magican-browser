@@ -72,6 +72,14 @@ constexpr char kInstall[] = R"js(
         });
         try { return json ? JSON.parse(json) : null; } catch { return null; }
       },
+      async readWorkspaceEar(revision) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 8000);
+          invoke('readWorkspaceEar', revision, value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
       saveWorkspacePageNote(revision, lease, text, captureId) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
             typeof lease !== 'string' || lease.length !== 32 ||
@@ -257,7 +265,8 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
                         mojom::NotifiersPageContextPtr()));
     }
   } else if (method == "readWorkspaceRuns" ||
-             method == "readWorkspacePageMemory") {
+             method == "readWorkspacePageMemory" ||
+             method == "readWorkspaceEar") {
     uint32_t revision;
     v8::Local<v8::Function> callback;
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
@@ -268,8 +277,10 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
           std::string());
       if (method == "readWorkspaceRuns") {
         host_->ReadWorkspaceRuns(revision, std::move(reply));
-      } else {
+      } else if (method == "readWorkspacePageMemory") {
         host_->ReadWorkspacePageMemory(revision, std::move(reply));
+      } else {
+        host_->ReadWorkspaceEar(revision, std::move(reply));
       }
     }
   } else if (method == "saveWorkspacePageNote") {
@@ -362,6 +373,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("earListening", geometry->ear_listening);
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
   state.Set("startupPeerExpected", geometry->startup_peer_expected);
+  state.Set("workspaceEarAvailable", geometry->workspace_ear_available);
   switch (geometry->capture_state) {
     case mojom::NotifiersCaptureState::kStopped:
       state.Set("earCapture", "stopped");

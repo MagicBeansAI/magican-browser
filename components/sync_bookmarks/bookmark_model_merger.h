@@ -48,12 +48,19 @@ class BookmarkModelMerger {
 
   ~BookmarkModelMerger();
 
+  // The initial batch can be inspected without touching the local model.
+  // Explicit replacement needs all permanent roots and a complete, nonempty
+  // remote tree. Legacy duplicate or unreachable updates must not turn a
+  // partially readable batch into a replacement.
+  bool HasReadableStagedSnapshot(bool require_bookmarks) const;
+
   // Merges the remote bookmark model represented as the updates received from
   // the sync server and local bookmark model |bookmark_model|, and updates the
   // model and |bookmark_tracker| (all of which are injected in the constructor)
   // accordingly. On return, there will be a 1:1 mapping between bookmark nodes
-  // and metadata entities in the injected tracker.
-  void Merge();
+  // and metadata entities in the injected tracker. A local-only replacement
+  // disables legacy migration, which would delete and recreate remote entries.
+  void Merge(bool migrate_legacy_bookmarks = true);
 
  private:
   // Internal representation of a remote tree, composed of nodes.
@@ -230,6 +237,7 @@ class BookmarkModelMerger {
   const raw_ptr<favicon::FaviconService> favicon_service_;
   const raw_ptr<SyncedBookmarkTracker> bookmark_tracker_;
   const size_t remote_updates_size_;
+  const size_t expected_staged_nodes_;
   // Preprocessed remote nodes in the form a forest where each tree's root is a
   // permanent node. Computed upon construction via BuildRemoteForest().
   const RemoteForest remote_forest_;

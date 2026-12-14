@@ -14,16 +14,21 @@
 #include <string_view>
 #include <utility>
 
+#include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/timer/timer.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -34,14 +39,25 @@
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
+#include "chrome/browser/magican/sync/magican_sync_key.h"
+#include "chrome/browser/magican/sync/magican_sync_passphrase.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/browser/magican/sync/magican_sync_service.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
+#include "chrome/browser/magican/welcome/paired_sync_join.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/sync/magican_bookmark_join.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
+#include "components/sync/base/pref_names.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -357,7 +373,22 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
            IsSpeechId(args.FindString("captureId"));
   }
-  if (operation == "getAppearance" || operation == "findJoinEngine") {
+  if (operation == "applyPairedBookmarks") {
+    return args.size() == 2 && IsShortString(args.Find("offerId"), 36) &&
+           IsOneOf(args.Find("choice"), {"keep", "replace"});
+  }
+  if (operation == "restartPairedSync") {
+    return args.size() == 1 && IsShortString(args.Find("offerId"), 36);
+  }
+  if (operation == "verifyPairedSyncCode") {
+    return args.size() == 2 && IsShortString(args.Find("offerId"), 36) &&
+           IsShortString(args.Find("code"), 128);
+  }
+  if (operation == "confirmPairedSyncOffer") {
+    return args.size() == 1 && IsShortString(args.Find("offerId"), 36);
+  }
+  if (operation == "getAppearance" || operation == "findJoinEngine" ||
+      operation == "readPairedSyncOffer") {
     return args.empty();
   }
   if (operation == "setAppearance") {
@@ -696,6 +727,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     setup_read_pending_ = false;
     setup_write_pending_ = false;
     permission_read_pending_ = false;
+    paired_offer_pending_ = false;
+    CancelPairedBookmarkAttempt();
+    paired_offer_.reset();
+    paired_offer_access_.reset();
+    paired_offer_id_.clear();
+    verified_paired_key_.reset();
     permission_document_->data.store(false);
     permission_document_ =
         base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -903,6 +940,24 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (operation == "readPairedSyncOffer" ||
+        operation == "confirmPairedSyncOffer") {
+      HandlePairedSyncOffer(values[0],
+                            values[2].GetDict().FindString("offerId"), *profile,
+                            *frame, *contents);
+      return;
+    }
+    if (operation == "applyPairedBookmarks" ||
+        operation == "restartPairedSync") {
+      HandlePairedBookmarkAction(values[0], values[2].GetDict(), *profile,
+                                 *frame, *contents);
+      return;
+    }
+    if (operation == "verifyPairedSyncCode") {
+      HandleVerifyPairedSyncCode(values[0], values[2].GetDict(), *profile,
+                                 *frame, *contents);
+      return;
+    }
     if (operation == "findJoinEngine") {
       HandleJoinApproval(values[0], /*begin=*/true, *profile, *frame,
                          *contents);
@@ -1103,6 +1158,537 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
                        values[0].Clone(), write, open_credit_approval,
                        std::move(account_intent), route_revision));
+  }
+
+  static bool SamePairedAccess(const edge::EdgeSyncPipeAccess& a,
+                               const edge::EdgeSyncPipeAccess& b) {
+    return a.lease && a.lease == b.lease && a.lease->IsLive() &&
+           a.device_id == b.device_id && a.bearer == b.bearer;
+  }
+
+  bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    return current && paired_offer_ && paired_offer_access_ &&
+           paired_offer_id_ == id &&
+           SamePairedAccess(*current, *paired_offer_access_);
+  }
+
+  bool IsPairedSyncDocument(content::RenderFrameHost* frame,
+                            content::WebContents* contents) {
+    return IsJavascriptAllowed() && frame && contents &&
+           frame == contents->GetPrimaryMainFrame() && frame->IsActive() &&
+           frame->GetLastCommittedURL() == GURL(kWelcomeUrl) &&
+           !contents->GetController().GetPendingEntry() &&
+           IsPackagedWelcomeWindow(*contents) &&
+           IsRegularProfile(contents->GetBrowserContext());
+  }
+
+  void HandleVerifyPairedSyncCode(const base::Value& callback_id,
+                                  const base::DictValue& args,
+                                  Profile& profile,
+                                  content::RenderFrameHost& frame,
+                                  content::WebContents& contents) {
+    const auto& id = *args.FindString("offerId");
+    if (paired_offer_pending_ || !IsPairedSyncDocument(&frame, &contents) ||
+        !IsCurrentPairedOffer(profile, id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync offer again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Verify in Welcome.");
+      return;
+    }
+
+    verified_paired_key_.reset();
+    if (!ResolvePairedBookmarkTarget(profile, *paired_offer_,
+                                     *paired_offer_access_)) {
+      ReplyError(
+          callback_id, "wrong_sign_in_set",
+          "Open this workspace on this Mac, then check the sync offer again.");
+      return;
+    }
+    const auto key = sync::SyncKeyFromCode(*args.FindString("code"));
+    if (!key) {
+      ReplyError(callback_id, "wrong_code",
+                 "Check the sync code and try again.");
+      return;
+    }
+    paired_offer_pending_ = true;
+    auto verify = base::BindOnce(&VerifyPairedSyncCode, *paired_offer_access_,
+                                 paired_offer_->Clone(), *key);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishVerifyPairedSyncCode,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), id);
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(verify), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync code could not be checked.");
+    }
+  }
+
+  void FinishVerifyPairedSyncCode(content::WeakDocumentPtr document,
+                                  base::Value callback_id,
+                                  std::string id,
+                                  VerifiedPairedSyncCode result) {
+    paired_offer_pending_ = false;
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*profile, id) ||
+        result.state == VerifiedPairedSyncCode::State::kUnavailable) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync code could not be checked.");
+      return;
+    }
+    if (result.state == VerifiedPairedSyncCode::State::kWrongCode) {
+      ReplyError(callback_id, "wrong_code",
+                 "Check the sync code and try again.");
+      return;
+    }
+    verified_paired_key_ = std::move(result.key);
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", true));
+  }
+
+  void CancelPairedBookmarkAttempt() {
+    paired_bookmark_deadline_.Stop();
+    paired_bookmark_weak_factory_.InvalidateWeakPtrs();
+    if (auto* target = staged_bookmark_profile_.get()) {
+      sync::AllowStagedBookmarkSync(*target, false);
+    }
+    staged_bookmark_profile_.reset();
+  }
+
+  bool PairedBookmarkScopeCurrent(content::WeakDocumentPtr document,
+                                  std::string_view offer_id,
+                                  Profile& target,
+                                  const base::DictValue& expected) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return false;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      return false;
+    }
+    const auto route = edge::GetSyncPipeAccess();
+    const auto fresh = ResolvePairedBookmarkTarget(*owner, *paired_offer_,
+                                                   *paired_offer_access_);
+    return route && SamePairedAccess(*route, *paired_offer_access_) && fresh &&
+           fresh->directory == target.GetPath().BaseName().AsUTF8Unsafe() &&
+           fresh->pending == expected &&
+           target.GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) ==
+               expected;
+  }
+
+  void HandlePairedBookmarkAction(const base::Value& callback_id,
+                                  const base::DictValue& args,
+                                  Profile& owner,
+                                  content::RenderFrameHost& frame,
+                                  content::WebContents& contents) {
+    const auto& offer_id = *args.FindString("offerId");
+    if (paired_offer_pending_ || !verified_paired_key_ ||
+        !IsPairedSyncDocument(&frame, &contents) ||
+        !IsCurrentPairedOffer(owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync offer and code again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required", "Choose in Welcome.");
+      return;
+    }
+    const auto scoped = ResolvePairedBookmarkTarget(owner, *paired_offer_,
+                                                    *paired_offer_access_);
+    if (!scoped) {
+      ReplyError(
+          callback_id, "wrong_sign_in_set",
+          "Open this workspace on this Mac, then check the sync offer again.");
+      return;
+    }
+
+    const auto* choice = args.FindString("choice");
+    paired_offer_pending_ = true;
+    auto admit = base::BindOnce(&VerifyPairedSyncCode, *paired_offer_access_,
+                                paired_offer_->Clone(), *verified_paired_key_);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::LoadPairedBookmarkTarget,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), offer_id, scoped->directory,
+                       choice ? std::optional(*choice) : std::nullopt);
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(admit), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync offer again.");
+    }
+  }
+
+  void LoadPairedBookmarkTarget(content::WeakDocumentPtr document,
+                                base::Value callback_id,
+                                std::string offer_id,
+                                std::string directory,
+                                std::optional<std::string> choice,
+                                VerifiedPairedSyncCode verification) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager ||
+        verification.state != VerifiedPairedSyncCode::State::kVerified ||
+        !IsCurrentPairedOffer(*owner, offer_id)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync offer again.");
+      return;
+    }
+    manager->LoadProfileByPath(
+        manager->user_data_dir().Append(
+            base::FilePath::FromUTF8Unsafe(directory)),
+        /*incognito=*/false,
+        base::BindOnce(&WelcomeMessageHandler::FinishPairedBookmarkTarget,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(offer_id),
+                       std::move(choice)));
+  }
+
+  void FinishPairedBookmarkTarget(content::WeakDocumentPtr document,
+                                  base::Value callback_id,
+                                  std::string offer_id,
+                                  std::optional<std::string> choice,
+                                  Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    const auto route = edge::GetSyncPipeAccess();
+    const auto scoped = IsCurrentPairedOffer(*owner, offer_id) && route &&
+                                SamePairedAccess(*route, *paired_offer_access_)
+                            ? ResolvePairedBookmarkTarget(
+                                  *owner, *paired_offer_, *paired_offer_access_)
+                            : std::nullopt;
+    if (!target || !scoped || !IsRegularProfile(target) ||
+        target->GetPath().BaseName().AsUTF8Unsafe() != scoped->directory ||
+        !verified_paired_key_) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set changed.");
+      return;
+    }
+
+    auto& prefs = *target->GetPrefs();
+    const auto desired = sync::ReadSyncSettings(prefs);
+    const auto& pending = prefs.GetDict(sync::kPairedBookmarkJoinPref);
+    auto same_pipe = [&](const std::optional<sync::SyncSettings>& settings) {
+      return settings && settings->route == sync::SyncRoute::kPipe &&
+             settings->sync_profile_id == scoped->sync_id;
+    };
+    const auto active = sync::ActiveSyncSettings(*target);
+    if (prefs.IsManagedPreference(syncer::prefs::kEnableLocalSyncBackend) ||
+        (!pending.empty() && pending != scoped->pending) ||
+        (pending.empty() &&
+         (desired || active ||
+          prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend))) ||
+        (desired && !same_pipe(desired)) || (active && !same_pipe(active))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_already_configured",
+                 "This sign-in set already has a sync configuration. Review it "
+                 "in Settings.");
+      return;
+    }
+    if (!choice) {
+      paired_offer_pending_ = false;
+      if (pending.empty() || !same_pipe(desired) || active) {
+        ReplyError(callback_id, "sync_unavailable",
+                   "Sync does not need a restart.");
+        return;
+      }
+      owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+      ResolveJavascriptCallback(
+          callback_id, base::DictValue().Set("ok", true).Set("value", true));
+      chrome::AttemptRestart();
+      return;
+    }
+
+    if (pending.empty()) {
+      auto* local_state = g_browser_process->local_state();
+      if (scoped->personal &&
+          !local_state->GetDict(prefs::kMagicanWorkspaceProfiles)
+               .contains(scoped->mapping_key)) {
+        ScopedDictPrefUpdate mappings(local_state,
+                                      prefs::kMagicanWorkspaceProfiles);
+        mappings->Set(scoped->mapping_key, scoped->directory);
+      }
+      prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped->pending.Clone());
+    }
+    if (!same_pipe(active)) {
+      prefs.SetString(sync::kSyncProfileIdPref, scoped->sync_id);
+      prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+      prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
+      // Resume after a normal relaunch even if the owner defers Restart.
+      owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+      paired_offer_pending_ = false;
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", "restart_required"));
+      return;
+    }
+
+    sync::InstallVerifiedPairedSyncKey(
+        *target, scoped->sync_id, *verified_paired_key_,
+        base::BindOnce(&WelcomeMessageHandler::StagePairedBookmarks,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(offer_id),
+                       target->GetWeakPtr(), scoped->pending.Clone(),
+                       scoped->sync_id,
+                       *choice == "replace" ? sync::BookmarkJoinChoice::kReplace
+                                            : sync::BookmarkJoinChoice::kKeep));
+  }
+
+  void StagePairedBookmarks(content::WeakDocumentPtr document,
+                            base::Value callback_id,
+                            std::string offer_id,
+                            base::WeakPtr<Profile> target,
+                            base::DictValue expected,
+                            std::string sync_id,
+                            sync::BookmarkJoinChoice choice,
+                            bool key_installed) {
+    if (!key_installed || !target ||
+        !PairedBookmarkScopeCurrent(document, offer_id, *target, expected)) {
+      paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                               web_ui()->GetWebContents())) {
+        ReplyError(callback_id, "sync_unavailable",
+                   "The sync key could not be installed.");
+      }
+      return;
+    }
+
+    auto guard = base::BindRepeating(
+        [](base::WeakPtr<WelcomeMessageHandler> handler,
+           content::WeakDocumentPtr document, std::string_view id,
+           base::WeakPtr<Profile> target, const base::DictValue& expected) {
+          return handler && target &&
+                 handler->PairedBookmarkScopeCurrent(document, id, *target,
+                                                     expected);
+        },
+        paired_bookmark_weak_factory_.GetWeakPtr(), document, offer_id, target,
+        expected.Clone());
+    paired_bookmark_deadline_.Start(
+        FROM_HERE, base::Minutes(2),
+        base::BindOnce(&WelcomeMessageHandler::FinishPairedBookmarks,
+                       weak_factory_.GetWeakPtr(), document,
+                       callback_id.Clone(),
+                       sync::BookmarkJoinOutcome::kUnavailable));
+
+    sync::StageBookmarkJoin(
+        *target, std::move(sync_id), choice, std::move(guard),
+        base::BindOnce(
+            [](base::WeakPtr<WelcomeMessageHandler> handler,
+               base::WeakPtr<Profile> target) {
+              if (handler && target) {
+                handler->staged_bookmark_profile_ = target;
+                sync::AllowStagedBookmarkSync(*target, true);
+              }
+            },
+            paired_bookmark_weak_factory_.GetWeakPtr(), target),
+        base::BindOnce(
+            [](base::WeakPtr<WelcomeMessageHandler> handler,
+               content::WeakDocumentPtr document, base::Value callback_id,
+               base::WeakPtr<Profile> target, base::DictValue expected,
+               sync::BookmarkJoinOutcome outcome) {
+              if (handler) {
+                handler->paired_bookmark_deadline_.Stop();
+              }
+              // The processor callback may be on its initial-merge stack.
+              base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+                  FROM_HERE,
+                  base::BindOnce(
+                      [](base::WeakPtr<WelcomeMessageHandler> handler,
+                         content::WeakDocumentPtr document,
+                         base::Value callback_id, base::WeakPtr<Profile> target,
+                         base::DictValue expected,
+                         sync::BookmarkJoinOutcome outcome) {
+                        if (outcome == sync::BookmarkJoinOutcome::kApplied &&
+                            target &&
+                            target->GetPrefs()->GetDict(
+                                sync::kPairedBookmarkJoinPref) == expected) {
+                          target->GetPrefs()->SetBoolean(
+                              sync::kSyncBookmarksPref, true);
+                          target->GetPrefs()->ClearPref(
+                              sync::kPairedBookmarkJoinPref);
+                        }
+                        if (handler) {
+                          handler->FinishPairedBookmarks(
+                              document, std::move(callback_id), outcome);
+                        }
+                      },
+                      handler, document, std::move(callback_id), target,
+                      std::move(expected), outcome));
+            },
+            paired_bookmark_weak_factory_.GetWeakPtr(), document,
+            std::move(callback_id), target, std::move(expected)));
+  }
+
+  void FinishPairedBookmarks(content::WeakDocumentPtr document,
+                             base::Value callback_id,
+                             sync::BookmarkJoinOutcome outcome) {
+    CancelPairedBookmarkAttempt();
+    paired_offer_pending_ = false;
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              web_ui()->GetWebContents())) {
+      return;
+    }
+    switch (outcome) {
+      case sync::BookmarkJoinOutcome::kWrongSet:
+        ReplyError(callback_id, "wrong_sign_in_set",
+                   "The sign-in set or pairing changed.");
+        return;
+      case sync::BookmarkJoinOutcome::kBackupFailed:
+        ReplyError(callback_id, "bookmark_backup_failed",
+                   "Could not back up this Mac’s bookmarks. Try again before "
+                   "replacing them.");
+        return;
+      case sync::BookmarkJoinOutcome::kUnreadable:
+        ReplyError(callback_id, "bookmarks_unreadable",
+                   "The synced bookmarks are missing or cannot be read.");
+        return;
+      case sync::BookmarkJoinOutcome::kTooLarge:
+        ReplyError(callback_id, "bookmark_sync_too_large",
+                   "There are too many bookmarks to sync.");
+        return;
+      case sync::BookmarkJoinOutcome::kUnavailable:
+        ReplyError(
+            callback_id, "bookmark_sync_unavailable",
+            "Bookmark sync has not finished. Check the pairing and try again.");
+        return;
+      case sync::BookmarkJoinOutcome::kApplied:
+        break;
+    }
+    verified_paired_key_.reset();
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
+  }
+
+  void HandlePairedSyncOffer(const base::Value& callback_id,
+                             const std::string* offer_id,
+                             Profile& profile,
+                             content::RenderFrameHost& frame,
+                             content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to join this Mac.");
+      return;
+    }
+    if (paired_offer_pending_) {
+      ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!access ||
+        (offer_id && (*offer_id != paired_offer_id_ || !paired_offer_ ||
+                      !paired_offer_access_ ||
+                      !SamePairedAccess(*access, *paired_offer_access_)))) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    if (offer_id && !frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Confirm in Welcome.");
+      return;
+    }
+    paired_offer_pending_ = true;
+    auto confirmed_offer =
+        offer_id ? std::optional(paired_offer_->Clone()) : std::nullopt;
+    paired_offer_.reset();
+    paired_offer_access_.reset();
+    paired_offer_id_.clear();
+    verified_paired_key_.reset();
+    auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access,
+                                std::move(confirmed_offer));
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishPairedSyncOffer,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), std::move(*access));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+    }
+  }
+
+  void FinishPairedSyncOffer(content::WeakDocumentPtr document,
+                             base::Value callback_id,
+                             edge::EdgeSyncPipeAccess requested,
+                             std::optional<base::DictValue> offer) {
+    paired_offer_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* service = edge::GetEdgeSettingsService(*profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SamePairedAccess(requested, *current) || !offer) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+      return;
+    }
+    const auto* workspace = offer->FindString("workspace_label");
+    const auto* sync_profile = offer->FindDict("profile");
+    const auto* label =
+        sync_profile ? sync_profile->FindString("label") : nullptr;
+    if (!workspace || !label) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", base::Value()));
+      return;
+    }
+    paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    auto display =
+        base::DictValue()
+            .Set("offerId", paired_offer_id_)
+            .Set("workspaceLabel", *workspace)
+            .Set("profileLabel", *label)
+            .Set("confirmed",
+                 sync_profile->FindBool("confirmed").value_or(false));
+    paired_offer_ = std::move(offer);
+    paired_offer_access_ = std::move(current);
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(display)));
   }
 
   void FinishPermissionRead(content::WeakDocumentPtr document,
@@ -1314,6 +1900,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
+  bool paired_offer_pending_ = false;
+  std::optional<base::DictValue> paired_offer_;
+  std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
+  std::string paired_offer_id_;
+  std::optional<sync::SyncKey> verified_paired_key_;
+  base::WeakPtr<Profile> staged_bookmark_profile_;
+  base::OneShotTimer paired_bookmark_deadline_;
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
@@ -1321,11 +1914,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::string join_approval_request_;
   std::optional<edge::EdgeSyncPipeAccess> join_approval_access_;
   std::unique_ptr<theme::ProfileAppearanceObservation> appearance_observation_;
+  // Invalidate both callback families before destroying the state they use.
   base::WeakPtrFactory<WelcomeMessageHandler> weak_factory_{this};
+  base::WeakPtrFactory<WelcomeMessageHandler> paired_bookmark_weak_factory_{
+      this};
 };
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
 WelcomeMessageHandler::~WelcomeMessageHandler() {
+  CancelPairedBookmarkAttempt();
   permission_document_->data.store(false);
 }
 

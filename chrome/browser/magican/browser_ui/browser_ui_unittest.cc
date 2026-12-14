@@ -8,16 +8,24 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/test/scoped_feature_list.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/navigation_throttle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
 #include "content/public/test/browser_task_environment.h"
+#include "content/public/test/mock_navigation_handle.h"
+#include "content/public/test/mock_navigation_throttle_registry.h"
+#include "content/public/test/test_renderer_host.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -55,6 +63,59 @@ GURL PackagedUrl(std::string_view path) {
 }
 
 }  // namespace
+
+TEST(MagicanBrowserUiTest, UnissuedStudioPreviewNeverServesAnAppDocument) {
+  constexpr std::string_view kPath = "/_magican/vibedev-preview/unissued";
+  EXPECT_TRUE(ResolveAssetPath(kPath.substr(1), false).empty());
+  EXPECT_TRUE(ResolveAssetPath(kPath.substr(1), true).empty());
+  EXPECT_FALSE(ReadVibeDevPreviewFrame(PackagedUrl(kPath), nullptr));
+}
+
+using VibeDevPreviewFrameTest = content::RenderViewHostTestHarness;
+
+TEST_F(VibeDevPreviewFrameTest, IssuedDocumentRequiresItsOriginalChildSlot) {
+  const ScopedChromeUntrustedAuthorityForTest authority;
+  NavigateAndCommit(PackagedUrl("/vibe?project=demo"));
+  auto* owner = main_rfh();
+  const GURL endpoint("http://localhost:5173/");
+  const auto current = base::BindRepeating([] { return true; });
+  const GURL frame_url =
+      IssueVibeDevPreviewFrame(*owner, endpoint, "demo-generation", current,
+                               current);
+  ASSERT_TRUE(frame_url.is_valid());
+  EXPECT_FALSE(ReadVibeDevPreviewFrame(frame_url, browser_context()));
+
+  content::MockNavigationHandle top_level(frame_url, owner);
+  content::MockNavigationThrottleRegistry top_registry(
+      &top_level, content::MockNavigationThrottleRegistry::RegistrationMode::kHold);
+  MaybeAddVibeDevPreviewFrameThrottle(top_registry);
+  ASSERT_EQ(top_registry.throttles().size(), 1u);
+  EXPECT_EQ(content::NavigationThrottle::CANCEL_AND_IGNORE,
+            top_registry.throttles().front()->WillStartRequest().action());
+
+  auto try_child = [&](const char* name) {
+    auto* child = content::RenderFrameHostTester::For(owner)->AppendChild(name);
+    content::MockNavigationHandle handle(frame_url, child);
+    handle.set_is_in_primary_main_frame(false);
+    handle.set_initiator_frame_token(&owner->GetFrameToken());
+    handle.set_initiator_process_id(owner->GetProcess()->GetID());
+    content::MockNavigationThrottleRegistry registry(
+        &handle, content::MockNavigationThrottleRegistry::RegistrationMode::kHold);
+    MaybeAddVibeDevPreviewFrameThrottle(registry);
+    return registry.throttles().front()->WillStartRequest().action();
+  };
+
+  EXPECT_EQ(content::NavigationThrottle::PROCEED, try_child("preview"));
+  EXPECT_EQ(content::NavigationThrottle::CANCEL_AND_IGNORE,
+            try_child("copy"));
+  const auto response = ReadVibeDevPreviewFrame(frame_url, browser_context());
+  ASSERT_TRUE(response);
+  EXPECT_TRUE(response->body.contains("credentialless"));
+  EXPECT_TRUE(response->content_security_policy.contains(
+      "frame-src http://localhost:5173;"));
+  EXPECT_TRUE(response->content_security_policy.contains(
+      "frame-ancestors chrome-untrusted://magican-app;"));
+}
 
 TEST(MagicanBrowserUiTest, EverydayMagicFrameRoutesNeverFallBackToSpa) {
   for (const auto path : {"everyday-magic/made-frame",
