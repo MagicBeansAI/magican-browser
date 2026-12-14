@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,7 @@ enum class SpendConfirmationKeyError {
   kUnavailable,
   kKeyChanged,
   kChallengeExpired,
+  kChallengeMismatch,
   kRefused,
 };
 
@@ -37,16 +39,38 @@ struct SpendConfirmationPublicKey {
 base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError>
 EnrollSpendConfirmationKeyForThisMac();
 
-// The caller must already have checked the native gesture, owner scope, and
-// exact engine challenge. It supplies locally formatted amount and currency
-// in the authentication reason. The key does not accept password or Watch
-// authentication, and the signature (DER ECDSA P-256 SHA-256) never goes to
-// the renderer.
+// The browser obtains these from the admitted owner, the enrolled key, and
+// the particular approval presented for review. They are not renderer inputs.
+struct SpendConfirmationBinding {
+  std::string_view principal;
+  std::string_view workspace;
+  std::string_view device_id;
+  std::string_view enrolled_key_id;
+  std::string_view approval_id;
+  std::string_view plan_hash;
+  std::string_view step_id;
+  std::optional<std::string_view> execution_id;
+  std::optional<std::string_view> capture_id;
+  uint64_t reviewed_amount_minor;
+  std::string_view reviewed_currency;
+  base::Time expires_at;
+};
+
+namespace internal {
+// Verifies the binding and derives the prompt without using the Keychain.
+base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
+    base::span<const uint8_t> challenge,
+    const SpendConfirmationBinding& binding,
+    base::Time now);
+}  // namespace internal
+
+// Call only for a current native gesture on the admitted owner transport. The
+// signer checks the canonical challenge against the reviewed approval and
+// derives the Touch ID copy from those exact signed terms. Its DER ECDSA
+// signature stays on the native transport.
 base::expected<std::vector<uint8_t>, SpendConfirmationKeyError>
-SignSpendConfirmationForThisMac(std::string_view enrolled_key_id,
-                                base::span<const uint8_t> challenge,
-                                std::string_view authentication_reason,
-                                base::Time expires_at);
+SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
+                                const SpendConfirmationBinding& binding);
 
 }  // namespace magican::apps_owner
 
