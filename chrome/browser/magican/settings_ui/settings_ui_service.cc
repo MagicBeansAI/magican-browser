@@ -2022,7 +2022,6 @@ struct LocalWorkspaceSyncProfile {
 std::optional<LocalWorkspaceSyncProfile> ParseLocalSyncProfile(
     const std::optional<credential::InboundHttp>& reply,
     std::string_view sign_in_set,
-    std::string_view generation,
     const std::string& profile_id) {
   if (!reply || reply->status != 200) {
     return std::nullopt;
@@ -2303,8 +2302,7 @@ std::optional<startup::WorkspaceRoster> VerifyPersonalSyncTabs(
   }
   auto status =
       ParseLocalSyncProfile(startup::ReadPersonalWorkspaceSyncStatus(*roster),
-                            roster->rows.front().sign_in_set,
-                            roster->rows.front().generation, profile_id);
+                            roster->rows.front().sign_in_set, profile_id);
   if (!status || !status->tabs_binding_matches) {
     return std::nullopt;
   }
@@ -2821,9 +2819,10 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
-                 std::string set, std::string id, uint64_t endpoint_generation,
-                 bool read, bool open_tabs, std::optional<bool> memory_choice,
-                 base::DictValue change, SettingsReply reply,
+                 std::string workspace_id, std::string set, std::string id,
+                 uint64_t endpoint_generation, bool read, bool open_tabs,
+                 std::optional<bool> memory_choice, base::DictValue change,
+                 SettingsReply reply,
                  std::optional<LocalWorkspaceSyncProfile> local_profile) {
                 --Pending().normal;
                 auto* frame = document.AsRenderFrameHostIfValid();
@@ -2918,7 +2917,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                            std::move(target_session), id,
                                            std::move(binding), choice);
                               },
-                              session, row->id, id, binding->Clone(),
+                              session, workspace_id, id, binding->Clone(),
                               *memory_choice),
                           base::BindOnce(&FinishWorkspaceHistoryMemory,
                                          document, session,
@@ -2999,7 +2998,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                 }
                 std::move(reply).Run(base::DictValue().Set("ok", true));
               },
-              frame.GetWeakDocumentPtr(), session, *set, *id,
+              frame.GetWeakDocumentPtr(), session, row->id, *set, *id,
               endpoint_generation, read, open_tabs,
               memory_write ? enabled : std::nullopt,
               std::move(change), std::move(replies.first)))) {
