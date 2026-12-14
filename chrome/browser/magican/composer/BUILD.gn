@@ -61,7 +61,16 @@ source_set("composer") {
     ]
   }
   if (is_linux) {
-    deps += [ "//chrome/browser/ui:browser_init_state" ]
+    sources += [
+      "linux_studio_pin.cc",
+      "linux_studio_pin.h",
+    ]
+    deps += [
+      "//chrome/browser/magican/credential",
+      "//chrome/browser/magican/settings:core",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui:browser_tabstrip",
+    ]
   }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
