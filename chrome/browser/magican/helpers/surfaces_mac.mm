@@ -457,6 +457,7 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 void UpdateNeedsYouNotification(bool pending);
+void RetryUndeliveredNeedsYouNotification(NSString* attempt);
 bool QueueNotchAnswer(NSDictionary* args,
                       bool from_system_notification = false);
 void ClearNotchPublisher(bool retire_document = false);
@@ -3991,10 +3992,13 @@ void NoteAssistMenuOpen(bool open);
 @interface MagicanNeedsYouNotification
     : NSObject <UNUserNotificationCenterDelegate>
 - (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue;
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue;
 @end
 
 @implementation MagicanNeedsYouNotification {
   NSString* _identifier;
+  NSString* _attempt;
   std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget> _target;
 }
 
@@ -4034,6 +4038,7 @@ void NoteAssistMenuOpen(bool open);
     return;
   }
   _target = std::move(target);
+  _attempt = nil;
   UNUserNotificationCenter* center =
       UNUserNotificationCenter.currentNotificationCenter;
   NSString* previous = _identifier;
@@ -4064,6 +4069,18 @@ void NoteAssistMenuOpen(bool open);
                         completionHandler:afterAuthorization];
 }
 
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue {
+  if (!queue || ![_attempt isEqualToString:attempt] || !_target ||
+      queue->SelectNotificationTarget(_target) != _target) {
+    return;
+  }
+  // Use a new OS identifier for the same pending item. The old click can
+  // never be reused, and a later snapshot cannot retarget this retry.
+  _target.reset();
+  [self updateFromQueue:queue];
+}
+
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
        willPresentNotification:(UNNotification*)notification
          withCompletionHandler:
@@ -4088,15 +4105,19 @@ void NoteAssistMenuOpen(bool open);
       const auto& target = *self->_target;
       self->_identifier = nil;
       [self removeRequest:identifier center:center];
-      magican::helpers::QueueNotchAnswer(
-          @{
-            @"id" : base::SysUTF8ToNSString(target.id),
-            @"correlationId" : base::SysUTF8ToNSString(target.correlation),
-            @"kind" : @"open",
-            @"attempt" : base::SysUTF8ToNSString(
-                base::Uuid::GenerateRandomV4().AsLowercaseString())
-          },
-          /*from_system_notification=*/true);
+      NSString* attempt = base::SysUTF8ToNSString(
+          base::Uuid::GenerateRandomV4().AsLowercaseString());
+      self->_attempt = attempt;
+      if (!magican::helpers::QueueNotchAnswer(
+              @{
+                @"id" : base::SysUTF8ToNSString(target.id),
+                @"correlationId" : base::SysUTF8ToNSString(target.correlation),
+                @"kind" : @"open",
+                @"attempt" : attempt
+              },
+              /*from_system_notification=*/true)) {
+        magican::helpers::RetryUndeliveredNeedsYouNotification(attempt);
+      }
     }
     completionHandler();
   });
@@ -4117,10 +4138,21 @@ NotchAnswerQueue& NotchAnswers() {
   return *queue;
 }
 
-void UpdateNeedsYouNotification(bool pending) {
+MagicanNeedsYouNotification* NeedsYouNotification() {
   static MagicanNeedsYouNotification* notification =
       [[MagicanNeedsYouNotification alloc] init];
-  [notification updateFromQueue:pending ? &NotchAnswers() : nullptr];
+  return notification;
+}
+
+void UpdateNeedsYouNotification(bool pending) {
+  [NeedsYouNotification() updateFromQueue:pending ? &NotchAnswers() : nullptr];
+}
+
+void RetryUndeliveredNeedsYouNotification(NSString* attempt) {
+  MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+  if ([publisher canDeliverNeedsYouNotification]) {
+    [NeedsYouNotification() retryUndeliveredAttempt:attempt queue:&NotchAnswers()];
+  }
 }
 
 NSArray* __strong& PublishedNotchRuns() {
@@ -4197,6 +4229,7 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
     case NotchAnswerQueue::Expiry::kNone:
       break;
     case NotchAnswerQueue::Expiry::kUndelivered:
+      RetryUndeliveredNeedsYouNotification(attempt);
       ReportNotchAnswer(item, attempt, NO,
                         @"Attention did not respond. Try again.");
       break;
