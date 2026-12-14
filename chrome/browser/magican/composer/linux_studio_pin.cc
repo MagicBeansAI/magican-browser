@@ -188,6 +188,7 @@ std::optional<base::DictValue> ReadStudioEndpoint(
 struct LinuxPreviewProof {
   GURL origin;
   base::Uuid generation;
+  base::Uuid listener_instance;
   LinuxEngineListener engine;
   std::set<std::string> sockets;
   bool operator==(const LinuxPreviewProof&) const = default;
@@ -216,22 +217,27 @@ std::optional<LinuxPreviewProof> ReadProjectPreview(
       listener ? listener->FindString("project_id") : nullptr;
   const auto* generation_text =
       listener ? listener->FindString("generation") : nullptr;
+  const auto* listener_instance_text =
+      listener ? listener->FindString("listener_instance") : nullptr;
   const auto* inodes = listener ? listener->FindList("socket_inodes") : nullptr;
   const auto* local_url = response->FindString("local_url");
   const auto port = response->FindInt("port");
   if (!origin || !listener_project || *listener_project != project ||
-      !generation_text || !inodes || inodes->empty() || inodes->size() > 16 ||
+      !generation_text || !listener_instance_text || !inodes ||
+      inodes->empty() || inodes->size() > 16 ||
       !local_url || !port || *port <= 0 || *port > 65535 ||
       *port == engine_port) {
     return std::nullopt;
   }
   const GURL endpoint(*origin);
   const auto generation = base::Uuid::ParseLowercase(*generation_text);
+  const auto listener_instance =
+      base::Uuid::ParseLowercase(*listener_instance_text);
   if (!endpoint.SchemeIsHTTPOrHTTPS() || endpoint.host() != "localhost" ||
       endpoint.EffectiveIntPort() != *port || endpoint.path() != "/" ||
       endpoint.has_query() || endpoint.has_ref() || endpoint.has_username() ||
       endpoint.has_password() || GURL(*local_url) != endpoint ||
-      !generation.is_valid()) {
+      !generation.is_valid() || !listener_instance.is_valid()) {
     return std::nullopt;
   }
   std::set<std::string> sockets;
@@ -248,7 +254,8 @@ std::optional<LinuxPreviewProof> ReadProjectPreview(
       ReadLinuxStudioAdmission() != admission) {
     return std::nullopt;
   }
-  return LinuxPreviewProof{endpoint, generation, *engine, std::move(sockets)};
+  return LinuxPreviewProof{endpoint, generation, listener_instance, *engine,
+                           std::move(sockets)};
 }
 
 class LinuxPreviewRequest
@@ -499,6 +506,7 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                     *frame, preview->origin,
                     base::StrCat(
                         {project, "/", preview->generation.AsLowercaseString(),
+                         "/", preview->listener_instance.AsLowercaseString(),
                          "/", base::NumberToString(preview->engine.process_id),
                          "/", base::JoinString(sockets, ",")}),
                     std::move(current),
