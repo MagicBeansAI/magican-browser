@@ -14,8 +14,10 @@
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
+#include "base/mac/mac_util.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/ui/views/frame/glass_frame_service.h"
 #include "chrome/test/base/interactive_test_utils.h"
 #endif
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
@@ -261,9 +263,18 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
                      browser_view()->side_panel()->GetBoundsInScreen());
   }
 
- private:
+ protected:
   base::test::ScopedFeatureList feature_list_;
 };
+
+#if BUILDFLAG(IS_MAC)
+class LeftLoomGlassBrowserTest : public LeftLoomBrowserTest {
+ public:
+  LeftLoomGlassBrowserTest() {
+    feature_list_.InitAndEnableFeature(features::kGlassFrame);
+  }
+};
+#endif
 
 #if BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
@@ -515,10 +526,11 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
 }
 
 #if BUILDFLAG(IS_MAC)
-IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+IN_PROC_BROWSER_TEST_F(LeftLoomGlassBrowserTest,
                        PageCardCornersMatchLoomRailInGlassMode) {
-  base::test::ScopedFeatureList glass_features;
-  glass_features.InitAndEnableFeature(features::kGlassFrame);
+  if (base::mac::MacOSMajorVersion() < 26 || !features::IsGlassFrameEnabled()) {
+    GTEST_SKIP() << "Glass frame requires macOS 26 or later.";
+  }
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
@@ -526,6 +538,9 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  auto* glass = GlassFrameService::GetInstance();
+  ASSERT_TRUE(glass);
+  ASSERT_TRUE(glass->IsBrowserWindowEligible(browser()));
   RunScheduledLayouts();
   const auto* loom_chrome =
       loom()->background()->AsA<CustomCornersBackground>();
