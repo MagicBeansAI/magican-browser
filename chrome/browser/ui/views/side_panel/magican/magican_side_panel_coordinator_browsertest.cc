@@ -30,6 +30,8 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "content/public/browser/page_navigator.h"
+#include "content/public/common/referrer.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
@@ -42,6 +44,7 @@
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -116,6 +119,32 @@ class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList features_;
 };
+
+// A profile may own several windows. A refused packaged Chat navigation must
+// use the initiating window rather than whichever profile window is active.
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       PackagedChatHandoffStaysInInitiatingWindow) {
+  OpenPanel();
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  auto* other = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(other);
+  const int other_count = other->tab_strip_model()->count();
+  ui_test_utils::TabAddedWaiter waiter(browser());
+  const GURL destination(
+      "chrome-untrusted://magican-app/t/example/chat?session=one#focus");
+  content::OpenURLParams params(destination, content::Referrer(),
+                                WindowOpenDisposition::kNewForegroundTab,
+                                ui::PAGE_TRANSITION_LINK,
+                                /*is_renderer_initiated=*/true);
+  params.user_gesture = true;
+  coordinator->HandleOpenURLFromTab(panel(), params);
+  auto* opened = waiter.Wait();
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(destination, opened->GetLastCommittedURL());
+  EXPECT_EQ(other_count, other->tab_strip_model()->count());
+}
 
 IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
                        EarThrottlesChildNavigationsWithUrlLoader) {

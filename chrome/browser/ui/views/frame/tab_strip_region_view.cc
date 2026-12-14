@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/compositor/layer.h"
 
 int TabStripRegionView::MagicanDeckHeightAt(base::TimeTicks now) const {
   if (magican_deck_duration_.is_zero()) {
@@ -22,6 +23,28 @@ int TabStripRegionView::MagicanDeckHeightAt(base::TimeTicks now) const {
 
 int TabStripRegionView::MagicanUpperDeckHeight(int available_width) {
   return 0;
+}
+
+void TabStripRegionView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  views::AccessiblePaneView::OnBoundsChanged(previous_bounds);
+  UpdateMagicanDeckClip();
+}
+
+void TabStripRegionView::UpdateMagicanDeckClip() {
+  if (magican_deck_original_clip_ && layer()) {
+    // Grow over the page below the region's committed height; the page only
+    // moves when the final height is committed once at the end.
+    layer()->SetClipRect(gfx::Rect(
+        0, 0, width(),
+        height() + std::max(0, magican_deck_painted_ - magican_deck_committed_)));
+  }
+}
+
+void TabStripRegionView::RestoreMagicanDeckClip() {
+  if (magican_deck_original_clip_ && layer()) {
+    layer()->SetClipRect(*magican_deck_original_clip_);
+  }
+  magican_deck_original_clip_.reset();
 }
 
 int TabStripRegionView::AnimateMagicanUpperDeckHeight(
@@ -43,6 +66,13 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
     magican_deck_duration_ = duration;
     magican_deck_started_ = now;
     if (duration.is_positive()) {
+      if (!layer()) {
+        SetPaintToLayer();
+        layer()->SetFillsBoundsOpaquely(false);
+      }
+      if (!magican_deck_original_clip_) {
+        magican_deck_original_clip_ = layer()->GetTargetClipRect();
+      }
       magican_deck_timer_.Start(
           FROM_HERE, base::Milliseconds(16),
           base::BindRepeating(
@@ -50,15 +80,32 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
                 if (base::TimeTicks::Now() - region->magican_deck_started_ >=
                     region->magican_deck_duration_) {
                   region->magican_deck_timer_.Stop();
+                  region->magican_deck_committed_ =
+                      region->magican_deck_target_;
+                  region->magican_deck_painted_ =
+                      region->magican_deck_target_;
+                  region->RestoreMagicanDeckClip();
+                  // One layout commit at the end of the handoff.
+                  region->InvalidateLayout();
+                  return;
                 }
-                region->InvalidateLayout();
+                region->magican_deck_painted_ = region->MagicanDeckHeightAt(
+                    base::TimeTicks::Now());
+                region->UpdateMagicanDeckClip();
+                // Re-layout only this region's tab strip over the page.
+                region->DeprecatedLayoutImmediately();
               },
               base::Unretained(this)));
     } else {
       magican_deck_timer_.Stop();
+      magican_deck_committed_ = target;
+      magican_deck_painted_ = target;
+      RestoreMagicanDeckClip();
     }
   }
-  return MagicanDeckHeightAt(now);
+  magican_deck_painted_ = MagicanDeckHeightAt(now);
+  UpdateMagicanDeckClip();
+  return magican_deck_painted_;
 }
 
 BEGIN_METADATA(TabStripRegionView)

@@ -211,26 +211,61 @@ void LeftLoomCoordinator::UpdatePageBudget(int available_width,
 
 int LeftLoomCoordinator::ReservedWidth(int width_after_tabs_and_side_panel,
                                        int minimum_page_width) const {
+  last_available_width_ = width_after_tabs_and_side_panel;
+  last_minimum_page_width_ = minimum_page_width;
+  const int target = TargetDockWidth(width_after_tabs_and_side_panel,
+                                     minimum_page_width);
+  if (target == 0) {
+    return 0;
+  }
+  // While a fold plays, the rail paints narrower over the rail's old slot;
+  // the page widens once when the handoff commits.
+  if (fold_commit_pending_ && target <= kFoldedWidth) {
+    const int admissible = width_after_tabs_and_side_panel -
+                           std::max(minimum_page_width, kPreferredPageWidth);
+    return std::clamp(dock_start_width_, kFoldedWidth,
+                      std::max(kFoldedWidth, admissible));
+  }
+  return target;
+}
+
+int LeftLoomCoordinator::TargetDockWidth(
+    int width_after_tabs_and_side_panel,
+    int minimum_page_width) const {
   if ((!loom_available_ && !loom_loading_) ||
       width_after_tabs_and_side_panel - minimum_page_width < kFoldedWidth) {
     return 0;
   }
-  if (loom_loading_) {
+  if (loom_loading_ || thread_on_left_) {
     return kFoldedWidth;
   }
-  if (thread_on_left_) {
-    return kFoldedWidth;
-  }
-
   const int available = width_after_tabs_and_side_panel -
                         std::max(minimum_page_width, kPreferredPageWidth);
-  const int dock_width = IsLoomDocked() && available >= kMaxOpenWidth
-                             ? preferred_width_
-                             : kFoldedWidth;
+  return IsLoomDocked() && available >= kMaxOpenWidth ? preferred_width_
+                                                      : kFoldedWidth;
+}
+
+int LeftLoomCoordinator::PaintedDockWidth(
+    int width_after_tabs_and_side_panel,
+    int minimum_page_width) const {
+  const int target = TargetDockWidth(width_after_tabs_and_side_panel,
+                                     minimum_page_width);
+  if (target == 0) {
+    return 0;
+  }
+  const int available = width_after_tabs_and_side_panel -
+                        std::max(minimum_page_width, kPreferredPageWidth);
   const int animated = static_cast<int>(
       std::lround(std::lerp(static_cast<double>(dock_start_width_),
-                            static_cast<double>(dock_width), dock_progress_)));
+                            static_cast<double>(target), dock_progress_)));
   return std::clamp(animated, kFoldedWidth, std::max(kFoldedWidth, available));
+}
+
+int LeftLoomCoordinator::PaintedDockWidth() const {
+  if (last_available_width_ == 0) {
+    return ReservedWidth(0, 0);
+  }
+  return PaintedDockWidth(last_available_width_, last_minimum_page_width_);
 }
 
 int LeftLoomCoordinator::PaintedWidth(int reserved_width,

@@ -153,6 +153,11 @@ active recording (not paused state) and keeps its slot beside a competing
 driver, while the native capture strip and Ear notifier reflect the same
 `EmTabHelper` state.
 
+The horizontal tab deck borrows the compositor clip only while its height
+animates and restores the previous clip before the final page layout. A
+deferred Loom fold keeps its old reservation only within the current page
+budget, including after a window resize or a change to the other rail.
+
 The Personal Tutor Draw cue in a signed Workspace is presented by that
 window's Composer document. Each sample verifies the same live Workspace
 grant, tab and document. The cue remains a visual Stage lesson and has no
