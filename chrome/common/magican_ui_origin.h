@@ -40,6 +40,30 @@ inline bool PackagedMagicanFloorOwnsChat(const GURL& origin) {
 #endif
 }
 
+// The development UI serves the same unified surface over HTTP(S) from the
+// loopback hostnames: an explicit --magican-ui-dev-url/--magican-ui-origin
+// override, or the engine origin where the packaged UI is unavailable. The
+// check is host-level; path, query and ref belong to the document, not the
+// host. IsValidMagicanUiOrigin() constrains those further for overrides.
+inline bool IsMagicanDevUiUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIsHTTPOrHTTPS() &&
+         (url.host() == "127.0.0.1" || url.host() == "localhost") &&
+         url.EffectiveIntPort() > 0 && !url.has_username() &&
+         !url.has_password();
+}
+
+// Chat belongs to the Composer floor on every host the bar reaches: the
+// packaged app and the development origin. Where the bar is switched off
+// (or the platform has no bar), the legacy panel chat remains.
+inline bool MagicanFloorOwnsChat(const GURL& url) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return base::FeatureList::IsEnabled(features::kMagicanComposerBar) &&
+         (IsPackagedMagicanUiUrl(url) || IsMagicanDevUiUrl(url));
+#else
+  return false;
+#endif
+}
+
 // The Magican display alias and UI policy accept an explicit HTTP(S) origin
 // on these two hostnames. Callers decide whether an absent override falls
 // back to the display alias or to the selected engine.

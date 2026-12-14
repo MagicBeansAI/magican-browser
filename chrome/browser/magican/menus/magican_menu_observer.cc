@@ -15,6 +15,7 @@
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/magican/common/brand_mark.h"
 #include "chrome/browser/magican/menus/assist_payloads.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
 #include "chrome/browser/profiles/profile.h"
@@ -76,7 +77,8 @@ bool NeedsEngine(const ContextMenuLayout& layout) {
   }
   for (const ContextMenuRow row : layout.submenu) {
     if (row != ContextMenuRow::kSeparator &&
-        row != ContextMenuRow::kEverydayMagic) {
+        row != ContextMenuRow::kEverydayMagic &&
+        row != ContextMenuRow::kDrawOverlay) {
       return true;
     }
   }
@@ -107,6 +109,8 @@ int StringIdFor(ContextMenuRow row) {
       return IDS_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE;
     case ContextMenuRow::kEverydayMagic:
       return IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC;
+    case ContextMenuRow::kDrawOverlay:
+      return IDS_CONTENT_CONTEXT_MAGICAN_DRAW;
     case ContextMenuRow::kSeparator:
       return 0;
   }
@@ -136,6 +140,8 @@ int CommandIdFor(ContextMenuRow row) {
       return IDC_CONTENT_CONTEXT_MAGICAN_SUMMARIZE_PAGE;
     case ContextMenuRow::kEverydayMagic:
       return IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC;
+    case ContextMenuRow::kDrawOverlay:
+      return IDC_CONTENT_CONTEXT_MAGICAN_DRAW;
     case ContextMenuRow::kSeparator:
       return 0;
   }
@@ -164,6 +170,9 @@ ui::ImageModel ActionIconFor(ContextMenuRow row) {
     case ContextMenuRow::kSavePageDrop:
     case ContextMenuRow::kSaveToNotes:
       icon = &vector_icons::kStickyNote2Icon;
+      break;
+    case ContextMenuRow::kDrawOverlay:
+      icon = &vector_icons::kHandGestureIcon;
       break;
     case ContextMenuRow::kMore:
       icon = &vector_icons::kArrowRightAltIcon;
@@ -230,6 +239,18 @@ const char* WritingActionId(int command_id) {
 
 bool EverydayMagicRowVisible(content::BrowserContext* context) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  return UsableProfile(context);
+#else
+  (void)context;
+  return false;
+#endif
+}
+
+bool DrawOverlayRowVisible(content::BrowserContext* context) {
+  // The overlay is the signed helper's draw panel, so the row is macOS-only.
+  // The gateway call carries no page or selection context, so the row needs
+  // no engine and no admission: it shows whenever the menu does.
+#if BUILDFLAG(IS_MAC)
   return UsableProfile(context);
 #else
   (void)context;
@@ -549,7 +570,7 @@ void MagicanMenuObserver::InitMenu(const content::ContextMenuParams& params) {
 #endif
   const ContextMenuLayout layout = LayoutContextMenu(
       params, EverydayMagicRowVisible(proxy_->GetBrowserContext()),
-      show_page_drop);
+      show_page_drop, DrawOverlayRowVisible(proxy_->GetBrowserContext()));
   if (!layout.top_level_ask && layout.submenu.empty()) {
     return;
   }
@@ -611,6 +632,7 @@ bool MagicanMenuObserver::IsCommandIdSupported(int command_id) {
     case IDC_CONTENT_CONTEXT_MAGICAN_REPLY:
     case IDC_CONTENT_CONTEXT_MAGICAN_MORE:
     case IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC:
+    case IDC_CONTENT_CONTEXT_MAGICAN_DRAW:
       return true;
     default:
       return false;
@@ -634,6 +656,9 @@ bool MagicanMenuObserver::IsCommandIdEnabled(int command_id) {
   if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
     return EverydayMagicItemEnabled(proxy_->GetBrowserContext());
   }
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_DRAW) {
+    return DrawOverlayRowVisible(proxy_->GetBrowserContext());
+  }
   return actions_enabled_;
 }
 
@@ -650,7 +675,8 @@ std::vector<int> MarkEngineActionsEnabled(ui::SimpleMenuModel& model,
     }
     const int command_id = model.GetCommandIdAt(index);
     if (command_id == 0 ||
-        command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {
+        command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC ||
+        command_id == IDC_CONTENT_CONTEXT_MAGICAN_DRAW) {
       continue;
     }
     model.SetEnabledAt(index, enabled);
@@ -663,7 +689,17 @@ void MagicanMenuObserver::ExecuteCommand(int command_id) {
   if (command_id == IDC_CONTENT_CONTEXT_MAGICAN) {
     return;
   }
-  if (!params_ || !ShouldShow(proxy_->GetBrowserContext())) {
+  if (!ShouldShow(proxy_->GetBrowserContext())) {
+    return;
+  }
+  // The Draw open is a local loopback call with no page or selection
+  // context, so it runs without the engine click fields (params_): a menu
+  // whose only row is Draw never fills them.
+  if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_DRAW) {
+    PostDrawOverlayOpen();
+    return;
+  }
+  if (!params_) {
     return;
   }
   if (command_id == IDC_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC) {

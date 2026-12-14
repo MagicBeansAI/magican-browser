@@ -39,8 +39,29 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
   (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch) => {
+    if (globalThis.location.protocol === 'chrome-untrusted:' &&
+        globalThis.location.hostname === 'magican-app' &&
+        globalThis.location.pathname === '/tape-keep-sheet') {
+      return Object.freeze({
+        attachTapeKeepSheet: () => invoke('attachTapeKeepSheet', {})
+          .then(reply => reply.ok ? reply.channel : null),
+      });
+    }
+    const tapeKeepSheet = workspaceCandidate ? Object.freeze({
+      begin: (ticket, task, execution) =>
+        invoke('beginTapeSheet', {ticket, task, execution}).then(reply => reply.ok === true),
+      present: (ticket, task, execution) =>
+        invoke('presentTapeSheet', {ticket, task, execution})
+          .then(reply => reply.ok ? reply.channel : null),
+      waitForClose: (ticket, task, execution) =>
+        invoke('waitForTapeSheetClose', {ticket, task, execution}).then(() => {}),
+      end: (ticket, task, execution) =>
+        invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
+    }) : null;
     if (workspaceIdentityOnly) {
-      return Object.freeze({workspaceIdentity: () => invoke('workspaceIdentity', {})});
+      const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
+      return Object.freeze(host);
     }
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
     if (voiceOnly) {
@@ -80,6 +101,7 @@ constexpr char kCreateBridge[] = R"js(
       });
     }
     function withStartup(host) {
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
       if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;

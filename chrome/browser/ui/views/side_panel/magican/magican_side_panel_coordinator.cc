@@ -375,7 +375,7 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       IsLegacyThreadDocumentPath(path)) {
     return false;
   }
-  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+  if (chrome::MagicanFloorOwnsChat(ui_origin) &&
       (IsPanelChatRoute(path) || IsPanelSearchRoute(url))) {
     return false;
   }
@@ -960,7 +960,7 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() {
 
 // static
 bool MagicanSidePanelCoordinator::UsesFloorChat() {
-  return chrome::PackagedMagicanFloorOwnsChat(GetUiOrigin());
+  return chrome::MagicanFloorOwnsChat(GetUiOrigin());
 }
 
 GURL MagicanSidePanelCoordinator::LoomUrl() const {

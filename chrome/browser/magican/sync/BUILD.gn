@@ -39,6 +39,8 @@ source_set("sync") {
   sources = [
     "magican_history_batcher.cc",
     "magican_history_batcher.h",
+    "magican_sync_cycle_reporter.cc",
+    "magican_sync_cycle_reporter.h",
     "magican_sync_hub.cc",
     "magican_sync_hub.h",
     "magican_sync_nudge.cc",
@@ -111,6 +113,7 @@ source_set("key") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "magican_sync_cycle_reporter_unittest.cc",
     "magican_sync_endpoint_unittest.cc",
     "magican_sync_key_unittest.cc",
     "magican_sync_prefs_unittest.cc",
@@ -119,8 +122,10 @@ source_set("unit_tests") {
     ":endpoint",
     ":key",
     ":prefs",
-    "//chrome/browser/magican/theme:palette",
+    ":sync",
     "//base",
+    "//base/test:test_support",
+    "//chrome/browser/magican/theme:palette",
     "//components/pref_registry",
     "//components/sync_preferences:test_support",
     "//testing/gtest",

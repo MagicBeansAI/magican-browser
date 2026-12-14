@@ -106,5 +106,16 @@ TEST(MagicanMotionTest, StillHasNoTravelAndNamedLevelsKeepTheirDuration) {
             base::Milliseconds(220));
 }
 
+// design-language.html "Motion Ambient": a background layer's period is
+// 12 s or longer and only one ambient layer shows per window. kDurDrift is
+// the native ambient clock and must clear the floor; the flash budget stays
+// the faster, unrelated ceiling for alarm-style loops.
+TEST(MagicanMotionTest, AmbientPeriodFloorAndLayerBudgetMatchTheDesign) {
+  EXPECT_EQ(kMinAmbientPeriod, base::Seconds(12));
+  EXPECT_GE(kDurDrift, kMinAmbientPeriod);
+  EXPECT_GE(kMinAmbientPeriod, kMinFlashPeriod);
+  EXPECT_EQ(kMaxAmbientLayers, 1);
+}
+
 }  // namespace
 }  // namespace magican::motion

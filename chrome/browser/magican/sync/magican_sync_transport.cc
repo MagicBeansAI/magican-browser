@@ -32,8 +32,11 @@ constexpr size_t kMaxSyncResponseBytes = 16 * 1024 * 1024;
 
 MagicanSyncTransportImpl::MagicanSyncTransportImpl(
     scoped_refptr<MagicanSyncRoutes> routes,
-    std::string user_agent)
-    : routes_(std::move(routes)), user_agent_(std::move(user_agent)) {
+    std::string user_agent,
+    base::RepeatingClosure cycle_succeeded)
+    : routes_(std::move(routes)),
+      user_agent_(std::move(user_agent)),
+      cycle_succeeded_(std::move(cycle_succeeded)) {
   CHECK(routes_);
 }
 
@@ -104,6 +107,12 @@ syncer::HttpResponse MagicanSyncTransportImpl::Post(
   }
 
   routes_->ReportHttpStatus(http_status);
+  // A cycle exchange landed on the hub: the reporter collapses the cycle's
+  // exchanges into one last_synced_ms report (best effort, off this
+  // sequence, never blocking or pausing sync).
+  if (http_status == net::HTTP_OK && !cycle_succeeded_.is_null()) {
+    cycle_succeeded_.Run();
+  }
   syncer::HttpResponse response =
       syncer::HttpResponse::ForHttpStatusCode(http_status);
   if (http_status == net::HTTP_OK) {

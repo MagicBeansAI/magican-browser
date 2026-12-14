@@ -30,6 +30,10 @@ TEST(MagicanThreadAdmissionTest, RetiresTheNativeThreadDocumentHost) {
   features.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("http://127.0.0.1:3002/side-panel/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("https://example.com/side-panel/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
 }
 
 TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {

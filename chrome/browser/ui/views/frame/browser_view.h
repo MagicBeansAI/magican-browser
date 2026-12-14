@@ -377,6 +377,12 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC)
   // Dims this window while its avatar bubble shows a workspace sheet.
   void SetMagicanWorkspaceSheetVisible(bool visible);
+  base::OnceClosure AcquireMagicanTapeSheet(
+      content::WebContents& source,
+      base::OnceClosure on_revoked) override;
+  bool HasMagicanTapeSheet() const;
+  bool ShowMagicanTapeSheet(content::WebContents& source,
+                            const std::string& channel) override;
 #endif
 
   base::WeakPtr<BrowserView> GetAsWeakPtr() {
@@ -1413,6 +1419,18 @@ class BrowserView : public BrowserWindow,
   // This is currently not used on macOS where the platform draws a native
   // scrim for window modals (NSWindow sheet).
   raw_ptr<ScrimView> window_scrim_view_ = nullptr;
+#if BUILDFLAG(IS_MAC)
+  void RevokeMagicanTapeSheet();
+  void RevokeMagicanTapeSheetIfCurrent(unsigned generation);
+  void CloseMagicanTapeSheetView();
+  void LayoutMagicanTapeSheet();
+
+  raw_ptr<views::WebView> magican_tape_sheet_view_ = nullptr;
+  std::optional<content::WebContents::ScopedIgnoreInputEvents>
+      magican_tape_sheet_input_block_;
+  base::OnceClosure revoke_magican_tape_sheet_;
+  unsigned magican_tape_sheet_generation_ = 0;
+#endif
   raw_ptr<ScrimView> side_panel_content_transition_scrim_view_ = nullptr;
 
   // Anchor point for help bubbles and other dialogs that want to reliably

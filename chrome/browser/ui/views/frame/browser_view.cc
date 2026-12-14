@@ -242,8 +242,11 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "content/public/browser/site_instance.h"
 #endif
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_view.h"
@@ -1737,6 +1740,8 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
 
 BrowserView::~BrowserView() {
 #if BUILDFLAG(IS_MAC)
+  RevokeMagicanTapeSheet();
+  CloseMagicanTapeSheetView();
   if (magican_startup_listener_) {
     magican::startup::GetStartupSession().RemoveListener(
         magican_startup_listener_);
@@ -4992,6 +4997,111 @@ void BrowserView::SetMagicanWorkspaceSheetVisible(bool visible) {
     window_scrim_view_->SetVisible(visible);
   }
 }
+
+base::OnceClosure BrowserView::AcquireMagicanTapeSheet(
+    content::WebContents& source,
+    base::OnceClosure on_revoked) {
+  auto* menu = ProfileMenuCoordinator::From(browser_);
+  if (!on_revoked || GetActiveWebContents() != &source ||
+      HasMagicanTapeSheet() || (menu && menu->IsShowing())) {
+    return {};
+  }
+
+  revoke_magican_tape_sheet_ = std::move(on_revoked);
+  return base::BindOnce(
+      [](base::WeakPtr<BrowserView> view, unsigned generation) {
+        if (view && view->magican_tape_sheet_generation_ == generation) {
+          view->revoke_magican_tape_sheet_.Reset();
+          view->CloseMagicanTapeSheetView();
+        }
+      },
+      GetAsWeakPtr(), ++magican_tape_sheet_generation_);
+}
+
+bool BrowserView::ShowMagicanTapeSheet(content::WebContents& source,
+                                       const std::string& channel) {
+  if (!HasMagicanTapeSheet() || GetActiveWebContents() != &source ||
+      magican_tape_sheet_view_ || !window_scrim_view_) {
+    return false;
+  }
+
+  const GURL url(magican::startup::kTapeKeepSheetUrl);
+  auto* profile = browser_->GetProfile();
+  content::WebContents::CreateParams params(profile);
+  params.site_instance = content::SiteInstance::CreateForURL(profile, url);
+  auto contents = content::WebContents::Create(params);
+  magican::theme::AssociateThemeWindow(*contents, *browser_,
+                                       /*is_picker=*/false);
+  auto dismiss = base::BindOnce(&BrowserView::RevokeMagicanTapeSheetIfCurrent,
+                                GetAsWeakPtr(), magican_tape_sheet_generation_);
+  magican::startup::RegisterTapeKeepSheet(*contents, channel,
+                                          std::move(dismiss));
+
+  auto view = std::make_unique<views::WebView>(profile);
+  view->SetOwnedWebContents(std::move(contents));
+  view->SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
+  view->SetOnEscCallback(base::BindRepeating(
+      [](base::WeakPtr<BrowserView> owner, unsigned generation) {
+        if (!owner) {
+          return false;
+        }
+        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+            FROM_HERE,
+            base::BindOnce(&BrowserView::RevokeMagicanTapeSheetIfCurrent, owner,
+                           generation));
+        return true;
+      },
+      GetAsWeakPtr(), magican_tape_sheet_generation_));
+  magican_tape_sheet_view_ = AddChildView(std::move(view));
+  magican_tape_sheet_view_->SetPaintToLayer();
+  magican_tape_sheet_view_->layer()->SetFillsBoundsOpaquely(false);
+  magican_tape_sheet_input_block_.emplace(
+      source.IgnoreInputEvents(std::nullopt));
+  window_scrim_view_->SetCanProcessEventsWithinSubtree(true);
+  SetMagicanWorkspaceSheetVisible(true);
+  LayoutMagicanTapeSheet();
+  magican_tape_sheet_view_->LoadInitialURL(url);
+  magican_tape_sheet_view_->RequestFocus();
+  return true;
+}
+
+void BrowserView::LayoutMagicanTapeSheet() {
+  if (magican_tape_sheet_view_) {
+    gfx::Rect bounds = GetLocalBounds();
+    bounds.Inset(gfx::Insets(20));
+    bounds.ClampToCenteredSize(gfx::Size(520, 620));
+    magican_tape_sheet_view_->SetBoundsRect(bounds);
+  }
+}
+
+void BrowserView::CloseMagicanTapeSheetView() {
+  if (magican_tape_sheet_view_) {
+    auto* view = magican_tape_sheet_view_.get();
+    magican_tape_sheet_view_ = nullptr;
+    RemoveChildViewT(view);
+    magican_tape_sheet_input_block_.reset();
+    if (window_scrim_view_) {
+      window_scrim_view_->SetCanProcessEventsWithinSubtree(false);
+    }
+    SetMagicanWorkspaceSheetVisible(false);
+  }
+}
+
+bool BrowserView::HasMagicanTapeSheet() const {
+  return !revoke_magican_tape_sheet_.is_null();
+}
+
+void BrowserView::RevokeMagicanTapeSheetIfCurrent(unsigned generation) {
+  if (magican_tape_sheet_generation_ == generation) {
+    RevokeMagicanTapeSheet();
+  }
+}
+
+void BrowserView::RevokeMagicanTapeSheet() {
+  if (HasMagicanTapeSheet()) {
+    std::move(revoke_magican_tape_sheet_).Run();
+  }
+}
 #endif
 
 void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
@@ -5666,6 +5776,9 @@ void BrowserView::OnTabStripModelChanged(
   // can change its preferred size. Re-lay-out the toolbar to reflect the
   // possible change.
   if (selection.active_tab_changed()) {
+#if BUILDFLAG(IS_MAC)
+    RevokeMagicanTapeSheet();
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     CancelComposerAddressTravel();
 #endif
@@ -7040,6 +7153,9 @@ void BrowserView::Layout(PassKey) {
   UpdateComposerSplitPlacement();
 #endif
   LayoutSuperclass<views::View>(this);
+#if BUILDFLAG(IS_MAC)
+  LayoutMagicanTapeSheet();
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   LayoutComposerSplit();
   UpdateNotifiersLayout();
