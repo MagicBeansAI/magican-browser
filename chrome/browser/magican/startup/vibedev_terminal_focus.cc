@@ -8,7 +8,10 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/workspace_session.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -39,11 +42,15 @@ BrowserWindowInterface* TerminalWindow(content::RenderFrameHost& frame) {
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       !window->GetProfile()->IsRegularProfile() ||
-      window->GetProfile()->IsOffTheRecord() || window->IsDeleteScheduled() ||
-      (RequiresWorkspaceWindowSession(*window) &&
-       !WorkspaceSessionForWindow(*window))) {
+      window->GetProfile()->IsOffTheRecord() || window->IsDeleteScheduled()) {
     return nullptr;
   }
+#if BUILDFLAG(IS_MAC)
+  if (RequiresWorkspaceWindowSession(*window) &&
+      !WorkspaceSessionForWindow(*window)) {
+    return nullptr;
+  }
+#endif
   return window;
 }
 
@@ -151,9 +158,19 @@ bool ShouldYieldVibeDevTerminalShortcut(BrowserWindowInterface& window,
                                 ui::EF_ALT_DOWN | ui::EF_SHIFT_DOWN |
                                 ui::EF_FUNCTION_DOWN | ui::EF_ALTGR_DOWN |
                                 ui::EF_MOD3_DOWN;
+  const int modifiers = accelerator.modifiers() & kKeyModifiers;
+#if BUILDFLAG(IS_LINUX)
+  // The browser reserves these Ctrl chords on Linux. Let xterm receive the
+  // normal control bytes while a Studio terminal owns focus. Meta still
+  // supplies Studio's clear and find actions when the desktop delivers it.
+  const bool yields = modifiers == ui::EF_CONTROL_DOWN ||
+                      modifiers == ui::EF_COMMAND_DOWN;
+#else
+  const bool yields = modifiers == ui::EF_COMMAND_DOWN;
+#endif
   if (!base::FeatureList::IsEnabled(
           chrome::features::kMagicanVibeDevTerminalKeys) ||
-      (accelerator.modifiers() & kKeyModifiers) != ui::EF_COMMAND_DOWN ||
+      !yields ||
       (accelerator.key_code() != ui::VKEY_K &&
        accelerator.key_code() != ui::VKEY_F) ||
       !window.GetWindow() || !window.GetWindow()->IsActive() ||

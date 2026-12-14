@@ -241,9 +241,11 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_session.h"
-#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
@@ -5528,7 +5530,7 @@ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
   ui::Accelerator accelerator =
       ui::GetAcceleratorFromNativeWebKeyboardEvent(event);
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (event.GetType() == blink::WebInputEvent::Type::kRawKeyDown &&
       magican::startup::ShouldYieldVibeDevTerminalShortcut(*browser_,
                                                            accelerator)) {

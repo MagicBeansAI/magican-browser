@@ -58,6 +58,7 @@ if (is_linux) {
       ":drop_lite",
       "//base",
       "//chrome/browser/magican/credential:core",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/profiles:profile",
       "//chrome/common:magican_ui_origin",
       "//content/public/browser",

@@ -35,6 +35,14 @@ constexpr char kUnavailable[] =
     R"({"ok":false,"error":"Magican Settings is unavailable"})";
 constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 
+#if BUILDFLAG(IS_LINUX)
+bool IsLinuxStudioTerminalUrl(const GURL& url) {
+  return base::FeatureList::IsEnabled(
+             chrome::features::kMagicanVibeDevTerminalKeys) &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe";
+}
+#endif
+
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
@@ -99,6 +107,7 @@ constexpr char kCreateBridge[] = R"js(
     const readVibeDevPreviewFrame =
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
+      if (dropLite) return Object.freeze({vibeTerminalFocus});
       return Object.freeze({
         vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
@@ -327,7 +336,7 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
 #else
-  if (!chrome::IsMagicanDropBridgeUrl(url)) {
+  if (!chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
     return;
   }
 #endif
@@ -434,15 +443,16 @@ void SettingsBindings::Install(bool settings_admitted,
         (packaged_identity &&
          (url.path() == "/settings" || url.path() == "/settings/"))));
 #else
-  // The Linux Mojo endpoint only admits Drop. Moving through packaged
-  // routes must never turn that admission into the Settings API.
+  // Linux admits Drop or the Studio terminal focus method. Neither grants
+  // the Settings API.
   const bool drop_only = true;
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
   const bool welcome_resume_only = false;
-  const bool terminal_host = false;
-  const bool terminal_only = false;
+  const bool terminal_host = IsLinuxStudioTerminalUrl(
+      GURL(render_frame()->GetWebFrame()->GetDocument().Url()));
+  const bool terminal_only = terminal_host;
   const bool has_voice_inventory = false;
   const bool packaged_identity = false;
 #endif
