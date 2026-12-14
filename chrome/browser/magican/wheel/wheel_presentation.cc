@@ -18,6 +18,8 @@
 #include "cc/paint/path_effect.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
+#include "chrome/browser/profiles/profile.h"
+#include "content/public/browser/web_contents.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
@@ -401,11 +403,32 @@ WheelChipView::~WheelChipView() = default;
 
 void WheelChipView::SetTab(tabs::TabInterface* tab) {
   occlusion_.reset();
+  if (motion_pref_changes_.prefs()) {
+    motion_pref_changes_.Reset();
+  }
+  if (tab && tab->GetContents()) {
+    auto* profile = Profile::FromBrowserContext(
+        tab->GetContents()->GetBrowserContext());
+    if (profile && profile->GetPrefs()->FindPreference(theme::kThemeMotionPref)) {
+      motion_pref_changes_.Init(profile->GetPrefs());
+      motion_pref_changes_.Add(
+          theme::kThemeMotionPref,
+          base::BindRepeating(&WheelChipView::RefreshMotionPreference,
+                              base::Unretained(this)));
+      RefreshMotionPreference();
+    }
+  }
   if (tab) {
     // Unretained: this view owns the watcher.
     occlusion_ = std::make_unique<WindowOcclusionWatcher>(
         *tab, base::BindRepeating(&WheelChipView::StartHaloPulse,
                                   base::Unretained(this)));
+  }
+}
+
+void WheelChipView::RefreshMotionPreference() {
+  if (motion_pref_changes_.prefs()) {
+    SetMotionLevel(motion::MotionLevelFor(motion_pref_changes_.prefs()));
   }
 }
 
