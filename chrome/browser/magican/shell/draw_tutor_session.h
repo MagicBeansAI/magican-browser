@@ -32,6 +32,8 @@ struct DrawRect {
   double y = 0;
   double width = 0;
   double height = 0;
+
+  bool operator==(const DrawRect&) const = default;
 };
 
 // The page's hit targets. Empty optionals stay empty. This session
@@ -42,6 +44,27 @@ struct DrawControls {
   std::optional<DrawRect> replay;
   std::optional<DrawRect> deeper;
   std::vector<DrawRect> actions;
+};
+
+// One active Personal Tutor step bound to its lesson run and the exact tab
+// revision captured at Teach start (slice 1). The browser owns the coach
+// card, element highlight, and ghost cursor drawn for this step; a tab
+// navigation or lesson change must clear it before a stale target is shown.
+struct LessonStepTarget {
+  std::string lesson_id;
+  std::string tab_revision;
+  std::string step_id;
+  size_t step_index = 0;  // 1-based N in "step N of M".
+  size_t step_count = 0;  // M in "step N of M".
+  std::string title;
+  std::string instruction;
+  DrawRect element_rect;
+  // Cursor tip in the same overlay coordinate space. Must lie inside
+  // element_rect so the ghost cursor can never drift off the target.
+  double cursor_x = 0;
+  double cursor_y = 0;
+
+  bool operator==(const LessonStepTarget&) const = default;
 };
 
 // Tutor status after normalization. Empty strings are absent fields.
@@ -66,6 +89,7 @@ struct DrawPresentation {
   std::string detail;
   std::string selected_execution_id;
   DrawControls controls;
+  std::optional<LessonStepTarget> lesson_step;
 };
 
 // Production acquisition waits on lane H. Acquire updates one window.
@@ -224,6 +248,18 @@ class DrawTutorSession {
 
   // Replaces the whole control set. A bad rect refuses the call.
   DrawTutorResult SetControlRegions(DrawControls controls);
+
+  // Binds the browser-owned coach card, element highlight, and ghost cursor
+  // to one lesson step on an exact tab revision. Emits the three overlay
+  // shapes tagged with lesson_id + tab_revision and updates the held window.
+  DrawTutorResult ShowLessonStep(LessonStepTarget step);
+  // Clears the active step only when both lesson_id and tab_revision match,
+  // so a late clear from an older tab cannot erase a newer lesson's overlay.
+  DrawTutorResult ClearLessonStep(std::string_view lesson_id,
+                                  std::string_view tab_revision);
+  const std::optional<LessonStepTarget>& active_lesson_step() const {
+    return lesson_step_;
+  }
   // "working" asks for the draw overlay. A decline clears that ask.
   // "idle" on a held window updates that presentation and does not
   // ask. With no held window, idle only records the status.
@@ -260,6 +296,7 @@ class DrawTutorSession {
   bool has_status_ = false;
   TutorStatus status_;
   DrawControls controls_;
+  std::optional<LessonStepTarget> lesson_step_;
   std::vector<base::DictValue> pending_;
   std::vector<TrackedExecution> tracked_;
   std::string selected_execution_id_;

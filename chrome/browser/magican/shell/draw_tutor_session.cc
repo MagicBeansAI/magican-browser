@@ -91,6 +91,38 @@ bool FiniteControls(const DrawControls& controls) {
   return true;
 }
 
+bool ValidLessonStep(const LessonStepTarget& step) {
+  return !Trimmed(step.lesson_id).empty() &&
+         !Trimmed(step.tab_revision).empty() && step.step_count > 0 &&
+         step.step_index >= 1 && step.step_index <= step.step_count &&
+         FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
+         std::isfinite(step.cursor_y) &&
+         step.cursor_x >= step.element_rect.x &&
+         step.cursor_x <= step.element_rect.x + step.element_rect.width &&
+         step.cursor_y >= step.element_rect.y &&
+         step.cursor_y <= step.element_rect.y + step.element_rect.height;
+}
+
+base::DictValue RectValue(const DrawRect& rect) {
+  return base::DictValue()
+      .Set("x", rect.x)
+      .Set("y", rect.y)
+      .Set("width", rect.width)
+      .Set("height", rect.height);
+}
+
+void PushClearLessonShape(std::vector<base::DictValue>* pending,
+                          const LessonStepTarget& step) {
+  if (pending->size() >= kMaxPendingShapes) {
+    return;
+  }
+  pending->push_back(base::DictValue()
+                         .Set("type", "clear_lesson_overlay")
+                         .Set("coordinate_space", "overlay")
+                         .Set("lesson_id", step.lesson_id)
+                         .Set("tab_revision", step.tab_revision));
+}
+
 bool UsesContinue(std::string_view pause_kind) {
   const std::string kind = base::ToLowerASCII(Trimmed(pause_kind));
   return kind == "maxiterations" || kind == "max_iterations" ||
@@ -225,6 +257,7 @@ DrawPresentation DrawTutorSession::Presentation() const {
   presentation.detail = status_.detail;
   presentation.selected_execution_id = selected_execution_id_;
   presentation.controls = controls_;
+  presentation.lesson_step = lesson_step_;
   return presentation;
 }
 
@@ -297,8 +330,12 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   status_ = std::move(next);
   has_status_ = true;
   // Idle does not show a window. A window already held receives the
-  // new status on the presentation it has.
+  // new status on the presentation it has, without the lesson overlay.
   if (status_.status != "working") {
+    if (lesson_step_) {
+      PushClearLessonShape(&pending_, *lesson_step_);
+      lesson_step_.reset();
+    }
     if (window_acquired_) {
       acquisition_->Update(Presentation());
     }
@@ -306,6 +343,74 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   }
   window_wanted_ = true;
   Present();
+  return DrawTutorResult::kOk;
+}
+
+DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
+  if (!ValidLessonStep(step)) {
+    return DrawTutorResult::kRefused;
+  }
+  step.lesson_id = Trimmed(step.lesson_id);
+  step.tab_revision = Trimmed(step.tab_revision);
+  step.step_id = Trimmed(step.step_id);
+  step.title = TakeCodePoints(Trimmed(step.title), kDetailCodePoints);
+  step.instruction = TakeCodePoints(Trimmed(step.instruction), 400);
+  if (lesson_step_) {
+    if (*lesson_step_ == step) {
+      return DrawTutorResult::kOk;
+    }
+    PushClearLessonShape(&pending_, *lesson_step_);
+  }
+  if (pending_.size() + 3 <= kMaxPendingShapes) {
+    const std::string progress = "step " + std::to_string(step.step_index) +
+                                 " of " + std::to_string(step.step_count);
+    pending_.push_back(base::DictValue()
+                           .Set("type", "element_highlight")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("rect", RectValue(step.element_rect)));
+    pending_.push_back(base::DictValue()
+                           .Set("type", "ghost_cursor")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("x", step.cursor_x)
+                           .Set("y", step.cursor_y)
+                           .Set("step_index", static_cast<int>(step.step_index))
+                           .Set("step_count", static_cast<int>(step.step_count)));
+    pending_.push_back(base::DictValue()
+                           .Set("type", "coach_card")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("title", step.title)
+                           .Set("body", step.instruction)
+                           .Set("progress", progress)
+                           .Set("anchor", RectValue(step.element_rect)));
+  }
+  lesson_step_ = std::move(step);
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  } else {
+    window_wanted_ = true;
+    Present();
+  }
+  return DrawTutorResult::kOk;
+}
+
+DrawTutorResult DrawTutorSession::ClearLessonStep(
+    std::string_view lesson_id,
+    std::string_view tab_revision) {
+  if (!lesson_step_ || lesson_step_->lesson_id != Trimmed(lesson_id) ||
+      lesson_step_->tab_revision != Trimmed(tab_revision)) {
+    return DrawTutorResult::kRefused;
+  }
+  PushClearLessonShape(&pending_, *lesson_step_);
+  lesson_step_.reset();
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  }
   return DrawTutorResult::kOk;
 }
 
