@@ -147,7 +147,8 @@ class PackagedTestDocuments : public content::URLDataSource {
                         const content::WebContents::Getter& wc_getter,
                         GotDataCallback reply) override {
     if (url.path() != "/login" && url.path() != "/feed" &&
-        url.path() != "/work") {
+        url.path() != "/work" && url.path() != "/setup" &&
+        url.path() != "/search") {
       std::move(reply).Run(nullptr);
       return;
     }
@@ -470,12 +471,22 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   EXPECT_EQ("true,false,false,undefined,undefined",
             content::EvalJs(work, kReadAuthority));
 
+  const GURL setup_url = work_url.Resolve("/setup?mode=managed");
+  ASSERT_TRUE(content::NavigateToURL(work, setup_url));
+  EXPECT_EQ("true,false,false,undefined,undefined",
+            content::EvalJs(work, kReadAuthority));
+  EXPECT_EQ("function",
+            content::EvalJs(work, "typeof window.magicanHost.openSetupWindow"));
+
   // A saved reference is inert. The next committed document can see that it
   // requires an independent workspace session, but receives no credential.
   auto* init = BrowserInitState::From(browser());
   ASSERT_TRUE(init);
   ASSERT_TRUE(init->RestoreImportedMagicanWorkspace(
       {kPrincipal, kWorkspace, "personal", "2026-12-14T00:00:00Z"}));
+  ASSERT_TRUE(content::NavigateToURL(work, work_url.Resolve("/setup?mode=mine")));
+  EXPECT_EQ("true,true,false,undefined,undefined",
+            content::EvalJs(work, kReadAuthority));
   ASSERT_TRUE(
       content::NavigateToURL(work, work_url.Resolve("/work?restored=1")));
   EXPECT_EQ("true,true,false,function,function",
