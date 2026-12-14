@@ -315,7 +315,7 @@ class MagicanShellController::HotkeyRegistrar
   HotkeyRegistrar(MagicanShellController* controller,
                   const ui::Accelerator& hotkey,
                   Kind kind = Kind::kComposer)
-      : controller_(controller), kind_(kind) {
+      : kind_(kind), controller_(controller) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
     if (!listener || hotkey.IsEmpty()) {
@@ -1084,20 +1084,34 @@ void MagicanShellController::ApplySavedComposerShortcut(
   }
   RebuildMenu();
 }
-#endif
 
 void MagicanShellController::ApplySavedVoiceChords(
     std::optional<ui::Accelerator> voice_note,
     std::optional<ui::Accelerator> live_ptt) {
-  // The hold-to-talk chord needs a key release the global accelerator
-  // listener does not deliver; its registration lands with the bar
-  // gesture channel, so only the Voice note press is registered today.
+  // The Voice note press registers now. The live hold-to-talk chord
+  // waits for the bar gesture channel (a decision of 14 Dec), so its
+  // row reports the saved chord without an active binding until then.
   voice_note_dictating_ = false;
-  voice_note_registrar_ =
-      voice_note && !voice_note->IsEmpty()
-          ? std::make_unique<HotkeyRegistrar>(
-                this, *voice_note, HotkeyRegistrar::Kind::kVoiceNote)
-          : nullptr;
+  if (!voice_note || voice_note->IsEmpty()) {
+    voice_note_registrar_.reset();
+    voice_note_chord_ = ui::Accelerator();
+    return;
+  }
+  if (voice_note_registrar_ && voice_note_registrar_->registered() &&
+      voice_note_chord_ == *voice_note) {
+    // Unchanged and still registered: rebuilding the registrar would
+    // drop the chord — RegisterAccelerator refuses a duplicate.
+    return;
+  }
+  auto next = std::make_unique<HotkeyRegistrar>(
+      this, *voice_note, HotkeyRegistrar::Kind::kVoiceNote);
+  if (next->registered()) {
+    voice_note_chord_ = *voice_note;
+    voice_note_registrar_ = std::move(next);
+  }
+  // A chord that fails to register (in use elsewhere) leaves the
+  // previous registration untouched; the mapping's conflict note tells
+  // the reader.
 }
 
 void MagicanShellController::OnVoiceNoteChord() {
@@ -1111,10 +1125,11 @@ void MagicanShellController::OnVoiceNoteChord() {
   if (!quick_box_->IsShowing()) {
     quick_box_->Show();
   }
-  quick_box_->SendComposerGesture(
-      voice_note_dictating_ ? mojom::ComposerFocusReason::kDictateStop
-                            : mojom::ComposerFocusReason::kDictateStart);
-  voice_note_dictating_ = !voice_note_dictating_;
+  if (quick_box_->SendComposerGesture(
+          voice_note_dictating_ ? mojom::ComposerFocusReason::kDictateStop
+                                : mojom::ComposerFocusReason::kDictateStart)) {
+    voice_note_dictating_ = !voice_note_dictating_;
+  }
 }
 #endif
 
@@ -1146,6 +1161,8 @@ void MagicanShellController::AddVoiceChordMapping(
     mapping.Set(
         "voice_note_binding",
         base::UTF16ToUTF8(voice_note_chord_.GetShortcutText()));
+  } else if (!voice_note_chord_.IsEmpty()) {
+    mapping.Set("voice_note_note", "Shortcut in use by another app");
   }
   // The live hold-to-talk chord registers with the bar gesture channel
   // (a decision of 14 Dec); until it lands, the row reports the saved
