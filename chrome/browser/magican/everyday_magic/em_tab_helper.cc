@@ -19,6 +19,7 @@
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
@@ -36,6 +37,13 @@
 
 namespace magican::em {
 namespace {
+
+bool PersonalCaptureWindow(const BrowserWindowInterface* window) {
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  // The helper still uses the Personal profile broker. A bound or restoring
+  // workspace must never send input through that broker.
+  return init && !init->RequiresMagicanWorkspaceSession();
+}
 
 std::string DocumentKey(const content::RenderFrameHost* frame) {
   if (!frame) {
@@ -311,6 +319,15 @@ void EmTabHelper::RetireForeground() {
 
 void EmTabHelper::Recheck() {
   WatchFrame();
+  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  if (!PersonalCaptureWindow(window)) {
+    if (has_identity_) {
+      Revoke("scope_change");
+    } else {
+      Disarm();
+    }
+    return;
+  }
   if (IsListeningPaused() || IsListeningStopped()) {
     Disarm();
     return;
@@ -1061,7 +1078,7 @@ bool EmTabHelper::InActivePane() const {
     return false;
   }
   const BrowserWindowInterface* window = tab_->GetBrowserWindowInterface();
-  return window && window->IsActive();
+  return window && window->IsActive() && PersonalCaptureWindow(window);
 }
 
 bool EmTabHelper::PageStillEligible(int generation,
