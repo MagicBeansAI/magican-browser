@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,6 +29,7 @@
 #include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -85,6 +87,7 @@
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
+#include "chrome/browser/magican/sync/magican_sync_hub.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/sync/magican_sync_service.h"
@@ -2281,19 +2284,67 @@ std::optional<startup::WorkspaceRoster> VerifyPersonalSyncTabs(
     startup::CustodyOwner owner,
     startup::CustodyTicket ticket,
     startup::Scope expected_scope,
-    std::string profile_id) {
+    std::optional<std::string> local_profile_id) {
   auto roster =
       startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
-  if (!roster || roster->login_scope != expected_scope) {
+  if (!roster || roster->login_scope != expected_scope ||
+      roster->rows.empty() ||
+      roster->rows.front().id != expected_scope.workspace ||
+      roster->rows.front().sign_in_set != "personal") {
     return std::nullopt;
+  }
+  if (!local_profile_id) {
+    return roster;
   }
   auto status =
       ParseLocalSyncProfile(startup::ReadPersonalWorkspaceSyncStatus(*roster),
-                            roster->rows.front(), profile_id);
+                            roster->rows.front(), *local_profile_id);
   if (!status || !status->tabs_binding_matches) {
     return std::nullopt;
   }
   return roster;
+}
+
+void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
+                              BrowserWindowInterface& window,
+                              std::string_view set,
+                              bool read,
+                              std::optional<bool> enabled,
+                              SettingsReply reply) {
+  auto& profile = *window.GetProfile();
+  const bool unlocked = WorkspaceSyncUnlocked(
+      profile, SyncServiceFactory::GetForProfile(&profile));
+  const bool tabs_enabled =
+      unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
+  if (read) {
+    base::ListValue visible_types;
+    if (tabs_enabled) {
+      visible_types.Append("tabs");
+    }
+    std::move(reply).Run(base::DictValue()
+                             .Set("ok", true)
+                             .Set("set", set)
+                             .Set("supported", base::ListValue().Append("tabs"))
+                             .Set("enabled", std::move(visible_types))
+                             .Set("locked", !unlocked)
+                             .Set("preferencesOnly", true)
+                             .Set("historyIntoMemory", false)
+                             .Set("historyIntoMemorySupported", false));
+    return;
+  }
+  if (!unlocked || (!enabled && !tabs_enabled)) {
+    std::move(reply).Run(SettingsUiError(
+        "This sync control is unavailable while sync is locked or off."));
+    return;
+  }
+  if (enabled) {
+    HandleSyncSettingsCommand(frame, "syncSetTypes",
+                              base::DictValue().Set("tabs", *enabled),
+                              std::move(reply));
+    return;
+  }
+  chrome::ShowHistorySubPage(&window, chrome::kChromeUIHistorySyncedTabs);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
 }
 
 void FinishPersonalSyncTabs(
@@ -2319,40 +2370,149 @@ void FinishPersonalSyncTabs(
         "This sign-in set's sync profile could not be verified."));
     return;
   }
-  auto& profile = *window->GetProfile();
-  const bool unlocked = WorkspaceSyncUnlocked(
-      profile, SyncServiceFactory::GetForProfile(&profile));
-  const bool tabs_enabled =
-      unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
-  if (read) {
-    base::ListValue visible_types;
-    if (tabs_enabled) {
-      visible_types.Append("tabs");
+  ApplyWorkspaceTabsAction(*frame, *window, "personal", read, enabled,
+                           std::move(reply));
+}
+
+scoped_refptr<sync::MagicanSyncRoutes> ActivePairedTabsRoutes(
+    Profile& profile) {
+  const auto& prefs = *profile.GetPrefs();
+  const auto desired = sync::ReadSyncSettings(prefs);
+  const auto active = sync::ActiveSyncSettings(profile);
+  if (!prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend) || !active ||
+      !desired || active->route != sync::SyncRoute::kPipe ||
+      desired->route != active->route ||
+      desired->sync_profile_id != active->sync_profile_id) {
+    return nullptr;
+  }
+  return sync::RoutesFor(profile);
+}
+
+struct PairedTabsWindow {
+  content::WeakDocumentPtr document;
+  base::WeakPtr<BrowserWindowInterface> window;
+  scoped_refptr<startup::WorkspaceWindowSession> workspace;
+  std::optional<startup::WorkspaceRoster> personal;
+
+  const startup::WorkspaceRoster& roster() const {
+    return workspace ? workspace->roster() : *personal;
+  }
+
+  const startup::WorkspaceRow& row() const {
+    return workspace ? workspace->workspace() : personal->rows.front();
+  }
+
+  content::RenderFrameHost* CurrentFrame() const {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!frame || !window) {
+      return nullptr;
     }
-    std::move(reply).Run(base::DictValue()
-                             .Set("ok", true)
-                             .Set("set", "personal")
-                             .Set("supported", base::ListValue().Append("tabs"))
-                             .Set("enabled", std::move(visible_types))
-                             .Set("locked", !unlocked)
-                             .Set("preferencesOnly", true)
-                             .Set("historyIntoMemory", false)
-                             .Set("historyIntoMemorySupported", false));
+    if (workspace) {
+      return WorkspaceSyncWindow(*frame) == window.get() &&
+                     startup::WorkspaceSessionForWindow(*window) == workspace
+                 ? frame
+                 : nullptr;
+    }
+    return personal && PersonalSyncWindow(*frame) == window.get() &&
+                   startup::IsWorkspaceRosterEpochCurrent(*personal) &&
+                   base::Time::Now() < personal->login_expiry &&
+                   PersonalSyncScope(*window->GetProfile()) ==
+                       personal->login_scope
+               ? frame
+               : nullptr;
+  }
+};
+
+content::RenderFrameHost* PairedTabsFrameForRoute(
+    const PairedTabsWindow& binding,
+    sync::MagicanSyncRoutes& routes,
+    uint64_t revision) {
+  if (!binding.CurrentFrame() ||
+      ActivePairedTabsRoutes(*binding.window->GetProfile()).get() != &routes) {
+    return nullptr;
+  }
+  const auto access = edge::GetSyncPipeAccess();
+  if (!access || !url::Origin::Create(binding.roster().engine)
+                      .IsSameOriginWith(access->engine_origin)) {
+    return nullptr;
+  }
+  routes.Refresh();
+  return routes.route_revision() == revision ? binding.CurrentFrame() : nullptr;
+}
+
+class PendingPairedTabs : public base::RefCounted<PendingPairedTabs> {
+ public:
+  std::unique_ptr<sync::HubRequest> request;
+
+ private:
+  friend class base::RefCounted<PendingPairedTabs>;
+  ~PendingPairedTabs() = default;
+};
+
+constexpr char kPairedTabsUnverified[] =
+    "This sign-in set's paired sync profile could not be verified.";
+
+void ReadPairedTabs(PairedTabsWindow binding,
+                    scoped_refptr<sync::MagicanSyncRoutes> routes,
+                    uint64_t revision,
+                    bool read,
+                    std::optional<bool> enabled,
+                    SettingsReply reply) {
+  if (!PairedTabsFrameForRoute(binding, *routes, revision) ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
     return;
   }
-  if (!unlocked || (!enabled && !tabs_enabled)) {
-    std::move(reply).Run(SettingsUiError(
-        "This sync control is unavailable while sync is locked or off."));
+  ++Pending().normal;
+  auto pending = base::MakeRefCounted<PendingPairedTabs>();
+  pending->request = sync::StartHubRequest(
+      routes, "GET", "/api/magician/v2/browser-sync/join-offer", {},
+      base::Seconds(5),
+      base::BindOnce(
+          [](scoped_refptr<PendingPairedTabs> pending, PairedTabsWindow binding,
+             scoped_refptr<sync::MagicanSyncRoutes> routes, uint64_t revision,
+             bool read, std::optional<bool> enabled, SettingsReply reply,
+             sync::HubResponse result) {
+            pending->request.reset();
+            const auto& row = binding.row();
+            auto* frame = PairedTabsFrameForRoute(binding, *routes, revision);
+            if (!frame || result.rejected || result.http_status != 200 ||
+                !result.json ||
+                !HasPairedWorkspaceTabsBinding(
+                    *result.json, binding.roster().login_scope.principal,
+                    row.id, row.sign_in_set, row.generation,
+                    routes->settings().sync_profile_id)) {
+              Finish(false, std::move(reply),
+                     SettingsUiError(kPairedTabsUnverified));
+              return;
+            }
+            --Pending().normal;
+            ApplyWorkspaceTabsAction(*frame, *binding.window, row.sign_in_set,
+                                     read, enabled, std::move(reply));
+          },
+          pending, std::move(binding), routes, revision, read, enabled,
+          std::move(reply)),
+      /*update_route_status=*/false, revision);
+}
+
+void FinishPairedPersonalRosterRead(
+    content::WeakDocumentPtr document,
+    base::WeakPtr<BrowserWindowInterface> window,
+    scoped_refptr<sync::MagicanSyncRoutes> routes,
+    uint64_t revision,
+    bool read,
+    std::optional<bool> enabled,
+    SettingsReply reply,
+    std::optional<startup::WorkspaceRoster> roster) {
+  --Pending().normal;
+  if (!roster) {
+    std::move(reply).Run(
+        SettingsUiError("Personal sync could not be verified."));
     return;
   }
-  if (enabled) {
-    HandleSyncSettingsCommand(*frame, "syncSetTypes",
-                              base::DictValue().Set("tabs", *enabled),
-                              std::move(reply));
-    return;
-  }
-  chrome::ShowHistorySubPage(window, chrome::kChromeUIHistorySyncedTabs);
-  std::move(reply).Run(base::DictValue().Set("ok", true));
+  ReadPairedTabs(
+      {std::move(document), std::move(window), nullptr, std::move(roster)},
+      std::move(routes), revision, read, enabled, std::move(reply));
 }
 
 void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
@@ -2378,6 +2538,32 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("This sync control is unavailable in this workspace."));
+    return;
+  }
+  if (auto routes = ActivePairedTabsRoutes(*window->GetProfile())) {
+    if (!read && !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+      return;
+    }
+    routes->Refresh();
+    const auto revision = routes->route_revision();
+    auto owner = startup::MakeCustodyOwner(window->GetProfile()->GetPath());
+    auto ticket = startup::ObserveCustody(owner);
+    auto [task_reply, refused_reply] =
+        base::SplitOnceCallback(std::move(reply));
+    ++Pending().normal;
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&VerifyPersonalSyncTabs, std::move(owner),
+                           std::move(ticket), std::move(*scope),
+                           std::optional<std::string>()),
+            base::BindOnce(&FinishPairedPersonalRosterRead,
+                           frame.GetWeakDocumentPtr(), window->GetWeakPtr(),
+                           std::move(routes), revision, read, enabled,
+                           std::move(task_reply)))) {
+      Finish(false, std::move(refused_reply),
+             SettingsUiError(kPairedTabsUnverified));
+    }
     return;
   }
   const auto endpoint = sync::GetLocalSyncEndpoint();
@@ -2441,6 +2627,21 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
     return;
   }
   auto& profile = *window->GetProfile();
+  if (read || open_tabs || (write && selection->name == "tabs")) {
+    if (auto routes = ActivePairedTabsRoutes(profile)) {
+      if (!read && !frame.ConsumeTransientUserActivation()) {
+        std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+        return;
+      }
+      routes->Refresh();
+      const auto revision = routes->route_revision();
+      ReadPairedTabs({frame.GetWeakDocumentPtr(), window->GetWeakPtr(),
+                      std::move(session), std::nullopt},
+                     std::move(routes), revision, read,
+                     write ? enabled : std::nullopt, std::move(reply));
+      return;
+    }
+  }
   const auto id = ActiveLocalSyncProfile(profile, session->roster().engine);
   if (!id || (!read && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(

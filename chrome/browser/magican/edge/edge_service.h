@@ -94,6 +94,7 @@ struct EdgeSyncPipeAccess {
   ~EdgeSyncPipeAccess();
 
   scoped_refptr<iroh::VerifiedPipeLease> lease;
+  GURL engine_origin;
   std::string device_id;
   std::string bearer;
 };
