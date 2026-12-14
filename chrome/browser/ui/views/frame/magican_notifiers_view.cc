@@ -265,21 +265,12 @@ std::optional<base::DictValue> RequestWorkspacePageData(
 
 base::DictValue ReadWorkspacePageMemoryForAddress(
     scoped_refptr<startup::WorkspaceWindowSession> session,
-    PageContextLease::Address page) {
-  auto address = WorkspacePageAddress(page);
-  base::DictValue projection;
-  if (auto notes = RequestWorkspacePageData(
-          *session, "/api/magician/v2/notes/page", address)) {
-    projection.Set("notes", std::move(*notes));
-  }
-  if (auto threads = RequestWorkspacePageData(
-          *session, "/api/magician/v2/chat/page-thread",
-          base::DictValue()
-              .Set("address", std::move(address))
-              .Set("start", false))) {
-    projection.Set("threads", std::move(*threads));
-  }
-  return projection;
+    PageContextLease::Address page,
+    base::TimeTicks expiry,
+    scoped_refptr<startup::CustodyLiveness> liveness) {
+  return startup::ReadPageMemoryForAddress(
+      session->roster(), session.get(), WorkspacePageAddress(page), expiry,
+      *liveness, /*include_note_count=*/false);
 }
 
 bool SaveWorkspacePageNoteForAddress(
@@ -743,11 +734,18 @@ class NotifiersDocument
       std::move(reply).Run(std::string());
       return;
     }
+    auto liveness =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+    lease->SetRetiredCallback(base::BindRepeating(
+        [](scoped_refptr<startup::CustodyLiveness> liveness) {
+          liveness->data.store(false);
+        },
+        liveness));
     auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
     if (base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
             base::BindOnce(&ReadWorkspacePageMemoryForAddress, session,
-                           std::move(*address)),
+                           std::move(*address), expiry, std::move(liveness)),
             base::BindOnce(&NotifiersDocument::FinishWorkspacePageMemory,
                            weak_factory_.GetWeakPtr(), revision, source,
                            session, expiry, std::move(lease),

@@ -14,15 +14,18 @@
 
 #include "base/auto_reset.h"
 #include "base/command_line.h"
+#include "base/containers/flat_set.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial_params.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -1222,11 +1225,23 @@ void LocationBarView::SetComposerTopRow(
     glance_note_count_ = row->AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&LocationBarView::ReadGlanceNoteCount,
                             base::Unretained(this)),
-        u"Notes on this page"));
+        u"Notes and threads"));
     glance_note_count_->SetTextSubpixelRenderingEnabled(false);
     glance_note_count_->SetEnabledTextColors(kColorOmniboxText);
     glance_note_count_->SetMaxSize(gfx::Size(154, 28));
     glance_note_count_->SetVisible(false);
+    for (auto& label : glance_fact_chips_) {
+      label = row->AddChildView(std::make_unique<views::Label>());
+      label->SetSubpixelRenderingEnabled(false);
+      label->SetEnabledColor(kColorOmniboxText);
+      label->SetElideBehavior(gfx::ELIDE_TAIL);
+      label->SetMaximumWidthSingleLine(200);
+      label->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
+      label->SetBackground(views::CreateRoundedRectBackground(
+          kColorLocationBarBackgroundHovered, 14));
+      label->SetVisible(false);
+      row->SetFlexForView(label, 1);
+    }
 #endif
     const int chip_context =
         UsesMagicanFrameTypography()
@@ -1382,6 +1397,81 @@ void LocationBarView::RefreshGlanceRouteEvidence() {
 #endif
 
 #if BUILDFLAG(IS_MAC)
+namespace {
+
+std::u16string GlanceFactText(const base::DictValue& row,
+                              std::string_view key) {
+  const std::string* text = row.FindString(key);
+  if (!text) {
+    return {};
+  }
+  const auto truncated = base::TruncateUTF8ToByteSize(*text, 256);
+  return base::CollapseWhitespace(base::UTF8ToUTF16(truncated), false);
+}
+
+// Keep the same priority and exact-page filter as the This-page Notifier.
+std::vector<std::u16string> GlanceFacts(const base::DictValue& projection,
+                                       size_t limit) {
+  std::vector<std::u16string> facts;
+  const auto* notes = projection.FindDict("notes");
+  if (notes && notes->FindBool("rootsAvailable").value_or(false)) {
+    const auto* saved = notes->FindList("notes");
+    const auto* highlights = notes->FindList("highlights");
+    if (saved && highlights) {
+      for (const auto& value : *saved) {
+        if (const auto* row = value.GetIfDict()) {
+          for (const char* key : {"text", "excerpt", "title"}) {
+            auto text = GlanceFactText(*row, key);
+            if (!text.empty()) {
+              facts.push_back(std::move(text));
+              break;
+            }
+          }
+        }
+        if (facts.size() == limit) {
+          return facts;
+        }
+      }
+      for (const auto& value : *highlights) {
+        if (const auto* row = value.GetIfDict()) {
+          auto text = GlanceFactText(*row, "text");
+          if (!text.empty()) {
+            facts.push_back(std::move(text));
+          }
+        }
+        if (facts.size() == limit) {
+          return facts;
+        }
+      }
+    }
+  }
+
+  const auto* threads = projection.FindDict("threads");
+  const auto* items = threads ? threads->FindList("items") : nullptr;
+  if (!items) {
+    return facts;
+  }
+  base::flat_set<std::string_view> seen;
+  for (const auto& value : *items) {
+    const auto* row = value.GetIfDict();
+    const auto* scope = row ? row->FindString("scope") : nullptr;
+    const auto* session_id = row ? row->FindString("sessionId") : nullptr;
+    if (!scope || *scope != "page" || !session_id || session_id->empty()) {
+      continue;
+    }
+    auto title = GlanceFactText(*row, "title");
+    if (!title.empty() && seen.insert(*session_id).second) {
+      facts.push_back(std::move(title));
+    }
+    if (facts.size() == limit) {
+      break;
+    }
+  }
+  return facts;
+}
+
+}  // namespace
+
 bool LocationBarView::IsGlanceNoteCountCurrent() const {
   if (!glance_note_read_ || !browser_ || !browser_->IsActive() ||
       !CanReadGlanceEvidence() || !composer_glance_->IsDrawn() ||
@@ -1395,6 +1485,8 @@ bool LocationBarView::IsGlanceNoteCountCurrent() const {
          frame->GetNavigationId() == read.navigation &&
          frame->GetLastCommittedURL().spec() == read.url &&
          magican::startup::WorkspaceSessionForWindow(*browser_) == read.session &&
+         (!read.session || read.session->current()) &&
+         (!read.lease || read.lease->ReadCurrent().has_value()) &&
          (!read.ticket ||
           (read.ticket->current() &&
            !magican::startup::RequiresWorkspaceWindowSession(*browser_)));
@@ -1407,7 +1499,11 @@ void LocationBarView::RemoveGlanceNoteCount() {
   glance_note_read_->current->data.store(false);
   glance_note_read_.reset();
   glance_note_watch_.Stop();
-  glance_note_count_->SetText(u"Notes on this page");
+  glance_note_count_->SetText(u"Notes and threads");
+  for (auto& label : glance_fact_chips_) {
+    label->SetText(std::u16string());
+    label->SetVisible(false);
+  }
 }
 
 void LocationBarView::UpdateGlanceNoteCount() {
@@ -1446,7 +1542,7 @@ void LocationBarView::ReadGlanceNoteCount() {
   read->navigation = frame->GetNavigationId();
   read->expiry = base::TimeTicks::Now() + base::Seconds(30);
   glance_note_read_ = std::move(read);
-  glance_note_count_->SetText(u"Checking notes…");
+  glance_note_count_->SetText(u"Checking saved facts…");
   const auto generation = ++glance_note_generation_;
   glance_note_watch_.Start(
       FROM_HERE, base::Milliseconds(250),
@@ -1465,7 +1561,7 @@ void LocationBarView::OnGlancePageCaptured(
   }
   auto address = lease ? lease->ReadCurrent() : std::nullopt;
   if (!address || address->url.size() > 8192) {
-    glance_note_count_->SetText(u"Notes unavailable");
+    glance_note_count_->SetText(u"Saved facts unavailable");
     return;
   }
   auto& read = *glance_note_read_;
@@ -1484,44 +1580,60 @@ void LocationBarView::OnGlancePageCaptured(
              scoped_refptr<magican::startup::WorkspaceWindowSession> session,
              std::optional<magican::startup::CustodyOwner> owner,
              std::optional<magican::startup::CustodyTicket> ticket,
-             magican::PageContextLease::Address address) -> std::optional<int> {
-            if (!current->data.load()) {
-              return std::nullopt;
+             base::TimeTicks expiry,
+             magican::PageContextLease::Address page) -> base::DictValue {
+            if (!current->data.load() || base::TimeTicks::Now() >= expiry) {
+              return {};
+            }
+            base::DictValue address;
+            address.Set("url", page.url);
+            if (!page.canonical_url.empty()) {
+              address.Set("canonicalUrl", page.canonical_url);
+            }
+            if (!page.og_url.empty()) {
+              address.Set("ogUrl", page.og_url);
             }
             if (session) {
-              return magican::startup::ReadGlancePageNoteCount(
-                  session->roster(), session, address.url,
-                  address.canonical_url, address.og_url);
+              return magican::startup::ReadPageMemoryForAddress(
+                  session->roster(), session.get(), std::move(address), expiry,
+                  *current, /*include_note_count=*/true);
             }
             if (!owner || !ticket) {
-              return std::nullopt;
+              return {};
             }
             auto roster = magican::startup::ReadWorkspaceRoster(*owner, *ticket);
-            if (!roster || !current->data.load()) {
-              return std::nullopt;
-            }
-            return magican::startup::ReadGlancePageNoteCount(
-                *roster, nullptr, address.url, address.canonical_url,
-                address.og_url);
+            return roster ? magican::startup::ReadPageMemoryForAddress(
+                                *roster, nullptr, std::move(address), expiry,
+                                *current, /*include_note_count=*/true)
+                          : base::DictValue();
           },
-          read.current, read.session, read.owner, read.ticket,
+          read.current, read.session, read.owner, read.ticket, read.expiry,
           std::move(*address)),
       base::BindOnce(
           [](base::WeakPtr<LocationBarView> bar, uint64_t expected,
-             std::optional<int> count) {
+             base::DictValue projection) {
             if (!bar || bar->glance_note_generation_ != expected ||
                 !bar->IsGlanceNoteCountCurrent()) {
               return;
             }
+            auto facts = GlanceFacts(projection, bar->glance_fact_chips_.size());
+            for (size_t index = 0; index < facts.size(); ++index) {
+              auto* label = bar->glance_fact_chips_[index].get();
+              label->SetText(facts[index]);
+              label->SetVisible(true);
+            }
+            const auto count = projection.FindInt("noteCount");
             bar->glance_note_count_->SetText(
                 count ? (*count == 1
                              ? u"1 of your notes"
                              : base::NumberToString16(*count) + u" of your notes")
-                      : u"Notes unavailable");
+                      : (projection.empty() ? u"Saved facts unavailable"
+                                            : u"Notes and threads"));
+            bar->InvalidateLayout();
           },
           weak_factory_.GetWeakPtr(), generation));
   if (!queued) {
-    glance_note_count_->SetText(u"Notes unavailable");
+    glance_note_count_->SetText(u"Saved facts unavailable");
   }
 }
 #endif

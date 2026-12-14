@@ -306,14 +306,15 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
     uint64_t route_revision,
     std::optional<std::string> theme);
 
-// Fixed count-only Notes read. Untagged windows pass the authenticated
-// default roster. Workspace windows use only their own bound session.
-std::optional<int> ReadGlancePageNoteCount(
+// Fixed This-page reads, on a blocking sequence and within the caller's page
+// lease. An untagged Personal window supplies its authenticated default roster.
+base::DictValue ReadPageMemoryForAddress(
     const WorkspaceRoster& roster,
-    scoped_refptr<WorkspaceWindowSession> session,
-    std::string_view url,
-    std::string_view canonical_url,
-    std::string_view og_url);
+    const WorkspaceWindowSession* session,
+    base::DictValue address,
+    base::TimeTicks expiry,
+    const CustodyLiveness& liveness,
+    bool include_note_count);
 
 // Fixed, read-only browser-sync lookup for an untagged Personal window.
 std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
