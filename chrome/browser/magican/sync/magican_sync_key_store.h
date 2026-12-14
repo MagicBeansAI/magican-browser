@@ -5,11 +5,13 @@
 #ifndef CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_KEY_STORE_H_
 #define CHROME_BROWSER_MAGICAN_SYNC_MAGICAN_SYNC_KEY_STORE_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
+#include "chrome/browser/magican/sync/magican_sync_rotation.h"
 
 namespace magican::sync {
 
@@ -29,6 +31,20 @@ void WriteSyncKey(const std::string& sync_profile_id,
                   const StoredSyncKey& key,
                   bool replace,
                   base::OnceCallback<void(bool)> reply);
+
+// Runs on a blocking browser worker under a verified Workspace session. The
+// pending operation survives interruption. The active item changes only after
+// the exact durable hub receipt. The transport closure rechecks liveness.
+std::optional<std::string> RotateStoredSyncKey(
+    const std::string& sync_profile_id,
+    const SyncRotationCheckpoint& checkpoint,
+    bool may_start,
+    SyncRotationExchange exchange);
+
+// Retire a completed operation once the initiating document can receive its
+// success. If that document went away, the next gesture recovers the receipt.
+void AcknowledgeStoredSyncRotation(const std::string& sync_profile_id,
+                                   const std::string& request_id);
 
 }  // namespace magican::sync
 

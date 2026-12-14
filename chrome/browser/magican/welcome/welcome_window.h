@@ -25,6 +25,9 @@ void ShowWelcomeWindow(Profile& profile);
 bool ResumePackagedWelcomeWindow(Profile& profile);
 // Focus an existing packaged window without opening or restarting Welcome.
 void FocusWelcomeWindow(Profile& profile);
+// Acknowledges and closes only the active packaged update reveal.
+bool IsAdmittedBrandUpdateWindow(content::WebContents& contents);
+void CompleteBrandUpdateWindow(content::WebContents& contents);
 // Preserve a packaged Welcome continuation across Safari's browser restart.
 void PrepareWelcomeImportRelaunch(Profile& profile);
 void ResumeWelcomeAfterImport(Profile& profile);

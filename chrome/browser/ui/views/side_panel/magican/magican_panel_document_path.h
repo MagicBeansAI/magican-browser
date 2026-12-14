@@ -7,18 +7,14 @@
 
 #include <string_view>
 
-#include "chrome/common/magican_ui_origin.h"
-
 namespace magican {
 
 inline constexpr std::string_view kMagicanSidePanelPath = "/side-panel";
-inline constexpr std::string_view kMagicanThreadPath =
-    chrome::kMagicanLegacyThreadDocumentPath;
 
-// Only a panel that needs the legacy binding uses the private document.
-inline constexpr std::string_view MagicanPanelDocumentPath(
-    bool thread_binding_enabled) {
-  return thread_binding_enabled ? kMagicanThreadPath : kMagicanSidePanelPath;
+// The native Thread document host is retired; the panel always loads the
+// tool document, and the Composer floor owns chat.
+inline constexpr std::string_view MagicanPanelDocumentPath() {
+  return kMagicanSidePanelPath;
 }
 
 }  // namespace magican

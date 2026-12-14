@@ -16,6 +16,7 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/memory/ref_counted.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
@@ -24,6 +25,11 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 
 class BrowserWindowInterface;
+
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}  // namespace content
 
 namespace magican::em {
 class EmProfileService;
@@ -37,9 +43,17 @@ struct WorkspaceRow {
   std::string sign_in_set;
   uint32_t color_rgb;
   std::string generation;
+  std::optional<std::string> sync_profile_id = std::nullopt;
 
   bool operator==(const WorkspaceRow&) const = default;
 };
+
+// Uses the current Workspace binding from the authenticated owner-status
+// response and the roster's pin, when present. The caller validates the
+// returned sync ID's syntax before staging it.
+std::optional<std::string> FreshSetRecoveryProfile(
+    const WorkspaceRow& workspace,
+    const base::DictValue& owner_status);
 
 struct WorkspaceRoster {
   CustodyOwner login_owner;
@@ -259,6 +273,8 @@ base::CallbackListSubscription ObserveWorkspaceMetadata(
 void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                     std::string_view workspace);
 
+enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:
@@ -276,6 +292,12 @@ class WorkspaceWindowSession
                                                  std::string_view path,
                                                  std::string body) const;
 
+  // Worker-only, after an explicit click in the same verified workspace
+  // document. Only the signed local engine sends the terms and challenge.
+  MacSpendOutcome ConfirmSpendWithTouchId(
+      std::string_view approval_id,
+      base::FunctionRef<bool()> document_current) const;
+
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
   // Native Everyday Magic uses the pinned window grant for its existing
@@ -288,14 +310,28 @@ class WorkspaceWindowSession
   CustodySession session_;
 };
 
-// Fixed count-only Notes read. Untagged windows pass the authenticated
-// default roster. Workspace windows use only their own bound session.
-std::optional<int> ReadGlancePageNoteCount(
+struct PrincipalThemePreference {
+  std::string theme;
+  bool saved;
+};
+
+// Blocking, on the profile's native custody sequence. Only the verified
+// owner at the configured local engine can read or update this record.
+std::optional<PrincipalThemePreference> RequestPrincipalTheme(
+    CustodyOwner owner,
+    CustodyTicket ticket,
+    uint64_t route_revision,
+    std::optional<std::string> theme);
+
+// Fixed This-page reads, on a blocking sequence and within the caller's page
+// lease. An untagged Personal window supplies its authenticated default roster.
+base::DictValue ReadPageMemoryForAddress(
     const WorkspaceRoster& roster,
-    scoped_refptr<WorkspaceWindowSession> session,
-    std::string_view url,
-    std::string_view canonical_url,
-    std::string_view og_url);
+    const WorkspaceWindowSession* session,
+    base::DictValue address,
+    base::TimeTicks expiry,
+    const CustodyLiveness& liveness,
+    bool include_note_count);
 
 // Fixed, read-only browser-sync lookup for an untagged Personal window.
 std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
@@ -317,6 +353,13 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
 
+// Ask the current engine to exchange a pending Circle request for its fixed
+// viewer.
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body);
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
@@ -331,6 +374,32 @@ void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+// Browser-owned WebViews register before navigation. An ordinary tab at the
+// same URL cannot obtain their owning window from this registration.
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser);
+void UnregisterWorkspaceHostedView(content::WebContents& contents);
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame);
+
+// The native authority a long-lived native hold binds to: the bound
+// workspace window session's roster scope plus the exact credential behind
+// it (the session object, or the profile startup session's authority grant).
+// This is the identity the composer's LiveFeedAuthority resolves, exposed so
+// a capture can freeze it at hold start and require the same authority —
+// scope and credential, not just the scope labels — when the hold's draft is
+// later offered.
+struct WindowScopeAuthority {
+  Scope scope;
+  std::string grant;
+  scoped_refptr<WorkspaceWindowSession> workspace_session;
+
+  bool operator==(const WindowScopeAuthority&) const = default;
+};
+
+std::optional<WindowScopeAuthority> LiveWindowScope(
+    const BrowserWindowInterface& browser);
 
 }  // namespace magican::startup
 

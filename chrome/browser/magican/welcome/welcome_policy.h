@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_WELCOME_WELCOME_POLICY_H_
 
 #include <optional>
+#include <string_view>
 
 #include "url/gurl.h"
 
@@ -19,6 +20,10 @@ class CommandLine;
 namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
+// Record a version baseline and retain a later upgrade until acknowledged.
+void PrepareBrandUpdate(PrefService& prefs, std::string_view version);
+bool HasPendingBrandUpdate(const PrefService& prefs);
+void CompleteBrandUpdate(PrefService& prefs);
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
 bool HasPendingWelcomeImportRelaunch(const PrefService& prefs);
 void SetPendingWelcomeImportRelaunch(PrefService& prefs, bool pending);

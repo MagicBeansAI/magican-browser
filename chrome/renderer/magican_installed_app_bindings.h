@@ -36,6 +36,8 @@ class InstalledAppBindings final : public content::RenderFrameObserver {
 
   void Mount(const std::optional<std::string>& entry);
   void Invoke(gin::Arguments* args);
+  void PromptReply(v8::Global<v8::Function> callback,
+                   const std::optional<std::string>& address);
   void RelayReply(v8::Global<v8::Function> callback,
                   int32_t status,
                   const std::string& body);

@@ -317,8 +317,14 @@ void SidePanelCoordinator::PopulateSidePanel(
   if (auto* contextual_registry = GetActiveContextualRegistry()) {
     contextual_registry->ResetActiveEntry();
   }
+  const bool had_retired_column = side_panel->DropsRetiredMagicanHostColumn();
   side_panel->Open(/*animated=*/!suppress_animations);
   SetCurrentKey(unique_key);
+  if (had_retired_column != side_panel->DropsRetiredMagicanHostColumn()) {
+    // The two entries can have the same preferred width. Recompute the
+    // contents and companion-rail geometry when their layout roles differ.
+    side_panel->InvalidateLayout();
+  }
 
   auto* toolbar_button_provider = ToolbarButtonProvider::From(&*browser_);
   if (toolbar_button_provider &&

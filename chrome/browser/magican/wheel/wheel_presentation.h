@@ -51,6 +51,7 @@ void UseWheelHandoffClock(gfx::Animation& animation);
 
 // The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
+std::u16string DriverLabelText(WheelDriver driver, bool tutor);
 
 // The driver chip's label: "You", "Magican" or "Needs you".
 int DriverChipLabelId(WheelDriver driver);
@@ -157,18 +158,24 @@ class WheelChipView : public views::View,
   bool IsDrawingDoneForTesting() const { return done_draw_.is_animating(); }
   gfx::LinearAnimation* GetDoneDrawForTesting() { return &done_draw_; }
 
-  void SetRecording(bool recording) { recording_ = recording; }
+  void SetRecording(bool recording);
   bool ShowsRecordingLabel() const {
-    return recording_ && !driver_ && GetVisible();
+    return recording_ && driver_ != WheelDriver::kNeedsYou && GetVisible();
   }
 
   // A Teach or Thread tab names its purpose in place of the You or Magican
   // driver label (tabs-two-kinds.html). Needs you keeps its own label, and
-  // REC keeps the slot when there is no driver. Without a driver the purpose
-  // chip uses Magican's colours. Only a host that places this view shows it:
-  // the horizontal strip keeps only Needs you.
+  // REC names live capture in place of You, Magican, or a purpose so an
+  // active recording is never hidden behind a driver. Without a driver the
+  // purpose chip uses Magican's colours.
   void SetPurpose(std::optional<TabPurposeLabel> purpose);
   const std::optional<TabPurposeLabel>& purpose() const { return purpose_; }
+
+  // The peer's name while a peer drives: it replaces the static Peer label
+  // so the chip shows who drives, not an icon alone. Empty restores the
+  // static label.
+  void SetPeerName(const std::u16string& peer_name);
+  void SetTutor(bool tutor);
 
   // The label the visible chip paints, or empty when it paints none.
   std::u16string GetLabelForTesting() const;
@@ -295,6 +302,8 @@ class WheelChipView : public views::View,
   std::optional<WheelDriver> driver_;
   bool recording_ = false;
   std::optional<TabPurposeLabel> purpose_;
+  std::u16string peer_name_;
+  bool tutor_ = false;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   PrefChangeRegistrar motion_pref_changes_;

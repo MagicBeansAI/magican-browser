@@ -19,14 +19,23 @@
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/common/magican_feed_first_url.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/url_constants.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "url/origin.h"
 #endif
 
 namespace {
+
+#if BUILDFLAG(IS_MAC)
+bool IsMagicanAppNavigationUrl(const GURL& url) {
+  return url.SchemeIs(chrome::kMagicanScheme) ||
+         chrome::IsPackagedMagicanUiUrl(url);
+}
+#endif
 
 bool IsMagicanScopeId(std::string_view id) {
   // Match the auth workspace registry's slug grammar.
@@ -116,22 +125,26 @@ BrowserWindowCreateParams ValidateMagicanWorkspace(
   // Popups keep the opener's inert fence. Only normal windows can use a
   // verified reference to acquire a Workspace session.
   auto& hint = params.magican_workspace_restore_hint;
-  if (!IsMagicanScopeId(hint)) {
-    hint.clear();
-  }
+  auto& reference = params.magican_workspace_restore_reference;
   auto& binding = params.magican_workspace;
   if (binding && IsMagicanScopeId(binding->principal) &&
       IsMagicanScopeId(binding->workspace_id) &&
       !binding->sign_in_set_id.empty() && binding->color_rgb <= 0xffffff) {
     hint = binding->workspace_id;
-    params.magican_workspace_restore_reference =
-        WriteWorkspaceRestoreReference(*binding);
-  } else {
-    binding.reset();
-    if (!ReadWorkspaceRestoreReference(
-            params.magican_workspace_restore_reference, hint)) {
-      params.magican_workspace_restore_reference.clear();
+    reference = WriteWorkspaceRestoreReference(*binding);
+    return params;
+  }
+
+  binding.reset();
+  if (!IsMagicanScopeId(hint)) {
+    if (!hint.empty() || !reference.empty()) {
+      // A damaged stored selection still requires a Workspace session.
+      // Never validate its reference against the replacement hint.
+      hint = "restore-unavailable";
     }
+    reference.clear();
+  } else if (!ReadWorkspaceRestoreReference(reference, hint)) {
+    reference.clear();
   }
   return params;
 }
@@ -181,24 +194,42 @@ bool BrowserInitState::CanReuseMagicanWorkspaceTabs(
 bool BrowserInitState::CanTransferMagicanAppTab(
     const BrowserWindowInterface* source,
     const BrowserWindowInterface* target,
-    const content::WebContents& contents) {
+    content::WebContents& contents) {
 #if BUILDFLAG(IS_MAC)
   if (source && source == target) {
     return true;
   }
-  const auto& url = contents.GetLastCommittedURL();
-  const auto* frame = contents.GetPrimaryMainFrame();
-  if (!url.SchemeIs(chrome::kMagicanScheme) &&
-      !chrome::IsPackagedMagicanUiUrl(url) &&
-      (!frame || !chrome::IsPackagedMagicanUiUrl(
-                     frame->GetLastCommittedOrigin().GetURL()))) {
-    return true;
-  }
   const auto* source_state = source ? From(source) : nullptr;
   const auto* target_state = target ? From(target) : nullptr;
-  return source_state && !source_state->RequiresMagicanWorkspaceSession() &&
-         (!target ||
-          (target_state && !target_state->RequiresMagicanWorkspaceSession()));
+  if (source_state && !source_state->RequiresMagicanWorkspaceSession() &&
+      (!target ||
+       (target_state && !target_state->RequiresMagicanWorkspaceSession()))) {
+    return true;
+  }
+
+  const auto& controller = contents.GetController();
+  const auto& committed_url = contents.GetLastCommittedURL();
+  const auto* frame = contents.GetPrimaryMainFrame();
+  // The live renderer may still show an ordinary page while a packaged
+  // navigation is in flight. Keep that navigation in its original window too.
+  const auto is_app_entry = [](const content::NavigationEntry* entry) {
+    return entry && (IsMagicanAppNavigationUrl(entry->GetURL()) ||
+                     IsMagicanAppNavigationUrl(entry->GetVirtualURL()));
+  };
+  if (is_app_entry(controller.GetPendingEntry()) ||
+      IsMagicanAppNavigationUrl(committed_url) ||
+      (frame &&
+       IsMagicanAppNavigationUrl(frame->GetLastCommittedOrigin().GetURL()))) {
+    return false;
+  }
+  // A live Personal document can be restored from the back-forward cache.
+  // Keep its history in the originating custody even when another page is up.
+  for (int i = 0; i < controller.GetEntryCount(); ++i) {
+    if (is_app_entry(controller.GetEntryAtIndex(i))) {
+      return false;
+    }
+  }
+  return true;
 #else
   return true;
 #endif

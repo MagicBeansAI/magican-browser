@@ -57,6 +57,27 @@ TEST(WelcomePolicyTest, ForwardedLaunchControlsPendingWelcome) {
   EXPECT_TRUE(policy.HandlesFirstRun(first_profile, foreground));
 }
 
+TEST(WelcomePolicyTest, BrandUpdateWaitsForVisibleAcknowledgement) {
+  TestingPrefServiceSimple profile;
+  RegisterWelcomePrefs(*profile.registry());
+  PrepareBrandUpdate(profile, "1.0.0.0");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "1.0.0.0");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "2.0.0.0");
+  EXPECT_TRUE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "2.0.0.0");
+  EXPECT_TRUE(HasPendingBrandUpdate(profile));
+  CompleteBrandUpdate(profile);
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "2.0.0.0");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "3.0.0.0");
+  EXPECT_TRUE(HasPendingBrandUpdate(profile));
+  PrepareBrandUpdate(profile, "2.0.0.0");
+  EXPECT_FALSE(HasPendingBrandUpdate(profile));
+}
+
 TEST(WelcomePolicyTest, ExplicitForceReopensShownProfileOncePerProcess) {
   TestingPrefServiceSimple profile;
   RegisterWelcomePrefs(*profile.registry());

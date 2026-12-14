@@ -16,6 +16,7 @@ source_set("drop_lite") {
   ]
   deps = [
     "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/magican/startup",
     "//chrome/browser/magican/thread_binding",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/browser_window",
@@ -56,7 +57,9 @@ if (is_linux) {
     deps = [
       ":drop_lite",
       "//base",
+      "//chrome/browser/magican/composer",
       "//chrome/browser/magican/credential:core",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/profiles:profile",
       "//chrome/common:magican_ui_origin",
       "//content/public/browser",

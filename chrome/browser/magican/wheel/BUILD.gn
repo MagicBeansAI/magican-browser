@@ -12,6 +12,7 @@ source_set("wheel") {
   public_deps = [
     "//base",
     "//chrome/browser/magican/automation:tab_key",
+    "//chrome/browser/magican/theme:motion",
   ]
   deps = [ "//chrome/common:magican_features" ]
 }

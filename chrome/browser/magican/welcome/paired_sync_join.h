@@ -49,6 +49,21 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
                                             base::DictValue offered,
                                             sync::SyncKey key);
 
+// Blocking. Code-free membership (designs/profile.html §5): admits this
+// device to the exact confirmed sync profile without a verified sync key, so
+// encrypted types stay disabled until a code joins later. Uses the engine's
+// exact-binding admission (join-verified): a binding that drifted since the
+// offer is refused instead of admitting a stale id. Joining twice is one
+// membership.
+bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
+                          base::DictValue offered);
+
+// Blocking. The principal's workspace rows (id, display name, sign-in set)
+// for the join picker. Fails closed while the engine does not serve the
+// workspace list to a joining device.
+std::optional<base::ListValue> FetchJoinWorkspaces(
+    edge::EdgeSyncPipeAccess access);
+
 }  // namespace magican::welcome
 
 #endif  // CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_H_

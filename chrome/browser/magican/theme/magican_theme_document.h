@@ -11,6 +11,7 @@
 
 #include "base/functional/callback_forward.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/common/magican_theme.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -26,6 +27,8 @@ struct Appearance {
   std::string theme;
   std::string auto_family;
   bool committed = false;
+
+  bool operator==(const Appearance&) const = default;
 };
 
 Appearance ReadAppearance(Profile& profile, bool include_frame = false);
@@ -43,6 +46,10 @@ class ProfileAppearanceObservation {
 bool SaveAppearance(Profile& profile,
                     std::string_view theme_id,
                     std::string_view auto_family);
+
+#if BUILDFLAG(IS_MAC)
+void RefreshPrincipalTheme(Profile& profile);
+#endif
 
 // Binds only for an admitted document. The receiver is dropped otherwise.
 void BindTheme(content::RenderFrameHost* frame,

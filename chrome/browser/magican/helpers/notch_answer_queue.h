@@ -27,11 +27,21 @@ class NotchAnswerQueue {
   void Publish(base::ListValue inbox);
   base::ListValue VisibleInbox() const;
   bool Enqueue(const base::DictValue& gesture);
+
+  struct NotificationTarget {
+    std::string id;
+    std::string correlation;
+    bool operator==(const NotificationTarget&) const = default;
+  };
+  std::optional<NotificationTarget> SelectNotificationTarget(
+      const std::optional<NotificationTarget>& previous) const;
+  bool EnqueueNotificationOpen(const base::DictValue& gesture);
   base::ListValue Drain();
   // This is the native gesture's commit point. It returns one immutable
   // target for browser dispatch while the Notify document is current.
   std::optional<std::string> CommitOpen(std::string_view id,
-                                        std::string_view attempt);
+                                        std::string_view attempt,
+                                        bool system_notifications_enabled = true);
   bool Settle(std::string_view id, std::string_view attempt, bool ok);
   enum class Expiry { kNone, kUndelivered, kOpenUnconfirmed };
   Expiry Expire(std::string_view id, std::string_view attempt);
@@ -43,12 +53,14 @@ class NotchAnswerQueue {
   void Clear();
 
  private:
+  bool Enqueue(const base::DictValue& gesture, bool from_system_notification);
   enum class Phase { kQueued, kDrained, kSettled };
   struct Delivery {
     std::string correlation;
     std::string attempt;
     Phase phase;
     bool terminal;
+    bool from_system_notification;
     bool opening = false;
   };
 

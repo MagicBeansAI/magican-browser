@@ -63,6 +63,8 @@ source_set("apps_owner") {
     "owner_store.h",
     "private_cua_daemon.cc",
     "private_cua_daemon.h",
+    "spend_confirmation_key_mac.h",
+    "spend_confirmation_key_mac.mm",
   ]
   public_deps = [
     "//base",
@@ -76,6 +78,8 @@ source_set("apps_owner") {
   ]
   frameworks = [
     "AppKit.framework",
+    "Foundation.framework",
+    "LocalAuthentication.framework",
     "Security.framework",
   ]
 }
@@ -100,6 +104,7 @@ source_set("unit_tests") {
     "macos_replay_unittest.cc",
     "owner_store_unittest.cc",
     "private_cua_daemon_unittest.cc",
+    "spend_confirmation_key_mac_unittest.cc",
   ]
   deps = [
     ":apps_owner",

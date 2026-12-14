@@ -885,6 +885,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_WHEEL_NEEDS_YOU" desc="Browser automation wheel status when the tab is waiting for the user's help.">
           Needs you
         </message>
+        <message name="IDS_MAGICAN_WHEEL_PEER" desc="Browser automation wheel status when another device or person drives the tab.">
+          A peer has the wheel
+        </message>
         <message name="IDS_MAGICAN_WHEEL_CHIP_YOU" desc="Short label on a browser tab's driver chip when the user has control of the tab. Keep it to one or two words.">
           You
         </message>
@@ -893,6 +896,9 @@ are declared in tools/grit/grit_args.gni.
         </message>
         <message name="IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU" desc="Short label on a browser tab's driver chip when the tab is waiting for the user's help. Keep it to one or two words.">
           Needs you
+        </message>
+        <message name="IDS_MAGICAN_WHEEL_CHIP_PEER" desc="Short label on a browser tab's driver chip when another device or person drives the tab. Shown only when the peer's name is missing; the chip shows the name itself otherwise. Keep it to one word.">
+          Peer
         </message>
         <message name="IDS_MAGICAN_WHEEL_CHIP_TEACH" desc="Short label on a vertical browser tab's chip when Magican opened the tab as a Teach (Tutor lesson) stage. Keep it to one word, as translated in IDS_MAGICAN_OMNIBOX_TEACH.">
           Teach
@@ -965,6 +971,9 @@ are declared in tools/grit/grit_args.gni.
         </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC" desc="Magican: the context menu check that turns Everyday Magic on or off. Everyday Magic is a product name and is not translated.">
           Everyday Magic
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_DRAW" desc="Magican: the context menu item that opens the Draw overlay, the on-screen markup surface.">
+          Draw
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
           <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp

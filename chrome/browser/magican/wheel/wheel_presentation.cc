@@ -127,8 +127,17 @@ int DriverLabelId(WheelDriver driver) {
       return IDS_MAGICAN_WHEEL_MAGICAN;
     case WheelDriver::kNeedsYou:
       return IDS_MAGICAN_WHEEL_NEEDS_YOU;
+    case WheelDriver::kPeer:
+      return IDS_MAGICAN_WHEEL_PEER;
   }
   NOTREACHED();
+}
+
+std::u16string DriverLabelText(WheelDriver driver, bool tutor) {
+  if (driver == WheelDriver::kMagican && tutor) {
+    return u"Tutor";
+  }
+  return l10n_util::GetStringUTF16(DriverLabelId(driver));
 }
 
 int DriverChipLabelId(WheelDriver driver) {
@@ -139,6 +148,8 @@ int DriverChipLabelId(WheelDriver driver) {
       return IDS_MAGICAN_WHEEL_CHIP_MAGICAN;
     case WheelDriver::kNeedsYou:
       return IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU;
+    case WheelDriver::kPeer:
+      return IDS_MAGICAN_WHEEL_CHIP_PEER;
   }
   NOTREACHED();
 }
@@ -151,6 +162,8 @@ ui::ColorId DriverHueColorId(WheelDriver driver) {
       return kColorMagicanDriverAgent;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYou;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeer;
   }
   NOTREACHED();
 }
@@ -163,6 +176,8 @@ ui::ColorId DriverBackgroundColorId(WheelDriver driver) {
       return kColorMagicanDriverAgentBackground;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYouBackground;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeerBackground;
   }
   NOTREACHED();
 }
@@ -175,6 +190,8 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver) {
       return kColorMagicanDriverAgentForeground;
     case WheelDriver::kNeedsYou:
       return kColorMagicanDriverNeedsYouForeground;
+    case WheelDriver::kPeer:
+      return kColorMagicanDriverPeerForeground;
   }
   NOTREACHED();
 }
@@ -521,6 +538,47 @@ void WheelChipView::SetPurpose(std::optional<TabPurposeLabel> purpose) {
   RepaintHost();
 }
 
+void WheelChipView::SetPeerName(const std::u16string& peer_name) {
+  if (peer_name == peer_name_) {
+    return;
+  }
+  peer_name_ = peer_name;
+  // The peer's name replaces the static Peer label, so the chip's width
+  // follows it the way a purpose rename does.
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
+void WheelChipView::SetTutor(bool tutor) {
+  if (tutor == tutor_) {
+    return;
+  }
+  tutor_ = tutor;
+  const int width = driver_ ? WidthFor(*driver_) : 0;
+  if (width != chip_width_) {
+    chip_width_ = width;
+    if (parent()) {
+      parent()->InvalidateLayout();
+    }
+  }
+  RepaintHost();
+}
+
+void WheelChipView::SetRecording(bool recording) {
+  if (recording == recording_) {
+    return;
+  }
+  recording_ = recording;
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
 std::u16string WheelChipView::GetLabelForTesting() const {
   if (driver_) {
     return LabelFor(*driver_);
@@ -753,6 +811,19 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
+  if (recording_ && driver != WheelDriver::kNeedsYou) {
+    return kRecordingLabel;
+  }
+  // A peer chip names who drives (design-language.html, "Driver chip"): the
+  // run's peer origin, never an icon alone. The identity wins over a purpose
+  // rename — the driver is the fact the chip exists to carry — and the
+  // static label covers a run that arrives without a name.
+  if (driver == WheelDriver::kPeer && !peer_name_.empty()) {
+    return peer_name_;
+  }
+  if (driver == WheelDriver::kMagican && tutor_) {
+    return DriverLabelText(driver, true);
+  }
   if (purpose_ && driver != WheelDriver::kNeedsYou) {
     return PurposeChipLabel(*purpose_);
   }
@@ -820,16 +891,23 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-  // The hue changes once, halfway (design-language.html, "Wheel who ·
-  // control · premium"): the knob flips at the raw halfway of the same
-  // handover, and the chip flips with it instead of wiping band by band.
-  // An interrupted handover keeps its frozen bands only for the
-  // pre-halfway frames.
-  if (handover_.GetCurrentValue() >= 0.5) {
-    paint(*driver_, chip_width_);
-    return;
+  // Both clips are complementary: transparent gaps in the incoming compact
+  // glyph cannot expose an outgoing ring or dot in the revealed span.
+  const auto regions = WheelHandoffRegions(
+      area.width(), motion::EaseSettle(handover_.GetCurrentValue()),
+      base::i18n::IsRTL());
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.outgoing_x, area.y(),
+                               regions.outgoing_width, area.height()));
+    paint(outgoing_bands_.back().driver, chip_width_);
   }
-  paint(outgoing_bands_.back().driver, chip_width_);
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.incoming_x, area.y(),
+                               regions.incoming_width, area.height()));
+    paint(*driver_, chip_width_);
+  }
 }
 
 
@@ -842,8 +920,11 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  // Without a driver the chip is REC, or else a purpose in Magican's colours.
-  const bool recording = !driver && recording_;
+  // Live capture paints REC in its own red hue, even over a You or Magican
+  // driver; Needs you keeps its amber hue. Without a driver or REC the chip
+  // is a purpose in Magican's colours.
+  const bool recording =
+      recording_ && (!driver || *driver != WheelDriver::kNeedsYou);
   const WheelDriver hue = driver.value_or(WheelDriver::kMagican);
   const auto background = recording ? kColorMagicanDriverRecBackground
                                     : DriverBackgroundColorId(hue);
@@ -893,7 +974,7 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
   flags.setAntiAlias(true);
   flags.setColor(colors->GetColor(DriverForegroundColorId(driver)));
   // Each driver has its own shape, so the mark is not told apart by colour
-  // alone: You a ring, Magican a dot, Needs you a diamond.
+  // alone: You a ring, Magican a dot, Needs you a diamond, a peer a square.
   switch (driver) {
     case WheelDriver::kYou:
       flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -911,6 +992,14 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
           .lineTo(center.x() - kCompactDiamondHalf, center.y())
           .close();
       canvas.DrawPath(diamond.detach(), flags);
+      break;
+    }
+    case WheelDriver::kPeer: {
+      canvas.DrawRoundRect(
+          gfx::RectF(center.x() - kCompactDiamondHalf,
+                     center.y() - kCompactDiamondHalf, 2 * kCompactDiamondHalf,
+                     2 * kCompactDiamondHalf),
+          kCompactDiamondHalf / 2, flags);
       break;
     }
   }
@@ -972,7 +1061,15 @@ void WheelChipView::StartHaloPulse() {
   if (driver_ != WheelDriver::kNeedsYou || !GetWidget()) {
     return;
   }
-  // The one halo path. No loop for a saved Still, for OS reduced motion
+  // A saved Still is observable: SetMotionLevel calls UpdateHalo again when
+  // the preference changes. Do not wake a timer for a static ring.
+  if (motion_level_ == motion::Level::kStill) {
+    halo_pause_.Stop();
+    halo_.Stop();
+    RepaintHost();
+    return;
+  }
+  // The one halo path. No loop for OS reduced motion
   // when no level was pushed, or while the halo is out
   // of sight (hidden tab, occluded or minimized window): no frames, only a
   // timer that looks again a few periods later. A saved Full keeps the

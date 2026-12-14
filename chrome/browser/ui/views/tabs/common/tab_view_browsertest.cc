@@ -999,6 +999,32 @@ IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipNamesPurposeUnlessNeedsYou) {
   EXPECT_FALSE(chip->GetVisible());
 }
 
+IN_PROC_BROWSER_TEST_F(TabViewTest, VerticalChipTracksPeerName) {
+  auto* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  auto data =
+      tabs::TabData::FromTabInterface(tab_strip_model()->GetTabAtIndex(0));
+  data.wheel_driver = magican::wheel::WheelDriver::kPeer;
+  data.wheel_peer_name = u"Mira";
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_TRUE(chip->GetVisible());
+  EXPECT_EQ(chip->GetLabelForTesting(), u"Mira");
+
+  data.wheel_peer_name = u"Noor";
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(), u"Noor");
+
+  data.wheel_peer_name.clear();
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_PEER));
+}
+
 // motion-and-delight.html "Run finished": a seen finish closes the ring in
 // Done blue and draws the check once. A tab that arrives Done, a saved Still,
 // a new driver, and a tab clipped out of the strip paint Done, or the driver,
@@ -1842,6 +1868,48 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, OnlyNeedsYouChipShows) {
   tab_view->SetDataForTesting(data);
   WaitForLayout(tab_view);
   EXPECT_FALSE(chip->GetVisible());
+}
+
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, RecordingChipShowsWithDriver) {
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  tabs::TabData data = tab_view->data();
+  data.live_media_capture = true;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_TRUE(chip->GetVisible());
+  EXPECT_TRUE(chip->ShowsRecordingLabel());
+  EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+
+  for (const auto driver : {magican::wheel::WheelDriver::kYou,
+                            magican::wheel::WheelDriver::kMagican}) {
+    data.wheel_driver = driver;
+    tab_view->SetDataForTesting(data);
+    WaitForLayout(tab_view);
+    EXPECT_TRUE(chip->GetVisible());
+    EXPECT_TRUE(chip->ShowsRecordingLabel());
+    EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+  }
+
+  data.purpose_label = magican::wheel::TabPurposeLabel::kTeach;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_FALSE(chip->ShowsRecordingLabel());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
+
+  data.live_media_capture = false;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
 }
 
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, HorizontalSeparators) {

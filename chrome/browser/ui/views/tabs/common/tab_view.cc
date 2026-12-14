@@ -1354,13 +1354,17 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   }
   const bool status_changed =
       old_data.wheel_driver != tab_data_.wheel_driver ||
+      old_data.wheel_peer_name != tab_data_.wheel_peer_name ||
+      old_data.wheel_tutor != tab_data_.wheel_tutor ||
       old_data.has_foreign_devtools != tab_data_.has_foreign_devtools;
   tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
   if (status_changed) {
     PushWheelMotionLevel(wheel_chip_,
                          tab ? tab->GetBrowserWindowInterface() : nullptr);
     wheel_chip_->SetDriver(tab_data_.wheel_driver);
-    // The chip's width, or whether it fits, changed with the driver.
+    wheel_chip_->SetPeerName(tab_data_.wheel_peer_name);
+    wheel_chip_->SetTutor(tab_data_.wheel_tutor);
+    // Driver and name changes can affect whether the chip fits.
     InvalidateLayout();
     SchedulePaint();
   }

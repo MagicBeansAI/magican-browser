@@ -16,6 +16,7 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/function_ref.h"
 #include "base/types/expected.h"
+#include "base/values.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 
 namespace magican::runtime {
@@ -164,6 +165,22 @@ SignInOverSetupSocket(const base::FilePath& runtime_root,
                       std::string_view origin,
                       std::string_view login_json,
                       bool verified_container = false);
+
+struct MacSpendFrameReply {
+  std::string launch;
+  base::DictValue body;
+};
+
+// Uses only the canonical owner-protected enrollment socket. The native
+// caller supplies live signature and custody checks. Neither the bearer nor
+// the typed request is sent until both pass on the opened connection.
+std::optional<MacSpendFrameReply> ExchangeMacSpendFrame(
+    std::string_view origin,
+    std::string_view bearer,
+    base::DictValue operation,
+    std::optional<std::string_view> expected_launch,
+    base::FunctionRef<bool(int)> verify_peer,
+    base::FunctionRef<bool()> current);
 
 // Direct path for isolated tests. Production selects its run directory once.
 base::expected<credential::LocalEnrollmentResult, std::string>

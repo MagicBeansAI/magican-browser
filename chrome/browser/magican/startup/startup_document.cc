@@ -12,6 +12,7 @@
 #include "base/location.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -42,11 +43,19 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
-#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/browser_init_state.h"
 #endif
+
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 
 namespace magican::startup {
 namespace {
+
+RunBarFocusResolver& GetRunBarFocusResolver() {
+  static base::NoDestructor<RunBarFocusResolver> resolver;
+  return *resolver;
+}
 
 bool AllowDevOrigin() {
 #if defined(OFFICIAL_BUILD)
@@ -73,13 +82,18 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
   if (content::WebContents* contents =
           content::WebContents::FromRenderFrameHost(&frame)) {
     document.visible = contents->GetVisibility() == content::Visibility::VISIBLE;
-#if BUILDFLAG(IS_MAC)
     const auto* browser =
         GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-    // A hint fences out the profile-keyed bridge even while Workspace
-    // admission is unavailable. It does not grant the profile login.
+    // A Workspace hint fences out the profile-keyed bridge even while the
+    // platform cannot admit the window's own session.
+#if BUILDFLAG(IS_MAC)
     document.off_the_record |=
         browser && RequiresWorkspaceWindowSession(*browser);
+#elif BUILDFLAG(IS_LINUX)
+    if (browser) {
+      const auto* init = BrowserInitState::From(browser);
+      document.off_the_record |= !init || init->RequiresMagicanWorkspaceSession();
+    }
 #endif
   }
   document.navigation_id = frame.GetNavigationId();
@@ -568,6 +582,9 @@ class FeedFirstDocument final
   }
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
+  void FocusComposerBar(FocusComposerBarCallback reply) override;
+  void FocusRunBar(chrome::mojom::RunBarMode mode,
+                   FocusRunBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
   void ReturnToWelcomeStage(ReturnToWelcomeStageCallback reply) override;
 
@@ -595,6 +612,40 @@ class FeedFirstDocument final
   mojo::Remote<chrome::mojom::MagicanFeedFirstClient> client_;
   base::WeakPtrFactory<FeedFirstDocument> weak_factory_{this};
 };
+
+void FeedFirstDocument::FocusComposerBar(FocusComposerBarCallback reply) {
+  auto& frame = render_frame_host();
+  const auto document = Current();
+#if BUILDFLAG(IS_MAC)
+  const bool packaged = IsPackaged();
+#else
+  const bool packaged =
+      chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL());
+#endif
+  // The browser admits the page, not the payload: only a visible, active
+  // packaged document on a floor-focus path (feed or chat family) may ask
+  // its window's floor bar to take focus.
+  if (!packaged || !document.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() ||
+      !chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL())) {
+    std::move(reply).Run(false);
+    return;
+  }
+  std::move(reply).Run(FocusFloorBarFromPage(frame));
+}
+
+void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
+                                    FocusRunBarCallback reply) {
+  auto& frame = render_frame_host();
+  auto resolver = GetRunBarFocusResolver();
+  if (!resolver) {
+    std::move(reply).Run(false);
+    return;
+  }
+  // The registered Composer verifies the exact active source and consumes
+  // its gesture. Only that window can finish the request.
+  resolver.Run(frame, mode, std::move(reply));
+}
 
 void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
   auto& frame = render_frame_host();
@@ -708,6 +759,32 @@ void BindFeedFirst(
     return;
   }
   base::MakeSelfDeleting<FeedFirstDocument>(*frame, std::move(receiver));
+}
+
+namespace {
+
+base::RepeatingCallback<bool(content::RenderFrameHost&)>&
+FloorBarFocusResolver() {
+  static base::NoDestructor<
+      base::RepeatingCallback<bool(content::RenderFrameHost&)>>
+      resolver;
+  return *resolver;
+}
+
+}  // namespace
+
+void SetFloorBarFocusResolver(
+    base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver) {
+  FloorBarFocusResolver() = std::move(resolver);
+}
+
+void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
+  GetRunBarFocusResolver() = std::move(resolver);
+}
+
+bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {
+  auto& resolver = FloorBarFocusResolver();
+  return !resolver.is_null() && resolver.Run(frame);
 }
 
 }  // namespace magican::startup

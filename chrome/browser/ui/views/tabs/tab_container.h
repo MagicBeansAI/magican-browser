@@ -60,6 +60,13 @@ class TabContainer : public views::View,
   METADATA_HEADER(TabContainer, views::View)
 
  public:
+  // motion-and-delight.html:658: a strip being dragged or holding 20+ tabs
+  // runs only Chromium's animator, with no Magican spring or stagger.
+  static constexpr int kMotionHotPathTabCount = 20;
+  static constexpr bool IsMotionHotPath(bool drag_active, int tab_count) {
+    return drag_active || tab_count >= kMotionHotPathTabCount;
+  }
+
   enum class TabAnimationStyle {
     kDefault,
     kOpen,
@@ -365,6 +372,7 @@ class TabContainer : public views::View,
 
   bool IsDragSessionActive() const;
   bool IsDragSessionEnding() const;
+  bool OnMotionHotPath() const;
 
   // Ensure that the message loop observer used for event spying is added and
   // removed appropriately so we can tell when to resize layout.

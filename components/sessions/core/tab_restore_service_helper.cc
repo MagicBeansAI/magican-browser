@@ -1243,7 +1243,9 @@ std::optional<std::vector<LiveTab*>> TabRestoreServiceHelper::RestoreEntryById(
 
         LiveTab* restored_leading_tab = nullptr;
         context = RestoreTab(*split.tabs[0], context, disposition, entry.type,
-                             &restored_leading_tab, false);
+                             &restored_leading_tab,
+                             /*is_restoring_group_or_window=*/false,
+                             split.tabs[1].get());
         if (restored_leading_tab) {
           live_tabs.push_back(restored_leading_tab->GetWeakPtr());
         }
@@ -1588,29 +1590,49 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     WindowOpenDisposition disposition,
     sessions::tab_restore::Type session_restore_type,
     LiveTab** live_tab,
-    bool is_restoring_group_or_window) {
+    bool is_restoring_group_or_window,
+    const Tab* split_companion) {
+  const bool replacing_tab =
+      disposition == WindowOpenDisposition::kCurrentTab && context;
+  // We only respect the tab's original browser if there's no disposition.
+  if (disposition == WindowOpenDisposition::kUnknown && tab.browser_id) {
+    context = client_->FindLiveTabContextWithID(
+        SessionID::FromSerializedValue(tab.browser_id));
+  }
+
+  // Whole windows and groups choose their destination together. A grouped tab
+  // normally returns to its existing group, even if that group moved.
+  if (!replacing_tab && tab.group.has_value()) {
+    // TODO: This needs to look at the saved id.
+    LiveTabContext* group_context =
+        client_->FindLiveTabContextWithGroup(tab.group.value());
+    if (group_context) {
+      context = group_context;
+    }
+  }
+
+  // A grouped split still needs one decision spanning both halves. A single
+  // grouped tab, or standalone split with neither half grouped, can be scoped.
+  const bool grouped_split =
+      split_companion ? tab.group || split_companion->group
+                      : tab.group && tab.split_id;
+  if (!is_restoring_group_or_window && !grouped_split) {
+    auto* candidate =
+        disposition == WindowOpenDisposition::kNewWindow ? nullptr : context;
+    if (auto* scoped = client_->ResolveScopedTabRestoreContext(
+            candidate, tab, split_companion)) {
+      if (scoped != context &&
+          disposition != WindowOpenDisposition::kNewBackgroundTab) {
+        disposition = WindowOpenDisposition::kNewForegroundTab;
+      }
+      context = scoped;
+    }
+  }
+
   LiveTab* restored_tab;
-  if (disposition == WindowOpenDisposition::kCurrentTab && context) {
+  if (replacing_tab && disposition == WindowOpenDisposition::kCurrentTab) {
     restored_tab = context->ReplaceRestoredTab(tab);
   } else {
-    // We only respect the tab's original browser if there's no disposition.
-    if (disposition == WindowOpenDisposition::kUnknown && tab.browser_id) {
-      context = client_->FindLiveTabContextWithID(
-          SessionID::FromSerializedValue(tab.browser_id));
-    }
-
-    // Restore a grouped tab into its original group, even if the group has
-    // since been moved to a different context. If the original group doesn't
-    // exist any more, fall back to using the tab's original browser.
-    if (tab.group.has_value()) {
-      // TODO: This needs to look at the saved id.
-      LiveTabContext* group_context =
-          client_->FindLiveTabContextWithGroup(tab.group.value());
-      if (group_context) {
-        context = group_context;
-      }
-    }
-
     int tab_index = -1;
 
     // |context| will be NULL in cases where one isn't already available (eg,

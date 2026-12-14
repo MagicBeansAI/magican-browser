@@ -25,7 +25,7 @@ class LabelButton;
 namespace magican::wheel {
 
 inline constexpr int kWheelStripViewId = 90413015;
-inline constexpr int kWheelStripRowHeight = 42;
+inline constexpr int kWheelStripRowHeight = kStatusStripRowDip;
 
 // The one status.wheel strip. The chip stays the chip. This view paints the
 // decision from DecideWheelStrip and invokes the enabled action only.
@@ -47,6 +47,20 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop);
+  // The disclosure overrides both labels (for example "Start listening" and
+  // "Cancel"); an empty one keeps Pause/Resume or Stop.
+  void SetCaptureControlsWithLabel(bool paused,
+                                   base::RepeatingClosure toggle,
+                                   base::RepeatingClosure stop,
+                                   std::u16string_view toggle_label,
+                                   std::u16string_view stop_label,
+                                   base::RepeatingClosure open_notes = {},
+                                   bool retry_notes = false);
+  void AnnounceCaptureNotesUnavailable();
+  // The region-picker control. The capture row shows the button while the
+  // closure is set; the click runs it. The caller owns the picker call and
+  // its guards (the view stays free of helper dependencies).
+  void SetCapturePick(base::RepeatingClosure pick_region);
   const WheelStripDecision& decision() const { return decision_; }
 
   // The saved Full, Calm, or Still. Full and Calm keep kDurHandoff. Still
@@ -65,11 +79,14 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   class PositionView;
   class WheelRow;
   class RecDot;
+  class CaptureStrip;
 
   void SetDecision(const WheelStripDecision& decision);
   void OnAction();
   void OnCaptureToggle();
   void OnCaptureStop();
+  void OnCapturePickRegion();
+  void OnCaptureOpenNotes();
   void ApplyColors();
   bool CanAnimate() const;
   void StopMotion();
@@ -83,14 +100,18 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   std::optional<motion::Level> motion_level_;
   ActionCallback action_;
   raw_ptr<views::View> bands_ = nullptr;
-  raw_ptr<views::View> capture_row_ = nullptr;
+  raw_ptr<CaptureStrip> capture_row_ = nullptr;
   raw_ptr<RecDot> rec_dot_ = nullptr;
   raw_ptr<views::Label> capture_ = nullptr;
   raw_ptr<views::Label> capture_scope_ = nullptr;
   raw_ptr<views::LabelButton> capture_toggle_ = nullptr;
   raw_ptr<views::LabelButton> capture_stop_ = nullptr;
+  raw_ptr<views::LabelButton> capture_pick_ = nullptr;
+  raw_ptr<views::LabelButton> capture_open_notes_ = nullptr;
   base::RepeatingClosure toggle_capture_;
   base::RepeatingClosure stop_capture_;
+  base::RepeatingClosure pick_region_;
+  base::RepeatingClosure open_capture_notes_;
   bool live_capture_ = false;
   int row_count_ = 0;
   raw_ptr<views::Label> foreign_notice_ = nullptr;

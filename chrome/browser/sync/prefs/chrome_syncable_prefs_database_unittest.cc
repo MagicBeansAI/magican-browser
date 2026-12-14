@@ -6,6 +6,10 @@
 
 #include <string_view>
 
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/sync/base/data_type.h"
+
 #include "base/test/metrics/histogram_enum_reader.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -27,6 +31,23 @@ TEST(ChromeSyncablePrefsDatabaseTest, CheckMetricsEnum) {
         << "Enum entry for preference " << pref_name
         << ", syncable_pref_id=" << metadata.syncable_pref_id()
         << " not found in SyncablePref enum in enums.xml.";
+  }
+}
+
+TEST(ChromeSyncablePrefsDatabaseTest, AdmitsMagicanThemeAndLookOnly) {
+  ChromeSyncablePrefsDatabase db;
+  for (std::string_view key : {magican::theme::kThemeIdPref,
+                               magican::theme::kAppearancePref,
+                               magican::theme::kThemeMotionPref}) {
+    const auto* metadata = db.GetSyncablePrefMetadata(key);
+    ASSERT_NE(nullptr, metadata) << key;
+    EXPECT_EQ(syncer::PREFERENCES, metadata->data_type()) << key;
+  }
+  for (std::string_view key : {magican::theme::kThemePickerSeenPref,
+                               magican::sync::kSyncProfileIdPref,
+                               magican::sync::kSyncRoutePref,
+                               magican::sync::kSyncPreferencesPref}) {
+    EXPECT_EQ(nullptr, db.GetSyncablePrefMetadata(key)) << key;
   }
 }
 

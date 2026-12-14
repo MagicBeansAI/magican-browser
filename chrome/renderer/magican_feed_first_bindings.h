@@ -78,6 +78,8 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void RetireCredential(gin::Arguments* arguments);
   void Retry(gin::Arguments* arguments);
   void FocusAddressBar(gin::Arguments* arguments);
+  void FocusComposerBar(gin::Arguments* arguments);
+  void FocusRunBar(gin::Arguments* arguments);
   void BrowseWelcomeTab(gin::Arguments* arguments);
   void ReturnToWelcomeStage(gin::Arguments* arguments);
   void ResolveBoolean(v8::Global<v8::Promise::Resolver> resolver, bool accepted);

@@ -60,9 +60,22 @@ bool ValidText(std::string_view text, size_t limit) {
   return !text.empty() && text.size() <= limit && base::IsStringUTF8(text);
 }
 
+#if BUILDFLAG(IS_MAC)
+DictatedDraftOffer& DictatedOffer() {
+  static base::NoDestructor<DictatedDraftOffer> offer;
+  return *offer;
+}
+#endif
+
 }  // namespace
 
 DOCUMENT_USER_DATA_KEY_IMPL(DropLiteDocument);
+
+#if BUILDFLAG(IS_MAC)
+void SetDictatedDraftOffer(DictatedDraftOffer offer) {
+  DictatedOffer() = std::move(offer);
+}
+#endif
 
 DropLiteDocument::DropLiteDocument(content::RenderFrameHost* frame)
     : DocumentUserData(frame),
@@ -554,6 +567,44 @@ bool DropLiteDocument::SetSpokenClaim(const base::DictValue& args) {
   spoken_claim_ = SpokenClaim{request->GetString(), *principal, *workspace};
   return true;
 }
+
+#if BUILDFLAG(IS_MAC)
+bool DropLiteDocument::OfferFloorDraft(
+    base::DictValue payload,
+    std::string transcript,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope) {
+  auto& offer = DictatedOffer();
+  if (offer.is_null() || pending_floor_release_) {
+    return false;
+  }
+  const uint64_t generation = capture_generation_;
+  pending_floor_release_ = PendingFloorRelease{
+      generation, std::move(payload), std::move(transcript)};
+  offer.Run(render_frame_host(), capture_scope,
+            pending_floor_release_->transcript,
+            base::BindOnce(&DropLiteDocument::ResolveFloorRelease,
+                           GetWeakPtr(), generation));
+  return true;
+}
+
+void DropLiteDocument::ResolveFloorRelease(uint64_t generation, bool accepted) {
+  if (!pending_floor_release_ ||
+      pending_floor_release_->generation != generation) {
+    // A late reply for a release this document no longer holds.
+    return;
+  }
+  auto pending = std::move(*pending_floor_release_);
+  pending_floor_release_.reset();
+  if (!accepted) {
+    pending.payload.Set("transcript", std::move(pending.transcript));
+  }
+  // An accepted release carries no transcript: the page retires the spoken
+  // binding (liteBridge treats it as a cancel) and the bar alone holds the
+  // draft. A refused release lands the transcript through the Lite intake,
+  // exactly as before this hand-off existed.
+  Emit("talk.release", std::move(pending.payload));
+}
+#endif
 
 bool DropLiteDocument::EmitListen(const char* state) {
   if (!state || speech_call_id_.empty()) {

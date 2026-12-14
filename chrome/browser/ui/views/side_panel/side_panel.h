@@ -94,6 +94,13 @@ class SidePanel : public views::AccessiblePaneView,
   void SetCurrentEntryType(SidePanelType type);
   SidePanelType GetCurrentEntryType() const;
 
+  // True when floor chat is on and the visible entry is the Magican host.
+  // Other entries keep the column they already have.
+  bool DropsRetiredMagicanHostColumn() const;
+
+  // Whether the current entry takes space from the browser contents.
+  bool HasVisibleLayoutColumn() const;
+
   // Reflects the current state of the visibility of the side panel.
   enum class State { kClosed, kOpening, kOpen, kClosing };
   State state() const { return state_; }

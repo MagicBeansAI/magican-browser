@@ -7,6 +7,9 @@
 #include "base/strings/string_util.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
+#include "components/sync/base/pref_names.h"
+#include "components/sync/base/user_selectable_type.h"
 
 namespace magican::sync {
 
@@ -21,13 +24,39 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterStringPref(kSyncProfileIdPref, std::string());
   registry->RegisterStringPref(kSyncRoutePref, std::string());
   // Default on. The passphrase glue still selects nothing until the custom
-  // passphrase is in use, and never selects a type outside these three.
+  // passphrase is in use, and selects a type outside these three only on an
+  // explicit opt-in (History, Passwords).
   registry->RegisterBooleanPref(kSyncBookmarksPref, true);
   registry->RegisterBooleanPref(kSyncTabsPref, true);
   registry->RegisterBooleanPref(kSyncPreferencesPref, true);
   registry->RegisterDictionaryPref(kPairedBookmarkJoinPref);
   registry->RegisterBooleanPref(kResumePairedBookmarkJoinPref, false);
   registry->RegisterBooleanPref(kFreshSetApplyPendingPref, false);
+}
+
+syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
+    const PrefService& prefs,
+    bool history_encrypted) {
+  syncer::UserSelectableTypeSet types;
+  if (prefs.GetBoolean(kSyncBookmarksPref)) {
+    types.Put(syncer::UserSelectableType::kBookmarks);
+  }
+  if (prefs.GetBoolean(kSyncTabsPref)) {
+    types.Put(syncer::UserSelectableType::kTabs);
+  }
+  if (prefs.GetBoolean(kSyncPreferencesPref)) {
+    types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+      history_encrypted) {
+    types.Put(syncer::UserSelectableType::kHistory);
+  }
+  // Website logins come over only when the Magican Passwords opt-in is on
+  // (design profile.html §5; dark PR35 pref, default off).
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
+    types.Put(syncer::UserSelectableType::kPasswords);
+  }
+  return types;
 }
 
 bool IsValidSyncProfileId(std::string_view id) {

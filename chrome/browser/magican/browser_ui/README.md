@@ -1,5 +1,10 @@
 # Packaged unified-ui
 
+Welcome's code check stays local. The verified result for each selected
+sign-in set is reused only for the same confirmed profile and principal in
+the same live pairing. A new pairing clears the staged codes. Joining
+without a matching verified code still enrolls for Magican-only access.
+
 Run `npm run build:browser` in Magician's `ui/unified-ui/` directory. Set the
 fork GN argument to its staged output before generating the browser build.
 
@@ -53,7 +58,27 @@ running.
 `--enable-features=MagicanEverydayMagic` enables the Everyday Magic Feed
 and Ear mounts on the packaged regular-profile UI. The existing Magican
 toolbar entry opens the side panel. Choose Ear in the panel's view switch.
+When the packaged Composer floor owns chat, Ear opens in the floating Ear
+notifier instead of taking right-panel width; if Ear is idle or the overlay
+is unavailable, it opens Magican Settings `#browser` (macOS) or the
+frameless `/everyday-magic` page (Linux) in a selected tab. A committed
+`/everyday-magic/ear` or `/side-panel` document in the panel is closed out of
+the panel on the floor, with explicit gestures handed to the notifier or tab.
 The Ear's path is `/everyday-magic/ear`, outside the Thread binding path.
+
+The packaged app and the configured local UI route old `/thread` and
+`/side-panel/thread` addresses to the full Chat page with their query and
+fragment. Chat uses its in-page composer when the browser bar is disabled.
+Other websites keep their own routes.
+
+When the packaged Composer floor owns chat, the context menu's writing
+actions (Summarize, Rewrite, Shorten, Clarify, Reply and Summarize page)
+use the same captured Ask as Ask about selection. The capture goes to the
+one Composer bar with a fixed reviewed prompt for that action, such as
+"Rewrite this selection", which only fills the draft and is never sent on
+its own. Selection actions need a live selection. The prompt is at most
+512 bytes with no NUL. The separate desktop Assist panel and its `actionId`
+payload remain only on explicit legacy hosts.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
 A video-frame may load the YouTube no-cookie embed for its own video ID.
@@ -81,3 +106,82 @@ The made-frame posts ready after the enforced CSP violation from its
 The inner `srcdoc` runs with `sandbox="allow-scripts"`. YouTube messaging
 from `chrome-untrusted:` is unverified. A player that sends no messages
 can play without providing playback signals.
+
+### Consented per-tab audio capture
+
+The Wheel strip names Magican when the current run pauses for the person to
+sign in. The handoff copy points to the current tab and the existing Attention
+confirmation without assigning the wheel to either actor.
+
+On macOS, the active tab's native capture strip shows **Meeting notes** once
+the engine accepts the capture and returns its meeting thread. The action
+offers that thread to the packaged window's Quick Chat. The offer pins the
+engine capture ID, tab document, navigation and current window authority.
+The browser withdraws a pending offer if the capture or tab changes. If the
+conversation is still warming up or cannot be opened, the same capture's
+button offers **Retry meeting notes**. Pause, Resume and Stop still work
+for the capture. Linux shows the capture controls without the Quick Chat
+action while its browser floor has no matching authority.
+
+
+The macOS capture strip's **Region** action opens the signed screen-region
+picker from the active document in a verified Workspace. The helper reports
+the selected region before it takes an image. The browser rechecks the
+window authority, document and capture instance at selection, before upload
+and before the HUD opens. The HUD's authenticated engine session must belong
+to the same owner and Workspace. The tray's separate Region action keeps
+using its configured session.
+
+`BrowserView::StartListeningToActiveTab()` (from the This page or Ear
+drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
+then shows the first-use per-site disclosure in the native capture strip
+("This tab's audio only. Notes go to the conversation, then to Notes", with
+**Start listening** and **Cancel**) before starting one
+`TabAudioCaptureSession` on that origin in this window session. The session
+loops back only that WebContents' audio group through the Audio Service
+(`CreateLoopbackStream`, never desktop audio or ScreenCaptureKit, and without
+muting the tab), at 16 kHz mono PCM16, delivering chunks to the UI thread on
+its captured task runner. An audio interval fences PCM delivery and retiring
+the stream invalidates its outstanding factory reply. The engine session
+keeps its own lifetime through Pause and Resume. It starts a `capture: "client"` meeting session via
+`POST /api/magician/v2/meetings/listen` (refusing `reused` sessions owned by
+another tab) and pushes chunks to
+`POST /api/magician/v2/meetings/{id}/audio?channel=primary&seq=…`, which feeds
+the engine's meeting transcript sink. Start and Resume enforce the profile
+grant, No-AI tab/site rules, and the Everyday Magic denylist; revocation stops
+the tap even while paused. Pause drops queued audio and the partial PCM
+buffer. Stop works while a navigation is pending if the capture still belongs
+to the current document. Stop, cross-document navigation, tab discard/detach,
+and tab close end the stream and keep the start-and-cancel handshake alive
+until any in-flight `/listen` reply is answered and stopped. The tab's REC chip follows
+active recording (not paused state) and keeps its slot beside a competing
+driver, while the native capture strip and Ear notifier reflect the same
+`EmTabHelper` state.
+
+The tab deck shares its native one-shot reservation with the packaged motion
+lease for the same browser window. The packaged app reports its visible
+moment count to the browser-owned window route. The browser resolves the
+committed document, reports the native count and supplies the canonical
+session window ID. The count expires if the source retires or stops reporting.
+
+The horizontal tab deck borrows the compositor clip only while its height
+animates and restores the previous clip before the final page layout. A
+deferred Loom fold keeps its old reservation only within the current page
+budget, including after a window resize or a change to the other rail.
+
+The Personal Tutor Draw cue in a signed Workspace is presented by that
+window's Composer document. Each sample verifies the same live Workspace
+grant, tab and document. The cue remains a visual Stage lesson and has no
+route to the global HUD, Wheel grant or Tape.
+
+A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
+only after the new window grant verifies the current Workspace generation,
+sign-in set and this Mac's membership. Older engines that omit the roster ID
+still need the matching generation on both the Workspace and sync profile.
+
+For a fresh signed-out set, Devices & sync shows “Sign in again on this Mac.”
+Before the sync transport starts, the status-only response requires the
+fresh-apply preference and the exact sync profile from the authenticated
+Workspace roster. The pending status exposes no sync types or actions.
+The verified live-status path carries the same cue until the native
+passphrase service confirms the first apply.

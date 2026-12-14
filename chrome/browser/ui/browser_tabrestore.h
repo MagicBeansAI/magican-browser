@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_UI_BROWSER_TABRESTORE_H_
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -60,8 +61,14 @@ content::WebContents* AddRestoredTab(
     bool from_session_restore,
     std::optional<bool> is_active_browser);
 
+struct RestoredTabPosition {
+  int index;
+  std::optional<tab_groups::TabGroupId> group;
+};
+
 // Replaces the state of the currently selected tab with the session
 // history restored from the SessionRestore and TabRestoreService systems.
+// If supplied, the historical position selects the new tab's index and group.
 // Returns the WebContents of the restored tab.
 content::WebContents* ReplaceRestoredTab(
     BrowserWindowInterface* browser,
@@ -71,7 +78,8 @@ content::WebContents* ReplaceRestoredTab(
     content::SessionStorageNamespaceHandle* session_storage_namespace,
     const sessions::SerializedUserAgentOverride& user_agent_override,
     const std::map<std::string, std::string>& extra_data,
-    bool from_session_restore);
+    bool from_session_restore,
+    std::optional<RestoredTabPosition> position = std::nullopt);
 
 }  // namespace chrome
 

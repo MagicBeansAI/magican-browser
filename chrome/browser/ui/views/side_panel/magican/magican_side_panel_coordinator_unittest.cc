@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 
 #include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
+#include "chrome/browser/ui/views/side_panel/magican/retired_host_column.h"
 
 #include <optional>
 #include <string>
@@ -16,6 +17,9 @@
 #include "chrome/common/magican_chrome_untrusted_scheme_for_test.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
+#include "ui/views/view.h"
 #include "url/gurl.h"
 
 namespace {
@@ -344,11 +348,45 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
 
-TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
-  EXPECT_EQ(std::string_view("/side-panel/thread"),
-            magican::MagicanPanelDocumentPath(true));
+TEST(MagicanPanelDocumentPathTest, AlwaysLoadsTheToolDocument) {
   EXPECT_EQ(std::string_view("/side-panel"),
-            magican::MagicanPanelDocumentPath(false));
+            magican::MagicanPanelDocumentPath());
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
+  EXPECT_TRUE(MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, false));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredHostClearsPreviousToolBounds) {
+  constexpr gfx::Rect kBookmarks(800, 80, 360, 640);
+  constexpr gfx::Size kPanelMinimum(360, 200);
+  views::View panel;
+  views::View animation_content;
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  animation_content.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  EXPECT_EQ(kBookmarks, panel.bounds());
+  EXPECT_EQ(kBookmarks, animation_content.bounds());
+  EXPECT_EQ(kPanelMinimum, RetiredHostPanelMinimum(false, kPanelMinimum));
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(true, panel.bounds()));
+  animation_content.SetBoundsRect(
+      RetiredHostPanelBounds(true, animation_content.bounds()));
+  EXPECT_TRUE(panel.bounds().IsEmpty());
+  EXPECT_TRUE(animation_content.bounds().IsEmpty());
+  EXPECT_TRUE(RetiredHostPanelMinimum(true, kPanelMinimum).IsEmpty());
+
+  panel.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  animation_content.SetBoundsRect(RetiredHostPanelBounds(false, kBookmarks));
+  EXPECT_EQ(kBookmarks, panel.bounds());
+  EXPECT_EQ(kBookmarks, animation_content.bounds());
+  EXPECT_EQ(kPanelMinimum, RetiredHostPanelMinimum(false, kPanelMinimum));
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -390,9 +428,14 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRejectsChatInToolPanel) {
     EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
         origin, origin.Resolve(path), /*allow_offline_ui=*/true));
   }
+  // AU2.composer.77: the development origin is a floor host while the
+  // Composer bar is enabled, so its panel refuses chat routes too.
   const GURL development("http://localhost:5173");
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       development, development.Resolve("/t/example/chat"),
+      /*allow_offline_ui=*/true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      development, development.Resolve("/t/example/tasks"),
       /*allow_offline_ui=*/true));
 }
 
@@ -409,44 +452,230 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
+TEST(MagicanSidePanelCoordinatorTest, RetiredThreadDocumentHasNoPanelTicket) {
   const GURL origin("http://localhost:5173");
   const GURL thread("http://localhost:5173/side-panel/thread?session=existing");
   const GURL request(
       "http://localhost:5173/side-panel/thread?session=existing"
       "#bind=42&gen=9&nonce=thread_9");
-  {
-    base::test::ScopedFeatureList phase3;
-    phase3.InitAndDisableFeature(chrome::features::kMagicanPhase3);
-    EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-        origin, thread, std::nullopt, "tab=42&gen=9"));
-    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-        origin, request));
-  }
-
   base::test::ScopedFeatureList phase3;
   phase3.InitAndEnableFeature(chrome::features::kMagicanPhase3);
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+  // AU2.composer.77 and AU1.shell.R5: the development origin is a floor host
+  // while the Composer bar is enabled, and the native Thread document host is
+  // retired on every host.
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, thread, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/%73ide-panel/thread"),
+      /*allow_offline_ui=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread?session=existing"),
       /*allow_offline_ui=*/true));
-  EXPECT_EQ(
-      GURL("http://localhost:5173/side-panel/thread?session=existing#tab=42&gen=9"),
-      MagicanSidePanelCoordinator::FragmentPushTarget(
-          origin, thread, std::nullopt, "tab=42&gen=9"));
-  const auto ticket =
-      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request);
-  ASSERT_TRUE(ticket);
-  EXPECT_EQ(42, ticket->tab_id);
-  EXPECT_EQ(9u, ticket->generation);
-  EXPECT_EQ("thread_9", ticket->nonce);
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      GURL("http://127.0.0.1:3002"), request));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, origin.Resolve("/thread#bind=42&gen=9&nonce=thread_9")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      origin, thread, std::nullopt, "tab=42&gen=9"));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteStaysRetiredWithTheBarOff) {
+  // Even with the Composer bar switched off, the native Thread document host
+  // is retired (AU1.shell.R5); only the tool document keeps bind tickets.
+  base::test::ScopedFeatureList bar_off;
+  bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin("http://localhost:5173");
+  const GURL thread = origin.Resolve("/side-panel/thread?session=existing");
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      origin, thread, std::nullopt, "tab=42&gen=9"));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/thread?session=existing"),
+      /*allow_offline_ui=*/true));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, NonFloorPanelRefusesChatRoutes) {
+  // AU2.composer.77: the side panel is a tools surface on every host. With
+  // the Composer bar switched off the floor cannot own chat, and chat
+  // custody is the full Chat page in a normal tab — so the panel refuses
+  // chat routes exactly as it does on a floor host, while tools routes
+  // stay admitted.
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList bar_off;
+  bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  const GURL packaged(chrome::kPackagedMagicanUiOrigin);
+  for (const auto* path :
+       {"/chat?session=one", "/chat/", "/%63hat", "/t/example/chat",
+        "/t/example/chat/", "/%74/example/ch%61t", "/%74hread"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        packaged, packaged.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  for (const auto* path : {"/side-panel", "/t/example/tasks"}) {
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        packaged, packaged.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  // With the bar off the development origin is a non-floor host too, and it
+  // loses the in-panel chat admission with the packaged one.
+  const GURL development("http://localhost:5173");
+  for (const auto* path : {"/chat", "/t/example/chat"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        development, development.Resolve(path), /*allow_offline_ui=*/true))
+        << path;
+  }
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      development, development.Resolve("/t/example/tasks"),
+      /*allow_offline_ui=*/true));
+
+  // R1: the refused packaged bar-off navigation still reaches its old
+  // outcome — the full Chat page in a normal tab. The chat family hands off
+  // verbatim (query and fragment preserved); retired thread addresses
+  // forward to /chat with the query preserved, the app's own rewrite.
+  const GURL chat = packaged.Resolve("/chat?session=one");
+  EXPECT_EQ(chat, MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                      packaged, chat));
+  const GURL thread_chat = packaged.Resolve("/t/example/chat?session=one");
+  EXPECT_EQ(thread_chat,
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, thread_chat));
+  EXPECT_EQ(packaged.Resolve("/chat?session=old#note"),
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, packaged.Resolve("/thread?session=old#note")));
+  EXPECT_EQ(packaged.Resolve("/chat?session=old"),
+            MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                packaged, packaged.Resolve("/side-panel/thread?session=old")));
+  // No destination where the floor owns chat, for non-chat packaged routes,
+  // or for anything the packaged verification does not admit.
+  {
+    base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
+    EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                     packaged, chat)
+                     .is_valid());
+  }
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   packaged, packaged.Resolve("/side-panel"))
+                   .is_valid());
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   packaged, GURL("chrome-untrusted://other/chat"))
+                   .is_valid());
+  EXPECT_FALSE(MagicanSidePanelCoordinator::PackagedChatTabDestination(
+                   development, development.Resolve("/chat?session=one"))
+                   .is_valid());
+}
+
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
+  using Surface = MagicanSidePanelCoordinator::RetiredPanelSurface;
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/loom")));
+  EXPECT_EQ(Surface::kEar,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/everyday-magic/ear")));
+  EXPECT_EQ(Surface::kEar,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/everyday-magic/ear#loudness=quiet")));
+  EXPECT_EQ(Surface::kRuns,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel")));
+  EXPECT_EQ(Surface::kRuns,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel/#tab=42&gen=3")));
+
+  for (const auto* path :
+       {"/everyday-magic/ear?x=1", "/everyday-magic/earnest",
+        "/everyday-magic", "/side-panel/thread", "/chat", "/live-work",
+        "/loom/", "/settings"}) {
+    EXPECT_EQ(Surface::kFullPage,
+              MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                  origin, origin.Resolve(path)))
+        << path;
+  }
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, GURL("chrome-untrusted://other/side-panel")));
+
+  const GURL development("http://localhost:5173");
+  EXPECT_EQ(Surface::kEar,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/everyday-magic/ear")));
+  EXPECT_EQ(Surface::kRuns,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/side-panel")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/loom")));
+  EXPECT_EQ(Surface::kFullPage,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, development.Resolve("/settings")));
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                development, GURL("http://localhost:5174/settings")));
+
+  base::test::ScopedFeatureList disabled;
+  disabled.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  EXPECT_EQ(Surface::kNone,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel")));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending) {
+  using Surface = MagicanSidePanelCoordinator::RetiredPanelSurface;
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kRuns, /*has_pending_action=*/false));
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kEar, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kRuns, /*has_pending_action=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kEar, /*has_pending_action=*/true));
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kFullPage, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kFullPage, /*has_pending_action=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kLoom, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kNone, /*has_pending_action=*/false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, FloorHostDoesNotRegisterRightPanelEntry) {
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, true, true));
+  // A user-gesture commit followed by a passive document, entry or URL change
+  // before the posted task runs must not spend the earlier gesture.
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(false, true, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, false, true));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::IsCurrentPanelCommit(true, true, false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, EarSettingsFallbackUsesAdmittedSurface) {
+#if BUILDFLAG(IS_MAC)
+  EXPECT_EQ(GURL("chrome://magican-settings/#browser"),
+            MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(
+                GURL(chrome::kPackagedMagicanUiOrigin)));
+#else
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  EXPECT_EQ(origin.Resolve("/everyday-magic"),
+            MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(origin));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(
+                   GURL("https://evil.example"))
+                   .is_valid());
+#endif
 }
 #endif
 

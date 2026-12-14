@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "chrome/browser/magican/sync/magican_sync_cycle_reporter.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/network_service_instance.h"
@@ -153,6 +154,12 @@ namespace {
 // Registry and long-poll paths the settings page and the nudge may request.
 // The command path stays on TakeRequest(), which the sync engine uses.
 bool IsAllowedBrowserSyncPath(std::string_view path) {
+  // The cycle reporter's device route: one exact path, recorded by the
+  // engine's direct-loopback branch for this Mac's own Desktop device
+  // record. Exact equality, so no other path rides it.
+  if (path == kSyncCompletedPath) {
+    return true;
+  }
   constexpr std::string_view kPrefix = "/api/magician/v2/browser-sync/";
   if (!path.starts_with(kPrefix) || path.find('\\') != std::string_view::npos ||
       path.find("..") != std::string_view::npos ||

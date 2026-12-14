@@ -72,6 +72,16 @@ inline LinkViewAddress SplitLinkViewAddress(std::u16string_view display) {
   } else if (display.starts_with(u"http://")) {
     display.remove_prefix(7);
   }
+  // magican://apps/<installation> names the app, not a host: the app identity
+  // is what the capsule never truncates, so the route/query elide first.
+  constexpr std::u16string_view kAppsPrefix = u"magican://apps/";
+  if (display.starts_with(kAppsPrefix)) {
+    const size_t app_end = display.find_first_of(u"/?#", kAppsPrefix.size());
+    if (app_end != std::u16string_view::npos && app_end > kAppsPrefix.size()) {
+      return {display.substr(0, app_end), display.substr(app_end)};
+    }
+    return {display, {}};
+  }
   const size_t scheme = display.find(u"://");
   const size_t host_end = display.find_first_of(
       u"/?#", scheme == std::u16string_view::npos ? 0 : scheme + 3);
@@ -208,6 +218,9 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
 // The capsule's paint (tabs-two-kinds.html `.lcap`, build rule 7), always in
 // the window theme's accent: a 1px edge of the accent at 32% over the line
 // colour, a 4px halo at 6%, and a `0 6px 20px -10px` glow at 30%.
+// Host typography shared by the Link view capsule and the flying address
+// copy that travels between the top row and the Composer dock.
+inline constexpr int kLinkViewHostFontSize = 13;
 inline constexpr float kLinkViewEdgeAccent = 0.32f;
 inline constexpr int kLinkViewHaloWidth = 4;
 inline constexpr int kLinkViewHaloAlpha = 15;  // 6% of 255.

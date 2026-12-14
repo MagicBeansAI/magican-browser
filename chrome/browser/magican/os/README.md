@@ -19,7 +19,11 @@ cannot synthesize OS events. The existing Chromium status tray remains with
 its own owner.
 
 Browser setup uses the browser's permission status and sends its approved
-System Settings URL to AppKit. The app controller retains enrollment and
+System Settings URL to AppKit. Setup's own TCC prompts (microphone,
+accessibility, screen recording, input monitoring) go through the browser's
+permission-request factory; Full Disk Access, Speech Recognition and
+Messages Automation keep their caller routes. The app controller retains
+enrollment and
 attention routing. When it rewrites a link for the desktop compatibility path,
 the macOS URL handler forwards the rewritten native URL as-is. Launch failures
 are reported without including the URL.

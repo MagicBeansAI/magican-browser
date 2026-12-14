@@ -31,6 +31,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 
@@ -66,8 +67,10 @@ struct Registration {
   PublishPendingApprovalCount count GUARDED_BY(lock);
   PublishNotchCompletionBadge completion_badge GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> badge_owner GUARDED_BY(lock);
+  bool badge_needs_you GUARDED_BY(lock) = false;
   uint64_t badge_revision GUARDED_BY(lock) = 0;
-  uint64_t badge_intent_revision GUARDED_BY(lock) = 0;
+  uint64_t completion_badge_intent_revision GUARDED_BY(lock) = 0;
+  uint64_t needs_you_badge_intent_revision GUARDED_BY(lock) = 0;
   base::TimeTicks badge_retired_at GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
   OpenDesktopOrbTool open_orb_tool GUARDED_BY(lock);
@@ -80,6 +83,12 @@ struct Registration {
 Registration& GetRegistration() {
   static base::NoDestructor<Registration> registration;
   return *registration;
+}
+
+uint64_t& BadgeIntentRevision(Registration& registration, bool needs_you)
+    EXCLUSIVE_LOCKS_REQUIRED(registration.lock) {
+  return needs_you ? registration.needs_you_badge_intent_revision
+                   : registration.completion_badge_intent_revision;
 }
 
 DesktopRouteReply Unavailable() {
@@ -565,6 +574,7 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   scoped_refptr<base::SingleThreadTaskRunner> ui;
   PublishPendingApprovalCount counter;
   PublishNotchCompletionBadge badge;
+  bool clear_needs_you = false;
   uint64_t clear_revision = 0;
   {
     base::AutoLock lock(registration.lock);
@@ -573,8 +583,11 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
     if (current && current != queue && other != current && registration.badge_owner == current) {
       ui = registration.ui;
       badge = registration.completion_badge;
+      clear_needs_you = registration.badge_needs_you;
       registration.badge_owner = nullptr;
+      registration.badge_needs_you = false;
       clear_revision = ++registration.badge_revision;
+      ++BadgeIntentRevision(registration, clear_needs_you);
     }
     if (!queue && current && !current->ShellLease(/*notify=*/true).empty()) {
       ui = registration.ui;
@@ -588,14 +601,15 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
   }
   if (ui && badge && clear_revision) {
     ui->PostTask(FROM_HERE, base::BindOnce(
-        [](uint64_t revision, PublishNotchCompletionBadge badge) {
+        [](uint64_t revision, PublishNotchCompletionBadge badge,
+           bool needs_you) {
           auto& registration = GetRegistration();
           {
             base::AutoLock lock(registration.lock);
             if (registration.badge_revision != revision || registration.badge_owner) return;
           }
-          badge.Run(false);
-        }, clear_revision, std::move(badge)));
+          badge.Run(false, needs_you);
+        }, clear_revision, std::move(badge), clear_needs_you));
   }
 }
 
@@ -691,11 +705,18 @@ scoped_refptr<DesktopDutyQueue> ScreenQueue() {
   return registration.queue;
 }
 
-bool EnqueueScreenAction(DesktopDutyQueue& queue, ScreenAction action) {
-  return queue.Push({"screen.capture.action",
-                     base::DictValue().Set("action", static_cast<int>(action)),
-                     base::TimeTicks::Now() + base::Seconds(2),
-                     base::BindOnce([](DesktopRouteReply) {})});
+bool EnqueueScreenAction(
+    DesktopDutyQueue &queue, ScreenAction action,
+    base::RepeatingCallback<bool()> authorize = {},
+    std::optional<ScreenCaptureScope> scope = std::nullopt) {
+  return queue.Push({
+      .method = "screen.capture.action",
+      .body = base::DictValue().Set("action", static_cast<int>(action)),
+      .expires = base::TimeTicks::Now() + base::Seconds(2),
+      .reply = base::BindOnce([](DesktopRouteReply) {}),
+      .authorize_screen_capture = std::move(authorize),
+      .screen_capture_scope = std::move(scope),
+  });
 }
 
 }  // namespace
@@ -704,6 +725,15 @@ bool TriggerDesktopScreenAction(ScreenAction action) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action) &&
          EnqueueScreenAction(*queue, action);
+}
+
+bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
+                                base::RepeatingCallback<bool()> is_current) {
+  const auto queue = ScreenQueue();
+  return is_current && queue &&
+         queue->SupportsScreenAction(ScreenAction::kRegion) &&
+         EnqueueScreenAction(*queue, ScreenAction::kRegion,
+                             std::move(is_current), std::move(scope));
 }
 
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
@@ -938,9 +968,11 @@ void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
   registration.completion_badge = std::move(publish);
   if (!registration.completion_badge) {
     registration.badge_owner = nullptr;
+    registration.badge_needs_you = false;
     registration.badge_retired_at = base::TimeTicks();
     ++registration.badge_revision;
-    ++registration.badge_intent_revision;
+    ++registration.completion_badge_intent_revision;
+    ++registration.needs_you_badge_intent_revision;
   }
 }
 
@@ -948,9 +980,11 @@ void RetireNotchCompletionBadge() {
   auto& registration = GetRegistration();
   base::AutoLock lock(registration.lock);
   registration.badge_owner = nullptr;
+  registration.badge_needs_you = false;
   registration.badge_retired_at = base::TimeTicks::Now();
   ++registration.badge_revision;
-  ++registration.badge_intent_revision;
+  ++registration.completion_badge_intent_revision;
+  ++registration.needs_you_badge_intent_revision;
 }
 
 void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
@@ -959,13 +993,14 @@ void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
                                NotchDeliveryFence authority,
                                base::TimeTicks expires,
                                bool visible,
+                               bool needs_you,
                                uint64_t intent,
                                base::TimeTicks started) {
   {
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
     if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
-        registration.badge_intent_revision != intent ||
+        BadgeIntentRevision(registration, needs_you) != intent ||
         (visible && started <= registration.badge_retired_at)) return;
   }
   if (base::TimeTicks::Now() >= expires || queue->NotchRevoked() || !authority.Run()) return;
@@ -973,27 +1008,42 @@ void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE, base::BindOnce(&ApplyNotchCompletionBadge, queue, std::move(lease),
                                   std::move(badge), std::move(authority), expires,
-                                  visible, intent, started), base::Milliseconds(100));
+                                  visible, needs_you, intent, started),
+        base::Milliseconds(100));
     return;
   }
   {
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
     if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
-        registration.badge_intent_revision != intent ||
+        BadgeIntentRevision(registration, needs_you) != intent ||
         (visible && started <= registration.badge_retired_at)) return;
-    if (!visible && registration.badge_owner != queue) return;
+    if (!visible && (registration.badge_owner != queue ||
+                     registration.badge_needs_you != needs_you)) return;
+    // Needs-you attention takes precedence over a queued completion pop. A
+    // completion that arrives during an unresolved wait is stale once the
+    // amber marker owns the menu-bar item.
+    if (visible && !needs_you && registration.badge_owner == queue &&
+        registration.badge_needs_you) return;
     registration.badge_owner = visible ? queue : nullptr;
+    registration.badge_needs_you = visible && needs_you;
     ++registration.badge_revision;
   }
-  badge.Run(visible);
+  badge.Run(visible, needs_you);
 }
 
 void DispatchNotchCompletionBadge(const base::DictValue& request) {
   const auto* lease = request.FindString("lease");
   const auto visible = request.FindBool("visible");
-  if (!lease || !base::Uuid::ParseLowercase(*lease).is_valid() || !visible ||
-      request.size() != (*visible ? 3u : 2u)) return;
+  if (!lease || !base::Uuid::ParseLowercase(*lease).is_valid() || !visible)
+    return;
+  const auto needs_you_value = request.FindBool("needsYou");
+  const bool needs_you = needs_you_value.value_or(false);
+  const size_t expected_size = *visible
+                                   ? (needs_you ? 4u : 3u)
+                                   : (needs_you ? 3u : 2u);
+  if (request.size() != expected_size || (needs_you && !needs_you_value))
+    return;
   base::TimeTicks started;
   if (*visible) {
     const auto ticks = request.FindDouble("startedTicksUs");
@@ -1013,14 +1063,15 @@ void DispatchNotchCompletionBadge(const base::DictValue& request) {
     ui = registration.ui;
     badge = registration.completion_badge;
     if (queue && ui && badge && (!*visible || started > registration.badge_retired_at))
-      intent = ++registration.badge_intent_revision;
+      intent = ++BadgeIntentRevision(registration, needs_you);
   }
   if (!queue || !ui || !badge || !intent) return;
   auto authority = queue->PinNotchBadgeDelivery();
   if (!authority) return;
   ui->PostTask(FROM_HERE, base::BindOnce(
       &ApplyNotchCompletionBadge, queue, *lease, std::move(badge), std::move(authority),
-      base::TimeTicks::Now() + base::Seconds(2), *visible, intent, started));
+      base::TimeTicks::Now() + base::Seconds(2), *visible, needs_you, intent,
+      started));
 }
 
 void DispatchNotchEngineRead(const base::DictValue& request) {
@@ -1176,6 +1227,14 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
               return;
             }
             if (orb_tool == DesktopOrbTool::kAssist) {
+              if (ShouldRouteOrbAssistToFloor(
+                      chrome::PackagedMagicanFloorOwnsChat(
+                          chrome::GetMagicanUiOrigin()),
+                      tool_opener.is_bound()) &&
+                  tool_opener.Run(DesktopOrbTool::kAssist)) {
+                std::move(complete).Run(true);
+                return;
+              }
               auto still_current = base::BindRepeating(
                   [](scoped_refptr<DesktopDutyQueue> queue,
                      base::TimeTicks expires,
