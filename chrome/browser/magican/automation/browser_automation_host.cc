@@ -164,6 +164,7 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
                            mojom::NativeControlAction action,
                            std::string text,
                            base::TimeTicks deadline,
+                           std::optional<int64_t> tape_receipt,
                            AutomationHost::NativeInputReply reply) {
   using Error = AutomationHost::NativeInputError;
   using Completion = AutomationHost::NativeInputCompletion;
@@ -192,29 +193,57 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
     return;
   }
   const int bottom_inset = host->ComposerBottomInset(tab);
+  const bool describe_for_tape =
+      tape_receipt.has_value() &&
+      action == mojom::NativeControlAction::kActivate;
   auto on_dispatch = base::BindOnce(
-      [](NativeInputDocumentPin document, mojom::NativeControlAction action,
-         AutomationHost::NativeInputReply reply, Dispatch outcome) {
+      [](base::WeakPtr<BrowserAutomationHost> host,
+         BrowserAutomationHost::NativeWheelInput wheel, const std::string& lane,
+         TabKey tab, NativeInputDocumentPin document,
+         mojom::NativeControlAction action, std::optional<int64_t> tape_receipt,
+         AutomationHost::NativeInputReply reply, Dispatch outcome,
+         std::optional<std::string> button_name) {
         DVLOG(1) << "Magican native control " << static_cast<int>(action)
                  << " outcome: " << static_cast<int>(outcome);
         switch (outcome) {
           case Dispatch::kRejected:
             std::move(reply).Run(base::unexpected(Error::kTargetChanged));
             return;
-          case Dispatch::kDispatched:
-            std::move(reply).Run(document.Completion());
+          case Dispatch::kDispatched: {
+            const auto completion = document.Completion();
+            if (host && tape_receipt && completion == Completion::kDispatched) {
+              auto current = base::BindRepeating(
+                  [](base::WeakPtr<BrowserAutomationHost> host,
+                     const BrowserAutomationHost::NativeWheelInput& wheel,
+                     const NativeInputDocumentPin& document) {
+                    auto* frame = document.Resolve();
+                    return host && frame &&
+                           host->ResolveNativeWheelInput(wheel) == frame;
+                  },
+                  host, wheel, document);
+              if (button_name && button_name->size() > 640) {
+                button_name.reset();
+              }
+              host->registry().NoteTapeButton(lane, tab, *tape_receipt,
+                                              std::move(button_name),
+                                              std::move(current));
+            }
+            std::move(reply).Run(completion);
             return;
+          }
           case Dispatch::kUnconfirmed:
             std::move(reply).Run(Completion::kUnconfirmed);
             return;
         }
       },
-      std::move(document), action, std::move(reply));
+      host, wheel, lane, tab, std::move(document), action,
+      describe_for_tape ? tape_receipt : std::nullopt, std::move(reply));
   channel->remote()->Dispatch(
       std::move(target), action, text, deadline, bottom_inset,
+      describe_for_tape,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(std::move(on_dispatch)),
-          Dispatch::kUnconfirmed));
+          Dispatch::kUnconfirmed, std::optional<std::string>()));
 }
 
 InputSource SourceOfInput(const blink::WebInputEvent& event) {
@@ -1262,7 +1291,9 @@ void BrowserAutomationHost::CaptureTapeFrame(
       contents, std::move(still_valid),
       base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
       base::BindOnce(
-          [](ControlReply reply, std::optional<std::string> capture_target,
+          [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+             const std::string& execution_id, TabKey tab, ControlReply reply,
+             std::optional<std::string> capture_target,
              std::optional<int64_t> tape_receipt_id,
              base::expected<std::string, std::string> png) {
             constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
@@ -1273,17 +1304,32 @@ void BrowserAutomationHost::CaptureTapeFrame(
             }
             base::DictValue result;
             result.Set("png", std::move(*png));
-            if (capture_target) {
-              result.Set("targetId", std::move(*capture_target));
-            }
             // The guarded capture proves custody at snapshot time.
             result.Set("captureDriver", "agent");
             if (tape_receipt_id) {
-              result.Set("tapeReceiptId", base::NumberToString(*tape_receipt_id));
+              const auto receipt = base::NumberToString(*tape_receipt_id);
+              result.Set("tapeReceiptId", receipt);
+              const auto* button = host && capture_target
+                                       ? host->registry().ReadTapeButton(
+                                             lane, execution_id, tab,
+                                             *capture_target, *tape_receipt_id)
+                                       : nullptr;
+              if (button) {
+                result.Set("controlReceiptId", receipt);
+                result.Set("controlRole", "button");
+                if (button->name) {
+                  result.Set("controlNameSource", "accessible_name");
+                  result.Set("controlName", *button->name);
+                }
+              }
+            }
+            if (capture_target) {
+              result.Set("targetId", std::move(*capture_target));
             }
             std::move(reply).Run(std::move(result));
           },
-          std::move(reply), capture_target, tape_receipt_id));
+          weak_factory_.GetWeakPtr(), lane, execution_id, tab, std::move(reply),
+          capture_target, tape_receipt_id));
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(

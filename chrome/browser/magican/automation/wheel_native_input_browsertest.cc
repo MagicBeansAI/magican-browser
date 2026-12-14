@@ -2,6 +2,8 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -178,6 +180,89 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       TapeButtonUsesTheCurrentActionAndDocument) {
+  using Action = AutomationHost::NativeControlAction;
+  using PrepareFuture =
+      base::test::TestFuture<base::expected<AutomationHost::NativeControl,
+                                            AutomationHost::NativeInputError>>;
+  using DispatchFuture =
+      base::test::TestFuture<AutomationHost::NativeInputResult>;
+
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  const TabKey key = tab->GetHandle().raw_value();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <button id="show" type="button" aria-label="Show results">Show</button>
+      <input id="typed" value="private owner entry">
+      <button id="linked" type="button" aria-labelledby="typed">Linked</button>
+    `;
+  )"));
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(devtools);
+  const std::string target = devtools->GetId();
+  ASSERT_TRUE(host.FindTarget(target));
+  auto& registry = host.registry();
+  registry.GrantLane("lane");
+  ASSERT_TRUE(registry.Own("lane", key));
+  const auto epoch = registry.BindWorkActionReceipts(
+      "lane", "execution", /*fresh_grant=*/true, /*tape_enabled=*/true,
+      base::BindRepeating([](const base::DictValue&) {}));
+
+  auto dispatch = [&](const char* selector, int64_t receipt) {
+    PrepareFuture prepared;
+    host.PrepareNativeControl("lane", key, selector, Action::kActivate,
+                              prepared.GetCallback());
+    auto target_action = prepared.Take();
+    ASSERT_TRUE(target_action.has_value());
+    LaneCommand command;
+    command.lane = "lane";
+    command.tab = key;
+    command.work_receipt_epoch = epoch;
+    command.command_id = receipt;
+    command.work_action = "pointer_release";
+    ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+    DispatchFuture outcome;
+    std::move(*target_action)
+        .Run("", base::TimeTicks::Now() + base::Seconds(2), receipt,
+             outcome.GetCallback());
+    ASSERT_TRUE(outcome.Get().has_value());
+    ASSERT_EQ(*outcome.Get(),
+              AutomationHost::NativeInputCompletion::kDispatched);
+    EXPECT_FALSE(
+        registry.ReadTapeButton("lane", "execution", key, target, receipt));
+    registry.SendWorkActionReceipt(command);
+  };
+
+  ASSERT_NO_FATAL_FAILURE(dispatch("#show", 7));
+  const auto* shown =
+      registry.ReadTapeButton("lane", "execution", key, target, 7);
+  ASSERT_TRUE(shown);
+  EXPECT_EQ(shown->name, "Show results");
+  EXPECT_FALSE(registry.ReadTapeButton("lane", "other", key, target, 7));
+  EXPECT_FALSE(registry.ReadTapeButton("lane", "execution", key, target, 8));
+
+  ASSERT_NO_FATAL_FAILURE(dispatch("#linked", 8));
+  const auto* linked =
+      registry.ReadTapeButton("lane", "execution", key, target, 8);
+  ASSERT_TRUE(linked);
+  EXPECT_FALSE(linked->name.has_value());
+  EXPECT_FALSE(registry.ReadTapeButton("lane", "execution", key, target, 7));
+
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title2.html")));
+  EXPECT_FALSE(registry.ReadTapeButton("lane", "execution", key, target, 8));
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
                        ControlDispatchUsesTheExactPreparedElement) {
   using Action = AutomationHost::NativeControlAction;
   using Error = AutomationHost::NativeInputError;
@@ -234,7 +319,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   auto dispatch = [](AutomationHost::NativeControl run, std::string text = {}) {
     DispatchFuture result;
     std::move(run).Run(std::move(text),
-                       base::TimeTicks::Now() + base::Seconds(2),
+                       base::TimeTicks::Now() + base::Seconds(2), std::nullopt,
                        result.GetCallback());
     return result.Take();
   };

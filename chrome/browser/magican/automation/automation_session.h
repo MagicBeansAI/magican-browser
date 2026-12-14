@@ -214,8 +214,10 @@ class AutomationHost {
 
   enum class NativeControlAction { kFocus, kActivate, kEdit };
   static constexpr auto kNativeControlTimeout = base::Seconds(2);
-  using NativeControl =
-      base::OnceCallback<void(std::string, base::TimeTicks, NativeInputReply)>;
+  using NativeControl = base::OnceCallback<void(std::string,
+                                                base::TimeTicks,
+                                                std::optional<int64_t>,
+                                                NativeInputReply)>;
   using PrepareNativeControlReply =
       base::OnceCallback<void(base::expected<NativeControl, NativeInputError>)>;
   virtual bool HasNativeControls() const;

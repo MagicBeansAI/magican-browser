@@ -2857,8 +2857,11 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
       edit ? "type" : prepared.action == Action::kActivate ? "pointer_release" : "";
   auto tape_action = BeginNativeTapeAction(prepared.tab, work_action);
   const auto deadline = BeginNativeControlRequest(id, /*dispatch=*/true);
+  const std::optional<int64_t> tape_receipt =
+      tape_action ? std::optional(tape_action->command_id) : std::nullopt;
   std::move(prepared.run)
       .Run(edit ? *value : std::string(), std::min(deadline, prepared.expiry),
+           tape_receipt,
            base::BindOnce(&AutomationSession::OnNativeControlDispatched,
                           weak_factory_.GetWeakPtr(), id,
                           native_control_generation_, std::move(tape_action)));
