@@ -135,6 +135,18 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                           const GURL& url,
                                           bool allow_offline_ui);
 
+  // The exact tab destination for a refused packaged chat navigation, or an
+  // invalid URL when no handoff applies: `ui_origin` is not the packaged
+  // origin, the floor owns chat there, `refused` is not a verified packaged
+  // URL on `ui_origin`, or it is not a refused chat route. The chat family
+  // (/chat, /t/<name>/chat) keeps its address, query and fragment; retired
+  // thread addresses forward to /chat with the query and fragment preserved,
+  // the same rewrite the app applies (RetiredPackagedThreadDestination,
+  // magican_url.cc). AllowNavigation and HandleOpenURLFromTab hand a valid
+  // result to a normal tab instead of canceling with no destination.
+  static GURL PackagedChatTabDestination(const GURL& ui_origin,
+                                         const GURL& refused);
+
   enum class RetiredPanelSurface {
     kNone,
     kLoom,
@@ -356,6 +368,10 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // Answers the panel page's #bind request in `navigation_handle`.
   void HandleBindTicketRequest(content::NavigationHandle* navigation_handle);
   void OpenInBrowserTab(const GURL& url, bool user_gesture);
+  // The packaged-chat handoff seam: same tab shape as OpenInBrowserTab, but
+  // the destination is the verified packaged Chat page URL, which is never
+  // HTTP(S). OpenInBrowserTab's HTTP(S)-only contract stays unchanged.
+  void OpenChatTab(const GURL& url, bool user_gesture);
   void DetachObservedWebContents();
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

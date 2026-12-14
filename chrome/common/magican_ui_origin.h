@@ -61,11 +61,14 @@ inline bool IsMagicanDevUiUrl(const GURL& url) {
 // kMagicanComposerBar is enabled (chrome/browser/ui/views/frame/
 // browser_view.cc), so a packaged window with the flag off has no live
 // bar to receive chat: claiming the floor there would leave capture and
-// reply routes refusing and toasting with no composer behind them — and,
-// since AU1.shell.R5 retired the native Thread panel document host, no
-// panel fallback either. Custody stays with the full Chat page and its
-// in-page composer until the app builds the Composer regardless of the
-// flag; drop the packaged gate here then.
+// reply routes refusing and toasting with no composer behind them. The
+// side panel is a tools surface on every host — it refuses chat routes
+// regardless of this gate (IsAllowedPanelNavigationUrl,
+// magican_side_panel_coordinator.cc) — so a bar-off window's only chat
+// surface is the full Chat page in a normal tab, which keeps its in-page
+// composer while no live bar owns reply. Custody stays there until the app
+// builds the Composer regardless of the flag; drop the packaged gate here
+// then.
 inline bool MagicanFloorOwnsChat(const GURL& url) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return base::FeatureList::IsEnabled(features::kMagicanComposerBar) &&
