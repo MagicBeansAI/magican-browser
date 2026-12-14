@@ -829,7 +829,8 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       IsAllowedNavigationUrl(GetUiOrigin(), navigation_handle->GetURL());
   const bool failed = !navigation_handle->HasCommitted() ||
                       navigation_handle->IsErrorPage();
-  if (!navigation_handle->IsSameDocument() && !offered_floor_ask_ && failed) {
+  if (!UsesFloorChat() && !navigation_handle->IsSameDocument() &&
+      !offered_floor_ask_ && failed) {
     ClearPendingCapturedAsk();
   }
   if (pending_thread_action_ &&
@@ -2140,7 +2141,9 @@ void MagicanSidePanelCoordinator::NotifyThreadBindingChanged() {
 
 void MagicanSidePanelCoordinator::ClearThreadBindings() {
   ++thread_capture_request_;
-  if (!offered_floor_ask_) {
+  // Removing the legacy panel does not remove the native floor recipient.
+  // Its pending page Ask is still bound to the original source document.
+  if (!UsesFloorChat() && !offered_floor_ask_) {
     ClearPendingCapturedAsk();
   }
   CancelOmniboxThreadEdit();
@@ -2198,16 +2201,15 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
   if (!navigation->IsSameDocument() ||
       !navigation->GetURL().EqualsIgnoringRef(
           web_contents()->GetLastCommittedURL())) {
-    // A newer navigation supersedes a pending Ask. Fragment-only tab and
-    // ticket updates are still part of the same recipient.
+    // A newer panel navigation supersedes a legacy panel Ask. Fragment-only
+    // tab and ticket updates are still part of the same recipient.
     ++thread_panel_navigation_;
     const bool opening_thread =
         !navigation->IsSameDocument() &&
         navigation->GetURL().path() == kThreadPath &&
         IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL());
-    if (!offered_floor_ask_ &&
-        (thread_document_.AsRenderFrameHostIfValid() ||
-         !opening_thread)) {
+    if (!UsesFloorChat() && !offered_floor_ask_ &&
+        (thread_document_.AsRenderFrameHostIfValid() || !opening_thread)) {
       ClearPendingCapturedAsk();
     }
     std::erase_if(delivered_thread_actions_,
@@ -2298,8 +2300,8 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     if (pending_ask_request_ != action) {
       return;
     }
-    if (*ask_navigation != thread_panel_navigation_ || !capture ||
-        !capture->SourceIfCurrent()) {
+    if ((!UsesFloorChat() && *ask_navigation != thread_panel_navigation_) ||
+        !capture || !capture->SourceIfCurrent()) {
       ClearPendingCapturedAsk();
       return;
     }
