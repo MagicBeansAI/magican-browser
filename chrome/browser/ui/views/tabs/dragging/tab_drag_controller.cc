@@ -1835,6 +1835,16 @@ TabDragController::DetachIntoNewBrowserAndRunMoveLoop(
     return RunMoveLoop(point_in_screen, drag_offset);
   }
 
+  const auto* source = BrowserView::GetBrowserViewForNativeWindow(
+                           GetAttachedBrowserWidget()->GetNativeWindow())
+                           ->browser();
+  if (std::ranges::any_of(drag_data_.tab_drag_data_, [&](const auto& data) {
+        return data.contents && !BrowserInitState::CanTransferMagicanAppTab(
+                                    source, nullptr, *data.contents);
+      })) {
+    return Liveness::kAlive;
+  }
+
   const gfx::Size new_size = CalculateDraggedWindowSize(attached_context_);
 
   int previous_tab_area_width;
@@ -3164,6 +3174,13 @@ bool TabDragController::CanAttachTo(gfx::NativeWindow window) {
 
   // Profiles must be the same.
   if (other_browser->GetProfile() != browser->GetProfile()) {
+    return false;
+  }
+
+  if (std::ranges::any_of(drag_data_.tab_drag_data_, [&](const auto& data) {
+        return data.contents && !BrowserInitState::CanTransferMagicanAppTab(
+                                    browser, other_browser, *data.contents);
+      })) {
     return false;
   }
 

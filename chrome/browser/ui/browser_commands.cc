@@ -455,10 +455,36 @@ void MaybePreserveFocusedGroupInTarget(
   }
 }
 
+bool CanTransferMagicanTabs(BrowserWindowInterface* source,
+                            const BrowserWindowInterface* target,
+                            const std::vector<int>& indices) {
+  return std::ranges::all_of(indices, [&](int index) {
+    return BrowserInitState::CanTransferMagicanAppTab(
+        source, target, *source->GetTabStripModel()->GetWebContentsAt(index));
+  });
+}
+
+bool CanTransferMagicanGroup(BrowserWindowInterface* source,
+                             const BrowserWindowInterface* target,
+                             tab_groups::TabGroupId group) {
+  auto* model = source->GetTabStripModel();
+  const auto tabs = model->group_model()->GetTabGroup(group)->ListTabs();
+  for (size_t index = tabs.start(); index < tabs.end(); ++index) {
+    if (!BrowserInitState::CanTransferMagicanAppTab(
+            source, target, *model->GetWebContentsAt(index))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void MoveGroupToWindowImpl(BrowserWindowInterface* source,
                            BrowserWindowInterface* target,
                            tab_groups::TabGroupId group) {
   CHECK(source->GetTabStripModel()->group_model()->ContainsTabGroup(group));
+  if (!CanTransferMagicanGroup(source, target, group)) {
+    return;
+  }
 
   const std::optional<tab_groups::TabGroupId> focused_group =
       source->GetTabStripModel()->GetFocusedGroup() == group
@@ -487,7 +513,8 @@ void MoveGroupToWindowImpl(BrowserWindowInterface* source,
 void MoveTabsToWindowImpl(BrowserWindowInterface* source,
                           BrowserWindowInterface* target,
                           const std::vector<int>& tab_indices) {
-  if (tab_indices.empty()) {
+  if (tab_indices.empty() ||
+      !CanTransferMagicanTabs(source, target, tab_indices)) {
     return;
   }
 
@@ -1717,11 +1744,15 @@ bool CanMoveTabsToNewWindow(BrowserWindowInterface* browser,
     }
   }
   return browser->GetTabStripModel()->count() >
-         static_cast<int>(tab_indices.size());
+             static_cast<int>(tab_indices.size()) &&
+         CanTransferMagicanTabs(browser, nullptr, tab_indices);
 }
 
 void MoveGroupToNewWindow(BrowserWindowInterface* browser,
                           tab_groups::TabGroupId group) {
+  if (!CanTransferMagicanGroup(browser, nullptr, group)) {
+    return;
+  }
   BrowserWindowInterface* new_browser;
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_APP &&
       web_app::AppBrowserController::From(browser)->has_tab_strip()) {
@@ -1740,7 +1771,8 @@ void MoveGroupToNewWindow(BrowserWindowInterface* browser,
 
 void MoveTabsToNewWindow(BrowserWindowInterface* browser,
                          const std::vector<int>& tab_indices) {
-  if (tab_indices.empty()) {
+  if (tab_indices.empty() ||
+      !CanTransferMagicanTabs(browser, nullptr, tab_indices)) {
     return;
   }
 

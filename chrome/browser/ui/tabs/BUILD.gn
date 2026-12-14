@@ -156,7 +156,10 @@ if (!is_android) {
       "tab_list_bridge.h",
     ]
 
-    deps = [ "//chrome/browser/tab_group_sync:factories" ]
+    deps = [
+      "//chrome/browser/tab_group_sync:factories",
+      "//chrome/browser/ui:browser_init_state",
+    ]
 
     public_deps = [
       ":tab_strip",

@@ -16,6 +16,10 @@
 
 class BrowserWindowInterface;
 
+namespace content {
+class WebContents;
+}  // namespace content
+
 namespace ui {
 class UnownedUserDataHost;
 }  // namespace ui
@@ -47,6 +51,13 @@ class BrowserInitState {
   static bool CanReuseMagicanWorkspaceTabs(
       const BrowserWindowInterface* source,
       const BrowserWindowInterface& candidate);
+
+  // A packaged document can keep its live renderer only inside its current
+  // Workspace window or between two Personal windows. A null destination
+  // represents a new window whose custody has not yet been established.
+  static bool CanTransferMagicanAppTab(const BrowserWindowInterface* source,
+                                       const BrowserWindowInterface* target,
+                                       const content::WebContents& contents);
 
   const BrowserWindowCreateParams& create_params() const {
     return browser_window_create_params_;

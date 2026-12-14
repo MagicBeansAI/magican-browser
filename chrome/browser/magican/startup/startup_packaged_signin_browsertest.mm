@@ -453,6 +453,22 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   auto* work = tabs->GetActiveWebContents();
   const GURL work_url = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work");
   ASSERT_TRUE(content::NavigateToURL(work, work_url));
+  auto* other_window = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(other_window);
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                         other_window, *work));
+  auto* other_init = BrowserInitState::From(other_window);
+  ASSERT_TRUE(other_init);
+  ASSERT_TRUE(other_init->RestoreImportedMagicanWorkspace(
+      {kPrincipal, kWorkspace, "personal", "2026-12-14T00:00:00Z"}));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                          other_window, *work));
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(other_window,
+                                                          browser(), *work));
+  EXPECT_FALSE(
+      BrowserInitState::CanTransferMagicanAppTab(other_window, nullptr, *work));
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(other_window,
+                                                         other_window, *work));
   constexpr char kReadAuthority[] = R"JS(
     new Promise(resolve => {
       function read() {

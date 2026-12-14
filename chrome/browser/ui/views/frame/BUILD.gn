@@ -1628,6 +1628,7 @@ source_set("multi_contents_view_delegate") {
   deps = [
     "//chrome/browser/profiles:profile",
     "//chrome/browser/sessions",
+    "//chrome/browser/ui:browser_init_state",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tabs",
