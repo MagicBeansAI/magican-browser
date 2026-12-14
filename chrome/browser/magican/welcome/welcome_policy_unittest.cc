@@ -96,6 +96,27 @@ TEST(WelcomePolicyTest, BrandUpdateDetectsNewBuildAtSameVersion) {
   EXPECT_FALSE(HasPendingBrandUpdate(profile));
 }
 
+TEST(WelcomePolicyTest, SameVersionPendingBuildTracksRunningRevision) {
+  TestingPrefServiceSimple rolled_back;
+  RegisterWelcomePrefs(*rolled_back.registry());
+  PrepareBrandUpdate(rolled_back, "1.0.0.0", "build-a");
+  PrepareBrandUpdate(rolled_back, "1.0.0.0", "build-b");
+  EXPECT_TRUE(HasPendingBrandUpdate(rolled_back));
+  PrepareBrandUpdate(rolled_back, "1.0.0.0", "build-a");
+  EXPECT_FALSE(HasPendingBrandUpdate(rolled_back));
+
+  TestingPrefServiceSimple advanced;
+  RegisterWelcomePrefs(*advanced.registry());
+  PrepareBrandUpdate(advanced, "1.0.0.0", "build-a");
+  PrepareBrandUpdate(advanced, "1.0.0.0", "build-b");
+  PrepareBrandUpdate(advanced, "1.0.0.0", "build-c");
+  EXPECT_TRUE(HasPendingBrandUpdate(advanced));
+  CompleteBrandUpdate(advanced);
+  EXPECT_FALSE(HasPendingBrandUpdate(advanced));
+  PrepareBrandUpdate(advanced, "1.0.0.0", "build-c");
+  EXPECT_FALSE(HasPendingBrandUpdate(advanced));
+}
+
 TEST(WelcomePolicyTest, BrandUpdateSeedsMissingBuildWithoutReplay) {
   TestingPrefServiceSimple profile;
   RegisterWelcomePrefs(*profile.registry());

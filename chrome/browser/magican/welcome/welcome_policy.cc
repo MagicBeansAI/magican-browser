@@ -57,34 +57,46 @@ void PrepareBrandUpdate(PrefService& prefs,
   if (!previous.IsValid()) {
     prefs.SetString(kBrandVersion, std::string(version));
     if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
-  } else if (current.CompareTo(previous) > 0) {
-    prefs.SetString(kBrandPendingVersion, std::string(version));
-    if (!build_id.empty()) {
-      prefs.SetString(kBrandPendingBuild, std::string(build_id));
-    } else {
-      prefs.ClearPref(kBrandPendingBuild);
-    }
-  } else if (current.CompareTo(previous) == 0 &&
-             !prefs.GetString(kBrandPendingVersion).empty()) {
     prefs.ClearPref(kBrandPendingVersion);
     prefs.ClearPref(kBrandPendingBuild);
-  } else if (current.CompareTo(previous) == 0 && !build_id.empty()) {
-    const std::string previous_build = prefs.GetString(kBrandBuild);
-    // A missing baseline is a migration/first observation, not evidence that
-    // an update occurred. Seed it silently; later same-version builds can be
-    // admitted and acknowledged like version upgrades.
-    if (previous_build.empty()) {
-      prefs.SetString(kBrandBuild, std::string(build_id));
-    } else if (previous_build != build_id &&
-               prefs.GetString(kBrandPendingBuild).empty()) {
-      prefs.SetString(kBrandPendingBuild, std::string(build_id));
-    }
   } else if (current.CompareTo(previous) < 0) {
     // A rollback is not a new reveal and must not acknowledge a future build.
     prefs.SetString(kBrandVersion, std::string(version));
     prefs.ClearPref(kBrandPendingVersion);
     if (!build_id.empty()) prefs.SetString(kBrandBuild, std::string(build_id));
     prefs.ClearPref(kBrandPendingBuild);
+  } else if (current.CompareTo(previous) > 0) {
+    // Always bind the pending acknowledgement to the binary running now.
+    // A later launch may be a different revision or may have rolled back.
+    prefs.SetString(kBrandPendingVersion, std::string(version));
+    if (!build_id.empty()) {
+      prefs.SetString(kBrandPendingBuild, std::string(build_id));
+    } else {
+      prefs.ClearPref(kBrandPendingBuild);
+    }
+  } else {
+    // The running product version matches the accepted baseline. An older
+    // pending product upgrade has therefore been rolled back.
+    if (!prefs.GetString(kBrandPendingVersion).empty()) {
+      prefs.ClearPref(kBrandPendingVersion);
+      prefs.ClearPref(kBrandPendingBuild);
+    }
+    if (!build_id.empty()) {
+      const std::string previous_build = prefs.GetString(kBrandBuild);
+      // A missing baseline is a migration/first observation, not evidence that
+      // an update occurred. Seed it silently; later same-version builds can be
+      // admitted and acknowledged like version upgrades.
+      if (previous_build.empty()) {
+        prefs.SetString(kBrandBuild, std::string(build_id));
+        prefs.ClearPref(kBrandPendingBuild);
+      } else if (previous_build == build_id) {
+        // A return to the accepted binary cancels an unacknowledged revision.
+        prefs.ClearPref(kBrandPendingBuild);
+      } else {
+        // Replace any stale pending revision with the exact running revision.
+        prefs.SetString(kBrandPendingBuild, std::string(build_id));
+      }
+    }
   }
   prefs.CommitPendingWrite();
 }
