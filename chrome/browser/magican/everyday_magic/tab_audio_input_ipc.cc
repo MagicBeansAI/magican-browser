@@ -39,7 +39,8 @@ void TabAudioInputIPC::CreateStream(media::AudioInputIPCDelegate* delegate,
     return;
   }
   stream_factory_->CreateLoopbackStream(
-      stream_.BindNewPipeAndPassReceiver(), client_receiver_.BindNewPipeAndPassRemote(),
+      stream_.BindNewPipeAndPassReceiver(),
+      client_receiver_.BindNewPipeAndPassRemote(),
       observer_receiver_.BindNewPipeAndPassRemote(), params, total_segments,
       group_id_,
       base::BindOnce(

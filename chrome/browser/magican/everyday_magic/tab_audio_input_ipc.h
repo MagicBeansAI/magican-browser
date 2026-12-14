@@ -21,15 +21,16 @@
 namespace magican::em {
 
 // Browser-side AudioInputIPC that loops back one WebContents' audio group via
-// the Audio Service. Never mutes the tab and never uses desktop/ScreenCaptureKit
-// capture. UI thread only; owned by media::AudioInputDevice.
+// the Audio Service. Never mutes the tab and never uses desktop or
+// ScreenCaptureKit capture. UI thread only; owned by media::AudioInputDevice.
 class TabAudioInputIPC final
     : public media::AudioInputIPC,
       public media::mojom::AudioInputStreamClient,
       public media::mojom::AudioInputStreamObserver {
  public:
-  TabAudioInputIPC(mojo::PendingRemote<media::mojom::AudioStreamFactory> factory,
-                   const base::UnguessableToken& group_id);
+  TabAudioInputIPC(
+      mojo::PendingRemote<media::mojom::AudioStreamFactory> factory,
+      const base::UnguessableToken& group_id);
   ~TabAudioInputIPC() override;
 
   TabAudioInputIPC(const TabAudioInputIPC&) = delete;
