@@ -10,6 +10,7 @@
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 
 class BrowserWindowInterface;
@@ -41,6 +42,9 @@ void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
 void ReadWorkspaceMenu(
     BrowserWindowInterface& browser,
     base::OnceCallback<void(std::optional<startup::WorkspaceRoster>)> callback);
+// Orders an explicit Workspace selection before it starts the roster read.
+base::UnguessableToken BeginWorkspaceSwitchRequest();
+bool IsCurrentWorkspaceSwitchRequest(const base::UnguessableToken& request);
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);

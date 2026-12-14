@@ -92,6 +92,7 @@ class PageActionController;
 namespace views {
 class Button;
 class ImageButton;
+class ImageView;
 class Label;
 class LabelButton;
 }  // namespace views
@@ -683,6 +684,8 @@ class LocationBarView
   // Magican Go · Do · Teach trio: the group, and its three segments in
   // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
   raw_ptr<views::View> magican_verb_chip_ = nullptr;
+  // Small native Star placement in the omnibar, dim until focus.
+  raw_ptr<views::ImageView> magican_star_ = nullptr;
   // command.workspace. Present on a normal window on Mac and Linux, including
   // when the verb chip was not created. Null on a popup.
   raw_ptr<views::LabelButton> doors_button_ = nullptr;

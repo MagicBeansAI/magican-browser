@@ -20,6 +20,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/menus/menu_actions.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -35,7 +36,6 @@
 #include "ui/color/color_provider.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
-#include "ui/gfx/animation/animation.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -318,18 +318,19 @@ void MagicanSelectionControls::ShowShimmer() {
     }
   }
   const PrefService* prefs = browser_view_->GetProfile()->GetPrefs();
-  const std::string motion = prefs->FindPreference("magican.theme_motion")
-      ? prefs->GetString("magican.theme_motion") : std::string("full");
+  const magican::motion::Level motion_level =
+      magican::motion::MotionLevelFor(prefs);
   if (owner && !area.IsEmpty() &&
-      gfx::Animation::ShouldRenderRichAnimation() &&
-      !gfx::Animation::PrefersReducedMotion() && motion != "still") {
+      motion_level != magican::motion::Level::kStill) {
     for (auto& line : lines) {
       line.Offset(-area.OffsetFromOrigin());
     }
     const auto duration = kShimmerDuration + kLineStagger * (lines.size() - 1);
     shimmer_ = CreatePopup(*owner, area, /*accepts_input=*/false);
     shimmer_->SetContentsView(
-        std::make_unique<SelectionShimmer>(std::move(lines), motion == "calm"));
+        std::make_unique<SelectionShimmer>(
+            std::move(lines),
+            motion_level == magican::motion::Level::kCalm));
     shimmer_->ShowInactive();
     shimmer_hide_timer_.Start(
         FROM_HERE, duration,

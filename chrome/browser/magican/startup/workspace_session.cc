@@ -835,11 +835,12 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
   constexpr struct {
     const char* path;
     const char* key;
+    bool can_be_unavailable;
   } kLists[] = {
-      {"/api/magician/v2/peers", "peers"},
-      {"/api/magician/v2/peers/invites", "invites"},
-      {"/api/magician/v2/remote-machines", "machines"},
-      {"/api/magician/v2/devices", "devices"},
+      {"/api/magician/v2/peers", "peers", true},
+      {"/api/magician/v2/peers/invites", "invites", true},
+      {"/api/magician/v2/remote-machines", "machines", false},
+      {"/api/magician/v2/devices", "devices", false},
   };
   constexpr std::string_view kDevices = "devices";
   const Scope scope{
@@ -854,6 +855,14 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     auto reply =
         session ? session->Request("GET", list.path, {})
                 : Send(*login, "GET", roster.engine.Resolve(list.path), {});
+    // A disabled or temporarily unavailable Peers service does not make the
+    // separately verified device roster unavailable. Keep auth errors and
+    // malformed responses fail-closed.
+    if (list.can_be_unavailable && reply && reply->status == 503) {
+      snapshot.Set(list.key, base::ListValue());
+      snapshot.Set("peerListsUnavailable", true);
+      continue;
+    }
     auto body =
         reply && reply->status == 200
             ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
