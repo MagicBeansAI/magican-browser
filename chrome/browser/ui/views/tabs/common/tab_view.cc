@@ -4,9 +4,13 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
+#include <stdint.h>
+
+#include <algorithm>
 #include <optional>
 #include <string>
 
+#include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
@@ -61,6 +65,7 @@
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/common/buildflags.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_tasks/public/features.h"
@@ -598,10 +603,21 @@ SkPath TabView::GetPath() const {
 void TabView::Layout(PassKey) {
   LayoutSuperclass<views::View>(this);
   alert_indicator_->UpdateAlertIndicatorAnimation();
+  uint8_t title_alpha = 255;
   if (orientation_ == TabStripOrientation::kHorizontal) {
     icon_->ResizeDiscardIndicatorRadiusForWidth(
         width() - 2 * tab_styling()->tab_style()->GetBottomExtensionWidth());
+  } else if (base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom) &&
+             !tab_styling()->UsesTerminalLook()) {
+    // Use the laid-out label width throughout the rail animation. The close
+    // button can keep the label narrow even when the row itself is wide.
+    constexpr int kFadeStartWidth = 10;
+    constexpr int kFadeWidth = 24;
+    const int reveal =
+        std::clamp(title_->width() - kFadeStartWidth, 0, kFadeWidth);
+    title_alpha = static_cast<uint8_t>(255 * reveal / kFadeWidth);
   }
+  title_->SetVerticalRailTextAlpha(title_alpha);
 }
 
 bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
@@ -916,8 +932,8 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
   }
   const auto* tab = collection_node_ ? GetTabInterface() : nullptr;
   if (tab && GetColorProvider()) {
-    magican::wheel::PaintTabOwnership(
-        *canvas, *tab, tab_data_.wheel_driver, GetLocalBounds(),
+    wheel_chip_->PaintTabOwnership(
+        *canvas, *tab, GetLocalBounds(),
         icon_->GetVisible() ? icon_->GetMirroredBounds() : gfx::Rect(),
         *GetColorProvider());
   }
@@ -929,7 +945,7 @@ void TabView::OnPaint(gfx::Canvas* canvas) {
         *canvas, width(), foreign_compact_badge,
         tab_styling()->CalculateTargetColors().foreground_color);
   }
-  if (tab_data_.live_media_capture && !wheel_chip_->ShowsRecordingLabel() &&
+  if (tab_data_.ShowsRec() && !wheel_chip_->ShowsRecordingLabel() &&
       icon_->GetVisible() && GetColorProvider()) {
     magican::wheel::PaintTabCaptureMark(*canvas, icon_->GetMirroredBounds(),
                                         *GetColorProvider());
@@ -1313,8 +1329,14 @@ void TabView::SetSelection(bool selected) {
 void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
-  if (old_data.live_media_capture != tab_data_.live_media_capture) {
-    wheel_chip_->SetRecording(tab_data_.live_media_capture);
+  if (old_data.ShowsRec() != tab_data_.ShowsRec()) {
+    wheel_chip_->SetRecording(tab_data_.ShowsRec());
+    InvalidateLayout();
+    SchedulePaint();
+  }
+  if (old_data.purpose_label != tab_data_.purpose_label) {
+    // Only the vertical layout places a purpose chip.
+    wheel_chip_->SetPurpose(tab_data_.purpose_label);
     InvalidateLayout();
     SchedulePaint();
   }

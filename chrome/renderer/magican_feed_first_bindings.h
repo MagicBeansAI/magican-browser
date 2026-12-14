@@ -8,6 +8,7 @@
 #include <string>
 
 #include "base/memory/weak_ptr.h"
+#include "chrome/common/magican/composer.mojom.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "content/public/renderer/render_frame_observer.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -65,6 +66,10 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void Dispatch(const std::u16string& script);
 
   void Read(gin::Arguments* arguments);
+  bool EnsureStudioReplyRemote();
+  void FocusStudioReply(gin::Arguments* arguments);
+  void TransferStudioDraft(gin::Arguments* arguments);
+  void PickStudioPreviewElement(gin::Arguments* arguments);
   void AllowsSaved(gin::Arguments* arguments);
   void ClaimLaunch(gin::Arguments* arguments);
   void SignOut(bool logout, gin::Arguments* arguments);
@@ -93,6 +98,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   bool installed_ = false;
   const raw_ptr<content::RenderFrame> frame_;
   mojo::Remote<chrome::mojom::MagicanFeedFirst> remote_;
+  mojo::Remote<mojom::StudioReplyHost> studio_reply_;
   mojo::Receiver<chrome::mojom::MagicanFeedFirstClient> client_{this};
   v8::Global<v8::Context> context_;
   base::WeakPtrFactory<FeedFirstBindings> weak_factory_{this};

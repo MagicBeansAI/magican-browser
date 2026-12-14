@@ -167,6 +167,30 @@ void ToastService::RegisterToasts() {
           .AddCloseButton()
           .Build());
   toast_registry_->RegisterToast(
+      ToastId::kMagicanAskUnavailable,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? vector_icons::kErrorIcon
+                                      : vector_icons::kErrorOldIcon,
+                                  IDS_MAGICAN_ASK_UNAVAILABLE)
+          .AddCloseButton()
+          .Build());
+  toast_registry_->RegisterToast(
+      ToastId::kMagicanCommandSearchUnavailable,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? vector_icons::kErrorIcon
+                                      : vector_icons::kErrorOldIcon,
+                                  IDS_MAGICAN_COMMAND_SEARCH_UNAVAILABLE)
+          .AddCloseButton()
+          .Build());
+  toast_registry_->RegisterToast(
+      ToastId::kMagicanFreshWorkspaceSignIns,
+      ToastSpecification::Builder(features::IsRoundedIconsEnabled()
+                                      ? kAccountCircleIcon
+                                      : kAccountCircleChromeRefreshOldIcon,
+                                  IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS)
+          .AddCloseButton()
+          .Build());
+  toast_registry_->RegisterToast(
       ToastId::kLinkCopied,
       ToastSpecification::Builder(features::IsRoundedIconsEnabled()
                                       ? vector_icons::kLinkIcon

@@ -5,13 +5,17 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 #define CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_LOCATION_BAR_VIEW_H_
 
+#include <stdint.h>
+
 #include <stddef.h>
+#include <stdint.h>
 
 #include <array>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -20,12 +24,14 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
 #include "chrome/browser/ui/page_action/page_action_icon_type.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+#include "chrome/browser/ui/views/location_bar/magican_link_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_presenter_delegate.h"
 #include "chrome/browser/ui/views/permissions/chip/chip_controller.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_controller.h"
@@ -71,6 +77,12 @@ class PermissionDashboardView;
 class Profile;
 class SelectedKeywordView;
 class PrefChangeRegistrar;
+
+#if BUILDFLAG(IS_MAC)
+namespace magican {
+class PageContextLease;
+}  // namespace magican
+#endif
 
 namespace page_actions {
 class PageActionContainerView;
@@ -374,20 +386,45 @@ class LocationBarView
   // A Go · Do · Teach segment was pressed: focuses the box if needed and
   // selects that verb through the omnibox's existing verb state.
   void OnMagicanVerbPressed(size_t verb_index);
-  // Shows the browser-owned Doors document. Does not change the side panel.
-  void OnDoorsPressed();
-  void OnThisPagePressed();
+  // Opens Lite Home in a new tab so its current destination links are available.
+  void OnHomePressed();
+  void OnThisPagePressed(bool from_glance);
 
   void SetRunOmniboxContextMenuForTesting(
       base::RepeatingCallback<void(OmniboxContextMenu*, gfx::Point)> callback) {
     run_omnibox_context_menu_callback_ = std::move(callback);
   }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  bool CanReadGlanceEvidence() const;
+  void RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+  void ReadGlanceNoteCount();
+  void OnGlancePageCaptured(
+      uint64_t generation,
+      std::unique_ptr<magican::PageContextLease> lease);
+  bool IsGlanceNoteCountCurrent() const;
+  void UpdateGlanceNoteCount();
+  void RemoveGlanceNoteCount();
+#endif
+
   // Returns the amount of space required to the left of the omnibox text.
   int GetMinimumLeadingWidth() const;
 
   // Returns the amount of space required to the right of the omnibox text.
   int GetMinimumTrailingWidth() const;
+
+  // The Link view's visible controls in capsule order, with their groups, and
+  // their widths for magican::PlanLinkViewRow.
+  std::vector<std::pair<views::View*, magican::LinkViewGroup>>
+  ComposerLinkViewControls() const;
+  std::vector<magican::LinkViewControl> ComposerLinkViewWidths(
+      const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
+          controls) const;
+  // The page's centre line in this view's logical coordinates, or nullopt
+  // until BrowserView supplies it.
+  std::optional<int> ComposerPageAxisInView() const;
 
   // The LocationBarView bounds, without the ends which have a border radius.
   // E.g., if the LocationBarView was 50dip long, and the border radius was 2,
@@ -471,6 +508,8 @@ class LocationBarView
   void SaveStateToContents(content::WebContents* contents) override;
   LocationBarTesting* GetLocationBarForTesting() override;
   void OnChanged() override;
+  void UpdateComposerGlanceReadingTime();
+  bool CanReadComposerGlance(content::WebContents* contents);
   void AnnounceAlert(const std::u16string& announcement) override;
 
   // LocationBarTesting:
@@ -525,6 +564,7 @@ class LocationBarView
   void AnimationCanceled(const gfx::Animation* animation) override;
   void OnChildViewRemoved(View* observed_view, View* child) override;
 
+  bool UsesMagicanFrameTypography() const;
   void OnTouchUiChanged();
 
   // Determines whether the location icon should be overridden while a chip is
@@ -699,9 +739,31 @@ class LocationBarView
   raw_ptr<views::View> composer_forward_ = nullptr;
   raw_ptr<views::View> composer_reload_ = nullptr;
   raw_ptr<views::View> composer_glance_ = nullptr;
+  raw_ptr<views::LabelButton> composer_glance_page_ = nullptr;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  raw_ptr<views::Label> glance_route_label_ = nullptr;
+  content::WeakDocumentPtr glance_route_document_;
+  std::string glance_route_url_;
+  int64_t glance_route_navigation_ = 0;
+  uint64_t glance_route_generation_ = 0;
+#endif
+#if BUILDFLAG(IS_MAC)
+  raw_ptr<views::LabelButton> glance_note_count_ = nullptr;
+  struct GlanceNoteRead;
+  std::unique_ptr<GlanceNoteRead> glance_note_read_;
+  uint64_t glance_note_generation_ = 0;
+  base::RepeatingTimer glance_note_watch_;
+#endif
+  raw_ptr<views::Label> composer_glance_read_time_ = nullptr;
+  content::WeakDocumentPtr composer_glance_read_target_;
+  std::string composer_glance_read_url_;
+  uint64_t composer_glance_read_generation_ = 0;
   raw_ptr<views::Label> composer_page_title_ = nullptr;
+  // The page's centre line, in the root view's coordinates.
   std::optional<int> composer_page_axis_;
   gfx::Rect composer_capsule_bounds_;
+  // x of each 1px rule between the Link view's groups.
+  std::vector<int> composer_link_rules_;
   content::WeakDocumentPtr composer_glance_target_;
   std::string composer_glance_url_;
   raw_ptr<views::LabelButton> composer_share_ = nullptr;

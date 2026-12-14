@@ -16,12 +16,14 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "cc/paint/paint_flags.h"
+#include "cc/paint/paint_shader.h"
+#include "third_party/skia/include/core/SkPathBuilder.h"
+#include "third_party/skia/include/core/SkRRect.h"
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
@@ -73,6 +75,102 @@ std::string_view MotionLevel(Profile& profile) {
       pref ? profile.GetPrefs()->GetString(kThemeMotionPref)
            : std::string_view(),
       !pref || pref->IsDefaultValue()));
+}
+
+// Palette mark from the theme picker design: 19 by 18, corners 7/7/8/6.
+constexpr float kMarkWidth = 19.f;
+constexpr float kMarkHeight = 18.f;
+// find-palette. Full is kDurThink (1200ms). Calm is the design's 680ms.
+constexpr base::TimeDelta kFindPaletteCalm = base::Milliseconds(680);
+// palette-spark, Full motion only.
+constexpr base::TimeDelta kSparkDuration = base::Milliseconds(540);
+
+struct DiscoveryPose {
+  float scale = 1.f;
+  float halo = 0.f;
+  float halo_alpha = 0.f;
+};
+
+struct SparkPose {
+  float opacity = 0.f;
+  float scale = 1.f;
+  float dx = 0.f;
+  float dy = 0.f;
+};
+
+DiscoveryPose PoseForDiscovery(double clock, std::string_view motion) {
+  if (motion != "full" && motion != "calm") {
+    return {};
+  }
+  const double u = std::clamp(clock, 0.0, 1.0);
+  const bool rising = u <= 0.45;
+  const double span = rising ? 0.45 : 0.55;
+  const double along =
+      motion::EaseSettle(rising ? u / span : (u - 0.45) / span);
+  const float amount = static_cast<float>(rising ? along : 1.0 - along);
+  const bool full = motion == "full";
+  return {full ? 1.f + 0.12f * amount : 1.f, (full ? 5.f : 4.f) * amount,
+          (full ? 0.20f : 0.18f) * amount};
+}
+
+SparkPose PoseForSpark(double clock) {
+  const double u = std::clamp(clock, 0.0, 1.0);
+  if (u <= 0.25) {
+    const float opacity =
+        static_cast<float>(motion::EaseSettle(u / 0.25));
+    return {opacity, 1.f, 0.f, 0.f};
+  }
+  const double along = motion::EaseSettle((u - 0.25) / 0.75);
+  return {static_cast<float>(1.0 - along),
+          static_cast<float>(1.0 - 0.4 * along),
+          static_cast<float>(4.0 * along), static_cast<float>(-4.0 * along)};
+}
+
+SkRRect MarkShape(const gfx::RectF& mark) {
+  const SkVector radii[4] = {{7.f, 7.f}, {7.f, 7.f}, {8.f, 8.f}, {6.f, 6.f}};
+  SkRRect shape;
+  shape.setRectRadii(SkRect::MakeXYWH(mark.x(), mark.y(), mark.width(),
+                                      mark.height()),
+                     radii);
+  return shape;
+}
+
+SkRRect InflatedMark(const gfx::RectF& mark, float halo) {
+  gfx::RectF grown = mark;
+  grown.Inset(-halo);
+  const SkVector radii[4] = {{7.f + halo, 7.f + halo},
+                             {7.f + halo, 7.f + halo},
+                             {8.f + halo, 8.f + halo},
+                             {6.f + halo, 6.f + halo}};
+  SkRRect shape;
+  shape.setRectRadii(
+      SkRect::MakeXYWH(grown.x(), grown.y(), grown.width(), grown.height()),
+      radii);
+  return shape;
+}
+
+void PaintSpark(gfx::Canvas* canvas, gfx::PointF center, const SparkPose& pose,
+                SkColor ink) {
+  if (pose.opacity <= 0.f) {
+    return;
+  }
+  const float outer = 4.5f * pose.scale;
+  const float inner = 1.5f * pose.scale;
+  SkPathBuilder star;
+  star.moveTo(center.x(), center.y() - outer);
+  for (int point = 1; point < 8; ++point) {
+    const float angle = (-0.5f + 0.25f * point) *
+                        static_cast<float>(std::numbers::pi);
+    const float radius = (point % 2) ? inner : outer;
+    star.lineTo(center.x() + std::cos(angle) * radius,
+                center.y() + std::sin(angle) * radius);
+  }
+  star.close();
+  cc::PaintFlags flags;
+  flags.setAntiAlias(true);
+  flags.setColor(SkColorSetA(
+      ink, static_cast<uint8_t>(std::clamp(pose.opacity, 0.f, 1.f) * 255.f)));
+  canvas->DrawPath(star.detach(), flags);
 }
 
 }  // namespace
@@ -290,7 +388,9 @@ ThemePickerButton::ThemePickerButton(BrowserWindowInterface& browser)
     : ToolbarButton(PressedCallback()),
       browser_(browser),
       previous_(CommittedSwatches()),
-      committed_(previous_) {
+      committed_(previous_),
+      previous_ink_(CommittedInk()),
+      committed_ink_(previous_ink_) {
   SetButtonController(std::make_unique<views::MenuButtonController>(
       this,
       base::BindRepeating(&ThemePickerButton::TogglePicker,
@@ -302,7 +402,9 @@ ThemePickerButton::ThemePickerButton(BrowserWindowInterface& browser)
   GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kDialog);
   breathe_.SetTweenType(gfx::Tween::LINEAR);
   swap_.SetTweenType(gfx::Tween::LINEAR);
+  spark_.SetTweenType(gfx::Tween::LINEAR);
   swap_.Reset(1);
+  spark_.Reset(0);
 }
 
 ThemePickerButton::~ThemePickerButton() = default;
@@ -326,17 +428,24 @@ gfx::Size ThemePickerButton::CalculatePreferredSize(
 
 std::array<SkColor, 3> ThemePickerButton::CommittedSwatches() const {
   const auto& palette = CommittedPalette(*browser_->GetProfile());
-  return {palette.frame, palette.surface, palette.text};
+  return {palette.accent, palette.secondary, palette.surface};
+}
+
+SkColor ThemePickerButton::CommittedInk() const {
+  return CommittedPalette(*browser_->GetProfile()).text;
 }
 
 void ThemePickerButton::OnThemeChanged() {
   ToolbarButton::OnThemeChanged();
   const auto colors = CommittedSwatches();
-  if (colors == committed_) {
+  const SkColor ink = CommittedInk();
+  if (colors == committed_ && ink == committed_ink_) {
     return;
   }
   previous_ = committed_;
+  previous_ink_ = committed_ink_;
   committed_ = colors;
+  committed_ink_ = ink;
   const auto motion = MotionLevel(*browser_->GetProfile());
   swap_.Reset(motion == "still" ? 1 : 0);
   if (motion != "still") {
@@ -344,33 +453,115 @@ void ThemePickerButton::OnThemeChanged() {
                                             : motion::kDurQuick);
     swap_.Show();
   }
+  if (motion == "full") {
+    spark_.Reset(0);
+    spark_.SetSlideDuration(kSparkDuration);
+    spark_.Show();
+  } else {
+    spark_.Reset(0);
+  }
   SchedulePaint();
 }
 
 void ThemePickerButton::PaintButtonContents(gfx::Canvas* canvas) {
   ToolbarButton::PaintButtonContents(canvas);
-  const gfx::Point center = GetLocalBounds().CenterPoint();
-  const float pulse = static_cast<float>(
-      std::sin(std::numbers::pi * breathe_.GetCurrentValue()));
-  const float radius = 4.0f + pulse * 0.75f;
-  cc::PaintFlags flags;
-  flags.setAntiAlias(true);
-  const auto ink = GetColorProvider()->GetColor(kColorToolbarButtonIcon);
-  const float progress = static_cast<float>(swap_.GetCurrentValue());
-  for (size_t i = 0; i < committed_.size(); ++i) {
-    const gfx::PointF point(center.x() + (static_cast<float>(i) - 1) * 9.0f,
-                            center.y());
-    flags.setColor(ink);
-    canvas->DrawCircle(point, radius + 0.6f, flags);
-    flags.setColor(
-        color_utils::AlphaBlend(committed_[i], previous_[i], progress));
-    canvas->DrawCircle(point, radius, flags);
+  const gfx::Rect bounds = GetLocalBounds();
+  if (bounds.IsEmpty()) {
+    return;
   }
-  if (swap_.is_animating() && MotionLevel(*browser_->GetProfile()) == "full") {
-    flags.setColor(ink);
-    canvas->DrawCircle(gfx::PointF(center.x() + 12.0f + progress * 3.0f,
-                                   center.y() - 6.0f - progress * 3.0f),
-                       1.5f * (1.0f - progress), flags);
+  const auto motion = MotionLevel(*browser_->GetProfile());
+  const float progress = static_cast<float>(swap_.GetCurrentValue());
+  std::array<SkColor, 3> swatch;
+  for (size_t i = 0; i < swatch.size(); ++i) {
+    swatch[i] =
+        color_utils::AlphaBlend(committed_[i], previous_[i], progress);
+  }
+  const SkColor ink =
+      color_utils::AlphaBlend(committed_ink_, previous_ink_, progress);
+  const gfx::RectF mark(
+      bounds.x() + (bounds.width() - kMarkWidth) / 2.f,
+      bounds.y() + (bounds.height() - kMarkHeight) / 2.f, kMarkWidth,
+      kMarkHeight);
+  const gfx::PointF center(mark.CenterPoint());
+  const DiscoveryPose discovery =
+      PoseForDiscovery(breathe_.GetCurrentValue(), motion);
+  if (GetState() == STATE_PRESSED) {
+    // The button's own press state paints before the picker WebView loads.
+    // Keep this cue visible in Still as well.
+    cc::PaintFlags press_outline;
+    press_outline.setAntiAlias(true);
+    press_outline.setStyle(cc::PaintFlags::kStroke_Style);
+    press_outline.setStrokeWidth(1.5f);
+    press_outline.setColor(ink);
+    canvas->DrawPath(
+        SkPathBuilder().addRRect(InflatedMark(mark, 2.f)).detach(),
+        press_outline);
+  }
+
+  canvas->Save();
+  canvas->sk_canvas()->translate(center.x(), center.y());
+  canvas->sk_canvas()->scale(discovery.scale, discovery.scale);
+  canvas->sk_canvas()->translate(-center.x(), -center.y());
+
+  if (discovery.halo > 0.f && discovery.halo_alpha > 0.f) {
+    cc::PaintFlags halo;
+    halo.setAntiAlias(true);
+    halo.setStyle(cc::PaintFlags::kFill_Style);
+    halo.setColor(SkColorSetA(
+        swatch[0], static_cast<uint8_t>(discovery.halo_alpha * 255.f)));
+    canvas->DrawPath(
+        SkPathBuilder().addRRect(InflatedMark(mark, discovery.halo)).detach(),
+        halo);
+  }
+
+  const SkRRect shape = MarkShape(mark);
+  canvas->Save();
+  canvas->sk_canvas()->clipRRect(shape, /*do_anti_alias=*/true);
+  cc::PaintFlags fill;
+  fill.setAntiAlias(true);
+  // CSS conic 0 is up. Skia sweep 0 is +x, so the design's -25deg starts
+  // at -115deg and runs a full turn.
+  constexpr float kSweepStart = -115.f;
+  const SkColor4f stops[] = {
+      SkColor4f::FromColor(swatch[0]), SkColor4f::FromColor(swatch[0]),
+      SkColor4f::FromColor(swatch[1]), SkColor4f::FromColor(swatch[1]),
+      SkColor4f::FromColor(swatch[2]), SkColor4f::FromColor(swatch[2]),
+  };
+  const SkScalar positions[] = {0.f, 0.319f, 0.321f, 0.639f, 0.641f, 1.f};
+  fill.setShader(cc::PaintShader::MakeSweepGradient(
+      center.x(), center.y(), stops, positions, 6, SkTileMode::kClamp,
+      kSweepStart, kSweepStart + 360.f));
+  canvas->DrawRect(mark, fill);
+  cc::PaintFlags gloss;
+  gloss.setAntiAlias(true);
+  gloss.setColor(SkColorSetARGB(0x52, 0xff, 0xff, 0xff));
+  canvas->DrawRect(gfx::RectF(mark.x(), mark.y(), mark.width(), 1.f), gloss);
+  gloss.setColor(SkColorSetARGB(0x28, 0xff, 0xff, 0xff));
+  canvas->DrawRect(gfx::RectF(mark.x(), mark.y() + 1.f, mark.width(), 1.f),
+                   gloss);
+  canvas->Restore();
+
+  cc::PaintFlags stroke;
+  stroke.setAntiAlias(true);
+  stroke.setStyle(cc::PaintFlags::kStroke_Style);
+  stroke.setStrokeWidth(1.f);
+  stroke.setColor(ink);
+  canvas->DrawPath(SkPathBuilder().addRRect(shape).detach(), stroke);
+
+  const gfx::PointF hole(mark.right() - 4.5f, mark.bottom() - 4.5f);
+  cc::PaintFlags hole_fill;
+  hole_fill.setAntiAlias(true);
+  hole_fill.setColor(swatch[2]);
+  canvas->DrawCircle(hole, 2.5f, hole_fill);
+  stroke.setStrokeWidth(1.f);
+  canvas->DrawCircle(hole, 2.f, stroke);
+  canvas->Restore();
+
+  if (spark_.is_animating() && motion == "full") {
+    const SparkPose spark = PoseForSpark(spark_.GetCurrentValue());
+    PaintSpark(canvas,
+               gfx::PointF(mark.right() - 1.f + spark.dx, mark.y() + 1.f + spark.dy),
+               spark, ink);
   }
 }
 
@@ -417,15 +608,15 @@ void ThemePickerButton::MaybeBreathe() {
   }
   prefs->SetBoolean(kThemePickerSeenPref, true);
   const auto level = MotionLevel(*profile);
-  if (level != "still") {
-    breathe_.SetSlideDuration(level == "calm" ? base::Milliseconds(300)
-                                              : motion::kDurLaunch);
+  if (level == "full" || level == "calm") {
+    breathe_.SetSlideDuration(level == "calm" ? kFindPaletteCalm
+                                              : motion::kDurThink);
     breathe_.Show();
   }
 }
 
 void ThemePickerButton::AnimationProgressed(const gfx::Animation* animation) {
-  if (animation != &breathe_ && animation != &swap_) {
+  if (animation != &breathe_ && animation != &swap_ && animation != &spark_) {
     ToolbarButton::AnimationProgressed(animation);
     return;
   }
@@ -433,7 +624,7 @@ void ThemePickerButton::AnimationProgressed(const gfx::Animation* animation) {
 }
 
 void ThemePickerButton::AnimationEnded(const gfx::Animation* animation) {
-  if (animation != &breathe_ && animation != &swap_) {
+  if (animation != &breathe_ && animation != &swap_ && animation != &spark_) {
     ToolbarButton::AnimationEnded(animation);
     return;
   }

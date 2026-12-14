@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/values.h"
@@ -71,6 +72,7 @@ enum class ContextMenuRow {
   kShorten,
   kClarify,
   kSaveToNotes,
+  kSavePageDrop,
   kAskPage,
   kSummarizePage,
   kMore,
@@ -87,7 +89,8 @@ struct ContextMenuLayout {
 };
 
 ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
-                                    bool show_everyday_magic);
+                                    bool show_everyday_magic,
+                                    bool show_page_drop = false);
 
 // The body of POST /host/contextual-assist/open for the "Magican" item
 // (contextual_assist_menu.js:120-147). `page_context` is the clicked frame's
@@ -111,6 +114,13 @@ std::optional<base::DictValue> BuildAdmissionFailurePayload(
 // selection is empty.
 std::optional<base::DictValue> BuildNotesPayload(const MenuClick& click,
                                                  const std::string& capture_id);
+
+// Saves the page link and title only. Credentials, query and fragment are
+// excluded from the reference before it enters Notes and the Drop feed.
+std::optional<base::DictValue> BuildPageDropPayload(
+    const GURL& url,
+    std::u16string_view title,
+    const std::string& capture_id);
 
 }  // namespace magican::menus
 

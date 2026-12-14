@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "build/build_config.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -57,6 +58,9 @@ void SetGoChrome(content::WebContents& contents,
 bool HandleGoContextMenu(content::RenderFrameHost& frame,
                          const content::ContextMenuParams& params);
 bool IsComposerMenuShowing(content::WebContents& contents);
+#if BUILDFLAG(IS_MAC)
+bool IsComposerRegionPreviewPending(content::WebContents& contents);
+#endif
 void RegisterComposerContents(
     content::WebContents& contents,
     BrowserWindowInterface& browser,
@@ -89,6 +93,8 @@ void RegisterPanelComposerContents(
     base::RepeatingCallback<void(content::WebContents&)> show_page_info);
 // A visible panel follows the front browser in its own profile.
 void SetPanelComposerVisible(content::WebContents& contents, bool visible);
+// Publishes a cue to the current authenticated floor, never to the Mac panel.
+void SetFloorRunsAttention(content::WebContents& contents, bool active);
 void PublishPanelRoom(content::WebContents& contents,
                       mojom::ComposerPanelRoomPtr room);
 using ToolbarModeCallback = base::RepeatingCallback<
@@ -97,6 +103,9 @@ void SetComposerToolbarCallbacks(
     content::WebContents& contents,
     ToolbarModeCallback mode,
     base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor);
+void SetComposerDisplayedRunPublisher(
+    content::WebContents& contents,
+    base::RepeatingCallback<void(const std::string&)> publish);
 bool RequestComposerGlance(content::WebContents& contents, uint32_t idea);
 bool RequestComposerFocus(content::WebContents& contents,
                           mojom::ComposerFocusReason reason);
@@ -132,13 +141,19 @@ void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
                         base::OnceCallback<void(bool)> reply);
-// Hand an exact typed draft to the active Feed window's floor composer. This
-// only fills the draft, and shares the lease and consumed acknowledgement.
+// Hand an exact typed Do or Teach draft to the active Feed window's floor
+// composer. This only fills the draft, and shares the lease and consumed
+// acknowledgement.
 void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
+                   const std::string& mode,
                    base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
+#if BUILDFLAG(IS_MAC)
+void BindStudioReply(content::RenderFrameHost* frame,
+                     mojo::PendingReceiver<mojom::StudioReplyHost> receiver);
+#endif
 void BindComposer(content::RenderFrameHost* frame,
                   mojo::PendingReceiver<mojom::ComposerHost> receiver);
 

@@ -19,6 +19,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "content/public/browser/document_user_data.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 
 namespace content {
@@ -58,6 +59,8 @@ class DropLiteDocument final
   const std::u16string& frame_caption() const { return frame_caption_; }
 #if BUILDFLAG(IS_MAC)
   void ToggleMicrophone();
+  void SetComposerMicMounted(content::RenderFrameHost& floor, bool mounted);
+  bool ComposerMicMounted() const;
   bool capturing() const { return capture_ && !released_; }
 #endif
 
@@ -124,6 +127,7 @@ class DropLiteDocument final
 #if BUILDFLAG(IS_MAC)
   scoped_refptr<helpers::DropSpeechCapture> capture_;
   bool released_ = false;
+  content::WeakDocumentPtr composer_mic_floor_;
   uint64_t capture_generation_ = 0;
   std::string last_capture_id_;
   std::optional<SpokenClaim> capture_claim_;

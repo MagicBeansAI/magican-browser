@@ -38,6 +38,8 @@ namespace {
 
 constexpr char kCatalog[] = "/api/magician/v2/contextual-writing/catalog";
 constexpr char kActions[] = "/api/magician/v2/contextual-writing/actions";
+constexpr char kActionsStream[] =
+    "/api/magician/v2/contextual-writing/actions/stream";
 constexpr char kDeliveries[] = "/api/magician/v2/contextual-writing/deliveries";
 constexpr char kSkills[] = "/api/magician/v2/skills";
 constexpr char kCaptureSelection[] = "/api/magician/v2/notes/capture-selection";
@@ -48,6 +50,7 @@ constexpr size_t kMaxPersonalities = 128;
 struct Engine {
   GURL url;
   credential::EngineSessionTag tag;
+  uint64_t credential_generation;
   uint64_t host_generation;
 };
 
@@ -171,6 +174,192 @@ std::optional<base::DictValue> Fetch(const Engine& engine,
   return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
 }
 
+class AssistSseReader {
+ public:
+  bool OnChunk(std::string_view chunk,
+               const AssistValidity& current,
+               const AssistDraftDelta& emit_delta) {
+    if (failed_ || chunk.size() > credential::kMaxResponseBodyBytes ||
+        pending_.size() > credential::kMaxResponseBodyBytes - chunk.size()) {
+      failed_ = true;
+      return false;
+    }
+    pending_.append(chunk);
+    while (const auto block = TakeBlock()) {
+      if (!ParseBlock(*block, current, emit_delta)) {
+        failed_ = true;
+        return false;
+      }
+    }
+    if (pending_.size() > 64 * 1024) {
+      failed_ = true;
+      return false;
+    }
+    return !failed_;
+  }
+
+  std::optional<base::DictValue> TakeDone() {
+    if (failed_ || !pending_.empty() || !done_) {
+      return std::nullopt;
+    }
+    return std::move(done_);
+  }
+
+ private:
+  std::optional<std::string> TakeBlock() {
+    const size_t lf = pending_.find("\n\n");
+    const size_t crlf = pending_.find("\r\n\r\n");
+    const bool use_crlf = crlf != std::string::npos &&
+                          (lf == std::string::npos || crlf < lf);
+    const size_t end = use_crlf ? crlf : lf;
+    if (end == std::string::npos) {
+      return std::nullopt;
+    }
+    const size_t delimiter_size = use_crlf ? 4 : 2;
+    std::string block = pending_.substr(0, end);
+    pending_.erase(0, end + delimiter_size);
+    return block;
+  }
+
+  bool ParseBlock(std::string_view block,
+                  const AssistValidity& current,
+                  const AssistDraftDelta& emit_delta) {
+    std::string event;
+    std::string data;
+    size_t start = 0;
+    while (start <= block.size()) {
+      const size_t end = block.find('\n', start);
+      std::string_view line = block.substr(
+          start, end == std::string_view::npos ? block.size() - start
+                                               : end - start);
+      if (!line.empty() && line.back() == '\r') {
+        line.remove_suffix(1);
+      }
+      if (line.starts_with("event:")) {
+        event = std::string(base::TrimString(
+            line.substr(6), " \t", base::TRIM_ALL));
+      } else if (line.starts_with("data:")) {
+        if (!data.empty()) {
+          data.push_back('\n');
+        }
+        std::string_view value = line.substr(5);
+        if (!value.empty() && value.front() == ' ') {
+          value.remove_prefix(1);
+        }
+        data.append(value);
+      }
+      if (end == std::string_view::npos) {
+        break;
+      }
+      start = end + 1;
+    }
+    if (event.empty() || data.empty()) {
+      return true;
+    }
+    auto parsed = base::JSONReader::ReadDict(data, base::JSON_PARSE_RFC);
+    if (!parsed) {
+      return false;
+    }
+    if (event == "delta") {
+      const std::string* turn = parsed->FindString("chat_turn_id");
+      const std::string* delta = parsed->FindString("delta");
+      if (!turn || turn->empty() || !delta || delta->empty()) {
+        return false;
+      }
+      if (chat_turn_id_.empty()) {
+        chat_turn_id_ = *turn;
+      } else if (chat_turn_id_ != *turn) {
+        return false;
+      }
+      if (!current.Run()) {
+        return false;
+      }
+      return !emit_delta || emit_delta.Run(*turn, *delta);
+    }
+    if (event == "done") {
+      if (done_) {
+        return false;
+      }
+      done_ = std::move(*parsed);
+      return true;
+    }
+    if (event == "error") {
+      return false;
+    }
+    return true;
+  }
+
+  std::string pending_;
+  std::string chat_turn_id_;
+  std::optional<base::DictValue> done_;
+  bool failed_ = false;
+};
+
+std::optional<base::DictValue> FetchStream(
+    const Engine& engine,
+    const AssistValidity& current,
+    std::string_view path,
+    base::DictValue body,
+    AssistDraftDelta emit_delta) {
+  if (path != kActionsStream || !current.Run() ||
+      credential::EngineSessionGeneration() != engine.credential_generation ||
+      SelectedEngine() != engine.url) {
+    return std::nullopt;
+  }
+  auto origin = credential::ParseApiOrigin(engine.url.spec());
+  auto json = base::WriteJson(body);
+  auto bearer = origin ? ReadBearer(*origin) : std::nullopt;
+  if (!origin || !json || json->size() > credential::kMaxRequestBodyBytes ||
+      !bearer || crypto::hash::Sha256(*bearer) != engine.tag) {
+    if (bearer) {
+      std::ranges::fill(base::span(*bearer), '\0');
+    }
+    return std::nullopt;
+  }
+  credential::OutboundHttp request;
+  request.url = url::Origin::Create(engine.url).Serialize() + std::string(path);
+  request.method = "POST";
+  request.has_body = true;
+  request.body = std::move(*json);
+  request.headers.emplace_back("authorization", "Bearer " + *bearer);
+  std::ranges::fill(base::span(*bearer), '\0');
+  request.headers.emplace_back("content-type", "application/json");
+  request.headers.emplace_back("accept", "text/event-stream");
+  request.headers.emplace_back("x-workspace", "default");
+
+  AssistSseReader reader;
+  auto transport = credential::CreateUrlSessionStreamingTransportForAssist();
+  auto response = transport->SendStreaming(
+      request, base::BindRepeating(
+                  [](AssistSseReader* reader, AssistValidity current,
+                     AssistDraftDelta emit_delta, Engine engine,
+                     std::string_view chunk) {
+                    return current.Run() &&
+                           credential::EngineSessionGeneration() ==
+                               engine.credential_generation &&
+                           SelectedEngine() == engine.url &&
+                           reader->OnChunk(chunk, current, emit_delta);
+                  },
+                  base::Unretained(&reader), current,
+                  std::move(emit_delta), engine));
+  std::ranges::fill(base::span(request.headers.front().second), '\0');
+  if (!response || response->status < 200 || response->status >= 300 ||
+      SelectedEngine() != engine.url || ReadTag(engine.url) != engine.tag ||
+      !current.Run()) {
+    return std::nullopt;
+  }
+  const auto content_type = std::ranges::find_if(
+      response->headers, [](const auto& header) {
+        return header.first == "content-type";
+      });
+  if (content_type == response->headers.end() ||
+      !base::StartsWith(content_type->second, "text/event-stream",
+                        base::CompareCase::INSENSITIVE_ASCII)) {
+    return std::nullopt;
+  }
+  return reader.TakeDone();
+}
+
 std::string ValueOr(const base::DictValue& from,
                     std::string_view field,
                     std::string_view fallback) {
@@ -204,35 +393,38 @@ std::string SessionKey(std::string_view source) {
   return "contextual-writing:" + slug;
 }
 
-AssistFetch ConnectToEngineWithFence(AssistValidity current) {
+AssistConnection ConnectToEngineWithFence(AssistValidity current) {
   const auto origin = SelectedEngine();
   auto tag = origin ? ReadTag(*origin) : std::nullopt;
   if (!tag) {
     return {};
   }
-  return base::BindRepeating(
-      &Fetch, Engine{*origin, *tag, host::HostGatewayServingGeneration()},
-      std::move(current));
+  const Engine engine{*origin, *tag,
+                      credential::EngineSessionGeneration(),
+                      host::HostGatewayServingGeneration()};
+  return {base::BindRepeating(&Fetch, engine, current),
+          base::BindRepeating(&FetchStream, engine, std::move(current))};
 }
 
-AssistFetch ConnectToEngine() {
+AssistConnection ConnectToEngine() {
   return ConnectToEngineWithFence({});
 }
 
 struct PreparedAction {
   AssistFetch fetch;
+  AssistStream stream;
   base::DictValue action;
 };
 
 std::optional<PreparedAction> SelectAction(
-    base::OnceCallback<AssistFetch()> connect,
+    base::OnceCallback<AssistConnection()> connect,
     std::string state,
     std::string action_id) {
-  auto fetch = std::move(connect).Run();
-  if (!fetch) {
+  auto connection = std::move(connect).Run();
+  if (!connection.fetch || !connection.stream) {
     return std::nullopt;
   }
-  auto catalog = fetch.Run(kCatalog, std::nullopt);
+  auto catalog = connection.fetch.Run(kCatalog, std::nullopt);
   const auto* states = catalog ? catalog->FindList("states") : nullptr;
   if (!states) {
     return std::nullopt;
@@ -251,7 +443,8 @@ std::optional<PreparedAction> SelectAction(
       if (action && ValueOr(*action, "id", "") == action_id &&
           action->FindString("label") && action->FindString("intent") &&
           !action->FindBool("opensHud").value_or(true)) {
-        return PreparedAction{std::move(fetch), action->Clone()};
+        return PreparedAction{std::move(connection.fetch),
+                              std::move(connection.stream), action->Clone()};
       }
     }
     break;
@@ -278,7 +471,8 @@ std::optional<AssistOutcome> Execute(PreparedAction selected,
                                      std::string personality,
                                      std::string prompt,
                                      std::optional<base::DictValue> capture,
-                                     AssistValidity still_current) {
+                                     AssistValidity still_current,
+                                     AssistDraftDelta emit_draft_delta) {
   if (!still_current.Run()) {
     return std::nullopt;
   }
@@ -343,7 +537,8 @@ std::optional<AssistOutcome> Execute(PreparedAction selected,
                     .Set("degraded", false)
                     .Set("browserTabId", *probe.FindInt("tabId")));
   }
-  auto result = selected.fetch.Run(kActions, std::move(request));
+  auto result = selected.stream.Run(kActionsStream, std::move(request),
+                                    std::move(emit_draft_delta));
   if (!result || !result->FindString("status")) {
     return std::nullopt;
   }
@@ -377,6 +572,7 @@ void SubmitForGeneration(PreparedAction action,
                          std::string personality,
                          std::string prompt,
                          AssistValidity still_current,
+                         AssistDraftDelta emit_draft_delta,
                          AssistGenerateReply reply,
                          std::optional<base::DictValue> pixels) {
   if (!still_current.Run()) {
@@ -388,7 +584,8 @@ void SubmitForGeneration(PreparedAction action,
       FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
       base::BindOnce(&Execute, std::move(action), std::move(probe),
                      std::move(personality), std::move(prompt),
-                     std::move(pixels), std::move(worker_check)),
+                     std::move(pixels), std::move(worker_check),
+                     std::move(emit_draft_delta)),
       base::BindOnce(
           [](AssistValidity current, AssistGenerateReply reply,
              std::optional<AssistOutcome> result) {
@@ -445,8 +642,10 @@ std::optional<base::ListValue> FetchAssistActionCatalog() {
 }
 
 std::optional<base::DictValue> FetchAssistPersonalities(AssistValidity current) {
-  auto fetch = ConnectToEngineWithFence(std::move(current));
-  auto response = fetch ? fetch.Run(kSkills, std::nullopt) : std::nullopt;
+  auto connection = ConnectToEngineWithFence(std::move(current));
+  auto response = connection.fetch
+                      ? connection.fetch.Run(kSkills, std::nullopt)
+                      : std::nullopt;
   const auto* skills = response ? response->FindList("skills") : nullptr;
   if (!skills) {
     return std::nullopt;
@@ -488,9 +687,11 @@ std::optional<base::DictValue> SaveAssistSelection(
       capture.Set(key, *value);
     }
   }
-  auto fetch = ConnectToEngineWithFence(std::move(current));
-  auto response = fetch ? fetch.Run(kCaptureSelection, std::move(capture))
-                        : std::nullopt;
+  auto connection = ConnectToEngineWithFence(std::move(current));
+  auto response = connection.fetch
+                      ? connection.fetch.Run(kCaptureSelection,
+                                             std::move(capture))
+                      : std::nullopt;
   if (!response) {
     return std::nullopt;
   }
@@ -521,6 +722,7 @@ void RunBrowserAssistGenerate(base::DictValue probe,
                               std::string personality,
                               std::string prompt,
                               AssistValidity still_current,
+                              AssistDraftDelta emit_draft_delta,
                               AssistGenerateReply reply) {
   auto* profile = ProfileManager::GetLastUsedProfileIfLoaded();
   if (!profile) {
@@ -650,7 +852,8 @@ void RunBrowserAssistGenerate(base::DictValue probe,
           profile->GetWeakPtr())};
   RunAssistGenerate(std::move(services), std::move(probe), std::move(action_id),
                     std::move(personality), std::move(prompt),
-                    std::move(still_current), std::move(reply));
+                    std::move(still_current), std::move(emit_draft_delta),
+                    std::move(reply));
 }
 
 void RunAssistGenerate(AssistGenerateServices services,
@@ -659,7 +862,9 @@ void RunAssistGenerate(AssistGenerateServices services,
                        std::string personality,
                        std::string prompt,
                        AssistValidity still_current,
+                       AssistDraftDelta emit_draft_delta,
                        AssistGenerateReply reply) {
+  services.emit_draft_delta = std::move(emit_draft_delta);
   auto target = CaptureTarget(probe);
   const auto* state = probe.FindString("state");
   if (!target || !state || !still_current.Run()) {
@@ -687,7 +892,7 @@ void RunAssistGenerate(AssistGenerateServices services,
             auto submit = base::BindOnce(
                 &SubmitForGeneration, std::move(*prepared), std::move(probe),
                 std::move(personality), std::move(prompt), std::move(current),
-                std::move(reply));
+                std::move(services.emit_draft_delta), std::move(reply));
             if (!capture) {
               std::move(submit).Run(std::nullopt);
               return;

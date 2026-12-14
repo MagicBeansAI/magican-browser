@@ -9,8 +9,12 @@
 
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/notreached.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/automation/url_policy.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
@@ -21,8 +25,8 @@
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
-#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
 #include "components/sync/service/sync_service.h"
@@ -109,6 +113,38 @@ class PurposeActivity : public content::WebContentsUserData<PurposeActivity> {
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(PurposeActivity);
 
+class TeachStageTab : public content::WebContentsUserData<TeachStageTab> {
+ public:
+  ~TeachStageTab() override = default;
+
+  std::optional<TabGroupPurpose> ReadPurpose() const {
+    return still_presenting_.Run() ? std::optional(purpose_) : std::nullopt;
+  }
+
+ private:
+  friend class content::WebContentsUserData<TeachStageTab>;
+
+  TeachStageTab(content::WebContents* contents,
+                TabGroupPurpose purpose,
+                base::RepeatingCallback<bool()> still_presenting)
+      : WebContentsUserData(*contents),
+        purpose_(std::move(purpose)),
+        still_presenting_(std::move(still_presenting)) {}
+
+  const TabGroupPurpose purpose_;
+  const base::RepeatingCallback<bool()> still_presenting_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(TeachStageTab);
+
+auto& TeachStageObservers() {
+  static base::NoDestructor<
+      base::RepeatingCallbackList<void(content::WebContents&)>>
+      observers;
+  return *observers;
+}
+
 }  // namespace
 
 bool CanWritePurposes(Profile& profile) {
@@ -146,6 +182,15 @@ std::optional<TabGroupPurpose> SavedPurposeForGroup(
 std::optional<TabGroupPurpose> PurposeForTab(tabs::TabInterface& tab) {
   auto* strip = PurposeStrip(tab);
   auto* contents = tab.GetContents();
+  if (strip && contents && tab.IsMagicanOwned() && !tab.IsPinned() &&
+      !tab.GetSplit() && !NoAiTab(contents)) {
+    if (const auto* stage = TeachStageTab::FromWebContents(contents)) {
+      if (auto purpose = stage->ReadPurpose()) {
+        purpose->storage_scope.clear();
+        return purpose;
+      }
+    }
+  }
   if (!strip || !contents || !IsEligiblePage(*contents)) {
     return std::nullopt;
   }
@@ -156,6 +201,55 @@ std::optional<TabGroupPurpose> PurposeForTab(tabs::TabInterface& tab) {
     }
   }
   return TabGroupPurpose{TabGroupPurposeKind::kLoose, std::nullopt};
+}
+
+std::optional<wheel::TabPurposeLabel> PurposeLabelForTab(
+    tabs::TabInterface& tab) {
+  if (!tab.IsMagicanOwned()) {
+    return std::nullopt;
+  }
+  const auto purpose = PurposeForTab(tab);
+  if (!purpose) {
+    return std::nullopt;
+  }
+  switch (purpose->kind) {
+    case TabGroupPurposeKind::kThread:
+      return wheel::TabPurposeLabel::kThread;
+    case TabGroupPurposeKind::kLesson:
+      return wheel::TabPurposeLabel::kTeach;
+    case TabGroupPurposeKind::kTask:
+    case TabGroupPurposeKind::kLoose:
+      return std::nullopt;
+  }
+  NOTREACHED();
+}
+
+void RegisterTeachStageTab(content::WebContents& contents,
+                           TabGroupPurpose purpose,
+                           base::RepeatingCallback<bool()> still_presenting) {
+  TeachStageTab::CreateForWebContents(&contents, std::move(purpose),
+                                      std::move(still_presenting));
+  RefreshTeachStagePurpose(contents);
+}
+
+void RefreshTeachStagePurpose(content::WebContents& contents) {
+  if (!TeachStageTab::FromWebContents(&contents)) {
+    return;
+  }
+  // Creation attaches the tab to the lane after returning its target.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<content::WebContents> contents) {
+                       if (contents) {
+                         TeachStageObservers().Notify(*contents);
+                       }
+                     },
+                     contents.GetWeakPtr()));
+}
+
+base::CallbackListSubscription ObserveTeachStagePurpose(
+    base::RepeatingCallback<void(content::WebContents&)> callback) {
+  return TeachStageObservers().Add(std::move(callback));
 }
 
 bool IsLooseTabEligible(tabs::TabInterface& tab) {
@@ -202,8 +296,15 @@ bool AssignPurposeToTab(tabs::TabInterface& tab,
     return !is_task && SavedPurposeForGroup(*strip, *group) == purpose;
   }
   const int index = strip->GetIndexOfTab(&tab);
-  if (index == TabStripModel::kNoTab || !IsLooseTabEligible(tab) ||
-      (is_task && !strip->delegate()->IsTabStripEditable())) {
+  // Label a confirmed Teach stage even when its native lane is already live.
+  // A borrowed page still needs the original loose-tab admission.
+  const bool is_owned_teach_stage =
+      purpose.kind == TabGroupPurposeKind::kLesson && tab.IsMagicanOwned() &&
+      !tab.IsPinned() && !tab.GetSplit();
+  if (index == TabStripModel::kNoTab ||
+      (!is_owned_teach_stage && !IsLooseTabEligible(tab)) ||
+      ((is_task || is_owned_teach_stage) &&
+       !strip->delegate()->IsTabStripEditable())) {
     return false;
   }
 

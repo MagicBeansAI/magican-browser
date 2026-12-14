@@ -18,6 +18,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/mac/mac_util.h"
 #include "base/process/process_handle.h"
 #include "base/process/process_iterator.h"
 #include "base/strings/string_number_conversions.h"
@@ -266,6 +267,10 @@ base::expected<CuaDriverPermissions, std::string> RestartPinnedDriver(
 }
 
 }  // namespace
+
+bool ControlPolicyHasSeparateAppGrants() {
+  return base::mac::MacOSVersion() >= 27'03'00;
+}
 
 bool IsPackagedCuaDriverEngine(const GURL& engine) {
   return engine == GURL(chrome::kMagicianEngineOrigin);

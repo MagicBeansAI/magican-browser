@@ -87,7 +87,10 @@ enum class ToastId {
   kEnterpriseCopyFailClosed = 64,
   kMagicanTabsClosed = 65,
   kMagicanTabsUndoUnavailable = 66,
-  kMaxValue = kMagicanTabsUndoUnavailable,
+  kMagicanAskUnavailable = 67,
+  kMagicanFreshWorkspaceSignIns = 68,
+  kMagicanCommandSearchUnavailable = 69,
+  kMaxValue = kMagicanCommandSearchUnavailable,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/toasts/enums.xml:ToastId)
 

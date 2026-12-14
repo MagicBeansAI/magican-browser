@@ -101,6 +101,14 @@ ui::ResourceBundle::FontDetails ChromeTypographyProvider::GetFontDetailsImpl(
       details.size_delta =
           gfx::PlatformFont::GetFontSizeDelta(kBodyTextLargeSize);
       break;
+    case CONTEXT_MAGICAN_FRAME_TEXT:
+      // Views uses whole font sizes. This also rounds the 12.5 tab label.
+      details.size_delta = gfx::PlatformFont::GetFontSizeDelta(13);
+      break;
+    case CONTEXT_MAGICAN_FRAME_CHIP:
+      details.size_delta = gfx::PlatformFont::GetFontSizeDelta(10);
+      details.weight = gfx::Font::Weight::SEMIBOLD;
+      break;
     default:
       break;
   }

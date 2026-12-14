@@ -88,12 +88,25 @@ class ComposerBindings final : public content::RenderFrameObserver,
                    const std::string& workspace,
                    int64_t expires_at_ms) override;
 
+  void OnStudioDraft(const std::string& request_id,
+                     const std::string& text,
+                     const std::string& studio_url,
+                     const std::string& tab_revision,
+                     const std::string& principal,
+                     const std::string& workspace,
+                     int64_t expires_at_ms,
+                     const std::string& context_json) override;
+  void OnPreviewElementPicked(const std::string& tab_revision) override;
+
   void Reset();
   void Probe();
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
-  void ResolveRecovery(v8::Global<v8::Function> reply, const std::string& json);
+  void ResolveString(v8::Global<v8::Function> reply, const std::string& value);
+  void ResolvePageText(v8::Global<v8::Function> reply,
+                       const std::string& text,
+                       const std::string& permit);
   void ResolveTabCapture(v8::Global<v8::Function> reply,
                          mojom::ComposerTabCapturePtr capture);
   void ResolvePageContext(v8::Global<v8::Function> reply,

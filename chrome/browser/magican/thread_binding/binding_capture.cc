@@ -243,6 +243,13 @@ void CaptureBindingForAction(content::WebContents& source,
                        std::move(callback));
 }
 
+void CaptureBindingForKeptPage(content::WebContents& source,
+                               ThreadBindingCallback callback) {
+  CaptureThreadBinding(source, /*selection_frame=*/nullptr,
+                       /*require_selection=*/false,
+                       /*keep_on_tab_switch=*/false, std::move(callback));
+}
+
 void CaptureThreadBinding(content::WebContents& source,
                           content::RenderFrameHost* selection_frame,
                           bool require_selection,

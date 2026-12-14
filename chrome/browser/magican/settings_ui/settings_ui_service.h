@@ -38,10 +38,13 @@ enum class SettingsSurface {
   kWorkspace,
   kWorkspaceMenu,
   kVibeDevTerminal,
+  kVoiceSettings,
   // A packaged /loom page in a window with no workspace session. It may only
   // ask the window to open its native Loom rail (`openLoomRoom`).
   kLoomHandoff,
 };
+
+bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame);
 
 std::optional<SettingsSurface> GetSettingsSurface(
     content::RenderFrameHost& frame);

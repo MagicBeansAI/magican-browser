@@ -11,6 +11,27 @@
   let nextId = 0;
 
   const invoke = async (cmd, args = {}) => {
+    if (label === "draw-overlay" && cmd === "set_draw_overlay_control_regions") {
+      const rect = args.testMeRect;
+      const installId = args.testMeInstallId;
+      const matrix = document.querySelector("svg.draw-layer")?.getScreenCTM();
+      if (!rect || !matrix || typeof installId !== "string" || !installId) {
+        return native.postMessage({cmd: "set_tutor_test_me_control", args: {}});
+      }
+      // The overlay publishes SVG units. AppKit hit-tests in view points.
+      const start = matrix.transformPoint({x: rect.x, y: rect.y});
+      const end = matrix.transformPoint({
+        x: rect.x + rect.width,
+        y: rect.y + rect.height,
+      });
+      return native.postMessage({
+        cmd: "set_tutor_test_me_control",
+        args: {
+          installId,
+          rect: {x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y},
+        },
+      });
+    }
     if (cmd !== "plugin:event|listen") {
       return native.postMessage({cmd, args});
     }
@@ -24,6 +45,35 @@
       throw error;
     }
   };
+
+  if (label === 'draw-overlay') {
+    const tutorCoach = {
+      setCardRect(rect) {
+        const usable = rect && Number.isFinite(rect.x) &&
+            Number.isFinite(rect.y) && Number.isFinite(rect.width) &&
+            Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0;
+        const args = usable
+            ? {x: rect.x, y: rect.y, width: rect.width, height: rect.height}
+            : {};
+        void invoke('set_coach_card_rect', args).catch(() => {});
+      },
+      setDepthRects(rects) {
+        void invoke('set_tutor_depth_rects', {rects}).catch(() => {});
+      },
+    };
+    const existing = window.magicanHost;
+    if (existing && typeof existing === 'object') {
+      try {
+        existing.tutorCoach = tutorCoach;
+      } catch {
+      }
+    } else {
+      Object.defineProperty(window, 'magicanHost', {
+        value: {tutorCoach},
+        configurable: true,
+      });
+    }
+  }
 
   if (label === 'contextual-assist') {
     const isTextField = target => target instanceof HTMLTextAreaElement ||

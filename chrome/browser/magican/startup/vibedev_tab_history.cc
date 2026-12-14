@@ -9,9 +9,13 @@
 #include <string>
 
 #include "base/callback_list.h"
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
+#include "base/unguessable_token.h"
+#include "chrome/browser/magican/startup/vibedev_navigation_transition.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
@@ -21,6 +25,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "net/base/url_util.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
@@ -70,13 +75,22 @@ class VibeDevTabHistory
   }
 
   void Track(content::NavigationHandle& navigation,
-             const WorkspaceWindowSession& session) {
+             const WorkspaceWindowSession& session,
+             std::optional<gfx::Point> mode_pill) {
     const auto* entry = web_contents()->GetController().GetLastCommittedEntry();
     if (Matches(session, project_) && entry && studio_entry_ &&
         entry->GetUniqueID() == *studio_entry_ &&
         IsVibeDevProjectUrl(entry->GetURL(), project_) &&
         navigation.IsInPrimaryMainFrame() && !navigation.IsSameDocument()) {
       go_navigation_ = navigation.GetNavigationId();
+      go_pill_in_window_.reset();
+      if (mode_pill) {
+        if (const auto* window = OwningWindow()) {
+          go_pill_in_window_ =
+              *mode_pill - window->GetBounds().OffsetFromOrigin();
+        }
+      }
+      MaybeStartVibeDevNavigationTransition(navigation, session, mode_pill);
     }
   }
 
@@ -116,6 +130,46 @@ class VibeDevTabHistory
     }
   }
 
+  const ui::BaseWindow* OwningWindow() const {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+    auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    return browser ? browser->GetWindow() : nullptr;
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (!away_ || !studio_entry_ || !navigation->IsInPrimaryMainFrame() ||
+        navigation->IsSameDocument() || navigation->IsRendererInitiated() ||
+        navigation->GetNavigationEntryOffset() >= 0 ||
+        !(navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK)) {
+      return;
+    }
+    const auto* target = navigation->GetNavigationEntry();
+    const auto* source =
+        web_contents()->GetController().GetLastCommittedEntry();
+    if (!target || target->GetUniqueID() != studio_entry_ ||
+        !IsVibeDevProjectUrl(target->GetURL(), project_) || !source ||
+        (source->GetUniqueID() != go_entry_ &&
+         source->GetMainFrameDocumentSequenceNumber() !=
+             go_document_sequence_)) {
+      return;
+    }
+
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
+    auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    const auto session =
+        browser ? WorkspaceSessionForWindow(*browser) : nullptr;
+    if (!session || !Matches(*session, project_)) {
+      return;
+    }
+    std::optional<gfx::Point> mode_pill;
+    if (const auto* window = browser->GetWindow();
+        window && go_pill_in_window_) {
+      mode_pill = *go_pill_in_window_ + window->GetBounds().OffsetFromOrigin();
+    }
+    MaybeStartVibeDevReturnTransition(*navigation, *session, mode_pill,
+                                      *studio_entry_);
+  }
+
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!scope_ || !navigation->IsInPrimaryMainFrame()) {
       return;
@@ -138,6 +192,7 @@ class VibeDevTabHistory
       if (studio_entry_ != entry_id) {
         go_entry_.reset();
         go_document_sequence_.reset();
+        go_pill_in_window_.reset();
       }
       studio_entry_ = entry_id;
       away_ = false;
@@ -170,6 +225,7 @@ class VibeDevTabHistory
     go_navigation_.reset();
     go_entry_.reset();
     go_document_sequence_.reset();
+    go_pill_in_window_.reset();
     away_ = false;
   }
 
@@ -179,6 +235,7 @@ class VibeDevTabHistory
   std::optional<int64_t> go_navigation_;
   std::optional<int> go_entry_;
   std::optional<int64_t> go_document_sequence_;
+  std::optional<gfx::Point> go_pill_in_window_;
   bool away_ = false;
   base::CallbackListSubscription insertion_;
 
@@ -199,8 +256,68 @@ bool IsVibeDevProjectUrl(const GURL& url, std::string_view project) {
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task) {
   const GURL url(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"}));
   const GURL project_url = net::AppendQueryParameter(url, "project", project);
-  return task.empty() ? project_url
-                      : net::AppendQueryParameter(project_url, "task", task);
+  return VibeDevStudioDestination(project_url, task, /*show_preview=*/false);
+}
+
+GURL VibeDevStudioDestination(const GURL& studio,
+                              std::string_view task,
+                              bool show_preview,
+                              std::string_view diff_request_id) {
+  if (task.empty()) {
+    return studio;
+  }
+  std::string old_terminal;
+  const bool had_terminal =
+      net::GetValueForKeyInQuery(studio, "terminal", &old_terminal);
+  const GURL without_terminal =
+      had_terminal
+          ? net::AppendOrReplaceQueryParameter(studio, "terminal", std::nullopt)
+          : studio;
+  const GURL run_url =
+      net::AppendOrReplaceQueryParameter(without_terminal, "task", task);
+  if (show_preview) {
+    // An explicit Preview takes precedence over a previous Diff landing.
+    const GURL without_diff =
+        net::AppendOrReplaceQueryParameter(run_url, "diff", std::nullopt);
+    const GURL preview =
+        net::AppendOrReplaceQueryParameter(without_diff, "stage", "preview");
+    return net::AppendOrReplaceQueryParameter(
+        preview, "n", base::UnguessableToken::Create().ToString());
+  }
+  std::string stage;
+  const bool had_preview =
+      net::GetValueForKeyInQuery(run_url, "stage", &stage) && stage == "preview";
+  const GURL without_preview = had_preview
+      ? net::AppendOrReplaceQueryParameter(run_url, "stage", std::nullopt)
+      : run_url;
+  if (!diff_request_id.empty()) {
+    const GURL diff = net::AppendOrReplaceQueryParameter(
+        without_preview, "diff", diff_request_id);
+    // A repeated click is a fresh landing in the same pinned Studio tab.
+    return net::AppendOrReplaceQueryParameter(
+        diff, "n", base::UnguessableToken::Create().ToString());
+  }
+  std::string old_diff;
+  const bool had_diff = net::GetValueForKeyInQuery(run_url, "diff", &old_diff);
+  if (!had_preview && !had_diff && !had_terminal) {
+    return run_url;
+  }
+  const GURL ordinary = had_diff
+      ? net::AppendOrReplaceQueryParameter(without_preview, "diff", std::nullopt)
+      : without_preview;
+  return net::AppendOrReplaceQueryParameter(ordinary, "n", std::nullopt);
+}
+
+GURL VibeDevTerminalDestination(std::string_view project,
+                                std::string_view task,
+                                std::string_view terminal_thread) {
+  DCHECK(!task.empty());
+  DCHECK(!terminal_thread.empty());
+  const GURL terminal = net::AppendQueryParameter(
+      VibeDevProjectUrl(project, task), "terminal", terminal_thread);
+  // A second click opens the drawer again in the same pinned Studio tab.
+  return net::AppendQueryParameter(
+      terminal, "n", base::UnguessableToken::Create().ToString());
 }
 
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -211,10 +328,11 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 }
 
 void TrackVibeDevGo(content::NavigationHandle& navigation,
-                    const WorkspaceWindowSession& session) {
+                    const WorkspaceWindowSession& session,
+                    std::optional<gfx::Point> mode_pill) {
   if (auto* history =
           VibeDevTabHistory::FromWebContents(navigation.GetWebContents())) {
-    history->Track(navigation, session);
+    history->Track(navigation, session, mode_pill);
   }
 }
 
@@ -235,7 +353,10 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
-                                std::string_view task) {
+                                std::string_view task,
+                                bool show_preview,
+                                std::string_view diff_request_id,
+                                std::string_view terminal_thread) {
   auto* history = VibeDevTabHistory::FromWebContents(&contents);
   auto& controller = contents.GetController();
   if (!history || !history->Matches(session, project) || !history->IsAway() ||
@@ -248,9 +369,12 @@ bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
     return true;
   }
   auto* entry = index ? controller.GetEntryAtIndex(*index) : nullptr;
-  GURL target =
-      entry ? net::AppendOrReplaceQueryParameter(entry->GetURL(), "task", task)
-            : VibeDevProjectUrl(project, task);
+  const GURL target =
+      terminal_thread.empty()
+          ? VibeDevStudioDestination(
+                entry ? entry->GetURL() : VibeDevProjectUrl(project, {}), task,
+                show_preview, diff_request_id)
+          : VibeDevTerminalDestination(project, task, terminal_thread);
   if (entry && target == entry->GetURL()) {
     controller.GoToIndex(*index);
     return true;

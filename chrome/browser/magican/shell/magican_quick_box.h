@@ -45,9 +45,9 @@ namespace magican::shell {
 
 class HudSession;
 
-// Quick Automate is a borderless browser-owned window in the regular
-// profile's storage partition. On Mac it hosts the packaged Composer with
-// its document-scoped Mojo binding. The fallback hosts /hud.
+// A borderless browser-owned window in the regular profile's storage
+// partition. The default Mac box hosts the packaged Composer. The Orb's
+// Quick Automate box hosts the packaged HUD.
 //
 // The page asks the box to hide by opening kDismissUrl (see
 // ui/unified-ui/src/lib/shell/hudWindow.ts); it detects the box through the
@@ -64,7 +64,10 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // The page the box hosts.
   static constexpr char kHudUrl[] = "magican://hud";
 
-  explicit MagicanQuickBox(Profile* profile);
+  enum class Surface { kDefault, kQuickAutomate };
+
+  explicit MagicanQuickBox(Profile* profile,
+                           Surface surface = Surface::kDefault);
   MagicanQuickBox(const MagicanQuickBox&) = delete;
   MagicanQuickBox& operator=(const MagicanQuickBox&) = delete;
   ~MagicanQuickBox() override;
@@ -174,15 +177,21 @@ class MagicanQuickBox : public content::WebContentsDelegate,
  private:
   FRIEND_TEST_ALL_PREFIXES(ComposerPanelKeyTest, EscapeRepeatStaysNative);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ChoosesDocumentForSurface);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, CentersAndClampsComposer);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
                            ComposerQuickChatKeepsInputAtAnchor);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
+                           ComposerSettleUsesTheSharedMotion);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest,
+                           ComposerSettleKeepsTheInputStill);
 
   bool ShowBox();
   void EnsureWebContents();
   void EnsureWidget();
+  GURL BoxDocumentUrl() const;
   void LoadBoxDocument();
   void PresentComposerIfReady();
   void OnComposerConnected(bool ready);
@@ -231,11 +240,23 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // True for /hud at the packaged origin or an HTTP(S) preview.
   static bool IsHudPath(const GURL& url);
   static bool IsComposerPath(const GURL& url);
+  // The panel's open and close (composer.html "One motion"): the shared
+  // settle, 320 ms in Full, 160 ms in Calm, none in Still or when the
+  // system asks for reduced motion.
+  static base::TimeDelta ComposerSettleDuration(mojom::ComposerMotion level,
+                                                bool reduced_motion);
+  // The document-side settle. `input_top` is the capsule's top in the
+  // window. The panel grows upward from that line and nothing moves the
+  // input, so focus, the caret and an IME composition stay put.
+  static std::u16string ComposerSettleScript(bool opening,
+                                             base::TimeDelta duration,
+                                             int input_top);
   // True for /hud on the UI origin pinned by the box's own load.
   bool IsHudUrl(const GURL& url) const;
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
+  const Surface surface_;
   const bool composer_enabled_;
 
   // Declared before `widget_` so the widget goes first.

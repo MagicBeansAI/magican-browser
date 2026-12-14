@@ -603,7 +603,8 @@ void BrowserTabStripController::OnTabStripModelChanged(
         tabs::TabInterface* const tab_interface = contents.tab;
         tabs_to_add.push_back({.index = contents.index,
                                .handle = tab_interface->GetHandle(),
-                               .is_pinned = tab_interface->IsPinned()});
+                               .is_pinned = tab_interface->IsPinned(),
+                               .magican_arrival = contents.magican_arrival});
       }
       AddTabs(tabs_to_add);
       for (const auto& contents : change.GetInsert()->contents) {

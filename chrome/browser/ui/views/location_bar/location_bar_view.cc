@@ -18,7 +18,10 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
@@ -30,6 +33,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/command_updater.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
 #include "chrome/browser/page_info/merchant_trust_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
@@ -78,6 +82,7 @@
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_view.h"
+#include "chrome/browser/ui/views/location_bar/magican_link_view.h"
 #include "chrome/browser/ui/views/location_bar/omnibox_popup_file_selector.h"
 #include "chrome/browser/ui/views/location_bar/selected_keyword_view.h"
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
@@ -130,11 +135,13 @@
 #include "components/security_state/core/security_state.h"
 #include "components/startup_metric_utils/common/startup_metric_utils.h"
 #include "components/vector_icons/vector_icons.h"
+#include "components/url_formatter/elide_url.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "services/device/public/cpp/device_features.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
@@ -195,8 +202,11 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
+#include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #endif
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/thread_binding/page_context_lease.h"
 #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/chrome_switches.h"
@@ -342,6 +352,22 @@ using views::View;
 
 // LocationBarView -----------------------------------------------------------
 
+#if BUILDFLAG(IS_MAC)
+struct LocationBarView::GlanceNoteRead {
+  content::WeakDocumentPtr document;
+  std::string url;
+  int64_t navigation = 0;
+  base::TimeTicks expiry;
+  scoped_refptr<magican::startup::WorkspaceWindowSession> session;
+  std::optional<magican::startup::CustodyOwner> owner;
+  std::optional<magican::startup::CustodyTicket> ticket;
+  scoped_refptr<magican::startup::CustodyLiveness> current =
+      base::MakeRefCounted<magican::startup::CustodyLiveness>(std::in_place,
+                                                           true);
+  std::unique_ptr<magican::PageContextLease> lease;
+};
+#endif
+
 LocationBarView::LocationBarView(BrowserWindowInterface* browser,
                                  Profile* profile,
                                  CommandUpdater* command_updater,
@@ -410,6 +436,11 @@ LocationBarView::LocationBarView(BrowserWindowInterface* browser,
 }
 
 LocationBarView::~LocationBarView() {
+#if BUILDFLAG(IS_MAC)
+  if (glance_note_read_) {
+    glance_note_read_->current->data.store(false);
+  }
+#endif
   // Remove selected keyword view since it has a raw_ptr to the omnibox
   // controller.
   auto selected_keyword_view = RemoveChildViewT(selected_keyword_view_.get());
@@ -456,13 +487,22 @@ void LocationBarView::Init() {
           this, this, permission_dashboard_view_);
 
   const auto& typography_provider = views::TypographyProvider::Get();
+  const bool frame_typography = UsesMagicanFrameTypography();
   const gfx::FontList& font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+      frame_typography ? CONTEXT_MAGICAN_FRAME_TEXT : CONTEXT_OMNIBOX_PRIMARY,
+      views::style::STYLE_PRIMARY);
 
-  const gfx::FontList& omnibox_chip_font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_4_EMPHASIS);
-  const gfx::FontList& page_action_font_list = typography_provider.GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_BODY_3_EMPHASIS);
+  const gfx::FontList& omnibox_chip_font_list =
+      frame_typography
+          ? typography_provider.GetFont(CONTEXT_MAGICAN_FRAME_CHIP,
+                                        views::style::STYLE_PRIMARY)
+          : typography_provider.GetFont(CONTEXT_OMNIBOX_PRIMARY,
+                                        views::style::STYLE_BODY_4_EMPHASIS);
+  const gfx::FontList& page_action_font_list =
+      frame_typography
+          ? omnibox_chip_font_list
+          : typography_provider.GetFont(CONTEXT_OMNIBOX_PRIMARY,
+                                        views::style::STYLE_BODY_3_EMPHASIS);
 
   auto location_icon_view =
       std::make_unique<LocationIconView>(omnibox_chip_font_list, this, this);
@@ -667,14 +707,14 @@ void LocationBarView::Init() {
   doors_context.full_webui_omnibox = is_full_webui_omnibox_;
   if (magican::ShouldShowDoorsButton(doors_context)) {
     doors_button_ = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&LocationBarView::OnDoorsPressed,
+        base::BindRepeating(&LocationBarView::OnHomePressed,
                             base::Unretained(this)),
-        u"Doors"));
+        u"Home"));
     // This fallback can paint before Loom is ready, while Composer leaves
     // the native location-bar layer transparent.
     doors_button_->SetTextSubpixelRenderingEnabled(false);
     doors_button_->SetID(magican::kDoorsButtonViewId);
-    doors_button_->GetViewAccessibility().SetName(u"Doors");
+    doors_button_->GetViewAccessibility().SetName(u"Home");
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -683,7 +723,7 @@ void LocationBarView::Init() {
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
     this_page_button_ = AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&LocationBarView::OnThisPagePressed,
-                            base::Unretained(this)),
+                            base::Unretained(this), /*from_glance=*/false),
         u"¶"));
     this_page_button_->SetTooltipText(u"This page");
     this_page_button_->GetViewAccessibility().SetName(u"This page");
@@ -742,6 +782,13 @@ void LocationBarView::Init() {
             [](LocationBarView* view,
                base::WeakPtr<content::WebContents> contents) {
               if (contents && contents.get() == view->GetWebContents()) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                view->RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+                view->UpdateGlanceNoteCount();
+#endif
+                view->UpdateComposerGlanceReadingTime();
                 view->InvalidateLayout();
                 view->SchedulePaint();
               }
@@ -919,6 +966,9 @@ void LocationBarView::SetComposerActive(bool active) {
     return;
   }
   composer_active_ = active;
+  if (!active) {
+    UpdateComposerGlanceReadingTime();
+  }
   if (active) {
     Revert();
   }
@@ -940,7 +990,8 @@ void LocationBarView::SetComposerLinkNavigation(views::View* back,
   composer_back_ = back;
   composer_forward_ = forward;
   composer_reload_ = reload;
-  InvalidateLayout();
+  // The Link view's minimum width counts these buttons.
+  PreferredSizeChanged();
 }
 
 class LocationBarView::ComposerIdentityButton : public views::Button {
@@ -954,21 +1005,37 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), 14);
     host_ = AddAddressLabel(gfx::Font::Weight::BOLD, kColorOmniboxText);
     path_ = AddAddressLabel(gfx::Font::Weight::MEDIUM, kColorOmniboxTextDimmed);
-    host_->SetElideBehavior(gfx::NO_ELIDE);
   }
 
-  void SetAddress(std::u16string_view host, std::u16string_view path) {
-    host_->SetText(host.empty() ? u"Search or enter address" : host);
+  void SetAddress(std::u16string_view host,
+                  std::u16string_view path,
+                  const GURL& url) {
+    full_host_ = host.empty() ? u"Search or enter address" : std::u16string(host);
+    full_host_width_ = gfx::GetStringWidth(full_host_, host_->font_list());
+    compact_host_.clear();
+    if (url.SchemeIsHTTPOrHTTPS()) {
+      using net::registry_controlled_domains::GetDomainAndRegistry;
+      using net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES;
+      const std::string domain =
+          GetDomainAndRegistry(url, INCLUDE_PRIVATE_REGISTRIES);
+      if (!domain.empty() && domain != url.host()) {
+        GURL::Replacements replacements;
+        replacements.SetHostStr(domain);
+        compact_host_ = u"…." + url_formatter::FormatUrlForSecurityDisplay(
+            url.ReplaceComponents(replacements),
+            url_formatter::SchemeDisplay::OMIT_HTTP_AND_HTTPS);
+      }
+    }
     path_->SetText(path);
+    const std::u16string display = std::u16string(host) + std::u16string(path);
+    SetTooltipText(display.empty() ? full_host_ : display);
     GetViewAccessibility().SetName(
-        host.empty()
-            ? u"Edit address"
-            : u"Edit address, " + std::u16string(host) + std::u16string(path));
+        display.empty() ? u"Edit address" : u"Edit address, " + display);
   }
 
-  int HostWidth() const {
-    return 2 * kSidePadding + host_->GetPreferredSize().width();
-  }
+  int PreferredHostWidth() const { return 2 * kSidePadding + full_host_width_; }
+
+  std::u16string_view DisplayedHost() const { return host_->GetText(); }
 
   gfx::Rect HostBounds() const {
     return IsDrawn() ? host_->GetBoundsInScreen() : gfx::Rect();
@@ -976,18 +1043,29 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
 
   gfx::Size CalculatePreferredSize(
       const views::SizeBounds& available_size) const override {
-    return gfx::Size(2 * kSidePadding + host_->GetPreferredSize().width() +
-                         path_->GetPreferredSize().width(),
+    return gfx::Size(PreferredHostWidth() + path_->GetPreferredSize().width(),
                      28);
   }
 
   void Layout(PassKey) override {
     const int available = std::max(0, width() - 2 * kSidePadding);
-    const int host_width =
-        std::min(available, host_->GetPreferredSize().width());
+    const bool full = full_host_width_ <= available;
+    std::u16string_view visible_host = full_host_;
+    if (!full) {
+      const bool compact_fits =
+          !compact_host_.empty() &&
+          gfx::GetStringWidth(compact_host_, host_->font_list()) <= available;
+      visible_host = compact_fits ? std::u16string_view(compact_host_)
+                                 : std::u16string_view(u"Address");
+      if (gfx::GetStringWidth(visible_host, host_->font_list()) > available) {
+        visible_host = {};
+      }
+    }
+    host_->SetText(visible_host);
+    const int host_width = gfx::GetStringWidth(visible_host, host_->font_list());
     host_->SetBounds(kSidePadding, 0, host_width, height());
-    path_->SetBounds(kSidePadding + host_width, 0, available - host_width,
-                     height());
+    path_->SetBounds(kSidePadding + host_width, 0,
+                     full ? available - host_width : 0, height());
   }
 
  private:
@@ -1008,6 +1086,9 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
 
   raw_ptr<views::Label> host_;
   raw_ptr<views::Label> path_;
+  std::u16string full_host_;
+  std::u16string compact_host_;
+  int full_host_width_ = 0;
 };
 
 BEGIN_METADATA(LocationBarView, ComposerIdentityButton)
@@ -1015,23 +1096,47 @@ END_METADATA
 
 namespace {
 
-std::pair<std::u16string_view, std::u16string_view> SplitComposerAddress(
-    std::u16string_view display) {
-  if (display.starts_with(u"https://")) {
-    display.remove_prefix(8);
-  } else if (display.starts_with(u"http://")) {
-    display.remove_prefix(7);
-  }
-  const size_t scheme = display.find(u"://");
-  const size_t host_end =
-      display.find_first_of(u"/?#", scheme == display.npos ? 0 : scheme + 3);
-  if (host_end == display.npos || host_end == 0) {
-    return {display, {}};
-  }
-  return {display.substr(0, host_end), display.substr(host_end)};
-}
+// The Link view capsule's clearance from each end of the location bar.
+constexpr int kComposerCapsuleEdge = 8;
 
 }  // namespace
+
+std::vector<std::pair<views::View*, magican::LinkViewGroup>>
+LocationBarView::ComposerLinkViewControls() const {
+  using magican::LinkViewGroup;
+  std::vector<std::pair<views::View*, LinkViewGroup>> controls{
+      {composer_back_.get(), LinkViewGroup::kNavigation},
+      {composer_forward_.get(), LinkViewGroup::kNavigation},
+      {composer_reload_.get(), LinkViewGroup::kNavigation},
+      {location_icon_view_.get(), LinkViewGroup::kPage},
+      {composer_identity_.get(), LinkViewGroup::kPage}};
+  if (permission_dashboard_view_->GetVisible() && !ShouldShowKeywordBubble()) {
+    controls.emplace_back(permission_dashboard_view_.get(),
+                          LinkViewGroup::kActions);
+  }
+  for (ContentSettingImageView* view : content_setting_views_) {
+    controls.emplace_back(view, LinkViewGroup::kActions);
+  }
+  controls.emplace_back(page_action_container_.get(), LinkViewGroup::kActions);
+  controls.emplace_back(composer_share_.get(), LinkViewGroup::kActions);
+  std::erase_if(controls, [](const auto& control) {
+    return !control.first || !control.first->GetVisible();
+  });
+  return controls;
+}
+
+std::vector<magican::LinkViewControl> LocationBarView::ComposerLinkViewWidths(
+    const std::vector<std::pair<views::View*, magican::LinkViewGroup>>&
+        controls) const {
+  std::vector<magican::LinkViewControl> widths;
+  widths.reserve(controls.size());
+  for (const auto& [view, group] : controls) {
+    const bool is_address = view == composer_identity_.get();
+    widths.push_back(
+        {group, is_address ? 0 : view->GetPreferredSize().width(), is_address});
+  }
+  return widths;
+}
 
 void LocationBarView::SetComposerTopRow(
     bool identity,
@@ -1070,13 +1175,53 @@ void LocationBarView::SetComposerTopRow(
     row->SetMainAxisAlignment(views::BoxLayout::MainAxisAlignment::kCenter);
     row->SetCrossAxisAlignment(views::BoxLayout::CrossAxisAlignment::kCenter);
     row->SetBetweenChildSpacing(6);
-    auto* label =
-        row->AddChildView(std::make_unique<views::Label>(u"On this page"));
-    label->SetSubpixelRenderingEnabled(false);
-    label->SetEnabledColor(kColorOmniboxTextDimmed);
-    const gfx::FontList font = label->font_list();
-    label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
-                                   gfx::Font::Weight::BOLD));
+    if (this_page_button_) {
+      composer_glance_page_ =
+          row->AddChildView(std::make_unique<views::LabelButton>(
+              base::BindRepeating(&LocationBarView::OnThisPagePressed,
+                                  base::Unretained(this),
+                                  /*from_glance=*/true),
+              u"On this page", CONTEXT_OMNIBOX_PRIMARY));
+      composer_glance_page_->SetTextSubpixelRenderingEnabled(false);
+      composer_glance_page_->SetLabelStyle(views::style::STYLE_CAPTION_BOLD);
+      composer_glance_page_->SetEnabledTextColors(kColorOmniboxText);
+      composer_glance_page_->SetBorder(
+          views::CreateEmptyBorder(gfx::Insets::VH(0, 4)));
+      composer_glance_page_->SetTooltipText(u"This page");
+    } else {
+      auto* label =
+          row->AddChildView(std::make_unique<views::Label>(u"On this page"));
+      label->SetSubpixelRenderingEnabled(false);
+      label->SetEnabledColor(kColorOmniboxTextDimmed);
+      const gfx::FontList font = label->font_list();
+      label->SetFontList(font.Derive(11 - font.GetFontSize(), gfx::Font::NORMAL,
+                                     gfx::Font::Weight::BOLD));
+    }
+    composer_glance_read_time_ =
+        row->AddChildView(std::make_unique<views::Label>());
+    composer_glance_read_time_->SetSubpixelRenderingEnabled(false);
+    composer_glance_read_time_->SetEnabledColor(kColorOmniboxTextDimmed);
+    composer_glance_read_time_->SetVisible(false);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    glance_route_label_ = row->AddChildView(std::make_unique<views::Label>());
+    glance_route_label_->SetSubpixelRenderingEnabled(false);
+    glance_route_label_->SetEnabledColor(kColorOmniboxText);
+    glance_route_label_->SetVisible(false);
+#endif
+#if BUILDFLAG(IS_MAC)
+    glance_note_count_ = row->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&LocationBarView::ReadGlanceNoteCount,
+                            base::Unretained(this)),
+        u"Notes on this page"));
+    glance_note_count_->SetTextSubpixelRenderingEnabled(false);
+    glance_note_count_->SetEnabledTextColors(kColorOmniboxText);
+    glance_note_count_->SetMaxSize(gfx::Size(154, 28));
+    glance_note_count_->SetVisible(false);
+#endif
+    const int chip_context =
+        UsesMagicanFrameTypography()
+            ? static_cast<int>(CONTEXT_MAGICAN_FRAME_CHIP)
+            : static_cast<int>(views::style::CONTEXT_BUTTON);
     const auto chips = std::to_array<std::u16string_view>(
         {u"Summarize this page", u"Key details", u"Next step",
          u"Ask about this page →"});
@@ -1099,7 +1244,7 @@ void LocationBarView::SetComposerTopRow(
                 }
               },
               base::Unretained(this), open_glance, index),
-          chips[index]));
+          chips[index], chip_context));
       chip->SetTextSubpixelRenderingEnabled(false);
       chip->SetEnabledTextColors(kColorOmniboxText);
       chip->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 10)));
@@ -1138,15 +1283,316 @@ void LocationBarView::SetComposerTopRow(
   }
   if (composer_glance_) {
     composer_glance_->SetVisible(glance);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+    UpdateGlanceNoteCount();
+#endif
+    UpdateComposerGlanceReadingTime();
+  }
+  if (had_identity != identity) {
+    // GetMinimumSize() reserves the Link view only while it shows.
+    PreferredSizeChanged();
   }
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+bool LocationBarView::CanReadGlanceEvidence() const {
+  auto* contents = delegate_->GetWebContents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return composer_glance_ && composer_glance_->GetVisible() && profile_ &&
+         profile_->IsRegularProfile() && !profile_->IsOffTheRecord() &&
+         frame && frame->IsActive() && !frame->IsErrorDocument() &&
+         !contents->IsLoading() && !contents->GetController().GetPendingEntry() &&
+         !magican::NoAiTab(contents) &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         contents->GetVisibleURL() == frame->GetLastCommittedURL() &&
+         magican::menus::IsScriptableFrame(*frame);
+}
+
+void LocationBarView::RefreshGlanceRouteEvidence() {
+  if (!glance_route_label_) {
+    return;
+  }
+  auto* frame = CanReadGlanceEvidence()
+                    ? GetWebContents()->GetPrimaryMainFrame()
+                    : nullptr;
+  const std::string url =
+      frame ? frame->GetLastCommittedURL().spec() : std::string();
+  const int64_t navigation = frame ? frame->GetNavigationId() : 0;
+  if (glance_route_document_.AsRenderFrameHostIfValid() == frame &&
+      glance_route_url_ == url && glance_route_navigation_ == navigation) {
+    return;
+  }
+  glance_route_label_->SetVisible(false);
+  glance_route_document_ =
+      frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  glance_route_url_ = url;
+  glance_route_navigation_ = navigation;
+  const uint64_t generation = ++glance_route_generation_;
+  if (!frame) {
+    return;
+  }
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<LocationBarView> bar, uint64_t expected) {
+        if (!bar || bar->glance_route_generation_ != expected ||
+            !bar->CanReadGlanceEvidence()) {
+          return false;
+        }
+        auto* source = bar->GetWebContents()->GetPrimaryMainFrame();
+        return source == bar->glance_route_document_.AsRenderFrameHostIfValid() &&
+               source->GetLastCommittedURL().spec() == bar->glance_route_url_ &&
+               source->GetNavigationId() == bar->glance_route_navigation_;
+      },
+      weak_factory_.GetWeakPtr(), generation);
+  auto still_current = current;
+  magican::menus::RunAssistScriptInFrame(
+      frame, magican::menus::AssistScript::kGlanceRouteEvidence,
+      magican::menus::kFrameAnswerTimeout,
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar,
+             base::RepeatingCallback<bool()> current,
+             std::optional<base::DictValue> answer) {
+            if (!current.Run()) {
+              return;
+            }
+            const int stops = answer ? answer->FindInt("routeStops").value_or(0)
+                                     : 0;
+            if (stops >= 2 && stops <= 100) {
+              bar->glance_route_label_->SetText(
+                  u"Route · " + base::NumberToString16(stops) + u" stops");
+              bar->glance_route_label_->SetVisible(true);
+              bar->InvalidateLayout();
+            }
+          },
+          weak_factory_.GetWeakPtr(), std::move(current)),
+      std::move(still_current));
+}
+#endif
+
+#if BUILDFLAG(IS_MAC)
+bool LocationBarView::IsGlanceNoteCountCurrent() const {
+  if (!glance_note_read_ || !browser_ || !browser_->IsActive() ||
+      !CanReadGlanceEvidence() || !composer_glance_->IsDrawn() ||
+      base::TimeTicks::Now() >= glance_note_read_->expiry ||
+      !glance_note_read_->current->data.load()) {
+    return false;
+  }
+  auto* frame = delegate_->GetWebContents()->GetPrimaryMainFrame();
+  const auto& read = *glance_note_read_;
+  return frame == read.document.AsRenderFrameHostIfValid() &&
+         frame->GetNavigationId() == read.navigation &&
+         frame->GetLastCommittedURL().spec() == read.url &&
+         magican::startup::WorkspaceSessionForWindow(*browser_) == read.session &&
+         (!read.ticket ||
+          (read.ticket->current() &&
+           !magican::startup::RequiresWorkspaceWindowSession(*browser_)));
+}
+
+void LocationBarView::RemoveGlanceNoteCount() {
+  if (!glance_note_read_) {
+    return;
+  }
+  glance_note_read_->current->data.store(false);
+  glance_note_read_.reset();
+  glance_note_watch_.Stop();
+  glance_note_count_->SetText(u"Notes on this page");
+}
+
+void LocationBarView::UpdateGlanceNoteCount() {
+  if (!glance_note_count_) {
+    return;
+  }
+  if (glance_note_read_ && !IsGlanceNoteCountCurrent()) {
+    RemoveGlanceNoteCount();
+  }
+  glance_note_count_->SetVisible(
+      browser_ && CanReadGlanceEvidence() &&
+      (!magican::startup::RequiresWorkspaceWindowSession(*browser_) ||
+       magican::startup::WorkspaceSessionForWindow(*browser_)));
+}
+
+void LocationBarView::ReadGlanceNoteCount() {
+  if (!browser_ || !browser_->IsActive() || !CanReadGlanceEvidence() ||
+      !glance_note_count_->IsDrawn()) {
+    return;
+  }
+  RemoveGlanceNoteCount();
+  auto read = std::make_unique<GlanceNoteRead>();
+  read->session = magican::startup::WorkspaceSessionForWindow(*browser_);
+  if (!read->session) {
+    if (magican::startup::RequiresWorkspaceWindowSession(*browser_)) {
+      return;
+    }
+    read->owner = magican::startup::MakeCustodyOwner(profile_->GetPath());
+    read->ticket = magican::startup::ObserveCustody(*read->owner);
+    read->ticket->document = read->current;
+  }
+  auto* contents = GetWebContents();
+  auto* frame = contents->GetPrimaryMainFrame();
+  read->document = frame->GetWeakDocumentPtr();
+  read->url = frame->GetLastCommittedURL().spec();
+  read->navigation = frame->GetNavigationId();
+  read->expiry = base::TimeTicks::Now() + base::Seconds(30);
+  glance_note_read_ = std::move(read);
+  glance_note_count_->SetText(u"Checking notes…");
+  const auto generation = ++glance_note_generation_;
+  glance_note_watch_.Start(
+      FROM_HERE, base::Milliseconds(250),
+      base::BindRepeating(&LocationBarView::UpdateGlanceNoteCount,
+                          base::Unretained(this)));
+  magican::PageContextLease::Capture(
+      *contents, base::BindOnce(&LocationBarView::OnGlancePageCaptured,
+                                weak_factory_.GetWeakPtr(), generation));
+}
+
+void LocationBarView::OnGlancePageCaptured(
+    uint64_t generation,
+    std::unique_ptr<magican::PageContextLease> lease) {
+  if (generation != glance_note_generation_ || !IsGlanceNoteCountCurrent()) {
+    return;
+  }
+  auto address = lease ? lease->ReadCurrent() : std::nullopt;
+  if (!address || address->url.size() > 8192) {
+    glance_note_count_->SetText(u"Notes unavailable");
+    return;
+  }
+  auto& read = *glance_note_read_;
+  lease->SetRetiredCallback(base::BindRepeating(
+      [](scoped_refptr<magican::startup::CustodyLiveness> current) {
+        current->data.store(false);
+      },
+      read.current));
+  read.lease = std::move(lease);
+  const bool queued = base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](scoped_refptr<magican::startup::CustodyLiveness> current,
+             scoped_refptr<magican::startup::WorkspaceWindowSession> session,
+             std::optional<magican::startup::CustodyOwner> owner,
+             std::optional<magican::startup::CustodyTicket> ticket,
+             magican::PageContextLease::Address address) -> std::optional<int> {
+            if (!current->data.load()) {
+              return std::nullopt;
+            }
+            if (session) {
+              return magican::startup::ReadGlancePageNoteCount(
+                  session->roster(), session, address.url,
+                  address.canonical_url, address.og_url);
+            }
+            if (!owner || !ticket) {
+              return std::nullopt;
+            }
+            auto roster = magican::startup::ReadWorkspaceRoster(*owner, *ticket);
+            if (!roster || !current->data.load()) {
+              return std::nullopt;
+            }
+            return magican::startup::ReadGlancePageNoteCount(
+                *roster, nullptr, address.url, address.canonical_url,
+                address.og_url);
+          },
+          read.current, read.session, read.owner, read.ticket,
+          std::move(*address)),
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar, uint64_t expected,
+             std::optional<int> count) {
+            if (!bar || bar->glance_note_generation_ != expected ||
+                !bar->IsGlanceNoteCountCurrent()) {
+              return;
+            }
+            bar->glance_note_count_->SetText(
+                count ? (*count == 1
+                             ? u"1 of your notes"
+                             : base::NumberToString16(*count) + u" of your notes")
+                      : u"Notes unavailable");
+          },
+          weak_factory_.GetWeakPtr(), generation));
+  if (!queued) {
+    glance_note_count_->SetText(u"Notes unavailable");
+  }
+}
+#endif
+
+bool LocationBarView::CanReadComposerGlance(content::WebContents* contents) {
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return composer_glance_ && composer_glance_->GetVisible() &&
+         composer_active_ && profile_->IsRegularProfile() &&
+         !profile_->IsOffTheRecord() && frame && frame->IsActive() &&
+         !frame->IsErrorDocument() && !contents->IsLoading() &&
+         !contents->GetController().GetPendingEntry() &&
+         !magican::NoAiTab(contents) &&
+         frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
+         contents->GetVisibleURL() == frame->GetLastCommittedURL();
+}
+
+void LocationBarView::UpdateComposerGlanceReadingTime() {
+  if (!composer_glance_read_time_) {
+    return;
+  }
+  auto* contents = GetWebContents();
+  auto* frame =
+      CanReadComposerGlance(contents) ? contents->GetPrimaryMainFrame() : nullptr;
+  if (composer_glance_page_) {
+    auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
+    composer_glance_page_->SetEnabled(
+        frame && browser_view && browser_view->HasNotifiersOverlay());
+  }
+  const std::string url =
+      frame ? frame->GetLastCommittedURL().spec() : std::string();
+  if (composer_glance_read_target_.AsRenderFrameHostIfValid() == frame &&
+      composer_glance_read_url_ == url) {
+    return;
+  }
+  composer_glance_read_time_->SetVisible(false);
+  composer_glance_read_time_->SetText(std::u16string());
+  composer_glance_read_target_ =
+      frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  composer_glance_read_url_ = url;
+  const uint64_t generation = ++composer_glance_read_generation_;
+  if (!frame) {
+    return;
+  }
+  magican::menus::RunAssistScriptInFrame(
+      frame, magican::menus::AssistScript::kArticleReadingTime,
+      magican::menus::kFrameAnswerTimeout,
+      base::BindOnce(
+          [](base::WeakPtr<LocationBarView> bar, uint64_t generation,
+             std::optional<base::DictValue> result) {
+            if (!bar || !result ||
+                bar->composer_glance_read_generation_ != generation) {
+              return;
+            }
+            auto* contents = bar->GetWebContents();
+            auto* target =
+                bar->composer_glance_read_target_.AsRenderFrameHostIfValid();
+            if (!bar->CanReadComposerGlance(contents) ||
+                contents->GetPrimaryMainFrame() != target ||
+                contents->GetLastCommittedURL().spec() !=
+                    bar->composer_glance_read_url_) {
+              return;
+            }
+            const int minutes = result->FindInt("minutes").value_or(0);
+            if (minutes > 0 && minutes <= 100) {
+              bar->composer_glance_read_time_->SetText(
+                  base::NumberToString16(minutes) + u" min read");
+              bar->composer_glance_read_time_->SetVisible(true);
+              bar->InvalidateLayout();
+            }
+          },
+          weak_factory_.GetWeakPtr(), generation));
+}
+
 void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
+  // Kept in the root view's coordinates. The window can move, and the toolbar
+  // can lay the location bar out again, while the page stays where it is.
   std::optional<int> axis;
-  if (screen_x) {
-    axis = GetMirroredXInView(views::View::ConvertPointFromScreen(
-                                  this, gfx::Point(*screen_x, 0))
-                                  .x());
+  const views::View* root = GetWidget() ? GetWidget()->GetRootView() : nullptr;
+  if (screen_x && root) {
+    axis =
+        views::View::ConvertPointFromScreen(root, gfx::Point(*screen_x, 0)).x();
   }
   if (composer_page_axis_ != axis) {
     composer_page_axis_ = axis;
@@ -1155,6 +1601,16 @@ void LocationBarView::SetComposerPageAxis(std::optional<int> screen_x) {
       DeprecatedLayoutImmediately();
     }
   }
+}
+
+std::optional<int> LocationBarView::ComposerPageAxisInView() const {
+  const views::View* root = GetWidget() ? GetWidget()->GetRootView() : nullptr;
+  if (!composer_page_axis_ || !root) {
+    return std::nullopt;
+  }
+  return GetMirroredXInView(views::View::ConvertPointToTarget(
+                                root, this, gfx::Point(*composer_page_axis_, 0))
+                                .x());
 }
 
 views::Button* LocationBarView::composer_identity_button() {
@@ -1170,8 +1626,11 @@ gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
 }
 
 std::u16string LocationBarView::ComposerTopRowHost() const {
+  if (composer_identity_ && composer_identity_->GetVisible()) {
+    return std::u16string(composer_identity_->DisplayedHost());
+  }
   const auto address = GetLocationBarModel()->GetURLForDisplay();
-  return std::u16string(SplitComposerAddress(address).first);
+  return std::u16string(magican::SplitLinkViewAddress(address).host);
 }
 
 void LocationBarView::Revert() {
@@ -1288,6 +1747,15 @@ gfx::Size LocationBarView::GetMinimumSize() const {
   // indicators and a large security chip vs. just the location text).
   int alt_width = leading_width + padding + trailing_width;
   int width = inset_width + std::max(omnibox_width, alt_width);
+  if (composer_active_ && composer_identity_ &&
+      composer_identity_->GetVisible()) {
+    // The Link view keeps every control and room for the host, so the
+    // toolbar shrinks its other items before it clips one of the page's.
+    width = std::max(width,
+                     magican::LinkViewMinimumWidth(
+                         ComposerLinkViewWidths(ComposerLinkViewControls())) +
+                         2 * kComposerCapsuleEdge);
+  }
 
   return gfx::Size(width, height);
 }
@@ -1319,6 +1787,8 @@ gfx::Size LocationBarView::CalculatePreferredSize(
   if (base::FeatureList::IsEnabled(features::kOmniboxResizingPrioritization)) {
     preferred_width = std::max(preferred_width, min_width + omnibox_min_width);
   }
+  // Only the Link view's minimum can exceed the sum above.
+  preferred_width = std::max(preferred_width, min_width);
 
   return gfx::Size(preferred_width, height);
 }
@@ -1442,7 +1912,8 @@ void LocationBarView::Layout(PassKey) {
 
   if (terminal_url_label_) {
     const bool show_url_label = magican::theme::UsesTerminalLook(browser_) &&
-                                !projected_chrome && !ShouldShowKeywordBubble();
+                                !showing_identity && !projected_chrome &&
+                                !ShouldShowKeywordBubble();
     terminal_url_label_->SetVisible(show_url_label);
     if (show_url_label) {
       leading_decorations.AddDecoration(
@@ -1467,6 +1938,11 @@ void LocationBarView::Layout(PassKey) {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
+#if BUILDFLAG(IS_MAC)
+    auto* drop = magican::drop_lite::DropLiteDocument::ActiveFor(GetWebContents());
+    drop_lite_mic_->SetVisible(
+        drop && (!composer_active_ || !drop->ComposerMicMounted()));
+#endif
     drop_lite_chip_->SetVisible(IsDropLite() && !ShouldShowKeywordBubble());
     if (drop_lite_chip_->GetVisible()) {
       leading_decorations.AddDecoration(
@@ -1600,73 +2076,59 @@ void LocationBarView::Layout(PassKey) {
   // The native omnibox reserves trailing decorations separately. In the
   // Composer identity row those same views are inside the capsule.
   gfx::Rect capsule_space = GetLocalBounds();
-  capsule_space.Inset(gfx::Insets::VH(0, std::min(8, width() / 2)));
+  if (showing_identity) {
+    // The capsule owns the page controls above, but toolbar affordances
+    // outside it (such as Doors and No AI) have already reserved these edges.
+    capsule_space.set_x(location_bounds.x());
+    capsule_space.set_width(location_bounds.width());
+  }
+  capsule_space.Inset(gfx::Insets::VH(
+      0, std::min(kComposerCapsuleEdge, capsule_space.width() / 2)));
   const int page_axis =
-      composer_page_axis_.value_or(capsule_space.CenterPoint().x());
-  const auto layout_capsule = [&](int preferred_width, int minimum_width) {
-    const int axis =
-        std::clamp(page_axis, capsule_space.x(), capsule_space.right());
-    const int symmetric_room =
-        2 * std::min(axis - capsule_space.x(), capsule_space.right() - axis);
-    const int capsule_width = std::min(
-        capsule_space.width(),
-        std::max(std::min(preferred_width, symmetric_room), minimum_width));
-    const int capsule_height = std::min(34, capsule_space.height());
-    const int x = std::clamp(axis - capsule_width / 2, capsule_space.x(),
-                             capsule_space.right() - capsule_width);
+      ComposerPageAxisInView().value_or(capsule_space.CenterPoint().x());
+  const int capsule_height = std::min(34, capsule_space.height());
+  const int capsule_y = capsule_space.CenterPoint().y() - capsule_height / 2;
+  const auto set_capsule = [&](const magican::LinkViewSpan& span) {
     composer_capsule_bounds_ =
-        gfx::Rect(x, capsule_space.CenterPoint().y() - capsule_height / 2,
-                  capsule_width, capsule_height);
+        gfx::Rect(span.x, capsule_y, span.width, capsule_height);
     gfx::Rect content = composer_capsule_bounds_;
     content.Inset(gfx::Insets::VH(std::min(3, content.height() / 2),
                                   std::min(3, content.width() / 2)));
     return content;
   };
+  const auto layout_capsule = [&](int preferred_width, int minimum_width) {
+    return set_capsule(magican::PlaceLinkViewCapsule(
+        capsule_space.x(), capsule_space.width(), page_axis, preferred_width,
+        minimum_width));
+  };
+  const std::vector<int> previous_rules =
+      std::exchange(composer_link_rules_, {});
   if (showing_identity) {
     const auto address = GetLocationBarModel()->GetURLForDisplay();
-    const auto [host, path] = SplitComposerAddress(address);
-    composer_identity_->SetAddress(host, path);
-    std::vector<views::View*> controls{composer_back_.get(),
-                                       composer_forward_.get(),
-                                       composer_reload_.get(),
-                                       location_icon_view_.get(),
-                                       composer_identity_.get()};
-    if (show_overriding_permission_chip) {
-      controls.push_back(permission_dashboard_view_.get());
+    const auto [host, path] = magican::SplitLinkViewAddress(address);
+    composer_identity_->SetAddress(host, path,
+                                   GetLocationBarModel()->GetURL());
+    const auto controls = ComposerLinkViewControls();
+    const int host_width = composer_identity_->PreferredHostWidth();
+    const magican::LinkViewRow row = magican::PlanLinkViewRow(
+        capsule_space.x(), capsule_space.width(), page_axis,
+        ComposerLinkViewWidths(controls), host_width,
+        composer_identity_->GetPreferredSize().width() - host_width,
+        magican::kLinkViewHostFloor);
+    const gfx::Rect content = set_capsule(row.capsule);
+    for (size_t i = 0; i < controls.size(); ++i) {
+      controls[i].first->SetBounds(row.controls[i].x, content.y(),
+                                   row.controls[i].width, content.height());
     }
-    for (ContentSettingImageView* view : content_setting_views_) {
-      controls.push_back(view);
-    }
-    controls.push_back(page_action_container_.get());
-    controls.push_back(composer_share_.get());
-    std::erase_if(controls, [](const views::View* view) {
-      return !view || !view->GetVisible();
-    });
-
-    constexpr int kGap = 4;
-    int adornment_width = kGap * (static_cast<int>(controls.size()) - 1);
-    for (const auto* view : controls) {
-      if (view != composer_identity_.get()) {
-        adornment_width += view->GetPreferredSize().width();
-      }
-    }
-    constexpr int kCapsuleInsets = 6;
-    gfx::Rect bounds = layout_capsule(
-        adornment_width + composer_identity_->GetPreferredSize().width() +
-            kCapsuleInsets,
-        adornment_width + composer_identity_->HostWidth() + kCapsuleInsets);
-    const int address_width = std::max(0, bounds.width() - adornment_width);
-    int x = bounds.x();
-    for (auto* view : controls) {
-      const int row_width = view == composer_identity_.get()
-                                ? address_width
-                                : view->GetPreferredSize().width();
-      view->SetBounds(x, bounds.y(),
-                      std::min(row_width, std::max(0, bounds.right() - x)),
-                      bounds.height());
-      x += row_width + kGap;
-    }
+    composer_link_rules_ = row.rules;
   }
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  RefreshGlanceRouteEvidence();
+#endif
+#if BUILDFLAG(IS_MAC)
+  UpdateGlanceNoteCount();
+#endif
+  UpdateComposerGlanceReadingTime();
   if (composer_glance_ && composer_glance_->GetVisible()) {
     auto* contents = GetWebContents();
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
@@ -1688,7 +2150,8 @@ void LocationBarView::Layout(PassKey) {
             : layout_capsule(
                   composer_page_title_->GetPreferredSize().width() + 30, 0));
   }
-  if (previous_capsule != composer_capsule_bounds_) {
+  if (previous_capsule != composer_capsule_bounds_ ||
+      previous_rules != composer_link_rules_) {
     SchedulePaint();
   }
 
@@ -2135,32 +2598,60 @@ void LocationBarView::OnPaintBackground(gfx::Canvas* canvas) {
   if (!colors) {
     return;
   }
+  // Layout places the capsule in logical coordinates, like its controls.
+  const gfx::Rect capsule = GetMirroredRect(composer_capsule_bounds_);
   const SkColor accent = colors->GetColor(kColorMagicanComposerAccent);
-  const SkColor edge = color_utils::AlphaBlend(
-      accent, colors->GetColor(kColorLocationBarBorder), 0.32f);
+  const SkColor edge =
+      color_utils::AlphaBlend(accent, colors->GetColor(kColorLocationBarBorder),
+                              magican::kLinkViewEdgeAccent);
   const bool terminal = magican::theme::UsesTerminalLook(browser_);
-  const int radius = terminal ? 0 : composer_capsule_bounds_.height() / 2;
+  const int radius = terminal ? 0 : capsule.height() / 2;
+  const SkColor fill = colors->GetColor(kColorLocationBarBackground);
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
   if (!terminal) {
-    gfx::Rect halo = composer_capsule_bounds_;
-    halo.Outset(4);
-    flags.setColor(SkColorSetA(accent, 15));
-    canvas->DrawRoundRect(halo, radius + 4, flags);
+    gfx::Rect halo = capsule;
+    halo.Outset(magican::kLinkViewHaloWidth);
+    flags.setColor(SkColorSetA(accent, magican::kLinkViewHaloAlpha));
+    canvas->DrawRoundRect(halo, radius + magican::kLinkViewHaloWidth, flags);
+
+    // The glow blurs a shape shrunk by the design's negative spread. The
+    // capsule's fill below covers the shape itself.
+    flags.setColor(fill);
+    flags.setLooper(gfx::CreateShadowDrawLooper(
+        {gfx::ShadowValue(gfx::Vector2d(0, magican::kLinkViewGlowOffsetY),
+                          magican::kLinkViewGlowBlur,
+                          SkColorSetA(accent, magican::kLinkViewGlowAlpha))}));
+    canvas->DrawRoundRect(magican::LinkViewGlowShape(capsule),
+                          magican::LinkViewGlowRadius(radius), flags);
+    flags.setLooper(nullptr);
+  } else {
+    // The terminal look keeps its hard offset shadow.
+    flags.setLooper(gfx::CreateShadowDrawLooper(
+        {gfx::ShadowValue(gfx::Vector2d(6, 6), 0,
+                          SkColorSetA(accent, magican::kLinkViewGlowAlpha))}));
   }
 
-  flags.setColor(colors->GetColor(kColorLocationBarBackground));
-  flags.setLooper(gfx::CreateShadowDrawLooper(
-      {gfx::ShadowValue(gfx::Vector2d(terminal ? 6 : 0, 6), terminal ? 0 : 20,
-                        SkColorSetA(accent, 77))}));
-  canvas->DrawRoundRect(composer_capsule_bounds_, radius, flags);
+  flags.setColor(fill);
+  canvas->DrawRoundRect(capsule, radius, flags);
   flags.setLooper(nullptr);
   flags.setColor(edge);
   flags.setStyle(cc::PaintFlags::kStroke_Style);
   flags.setStrokeWidth(1.0f);
-  gfx::RectF stroke(composer_capsule_bounds_);
+  gfx::RectF stroke(capsule);
   stroke.Inset(0.5f);
   canvas->DrawRoundRect(stroke, std::max(0.0f, radius - 0.5f), flags);
+
+  // The Link view's 1px rules between its groups (composer-bar.css .mc-sep),
+  // mirrored like the controls they separate.
+  const int rule_inset = std::min(11, capsule.height() / 2);
+  const SkColor rule = colors->GetColor(kColorLocationBarBorder);
+  for (const int x : composer_link_rules_) {
+    canvas->FillRect(
+        gfx::Rect(GetMirroredXWithWidthInView(x, 1), capsule.y() + rule_inset,
+                  1, capsule.height() - 2 * rule_inset),
+        rule);
+  }
 }
 
 void LocationBarView::RefreshBackground() {
@@ -2453,6 +2944,11 @@ bool LocationBarView::IsContentSettingImageVisible(size_t index) {
 }
 
 void LocationBarView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  if (composer_active_ && composer_page_axis_ &&
+      previous_bounds.origin() != origin()) {
+    // A move alone does not lay out; the capsule must stay on the page axis.
+    InvalidateLayout();
+  }
   RefreshBackground();
   NotifyBoundsChanged();
 }
@@ -2983,17 +3479,29 @@ views::LabelButton* LocationBarView::doors_button_for_testing() const {
   return doors_button_;
 }
 
-void LocationBarView::OnDoorsPressed() {
-  auto* coordinator = magican::MagicanSidePanelCoordinator::From(browser_);
-  if (coordinator && coordinator->FocusLoom()) {
-    return;
-  }
+void LocationBarView::OnHomePressed() {
   magican::DoorsHost::Show(browser_);
 }
 
-void LocationBarView::OnThisPagePressed() {
+void LocationBarView::OnThisPagePressed(bool from_glance) {
+  auto* anchor =
+      from_glance ? composer_glance_page_.get() : this_page_button_.get();
+  if (!anchor || !anchor->IsDrawn()) {
+    return;
+  }
+  if (from_glance) {
+    auto* contents = GetWebContents();
+    if (!CanReadComposerGlance(contents)) {
+      return;
+    }
+    auto* frame = contents->GetPrimaryMainFrame();
+    if (frame != composer_glance_target_.AsRenderFrameHostIfValid() ||
+        frame->GetLastCommittedURL().spec() != composer_glance_url_) {
+      return;
+    }
+  }
   if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    browser_view->OpenThisPageNotifiers(this_page_button_->GetBoundsInScreen());
+    browser_view->OpenThisPageNotifiers(anchor->GetBoundsInScreen());
   }
 }
 
@@ -3073,23 +3581,34 @@ void LocationBarView::OnOmniboxHovered(bool is_hovering) {
   }
 }
 
+bool LocationBarView::UsesMagicanFrameTypography() const {
+  return BUILDFLAG(IS_MAC) && !is_popup_mode_ && !is_full_webui_omnibox_ &&
+         browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL;
+}
+
 void LocationBarView::OnTouchUiChanged() {
-  const gfx::FontList& standard = views::TypographyProvider::Get().GetFont(
-      CONTEXT_OMNIBOX_PRIMARY, views::style::STYLE_PRIMARY);
+  const bool terminal = magican::theme::UsesTerminalLook(browser_);
+  const bool frame_typography = !terminal && UsesMagicanFrameTypography();
+  const auto& typography = views::TypographyProvider::Get();
+  const gfx::FontList& standard = typography.GetFont(
+      frame_typography ? CONTEXT_MAGICAN_FRAME_TEXT : CONTEXT_OMNIBOX_PRIMARY,
+      views::style::STYLE_PRIMARY);
   const gfx::FontList font_list =
-      magican::theme::UsesTerminalLook(browser_)
-          ? magican::theme::TerminalFontList(standard)
-          : standard;
+      terminal ? magican::theme::TerminalFontList(standard) : standard;
+  const gfx::FontList& chip_font =
+      frame_typography ? typography.GetFont(CONTEXT_MAGICAN_FRAME_CHIP,
+                                            views::style::STYLE_PRIMARY)
+                       : font_list;
   if (terminal_url_label_) {
     terminal_url_label_->SetFontList(font_list);
   }
-  location_icon_view_->SetFontList(font_list);
+  location_icon_view_->SetFontList(chip_font);
   omnibox_view_->SetFontList(font_list);
   ime_inline_autocomplete_view_->SetFontList(font_list);
   omnibox_additional_text_view_->SetFontList(font_list);
   selected_keyword_view_->SetFontList(font_list);
   for (ContentSettingImageView* view : content_setting_views_) {
-    view->SetFontList(font_list);
+    view->SetFontList(chip_font);
   }
   location_icon_view_->Update(/*suppress_animations=*/false,
                               ShouldUsePopupOpenAppearance());

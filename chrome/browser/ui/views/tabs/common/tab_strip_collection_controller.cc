@@ -8,10 +8,14 @@
 #include <variant>
 
 #include "base/check_deref.h"
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/ui/browser_command_controller.h"
@@ -44,6 +48,7 @@
 #include "chrome/browser/ui/views/tabs/groups/tab_group_editor_bubble_view.h"
 #include "chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_context_menu_controller.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_collection_types.h"
@@ -64,6 +69,28 @@
 #include "chromeos/ash/experiences/system_web_apps/types/system_web_app_delegate.h"
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+namespace {
+
+base::RepeatingCallback<base::TimeDelta()> TabMotionDuration(
+    const Profile* profile) {
+  if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom)) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](const Profile* profile) {
+        const auto level =
+            magican::motion::MotionLevelFor(profile->GetPrefs());
+        return magican::motion::DurationFor(
+            level, level == magican::motion::Level::kCalm
+                       ? magican::motion::kDurQuick
+                       : magican::motion::kDurBase);
+      },
+      base::Unretained(profile));
+}
+
+}  // namespace
+
 TabStripCollectionController::TabStripCollectionController(
     TabStripModel* model,
     BrowserView* browser_view,
@@ -76,7 +103,9 @@ TabStripCollectionController::TabStripCollectionController(
       root_node_(root_node),
       drag_handler_(drag_handler),
       hover_card_controller_(hover_card_controller),
-      animation_coordinator_(CHECK_DEREF(browser_view)) {
+      animation_coordinator_(
+          CHECK_DEREF(browser_view),
+          TabMotionDuration(CHECK_DEREF(browser_view).GetProfile())) {
   CHECK(browser_view_);
 
   if (orientation == TabStripOrientation::kHorizontal) {

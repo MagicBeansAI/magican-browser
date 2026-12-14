@@ -425,10 +425,14 @@ EdgeSyncPipeAccess& EdgeSyncPipeAccess::operator=(const EdgeSyncPipeAccess&) =
     default;
 EdgeSyncPipeAccess::~EdgeSyncPipeAccess() = default;
 
-std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
+bool EdgeService::HasLivePairedIrohRoute() const {
   const iroh::VerifiedPipeLease* lease = CurrentPipeLease();
-  if (!lease || !lease->IsLive() || profile_->device_id.empty() ||
-      profile_->bearer.empty()) {
+  return lease && lease->IsLive() && profile_ &&
+         !profile_->device_id.empty() && !profile_->bearer.empty();
+}
+
+std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
+  if (!HasLivePairedIrohRoute()) {
     return std::nullopt;
   }
   EdgeSyncPipeAccess access;

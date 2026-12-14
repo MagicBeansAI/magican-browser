@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/strings/utf_string_conversions.h"
@@ -400,6 +401,82 @@ class BookmarkDataTypeProcessorTest : public testing::Test {
   // destroyed first to avoid holding a briefly dangling pointer.
   std::unique_ptr<BookmarkDataTypeProcessor> processor_;
 };
+
+TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinRejectsEmptyRemoteSnapshot) {
+  using Decision = BookmarkDataTypeProcessor::JoinDisposition;
+  using Result = BookmarkDataTypeProcessor::JoinResult;
+  const GURL local_url("https://local.example/");
+  bookmark_model()->underlying_model()->AddURL(
+      bookmark_model()->bookmark_bar_node(), 0, u"Local", local_url);
+  SimulateModelReadyToSyncWithoutLocalMetadata();
+
+  base::test::TestFuture<Result> outcome;
+  ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
+      Decision::kReplace, base::BindRepeating([] { return true; }),
+      outcome.GetCallback()));
+  base::test::TestFuture<Result> duplicate;
+  EXPECT_FALSE(processor()->PrepareInitialBookmarkJoin(
+      Decision::kKeep, base::BindRepeating([] { return true; }),
+      duplicate.GetCallback()));
+  SimulateOnSyncStarting();
+  SimulateConnectSync();
+  processor()->OnUpdateReceived(
+      CreateDataTypeState(), CreateUpdateResponseDataListForPermanentNodes(),
+      /*gc_directive=*/std::nullopt);
+
+  EXPECT_EQ(outcome.Get(), Result::kUnreadable);
+  EXPECT_FALSE(duplicate.IsReady());
+  EXPECT_FALSE(processor()->IsTrackingMetadata());
+  const auto& children = bookmark_model()->bookmark_bar_node()->children();
+  ASSERT_THAT(children, SizeIs(1));
+  EXPECT_EQ(children.front()->url(), local_url);
+}
+
+TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinAppliesOnlyCurrentStagedRun) {
+  using Decision = BookmarkDataTypeProcessor::JoinDisposition;
+  using Result = BookmarkDataTypeProcessor::JoinResult;
+  const GURL remote_url("https://remote.example/");
+  bookmark_model()->underlying_model()->AddURL(
+      bookmark_model()->bookmark_bar_node(), 0, u"Local",
+      GURL("https://local.example/"));
+  SimulateModelReadyToSyncWithoutLocalMetadata();
+
+  const auto stage_remote = [&] {
+    SimulateOnSyncStarting();
+    SimulateConnectSync();
+    auto updates = CreateUpdateResponseDataListForPermanentNodes();
+    updates.push_back(CreateUpdateResponseData(
+        {"remote-id", "Remote", remote_url.spec(), kBookmarkBarId,
+         /*server_tag=*/std::string()},
+        syncer::UniquePosition::InitialPosition(
+            syncer::UniquePosition::RandomSuffix()),
+        /*response_version=*/0));
+    processor()->OnUpdateReceived(CreateDataTypeState(), std::move(updates),
+                                  /*gc_directive=*/std::nullopt);
+  };
+
+  base::test::TestFuture<Result> expired;
+  ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
+      Decision::kReplace, base::BindRepeating([] { return false; }),
+      expired.GetCallback()));
+  stage_remote();
+  EXPECT_EQ(expired.Get(), Result::kScopeChanged);
+  ASSERT_THAT(bookmark_model()->bookmark_bar_node()->children(), SizeIs(1));
+  EXPECT_EQ(bookmark_model()->bookmark_bar_node()->children().front()->GetTitle(),
+            u"Local");
+  base::test::TestFuture<Result> current;
+  ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
+      Decision::kReplace, base::BindRepeating([] { return true; }),
+      current.GetCallback()));
+  stage_remote();
+  EXPECT_EQ(current.Get(), Result::kApplied);
+  EXPECT_TRUE(processor()->IsTrackingMetadata());
+  const auto& children = bookmark_model()->bookmark_bar_node()->children();
+  ASSERT_THAT(children, SizeIs(1));
+  EXPECT_EQ(children.front()->url(), remote_url);
+  EXPECT_THAT(processor()->GetTrackerForTest()->GetEntitiesWithLocalChanges(),
+              IsEmpty());
+}
 
 TEST_F(BookmarkDataTypeProcessorTest, ShouldDoInitialMergeWithZeroBookmarks) {
   SimulateModelReadyToSyncWithoutLocalMetadata();

@@ -173,9 +173,19 @@ PurposeChipRow::PurposeChipRow(BrowserView* browser_view, bool vertical)
   SetLayoutManager(std::make_unique<views::FlexLayout>())
       ->SetOrientation(vertical_ ? views::LayoutOrientation::kVertical
                                  : views::LayoutOrientation::kHorizontal);
+  if (!vertical_) {
+    // Horizontal tabs are a layout preference. Keep the same Overview entry
+    // without repeating the purposes above the page.
+    AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&PurposeChipRow::OpenOverview,
+                            base::Unretained(this)),
+        u"Overview"));
+  }
   if (model_) {
     model_->AddObserver(this);
     Rebuild();
+  } else {
+    SetVisible(false);
   }
 }
 
@@ -214,18 +224,18 @@ void PurposeChipRow::Rebuild() {
   }
   const purposes::PurposeStripLayout layout =
       purposes::LayoutPurposeStrip(CollectPurposeTabs(*model_));
-  RemoveAllChildViews();
-  if (vertical_ && !layout.groups.empty()) {
-    int total = 0;
-    for (const purposes::PurposeGroup& group : layout.groups) {
-      total += group.count;
-    }
-    AddSectionHeader(u"Purposes", base::NumberToString16(total) + u" tabs");
-  }
-  for (const purposes::PurposeGroup& group : layout.groups) {
-    AddGroupRow(group);
-  }
   if (vertical_) {
+    RemoveAllChildViews();
+    if (!layout.groups.empty()) {
+      int total = 0;
+      for (const purposes::PurposeGroup& group : layout.groups) {
+        total += group.count;
+      }
+      AddSectionHeader(u"Purposes", base::NumberToString16(total) + u" tabs");
+    }
+    for (const purposes::PurposeGroup& group : layout.groups) {
+      AddGroupRow(group);
+    }
     for (const purposes::PurposeGroup& group : layout.groups) {
       if (!group.current) {
         continue;

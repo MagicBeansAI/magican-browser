@@ -4,6 +4,10 @@
 
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 
+#include <string>
+
+#include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/shell/hud_session.h"
 #include "chrome/common/magican/composer.mojom.h"
@@ -118,6 +122,21 @@ TEST(MagicanQuickBoxTest, AcceptsPackagedHudDocument) {
       GURL("chrome-untrusted://other-app/hud")));
 }
 
+TEST(MagicanQuickBoxTest, ChoosesDocumentForSurface) {
+  MagicanQuickBox quick_automate(nullptr,
+                                MagicanQuickBox::Surface::kQuickAutomate);
+  EXPECT_FALSE(quick_automate.composer_mode_);
+  const GURL hud = quick_automate.BoxDocumentUrl();
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/hud"), hud);
+  EXPECT_TRUE(MagicanQuickBox::IsHudPath(hud));
+  EXPECT_FALSE(MagicanQuickBox::IsComposerPath(hud));
+
+  MagicanQuickBox standard(nullptr);
+  standard.composer_mode_ = true;
+  EXPECT_TRUE(MagicanQuickBox::IsComposerPath(standard.BoxDocumentUrl()));
+  EXPECT_FALSE(MagicanQuickBox::IsHudPath(standard.BoxDocumentUrl()));
+}
+
 TEST(MagicanQuickBoxTest, PinsPackagedComposerDocument) {
   EXPECT_TRUE(MagicanQuickBox::IsComposerPath(
       GURL("chrome-untrusted://magican-app/composer")));
@@ -211,6 +230,56 @@ TEST(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow) {
   EXPECT_EQ(469u, room->above);
   EXPECT_EQ(331u, room->below);
   EXPECT_TRUE(room->opens_above);
+}
+
+TEST(MagicanQuickBoxTest, ComposerSettleUsesTheSharedMotion) {
+  using Motion = mojom::ComposerMotion;
+  // composer.html "One motion": 320 ms in Full, 160 ms in Calm, none in
+  // Still. Reduced motion has no travel whatever the level.
+  EXPECT_EQ(base::Milliseconds(320),
+            MagicanQuickBox::ComposerSettleDuration(Motion::kFull, false));
+  EXPECT_EQ(base::Milliseconds(160),
+            MagicanQuickBox::ComposerSettleDuration(Motion::kCalm, false));
+  EXPECT_TRUE(
+      MagicanQuickBox::ComposerSettleDuration(Motion::kStill, false).is_zero());
+  EXPECT_TRUE(
+      MagicanQuickBox::ComposerSettleDuration(Motion::kFull, true).is_zero());
+  EXPECT_TRUE(
+      MagicanQuickBox::ComposerSettleDuration(Motion::kCalm, true).is_zero());
+
+  const std::string open =
+      base::UTF16ToUTF8(MagicanQuickBox::ComposerSettleScript(
+          /*opening=*/true, base::Milliseconds(320), /*input_top=*/200));
+  EXPECT_NE(std::string::npos, open.find("cubic-bezier(0.22, 1, 0.36, 1)"));
+  EXPECT_NE(std::string::npos, open.find("})(true, 320)"));
+  const std::string calm =
+      base::UTF16ToUTF8(MagicanQuickBox::ComposerSettleScript(
+          /*opening=*/false, base::Milliseconds(160), /*input_top=*/0));
+  EXPECT_NE(std::string::npos, calm.find("})(false, 160)"));
+  EXPECT_EQ(std::string::npos, calm.find("__"));
+}
+
+TEST(MagicanQuickBoxTest, ComposerSettleKeepsTheInputStill) {
+  const std::string script =
+      base::UTF16ToUTF8(MagicanQuickBox::ComposerSettleScript(
+          /*opening=*/true, base::Milliseconds(320),
+          /*input_top=*/200));
+  // Nothing translates or scales the input row, so focus, the caret and an
+  // IME composition stay where the panel opened. The panel grows upward
+  // from the input's top line.
+  EXPECT_EQ(std::string::npos, script.find("transform"));
+  EXPECT_EQ(std::string::npos, script.find("translate"));
+  EXPECT_EQ(std::string::npos, script.find("scale"));
+  EXPECT_NE(std::string::npos, script.find("inset(200px 0px 0px 0px)"));
+  EXPECT_NE(std::string::npos, script.find("inset(0px 0px 0px 0px)"));
+  EXPECT_EQ(std::string::npos, script.find("__"));
+
+  // A capsule reported above the window clamps to its top edge.
+  const std::string clamped =
+      base::UTF16ToUTF8(MagicanQuickBox::ComposerSettleScript(
+          /*opening=*/true, base::Milliseconds(160),
+          /*input_top=*/-4));
+  EXPECT_EQ(std::string::npos, clamped.find("inset(-4px"));
 }
 
 }  // namespace magican::shell

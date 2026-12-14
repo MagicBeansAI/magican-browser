@@ -121,6 +121,7 @@ struct FetchState {
   bool finished = false;
   bool failed = false;
   bool too_large = false;
+  ResponseChunkHandler on_chunk;
   int status = 0;
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
@@ -150,21 +151,31 @@ void NoteResponse(const std::shared_ptr<FetchState>& state,
   }
 }
 
+void Finish(const std::shared_ptr<FetchState>& state, bool failed);
+
 // True when the body crossed the cap and the caller should cancel the task
 // without holding `state->lock` (cancel can re-enter the delegate).
 bool AppendBody(const std::shared_ptr<FetchState>& state, NSData* data) {
-  base::AutoLock guard(state->lock);
-  if (state->finished || state->too_large) {
-    return state->too_large && !state->finished;
-  }
   const base::span<const uint8_t> bytes = base::apple::NSDataToSpan(data);
-  if (bytes.size() > kMaxResponseBodyBytes ||
-      state->body.size() > kMaxResponseBodyBytes - bytes.size()) {
-    state->too_large = true;
-    Wipe(&state->body);
+  ResponseChunkHandler on_chunk;
+  {
+    base::AutoLock guard(state->lock);
+    if (state->finished || state->too_large) {
+      return state->too_large && !state->finished;
+    }
+    if (bytes.size() > kMaxResponseBodyBytes ||
+        state->body.size() > kMaxResponseBodyBytes - bytes.size()) {
+      state->too_large = true;
+      Wipe(&state->body);
+      return true;
+    }
+    state->body.append(base::as_string_view(base::as_chars(bytes)));
+    on_chunk = state->on_chunk;
+  }
+  if (on_chunk && !on_chunk.Run(base::as_string_view(base::as_chars(bytes)))) {
+    Finish(state, /*failed=*/true);
     return true;
   }
-  state->body.append(base::as_string_view(base::as_chars(bytes)));
   return false;
 }
 
@@ -248,13 +259,27 @@ void Finish(const std::shared_ptr<FetchState>& state, bool failed) {
 namespace magican::credential {
 namespace {
 
-class UrlSessionTransport : public FetchTransport {
+class UrlSessionTransport : public FetchTransport,
+                            public StreamingFetchTransport {
  public:
   explicit UrlSessionTransport(bool direct, base::TimeDelta budget = kFetchBudget)
       : direct_(direct), budget_(budget) {}
 
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
+    return SendInternal(outbound, {});
+  }
+
+  base::expected<InboundHttp, std::string> SendStreaming(
+      const OutboundHttp& outbound,
+      ResponseChunkHandler on_chunk) override {
+    return SendInternal(outbound, std::move(on_chunk));
+  }
+
+ private:
+  base::expected<InboundHttp, std::string> SendInternal(
+      const OutboundHttp& outbound,
+      ResponseChunkHandler on_chunk) {
     @autoreleasepool {
       NSURL* url = [NSURL URLWithString:base::SysUTF8ToNSString(outbound.url)];
       if (!url || !url.scheme) {
@@ -277,6 +302,7 @@ class UrlSessionTransport : public FetchTransport {
       }
 
       auto state = std::make_shared<fetch_detail::FetchState>();
+      state->on_chunk = std::move(on_chunk);
       MagicanCredentialFetchDelegate* delegate =
           [[MagicanCredentialFetchDelegate alloc] initWithState:state];
       NSURLSessionConfiguration* config =
@@ -331,7 +357,6 @@ class UrlSessionTransport : public FetchTransport {
     }
   }
 
- private:
   const bool direct_;
   const base::TimeDelta budget_;
 };
@@ -815,6 +840,12 @@ std::unique_ptr<FetchTransport> CreateDirectLoopbackUrlSessionTransport(
   return std::make_unique<UrlSessionTransport>(/*direct=*/true, budget);
 }
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist() {
+  return std::make_unique<UrlSessionTransport>(/*direct=*/false,
+                                               base::Minutes(3));
+}
+
+std::unique_ptr<StreamingFetchTransport>
+CreateUrlSessionStreamingTransportForAssist() {
   return std::make_unique<UrlSessionTransport>(/*direct=*/false,
                                                base::Minutes(3));
 }

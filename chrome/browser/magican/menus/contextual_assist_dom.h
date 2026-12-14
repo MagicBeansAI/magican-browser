@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_MENUS_CONTEXTUAL_ASSIST_DOM_H_
 #define CHROME_BROWSER_MAGICAN_MENUS_CONTEXTUAL_ASSIST_DOM_H_
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,6 +32,14 @@ namespace magican::menus {
 // (contextual_assist_background.js:2).
 inline constexpr base::TimeDelta kFrameAnswerTimeout = base::Milliseconds(650);
 
+// A page-text read walks the whole document, so it gets longer than a probe.
+inline constexpr base::TimeDelta kPageTextTimeout = base::Seconds(2);
+
+// The most page text, in UTF-8 bytes, that leaves the page script's frame
+// answer. It equals the engine's fingerprint window (page_key/text_print.rs
+// MAX_TEXT_BYTES), so nothing past it could be read anyway.
+inline constexpr size_t kMaxPageTextBytes = 64 * 1024;
+
 using FrameAnswerCallback =
     base::OnceCallback<void(std::optional<base::DictValue>)>;
 
@@ -49,6 +58,10 @@ bool IsWebstorePage(const GURL& url);
 // http, https or file. An about:blank rich-text editor frame is one. Never
 // a Web Store page, by URL or by that origin.
 bool IsScriptableFrame(const content::RenderFrameHost& frame);
+
+// The `pageText` of a kPageText answer, cut to kMaxPageTextBytes on a
+// character boundary. Empty when `answer` is absent or has no string text.
+std::string BoundedPageText(const std::optional<base::DictValue>& answer);
 
 // Runs `which` in `frame`. Answers once, on a later task: the script's
 // object if it has `ok: true`, otherwise std::nullopt (no frame, a frame

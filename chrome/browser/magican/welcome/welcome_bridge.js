@@ -40,6 +40,7 @@ const setup = Object.freeze({
   continueStep: request => invoke('continueStep', request),
   enableReach: request => invoke('enableReach', request),
   readRegistrarZone: request => invoke('readRegistrarZone', request),
+  verifySecondaryProviderKey: request => invoke('verifySecondaryProviderKey', request),
   watch(setupId, after, onSnapshot, onReset) {
     let active = true;
     let timer;
@@ -179,9 +180,21 @@ const firstDrop = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    join: Object.freeze({
+      findEngine: () => invoke('findJoinEngine'),
+      checkApproval: () => invoke('checkJoinApproval'),
+    }),
     speech,
     voicePreview,
     firstDrop,
+    pairedSyncBinding: Object.freeze({
+      read: () => invoke('readPairedSyncOffer'),
+      confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
+      verifyCode: (offerId, code) => invoke('verifyPairedSyncCode', {offerId, code}),
+      applyBookmarks: (offerId, choice) =>
+        invoke('applyPairedBookmarks', {offerId, choice}),
+      restartSync: offerId => invoke('restartPairedSync', {offerId}),
+    }),
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
       const listener = addWebUiListener(

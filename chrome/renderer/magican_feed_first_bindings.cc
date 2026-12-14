@@ -178,6 +178,7 @@ void FeedFirstBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   }
   weak_factory_.InvalidateWeakPtrs();
   remote_.reset();
+  studio_reply_.reset();
   client_.reset();
   installed_ = false;
   context_.Reset(v8::Isolate::GetCurrent(), context);
@@ -213,6 +214,7 @@ void FeedFirstBindings::WillReleaseScriptContext(
       context_.Get(v8::Isolate::GetCurrent()) == context) {
     weak_factory_.InvalidateWeakPtrs();
     remote_.reset();
+    studio_reply_.reset();
     client_.reset();
     context_.Reset();
     installed_ = false;
@@ -394,6 +396,26 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   }
   *auth_retirement = auth;
   v8::Local<v8::Object> host_object = v8::Object::New(isolate);
+#if BUILDFLAG(IS_MAC)
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe") {
+    auto focus = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::FocusStudioReply, weak));
+    auto transfer = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::TransferStudioDraft, weak));
+    auto pick = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::PickStudioPreviewElement, weak));
+    if (focus.IsEmpty() || transfer.IsEmpty() || pick.IsEmpty() ||
+        !SetProperty(context, host_object, "focusBar", focus) ||
+        !SetProperty(context, host_object, "transferStudioDraft", transfer) ||
+        !SetProperty(context, host_object, "pickStudioPreviewElement", pick)) {
+      return false;
+    }
+  }
+#endif
   if (!SetProperty(context, host_object, "authRetirement", auth)) {
     return false;
   }
@@ -450,8 +472,39 @@ void FeedFirstBindings::Dispatch(const std::u16string& script) {
   render_frame()->ExecuteJavaScript(script);
 }
 
+bool FeedFirstBindings::EnsureStudioReplyRemote() {
+#if BUILDFLAG(IS_MAC)
+  if (!render_frame() || !render_frame()->GetWebFrame()) {
+    return false;
+  }
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/vibe") {
+    return false;
+  }
+  if (!studio_reply_.is_bound() || !studio_reply_.is_connected()) {
+    studio_reply_.reset();
+    render_frame()->GetBrowserInterfaceBroker().GetInterface(
+        studio_reply_.BindNewPipeAndPassReceiver());
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
 void FeedFirstBindings::Read(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
+  bool studio_reply_available = false;
+  if (EnsureStudioReplyRemote() &&
+      studio_reply_->Read(&studio_reply_available) && studio_reply_available) {
+    auto context = isolate->GetCurrentContext();
+    auto state = v8::Object::New(isolate);
+    if (SetProperty(context, state, "nativeComposer", v8::True(isolate)) &&
+        SetProperty(context, state, "studioDev", v8::True(isolate))) {
+      arguments->Return(state);
+      return;
+    }
+  }
   std::string json;
   if (!remote_.is_connected() || !remote_->Read(&json) || json.empty()) {
     arguments->Return(v8::Local<v8::Value>(v8::Null(isolate)));
@@ -559,6 +612,74 @@ void FeedFirstBindings::Retry(gin::Arguments* arguments) {
   }
   remote_->Retry(
       generation,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
+void FeedFirstBindings::FocusStudioReply(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->Focus(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  std::string text;
+  std::string context_json;
+  if (!arguments->GetNext(&text) || text.size() > 16384 ||
+      (arguments->Length() > 1 && !arguments->GetNext(&context_json)) ||
+      context_json.size() > 256 * 1024 || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->TransferDraft(
+      text, context_json,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
+void FeedFirstBindings::PickStudioPreviewElement(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  double x;
+  double y;
+  if (arguments->Length() != 2 || !arguments->GetNext(&x) ||
+      !arguments->GetNext(&y) || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->PickPreviewElement(
+      x, y,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                          weak_factory_.GetWeakPtr(),
@@ -684,8 +805,17 @@ void FeedFirstBindings::QueueEnqueue(gin::Arguments* arguments) {
           (scope->IsObject() &&
            ReadScopeFields(context, scope.As<v8::Object>(), &principal,
                            &workspace))) {
-        remote_->QueueEnqueue(kind, text, authority, present, principal,
-                              workspace, &accepted);
+        if (kind == "dev") {
+          std::string project;
+          if (present &&
+              ReadString(context, input, "devProjectId", &project, 256)) {
+            remote_->QueueEnqueueDev(text, project, authority, principal,
+                                     workspace, &accepted);
+          }
+        } else {
+          remote_->QueueEnqueue(kind, text, authority, present, principal,
+                                workspace, &accepted);
+        }
       }
     }
   }

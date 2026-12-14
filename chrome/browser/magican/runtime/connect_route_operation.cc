@@ -262,8 +262,10 @@ void ConnectRouteOperation::OnCloudflare(CloudflareStep step,
   auto* config = success ? reply->FindDictByDottedPath("result.config") : nullptr;
   auto* ingress = config ? config->FindList("ingress") : nullptr;
   const bool rewrite = step == CloudflareStep::kRead;
-  if (!ingress || !ConfigureConnectIngress(*ingress, settings_->host,
-                                           settings_->target_service, rewrite)) {
+  if (!ingress ||
+      !ConfigureConnectIngress(*ingress, settings_->host,
+                               settings_->target_service, rewrite,
+                               require_google_callback_)) {
     Finish(base::unexpected(rewrite
         ? "Cloudflare ingress is unavailable or the managed health, API and "
           "browser host routes are missing or shadowed. The public route was "
@@ -272,6 +274,7 @@ void ConnectRouteOperation::OnCloudflare(CloudflareStep step,
     return;
   }
   if (rewrite) {
+    require_google_callback_ = HasConnectGoogleCallback(*ingress, settings_->host);
     auto update =
         base::WriteJson(base::DictValue().Set("config", std::move(*config)));
     if (!update) {

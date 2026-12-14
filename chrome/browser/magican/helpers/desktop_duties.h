@@ -70,10 +70,19 @@ void PostAssistWatch(bool running, bool paused);
 // supervisor posts authenticated helper requests back to that sequence.
 using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
 using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
+enum class DesktopOrbTool { kAssist, kQuickAutomate };
+using OpenDesktopOrbTool = base::RepeatingCallback<bool(DesktopOrbTool)>;
 // open_live_work takes a selected work item ID, or an empty ID for the list.
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
-                          OpenDesktopPath open_live_work = {});
+                          OpenDesktopPath open_live_work = {},
+                          OpenDesktopOrbTool open_orb_tool = {});
+// A scoped notch completion is reflected by the browser-owned menu-bar item.
+using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
+void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
+void DispatchNotchCompletionBadge(const base::DictValue& request);
+// A direct menu-bar gesture retires queued completions as well as the badge.
+void RetireNotchCompletionBadge();
 void DispatchDesktopShellRequest(const base::DictValue& request);
 void DispatchDesktopAssistEvent(const Message& event, AssistRun run);
 
@@ -89,6 +98,10 @@ ScreenCaptureStager GetScreenCaptureStager();
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
+// A composer-owned, local-only region image. The caller pins its document and
+// posts the reply back to the UI sequence before consuming the preview.
+bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+                                 DesktopRouteCallback reply);
 bool DesktopScreenActionsAvailable();
 bool DesktopScreenActionAvailable(ScreenAction action);
 
@@ -156,6 +169,7 @@ struct DesktopRequest {
   std::optional<StagedBrowserAssist> browser_assist = std::nullopt;
   // Assist data is scoped. The supervisor checks this again before delivery.
   base::RepeatingCallback<bool()> authorize_data_reply = {};
+  base::RepeatingCallback<bool()> authorize_screen_capture = {};
 };
 
 using NotchEngineReader =
@@ -204,6 +218,9 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   bool NotchRevoked();
   // Performs an origin/session and owner-file check on the transport worker.
   NotchDeliveryFence PinNotchDelivery();
+  // Pins the current scope during its transient periodic recheck; delivery
+  // must still wait for NotchScopeReady() and recheck this fence on UI.
+  NotchDeliveryFence PinNotchBadgeDelivery();
   bool AuthorizeNotchDelivery();
   NotchEngineReader BeginNotchRead();
   void EndNotchRead();
@@ -218,6 +235,10 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::optional<base::DictValue> CurrentAssistProbe(
       std::string_view presentation);
   std::optional<base::DictValue> TakeAssistRequest(const Message& event);
+  // Coalesces pending native draft deltas and refuses stale presentations.
+  bool PublishAssistDraftDelta(std::string_view presentation,
+                               std::string_view chat_turn_id,
+                               std::string_view delta);
   void FinishAssistRequest(std::string_view presentation);
   void DismissAssist(std::string_view presentation);
 
@@ -238,6 +259,7 @@ class DesktopDutyQueue : public base::RefCountedThreadSafe<DesktopDutyQueue> {
   std::string assist_presentation_ GUARDED_BY(lock_);
   std::optional<base::DictValue> assist_probe_ GUARDED_BY(lock_);
   bool assist_busy_ GUARDED_BY(lock_) = false;
+  size_t assist_delta_bytes_ GUARDED_BY(lock_) = 0;
   std::optional<OrbTrayStatus> orb_tray_status_ GUARDED_BY(lock_);
   bool screen_busy_ GUARDED_BY(lock_) = false;
   bool local_screen_capture_ready_ GUARDED_BY(lock_) = false;

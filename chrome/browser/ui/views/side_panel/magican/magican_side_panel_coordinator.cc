@@ -51,6 +51,7 @@
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -95,7 +96,7 @@ namespace {
 constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
-constexpr char kThreadPath[] = "/thread";
+constexpr std::string_view kThreadPath = magican::kMagicanThreadPath;
 
 bool IsLeftLoomFocusRef(std::string_view ref) {
   return ref == "focus-left-loom" || ref == "focus-left-loom-again";
@@ -106,7 +107,6 @@ bool IsRightPanelLoom(const GURL& url) {
 }
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
-static_assert(magican::kMagicanThreadPath == std::string_view(kThreadPath));
 
 bool ThreadBindingEnabled() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -116,13 +116,8 @@ bool ThreadBindingEnabled() {
 #endif
 }
 
-bool PackagedFloorOwnsChat(const GURL& ui_origin) {
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  return chrome::IsPackagedMagicanUiUrl(ui_origin) &&
-         base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar);
-#else
-  return false;
-#endif
+bool IsPanelSearchRoute(const GURL& url) {
+  return url.path() == "/search" || url.path() == "/search/";
 }
 
 bool IsBindTicketPath(std::string_view path) {
@@ -345,10 +340,14 @@ bool MagicanSidePanelCoordinator::IsAllowedNavigationUrl(const GURL& ui_origin,
 bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& ui_origin,
     const GURL& url,
-    bool allow_offline_ui,
-    bool allow_captured_thread) {
-  if (!allow_captured_thread && PackagedFloorOwnsChat(ui_origin) &&
-      (url.path() == kThreadPath || url.path() == "/thread/")) {
+    bool allow_offline_ui) {
+  const std::string_view path = url.path();
+  if (path == "/thread" || path == "/thread/" ||
+      (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+       (path == kThreadPath || path == "/side-panel/thread/"))) {
+    return false;
+  }
+  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -513,6 +512,7 @@ struct MagicanSidePanelCoordinator::DeliveredThreadAction {
   content::WeakDocumentPtr panel_document;
   scoped_refptr<RetainedThreadCapture> capture;
   std::optional<tab_groups::TabGroupPurpose> purpose;
+  bool purpose_applied = false;
   base::ScopedClosureRunner live_work;
   bool floor = false;
 };
@@ -563,6 +563,12 @@ MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
 bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
+  if (handle.IsInPrimaryMainFrame() &&
+      HandleRetiredPanelSearch(handle.GetWebContents(), handle.GetURL(),
+                               handle.IsRendererInitiated() &&
+                                   handle.HasUserGesture())) {
+    return false;
+  }
   const GURL& url = handle.GetURL();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const bool from_ear =
@@ -595,23 +601,9 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     return false;
   }
 #endif
-  bool allow_captured_thread = false;
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (UsesFloorChat() && handle.IsInPrimaryMainFrame() &&
-      url.path() == kThreadPath) {
-    // Only a browser-initiated navigation can spend the pending fallback.
-    // Once committed, allow the same document to update its fragment.
-    auto* frame = handle.GetWebContents()->GetPrimaryMainFrame();
-    allow_captured_thread =
-        handle.IsSameDocument()
-            ? frame && IsThreadDocument(*frame)
-            : !handle.IsRendererInitiated() && CanOpenCapturedAskFallback();
-  }
-#endif
   if (IsAllowedPanelNavigationUrl(
           GetUiOrigin(), url,
-          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3),
-          allow_captured_thread)) {
+          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3))) {
     return true;
   }
   if ((handle.IsInPrimaryMainFrame() || handle.IsInPrerenderedMainFrame()) &&
@@ -704,6 +696,9 @@ void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
 content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     content::WebContents* source,
     const content::OpenURLParams& params) {
+  if (HandleRetiredPanelSearch(source, params.url, params.user_gesture)) {
+    return nullptr;
+  }
   if (params.disposition == WindowOpenDisposition::kCurrentTab &&
       IsAllowedPanelNavigationUrl(
           GetUiOrigin(), params.url,
@@ -776,12 +771,7 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       IsAllowedNavigationUrl(GetUiOrigin(), navigation_handle->GetURL());
   const bool failed = !navigation_handle->HasCommitted() ||
                       navigation_handle->IsErrorPage();
-  const bool recovery = CanOpenCapturedAskFallback() && UsesFloorChat();
-  const bool its_recovery_navigation =
-      ask_fallback_navigation_ == navigation_handle->GetNavigationId();
-  if (!navigation_handle->IsSameDocument() && !offered_floor_ask_ &&
-      (!recovery || its_recovery_navigation) &&
-      (failed || (its_recovery_navigation && !committed_thread))) {
+  if (!navigation_handle->IsSameDocument() && !offered_floor_ask_ && failed) {
     ClearPendingCapturedAsk();
   }
   if (pending_thread_action_ &&
@@ -817,11 +807,11 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
       }
       if (!ear_status_subscription_) {
         ear_status_subscription_ = service->AddListener(base::BindRepeating(
-            &MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus,
+            &MagicanSidePanelCoordinator::PublishPackagedPanelState,
             weak_factory_.GetWeakPtr()));
       }
-      PublishEverydayMagicEarStatus();
     }
+    PublishPackagedPanelState();
   }
   if (ThreadBindingEnabled() && navigation_handle->HasCommitted()) {
     UpdateThreadDocument(*navigation_handle);
@@ -932,7 +922,7 @@ GURL MagicanSidePanelCoordinator::GetUiOrigin() {
 
 // static
 bool MagicanSidePanelCoordinator::UsesFloorChat() {
-  return PackagedFloorOwnsChat(GetUiOrigin());
+  return chrome::PackagedMagicanFloorOwnsChat(GetUiOrigin());
 }
 
 GURL MagicanSidePanelCoordinator::LoomUrl() const {
@@ -1009,21 +999,49 @@ bool MagicanSidePanelCoordinator::CloseLoom() {
   return true;
 }
 
+bool MagicanSidePanelCoordinator::HandleRetiredPanelSearch(
+    content::WebContents* source, const GURL& target, bool user_gesture) {
+  if (!UsesFloorChat() || !IsPanelSearchRoute(target) ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
+    return false;
+  }
+  auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+  if (user_gesture && source == web_contents() && frame && frame->IsActive() &&
+      !frame->IsErrorDocument() &&
+      IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(
+            &MagicanSidePanelCoordinator::OpenSearchFromCurrentPanel,
+            weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
+  }
+  return true;
+}
+
+void MagicanSidePanelCoordinator::OpenSearchFromCurrentPanel(
+    content::WeakDocumentPtr document) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* panel = SidePanelUI::From(browser_);
+  if (!frame || !frame->IsActive() || !web_contents() ||
+      frame != web_contents()->GetPrimaryMainFrame() ||
+      !panel || !panel->IsSidePanelEntryShowing(
+                    SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return;
+  }
+  ShowConversationSearch();
+}
+
 void MagicanSidePanelCoordinator::ShowConversationSearch() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
       view && view->FocusComposerCommand()) {
     return;
   }
-  if (chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) &&
-      base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) {
-    // Keep search reachable while the floor is loading or hidden without
-    // reopening the old right-panel workspace palette.
-    NavigateParams params(browser_, chrome::PublicMagicanAppUrl(SearchUrl()),
-                          ui::PAGE_TRANSITION_LINK);
-    params.disposition = WindowOpenDisposition::kNewForegroundTab;
-    params.user_gesture = true;
-    ::Navigate(&params);
+  if (UsesFloorChat()) {
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(
+          ToastParams(ToastId::kMagicanCommandSearchUnavailable));
+    }
     return;
   }
 #endif
@@ -1036,7 +1054,7 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
+void MagicanSidePanelCoordinator::PublishPackagedPanelState() {
   auto* contents = web_contents();
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   auto* profile = browser_->GetProfile();
@@ -1054,9 +1072,14 @@ void MagicanSidePanelCoordinator::PublishEverydayMagicEarStatus() {
   const bool enabled = service && magican::everyday_magic::IsEnabled(profile);
   const std::string count =
       base::NumberToString(enabled ? service->EarUnread() : 0);
-  std::string attributes = "root.dataset.emEarAvailable = '" +
-                           std::string(enabled ? "true" : "false") +
-                           "'; root.dataset.emEarUnread = '" + count + "';";
+  // Use the same policy as the panel navigation throttle. Chat routes
+  // remain available to the legacy panel when the floor is switched off.
+  std::string attributes =
+      "root.dataset.floorOwnsChat = '" +
+      std::string(UsesFloorChat() ? "true" : "false") +
+      "'; root.dataset.emEarAvailable = '" +
+      std::string(enabled ? "true" : "false") +
+      "'; root.dataset.emEarUnread = '" + count + "';";
   if (ear && service) {
     attributes +=
         "root.dataset.emSelectionLoudness = '" +
@@ -1219,10 +1242,7 @@ GURL MagicanSidePanelCoordinator::CommittedPanelUrlForTesting() const {
 GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
     std::string_view fragment) const {
   GURL::Replacements replacements;
-  bool use_thread = ThreadBindingEnabled() && !UsesFloorChat();
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  use_thread = use_thread || CanOpenCapturedAskFallback();
-#endif
+  const bool use_thread = ThreadBindingEnabled() && !UsesFloorChat();
   replacements.SetPathStr(magican::MagicanPanelDocumentPath(use_thread));
   replacements.SetRefStr(fragment);
   return GetUiOrigin().ReplaceComponents(replacements);
@@ -1386,9 +1406,11 @@ void MagicanSidePanelCoordinator::HandleBindTicketRequest(
       navigation_handle->GetInitiatorOrigin();
   std::string ticket;
   int tab_id = 0;
-  bool admitted_path = true;
+  // The packaged floor owns page attachment. A stale side-panel request
+  // still receives the denial for its nonce, without minting a Bind ticket.
+  bool admitted_path = !UsesFloorChat();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (navigation_handle->GetURL().path() == kThreadPath) {
+  if (admitted_path && navigation_handle->GetURL().path() == kThreadPath) {
     admitted_path = IsThreadPanelShowing() && IsThreadDocument(*frame);
   }
 #endif
@@ -1582,14 +1604,14 @@ void MagicanSidePanelCoordinator::BindThreadBinding(
 }
 
 bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
-  return thread_panel_open_;
+  return !UsesFloorChat() && thread_panel_open_;
 }
 
 bool MagicanSidePanelCoordinator::IsThreadDocument(
     content::RenderFrameHost& frame) const {
   const GURL& url = frame.GetLastCommittedURL();
-  return ThreadBindingEnabled() && IsSupported(browser_->GetProfile()) &&
-         frame.IsActive() &&
+  return !UsesFloorChat() && ThreadBindingEnabled() &&
+         IsSupported(browser_->GetProfile()) && frame.IsActive() &&
          frame.IsInPrimaryMainFrame() && !frame.GetParentOrOuterDocument() &&
          thread_document_.AsRenderFrameHostIfValid() == &frame &&
          web_contents() == content::WebContents::FromRenderFrameHost(&frame) &&
@@ -1626,7 +1648,8 @@ void MagicanSidePanelCoordinator::CancelOmniboxThreadEdit() {
 
 bool MagicanSidePanelCoordinator::SubmitOmniboxThreadAction(
     std::string prompt) {
-  if (!omnibox_thread_draft_ || !SidePanelUI::From(browser_) ||
+  if (UsesFloorChat() || !omnibox_thread_draft_ ||
+      !SidePanelUI::From(browser_) ||
       !omnibox_thread_draft_->state.Submit(std::move(prompt))) {
     return false;
   }
@@ -1636,7 +1659,8 @@ bool MagicanSidePanelCoordinator::SubmitOmniboxThreadAction(
 }
 
 bool MagicanSidePanelCoordinator::HasAvailableThreadAction() const {
-  return pending_thread_action_ && pending_thread_action_->state.available();
+  return !UsesFloorChat() && pending_thread_action_ &&
+         pending_thread_action_->state.available();
 }
 
 void MagicanSidePanelCoordinator::OnOmniboxThreadCapture(
@@ -1901,9 +1925,7 @@ void MagicanSidePanelCoordinator::ApplyThreadPurpose(
     return;
   }
   if (!delivered.purpose) {
-    magican::purposes::AssignPurposeToTab(
-        *tab, delivered.capture->data->source_navigation_id(), purpose);
-    delivered.purpose = std::move(purpose);
+    delivered.purpose = purpose;
   }
   if (live && !delivered.live_work) {
     delivered.live_work =
@@ -1911,6 +1933,18 @@ void MagicanSidePanelCoordinator::ApplyThreadPurpose(
   } else if (!live) {
     delivered.live_work.RunAndReset();
   }
+  if (!delivered.purpose_applied) {
+    // Keep the authenticated purpose ID pinned even if group storage or
+    // editability declined this update. A later report can retry that ID.
+    const bool applied = magican::purposes::AssignPurposeToTab(
+        *tab, delivered.capture->data->source_navigation_id(), purpose);
+    // Assigning a group may notify observers synchronously.
+    const auto updated = delivered_thread_actions_.find(action_generation);
+    if (updated != delivered_thread_actions_.end()) {
+      updated->second->purpose_applied = applied;
+    }
+  }
+
 }
 
 chrome::mojom::ThreadBindingUpdatePtr
@@ -1968,11 +2002,11 @@ void MagicanSidePanelCoordinator::ClearThreadBindings() {
 }
 
 void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
+  // An explicitly opened tool is never a Thread conversation on the floor.
+  if (UsesFloorChat()) {
+    return;
+  }
   thread_panel_open_ = true;
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::ResetCachedThreadToTools,
-                     weak_factory_.GetWeakPtr()));
   switch (entry->last_open_trigger().value_or(SidePanelOpenTrigger::kUnknown)) {
     case SidePanelOpenTrigger::kToolbarButton:
     case SidePanelOpenTrigger::kPinnedEntryToolbarButton:
@@ -1992,39 +2026,18 @@ void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
   NotifyThreadBindingChanged();
 }
 
-void MagicanSidePanelCoordinator::ResetCachedThreadToTools() {
-  auto* contents = web_contents();
-  if (!contents || !UsesFloorChat() || CanOpenCapturedAskFallback()) {
-    return;
-  }
-  const auto* pending = contents->GetController().GetPendingEntry();
-  const auto& current = pending ? pending->GetURL()
-                                : contents->GetLastCommittedURL();
-  if (current.path() != kThreadPath ||
-      !IsAllowedNavigationUrl(GetUiOrigin(), current)) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(
-      BuildSidePanelUrl(CurrentTabFragment()));
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
-}
-
 void MagicanSidePanelCoordinator::OnEntryWillHide(
     SidePanelEntry* entry, SidePanelEntryHideReason reason) {
   explicit_ear_open_ = false;
   thread_panel_open_ = false;
   ClearThreadBindings();
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::ResetCachedThreadToTools,
-                     weak_factory_.GetWeakPtr()));
 }
 
 void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry* entry) {
-  thread_panel_open_ = true;
-  NotifyThreadBindingChanged();
+  if (!UsesFloorChat()) {
+    thread_panel_open_ = true;
+    NotifyThreadBindingChanged();
+  }
 }
 
 void MagicanSidePanelCoordinator::DidStartNavigation(
@@ -2042,14 +2055,9 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
         !navigation->IsSameDocument() &&
         navigation->GetURL().path() == kThreadPath &&
         IsAllowedNavigationUrl(GetUiOrigin(), navigation->GetURL());
-    const bool opening_captured_ask =
-        UsesFloorChat() && opening_thread &&
-        !navigation->IsRendererInitiated() && CanOpenCapturedAskFallback();
-    if (opening_captured_ask) {
-      ask_fallback_navigation_ = navigation->GetNavigationId();
-    } else if (!offered_floor_ask_ &&
-               (thread_document_.AsRenderFrameHostIfValid() ||
-                !opening_thread)) {
+    if (!offered_floor_ask_ &&
+        (thread_document_.AsRenderFrameHostIfValid() ||
+         !opening_thread)) {
       ClearPendingCapturedAsk();
     }
     std::erase_if(delivered_thread_actions_,
@@ -2181,10 +2189,17 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
-  // A still-current capture can go to the existing recovery panel until the
-  // floor can preserve it on refusal. A floor claim already spends the record.
   if (accepted || !CanOpenCapturedAskFallback()) {
     ClearPendingCapturedAsk();
+    return;
+  }
+  if (UsesFloorChat()) {
+    // The packaged browser has one Ask recipient. Refusal stays visible
+    // without switching surfaces or transferring the captured page.
+    ClearPendingCapturedAsk();
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+    }
     return;
   }
   thread_bindings_.insert_or_assign(
@@ -2221,6 +2236,5 @@ void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
   pending_ask_capture_.reset();
   pending_ask_request_.reset();
   offered_floor_ask_.reset();
-  ask_fallback_navigation_.reset();
 }
 #endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

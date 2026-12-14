@@ -37,6 +37,10 @@ std::unique_ptr<FetchTransport> CreateUrlSessionTransport(bool direct);
 // The contextual-writing service may wait for a model response. Keep the
 // ordinary credential broker budget unchanged.
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForAssist();
+// Assist SSE transport. Chunks are delivered on the URLSession delegate
+// sequence; returning false cancels the request.
+std::unique_ptr<StreamingFetchTransport>
+CreateUrlSessionStreamingTransportForAssist();
 // Catalog reads fail closed at Desktop's 1500 ms. The model wait stays on
 // CreateUrlSessionTransportForAssist.
 std::unique_ptr<FetchTransport> CreateUrlSessionTransportForBudget(

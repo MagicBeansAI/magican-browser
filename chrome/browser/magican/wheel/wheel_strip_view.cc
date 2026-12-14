@@ -8,17 +8,21 @@
 #include <utility>
 
 #include "base/strings/utf_string_conversions.h"
+#include "base/trace_event/trace_event.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/viz/common/frame_timing_details.h"
 #include "third_party/skia/include/core/SkColor.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_id.h"
 #include "ui/color/color_provider.h"
+#include "ui/compositor/compositor.h"
 #include "ui/compositor/layer.h"
+#include "ui/events/event.h"
 #include "ui/gfx/animation/tween.h"
 #include "ui/gfx/canvas.h"
 #include "ui/gfx/geometry/insets.h"
@@ -91,10 +95,36 @@ class WheelStripView::PositionView : public views::LabelButton {
  public:
   explicit PositionView(PressedCallback callback)
       : views::LabelButton(std::move(callback)), settle_(this) {
+    UseWheelHandoffClock(settle_);
     SetBorder(
         views::CreateEmptyBorder(gfx::Insets::TLBR(0, kTrackWidth + 8, 0, 4)));
     SetVisible(false);
     SetAction({}, false, {});
+  }
+
+  bool OnMousePressed(const ui::MouseEvent& event) override {
+    NotePress(event.time_stamp());
+    return views::LabelButton::OnMousePressed(event);
+  }
+
+  void OnMouseReleased(const ui::MouseEvent& event) override {
+    pending_press_.reset();
+    views::LabelButton::OnMouseReleased(event);
+  }
+
+  void OnMouseCaptureLost() override {
+    pending_press_.reset();
+    views::LabelButton::OnMouseCaptureLost();
+  }
+
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
+    NotePress(event.time_stamp());
+    return views::LabelButton::OnKeyPressed(event);
+  }
+
+  bool OnKeyReleased(const ui::KeyEvent& event) override {
+    pending_press_.reset();
+    return views::LabelButton::OnKeyReleased(event);
   }
 
   void SetAction(std::u16string label,
@@ -186,6 +216,42 @@ class WheelStripView::PositionView : public views::LabelButton {
  private:
   static constexpr int kTrackWidth = 40;
 
+  void NotePress(base::TimeTicks at) {
+    if (GetEnabled() && !pending_press_) {
+      pending_press_ = at.is_null() ? base::TimeTicks::Now() : at;
+    }
+  }
+
+  // Record only after the pressed knob was painted, and only when a compositor
+  // reports a successful presentation. This is not an action completion time.
+  void TracePresentedPress() {
+    if (!pending_press_ || GetState() != STATE_PRESSED) {
+      return;
+    }
+    auto* widget = GetWidget();
+    auto* compositor = widget ? widget->GetCompositor() : nullptr;
+    if (!compositor) {
+      pending_press_.reset();
+      return;
+    }
+    const base::TimeTicks at = *pending_press_;
+    pending_press_.reset();
+    compositor->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
+        [](base::TimeTicks start, const viz::FrameTimingDetails& frame) {
+          const auto presented = frame.presentation_feedback.timestamp;
+          if (presented < start) {
+            return;
+          }
+          const auto latency = presented - start;
+          TRACE_EVENT_INSTANT("ui", "Magican.WheelPressPresented",
+                              "latency_us", latency.InMicroseconds(),
+                              "within_ack_deadline",
+                              latency <= motion::kDeadlineAck);
+        },
+        at));
+  }
+
+
   void FinishPosition() {
     displayed_position_ = target_position_;
     painted_driver_ = driver_;
@@ -214,8 +280,10 @@ class WheelStripView::PositionView : public views::LabelButton {
     const float center_x = gfx::Tween::FloatValueBetween(
         displayed_position_, track_x + kInset, track_x + kTrackWidth - kInset);
     canvas->DrawCircle(gfx::PointF(center_x, center_y), radius, flags);
+    TracePresentedPress();
   }
 
+  std::optional<base::TimeTicks> pending_press_;
   std::optional<WheelDriver> driver_;
   std::optional<WheelDriver> painted_driver_;
   float displayed_position_ = 0.5f;
@@ -230,6 +298,7 @@ END_METADATA
 WheelStripView::WheelStripView(ActionCallback action)
     : action_(std::move(action)), handover_(this), settle_(this) {
   SetID(kWheelStripViewId);
+  UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
   SetPaintToLayer();
   layer()->SetFillsBoundsOpaquely(false);
@@ -329,6 +398,10 @@ std::u16string WheelStripView::ActionLabel() const {
       return u"Resume";
     case WheelStripAction::kReview:
       return u"Review";
+    case WheelStripAction::kOpenReview:
+      return u"Open approval";
+    case WheelStripAction::kOpenRuns:
+      return u"Show in Runs";
     case WheelStripAction::kNone:
       return std::u16string();
   }

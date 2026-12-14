@@ -64,6 +64,12 @@ found in the LICENSE file.
     <variant name="LinkCopied" summary="link copied"/>
     <variant name="LinkToHighlightCopied" summary="link to highlight"/>
     <variant name="MagicanTabsClosed" summary="Magican tabs closed"/>
+    <variant name="MagicanAskUnavailable"
+        summary="Magican could not open Ask in its browser composer."/>
+    <variant name="MagicanCommandSearchUnavailable"
+        summary="Magican could not open workspace command search in the browser bar."/>
+    <variant name="MagicanFreshWorkspaceSignIns"
+        summary="fresh workspace sign-in set on this Mac"/>
     <variant name="MagicanTabsUndoUnavailable"
         summary="Magican tabs Undo unavailable"/>
     <variant name="MultistepFilterSuggestion" summary="filter suggestion"/>

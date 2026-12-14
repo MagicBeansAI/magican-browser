@@ -5,7 +5,10 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_VIBEDEV_TAB_HISTORY_H_
 
+#include <optional>
 #include <string_view>
+
+#include "ui/gfx/geometry/point.h"
 
 class GURL;
 
@@ -20,6 +23,16 @@ class WorkspaceWindowSession;
 
 bool IsVibeDevProjectUrl(const GURL& url, std::string_view project);
 GURL VibeDevProjectUrl(std::string_view project, std::string_view task);
+// Apply the verified task and an optional explicit landing to a Studio URL.
+GURL VibeDevStudioDestination(const GURL& studio,
+                              std::string_view task,
+                              bool show_preview,
+                              std::string_view diff_request_id = {});
+// Start from verified selectors so a previous tab URL cannot supply the
+// project, task, drawer or nonce for an explicit terminal landing.
+GURL VibeDevTerminalDestination(std::string_view project,
+                                std::string_view task,
+                                std::string_view terminal_thread);
 
 // Call after the engine has verified the project in this workspace.
 void BindVerifiedVibeDevTab(content::WebContents& contents,
@@ -28,7 +41,8 @@ void BindVerifiedVibeDevTab(content::WebContents& contents,
 
 // Called for the exact navigation returned by a docked Go command.
 void TrackVibeDevGo(content::NavigationHandle& navigation,
-                    const WorkspaceWindowSession& session);
+                    const WorkspaceWindowSession& session,
+                    std::optional<gfx::Point> mode_pill);
 
 // A verified marker can survive an in-progress Go navigation.
 bool IsVerifiedVibeDevTab(content::WebContents& contents,
@@ -44,7 +58,10 @@ bool IsVibeDevGoExcursion(content::WebContents& contents,
 bool ReturnToVerifiedVibeDevTab(content::WebContents& contents,
                                 const WorkspaceWindowSession& session,
                                 std::string_view project,
-                                std::string_view task);
+                                std::string_view task,
+                                bool show_preview = false,
+                                std::string_view diff_request_id = {},
+                                std::string_view terminal_thread = {});
 
 }  // namespace magican::startup
 

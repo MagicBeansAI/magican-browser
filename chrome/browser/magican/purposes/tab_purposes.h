@@ -9,7 +9,10 @@
 #include <optional>
 #include <string>
 
+#include "base/callback_list.h"
+#include "base/functional/callback_forward.h"
 #include "base/functional/callback_helpers.h"
+#include "chrome/browser/magican/wheel/wheel_state.h"
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 
 class Profile;
@@ -31,6 +34,22 @@ std::optional<tab_groups::TabGroupPurpose> PurposeForTab(
 std::optional<tab_groups::TabGroupPurpose> SavedPurposeForGroup(
     TabStripModel& strip,
     const tab_groups::TabGroupId& group);
+
+// The chip a Magican tab row shows for its purpose (tabs-two-kinds.html,
+// "Which tab is whose"): Teach for a Lesson, Thread for a Thread. Do, Loose,
+// borrowed tabs have none. The label comes from a saved group purpose or a
+// live Teach presenter that opened the tab itself.
+std::optional<wheel::TabPurposeLabel> PurposeLabelForTab(
+    tabs::TabInterface& tab);
+
+// An engine-created presenter tab has an ephemeral lesson purpose even
+// when its isolated Stage page is in a standalone window without a group.
+void RegisterTeachStageTab(content::WebContents& contents,
+                           tab_groups::TabGroupPurpose purpose,
+                           base::RepeatingCallback<bool()> still_presenting);
+void RefreshTeachStagePurpose(content::WebContents& contents);
+base::CallbackListSubscription ObserveTeachStagePurpose(
+    base::RepeatingCallback<void(content::WebContents&)> callback);
 
 // The native caller has correlated a successful acknowledgment with the
 // pending action, source tab, and validated engine/workspace. Use its

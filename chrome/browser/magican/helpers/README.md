@@ -79,7 +79,7 @@ with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 | Label | Signed document | Native window |
 |---|---|---|
 | `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
-| `draw-overlay` | `/draw-overlay` | Level 102, click-through unless the Tutor lease has a blackboard |
+| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card or visible depth controls |
 | `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
 | `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
 | `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
@@ -388,3 +388,5 @@ Open is missing, the Orb asks the person to check the browser.
 Attention owns approval and form submission. Dismiss applies to the
 notch display, and the run drawer opens the selected item in Live work.
 The signed Orb bounds the drawer height and widens for a hovered run label.
+
+The Orb publishes a completion badge only after its existing scoped, observed run completion has finished the notch presentation. The browser checks the live notch lease and pinned scope again before updating its menu-bar item. A cross-process monotonic presentation-start fence rejects a badge emitted after a menu click for an older visible completion. A short in-flight periodic scope check holds the already pinned signal briefly; a changed scope, newer signal, or retired lease discards it. The badge clears after a successful Runs open, a scope reset, helper teardown, or a menu-bar click; pending approvals keep their existing priority.

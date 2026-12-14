@@ -144,6 +144,15 @@ TEST(MagicanFramePalette, NativeFrameRolesReserveDriverHues) {
   }
 }
 
+TEST(MagicanFramePalette, SorbetPaletteMarkUsesAccentSecondaryAndChrome) {
+  const auto* sorbet = FindFramePalette("sorbet");
+  ASSERT_TRUE(sorbet);
+  EXPECT_EQ(sorbet->accent, SkColorSetRGB(0xe8, 0x50, 0x5f));
+  EXPECT_EQ(sorbet->secondary, SkColorSetRGB(0x7a, 0x5c, 0xf0));
+  EXPECT_EQ(sorbet->surface, SkColorSetRGB(0xff, 0xf4, 0xec));
+  EXPECT_EQ(sorbet->text, SkColorSetRGB(0x2b, 0x22, 0x30));
+}
+
 TEST(MagicanFramePalette, StrongThemesKeepTheirPaperAndAccent) {
   const auto* mixtape = FindFramePalette("mixtape");
   const auto* longhand = FindFramePalette("longhand");

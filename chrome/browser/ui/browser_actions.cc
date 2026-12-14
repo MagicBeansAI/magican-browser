@@ -61,6 +61,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/web_applications/web_app_launch_utils.h"
 #include "chrome/common/magican_features.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/saved_tab_groups/public/tab_group_sync_service.h"
@@ -866,13 +867,19 @@ void BrowserActions::InitializeSidePanelActions() {
   if (profile->IsRegularProfile() &&
       base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation)) {
-    // The Thread toggle (design: Study 4 scene 03). Pinned by default under
-    // kMagicanPhase3 (toolbar_pref_names.cc). Use the app's full-color mark.
+    const bool floor_owns_chat =
+        chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin());
+    const int title = floor_owns_chat ? IDS_MAGICAN_TOOLS_PANEL_TITLE
+                                      : IDS_MAGICAN_THREAD_TITLE;
+    const int tooltip = floor_owns_chat ? IDS_MAGICAN_TOOLS_PANEL_TOOLTIP
+                                        : IDS_MAGICAN_THREAD_TOOLTIP;
     root_action_item_->AddChild(
-        SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_THREAD_TITLE,
-                        IDS_MAGICAN_THREAD_TOOLTIP, magican::MakeFrameBrandMark(),
+        SidePanelAction(SidePanelEntryId::kMagican, title, tooltip,
+                        magican::MakeFrameBrandMark(),
                         kActionSidePanelShowMagican, bwi,
-                        /*is_pinnable=*/true)
+                        /*is_pinnable=*/!floor_owns_chat)
+            .SetVisible(!floor_owns_chat)
+            .SetEnabled(!floor_owns_chat)
             .Build());
   }
 }

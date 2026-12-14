@@ -9,10 +9,19 @@ module chrome.mojom;
 // validated Magician UI origin. SetTheme accepts only baked theme ids.
 // PublishAppearance carries the computed token snapshot and the saved
 // motion level to the desktop helper. It does not change the frame theme.
+// The active regular tab owns Ambient in its browser window, including in a
+// split. Visibility and Battery Saver can pause the owner's ambient layer.
+enum MagicanAmbientState {
+  kInactive,
+  kPaused,
+  kRunning,
+};
+
 interface MagicanThemeObserver {
   OnPreferenceChanged();
   OnPreviewChanged(string theme_id);
   OnLookChanged(string look);
+  OnAmbientStateChanged(MagicanAmbientState state);
 };
 
 interface MagicanTheme {
@@ -30,6 +39,6 @@ interface MagicanTheme {
   ApplyPickerTheme(string theme_id, string auto_family) => (bool saved);
   ClosePicker();
   ReportPickerHeight(int32 height);
-  // Only an admitted Settings document with transient activation can save.
+  // Settings or the theme picker popover can save, with transient activation.
   SetLook(string look) => (bool saved);
 };

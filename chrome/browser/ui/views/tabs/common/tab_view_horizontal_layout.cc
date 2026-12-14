@@ -236,9 +236,12 @@ views::ProposedLayout TabViewHorizontalLayout::CalculateProposedLayout(
       // Allow the title to overlay the close button's empty border padding.
       title_right = close_x;
     }
-    // The wheel chip takes the title's end, or the tab paints a dot instead.
-    if (!tab || !tab->IsMagicanOwned() ||
-        (TabView().data().live_media_capture && !TabView().data().wheel_driver) ||
+    // The horizontal strip keeps only the Needs you chip, so titles stay
+    // readable (tabs-two-kinds.html). REC keeps its slot when nothing drives.
+    // Other drivers paint the compact dot; the ring and outline carry the
+    // rest, and a purpose is named only in the vertical row.
+    if ((TabView().data().ShowsRec() &&
+         !TabView().data().wheel_driver) ||
         TabView().data().wheel_driver ==
             magican::wheel::WheelDriver::kNeedsYou) {
       wheel_chip_bounds = TabView().wheel_chip_->PlaceAfterTitle(

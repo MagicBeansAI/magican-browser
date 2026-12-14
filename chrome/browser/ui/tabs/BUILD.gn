@@ -800,7 +800,10 @@ if (!is_android) {
     }
 
     if (is_mac || is_linux) {
-      deps += [ "//chrome/browser/magican/everyday_magic" ]
+      deps += [
+        "//chrome/browser/magican/everyday_magic",
+        "//chrome/browser/magican/purposes",
+      ]
     }
 
     if (is_win || is_mac || is_linux || is_chromeos) {
@@ -1041,6 +1044,12 @@ if (!is_android) {
       "//ui/events:events_base",
       "//url",
     ]
+    if (is_mac || is_linux) {
+      deps += [
+        "//chrome/browser/magican/purposes",
+        "//components/split_tabs",
+      ]
+    }
   }
 
   source_set("interactive_ui_tests") {

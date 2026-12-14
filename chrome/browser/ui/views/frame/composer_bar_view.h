@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -38,9 +39,13 @@ class ComposerBarView : public views::WebView,
                   base::RepeatingClosure toolbar_changed);
   ~ComposerBarView() override;
 
+  void SetDisplayedRunPublisher(
+      base::RepeatingCallback<void(const std::string&)> publish);
+
   void Load();
   bool SendFocus(mojom::ComposerFocusReason reason);
   bool SendGlance(uint32_t idea);
+  void SetRunsAttention(bool active);
   bool is_go() const { return mode_ == mojom::ComposerMode::kGo; }
   bool shows_identity_above() const {
     return mode_ == mojom::ComposerMode::kDo ||

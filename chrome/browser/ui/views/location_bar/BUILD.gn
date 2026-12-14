@@ -29,6 +29,7 @@ source_set("location_bar") {
       "location_bar_view.h",
       "location_icon_state_helper.h",
       "location_icon_view.h",
+      "magican_link_view.h",
       "omnibox_chip_button.h",
       "omnibox_chip_theme.h",
       "omnibox_popup_file_selector.h",
@@ -122,6 +123,7 @@ source_set("impl") {
         "//chrome/app:generated_resources_grit",
         "//chrome/browser/magican/composer",
         "//chrome/browser/magican/drop_lite",
+        "//chrome/browser/magican/menus",
         "//chrome/browser/ui:browser_commands",
         "//chrome/browser/ui/actions:actions_headers",
         "//chrome/browser/ui/tabs:tab_strip",
@@ -141,6 +143,8 @@ source_set("impl") {
 
     if (is_mac) {
       deps += [
+        "//chrome/browser/magican/startup",
+        "//chrome/browser/magican/thread_binding",
         "//chrome/common",
         "//chrome/common:magican_features",
       ]
@@ -151,7 +155,9 @@ source_set("impl") {
       "//chrome/browser/ui/navigator",
       "//chrome/browser/ui/views/side_panel",
       "//chrome/common:magican_ui_origin",
+      "//components/url_formatter",
       "//components/vector_icons",
+      "//net",
       "//ui/views/controls/webview",
       "//chrome/app/vector_icons",
       "//chrome/browser:primitives",
@@ -165,6 +171,7 @@ source_set("impl") {
       "//chrome/browser/glic",
       "//chrome/browser/history_embeddings",
       "//chrome/browser/magican/common:no_ai_tab",
+      "//chrome/browser/magican/menus",
       "//chrome/browser/page_info",
       "//chrome/browser/search_engines",
       "//chrome/browser/sharing_hub",
@@ -331,6 +338,9 @@ source_set("browser_tests") {
     "zoom_bubble_view_browsertest.cc",
   ]
   deps = [
+    "//chrome/browser/magican/theme:palette",
+    "//chrome/browser/magican/theme:terminal_look",
+    "//components/split_tabs",
     ":location_bar",
     "//chrome/browser:chrome_content_browser_client",
     "//chrome/browser/ui/side_panel",
@@ -395,6 +405,7 @@ source_set("unit_tests") {
     "icon_label_bubble_view_unittest.cc",
     "location_icon_state_helper_unittest.cc",
     "location_icon_view_unittest.cc",
+    "magican_link_view_unittest.cc",
     "selected_keyword_view_unittest.cc",
     "webui_content_setting_image_control_unittest.cc",
     "webui_location_bar_unittest.cc",

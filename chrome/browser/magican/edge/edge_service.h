@@ -176,6 +176,9 @@ class EdgeService final
   std::optional<GURL> EffectiveEngineBaseUrl() const;
   // While the iroh route is selected, verified and live, and the device is
   // enrolled; nullopt otherwise.
+  // Read-only proof for Welcome on the same native profile. No credential
+  // or address is part of the result.
+  bool HasLivePairedIrohRoute() const;
   std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() const;
   void RevokeEnrollment();
   GURL GetEnrollmentSettingsUrl() const;

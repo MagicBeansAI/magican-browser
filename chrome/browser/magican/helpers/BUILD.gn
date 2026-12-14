@@ -150,7 +150,9 @@ source_set("supervisor") {
     "//content/public/browser",
     "//content/public/common",
     "//crypto",
+    "//skia",
     "//ui/base/accelerators/global_accelerator_listener",
+    "//ui/gfx/codec",
     "//url",
   ]
   frameworks = [
@@ -218,6 +220,7 @@ mac_app_bundle("helper_app") {
     "AVFoundation.framework",
     "CoreGraphics.framework",
     "ImageIO.framework",
+    "QuartzCore.framework",
     "WebKit.framework",
   ]
   weak_frameworks = [ "ScreenCaptureKit.framework" ]  # macOS 12.3
@@ -270,6 +273,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "assist_bridge_unittest.cc",
+    "coach_card_hit_unittest.cc",
     "assist_target_unittest.cc",
     "assist_tap_unittest.cc",
     "desktop_duties_unittest.cc",

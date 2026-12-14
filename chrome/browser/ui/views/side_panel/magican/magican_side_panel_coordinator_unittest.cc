@@ -345,7 +345,7 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
 }
 
 TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
-  EXPECT_EQ(std::string_view("/thread"),
+  EXPECT_EQ(std::string_view("/side-panel/thread"),
             magican::MagicanPanelDocumentPath(true));
   EXPECT_EQ(std::string_view("/side-panel"),
             magican::MagicanPanelDocumentPath(false));
@@ -362,21 +362,37 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresThreadPanelRoute) {
       origin, thread, /*allow_offline_ui=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread/"), /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel/thread?session=old"),
+      /*allow_offline_ui=*/true));
   EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-      origin, thread, /*allow_offline_ui=*/false,
-      /*allow_captured_thread=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, GURL("chrome-untrusted://other/thread"),
-      /*allow_offline_ui=*/false, /*allow_captured_thread=*/true));
+      /*allow_offline_ui=*/false));
+}
+
+TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor;
+  floor.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  for (const auto* path : {"/search", "/search/", "/search?query=notes"}) {
+    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  }
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   const GURL origin("http://localhost:5173");
-  const GURL thread("http://localhost:5173/thread?session=existing");
+  const GURL thread("http://localhost:5173/side-panel/thread?session=existing");
   const GURL request(
-      "http://localhost:5173/thread?session=existing#bind=42&gen=9&nonce=thread_9");
+      "http://localhost:5173/side-panel/thread?session=existing"
+      "#bind=42&gen=9&nonce=thread_9");
   {
     base::test::ScopedFeatureList phase3;
     phase3.InitAndDisableFeature(chrome::features::kMagicanPhase3);
@@ -388,8 +404,13 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
 
   base::test::ScopedFeatureList phase3;
   phase3.InitAndEnableFeature(chrome::features::kMagicanPhase3);
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, thread, /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/thread?session=existing"),
+      /*allow_offline_ui=*/true));
   EXPECT_EQ(
-      GURL("http://localhost:5173/thread?session=existing#tab=42&gen=9"),
+      GURL("http://localhost:5173/side-panel/thread?session=existing#tab=42&gen=9"),
       MagicanSidePanelCoordinator::FragmentPushTarget(
           origin, thread, std::nullopt, "tab=42&gen=9"));
   const auto ticket =
@@ -400,6 +421,8 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
   EXPECT_EQ("thread_9", ticket->nonce);
   EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
       GURL("http://127.0.0.1:3002"), request));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
+      origin, origin.Resolve("/thread#bind=42&gen=9&nonce=thread_9")));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
       origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
 }

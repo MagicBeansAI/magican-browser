@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "base/functional/function_ref.h"
@@ -28,6 +29,7 @@
 #include "ui/views/widget/widget_observer.h"
 
 namespace gfx {
+class Animation;
 class Canvas;
 }  // namespace gfx
 
@@ -43,6 +45,9 @@ namespace magican::wheel {
 
 class WindowOcclusionWatcher;
 
+// Give the chip and strip animations started by the same Wheel event one tick.
+void UseWheelHandoffClock(gfx::Animation& animation);
+
 // The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
 
@@ -57,12 +62,6 @@ ui::ColorId DriverForegroundColorId(WheelDriver driver);
 void PaintTabTray(gfx::Canvas& canvas,
                   const gfx::Rect& bounds,
                   const ui::ColorProvider& colors);
-void PaintTabOwnership(gfx::Canvas& canvas,
-                       const tabs::TabInterface& tab,
-                       std::optional<WheelDriver> driver,
-                       const gfx::Rect& tab_bounds,
-                       const gfx::Rect& favicon_bounds,
-                       const ui::ColorProvider& colors);
 void PaintTabCaptureMark(gfx::Canvas& canvas,
                          const gfx::Rect& favicon_bounds,
                          const ui::ColorProvider& colors);
@@ -139,6 +138,17 @@ class WheelChipView : public views::View,
     return recording_ && !driver_ && GetVisible();
   }
 
+  // A Teach or Thread tab names its purpose in place of the You or Magican
+  // driver label (tabs-two-kinds.html). Needs you keeps its own label, and
+  // REC keeps the slot when there is no driver. Without a driver the purpose
+  // chip uses Magican's colours. Only a host that places this view shows it:
+  // the horizontal strip keeps only Needs you.
+  void SetPurpose(std::optional<TabPurposeLabel> purpose);
+  const std::optional<TabPurposeLabel>& purpose() const { return purpose_; }
+
+  // The label the visible chip paints, or empty when it paints none.
+  std::u16string GetLabelForTesting() const;
+
   // The saved Full, Calm, or Still from a parent that has a profile. Full
   // and Calm keep kDurHandoff. Still snaps it. The halo keep loop stays
   // kDurHalo. Without a call, the hand-off uses Dur().
@@ -155,6 +165,13 @@ class WheelChipView : public views::View,
                                            int host_height,
                                            int title_left,
                                            int& title_right) const;
+
+  // Paints the tab outline and favicon ring using the chip's handoff phase.
+  void PaintTabOwnership(gfx::Canvas& canvas,
+                         const tabs::TabInterface& tab,
+                         const gfx::Rect& tab_bounds,
+                         const gfx::Rect& favicon_bounds,
+                         const ui::ColorProvider& colors) const;
 
   // Paints the narrow-tab form on the host's top edge: the driver dot when
   // this view is hidden, and the external-debugger marker in `foreground`.
@@ -184,6 +201,11 @@ class WheelChipView : public views::View,
  private:
   // A chip's rect in this view's coordinates, on the side away from the title.
   gfx::RectF ChipRect(int chip_width) const;
+
+  // The label and width for `driver`, after the purpose. Needs you is never
+  // renamed.
+  std::u16string LabelFor(WheelDriver driver) const;
+  int WidthFor(WheelDriver driver) const;
 
   // Reserve room for the current chip and the remaining outgoing bands.
   int ReservedChipWidth() const;
@@ -229,6 +251,7 @@ class WheelChipView : public views::View,
 
   std::optional<WheelDriver> driver_;
   bool recording_ = false;
+  std::optional<TabPurposeLabel> purpose_;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   // Measured once per driver change; layout asks for it often.

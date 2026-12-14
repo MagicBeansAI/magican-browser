@@ -52,6 +52,10 @@ constexpr char kInstall[] = R"js(
       readRecovery() {
         return new Promise(resolve => invoke('readRecovery', resolve));
       },
+      queueStartupDev(tabRevision, principal, workspace, projectId, text) {
+        return new Promise(resolve =>
+          invoke('queueStartupDev', tabRevision, principal, workspace, projectId, text, resolve));
+      },
       retryRecovery(ticket) {
         return new Promise(resolve => invoke('retryRecovery', ticket, resolve));
       },
@@ -79,6 +83,14 @@ constexpr char kInstall[] = R"js(
       },
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
+      prepareStudioDraft(requestId) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('prepareStudioDraft', requestId, resolve));
+      },
+      finishStudioDraft(requestId, delivered) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishStudioDraft', requestId, !!delivered, resolve));
       },
       suggest(text) {
         if (typeof text !== 'string') return Promise.resolve([]);
@@ -127,6 +139,37 @@ constexpr char kInstall[] = R"js(
       readPageContext() {
         return new Promise(resolve => invoke('readPageContext', resolve));
       },
+      readPageTextOptIn() {
+        return new Promise(resolve => invoke('readPageTextOptIn', resolve));
+      },
+      setPageTextOptIn(enabled) {
+        return new Promise(resolve => invoke('setPageTextOptIn', !!enabled, resolve));
+      },
+      readPageText(tabRevision, engineOrigin) {
+        return new Promise(resolve => invoke('readPageText', String(tabRevision), String(engineOrigin), resolve));
+      },
+      confirmPageTextRoute(permit, engineOrigin) {
+        return new Promise(resolve => invoke('confirmPageTextRoute', String(permit), String(engineOrigin), resolve));
+      },
+      ...(!panel ? {
+        readTapeExecution(tabRevision) {
+          return new Promise(resolve =>
+            invoke('readTapeExecution', String(tabRevision), resolve));
+        },
+        reportDisplayedRun(tabRevision, runId) {
+          if (typeof tabRevision === 'string' && tabRevision.length <= 64 &&
+              typeof runId === 'string' && runId.length <= 128) {
+            invoke('reportDisplayedRun', tabRevision, runId);
+          }
+        },
+        reportDropMicMounted(tabRevision, mounted) {
+          invoke('reportDropMicMounted', String(tabRevision), !!mounted);
+        },
+        toggleDropMic(tabRevision) {
+          return new Promise(resolve =>
+            invoke('toggleDropMic', String(tabRevision), resolve));
+        },
+      } : {}),
       armSelection(tabRevision) {
         return new Promise(resolve => invoke('armSelection', String(tabRevision), resolve));
       },
@@ -140,6 +183,18 @@ constexpr char kInstall[] = R"js(
         openDevStudio(project, task) {
           return new Promise(resolve =>
             invoke('openDevStudio', project, task ?? '', resolve));
+        },
+        openDevStudioPreview(project, task) {
+          return new Promise(resolve =>
+            invoke('openDevStudioPreview', project, task ?? '', resolve));
+        },
+        openDevStudioDiff(project, task, requestId) {
+          return new Promise(resolve =>
+            invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
+        },
+        openDevStudioTerminal(project, task, thread) {
+          return new Promise(resolve =>
+            invoke('openDevStudioTerminal', project, task ?? '', thread, resolve));
         },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
@@ -166,19 +221,24 @@ constexpr char kInstall[] = R"js(
       adjustPanelPosition(reset) {
         if (panel && typeof reset === 'boolean') invoke('adjustPanelPosition', reset);
       },
-      reportPanelVoice(dictate, active, speaking, mode = 'do') {
-        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode);
+      reportPanelVoice(dictate, active, speaking, mode = 'do', rememberOrb = false) {
+        if (panel) invoke('reportPanelVoice', dictate, active, speaking, mode, rememberOrb);
       },
       reportDockWidth(width) {
         if (Number.isFinite(width) && width > 0 && width < 32768) {
           invoke('reportDockWidth', Math.ceil(width));
         }
       },
+      reportStudioModeAnchor(tabRevision, rect) {
+        invoke('reportStudioModeAnchor', tabRevision,
+               rect ? [rect.x, rect.y, rect.width, rect.height] : []);
+      },
       reportAddressAnchor(rect) {
         invoke('reportAddressAnchor', rect ? [rect.x, rect.y, rect.width, rect.height] : []);
       },
       reportDockRegions(regions) {
-        if (!Array.isArray(regions) || regions.length > 2) return;
+        // Matches kMaxComposerFloorDockRegions in composer.mojom.
+        if (!Array.isArray(regions) || regions.length > 3) return;
         invoke('reportDockRegions', regions.flatMap(r => [r.x, r.y, r.width, r.height]));
       },
     }) });
@@ -270,6 +330,9 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
   value.Set("dockRoom", static_cast<int>(state->dock_room));
   value.Set("tabRevision", state->tab_revision);
   value.Set("committedAppUrl", state->committed_app_url.value_or(""));
+  if (state->verified_preview_project) {
+    value.Set("verifiedPreviewProject", *state->verified_preview_project);
+  }
   value.Set("canBindThreadTab", state->can_bind_thread_tab);
   if (const auto& policy = state->mode_policy) {
     base::ListValue allowed;
@@ -283,6 +346,11 @@ base::Value TabState(mojom::ComposerTabStatePtr state) {
                   .Set("currentMode", ModeName(policy->current_mode))
                   .Set("studio", policy->is_studio));
   }
+  value.Set("dropMicAvailable", state->drop_mic_available);
+  value.Set("dropMicRecording", state->drop_mic_recording);
+  value.Set("runsAttention", state->runs_attention);
+  value.Set("startupDevQueueAvailable", state->startup_dev_queue_available);
+  value.Set("startupDevQueueJson", state->startup_dev_queue_json);
   if (state->context_token) {
     value.Set("contextToken", *state->context_token);
   }
@@ -453,10 +521,24 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&callback)) {
       host_->ReadRecovery(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(&ComposerBindings::ResolveRecovery,
+          base::BindOnce(&ComposerBindings::ResolveString,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           std::string()));
+    }
+  } else if (method == "queueStartupDev") {
+    std::string revision, principal, workspace, project, text;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&principal) &&
+        args->GetNext(&workspace) && args->GetNext(&project) &&
+        args->GetNext(&text) && args->GetNext(&callback)) {
+      host_->QueueStartupDev(
+          revision, principal, workspace, project, text,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "retryRecovery") {
     std::string ticket;
@@ -476,6 +558,31 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
     }
+  } else if (method == "prepareStudioDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      host_->PrepareStudioDraft(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveAccept,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  false));
+    }
+  } else if (method == "finishStudioDraft") {
+    std::string id;
+    bool delivered;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&delivered) &&
+        args->GetNext(&callback)) {
+      host_->FinishStudioDraft(
+          id, delivered,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
   } else if (method == "readPageContext") {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&callback)) {
@@ -484,6 +591,88 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Function>(isolate, callback)),
           mojom::ComposerPageContextPtr()));
+    }
+  } else if (method == "readPageTextOptIn") {
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&callback)) {
+      host_->ReadPageTextOptIn(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false));
+    }
+  } else if (method == "setPageTextOptIn") {
+    bool enabled;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&enabled) && args->GetNext(&callback)) {
+      host_->SetPageTextOptIn(
+          enabled, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                       base::BindOnce(&ComposerBindings::ResolveAccept,
+                                      weak_factory_.GetWeakPtr(),
+                                      v8::Global<v8::Function>(isolate, callback)),
+                       false));
+    }
+  } else if (method == "readPageText") {
+    std::string revision;
+    std::string engine_origin;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
+      host_->ReadPageText(
+          revision, engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolvePageText,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string(), std::string()));
+    }
+  } else if (method == "confirmPageTextRoute") {
+    std::string permit;
+    std::string engine_origin;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&permit) && args->GetNext(&engine_origin) &&
+        args->GetNext(&callback)) {
+      host_->ConfirmPageTextRoute(
+          permit, engine_origin,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
+  } else if (method == "readTapeExecution") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadTapeExecution(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&ComposerBindings::ResolveString,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(isolate, callback)),
+                        std::string()));
+    }
+  } else if (method == "reportDisplayedRun") {
+    std::string revision;
+    std::string id;
+    if (args->GetNext(&revision) && args->GetNext(&id)) {
+      host_->ReportDisplayedRun(revision, id);
+    }
+  } else if (method == "reportDropMicMounted") {
+    std::string revision;
+    bool mounted;
+    if (args->GetNext(&revision) && args->GetNext(&mounted)) {
+      host_->ReportDropMicMounted(revision, mounted);
+    }
+  } else if (method == "toggleDropMic") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ToggleDropMic(
+          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                        base::BindOnce(&ComposerBindings::ResolveAccept,
+                                       weak_factory_.GetWeakPtr(),
+                                       v8::Global<v8::Function>(isolate, callback)),
+                        false));
     }
   } else if (method == "armSelection") {
     std::string revision;
@@ -650,20 +839,35 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    v8::Global<v8::Function>(isolate, callback)),
                     false));
     }
-  } else if (method == "openDevStudio") {
+  } else if (method == "openDevStudio" || method == "openDevStudioPreview" ||
+             method == "openDevStudioDiff" ||
+             method == "openDevStudioTerminal") {
     std::string project;
     std::string task;
+    std::string selector;
     v8::Local<v8::Function> callback;
+    const bool open_diff = method == "openDevStudioDiff";
+    const bool open_terminal = method == "openDevStudioTerminal";
     if (args->GetNext(&project) && args->GetNext(&task) &&
+        (!(open_diff || open_terminal) || args->GetNext(&selector)) &&
         args->GetNext(&callback)) {
-      host_->OpenDevStudio(
-          project, task.empty() ? std::nullopt
-                                : std::make_optional(std::move(task)),
-          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-              base::BindOnce(&ComposerBindings::ResolveAccept,
-                             weak_factory_.GetWeakPtr(),
-                             v8::Global<v8::Function>(isolate, callback)),
-              false));
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveAccept,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          false);
+      if (open_diff) {
+        host_->OpenDevStudioDiff(project, task, selector, std::move(reply));
+      } else if (open_terminal) {
+        host_->OpenDevStudioTerminal(project, task, selector, std::move(reply));
+      } else if (method == "openDevStudioPreview") {
+        host_->OpenDevStudioPreview(project, task, std::move(reply));
+      } else {
+        host_->OpenDevStudio(
+            project,
+            task.empty() ? std::nullopt : std::make_optional(std::move(task)),
+            std::move(reply));
+      }
     }
   } else if (method == "setGoKeyword") {
     std::string keyword;
@@ -702,10 +906,23 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
             mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
       }
     }
+  } else if (method == "reportStudioModeAnchor") {
+    std::string revision;
+    std::vector<uint32_t> rect;
+    if (args->GetNext(&revision) && args->GetNext(&rect)) {
+      if (rect.empty()) {
+        host_->ReportStudioModeAnchor(revision, nullptr);
+      } else if (rect.size() == 4) {
+        host_->ReportStudioModeAnchor(
+            revision,
+            mojom::ComposerDockRegion::New(rect[0], rect[1], rect[2], rect[3]));
+      }
+    }
   } else if (method == "reportDockRegions") {
     std::vector<uint32_t> values;
     constexpr size_t kFields = 4;
-    if (!args->GetNext(&values) || values.size() > 2 * kFields ||
+    if (!args->GetNext(&values) ||
+        values.size() > mojom::kMaxComposerFloorDockRegions * kFields ||
         values.size() % kFields != 0) {
       return;
     }
@@ -744,10 +961,15 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
         args->GetNext(&speaking) && args->GetNext(&mode)) {
       using Face = mojom::ComposerPanelFace;
       if (mode == "go" || mode == "do" || mode == "teach") {
-        const Face face = mode == "go"      ? Face::kGlobe
+        bool remember_orb = false;
+        const bool resting_orb =
+            !active && args->GetNext(&remember_orb) && remember_orb;
+        const Face face = resting_orb       ? Face::kOrb
+                          : mode == "go"    ? Face::kGlobe
                           : mode == "teach" ? Face::kTutor
                                             : Face::kChat;
-        host_->ReportPanelVoice(dictate, active, speaking, face);
+        host_->ReportPanelVoice(dictate && !resting_orb, active, speaking,
+                                face);
       }
     }
   } else if (method == "reportExpanded") {
@@ -920,6 +1142,14 @@ void ComposerBindings::ResolvePageContext(
   value.Set("canonicalUrl", context->canonical_url);
   value.Set("ogUrl", context->og_url);
   value.Set("otherTabs", std::move(tabs));
+  if (const auto& pick = context->picked_element) {
+    value.Set("elementOnly", true);
+    value.Set("pickedElement", base::DictValue()
+                                   .Set("frameUrl", pick->frame_url)
+                                   .Set("tag", pick->tag)
+                                   .Set("selector", pick->selector)
+                                   .Set("text", pick->text));
+  }
   Call(reply, {}, base::Value(std::move(value)));
 }
 
@@ -943,9 +1173,18 @@ void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
   Call(reply, {}, base::Value(applied));
 }
 
-void ComposerBindings::ResolveRecovery(v8::Global<v8::Function> reply,
-                                       const std::string& json) {
-  Call(reply, {}, base::Value(json));
+void ComposerBindings::ResolveString(v8::Global<v8::Function> reply,
+                                     const std::string& value) {
+  Call(reply, {}, base::Value(value));
+}
+
+void ComposerBindings::ResolvePageText(v8::Global<v8::Function> reply,
+                                       const std::string& text,
+                                       const std::string& permit) {
+  base::DictValue value;
+  value.Set("text", text);
+  value.Set("permit", permit);
+  Call(reply, {}, base::Value(std::move(value)));
 }
 
 void ComposerBindings::ResolveState(v8::Global<v8::Function> reply,
@@ -1057,6 +1296,31 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                                          .Set("principal", principal)
                                          .Set("workspace", workspace))
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnStudioDraft(const std::string& request_id,
+                                     const std::string& text,
+                                     const std::string& studio_url,
+                                     const std::string& tab_revision,
+                                     const std::string& principal,
+                                     const std::string& workspace,
+                                     int64_t expires_at_ms,
+                                     const std::string& context_json) {
+  Call(listener_, "studioDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("text", text)
+                       .Set("studioUrl", studio_url)
+                       .Set("contextJson", context_json)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnPreviewElementPicked(const std::string& tab_revision) {
+  Call(listener_, "previewElementPicked", base::Value(tab_revision));
 }
 
 void ComposerBindings::OnFeedConversationCancelled(

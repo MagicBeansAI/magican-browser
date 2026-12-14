@@ -988,6 +988,7 @@ class BrowserView : public BrowserWindow,
   void UpdateComposerSplitPlacement();
   void LayoutComposerSplit();
   void PlaceComposerInFocusedPane();
+  void UpdateComposerPageAxis();
   bool FocusComposerSplitSide(bool left);
   void SwitchComposerSplitSide();
   void ShowComposerPageInfo();
@@ -998,6 +999,8 @@ class BrowserView : public BrowserWindow,
   void UpdateNotifiersCapture();
 #endif
 #endif
+  bool CanOpenRunsNotifier() const;
+  void OpenRunsNotifierItem(const std::string& pending_item_id);
   void OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent event);
 #if BUILDFLAG(IS_MAC)
   void OnMagicanStartupStateChanged(uintptr_t profile_key, bool auth_lost);
@@ -1332,7 +1335,6 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   base::CallbackListSubscription notifiers_capture_subscription_;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
-  base::CallbackListSubscription notifiers_ear_prefs_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
   std::unique_ptr<ComposerSplitMotion> composer_split_motion_;

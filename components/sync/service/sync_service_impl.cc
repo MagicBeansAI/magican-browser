@@ -635,6 +635,7 @@ void SyncServiceImpl::TryStartImpl(
   // Account-less sync with the Magican hub when the embedder supplied a
   // transport; plain local sync (LoopbackServer) otherwise.
   if (sync_prefs_.IsLocalSyncEnabled() && create_magican_sync_transport_) {
+    params.encrypt_magican_history = true;
     params.engine_components_factory =
         EngineComponentsFactoryImpl::CreateForMagicanSync(
             EngineSwitchesFromCommandLine(),

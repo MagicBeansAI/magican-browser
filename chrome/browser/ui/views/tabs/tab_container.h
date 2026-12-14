@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_CONTAINER_H_
 #define CHROME_BROWSER_UI_VIEWS_TABS_TAB_CONTAINER_H_
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/tabs/tab_types.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
@@ -58,12 +60,25 @@ class TabContainer : public views::View,
   METADATA_HEADER(TabContainer, views::View)
 
  public:
+  enum class TabAnimationStyle {
+    kDefault,
+    kOpen,
+    kMagicanArrival,
+    kClose,
+    kReorder,
+    kActiveIndicator
+  };
+
   struct TabInsertionParams {
     std::unique_ptr<Tab> tab;
     int model_index;
     TabPinned pinned;
+    bool magican_arrival;
 
-    TabInsertionParams(std::unique_ptr<Tab> tab, int index, TabPinned pinned);
+    TabInsertionParams(std::unique_ptr<Tab> tab,
+                       int index,
+                       TabPinned pinned,
+                       bool magican_arrival = false);
     ~TabInsertionParams();
     TabInsertionParams(TabInsertionParams&& other) noexcept;
     TabInsertionParams& operator=(TabInsertionParams&& other) noexcept;
@@ -165,7 +180,9 @@ class TabContainer : public views::View,
   // Callers that want to do fancier things can manipulate starting bounds
   // before calling this and/or replace the animation for some tabs or group
   // views after calling this.
-  void AnimateToIdealBounds();
+  void AnimateToIdealBounds(
+      TabAnimationStyle style = TabAnimationStyle::kDefault,
+      Tab* arriving_tab = nullptr);
   void SetMagicanUpperDeckHeight(int height);
 
   // Returns true if any tabs are being animated by this TabContainer.
@@ -241,9 +258,7 @@ class TabContainer : public views::View,
     return z_ordered_children_cache_;
   }
 
-  const views::BoundsAnimator& GetBoundsAnimatorForTesting() const {
-    return bounds_animator_;
-  }
+  const views::BoundsAnimator& GetBoundsAnimatorForTesting() const;
 
   // Used to simulate PaintChildren in unittests which is the only time in which
   // the production containers should check/update the zorder.
@@ -258,16 +273,20 @@ class TabContainer : public views::View,
   views::ViewModelT<Tab>* GetTabsViewModel();
 
   // Uses `bounds_animator_` to animate `view` to `target`. Use this rather than
-  // calling `bounds_animator_.AnimateViewTo()` directly so animations correctly
+  // calling `bounds_animator_->AnimateViewTo()` directly so animations correctly
   // track changes in rich animation enable state.
   void AnimateViewTo(
       View* view,
       const gfx::Rect& target,
-      std::unique_ptr<gfx::AnimationDelegate> delegate = nullptr);
+      std::unique_ptr<gfx::AnimationDelegate> delegate = nullptr,
+      TabAnimationStyle style = TabAnimationStyle::kDefault);
 
   // Animates `tab_slot_view` to `target_bounds`
   void AnimateTabSlotViewTo(TabSlotView* tab_slot_view,
-                            const gfx::Rect& target_bounds);
+                            const gfx::Rect& target_bounds,
+                            TabAnimationStyle style);
+  void AnimateTabAfterReorder(Tab* tab, uint64_t generation);
+  void UpdateActiveTabIndicator(bool animate);
 
   // Generates and sets the ideal bounds for each of the tabs. Note: Does not
   // animate the tabs to those bounds so callers can use this information for
@@ -289,8 +308,8 @@ class TabContainer : public views::View,
   // mode.
   int CalculateAvailableWidthForTabs() const;
 
-  // Invoked from `AddTab` after the newly created tab has been inserted.
-  void StartInsertTabAnimation(int model_index);
+  // Invoked from AddTabs after the newly created tab has been inserted.
+  void StartInsertTabAnimation(int model_index, bool magican_arrival);
 
   void StartRemoveTabAnimation(Tab* tab, int former_model_index);
 
@@ -438,7 +457,11 @@ class TabContainer : public views::View,
   const raw_ref<views::View, AcrossTasksDanglingUntriaged> overall_bounds_view_;
 
   // Responsible for animating tabs in response to model changes.
-  views::BoundsAnimator bounds_animator_;
+  class TabBoundsAnimator;
+  std::unique_ptr<TabBoundsAnimator> bounds_animator_;
+  raw_ptr<views::View> active_tab_indicator_ = nullptr;
+  bool active_tab_indicator_initialized_ = false;
+  uint64_t reorder_animation_generation_ = 0;
 
   const std::unique_ptr<TabStripLayoutHelper> layout_helper_;
 
@@ -472,6 +495,8 @@ class TabContainer : public views::View,
   // Whether the AX indexes and count of the tabs need to be refreshed by the
   // next layout.
   bool accessible_tab_indices_dirty_ = false;
+
+  base::WeakPtrFactory<TabContainer> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_CONTAINER_H_

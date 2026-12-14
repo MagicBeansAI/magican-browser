@@ -33,6 +33,7 @@
 #include "components/sync/protocol/collaboration_metadata.h"
 #include "components/sync/protocol/data_type_state.pb.h"
 #include "components/sync/protocol/entity_specifics.pb.h"
+#include "components/sync/protocol/history_specifics.pb.h"
 #include "components/sync/protocol/password_sharing_invitation_specifics.pb.h"
 #include "components/sync/protocol/password_specifics.pb.h"
 #include "components/sync/protocol/sync.pb.h"
@@ -1716,6 +1717,32 @@ TEST(DataTypeWorkerPopulateUpdateResponseDataTest,
   EXPECT_FALSE(data.is_deleted());
   EXPECT_EQ(kTag1, data.specifics.preference().name());
   EXPECT_EQ(kValue1, data.specifics.preference().value());
+}
+
+TEST(DataTypeWorkerPopulateUpdateResponseDataTest,
+     KeepsTheExactVersionOnlyForEncryptedHistory) {
+  sync_pb::SyncEntity entity;
+  entity.set_id_string("history-entity");
+  entity.set_version(47);
+  sync_pb::EntitySpecifics clear;
+  clear.mutable_history()->set_visit_time_windows_epoch_micros(17);
+  auto cryptographer = FakeCryptographer::FromSingleDefaultKey("history-key");
+  ASSERT_TRUE(cryptographer->EncryptString(
+      clear.SerializeAsString(),
+      entity.mutable_specifics()->mutable_encrypted()));
+
+  UpdateResponseData response_data;
+  ASSERT_EQ(DataTypeWorker::SUCCESS,
+            DataTypeWorker::PopulateUpdateResponseData(*cryptographer, HISTORY,
+                                                       entity, &response_data));
+  EXPECT_EQ(response_data.entity.id, "history-entity");
+  EXPECT_EQ(response_data.entity.encrypted_history_version, 47);
+
+  *entity.mutable_specifics() = clear;
+  ASSERT_EQ(DataTypeWorker::SUCCESS,
+            DataTypeWorker::PopulateUpdateResponseData(*cryptographer, HISTORY,
+                                                       entity, &response_data));
+  EXPECT_FALSE(response_data.entity.encrypted_history_version.has_value());
 }
 
 TEST(DataTypeWorkerPopulateUpdateResponseDataTest, BookmarkTombstone) {

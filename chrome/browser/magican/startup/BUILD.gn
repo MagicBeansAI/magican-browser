@@ -40,6 +40,8 @@ source_set("startup") {
       "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
+      "vibedev_navigation_transition.h",
+      "vibedev_navigation_transition.mm",
       "vibedev_tab_history.cc",
       "vibedev_tab_history.h",
       "vibedev_terminal_focus.cc",
@@ -53,13 +55,25 @@ source_set("startup") {
       "//chrome/browser/magican/apps_owner",
       "//chrome/browser/magican/edge:selected_engine",
       "//chrome/browser/magican/settings",
+      "//chrome/browser/magican/theme:motion",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:constants",
       "//chrome/common:magican_features",
+      "//components/prefs",
+      "//components/viz/common",
       "//net",
+      "//skia",
       "//ui/base",
       "//ui/events",
+      "//ui/gfx",
+      "//ui/gfx/animation",
+      "//ui/gfx/geometry",
+    ]
+    frameworks = [
+      "AppKit.framework",
+      "QuartzCore.framework",
     ]
   }
 }
@@ -77,7 +91,10 @@ source_set("unit_tests") {
     "//url",
   ]
   if (is_mac) {
-    sources += [ "startup_custody_unittest.cc" ]
+    sources += [
+      "startup_custody_unittest.cc",
+      "workspace_session_unittest.cc",
+    ]
     deps += [ "//chrome/browser/magican/apps_owner" ]
   }
 }

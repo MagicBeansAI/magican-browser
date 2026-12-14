@@ -16,6 +16,7 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/tab_key.h"
 #include "chrome/browser/magican/wheel/wheel_strip_model.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "ui/views/view_tracker.h"
 
 class BrowserWindowInterface;
@@ -34,7 +35,11 @@ namespace magican::wheel {
 // browser layout owns the band's geometry and reserves its full height.
 class WheelStripPresenter : public automation::LaneStatusObserver {
  public:
-  WheelStripPresenter(BrowserWindowInterface* browser, views::View* parent);
+  WheelStripPresenter(
+      BrowserWindowInterface* browser,
+      views::View* parent,
+      base::RepeatingCallback<bool()> runs_notifier_available,
+      base::RepeatingCallback<void(const std::string&)> open_runs_item);
   WheelStripPresenter(const WheelStripPresenter&) = delete;
   WheelStripPresenter& operator=(const WheelStripPresenter&) = delete;
   ~WheelStripPresenter() override;
@@ -61,6 +66,8 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   void OnStripCall(WheelStripCall call);
 
   const raw_ptr<BrowserWindowInterface> browser_;
+  const base::RepeatingCallback<bool()> runs_notifier_available_;
+  const base::RepeatingCallback<void(const std::string&)> open_runs_item_;
   views::ViewTracker strip_;
   std::optional<automation::TabKey> capture_tab_;
   std::u16string capture_status_;
@@ -71,6 +78,8 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;
+  std::optional<WheelStripTarget> revealed_review_;
+  content::WeakDocumentPtr review_document_;
   WheelStripDecision decision_;
   std::unique_ptr<WheelStateObservation> wheel_watch_;
   base::CallbackListSubscription control_connection_;
