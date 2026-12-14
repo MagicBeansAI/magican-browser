@@ -157,6 +157,9 @@ NSImage* DockLayerImage(int resource_id) {
 // approved static tile instead of the inner orb and line cycle.
 @property(nonatomic) BOOL attentionStillPose;
 
+// Set only while the corresponding informational Dock request is outstanding.
+@property(nonatomic) BOOL attentionRequestActive;
+
 @end
 
 @implementation DockTileView
@@ -543,6 +546,7 @@ NSImage* DockLayerImage(int resource_id) {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
   const BOOL redraw = view.attentionStillPose;
+  view.attentionRequestActive = NO;
   view.attentionStillPose = NO;
   [self stopBounce];
   if (redraw) {
@@ -554,6 +558,7 @@ NSImage* DockLayerImage(int resource_id) {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
   view.attentionStillPose =
+      view.attentionRequestActive &&
       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   if (view.bounceStart != 0) {
     [self stopBounce];
@@ -575,6 +580,7 @@ NSImage* DockLayerImage(int resource_id) {
   if (!view) {
     return;
   }
+  view.attentionRequestActive = YES;
   if (!_bounceWatching) {
     _bounceWatching = YES;
     [NSNotificationCenter.defaultCenter
@@ -610,6 +616,7 @@ NSImage* DockLayerImage(int resource_id) {
 - (void)cancelAttentionBounce {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  view.attentionRequestActive = NO;
   view.attentionStillPose = NO;
   [self stopBounce];
   [NSApp.dockTile display];
