@@ -1924,11 +1924,20 @@ void MagicanShellController::OpenInTab(const GURL& url) {
   ::Navigate(&params);
 }
 
-void MagicanShellController::SetLessonProducerTab(
-    int tab_key,
-    const content::WeakDocumentPtr& document) {
-  lesson_producer_tab_ = tab_key;
-  lesson_producer_document_ = document;
+bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
+                                               LessonStepTarget step) {
+  if (!producer || !draw_tutor_) {
+    return false;
+  }
+  auto* frame = producer->GetPrimaryMainFrame();
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
+  if (!frame || !tab) {
+    return false;
+  }
+  lesson_producer_tab_ = tab->GetHandle().raw_value();
+  lesson_producer_document_ = frame->GetWeakDocumentPtr();
+  step.producer_tab = lesson_producer_tab_;
+  return draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk;
 }
 
 void MagicanShellController::SyncLessonTapeScope(
@@ -1937,7 +1946,8 @@ void MagicanShellController::SyncLessonTapeScope(
   if (!host || !host->wheel_controller()) {
     return;
   }
-  if (!step || step->producer_tab != lesson_producer_tab_) {
+  if (!step) {
+    lesson_producer_document_.reset();
     host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
     return;
   }

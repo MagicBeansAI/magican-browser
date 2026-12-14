@@ -30,6 +30,10 @@
 #include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
 
+namespace content {
+class WebContents;
+}
+
 class Profile;
 class ProfileManager;
 class ScopedKeepAlive;
@@ -285,10 +289,11 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
-  // Binds the exact source tab and live primary document producing the next
-  // lesson steps before ShowLessonStep is called.
-  void SetLessonProducerTab(int tab_key,
-                            const content::WeakDocumentPtr& document);
+  // Lesson-step ingress for the engine lesson stream: captures the exact
+  // producer tab and live primary document before drawing the step and
+  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  bool PresentLessonStep(content::WebContents* producer,
+                         LessonStepTarget step);
   void SyncLessonTapeScope(const std::optional<LessonStepTarget>& step);
 
   raw_ptr<Profile> profile_ = nullptr;
