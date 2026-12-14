@@ -16,6 +16,7 @@
 #include "base/token.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_panel_controller.h"
 #include "chrome/browser/glic/glic_tab_restore_helper.h"
@@ -226,9 +227,20 @@ BrowserLiveTabContext::GetExtraDataForWindow() const {
   if (tab_strip_model_->magican_tabs_quiet()) {
     data.emplace(TabStripModel::kMagicanTabsQuietSessionKey, "1");
   }
-  if (const auto* init = BrowserInitState::From(&browser_.get());
-      init && !init->left_loom_dock().empty()) {
-    data.emplace(BrowserInitState::kLeftLoomDockKey, init->left_loom_dock());
+  if (const auto* init = BrowserInitState::From(&browser_.get())) {
+    if (!init->left_loom_dock().empty()) {
+      data.emplace(BrowserInitState::kLeftLoomDockKey, init->left_loom_dock());
+    }
+#if BUILDFLAG(IS_MAC)
+    if (init->RequiresMagicanWorkspaceSession()) {
+      data.emplace(BrowserInitState::kMagicanWorkspaceKey,
+                   init->magican_workspace_restore_hint());
+      if (!init->magican_workspace_restore_reference().empty()) {
+        data.emplace(BrowserInitState::kMagicanWorkspaceRestoreReferenceKey,
+                     init->magican_workspace_restore_reference());
+      }
+    }
+#endif
   }
 
   auto* controller =
@@ -564,6 +576,18 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
   create_params->initial_show_state = show_state;
   create_params->initial_workspace = workspace;
   create_params->user_title = user_title;
+
+#if BUILDFLAG(IS_MAC)
+  if (auto hint = extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+      hint != extra_data.end()) {
+    create_params->magican_workspace_restore_hint = hint->second;
+  }
+  if (auto reference = extra_data.find(
+          BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+      reference != extra_data.end()) {
+    create_params->magican_workspace_restore_reference = reference->second;
+  }
+#endif
 
   if (auto dock = extra_data.find(BrowserInitState::kLeftLoomDockKey);
       dock != extra_data.end()) {

@@ -1296,6 +1296,81 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindow) {
   EXPECT_EQ(url1_, restored_tab->GetURL());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, PRE_ReopenClosedWorkspaceWindow) {
+  EnableSessionService();
+  auto* closing = CreateBrowser(browser()->profile());
+  AddFileSchemeTabs(closing, 2);
+  auto* init = BrowserInitState::From(closing);
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(init->RestoreImportedMagicanWorkspace(
+      {"restore-test-owner", "restore-test-work", "personal",
+       "2026-12-14T00:00:00Z"}));
+
+  auto* service = TabRestoreServiceFactory::GetForProfile(closing->profile());
+  ASSERT_TRUE(service);
+  TabRestoreServiceLoadWaiter waiter(service);
+  waiter.Wait();
+  CloseBrowserSynchronously(closing);
+  ASSERT_FALSE(service->entries().empty());
+  ASSERT_EQ(sessions::tab_restore::Type::WINDOW,
+            service->entries().front()->type);
+  const auto& window = static_cast<const sessions::tab_restore::Window&>(
+      *service->entries().front());
+  const auto hint =
+      window.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+  ASSERT_NE(hint, window.extra_data.end());
+  EXPECT_EQ("restore-test-work", hint->second);
+  EXPECT_TRUE(window.extra_data.contains(
+      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey));
+}
+
+IN_PROC_BROWSER_TEST_F(TabRestoreTest, ReopenClosedWorkspaceWindow) {
+  EnableSessionService();
+  auto* service = TabRestoreServiceFactory::GetForProfile(browser()->profile());
+  ASSERT_TRUE(service);
+  TabRestoreServiceLoadWaiter waiter(service);
+  waiter.Wait();
+
+  SessionID window_id = SessionID::InvalidValue();
+  for (const auto& entry : service->entries()) {
+    if (entry->type != sessions::tab_restore::Type::WINDOW) {
+      continue;
+    }
+    const auto& window =
+        static_cast<const sessions::tab_restore::Window&>(*entry);
+    const auto hint =
+        window.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+    if (hint != window.extra_data.end() &&
+        hint->second == "restore-test-work") {
+      window_id = entry->id;
+      break;
+    }
+  }
+  ASSERT_TRUE(window_id.is_valid());
+  ASSERT_FALSE(
+      BrowserInitState::From(browser())->RequiresMagicanWorkspaceSession());
+  const int personal_tab_count = browser()->tab_strip_model()->count();
+  ui_test_utils::BrowserCreatedObserver created;
+  service->RestoreEntryById(BrowserLiveTabContext::From(browser()), window_id,
+                            WindowOpenDisposition::kNewForegroundTab);
+  auto* restored = created.Wait();
+  ASSERT_TRUE(restored);
+  EXPECT_NE(browser(), restored);
+  EXPECT_EQ(personal_tab_count, browser()->tab_strip_model()->count());
+  const auto* init = BrowserInitState::From(restored);
+  ASSERT_TRUE(init);
+  EXPECT_TRUE(init->RequiresMagicanWorkspaceSession());
+  EXPECT_TRUE(init->magican_workspace_session_key().is_empty());
+  const auto identity = init->magican_workspace_restore_identity();
+  ASSERT_TRUE(identity);
+  EXPECT_EQ("restore-test-owner", identity->principal);
+  EXPECT_EQ("restore-test-work", identity->workspace_id);
+  EXPECT_EQ("personal", identity->sign_in_set_id);
+  EXPECT_EQ("2026-12-14T00:00:00Z", identity->generation);
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 // Verifies that active tab index is the same as before closing.
 IN_PROC_BROWSER_TEST_F(TabRestoreTest, RestoreWindow_ActiveTabIndex) {
   AddFileSchemeTabs(browser(), 4);

@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -130,6 +131,11 @@ const SessionCommand::id_type kCommandCreateGroup = 13;
 const SessionCommand::id_type kCommandAddTabExtraData = 14;
 const SessionCommand::id_type kCommandCreateSplit = 15;
 const SessionCommand::id_type kCommandSetTabSplitData = 16;
+
+// Bound the optional window metadata below the on-disk command size cap.
+constexpr size_t kMaxWindowExtraEntries = 32;
+constexpr size_t kMaxWindowExtraKeyBytes = 128;
+constexpr size_t kMaxWindowExtraValueBytes = 1024;
 
 // Number of entries (not commands) before we clobber the file and write
 // everything.
@@ -333,6 +339,7 @@ struct WindowCommandFields {
   std::string workspace;
 
   int type = 0;
+  std::map<std::string, std::string> extra_data;
 };
 
 std::unique_ptr<sessions::tab_restore::Window> CreateWindowEntryFromCommand(
@@ -385,11 +392,27 @@ std::unique_ptr<sessions::tab_restore::Window> CreateWindowEntryFromCommand(
     if (!DeserializeWindowType(parsed_fields.type, &type)) {
       return nullptr;
     }
-    // New fields added to the pickle in later versions would be parsed and
-    // validated here.
+    // Older window records end after `type` (or before it). Keeping the
+    // metadata at the end also lets those readers ignore it.
+    if (!it.ReachedEnd()) {
+      size_t count = 0;
+      if (!it.ReadLength(&count) || count > kMaxWindowExtraEntries) {
+        return nullptr;
+      }
+      for (size_t i = 0; i < count; ++i) {
+        std::string key;
+        std::string value;
+        if (!it.ReadString(&key) || !it.ReadString(&value) || key.empty() ||
+            key.size() > kMaxWindowExtraKeyBytes ||
+            value.size() > kMaxWindowExtraValueBytes ||
+            !parsed_fields.extra_data.emplace(std::move(key), std::move(value))
+                 .second) {
+          return nullptr;
+        }
+      }
+    }
 
-    // Copy the parsed data.
-    fields = parsed_fields;
+    fields = std::move(parsed_fields);
   } else if (command->id() == kCommandWindowDeprecated) {
     // Old window commands can be in either of 2 formats. Try the newest first.
     // These have distinct sizes so are easily distinguished.
@@ -448,6 +471,7 @@ std::unique_ptr<sessions::tab_restore::Window> CreateWindowEntryFromCommand(
   // validation.
   window->show_state = show_state;
   window->workspace = std::move(fields.workspace);
+  window->extra_data = std::move(fields.extra_data);
   return window;
 }
 
@@ -644,7 +668,8 @@ class TabRestoreServiceImpl::PersistenceDelegate
       const gfx::Rect& bounds,
       ui::mojom::WindowShowState show_state,
       const std::string& workspace,
-      base::Time timestamp);
+      base::Time timestamp,
+      const std::map<std::string, std::string>& extra_data);
 
   // Creates a group close command.
   static std::unique_ptr<SessionCommand> CreateGroupCommand(
@@ -933,10 +958,17 @@ void TabRestoreServiceImpl::PersistenceDelegate::ScheduleCommandsForWindow(
   if (valid_tab_count == 0) {
     return;  // No tabs to persist.
   }
-  command_storage_manager_->ScheduleCommand(CreateWindowCommand(
+  auto command = CreateWindowCommand(
       window.id, window.window_type,
       std::min(real_selected_tab, valid_tab_count - 1), valid_tab_count,
-      window.bounds, window.show_state, window.workspace, window.timestamp));
+      window.bounds, window.show_state, window.workspace, window.timestamp,
+      window.extra_data);
+  if (!command) {
+    // Persist the metadata and tabs together. A partial window could reopen
+    // the same tabs without the custody information supplied by the embedder.
+    return;
+  }
+  command_storage_manager_->ScheduleCommand(std::move(command));
 
   if (!window.app_name.empty()) {
     command_storage_manager_->ScheduleCommand(CreateSetWindowAppNameCommand(
@@ -1099,7 +1131,8 @@ TabRestoreServiceImpl::PersistenceDelegate::CreateWindowCommand(
     const gfx::Rect& bounds,
     ui::mojom::WindowShowState show_state,
     const std::string& workspace,
-    base::Time timestamp) {
+    base::Time timestamp,
+    const std::map<std::string, std::string>& extra_data) {
   static_assert(sizeof(SessionID::id_type) == sizeof(int),
                 "SessionID::id_type has changed size.");
 
@@ -1124,6 +1157,22 @@ TabRestoreServiceImpl::PersistenceDelegate::CreateWindowCommand(
     pickle.WriteString(std::string());
   }
   pickle.WriteInt(type);
+
+  if (!extra_data.empty()) {
+    if (extra_data.size() > kMaxWindowExtraEntries ||
+        std::ranges::any_of(extra_data, [](const auto& item) {
+          return item.first.empty() ||
+                 item.first.size() > kMaxWindowExtraKeyBytes ||
+                 item.second.size() > kMaxWindowExtraValueBytes;
+        })) {
+      return nullptr;
+    }
+    pickle.WriteInt(static_cast<int>(extra_data.size()));
+    for (const auto& [key, value] : extra_data) {
+      pickle.WriteString(key);
+      pickle.WriteString(value);
+    }
+  }
 
   return std::make_unique<SessionCommand>(kCommandWindow, pickle);
 }
