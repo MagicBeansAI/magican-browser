@@ -53,7 +53,10 @@ bool AllowDevOrigin() {
 
 // Leave an extensible host for SettingsBindings to finish and freeze.
 bool SettingsOwnsHost(const GURL& url) {
-#if !BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_LINUX)
+  return chrome::IsPackagedMagicanUiUrl(url) ||
+         chrome::IsMagicanDropBridgeUrl(url);
+#elif !BUILDFLAG(IS_MAC)
   return chrome::IsMagicanDropBridgeUrl(url);
 #else
   const auto path = url.path();

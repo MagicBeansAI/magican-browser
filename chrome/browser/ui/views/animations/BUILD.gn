@@ -22,4 +22,6 @@ source_set("animations") {
     "//ui/base/interaction",
     "//ui/gfx/animation",
   ]
+
+  deps = [ "//chrome/browser/magican/theme:motion" ]
 }

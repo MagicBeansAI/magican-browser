@@ -335,6 +335,18 @@ IN_PROC_BROWSER_TEST_F(MagicanSettingsBrowserTest,
   EXPECT_EQ(count, tabs->count());
   EXPECT_EQ(settings, Tab());
   EXPECT_EQ("#you", content::EvalJs(settings, "location.hash"));
+
+  // Avatar menu -> Circle is the only Circle entry; the title bar has none.
+  content::TestNavigationObserver circle_nav(settings);
+  circle_nav.set_wait_event(
+      content::TestNavigationObserver::WaitEvent::kNavigationFinished);
+  chrome::ShowMagicanWorkspaceSettings(
+      browser(), chrome::MagicanWorkspaceSettingsSection::kCircle);
+  circle_nav.Wait();
+  ASSERT_TRUE(circle_nav.last_navigation_succeeded());
+  EXPECT_EQ(count, tabs->count());
+  EXPECT_EQ(settings, Tab());
+  EXPECT_EQ("#peers", content::EvalJs(settings, "location.hash"));
 }
 
 // Settings must open beside Feed. A later call must reuse the settings tab

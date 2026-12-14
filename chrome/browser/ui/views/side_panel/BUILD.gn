@@ -109,6 +109,7 @@ source_set("side_panel") {
     "//chrome/browser/glic",
     "//chrome/browser:magican_url",
     "//chrome/browser/magican/bind_ticket",
+    "//chrome/browser/magican/theme:motion",
     "//chrome/common:magican_ui_origin",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/new_tab_page",

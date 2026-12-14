@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/task/thread_pool.h"
@@ -54,6 +56,7 @@
 #include "crypto/hash.h"
 #include "crypto/secure_util.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace magican::startup {
 namespace {
@@ -280,6 +283,51 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
              : std::nullopt;
 }
 
+std::optional<credential::InboundHttp> SendRead(
+    CustodySession child,
+    const GURL& target,
+    uint64_t route_revision,
+    scoped_refptr<CustodyLiveness> live) {
+  const auto current = [&] {
+    return live->data.load() && child.expiry() > base::Time::Now() &&
+           NativeRouteMatches(route_revision);
+  };
+  if (!current()) {
+    return std::nullopt;
+  }
+  credential::OutboundHttp request;
+  request.method = "GET";
+  request.url = target.spec();
+  request.headers.emplace_back("authorization",
+                               base::StrCat({"Bearer ", child.bearer()}));
+  auto transport = credential::CreateDirectLoopbackFetchTransport();
+  auto response = transport->Send(request);
+  std::ranges::fill(request.headers.front().second, '\0');
+  return response && current() ? std::optional(std::move(*response))
+                               : std::nullopt;
+}
+
+std::optional<GURL> WorkspaceReadUrl(std::string_view path) {
+  constexpr std::string_view kPrefix = "/api/magician/v2/";
+  if (path.size() > 4096 || !path.starts_with(kPrefix)) {
+    return std::nullopt;
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  const GURL target = engine.Resolve(path);
+  if (!url::Origin::Create(engine).IsSameOriginWith(target) ||
+      target.has_username() || target.has_password() || target.has_ref() ||
+      target.PathForRequestPiece() != path ||
+      !target.path().starts_with(kPrefix) ||
+      target.path().find_first_of("%\\") != std::string_view::npos ||
+      target.path().find("//") != std::string_view::npos ||
+      target.path().starts_with("/api/magician/v2/resource-authority/") ||
+      (target.path().starts_with("/api/magician/v2/auth/") &&
+       target.path() != "/api/magician/v2/auth/session")) {
+    return std::nullopt;
+  }
+  return target;
+}
+
 }  // namespace
 
 class LinuxWorkspaceWindowSession::State
@@ -324,6 +372,47 @@ class LinuxWorkspaceWindowSession::State
     on_binding_changed_.Reset();
     CancelColdParent();
     Cancel();
+  }
+
+  static State* Find(const BrowserWindowInterface& window) {
+    const auto* init = BrowserInitState::From(&window);
+    if (!init || !init->magican_workspace()) {
+      return nullptr;
+    }
+    const auto found =
+        BoundWindows().find(init->magican_workspace_session_key());
+    if (found == BoundWindows().end()) {
+      return nullptr;
+    }
+    State* state = found->second;
+    if (state->window_.get() != &window || !state->child_ || !state->attempt_ ||
+        !state->attempt_->data.load() ||
+        state->child_->custody().expiry() <= base::Time::Now() ||
+        state->CurrentAdmission() != state->last_attempt_) {
+      return nullptr;
+    }
+    return state;
+  }
+
+  const base::UnguessableToken& key() const { return binding_key_; }
+
+  bool StartRead(
+      std::string path,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+    auto target = WorkspaceReadUrl(path);
+    if (!target) {
+      return false;
+    }
+    const auto& child = child_->custody();
+    CustodySession worker_session(child.engine(), child.record(),
+                                  child.expiry(), std::string(child.bearer()));
+    return base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&SendRead, std::move(worker_session), std::move(*target),
+                       last_attempt_->route_revision, attempt_),
+        std::move(reply));
   }
 
  private:
@@ -396,6 +485,11 @@ class LinuxWorkspaceWindowSession::State
     Cancel();
   }
 
+  static std::map<base::UnguessableToken, State*>& BoundWindows() {
+    static base::NoDestructor<std::map<base::UnguessableToken, State*>> owners;
+    return *owners;
+  }
+
   std::optional<Admission> CurrentAdmission() const {
     if (!EligibleProfile(login_.get()) || !OwnsLoginMapping()) {
       return std::nullopt;
@@ -450,6 +544,9 @@ class LinuxWorkspaceWindowSession::State
     expiry_.Stop();
     child_.reset();
     const auto key = std::exchange(binding_key_, base::UnguessableToken());
+    if (!key.is_empty()) {
+      BoundWindows().erase(key);
+    }
     if (!key.is_empty() && window_) {
       if (auto* init = BrowserInitState::From(window_.get())) {
         init->RetireRestoredMagicanWorkspace(key);
@@ -529,6 +626,7 @@ class LinuxWorkspaceWindowSession::State
     }
     binding_key_ = key;
     child_ = std::move(issued->child);
+    BoundWindows().emplace(key, this);
     expiry_.Start(FROM_HERE, child_->custody().expiry() - base::Time::Now(),
                   base::BindOnce(&State::Cancel, weak_factory_.GetWeakPtr()));
     on_binding_changed_.Run();
@@ -582,5 +680,19 @@ LinuxWorkspaceWindowSession::LinuxWorkspaceWindowSession(
     : state_(std::move(state)) {}
 
 LinuxWorkspaceWindowSession::~LinuxWorkspaceWindowSession() = default;
+
+std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
+    const BrowserWindowInterface& window) {
+  const auto* state = State::Find(window);
+  return state ? std::optional(state->key()) : std::nullopt;
+}
+
+bool LinuxWorkspaceWindowSession::StartRead(
+    const BrowserWindowInterface& window,
+    std::string path,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  auto* state = State::Find(window);
+  return state && state->StartRead(std::move(path), std::move(reply));
+}
 
 }  // namespace magican::startup

@@ -24,6 +24,12 @@ constexpr char kBrandVersion[] = "magican.welcome.brand_version";
 constexpr char kBrandPendingVersion[] = "magican.welcome.brand_pending_version";
 constexpr char kBrandBuild[] = "magican.welcome.brand_build";
 constexpr char kBrandPendingBuild[] = "magican.welcome.brand_pending_build";
+constexpr char kLastInstalledVersion[] = "magican.welcome.last_installed_version";
+constexpr char kLastInstalledBuild[] = "magican.welcome.last_installed_build";
+constexpr char kPreviousInstalledVersion[] =
+    "magican.welcome.previous_installed_version";
+constexpr char kPreviousInstalledBuild[] =
+    "magican.welcome.previous_installed_build";
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
 constexpr char kNewDesktopLite[] = "magican.welcome.new_desktop_lite";
 constexpr char kWelcomeImportRelaunchPending[] =
@@ -46,6 +52,13 @@ void RegisterWelcomePrefs(PrefRegistrySimple& registry) {
                                Stored(DisplayState::kUnscheduled));
   registry.RegisterBooleanPref(kNewDesktopLite, false);
   registry.RegisterBooleanPref(kWelcomeImportRelaunchPending, false);
+}
+
+void RegisterWelcomeLocalStatePrefs(PrefRegistrySimple& registry) {
+  registry.RegisterStringPref(kLastInstalledVersion, "");
+  registry.RegisterStringPref(kLastInstalledBuild, "");
+  registry.RegisterStringPref(kPreviousInstalledVersion, "");
+  registry.RegisterStringPref(kPreviousInstalledBuild, "");
 }
 
 void PrepareBrandUpdate(PrefService& prefs,
@@ -110,6 +123,102 @@ void PrepareBrandUpdate(PrefService& prefs,
     }
   }
   prefs.CommitPendingWrite();
+}
+
+void PrepareBrandUpdate(PrefService& prefs,
+                        PrefService& local_state,
+                        std::string_view version,
+                        std::string_view build_id) {
+  const base::Version current{std::string(version)};
+  if (!current.IsValid()) {
+    return;
+  }
+
+  std::string previous_version = local_state.GetString(kLastInstalledVersion);
+  std::string previous_build = local_state.GetString(kLastInstalledBuild);
+  const base::Version last_installed(previous_version);
+  const std::string last_build = previous_build;
+  const int version_comparison = last_installed.IsValid()
+                                     ? current.CompareTo(last_installed)
+                                     : 0;
+  const bool version_changed = last_installed.IsValid() &&
+                               version_comparison != 0;
+  const bool version_advanced = version_comparison > 0;
+  const bool build_changed = !build_id.empty() && !last_build.empty() &&
+                             build_id != last_build;
+  const bool known_install_change =
+      version_advanced || (!version_changed && build_changed);
+
+  if (!last_installed.IsValid()) {
+    // A fresh Local State has no evidence of an earlier installed build.
+    // Record the running build as the baseline without creating a reveal.
+    local_state.SetString(kLastInstalledVersion, std::string(version));
+    if (!build_id.empty()) {
+      local_state.SetString(kLastInstalledBuild, std::string(build_id));
+    }
+  } else if (known_install_change) {
+    // Retain the immediately preceding install identity so profiles created
+    // after this launch can still distinguish an update from first install.
+    local_state.SetString(kPreviousInstalledVersion, previous_version);
+    if (!last_build.empty()) {
+      local_state.SetString(kPreviousInstalledBuild, last_build);
+    } else {
+      local_state.ClearPref(kPreviousInstalledBuild);
+    }
+    local_state.SetString(kLastInstalledVersion, std::string(version));
+    if (!build_id.empty()) {
+      local_state.SetString(kLastInstalledBuild, std::string(build_id));
+    } else if (version_changed) {
+      local_state.ClearPref(kLastInstalledBuild);
+    }
+  } else if (version_changed) {
+    // A rollback updates the installed identity but is not evidence of a new
+    // reveal. Drop a stale retained transition so it cannot be replayed by a
+    // profile created after the rollback.
+    local_state.SetString(kLastInstalledVersion, std::string(version));
+    if (!build_id.empty()) {
+      local_state.SetString(kLastInstalledBuild, std::string(build_id));
+    } else {
+      local_state.ClearPref(kLastInstalledBuild);
+    }
+    local_state.ClearPref(kPreviousInstalledVersion);
+    local_state.ClearPref(kPreviousInstalledBuild);
+  } else if (!build_id.empty() && last_build.empty()) {
+    // Learn a build id only when the product version itself stayed fixed;
+    // an unknown id cannot prove that an update occurred.
+    local_state.SetString(kLastInstalledBuild, std::string(build_id));
+  }
+  local_state.CommitPendingWrite();
+
+  const std::string profile_version = prefs.GetString(kBrandVersion);
+  if (base::Version(profile_version).IsValid()) {
+    PrepareBrandUpdate(prefs, version, build_id);
+    return;
+  }
+
+  const base::Version prior_recorded(
+      local_state.GetString(kPreviousInstalledVersion));
+  const std::string prior_build =
+      local_state.GetString(kPreviousInstalledBuild);
+  const std::string current_local_version =
+      local_state.GetString(kLastInstalledVersion);
+  const std::string current_local_build =
+      local_state.GetString(kLastInstalledBuild);
+  const bool retained_change = prior_recorded.IsValid() &&
+      (prior_recorded.CompareTo(base::Version(current_local_version)) != 0 ||
+       (!prior_build.empty() && !current_local_build.empty() &&
+        prior_build != current_local_build));
+  if (retained_change) {
+    prefs.SetString(kBrandPendingVersion, std::string(version));
+    if (!build_id.empty()) {
+      prefs.SetString(kBrandPendingBuild, std::string(build_id));
+    } else {
+      prefs.ClearPref(kBrandPendingBuild);
+    }
+    prefs.CommitPendingWrite();
+    return;
+  }
+  PrepareBrandUpdate(prefs, version, build_id);
 }
 
 bool HasPendingBrandUpdate(const PrefService& prefs) {
