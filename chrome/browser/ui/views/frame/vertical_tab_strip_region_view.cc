@@ -895,9 +895,10 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
         proposed_width,
         std::min(tabs::kVerticalTabStripUncollapsedMinWidth, max_width),
         max_width);
-    if (std::abs(new_state.uncollapsed_width -
+    if (tabs::kVerticalTabStripDefaultUncollapsedWidth <= max_width &&
+        std::abs(new_state.uncollapsed_width -
                  tabs::kVerticalTabStripDefaultUncollapsedWidth) <
-        kSnapDistance) {
+            kSnapDistance) {
       new_state.uncollapsed_width =
           tabs::kVerticalTabStripDefaultUncollapsedWidth;
     }
