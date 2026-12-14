@@ -877,7 +877,9 @@ void BrowserActions::InitializeSidePanelActions() {
         SidePanelAction(SidePanelEntryId::kMagican, title, tooltip,
                         magican::MakeFrameBrandMark(),
                         kActionSidePanelShowMagican, bwi,
-                        /*is_pinnable=*/true)
+                        /*is_pinnable=*/!floor_owns_chat)
+            .SetVisible(!floor_owns_chat)
+            .SetEnabled(!floor_owns_chat)
             .Build());
   }
 }

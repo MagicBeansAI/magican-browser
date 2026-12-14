@@ -1604,7 +1604,7 @@ void MagicanSidePanelCoordinator::BindThreadBinding(
 }
 
 bool MagicanSidePanelCoordinator::IsThreadPanelShowing() const {
-  return thread_panel_open_;
+  return !UsesFloorChat() && thread_panel_open_;
 }
 
 bool MagicanSidePanelCoordinator::IsThreadDocument(
@@ -1648,7 +1648,8 @@ void MagicanSidePanelCoordinator::CancelOmniboxThreadEdit() {
 
 bool MagicanSidePanelCoordinator::SubmitOmniboxThreadAction(
     std::string prompt) {
-  if (!omnibox_thread_draft_ || !SidePanelUI::From(browser_) ||
+  if (UsesFloorChat() || !omnibox_thread_draft_ ||
+      !SidePanelUI::From(browser_) ||
       !omnibox_thread_draft_->state.Submit(std::move(prompt))) {
     return false;
   }
@@ -1658,7 +1659,8 @@ bool MagicanSidePanelCoordinator::SubmitOmniboxThreadAction(
 }
 
 bool MagicanSidePanelCoordinator::HasAvailableThreadAction() const {
-  return pending_thread_action_ && pending_thread_action_->state.available();
+  return !UsesFloorChat() && pending_thread_action_ &&
+         pending_thread_action_->state.available();
 }
 
 void MagicanSidePanelCoordinator::OnOmniboxThreadCapture(
@@ -2000,6 +2002,10 @@ void MagicanSidePanelCoordinator::ClearThreadBindings() {
 }
 
 void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry* entry) {
+  // An explicitly opened tool is never a Thread conversation on the floor.
+  if (UsesFloorChat()) {
+    return;
+  }
   thread_panel_open_ = true;
   switch (entry->last_open_trigger().value_or(SidePanelOpenTrigger::kUnknown)) {
     case SidePanelOpenTrigger::kToolbarButton:
@@ -2028,8 +2034,10 @@ void MagicanSidePanelCoordinator::OnEntryWillHide(
 }
 
 void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry* entry) {
-  thread_panel_open_ = true;
-  NotifyThreadBindingChanged();
+  if (!UsesFloorChat()) {
+    thread_panel_open_ = true;
+    NotifyThreadBindingChanged();
+  }
 }
 
 void MagicanSidePanelCoordinator::DidStartNavigation(
