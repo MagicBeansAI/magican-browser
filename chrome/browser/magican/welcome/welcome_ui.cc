@@ -901,6 +901,8 @@ enum class FirstDropStep {
   kRefusedSubmit,
   kOpen,
   kConnectedApps,
+  kFinishComplete,
+  kFinishReconcile,
 };
 
 class WelcomeMessageHandler : public content::WebUIMessageHandler {
@@ -3196,15 +3198,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        content::RenderFrameHost& frame,
                        Profile& profile) {
     const bool submit = operation == first_drop::kSubmit;
-    // Starting or opening a Drop takes a fresh click in this document.
-    if ((submit || operation == first_drop::kOpen) &&
+    const bool finish = first_drop::IsFinishOperation(operation);
+    // Starting or opening a Drop, and finishing Welcome, take a fresh click
+    // in this document.
+    if ((submit || finish || operation == first_drop::kOpen) &&
         !frame.ConsumeTransientUserActivation()) {
       ReplyError(callback_id, "interaction_required",
                  "Select that action in Welcome to continue.");
       return;
     }
-    bool& pending =
-        submit ? first_drop_write_pending_ : first_drop_read_pending_;
+    // Finish shares the Drop write guard. Reconcile can fence its request on
+    // the engine, so it is a write too. The browser never retries either.
+    bool& pending = submit || finish ? first_drop_write_pending_
+                                     : first_drop_read_pending_;
     if (pending) {
       ReplyError(callback_id, "setup_busy",
                  "Wait for the current Drop request.");
@@ -3220,6 +3226,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (operation == first_drop::kConnectedApps) {
       step = FirstDropStep::kConnectedApps;
       path = first_drop::ConnectedAppsPath(args);
+    } else if (finish) {
+      path = first_drop::FinishPath(operation, args);
+      step = FirstDropStep::kFinishReconcile;
+      if (operation == first_drop::kFinishComplete) {
+        // The body is the validated request: scope, request_id, task_id?.
+        auto json = base::WriteJson(args);
+        if (!json) {
+          ReplyError(callback_id, "invalid_request",
+                     "Invalid Welcome request.");
+          return;
+        }
+        step = FirstDropStep::kFinishComplete;
+        body = std::move(*json);
+      }
     } else if (submit) {
       // Page data leaves the browser only for the exact offered documents.
       auto pages =
@@ -3261,7 +3281,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        std::string refusal,
                        uint64_t route_revision,
                        std::optional<first_drop::EngineReply> reply) {
-    (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit
+    (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit ||
+             step == FirstDropStep::kFinishComplete ||
+             step == FirstDropStep::kFinishReconcile
          ? first_drop_write_pending_
          : first_drop_read_pending_) = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -3300,6 +3322,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         break;
       case FirstDropStep::kConnectedApps:
         result = first_drop::ConnectedAppsReply(reply, args);
+        break;
+      case FirstDropStep::kFinishComplete:
+        result = first_drop::FinishReply(reply, first_drop::kFinishComplete,
+                                         args);
+        break;
+      case FirstDropStep::kFinishReconcile:
+        result = first_drop::FinishReply(reply, first_drop::kFinishReconcile,
+                                         args);
         break;
       case FirstDropStep::kOpen: {
         const auto target = first_drop::OpenTarget(reply, args);

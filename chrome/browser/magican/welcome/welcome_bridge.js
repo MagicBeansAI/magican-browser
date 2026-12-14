@@ -180,6 +180,25 @@ const firstDrop = Object.freeze({
       invoke('firstDropConnectedApps', {scope: dropScope(scope)}),
 });
 
+// Finish records Welcome completion on the engine for the Drop scope. The
+// page keeps one request id per Finish; `task_id` is present only after a
+// Drop. Each call takes a click, and the browser never retries it.
+function finishArgs(request) {
+  const args = {
+    scope: dropScope(request?.scope),
+    request_id: request?.request_id,
+  };
+  if (request?.task_id !== undefined) {
+    args.task_id = request.task_id;
+  }
+  return args;
+}
+
+const finishWelcome = Object.freeze({
+  complete: request => invoke('finishWelcomeComplete', finishArgs(request)),
+  reconcile: request => invoke('finishWelcomeReconcile', finishArgs(request)),
+});
+
 // The Join your Magican host (designs/profile.html §5). The packaged Welcome
 // page reads window.magicanWelcome.join through the isJoinHost gate; the
 // standalone /join route reads window.magicanHost.join and waits for
@@ -224,6 +243,7 @@ Object.defineProperty(window, 'magicanWelcome', {
     speech,
     voicePreview,
     firstDrop,
+    finishWelcome,
     pairedSyncBinding: Object.freeze({
       read: () => invoke('readPairedSyncOffer'),
       confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),

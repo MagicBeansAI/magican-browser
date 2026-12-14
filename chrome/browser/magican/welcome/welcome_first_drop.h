@@ -16,14 +16,20 @@
 // The packaged Welcome `firstDrop` port. The renderer names an assistant
 // scope, a request and opaque tab offers. The browser binds the offers to the
 // exact tab documents before page data reaches the engine's First Drop intake.
-// These helpers are pure: they check renderer payloads and translate engine
-// replies into the bridge's `{ok, value}` / `{ok: false, error}` shape.
+// The `finishWelcome` port uses the same scope and the First Drop's task to
+// record Finish. These helpers are pure: they check renderer payloads and
+// translate engine replies into the bridge's `{ok, value}` /
+// `{ok: false, error}` shape.
 namespace magican::welcome::first_drop {
 
 inline constexpr std::string_view kStatus = "firstDropStatus";
 inline constexpr std::string_view kSubmit = "firstDropSubmit";
 inline constexpr std::string_view kOpen = "firstDropOpen";
 inline constexpr std::string_view kConnectedApps = "firstDropConnectedApps";
+// `finishWelcome.complete` and `finishWelcome.reconcile`
+// (AU3.first-days.25/.26).
+inline constexpr std::string_view kFinishComplete = "finishWelcomeComplete";
+inline constexpr std::string_view kFinishReconcile = "finishWelcomeReconcile";
 
 // Offer ids are issued by the browser. The web caps a status at 12 tabs.
 inline constexpr size_t kMaxTabOffers = 12;
@@ -44,6 +50,7 @@ struct EngineReply {
 };
 
 bool IsOperation(std::string_view operation);
+bool IsFinishOperation(std::string_view operation);
 bool IsValidRequest(std::string_view operation, const base::DictValue& args);
 bool IsOfferId(std::string_view id);
 
@@ -59,6 +66,10 @@ std::string SubmitPath(const base::DictValue& args);
 std::string ConnectedAppsPath(const base::DictValue& args);
 // `pages` holds the `{url, title}` entries bound by the browser.
 base::DictValue SubmitBody(const base::DictValue& args, base::ListValue pages);
+// `POST …/{setup_id}/finish` for complete. Reconcile is a `GET` on the same
+// path with `scope_id`, `request_id` and, when given, `task_id`. The complete
+// body is the validated request itself: `scope`, `request_id`, `task_id?`.
+std::string FinishPath(std::string_view operation, const base::DictValue& args);
 
 // A receipt the renderer may see: only known fields, for this scope and, when
 // given, this request and task.
@@ -79,6 +90,12 @@ base::DictValue RefusedSubmitReply(const std::optional<EngineReply>& reply,
                                    std::string_view refusal);
 base::DictValue ConnectedAppsReply(const std::optional<EngineReply>& reply,
                                    const base::DictValue& args);
+// A Finish receipt for exactly this scope, request and task:
+// `{..., completed: true, completed_at}`. Reconcile may instead return
+// `{..., state: "not_committed"}`; complete reports that as an error.
+base::DictValue FinishReply(const std::optional<EngineReply>& reply,
+                            std::string_view operation,
+                            const base::DictValue& args);
 // The task to open when a status read re-admits this exact receipt.
 std::optional<GURL> OpenTarget(const std::optional<EngineReply>& reply,
                                const base::DictValue& args);

@@ -28,7 +28,7 @@ source_set("policy") {
   ]
 }
 
-# Pure checks for the packaged Welcome First Drop port.
+# Pure checks for the packaged Welcome First Drop and Finish ports.
 source_set("first_drop") {
   sources = [
     "welcome_first_drop.cc",
