@@ -146,6 +146,8 @@ struct ComposerTabState {
   // The current floor has a verified native scope for a queued Dev draft.
   bool startup_dev_queue_available = false;
   string startup_dev_queue_json;
+  // The scoped Runs cue can present a question in this foreground window.
+  bool foreground_runs_attention = false;
 };
 
 struct ComposerThreadBinding {
