@@ -2578,6 +2578,18 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
       session->browser && !session->browser->IsDeleteScheduled() &&
       session->browser->IsActive() && source &&
       tab_revision == tab_revision_.ToString() && CanSharePageContext(*source)) {
+    // The tape ID is exposed by this exact floor document, for the selected
+    // tab in its own active browser window. Do not let a stale Composer
+    // document or a different window's globally selected tab borrow it.
+    const auto owner =
+        FloorOwners().find(session->browser->GetSessionID().id());
+    auto* window_tabs = session->browser->GetTabStripModel();
+    if (owner == FloorOwners().end() || owner->second != session ||
+        !window_tabs || window_tabs->GetActiveWebContents() != source) {
+      tape_run_.reset();
+      std::move(reply).Run(std::string());
+      return;
+    }
     auto authority = LiveFeedAuthority(*session->browser);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
     auto* host = automation::GetBrowserAutomationHost();
