@@ -126,16 +126,14 @@ bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
                                 base::span<const PurposeTab> current_tabs);
 
 // One-time tickets for the group-wide Ask, mirroring BindTicketStore's
-// discipline (swap-X3-C2-bindticket-r1). Publication of grants is currently
-// suspended (review: the action stays hidden until it opens the correct
-// conversational surface with the exact admitted group attached), so nothing
-// mints at snapshot time; the store, the #ask-across:<ticket> fragment and
-// the consume-side revalidation stay in place for the follow-up slice. A
-// ticket is 128 random bits as 32 lowercase hex characters, single use,
-// valid for kLifetime, and bound to one window, one profile and the exact
-// recorded membership: Consume hands the entry back only once, after which
-// it cannot be retried whatever the revalidation outcome. Never logged. UI
-// thread.
+// discipline (swap-X3-C2-bindticket-r1). The rail overview mints one ticket
+// per askable group at every snapshot publication (review r2 follow-up:
+// the action is live again, and it opens the Composer floor with the exact
+// admitted group attached). A ticket is 128 random bits as 32 lowercase hex
+// characters, single use, valid for kLifetime, and bound to one window, one
+// profile and the exact recorded membership: Consume hands the entry back
+// only once, after which it cannot be retried whatever the revalidation
+// outcome. Never logged. UI thread.
 class AskAcrossTicketStore {
  public:
   static constexpr base::TimeDelta kLifetime = base::Minutes(10);
@@ -143,6 +141,9 @@ class AskAcrossTicketStore {
   // handed out is never evicted for a new one: Mint refuses instead.
   static constexpr size_t kMaxOutstanding = 32;
   static constexpr size_t kTicketLength = 32;
+  // At most this many members one ticket may record; a larger group mints
+  // no ticket, so the action stays hidden for it.
+  static constexpr size_t kMaxMembers = 16;
 
   AskAcrossTicketStore();
   AskAcrossTicketStore(const AskAcrossTicketStore&) = delete;
@@ -152,7 +153,8 @@ class AskAcrossTicketStore {
   // A new ticket for `members` in the window identified by `window_key` (the
   // BrowserWindowInterface's address; compared, never dereferenced) and the
   // profile identified by `profile_key`. Empty when kMaxOutstanding
-  // unexpired tickets are outstanding.
+  // unexpired tickets are outstanding, when `members` is empty, or when it
+  // holds more than kMaxMembers entries.
   std::string Mint(const void* window_key,
                    const void* profile_key,
                    tab_groups::TabGroupPurposeKind kind,
@@ -258,9 +260,11 @@ struct OverviewRequest {
 
 // `chrome-untrusted://magican-app/tab-overview#snapshot=` plus the tab list.
 // `expanded` in that JSON is the active tab's purpose id, not the kind.
-// Opening this URL is `kOpen` and does not confirm Loose. `grants` mints the
-// snapshot's askAcross entries; empty on hosts and platforms that do not
-// stage the group-wide Ask, which keeps the action hidden there.
+// Opening this URL is `kOpen` and does not confirm Loose. `grants` carries
+// the snapshot's askAcross entries, one per askable group minted with its
+// exact live membership (groups above AskAcrossTicketStore::kMaxMembers
+// publish none); empty on hosts and platforms that do not stage the
+// group-wide Ask, which keeps the action hidden there.
 GURL OverviewDocumentUrl(
     base::span<const PurposeTab> tabs,
     const LooseFilingOffer& filing,

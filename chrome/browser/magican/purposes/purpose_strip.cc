@@ -536,7 +536,8 @@ std::string AskAcrossTicketStore::Mint(
     base::TimeTicks now) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Purge(now);
-  if (members.empty() || entries_.size() >= kMaxOutstanding) {
+  if (members.empty() || members.size() > kMaxMembers ||
+      entries_.size() >= kMaxOutstanding) {
     return std::string();
   }
   const std::array<uint8_t, kTicketLength / 2> bytes =

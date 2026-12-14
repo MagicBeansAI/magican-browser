@@ -532,6 +532,36 @@ TEST(PurposeStripTest, AskAcrossMintRefusesPastTheOutstandingCap) {
                   .empty());
 }
 
+TEST(PurposeStripTest, AskAcrossMintRefusesPastTheMemberCap) {
+  AskAcrossTicketStore store;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  int window_a = 0;
+  int profile_a = 0;
+  std::vector<AskAcrossMember> members;
+  for (size_t i = 0; i < AskAcrossTicketStore::kMaxMembers; ++i) {
+    members.push_back({static_cast<int32_t>(i + 1),
+                       static_cast<int64_t>((i + 1) * 10)});
+  }
+  // Exactly kMaxMembers mints, and the recorded set comes back intact.
+  const std::string ticket =
+      store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kThread,
+                 "thread-full", members, now);
+  ASSERT_EQ(ticket.size(), AskAcrossTicketStore::kTicketLength);
+  AskAcrossTicketEntry entry;
+  ASSERT_TRUE(store.Consume(ticket, &window_a, &profile_a, now, entry));
+  ASSERT_EQ(entry.members.size(), members.size());
+  for (size_t i = 0; i < members.size(); ++i) {
+    EXPECT_EQ(entry.members[i].session_id, members[i].session_id);
+    EXPECT_EQ(entry.members[i].navigation_id, members[i].navigation_id);
+  }
+  // One more member than the cap refuses and records nothing.
+  members.push_back({100, 1000});
+  EXPECT_TRUE(store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kThread,
+                         "thread-over", members, now)
+                  .empty());
+  EXPECT_EQ(store.outstanding_for_testing(), 0u);
+}
+
 TEST(PurposeStripTest, AskAcrossMembershipCurrentAcceptsUnchangedGroup) {
   PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
   kyoto.purpose_id = "conv-kyoto";

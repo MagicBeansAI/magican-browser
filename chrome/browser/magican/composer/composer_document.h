@@ -176,20 +176,20 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
                            const std::string& text,
                            mojom::ComposerMode mode,
                            base::OnceCallback<void(bool)> reply);
-// Native capture strip only: offer the verified meeting thread to Quick Chat.
-void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
-                                content::RenderFrameHost& source,
-                                const std::string& thread_id,
-                                base::RepeatingCallback<bool()> capture_current,
-                                base::OnceCallback<void(bool)> reply);
-void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
-// AU1.shell.SC15: hand a validated purpose group's Ask to this window's
-// Composer floor as one reviewed draft. The membership was revalidated
-// against the live window before this call. Never submits a run.
-void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
-                             const std::string& text,
-                             mojom::ComposerMode mode,
-                             base::OnceCallback<void(bool)> reply);
+// AU1.shell.SC15: one member of the exact group admitted with an Ask-across
+// draft: the tab's session id and the navigation that committed the document
+// it showed. The same pair the rail recorded at mint time and revalidated
+// before staging, so the staged draft names its admitted context precisely.
+struct AskAcrossDraftMember {
+  int32_t session_id = 0;
+  int64_t navigation_id = 0;
+};
+
+// At most this many members ride with one Ask-across draft. The rail's
+// ticket store applies the same cap at mint time; the floor entry refuses
+// anything larger so an oversized list can never reach the pending starter.
+inline constexpr size_t kMaxAskAcrossDraftMembers = 16;
+
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
