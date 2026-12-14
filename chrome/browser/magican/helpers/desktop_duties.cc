@@ -31,6 +31,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/settings/settings_document.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 
@@ -1176,6 +1177,14 @@ void DispatchDesktopShellRequest(const base::DictValue& request) {
               return;
             }
             if (orb_tool == DesktopOrbTool::kAssist) {
+              if (ShouldRouteOrbAssistToFloor(
+                      chrome::PackagedMagicanFloorOwnsChat(
+                          chrome::GetMagicanUiOrigin()),
+                      tool_opener.is_bound()) &&
+                  tool_opener.Run(DesktopOrbTool::kAssist)) {
+                std::move(complete).Run(true);
+                return;
+              }
               auto still_current = base::BindRepeating(
                   [](scoped_refptr<DesktopDutyQueue> queue,
                      base::TimeTicks expires,

@@ -15,53 +15,24 @@
 namespace magican {
 namespace {
 
-TEST(MagicanThreadAdmissionTest, PackagedThreadBelongsToTheFloor) {
+TEST(MagicanThreadAdmissionTest, RetiresTheNativeThreadDocumentHost) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
       chrome_untrusted_authority;
-  // AU2.composer.77: the packaged app floor-owns chat unconditionally, so
-  // even with the Composer bar switched off its Thread document is refused.
-  // Platforms with no bar keep admitting it for the remaining legacy host.
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread")));
-  EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
-#else
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread")));
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
-#endif
-}
-
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-TEST(MagicanThreadAdmissionTest, ThePackagedFloorRetiresTheThreadBinding) {
-  base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
-  [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
-      chrome_untrusted_authority;
+  for (const char* url :
+       {"chrome-untrusted://magican-app/side-panel/thread",
+        "chrome-untrusted://magican-app/side-panel/thread?session=1",
+        "http://127.0.0.1:3002/side-panel/thread",
+        "http://localhost:5173/side-panel/thread?session=1"}) {
+    EXPECT_FALSE(IsAdmittedThreadDocument(GURL(url))) << url;
+  }
+  features.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
-  // AU2.composer.77: the development origin is a floor host while the
-  // Composer bar is enabled, so its Thread document is refused too.
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("http://127.0.0.1:3002/side-panel/thread")));
-}
-#endif
-
-TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
-  EXPECT_TRUE(
-      IsAdmittedThreadDocument(GURL("https://example.com/side-panel/thread")));
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  // The loopback development origin is a floor host while the Composer bar is
-  // enabled (default); other HTTP origins stay admitted for the legacy host.
-  EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("http://127.0.0.1:3002/side-panel/thread")));
-#else
-  EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("http://127.0.0.1:3002/side-panel/thread")));
-#endif
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("https://example.com/side-panel/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
 }
 

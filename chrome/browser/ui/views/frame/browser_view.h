@@ -1013,6 +1013,10 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
   magican::em::EmTabHelper* ActiveNotifiersEar() const;
+  // The first other tab in this window with a live, controllable tab-audio
+  // capture session (recording or paused), so the strip still shows it after
+  // a tab switch. Page-only pause markers and stopped sessions are excluded.
+  magican::em::EmTabHelper* BackgroundNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
 #endif
@@ -1351,7 +1355,9 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
-  base::CallbackListSubscription notifiers_capture_subscription_;
+  std::vector<base::CallbackListSubscription>
+      notifiers_capture_subscriptions_;
+  base::WeakPtr<magican::em::EmTabHelper> watched_background_ear_;
   // Origins disclosed for per-tab audio capture in this window session, and
   // the origin currently awaiting first-use strip confirmation.
   std::set<std::string> tab_audio_disclosed_origins_;

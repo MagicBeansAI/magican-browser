@@ -130,9 +130,8 @@ inline bool IsMagicanFeedFirstUrl(const GURL& url, bool allow_dev) {
 // focus the window's floor Composer bar. The feed paths keep their claim
 // admission; the chat family joins them because S1's floorChatEntry calls
 // focusBar from /chat (and /t/<name>/chat), where the bar is the only
-// composer while the floor owns chat. The origin gate still applies at the
-// window (PackagedMagicanFloorOwnsChat, unconditional on the packaged app);
-// this is the path check only.
+// composer while the floor owns chat. Origin and feature gates still apply
+// at the window (PackagedMagicanFloorOwnsChat); this is the path check only.
 inline bool IsMagicanFloorFocusPath(const GURL& url) {
   if (IsMagicanFeedPath(url)) {
     return true;

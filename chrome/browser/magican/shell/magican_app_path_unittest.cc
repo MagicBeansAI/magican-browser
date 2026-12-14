@@ -423,19 +423,16 @@ TEST(MagicanAppPathTest, RetiredPackagedThreadAddressesOpenChat) {
                    .is_valid());
 }
 
-TEST(MagicanAppPathTest, BarOffPackagedAliasStillOpensTheFloorChat) {
-  // AU2.composer.77: the packaged app floor-owns chat unconditionally, so
-  // with the Composer bar switched off the legacy Thread alias still opens
-  // the floor chat and the packaged Thread address still retires to it.
+TEST(MagicanAppPathTest, DisabledFloorKeepsTheLegacyPanelAlias) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   const GURL origin(chrome::kPackagedMagicanUiOrigin);
   EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
                 GURL("magican://side-panel/thread?session=one"), origin),
-            origin.Resolve("/chat?session=one"));
-  EXPECT_EQ(chrome::RetiredPackagedThreadDestination(
-                origin.Resolve("/side-panel/thread?session=one")),
-            origin.Resolve("/chat?session=one"));
+            origin.Resolve("/side-panel/thread?session=one"));
+  EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(
+                   origin.Resolve("/side-panel/thread?session=one"))
+                   .is_valid());
 }
 #endif
 

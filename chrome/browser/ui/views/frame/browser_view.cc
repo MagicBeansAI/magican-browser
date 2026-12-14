@@ -1748,7 +1748,7 @@ BrowserView::~BrowserView() {
   }
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  notifiers_capture_subscription_ = {};
+  notifiers_capture_subscriptions_.clear();
   notifiers_excerpt_subscription_ = {};
   notifiers_ = nullptr;
   composer_split_motion_.reset();
@@ -4111,20 +4111,59 @@ magican::em::EmTabHelper* BrowserView::ActiveNotifiersEar() const {
   return features ? features->magican_em_tab_helper() : nullptr;
 }
 
+magican::em::EmTabHelper* BrowserView::BackgroundNotifiersEar() const {
+  if (!notifiers_) {
+    return nullptr;
+  }
+  auto* model = browser_->GetTabStripModel();
+  auto* active = model->GetActiveTab();
+  for (int i = 0; i < model->GetTabCount(); ++i) {
+    auto* tab = model->GetTabAtIndex(i);
+    if (!tab || tab == active) {
+      continue;
+    }
+    auto* features = tab->GetTabFeatures();
+    auto* helper = features ? features->magican_em_tab_helper() : nullptr;
+    if (helper && helper->capture_service() &&
+        helper->CanControlBackgroundTabAudio()) {
+      return helper;
+    }
+  }
+  return nullptr;
+}
+
 void BrowserView::WatchNotifiersCapture() {
-  notifiers_capture_subscription_ = {};
+  notifiers_capture_subscriptions_.clear();
+  auto* active = ActiveNotifiersEar();
+  auto* background = BackgroundNotifiersEar();
+  if (background) {
+    watched_background_ear_ = background->GetWeakPtr();
+  } else {
+    watched_background_ear_.reset();
+  }
   if (!notifiers_) {
     return;
   }
-  if (auto* helper = ActiveNotifiersEar()) {
-    notifiers_capture_subscription_ = helper->ObserveListening(base::BindRepeating(
-        &BrowserView::UpdateNotifiersCapture, weak_ptr_factory_.GetWeakPtr()));
+  auto watch = [this](magican::em::EmTabHelper* helper) {
+    if (helper) {
+      notifiers_capture_subscriptions_.push_back(helper->ObserveListening(
+          base::BindRepeating(&BrowserView::UpdateNotifiersCapture,
+                              weak_ptr_factory_.GetWeakPtr())));
+    }
+  };
+  watch(active);
+  if (background != active) {
+    watch(background);
   }
   UpdateNotifiersCapture();
 }
 
 void BrowserView::UpdateNotifiersCapture() {
   if (!notifiers_) {
+    return;
+  }
+  if (watched_background_ear_ != BackgroundNotifiersEar()) {
+    WatchNotifiersCapture();
     return;
   }
   auto* helper = ActiveNotifiersEar();
@@ -4152,11 +4191,17 @@ void BrowserView::UpdateNotifiersCapture() {
   }
   auto* service = helper && helper->IsListening() ? owner : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
-  // The helper is the active tab's, so a listening Ear is on the tab the person
-  // is looking at. A bound workspace needs its own live capture grant.
   using Capture = magican::mojom::NotifiersCaptureState;
-  const auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
-                              : magican::em::TabCaptureState::kStopped;
+  auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
+                        : magican::em::TabCaptureState::kStopped;
+  bool background_capture = false;
+  if (capture == magican::em::TabCaptureState::kStopped) {
+    if (auto* background = BackgroundNotifiersEar()) {
+      helper = background;
+      capture = helper->CaptureState(/*active_tab=*/false);
+      background_capture = capture != magican::em::TabCaptureState::kStopped;
+    }
+  }
   std::u16string capture_status;
   std::u16string capture_scope;
   switch (capture) {
@@ -4164,15 +4209,15 @@ void BrowserView::UpdateNotifiersCapture() {
       notifiers_->SetEarCaptureState(Capture::kStopped);
       break;
     case magican::em::TabCaptureState::kRecording:
-      notifiers_->SetEarCaptureState(Capture::kRecording);
-      capture_status = u"Listening";
-      capture_scope = magican::em::TabCaptureScopeLabel(
-          capture, helper && helper->IsTabAudioCapturing());
-      break;
-    case magican::em::TabCaptureState::kOwnTab: {
-      notifiers_->SetEarCaptureState(Capture::kOwnTab);
-      capture_status = u"Listening";
-      if (auto* contents = GetActiveWebContents()) {
+    case magican::em::TabCaptureState::kOwnTab:
+    case magican::em::TabCaptureState::kPaused: {
+      const bool paused = capture == magican::em::TabCaptureState::kPaused;
+      notifiers_->SetEarCaptureState(
+          paused ? Capture::kPaused
+                 : (background_capture ? Capture::kRecording
+                                       : Capture::kOwnTab));
+      capture_status = paused ? u"Listening paused" : u"Listening";
+      if (auto* contents = helper ? helper->web_contents() : nullptr) {
         std::u16string title = gfx::TruncateString(
             base::CollapseWhitespace(contents->GetTitle(), false), 60,
             gfx::CHARACTER_BREAK);
@@ -4181,21 +4226,18 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_scope = magican::em::TabCaptureScopeLabel(
-          capture, helper && helper->IsTabAudioCapturing());
+      capture_scope = background_capture
+                          ? magican::em::BackgroundTabCaptureScopeLabel(paused)
+                          : magican::em::TabCaptureScopeLabel(
+                                capture,
+                                helper && helper->IsTabAudioCapturing());
       break;
     }
-    case magican::em::TabCaptureState::kPaused:
-      notifiers_->SetEarCaptureState(Capture::kPaused);
-      capture_status = u"Listening paused";
-      capture_scope = magican::em::TabCaptureScopeLabel(
-          capture, helper && helper->IsTabAudioCapturing());
-      break;
   }
   if (toolbar_) {
     base::RepeatingClosure toggle;
     base::RepeatingClosure stop;
-    auto* contents = GetActiveWebContents();
+    auto* contents = helper ? helper->web_contents() : nullptr;
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
     const bool paused = capture == magican::em::TabCaptureState::kPaused;
     if (frame && !capture_status.empty()) {
@@ -4205,19 +4247,37 @@ void BrowserView::UpdateNotifiersCapture() {
         if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
           return;
         }
-        auto* contents = view->GetActiveWebContents();
         auto* source = document.AsRenderFrameHostIfValid();
-        auto* current_helper = view->ActiveNotifiersEar();
-        if (!contents || !source || contents->GetPrimaryMainFrame() != source ||
-            (!stopping && contents->GetController().GetPendingEntry()) ||
-            !current_helper ||
-            current_helper->CaptureState(/*active_tab=*/true) != expected) {
+        auto* source_contents =
+            source ? content::WebContents::FromRenderFrameHost(source)
+                   : nullptr;
+        if (!source_contents ||
+            source_contents->GetPrimaryMainFrame() != source ||
+            (!stopping && source_contents->GetController().GetPendingEntry())) {
+          return;
+        }
+        auto* tab = tabs::TabInterface::MaybeGetFromContents(source_contents);
+        auto* features = tab ? tab->GetTabFeatures() : nullptr;
+        auto* current_helper =
+            features ? features->magican_em_tab_helper() : nullptr;
+        const bool is_active =
+            tab == view->browser_->GetTabStripModel()->GetActiveTab();
+        if (!current_helper ||
+            current_helper->CaptureState(is_active) != expected) {
           return;
         }
         if (stopping) {
-          current_helper->StopListening();
+          if (is_active) {
+            current_helper->StopListening();
+          } else {
+            current_helper->ControlBackgroundTabAudio(/*stop=*/true, document);
+          }
         } else if (expected == magican::em::TabCaptureState::kPaused) {
-          current_helper->ResumeListening();
+          if (is_active) {
+            current_helper->ResumeListening();
+          } else {
+            current_helper->ControlBackgroundTabAudio(/*stop=*/false, document);
+          }
         } else {
           current_helper->PauseListening();
         }
@@ -4259,7 +4319,7 @@ void BrowserView::UpdateNotifiersLayout() {
     return;
   }
 #endif
-  if (!notifiers_capture_subscription_) {
+  if (notifiers_capture_subscriptions_.empty()) {
     WatchNotifiersCapture();
   }
   auto* page = GetActiveContentsWebView();
@@ -5792,6 +5852,13 @@ void BrowserView::OnTabStripModelChanged(
       UpdateAccessibleURLForRootView(active_contents->GetURL());
     }
   }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (notifiers_ && (change.type() == TabStripModelChange::kRemoved ||
+                     change.type() == TabStripModelChange::kReplaced)) {
+    UpdateNotifiersCapture();
+  }
+#endif
 
   if (change.type() != TabStripModelChange::kInserted) {
     return;

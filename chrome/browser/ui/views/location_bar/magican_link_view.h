@@ -72,6 +72,16 @@ inline LinkViewAddress SplitLinkViewAddress(std::u16string_view display) {
   } else if (display.starts_with(u"http://")) {
     display.remove_prefix(7);
   }
+  // magican://apps/<installation> names the app, not a host: the app identity
+  // is what the capsule never truncates, so the route/query elide first.
+  constexpr std::u16string_view kAppsPrefix = u"magican://apps/";
+  if (display.starts_with(kAppsPrefix)) {
+    const size_t app_end = display.find_first_of(u"/?#", kAppsPrefix.size());
+    if (app_end != std::u16string_view::npos && app_end > kAppsPrefix.size()) {
+      return {display.substr(0, app_end), display.substr(app_end)};
+    }
+    return {display, {}};
+  }
   const size_t scheme = display.find(u"://");
   const size_t host_end = display.find_first_of(
       u"/?#", scheme == std::u16string_view::npos ? 0 : scheme + 3);
