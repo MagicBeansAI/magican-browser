@@ -11,6 +11,9 @@
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
+#include <set>
+#include <string>
+
 namespace magican::sync {
 namespace {
 
@@ -55,11 +58,27 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
 }
 
 TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
+  std::set<std::string> admitted;
   sync_preferences::TestingPrefServiceSyncable prefs;
+  prefs.registry()->SetSyncableRegistrationCallback(base::BindRepeating(
+      [](std::set<std::string>* paths, std::string_view path) {
+        paths->insert(std::string(path));
+      },
+      &admitted));
   RegisterProfilePrefs(prefs.registry());
   magican::theme::RegisterProfilePrefs(prefs.registry());
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
                                         false);
+  prefs.registry()->SetSyncableRegistrationCallback({});
+
+  // Theme, Look, and motion are admitted to preference sync; Magican's own
+  // sync route and toggles stay local-only.
+  EXPECT_TRUE(admitted.contains(magican::theme::kThemeIdPref));
+  EXPECT_TRUE(admitted.contains(magican::theme::kAppearancePref));
+  EXPECT_TRUE(admitted.contains(magican::theme::kThemeMotionPref));
+  EXPECT_FALSE(admitted.contains(kSyncProfileIdPref));
+  EXPECT_FALSE(admitted.contains(kSyncRoutePref));
+  EXPECT_FALSE(admitted.contains(kSyncPreferencesPref));
 
   const auto all = SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
   EXPECT_TRUE(all.Has(syncer::UserSelectableType::kBookmarks));
@@ -67,13 +86,9 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   EXPECT_TRUE(all.Has(syncer::UserSelectableType::kPreferences));
   EXPECT_FALSE(all.Has(syncer::UserSelectableType::kHistory));
 
-  // Settings carries the syncable theme and Look prefs.
-  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kThemeIdPref));
-  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kAppearancePref));
-  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kThemeMotionPref));
-  EXPECT_EQ("standard", prefs.GetDict(magican::theme::kAppearancePref)
-                            .FindString(magican::theme::kAppearanceLookKey)
-                            .value_or(""));
+  EXPECT_EQ("standard", magican::theme::ReadLook(prefs));
+  ASSERT_TRUE(magican::theme::SaveLook(prefs, magican::theme::kTerminalLook));
+  EXPECT_EQ("terminal", magican::theme::ReadLook(prefs));
 
   prefs.SetBoolean(kSyncPreferencesPref, false);
   const auto no_settings =
