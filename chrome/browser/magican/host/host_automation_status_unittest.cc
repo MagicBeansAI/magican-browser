@@ -28,6 +28,7 @@ AutomationStatusFacts MacFacts() {
   facts.platform = "macos";
   facts.screen_capture = true;
   facts.osascript_present = true;
+  facts.reminders_available = true;
   facts.apple_events = {true, std::nullopt};
   facts.accessibility = AccessibilityStatus("macos", true);
   facts.version = "1.2.3.4";
@@ -36,11 +37,12 @@ AutomationStatusFacts MacFacts() {
 
 TEST(HostAutomationStatusTest, BodyHasDesktopFields) {
   const base::DictValue body = Body(MacFacts());
-  EXPECT_EQ(10u, body.size());
+  EXPECT_EQ(11u, body.size());
   EXPECT_EQ(true, body.FindBool("available"));
   EXPECT_EQ(true, body.FindBool("native_automation_available"));
   EXPECT_EQ(true, body.FindBool("screen_capture"));
   EXPECT_EQ(true, body.FindBool("applescript"));
+  EXPECT_EQ(true, body.FindBool("reminders_available"));
   EXPECT_EQ(false, body.FindBool("cua_driver"));
   EXPECT_EQ(false, body.FindBool("cua_available"));
   EXPECT_EQ("macos", *body.FindString("platform"));
@@ -74,6 +76,17 @@ TEST(HostAutomationStatusTest, AvailabilityNeedsAppleEventsOrCua) {
   facts.screen_capture = false;
   body = Body(facts);
   EXPECT_EQ(false, body.FindBool("available"));
+}
+
+TEST(HostAutomationStatusTest, RemindersAvailabilityReportsInstalledMacHandler) {
+  AutomationStatusFacts facts = MacFacts();
+  facts.apple_events = {false, "consent has not been granted"};
+  EXPECT_EQ(true, Body(facts).FindBool("reminders_available"));
+  facts.platform = "linux";
+  EXPECT_EQ(false, Body(facts).FindBool("reminders_available"));
+  facts = MacFacts();
+  facts.reminders_available = false;
+  EXPECT_EQ(false, Body(facts).FindBool("reminders_available"));
 }
 
 TEST(HostAutomationStatusTest, MissingAccessibilityIsReportedNotGating) {
