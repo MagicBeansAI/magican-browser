@@ -968,6 +968,7 @@ void MagicanShellController::Stop() {
   hotkey_registrar_.reset();
 #if BUILDFLAG(IS_MAC)
   composer_shortcut_note_ = nullptr;
+  orb_quick_automate_box_.reset();
 #endif
   if (quick_box_) {
     quick_box_->Hide();
@@ -1794,6 +1795,27 @@ bool MagicanShellController::OpenLiveWork(std::string_view item_id) {
   return true;
 }
 
+#if BUILDFLAG(IS_MAC)
+bool MagicanShellController::OpenOrbTool(helpers::DesktopOrbTool tool) {
+  DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+  if (!profile_ || !profile_->IsRegularProfile() ||
+      profile_->IsOffTheRecord()) {
+    return false;
+  }
+  switch (tool) {
+    case helpers::DesktopOrbTool::kAssist:
+      return false;
+    case helpers::DesktopOrbTool::kQuickAutomate:
+      if (!orb_quick_automate_box_) {
+        orb_quick_automate_box_ = std::make_unique<MagicanQuickBox>(
+            profile_.get(), MagicanQuickBox::Surface::kQuickAutomate);
+      }
+      return orb_quick_automate_box_->Show();
+  }
+  NOTREACHED();
+}
+#endif
+
 bool MagicanShellController::HandleAttentionDeepLink(const GURL& link,
                                                      std::string_view path,
                                                      Profile* launch_profile) {
@@ -1911,6 +1933,13 @@ bool OpenLiveWork(std::string_view item_id) {
   MagicanShellController* controller = GetShellController();
   return controller && controller->OpenLiveWork(item_id);
 }
+
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool) {
+  auto* controller = GetShellController();
+  return controller && controller->OpenOrbTool(tool);
+}
+#endif
 
 bool CanOpenNotchRuns(const Profile* launch_profile) {
   auto* controller = GetShellController();

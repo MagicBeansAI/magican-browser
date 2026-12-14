@@ -43,6 +43,10 @@ class LinuxTray;
 #endif
 
 #if BUILDFLAG(IS_MAC)
+namespace magican::helpers {
+enum class DesktopOrbTool;
+}  // namespace magican::helpers
+
 namespace magican::runtime {
 enum class LifecycleCommand;
 }  // namespace magican::runtime
@@ -89,6 +93,9 @@ class MagicanShellController : public ProfileManagerObserver,
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
   bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+  bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
   bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
 
@@ -292,6 +299,9 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<MagicanQuickBox> orb_quick_automate_box_;
+#endif
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
   std::unique_ptr<MagicanAttentionWindow> live_work_window_;
@@ -386,6 +396,9 @@ class MagicanShellController : public ProfileManagerObserver,
 bool OpenAppPath(std::string_view path);
 // Signed Orb requests only. Opens the existing notch drawer in its own window.
 bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
 // The browser menu can address only the running shell's own regular profile.
 bool CanOpenNotchRuns(const Profile* launch_profile);
 bool OpenNotchRuns(const Profile* launch_profile);
