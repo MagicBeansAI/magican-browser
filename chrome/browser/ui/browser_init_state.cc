@@ -307,6 +307,16 @@ bool BrowserInitState::AdoptRestoredMagicanWorkspace(
   return true;
 }
 
+void BrowserInitState::RetireRestoredMagicanWorkspace(
+    const base::UnguessableToken& session_key) {
+  if (!restored_workspace_ || restored_workspace_session_key_ != session_key) {
+    return;
+  }
+  restored_workspace_.reset();
+  restored_workspace_session_key_ = {};
+  workspace_fence_changed_.Notify();
+}
+
 void BrowserInitState::SetLeftLoomDock(std::string dock) {
   if (dock == "none" || dock == "loom" || dock == "tabs" || dock == "both") {
     left_loom_dock_ = std::move(dock);

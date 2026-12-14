@@ -545,6 +545,42 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, Disposition_NewPopup) {
   EXPECT_EQ(1, params.browser->GetTabStripModel()->count());
 }
 
+#if BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       RetiringLinuxWorkspaceKeepsItsRestoreFence) {
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"generation-1"})";
+  auto* window = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(window);
+  auto* state = BrowserInitState::From(window);
+  ASSERT_TRUE(state);
+
+  const auto reference = state->magican_workspace_restore_identity();
+  ASSERT_TRUE(reference);
+  EXPECT_FALSE(state->magican_workspace());
+  const auto key = base::UnguessableToken::Create();
+  ASSERT_TRUE(state->AdoptRestoredMagicanWorkspace(
+      {.principal = reference->principal,
+       .workspace_id = reference->workspace_id,
+       .sign_in_set_id = reference->sign_in_set_id,
+       .generation = reference->generation},
+      key));
+
+  state->RetireRestoredMagicanWorkspace(base::UnguessableToken::Create());
+  EXPECT_EQ(state->magican_workspace_session_key(), key);
+
+  state->RetireRestoredMagicanWorkspace(key);
+  EXPECT_FALSE(state->magican_workspace());
+  EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+  EXPECT_TRUE(state->RequiresMagicanWorkspaceSession());
+}
+#endif
+
 #if BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
                        OpenedWindowsRetainSourceWorkspaceIdentity) {

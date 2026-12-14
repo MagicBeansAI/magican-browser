@@ -99,6 +99,13 @@ std::optional<CustodySession> ParseCustodyLogin(const GURL& engine,
 std::optional<Scope> VerifyCustodySession(
     const CustodySession& session,
     credential::FetchTransport& transport);
+// Verifies a restored window against the authenticated scope and current
+// engine roster, including its sign-in set and generation.
+bool VerifyCustodyWorkspaceBinding(const CustodySession& session,
+                                   credential::FetchTransport& transport,
+                                   const Scope& expected,
+                                   std::string_view sign_in_set,
+                                   std::string_view generation);
 void LogoutCustodySession(const CustodySession& session,
                           credential::FetchTransport& transport);
 

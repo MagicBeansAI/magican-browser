@@ -163,6 +163,10 @@ class StartupSession {
   // The live grant's scope. Missing, unreadable, invalid, or a restored
   // record with no current grant is nullopt. This does not load a key.
   std::optional<Scope> VerifiedScope(uintptr_t profile_key) const;
+  // Native-only proof for a worker that must read the same login before
+  // asking the engine for an independent Workspace session.
+  std::optional<std::array<uint8_t, 32>> VerifiedSessionBearerTag(
+      uintptr_t profile_key) const;
   // Checks a native credential against the live grant without exposing the
   // grant's bearer tag or accepting the tag of an unfinished exchange.
   bool MatchesSessionBearerTag(uintptr_t profile_key,

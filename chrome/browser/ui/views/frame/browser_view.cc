@@ -244,6 +244,9 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #endif
@@ -7887,6 +7890,17 @@ void BrowserView::AddedToWidget() {
                        }
                      },
                      weak_ptr_factory_.GetWeakPtr()));
+#elif BUILDFLAG(IS_LINUX)
+  linux_workspace_session_ =
+      magican::startup::LinuxWorkspaceWindowSession::Restore(
+          *browser_, base::BindRepeating(
+                         [](base::WeakPtr<BrowserView> view) {
+                           if (view && view->GetWidget() &&
+                               view->GetFrameView()) {
+                             view->GetFrameView()->InvalidateLayout();
+                           }
+                         },
+                         weak_ptr_factory_.GetWeakPtr()));
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {

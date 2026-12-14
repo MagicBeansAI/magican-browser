@@ -21,7 +21,6 @@
 #include "chrome/browser/magican/apps_owner/owner_store.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
-#include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "crypto/hash.h"
@@ -169,28 +168,6 @@ bool DeleteItem(const CustodyOwner& owner, const Head& head) {
          credential::DeleteSecret(kService, account, false, true);
 }
 
-std::optional<credential::InboundHttp> SendSessionRequest(
-    const CustodySession& session,
-    std::string_view method,
-    std::string_view path,
-    credential::FetchTransport& transport) {
-  const std::string origin = EngineBinding(session.engine());
-  if (origin.empty() || !ValidBearer(session.bearer())) {
-    return std::nullopt;
-  }
-  credential::OutboundHttp request;
-  request.method = method;
-  request.url = base::StrCat({origin, "/api/magician/v2/auth/", path});
-  request.headers.emplace_back("authorization",
-                               base::StrCat({"Bearer ", session.bearer()}));
-  auto reply = transport.Send(request);
-  Wipe(request.headers.front().second);
-  if (!reply || reply->status != 200) {
-    return std::nullopt;
-  }
-  return std::move(*reply);
-}
-
 }  // namespace
 
 CustodyOwner MakeCustodyOwner(const base::FilePath& profile_path) {
@@ -228,80 +205,6 @@ CustodyTicket ObserveCustody(const CustodyOwner& owner) {
 scoped_refptr<base::SequencedTaskRunner> CustodyTaskRunner(
     const CustodyOwner& owner) {
   return ForOwner(owner).worker;
-}
-
-CustodySession::CustodySession(GURL engine,
-                               base::Uuid record,
-                               base::Time expiry,
-                               std::string bearer)
-    : engine_(std::move(engine)),
-      record_(record),
-      expiry_(expiry),
-      bearer_(std::move(bearer)) {
-  Wipe(bearer);
-}
-
-CustodySession::CustodySession(CustodySession&& other) noexcept
-    : CustodySession(std::move(other.engine_),
-                     other.record_,
-                     other.expiry_,
-                     std::move(other.bearer_)) {
-  Wipe(other.bearer_);
-}
-
-CustodySession::~CustodySession() {
-  Wipe(bearer_);
-}
-
-std::optional<CustodySession> ParseCustodyLogin(const GURL& engine,
-                                                std::string_view body,
-                                                Scope* scope) {
-  if (!scope || EngineBinding(engine).empty() || body.size() > 8 * 1024) {
-    return std::nullopt;
-  }
-  auto json = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
-  auto* token = json ? json->FindString("token") : nullptr;
-  const auto* type = json ? json->FindString("token_type") : nullptr;
-  const auto* expires = json ? json->FindString("expires_at") : nullptr;
-  const auto* principal = json ? json->FindString("principal") : nullptr;
-  const auto* workspace = json ? json->FindString("workspace") : nullptr;
-  base::Time expiry;
-  if (!token || !ValidBearer(*token) || !type || *type != "Bearer" ||
-      !expires || !base::Time::FromUTCString(expires->c_str(), &expiry) ||
-      expiry <= base::Time::Now() || !principal || !workspace ||
-      !IsValidScope(Scope{*principal, *workspace})) {
-    if (token) {
-      Wipe(*token);
-    }
-    return std::nullopt;
-  }
-  *scope = {*principal, *workspace};
-  return CustodySession(engine, base::Uuid::GenerateRandomV4(), expiry,
-                        std::move(*token));
-}
-
-std::optional<Scope> VerifyCustodySession(
-    const CustodySession& session,
-    credential::FetchTransport& transport) {
-  if (session.expiry() <= base::Time::Now()) {
-    return std::nullopt;
-  }
-  const auto reply = SendSessionRequest(session, "GET", "session", transport);
-  const auto json =
-      reply ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
-            : std::nullopt;
-  const auto* principal = json ? json->FindString("principal") : nullptr;
-  const auto* workspace = json ? json->FindString("workspace") : nullptr;
-  if (!principal || !workspace) {
-    return std::nullopt;
-  }
-  Scope scope{*principal, *workspace};
-  return IsValidScope(scope) ? std::optional(std::move(scope)) : std::nullopt;
-}
-
-void LogoutCustodySession(const CustodySession& session,
-                          credential::FetchTransport& transport) {
-  SendSessionRequest(session, "POST", "logout", transport);
 }
 
 CustodyResult ActivateCustody(const CustodyOwner& owner,

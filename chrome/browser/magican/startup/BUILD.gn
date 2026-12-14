@@ -6,6 +6,8 @@ assert(is_mac || is_linux)
 
 source_set("startup") {
   sources = [
+    "startup_custody.h",
+    "startup_custody_wire.cc",
     "startup_document.cc",
     "startup_document.h",
     "startup_exchange.cc",
@@ -41,7 +43,13 @@ source_set("startup") {
     ]
   }
   if (is_linux) {
+    sources += [
+      "linux_workspace_window_session.cc",
+      "linux_workspace_window_session.h",
+    ]
     deps += [
+      "//chrome/browser/magican/edge:selected_engine",
+      "//chrome/browser/magican/settings:core",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
@@ -55,7 +63,6 @@ source_set("startup") {
       "doors_document.cc",
       "doors_document.h",
       "startup_custody.cc",
-      "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
       "vibedev_navigation_transition.h",
