@@ -57,6 +57,11 @@ RunBarFocusResolver& GetRunBarFocusResolver() {
   return *resolver;
 }
 
+FloorDraftResolver& GetFloorDraftResolver() {
+  static base::NoDestructor<FloorDraftResolver> resolver;
+  return *resolver;
+}
+
 bool AllowDevOrigin() {
 #if defined(OFFICIAL_BUILD)
   return false;
@@ -595,6 +600,8 @@ class FeedFirstDocument final
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
   void FocusComposerBar(FocusComposerBarCallback reply) override;
+  void OpenFloorDraft(const std::string& text,
+                      OpenFloorDraftCallback reply) override;
   void FocusRunBar(chrome::mojom::RunBarMode mode,
                    FocusRunBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
@@ -644,6 +651,34 @@ void FeedFirstDocument::FocusComposerBar(FocusComposerBarCallback reply) {
     return;
   }
   std::move(reply).Run(FocusFloorBarFromPage(frame));
+}
+
+void FeedFirstDocument::OpenFloorDraft(const std::string& text,
+                                       OpenFloorDraftCallback reply) {
+  auto& frame = render_frame_host();
+  const auto document = Current();
+#if BUILDFLAG(IS_MAC)
+  const bool packaged = IsPackaged();
+#else
+  const bool packaged =
+      chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL());
+#endif
+  // The same page admission as FocusComposerBar, plus the words check and a
+  // live gesture. The registered Composer resolves the floor window (origin,
+  // active normal window, active tab, regular profile), consumes the gesture
+  // and fills the draft; it never sends. Where the draft lease cannot be
+  // granted (Linux, see MagicanFloorDraftAdvertised) the composer registers
+  // no resolver, so a stray call is refused here.
+  auto resolver = GetFloorDraftResolver();
+  if (!packaged || !document.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() ||
+      !chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL()) ||
+      !chrome::IsMagicanFloorDraftText(text) ||
+      !frame.HasTransientUserActivation() || !resolver) {
+    std::move(reply).Run(false);
+    return;
+  }
+  resolver.Run(frame, text, std::move(reply));
 }
 
 void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
@@ -792,6 +827,10 @@ void SetFloorBarFocusResolver(
 
 void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
   GetRunBarFocusResolver() = std::move(resolver);
+}
+
+void SetFloorDraftResolver(FloorDraftResolver resolver) {
+  GetFloorDraftResolver() = std::move(resolver);
 }
 
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {

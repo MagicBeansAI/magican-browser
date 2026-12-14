@@ -79,6 +79,22 @@ one Composer bar with a fixed reviewed prompt for that action, such as
 its own. Selection actions need a live selection. The prompt is at most
 512 bytes with no NUL. The separate desktop Assist panel and its `actionId`
 payload remain only on explicit legacy hosts.
+
+When the packaged Composer floor owns chat, a draft-bearing Chat link
+(`/chat?draft=`, `?new=1&draft=`, `?q=`) can hand its words to the floor
+with `window.magicanHost.openFloorDraft(text)`. The browser admits the same
+pages as `focusBar` (Home, Feed, `/chat` and `/t/<name>/chat`) in the active
+tab of an active normal window with a regular profile, and the call consumes
+the page's user gesture. `text` is the only argument: nonempty UTF-8, not
+only whitespace, no NUL, at most 8 KiB. It becomes a Do draft in the floor
+bar and is never sent; the person presses Send. The promise is true only when
+the floor took the draft. On false, or when the method is missing, the page
+keeps the words in its own composer. Any navigation of the page, including a
+same-document address change, before the reply cancels the hand-off.
+The method exists on Mac only. The draft rides the window's Feed-draft lease,
+and on Linux that lease admits the verified profile grant only to native
+browser-chrome callers, never to a page. So Linux does not publish
+`openFloorDraft`, and a Linux Chat link keeps its words on the page.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
 A video-frame may load the YouTube no-cookie embed for its own video ID.

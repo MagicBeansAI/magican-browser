@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 
+#include <string>
+
 #include "base/functional/callback.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -29,6 +31,16 @@ void BindFeedFirst(
 void SetFloorBarFocusResolver(
     base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver);
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame);
+
+// AU1.shell.F7 (openFloorDraft): the same split as the floor focus resolver.
+// The composer installs the page-admitted draft entry; it resolves the
+// window's floor, consumes the gesture and replies true only when the floor
+// took custody of the draft. An unset resolver refuses.
+using FloorDraftResolver =
+    base::RepeatingCallback<void(content::RenderFrameHost&,
+                                 const std::string&,
+                                 base::OnceCallback<void(bool)>)>;
+void SetFloorDraftResolver(FloorDraftResolver resolver);
 
 using RunBarFocusResolver =
     base::RepeatingCallback<void(content::RenderFrameHost&,
