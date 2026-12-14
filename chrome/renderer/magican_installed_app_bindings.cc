@@ -45,13 +45,13 @@ constexpr char kMount[] = R"js(
     let loaded = false;
     let sequence = 0;
     let tail = Promise.resolve();
-    let linkDialog;
-    let linkPending = false;
+    let promptDialog;
+    let promptPending = false;
     const channel = 'magician-surface-bridge';
     const close = () => {
       if (dead) return;
       dead = true;
-      linkDialog?.close();
+      promptDialog?.close();
       frame.remove();
       status.hidden = false;
       status.textContent = 'This installed app was closed. Reload to try again.';
@@ -63,56 +63,65 @@ constexpr char kMount[] = R"js(
           { channel, kind: 'reply', request_id: id, ...result }, '*');
       }
     };
-    const askToOpenLink = (id, address) => {
+    const offerPrompt = (id, value, assistant) => {
       const finish = (opened, reason) => {
-        linkPending = false;
+        promptPending = false;
         respond(id, { result: { opened, ...(reason ? { reason } : {}) } });
       };
-      if (linkPending) {
+      if (promptPending) {
         respond(id, { result: { opened: false, reason: 'link_prompt_open' } });
         return;
       }
-      if (typeof address !== 'string' || address.length > 8192) {
-        finish(false, 'link_not_granted');
+      const refused = assistant ? 'draft_invalid' : 'link_not_granted';
+      if (typeof value !== 'string' || value.length > (assistant ? 4000 : 8192)) {
+        finish(false, refused);
         return;
       }
-      linkPending = true;
-      native('checkLink', address, admitted => {
+      promptPending = true;
+      native(assistant ? 'checkAssistant' : 'checkLink', value, admitted => {
         if (dead) return;
         if (!admitted) {
-          finish(false, 'link_not_granted');
+          finish(false, refused);
           return;
         }
-        confirmLink(admitted, finish);
+        confirmPrompt(admitted, assistant, finish);
       });
     };
-    const confirmLink = (address, finish) => {
+    const confirmPrompt = (value, assistant, finish) => {
       const dialog = document.createElement('dialog');
       const heading = document.createElement('h2');
-      heading.id = 'installed-app-open-link';
-      heading.textContent = 'Open this link?';
+      heading.id = 'installed-app-confirm-action';
+      heading.textContent = assistant ? 'Ask your assistant?' : 'Open this link?';
       dialog.setAttribute('aria-labelledby', heading.id);
       const target = document.createElement('p');
-      target.textContent = address;
+      target.textContent = value;
       target.style.overflowWrap = 'anywhere';
+      target.style.whiteSpace = 'pre-wrap';
       const cancel = document.createElement('button');
       cancel.textContent = 'Cancel';
       const open = document.createElement('button');
-      open.textContent = 'Open link';
-      dialog.append(heading, target, cancel, open);
+      open.textContent = assistant ? 'Open chat' : 'Open link';
+      dialog.append(heading);
+      if (assistant) {
+        const note = document.createElement('p');
+        note.textContent = 'Open this as a draft. It waits for you to send it.';
+        dialog.append(note);
+      }
+      dialog.append(target, cancel, open);
       document.body.append(dialog);
-      linkDialog = dialog;
+      promptDialog = dialog;
       let opening = false;
       open.addEventListener('click', event => {
         if (!event.isTrusted || opening || dead) return;
         opening = true;
         dialog.close();
-        native('openLink', address, opened => finish(!!opened));
+        native(assistant ? 'openAssistant' : 'openLink', value,
+               opened => finish(!!opened));
       });
       cancel.addEventListener('click', () => dialog.close());
       dialog.addEventListener('close', () => {
         dialog.remove();
-        if (linkDialog === dialog) linkDialog = undefined;
+        if (promptDialog === dialog) promptDialog = undefined;
         if (!opening) finish(false);
         if (!dead) frame.focus();
       }, { once: true });
@@ -125,13 +134,11 @@ constexpr char kMount[] = R"js(
       const request = event.data.request;
       const id = request?.request_id;
       if (typeof id !== 'string' || !id || id.length > 256) return;
-      if (request.method === 'open_link') {
+      if (request.method === 'open_link' || request.method === 'ask_assistant') {
         if (!/^[a-zA-Z0-9:._-]+$/.test(id)) return;
-        askToOpenLink(id, request.payload?.url);
-        return;
-      }
-      if (request.method === 'ask_assistant') {
-        respond(id, { error: 'Open this app from Apps for that action.' });
+        const assistant = request.method === 'ask_assistant';
+        offerPrompt(id, assistant ? request.payload?.draft : request.payload?.url,
+                    assistant);
         return;
       }
       if (typeof request.method !== 'string' || request.sequence !== sequence + 1 ||
@@ -270,16 +277,21 @@ void InstalledAppBindings::Invoke(gin::Arguments* args) {
     host_->NoteReload(base::DoNothingAs<void(bool)>());
     return;
   }
-  if (command == "checkLink" || command == "openLink") {
-    std::string address;
+  if (command == "checkLink" || command == "openLink" ||
+      command == "checkAssistant" || command == "openAssistant") {
+    std::string value;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&address) && args->GetNext(&callback)) {
-      host_->Link(address, command == "openLink",
-                  mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                      base::BindOnce(
-                          &InstalledAppBindings::LinkReply, weak_.GetWeakPtr(),
-                          v8::Global<v8::Function>(args->isolate(), callback)),
-                      std::optional<std::string>()));
+    if (args->GetNext(&value) && args->GetNext(&callback)) {
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&InstalledAppBindings::PromptReply, weak_.GetWeakPtr(),
+                         v8::Global<v8::Function>(args->isolate(), callback)),
+          std::optional<std::string>());
+      if (command == "checkAssistant" || command == "openAssistant") {
+        host_->AssistantDraft(value, command == "openAssistant",
+                              std::move(reply));
+      } else {
+        host_->Link(value, command == "openLink", std::move(reply));
+      }
     }
     return;
   }
@@ -304,7 +316,7 @@ void InstalledAppBindings::Invoke(gin::Arguments* args) {
   }
 }
 
-void InstalledAppBindings::LinkReply(
+void InstalledAppBindings::PromptReply(
     v8::Global<v8::Function> callback,
     const std::optional<std::string>& address) {
   if (context_.IsEmpty()) {
