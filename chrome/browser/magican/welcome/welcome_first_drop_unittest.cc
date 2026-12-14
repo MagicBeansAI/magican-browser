@@ -322,5 +322,152 @@ TEST(WelcomeFirstDropTest, ConnectedAppsKeepKnownAppsForThisScope) {
             "first_drop_outcome_unknown");
 }
 
+// AU3.first-days.25/.26: Finish carries only the Drop scope, the page's
+// request id and, after a Drop, its task id.
+TEST(WelcomeFirstDropTest, FinishAdmitsOnlyScopeRequestAndTask) {
+  for (std::string_view operation : {kFinishComplete, kFinishReconcile}) {
+    EXPECT_TRUE(IsOperation(operation));
+    EXPECT_TRUE(IsFinishOperation(operation));
+    EXPECT_TRUE(
+        IsValidRequest(operation, WithScope(Args(R"({"request_id":"r1"})"))));
+    EXPECT_TRUE(IsValidRequest(
+        operation, WithScope(Args(
+                       R"({"request_id":"r1","task_id":"task_first_drop_9"})"))));
+    EXPECT_FALSE(IsValidRequest(operation, Args(R"({"request_id":"r1"})")));
+    EXPECT_FALSE(IsValidRequest(operation, WithScope(Args("{}"))));
+    EXPECT_FALSE(IsValidRequest(
+        operation, WithScope(Args(R"({"request_id":"r 1"})"))));
+    EXPECT_FALSE(IsValidRequest(
+        operation, WithScope(Args(R"({"request_id":"r1","task_id":"9"})"))));
+    EXPECT_FALSE(IsValidRequest(
+        operation, WithScope(Args(R"({"request_id":"r1","task_id":null})"))));
+    EXPECT_FALSE(IsValidRequest(
+        operation,
+        WithScope(Args(R"({"request_id":"r1","expected_revision":3})"))));
+    auto extra = Scope();
+    extra.Set("workspace", "w");
+    EXPECT_FALSE(IsValidRequest(operation, Args(R"({"request_id":"r1"})")
+                                               .Set("scope", std::move(extra))));
+  }
+  EXPECT_FALSE(IsFinishOperation(kSubmit));
+  EXPECT_FALSE(IsOperation("finishWelcome"));
+}
+
+TEST(WelcomeFirstDropTest, BuildsFinishPaths) {
+  auto args = WithScope(Args("{}"));
+  args.Set("request_id", kRequest);
+  EXPECT_EQ(FinishPath(kFinishComplete, args),
+            "/api/magician/v2/server/setup/setup_1/finish");
+  EXPECT_EQ(FinishPath(kFinishReconcile, args),
+            std::string("/api/magician/v2/server/setup/setup_1/finish"
+                        "?scope_id=abc123&request_id=") +
+                kRequest);
+  args.Set("task_id", "task_7");
+  EXPECT_EQ(FinishPath(kFinishComplete, args),
+            "/api/magician/v2/server/setup/setup_1/finish");
+  EXPECT_EQ(FinishPath(kFinishReconcile, args),
+            std::string("/api/magician/v2/server/setup/setup_1/finish"
+                        "?scope_id=abc123&request_id=") +
+                kRequest + "&task_id=task_7");
+}
+
+TEST(WelcomeFirstDropTest, FinishAdmitsOnlyThisReceipt) {
+  auto args = WithScope(Args("{}"));
+  args.Set("request_id", kRequest);
+  const auto receipt = [](std::string_view request_id,
+                          std::string_view tail) {
+    return std::string(R"({"scope":)") + kScope + R"(,"request_id":")" +
+           std::string(request_id) + "\"" + std::string(tail) + "}";
+  };
+  constexpr char kCompleted[] =
+      R"(,"completed":true,"completed_at":1765000000123)";
+
+  // No Drop: the receipt carries no task, and the engine's clock is kept.
+  const auto done =
+      OkValue(FinishReply(Reply(200, receipt(kRequest, kCompleted)),
+                          kFinishComplete, args));
+  ASSERT_TRUE(done);
+  EXPECT_EQ(*done->FindDict("scope"), Scope());
+  EXPECT_EQ(*done->FindString("request_id"), kRequest);
+  EXPECT_FALSE(done->contains("task_id"));
+  EXPECT_EQ(done->FindBool("completed"), true);
+  EXPECT_EQ(done->FindDouble("completed_at"), 1765000000123.0);
+
+  auto with_task = args.Clone();
+  with_task.Set("task_id", "task_7");
+  const auto drop = OkValue(FinishReply(
+      Reply(200, receipt(kRequest, std::string(R"(,"task_id":"task_7")") +
+                                       kCompleted + R"(,"note":"x")")),
+      kFinishComplete, with_task));
+  ASSERT_TRUE(drop);
+  EXPECT_EQ(*drop->FindString("task_id"), "task_7");
+  EXPECT_FALSE(drop->contains("note"));
+
+  // Another request, task, scope or timestamp is not this Finish.
+  std::vector<std::pair<std::string, const base::DictValue*>> foreign = {
+      {receipt("other", kCompleted), &args},
+      {receipt(kRequest, std::string(R"(,"task_id":"task_7")") + kCompleted),
+       &args},
+      {receipt(kRequest, std::string(R"(,"task_id":"task_8")") + kCompleted),
+       &with_task},
+      {receipt(kRequest, kCompleted), &with_task},
+      {receipt(kRequest, R"(,"completed":true,"completed_at":0)"), &args},
+      {receipt(kRequest, R"(,"completed":true,"completed_at":1.5)"), &args},
+      {receipt(kRequest, R"(,"completed":true)"), &args},
+      {receipt(kRequest, R"(,"completed":false,"completed_at":1)"), &args},
+      {receipt(kRequest, R"(,"state":"pending")"), &args},
+      {R"({"scope":{"engine_id":"e","setup_id":"setup_1","scope_id":"abc123"},)"
+       R"("request_id":"0b9c2d7e-6f1a-4c3b-9e8d-7a6b5c4d3e2f",)"
+       R"("completed":true,"completed_at":1})",
+       &args},
+  };
+  for (const auto& [json, request] : foreign) {
+    EXPECT_EQ(
+        ErrorCode(FinishReply(Reply(200, json), kFinishComplete, *request)),
+        "finish_outcome_unknown")
+        << json;
+  }
+
+  // A fenced request is an answer for reconcile and a failure for complete.
+  const auto fenced = receipt(kRequest, R"(,"state":"not_committed")");
+  const auto reconciled =
+      OkValue(FinishReply(Reply(200, fenced), kFinishReconcile, args));
+  ASSERT_TRUE(reconciled);
+  EXPECT_EQ(*reconciled->FindString("state"), "not_committed");
+  EXPECT_FALSE(reconciled->contains("completed"));
+  EXPECT_EQ(ErrorCode(FinishReply(Reply(200, fenced), kFinishComplete, args)),
+            "not_committed");
+  EXPECT_TRUE(OkValue(FinishReply(Reply(200, receipt(kRequest, kCompleted)),
+                                  kFinishReconcile, args)));
+}
+
+TEST(WelcomeFirstDropTest, FinishMapsEngineFailures) {
+  auto args = WithScope(Args("{}"));
+  args.Set("request_id", kRequest);
+  const auto code = [&args](std::optional<EngineReply> reply) {
+    return ErrorCode(FinishReply(reply, kFinishComplete, args));
+  };
+  // The request may have reached the engine. Never report a refusal here.
+  EXPECT_EQ(code(std::nullopt), "finish_outcome_unknown");
+  EXPECT_EQ(code(EngineReply(404, std::nullopt)), "finish_outcome_unknown");
+  EXPECT_EQ(code(Reply(503, R"({"error":"setup_api_unavailable"})")),
+            "finish_outcome_unknown");
+  EXPECT_EQ(code(Reply(409, R"({"error":"other"})")),
+            "finish_outcome_unknown");
+  EXPECT_EQ(code(Reply(401, R"({"error":"unauthorized"})")), "unauthorized");
+  EXPECT_EQ(code(Reply(403, R"({"error":"server_admin_required"})")),
+            "forbidden");
+  EXPECT_EQ(code(Reply(400, R"({"error":"invalid_request"})")),
+            "invalid_request");
+  EXPECT_EQ(code(Reply(409, R"({"error":"stale_setup"})")), "scope_changed");
+  EXPECT_EQ(code(Reply(409, R"({"error":"scope_changed"})")), "scope_changed");
+  for (std::string_view kept :
+       {"setup_not_ready", "first_drop_changed", "idempotency_mismatch"}) {
+    EXPECT_EQ(code(Reply(409, std::string(R"({"error":")") +
+                                  std::string(kept) + "\"}")),
+              kept);
+  }
+}
+
 }  // namespace
 }  // namespace magican::welcome::first_drop

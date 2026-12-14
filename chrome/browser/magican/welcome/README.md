@@ -75,6 +75,25 @@ re-reads the receipt and opens its task in Work. `connectedApps` forwards
 `GET /server/setup/{setup_id}/first-drop/connected-apps`. Receipts reach the
 page with their known fields only.
 
+The `finishWelcome` port records Finish on the engine (`AU3.first-days.25`
+and `.26`). `complete` and `reconcile` each take the same Drop `scope`, the
+page's own `request_id` and, after a Drop, its `task_id`; nothing else is
+admitted. Both consume a user activation and share the Drop write guard, so
+one Finish or Drop write is in flight per Welcome document. The browser never
+retries. A retry is the page's next click with the same `request_id`, which
+the engine replays with the first timestamp. `complete` sends the request to
+`POST /server/setup/{setup_id}/finish`. `reconcile` reads
+`GET /server/setup/{setup_id}/finish?scope_id=…&request_id=…[&task_id=…]`,
+which also fences an unfinished request. Both use the First Drop route
+fence, loopback origin and stored administrator session. Only a `200` receipt
+for this exact scope, request and task reaches the page, as
+`{scope, request_id, task_id?, completed: true, completed_at}`.
+`reconcile` may also answer `state: "not_committed"`; `complete` reports that
+as `not_committed`. `scope_changed` (engine `stale_setup` or
+`scope_changed`), `setup_not_ready`, `first_drop_changed`,
+`idempotency_mismatch`, `unauthorized`, `forbidden` and `invalid_request`
+keep their codes. Any other reply, or none, is `finish_outcome_unknown`.
+
 The explicit permission stub returns unavailable. The standalone onboarding
 preview continues to use its fixtures.
 
