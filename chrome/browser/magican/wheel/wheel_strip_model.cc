@@ -14,6 +14,7 @@ constexpr char kYouDetail[] = "What you type stays out of the tape.";
 constexpr char kNobodyHolds[] = "Nobody holds the wheel.";
 constexpr char kNobodyIsDriving[] = "Nobody is driving this tab.";
 constexpr char kMagicanMessage[] = "Magican has the wheel";
+constexpr char kTutorMessage[] = "Tutor has the wheel";
 constexpr char kPeerMessage[] = "A peer has the wheel";
 constexpr char kPeerDetail[] = "Another device or person drives this tab.";
 constexpr char kPeerHolds[] = "The peer still holds the wheel";
@@ -81,7 +82,7 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
   }
   switch (*input.driver) {
     case WheelDriver::kMagican:
-      decision.message = kMagicanMessage;
+      decision.message = input.tutor ? kTutorMessage : kMagicanMessage;
       decision.action = WheelStripAction::kTakeOver;
       decision.disabled_reason = InactiveReason(input);
       decision.action_enabled = decision.disabled_reason.empty();

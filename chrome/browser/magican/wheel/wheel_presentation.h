@@ -51,6 +51,7 @@ void UseWheelHandoffClock(gfx::Animation& animation);
 
 // The status sentence for tooltips, hover cards and accessible names.
 int DriverLabelId(WheelDriver driver);
+std::u16string DriverLabelText(WheelDriver driver, bool tutor);
 
 // The driver chip's label: "You", "Magican" or "Needs you".
 int DriverChipLabelId(WheelDriver driver);
@@ -174,6 +175,7 @@ class WheelChipView : public views::View,
   // so the chip shows who drives, not an icon alone. Empty restores the
   // static label.
   void SetPeerName(const std::u16string& peer_name);
+  void SetTutor(bool tutor);
 
   // The label the visible chip paints, or empty when it paints none.
   std::u16string GetLabelForTesting() const;
@@ -301,6 +303,7 @@ class WheelChipView : public views::View,
   bool recording_ = false;
   std::optional<TabPurposeLabel> purpose_;
   std::u16string peer_name_;
+  bool tutor_ = false;
   // Empty until a parent pushes the saved level. Empty keeps Dur().
   std::optional<motion::Level> motion_level_;
   PrefChangeRegistrar motion_pref_changes_;

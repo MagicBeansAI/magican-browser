@@ -230,6 +230,7 @@ void WheelStripPresenter::Refresh() {
     const WheelSnapshot snapshot = ReadWheelState(key);
     input.driver = snapshot.driver;
     input.peer_name = snapshot.peer_name;
+    input.tutor = snapshot.tutor;
     input.resume_pending = snapshot.resume_pending;
     if (automation::BrowserAutomationHost* host =
             automation::GetBrowserAutomationHost()) {
