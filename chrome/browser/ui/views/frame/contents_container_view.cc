@@ -199,7 +199,8 @@ class MagicanPageMarksView : public views::View,
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
     auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
-    if (!duration.is_zero() && window) {
+    if (!duration.is_zero() && window && GetWidget() &&
+        GetWidget()->IsActive()) {
       handoff_moment_ = magican::motion::AcquireWindowMoment(*window);
       if (!handoff_moment_) {
         return;
@@ -309,26 +310,30 @@ class MagicanPageMarksView : public views::View,
   }
 
   void RemovedFromWidget() override {
+    StopHandoff();
     human_monitor_.reset();
     widget_observation_.Reset();
     views::View::RemovedFromWidget();
   }
 
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
-    if (!active) retiring_agent_.reset();
+    if (!active) {
+      StopHandoff();
+    }
     RefreshHumanMonitor();
     SchedulePaint();
   }
 
   void OnWidgetDestroying(views::Widget* widget) override {
+    StopHandoff();
     human_monitor_.reset();
     widget_observation_.Reset();
   }
 
   void OnVisibilityChanged(content::Visibility visibility) override {
     if (visibility != content::Visibility::VISIBLE) {
+      StopHandoff();
       human_monitor_.reset();
-      retiring_agent_.reset();
     } else {
       RefreshHumanMonitor();
     }
@@ -336,8 +341,8 @@ class MagicanPageMarksView : public views::View,
   }
 
   void WebContentsDestroyed() override {
+    StopHandoff();
     human_monitor_.reset();
-    retiring_agent_.reset();
     SchedulePaint();
   }
 
