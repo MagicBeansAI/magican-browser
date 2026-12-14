@@ -34,6 +34,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
+#include "content/public/browser/navigation_controller.h"
 #include "ui/base/base_window.h"
 #endif
 #include "chrome/browser/profiles/profile.h"
@@ -349,11 +350,22 @@ class ServerSettingsDocument final
   }
 
 #if BUILDFLAG(IS_MAC)
+  struct TapeSheetClaim {
+    std::string ticket;
+    std::string task;
+    std::string execution;
+    base::ScopedClosureRunner slot;
+    SettingsReply closed;
+  };
+
   void ReleaseTapeSheet() {
-    tape_sheet_ticket_.clear();
-    tape_sheet_slot_.RunAndReset();
-    if (tape_sheet_closed_) {
-      std::move(tape_sheet_closed_).Run(base::DictValue().Set("ok", true));
+    auto claim = std::exchange(tape_sheet_, std::nullopt);
+    if (!claim) {
+      return;
+    }
+    claim->slot.RunAndReset();
+    if (claim->closed) {
+      std::move(claim->closed).Run(base::DictValue().Set("ok", true));
     }
   }
 
@@ -361,34 +373,35 @@ class ServerSettingsDocument final
                            const base::DictValue& args,
                            SettingsReply reply) {
     const auto* ticket = args.FindString("ticket");
-    if (!ticket || ticket->size() != 36 ||
-        !base::Uuid::ParseLowercase(*ticket).is_valid()) {
-      std::move(reply).Run(SettingsUiError("Invalid Tape sheet ticket"));
+    const auto* task = args.FindString("task");
+    const auto* execution = args.FindString("execution");
+    if (args.size() != 3 || !ticket || ticket->size() != 36 ||
+        !base::Uuid::ParseLowercase(*ticket).is_valid() || !task ||
+        task->empty() || task->size() > 512 || !execution ||
+        execution->empty() || execution->size() > 512) {
+      std::move(reply).Run(SettingsUiError("Invalid Tape sheet identity"));
       return;
     }
 
     if (command != "beginTapeSheet") {
-      if (args.size() != 1 || *ticket != tape_sheet_ticket_) {
+      if (!tape_sheet_ || *ticket != tape_sheet_->ticket ||
+          *task != tape_sheet_->task || *execution != tape_sheet_->execution) {
         std::move(reply).Run(SettingsUiError("The Tape sheet is closed"));
       } else if (command == "endTapeSheet") {
         ReleaseTapeSheet();
         std::move(reply).Run(base::DictValue().Set("ok", true));
-      } else if (tape_sheet_closed_) {
+      } else if (tape_sheet_->closed) {
         std::move(reply).Run(
             SettingsUiError("Tape sheet observer already set"));
       } else {
-        tape_sheet_closed_ = std::move(reply);
+        tape_sheet_->closed = std::move(reply);
       }
       return;
     }
 
     auto& frame = render_frame_host();
     const GURL& url = frame.GetLastCommittedURL();
-    const auto* task = args.FindString("task");
-    const auto* execution = args.FindString("execution");
-    if (args.size() != 3 || !task || task->empty() || task->size() > 512 ||
-        !execution || execution->empty() || execution->size() > 512 ||
-        tape_sheet_slot_ || !IsActiveRegularPrimaryFrame(frame) ||
+    if (tape_sheet_ || !IsActiveRegularPrimaryFrame(frame) ||
         !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
         !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
         (url.path() != "/work" && url.path() != "/work/" &&
@@ -422,8 +435,13 @@ class ServerSettingsDocument final
       return;
     }
 
-    tape_sheet_ticket_ = *ticket;
-    tape_sheet_slot_.ReplaceClosure(std::move(slot));
+    tape_sheet_.emplace(TapeSheetClaim{
+        .ticket = *ticket,
+        .task = *task,
+        .execution = *execution,
+        .slot = base::ScopedClosureRunner(std::move(slot)),
+        .closed = {},
+    });
     std::move(reply).Run(base::DictValue().Set("ok", true));
   }
 #endif
@@ -439,7 +457,7 @@ class ServerSettingsDocument final
 #if BUILDFLAG(IS_MAC)
     // The same document can release its exact existing claim after a
     // same-document route change. This never admits a new claim.
-    can_invoke |= tape_sheet_slot_ && command == "endTapeSheet";
+    can_invoke |= tape_sheet_.has_value() && command == "endTapeSheet";
 #endif
     if (!admitted || !can_invoke) {
       std::move(reply).Run(kUnavailable);
@@ -676,9 +694,7 @@ class ServerSettingsDocument final
   bool wake_inventory_admitted_ = false;
   base::WeakPtr<drop_lite::DropLiteDocument> drop_document_;
 #if BUILDFLAG(IS_MAC)
-  base::ScopedClosureRunner tape_sheet_slot_;
-  std::string tape_sheet_ticket_;
-  SettingsReply tape_sheet_closed_;
+  std::optional<TapeSheetClaim> tape_sheet_;
 #endif
   base::WeakPtrFactory<ServerSettingsDocument> weak_factory_{this};
 };

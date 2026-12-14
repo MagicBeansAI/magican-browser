@@ -42,8 +42,10 @@ constexpr char kCreateBridge[] = R"js(
     const tapeKeepSheet = workspaceCandidate ? Object.freeze({
       begin: (ticket, task, execution) =>
         invoke('beginTapeSheet', {ticket, task, execution}).then(reply => reply.ok === true),
-      waitForClose: ticket => invoke('waitForTapeSheetClose', {ticket}).then(() => {}),
-      end: ticket => invoke('endTapeSheet', {ticket}).then(() => {}),
+      waitForClose: (ticket, task, execution) =>
+        invoke('waitForTapeSheetClose', {ticket, task, execution}).then(() => {}),
+      end: (ticket, task, execution) =>
+        invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
     }) : null;
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
