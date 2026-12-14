@@ -587,6 +587,19 @@ TEST(DrawTutorSessionTest, LessonStepDrawsGhostCursorAndCoachCardForExactTab) {
   // Re-applying the identical step is idempotent.
   EXPECT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
   EXPECT_EQ(0u, session.pending_shapes());
+
+  // A moved rect or cursor on the same step redraws the overlay.
+  auto moved = SampleStep();
+  moved.element_rect = DrawRect{140, 120, 180, 36};
+  moved.cursor_x = 200;
+  moved.cursor_y = 138;
+  moved.instruction = "Click Invoices now.";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(moved));
+  const auto redrawn = session.TakeDrawShapes();
+  ASSERT_EQ(4u, redrawn.size());
+  EXPECT_EQ("clear_lesson_overlay", *redrawn[0].FindString("type"));
+  EXPECT_EQ(200.0, *redrawn[2].FindDouble("x"));
+  EXPECT_EQ("Click Invoices now.", *redrawn[3].FindString("body"));
 }
 
 TEST(DrawTutorSessionTest, LessonStepRejectsBadTargetsWithoutMutatingState) {

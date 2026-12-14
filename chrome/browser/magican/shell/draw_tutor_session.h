@@ -32,6 +32,8 @@ struct DrawRect {
   double y = 0;
   double width = 0;
   double height = 0;
+
+  bool operator==(const DrawRect&) const = default;
 };
 
 // The page's hit targets. Empty optionals stay empty. This session
@@ -61,6 +63,8 @@ struct LessonStepTarget {
   // element_rect so the ghost cursor can never drift off the target.
   double cursor_x = 0;
   double cursor_y = 0;
+
+  bool operator==(const LessonStepTarget&) const = default;
 };
 
 // Tutor status after normalization. Empty strings are absent fields.

@@ -356,10 +356,7 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
   step.title = TakeCodePoints(Trimmed(step.title), kDetailCodePoints);
   step.instruction = TakeCodePoints(Trimmed(step.instruction), 400);
   if (lesson_step_) {
-    if (lesson_step_->lesson_id == step.lesson_id &&
-        lesson_step_->tab_revision == step.tab_revision &&
-        lesson_step_->step_index == step.step_index &&
-        lesson_step_->step_id == step.step_id) {
+    if (*lesson_step_ == step) {
       return DrawTutorResult::kOk;
     }
     PushClearLessonShape(&pending_, *lesson_step_);
