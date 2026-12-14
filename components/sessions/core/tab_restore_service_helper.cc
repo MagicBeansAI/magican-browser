@@ -1243,7 +1243,9 @@ std::optional<std::vector<LiveTab*>> TabRestoreServiceHelper::RestoreEntryById(
 
         LiveTab* restored_leading_tab = nullptr;
         context = RestoreTab(*split.tabs[0], context, disposition, entry.type,
-                             &restored_leading_tab, false);
+                             &restored_leading_tab,
+                             /*is_restoring_group_or_window=*/false,
+                             split.tabs[1].get());
         if (restored_leading_tab) {
           live_tabs.push_back(restored_leading_tab->GetWeakPtr());
         }
@@ -1588,7 +1590,8 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     WindowOpenDisposition disposition,
     sessions::tab_restore::Type session_restore_type,
     LiveTab** live_tab,
-    bool is_restoring_group_or_window) {
+    bool is_restoring_group_or_window,
+    const Tab* split_companion) {
   const bool replacing_tab =
       disposition == WindowOpenDisposition::kCurrentTab && context;
   // We only respect the tab's original browser if there's no disposition.
@@ -1608,11 +1611,12 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     }
   }
 
-  if (!is_restoring_group_or_window && !tab.group.has_value()) {
+  if (!is_restoring_group_or_window && !tab.group.has_value() &&
+      (!split_companion || !split_companion->group.has_value())) {
     auto* candidate =
         disposition == WindowOpenDisposition::kNewWindow ? nullptr : context;
-    if (auto* scoped =
-            client_->ResolveScopedTabRestoreContext(candidate, tab)) {
+    if (auto* scoped = client_->ResolveScopedTabRestoreContext(
+            candidate, tab, split_companion)) {
       if (scoped != context &&
           disposition != WindowOpenDisposition::kNewBackgroundTab) {
         disposition = WindowOpenDisposition::kNewForegroundTab;

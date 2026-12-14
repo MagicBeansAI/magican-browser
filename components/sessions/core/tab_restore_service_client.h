@@ -62,10 +62,12 @@ class SESSIONS_EXPORT TabRestoreServiceClient {
 
   // Resolve custody for an independently restored tab. A null result leaves
   // the standard restore routing in place. A null candidate requests a new
-  // context when the client enforces custody for this tab.
+  // context when custody requires one. A split companion shares this context,
+  // so the client must consider its saved scope before either tab is restored.
   virtual LiveTabContext* ResolveScopedTabRestoreContext(
       LiveTabContext* candidate,
-      const tab_restore::Tab& tab) {
+      const tab_restore::Tab& tab,
+      const tab_restore::Tab* companion) {
     return nullptr;
   }
 
