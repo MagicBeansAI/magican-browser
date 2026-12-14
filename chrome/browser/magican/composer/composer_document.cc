@@ -1450,9 +1450,9 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
 #endif
-    if (auto* collection = GlobalBrowserCollection::GetInstance()) {
-      browsers_.Observe(collection);
-    }
+  }
+  if (auto* collection = GlobalBrowserCollection::GetInstance()) {
+    browsers_.Observe(collection);
   }
   session->go_edit_menu = base::BindRepeating(
       [](base::WeakPtr<ComposerDocument> document,
@@ -1738,6 +1738,10 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
   const bool runs_attention =
       runs_attention_authority_ && !session->IsPanel() && session->browser &&
       runs_attention_authority_ == LiveFeedAuthority(*session->browser);
+  const bool foreground_runs_attention =
+      runs_attention && session->IsInteractive() &&
+      !GetProfile()->IsOffTheRecord() && !NoAiTab(tab) &&
+      !pending_mode_navigation_ && !tab->GetController().GetPendingEntry();
   const bool can_bind_tab =
       CanSharePageContext(*tab) && CanCaptureThreadBinding(*tab) &&
       (!session->IsPanel() ||
@@ -1776,7 +1780,7 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       panel_room && panel_room->opens_above, std::move(committed_app_url),
       can_bind_tab, std::move(policy), drop_mic_available, drop_mic_recording,
       std::move(preview_project), runs_attention, startup_dev_queue_available,
-      std::move(startup_dev_queue_json));
+      std::move(startup_dev_queue_json), foreground_runs_attention);
 }
 
 void ComposerDocument::SetRunsAttention(
@@ -2885,6 +2889,10 @@ void ComposerDocument::OnBrowserClosed(BrowserWindowInterface* browser) {
 
 void ComposerDocument::OnBrowserActivated(BrowserWindowInterface* browser) {
   RefreshPanelTarget();
+  if (auto* session = CurrentSession();
+      session && !session->IsPanel() && session->browser.get() == browser) {
+    client_->OnTabState(ReadState());
+  }
 }
 
 void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
@@ -2896,6 +2904,13 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
     tape_run_.reset();
 #endif
     ResolveFeedConversation(false);
+    if (!session->IsPanel()) {
+      auto state = ReadState();
+      if (state) {
+        state->foreground_runs_attention = false;
+      }
+      client_->OnTabState(std::move(state));
+    }
   }
   RefreshPanelTarget();
 }
