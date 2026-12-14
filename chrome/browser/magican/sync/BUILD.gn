@@ -82,6 +82,7 @@ source_set("sync") {
       ":pipe_access",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/iroh:supervisor",
+      "//crypto",
     ]
   }
 }

@@ -2180,7 +2180,8 @@ bool WorkspaceResetStillCurrent(content::WeakDocumentPtr document,
                                 uint64_t endpoint_generation) {
   auto* frame = document.AsRenderFrameHostIfValid();
   auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
-  return window &&
+  return window && session && session->current() &&
+         startup::IsWorkspaceRosterCurrent(session->roster()) &&
          startup::WorkspaceSessionForWindow(*window).get() == session &&
          sync::GetLocalSyncEndpointGeneration() == endpoint_generation &&
          ActiveLocalSyncProfile(*window->GetProfile(),

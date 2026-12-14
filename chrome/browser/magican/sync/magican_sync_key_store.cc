@@ -21,6 +21,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/credential/credential_mac.h"  // nogncheck
+#include "crypto/hash.h"
 #endif
 
 namespace magican::sync {
@@ -59,18 +60,22 @@ bool WriteBlocking(const std::string& account,
 #if BUILDFLAG(IS_MAC)
 bool IsSamePreparedRotation(std::string_view encoded,
                             const std::string& birthday,
-                            const std::string& version) {
+                            const std::string& version,
+                            const std::string& source_key) {
   const auto entry = base::JSONReader::ReadDict(encoded, base::JSON_PARSE_RFC);
   const std::string* stored_birthday =
       entry ? entry->FindString("birthday") : nullptr;
   const std::string* stored_version =
       entry ? entry->FindString("version") : nullptr;
+  const std::string* stored_source_key =
+      entry ? entry->FindString("source_key") : nullptr;
   const std::string* operation =
       entry ? entry->FindString("operation") : nullptr;
   const std::string* key = entry ? entry->FindString("replacement") : nullptr;
   const auto stored = key ? DecodeStoredSyncKey(*key) : std::nullopt;
   return stored_birthday && *stored_birthday == birthday && stored_version &&
-         *stored_version == version && operation &&
+         *stored_version == version && stored_source_key &&
+         *stored_source_key == source_key && operation &&
          base::Uuid::ParseLowercase(*operation).is_valid() && stored &&
          stored->role == SyncKeyRole::kCreated;
 }
@@ -92,6 +97,10 @@ bool PrepareRotationBlocking(const std::string& sync_profile_id,
   }
   const std::string account = base::StrCat({"reset:", sync_profile_id});
   const std::string checkpoint = base::NumberToString(version);
+  // A new local key must not inherit an outstanding rotation, even if the
+  // engine checkpoint has not changed. This proof is Keychain-local.
+  const std::string source_key =
+      base::HexEncodeLower(crypto::hash::Sha256(active->key));
   const auto read = [&] {
     return credential::CopyGenericPassword(credential::kSyncKeyKeychainService,
                                            account, /*allow_ui=*/false);
@@ -101,13 +110,14 @@ bool PrepareRotationBlocking(const std::string& sync_profile_id,
     return false;
   }
   if (previous->has_value()) {
-    return IsSamePreparedRotation(**previous, birthday, checkpoint);
+    return IsSamePreparedRotation(**previous, birthday, checkpoint, source_key);
   }
 
   auto encoded = base::WriteJson(
       base::DictValue()
           .Set("birthday", birthday)
           .Set("version", checkpoint)
+          .Set("source_key", source_key)
           .Set("operation", base::Uuid::GenerateRandomV4().AsLowercaseString())
           .Set("replacement", EncodeStoredSyncKey(
                                   {GenerateSyncKey(), SyncKeyRole::kCreated})));
@@ -123,7 +133,7 @@ bool PrepareRotationBlocking(const std::string& sync_profile_id,
   // Adopt only its durable matching entry and never replace a pending key.
   previous = read();
   return previous.has_value() && previous->has_value() &&
-         IsSamePreparedRotation(**previous, birthday, checkpoint);
+         IsSamePreparedRotation(**previous, birthday, checkpoint, source_key);
 #else
   return false;
 #endif
