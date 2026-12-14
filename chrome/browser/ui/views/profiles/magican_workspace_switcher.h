@@ -22,6 +22,9 @@ class Accelerator;
 namespace magican {
 
 bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser);
+// Chrome profile offers must not take over the avatar of a fenced or
+// signed-in Magican window.
+bool WorkspaceOwnsAvatarPromo(BrowserWindowInterface& browser);
 // Handles File > New Window for a workspace-tagged normal browser. A
 // browsing-only window retains the workspace hint when issuance is unavailable.
 bool OpenNewWorkspaceWindow(BrowserWindowInterface& source);

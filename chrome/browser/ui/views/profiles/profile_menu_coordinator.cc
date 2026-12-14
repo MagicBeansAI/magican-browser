@@ -72,7 +72,10 @@ void ProfileMenuCoordinator::Show(
   }
 
 #if BUILDFLAG(IS_MAC)
-  if (!from_avatar_promo && magican::WorkspaceSwitcherEnabled(*GetBrowser())) {
+  const bool show_workspace_menu =
+      from_avatar_promo ? magican::WorkspaceOwnsAvatarPromo(*GetBrowser())
+                        : magican::WorkspaceSwitcherEnabled(*GetBrowser());
+  if (show_workspace_menu) {
     if (workspace_menu_loading_) {
       return;
     }

@@ -23,6 +23,7 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/enterprise/browser_management/management_service_factory.h"
@@ -82,6 +83,10 @@
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/gfx/image/image_skia.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#endif
 
 namespace {
 
@@ -1310,6 +1315,11 @@ class PromoStateProvider : public StateProvider {
 
   // StateProvider:
   bool IsActive() const override {
+#if BUILDFLAG(IS_MAC)
+    if (magican::WorkspaceOwnsAvatarPromo(browser_.get())) {
+      return false;
+    }
+#endif
     return coordinator_->promo_type().has_value();
   }
 

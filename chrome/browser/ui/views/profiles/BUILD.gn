@@ -1380,6 +1380,14 @@ source_set("browser_tests") {
     "//testing/gtest",
   ]
 
+  if (is_mac) {
+    deps += [
+      ":profile_menu_coordinator",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/common:magican_features",
+    ]
+  }
+
   if (!is_chromeos) {
     sources += [
       "dice_web_signin_interception_bubble_view_browsertest.cc",
