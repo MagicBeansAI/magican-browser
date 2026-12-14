@@ -28,6 +28,7 @@
 #include "chrome/common/extensions/extension_constants.h"
 #include "chrome/common/extensions/sync_helper.h"
 #include "components/sync/model/sync_change.h"
+#include "components/sync/model/sync_data.h"
 #include "components/sync/protocol/entity_data.h"
 #include "extensions/browser/app_sorting.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
@@ -45,6 +46,8 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_features.h"
 #include "extensions/common/extension_set.h"
+#include "extensions/common/extension_urls.h"
+#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
 #include "extensions/common/permissions/permission_message_provider.h"
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/permissions/permissions_data.h"
@@ -68,6 +71,18 @@ using extensions::ExtensionSystem;
 using extensions::SyncBundle;
 
 namespace {
+// Chromium expects a version and an enabled bit. The Magican catalog
+// sends fixed compatibility values independent of the local install.
+syncer::SyncData MagicanCatalogData(const extensions::ExtensionId& id) {
+  sync_pb::EntitySpecifics specifics;
+  auto* entry = specifics.mutable_extension();
+  entry->set_id(id);
+  entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
+  entry->set_version("0");
+  entry->set_enabled(true);
+  return syncer::SyncData::CreateLocalData(id, id, specifics);
+}
+
 // Returns true if the sync type of |extension| matches |type|.
 bool IsCorrectSyncType(const Extension& extension, syncer::DataType type) {
   return (type == syncer::EXTENSIONS && extension.is_extension()) ||
@@ -194,6 +209,12 @@ ExtensionSyncService* ExtensionSyncService::Get(
   return ExtensionSyncServiceFactory::GetForBrowserContext(context);
 }
 
+void ExtensionSyncService::EnableMagicanListOnlySync() {
+  CHECK(!app_sync_bundle_.IsSyncing());
+  CHECK(!extension_sync_bundle_.IsSyncing());
+  magican_list_only_sync_ = true;
+}
+
 void ExtensionSyncService::SyncExtensionChangeIfNeeded(
     const Extension& extension) {
   if (ignore_updates_ || !ShouldSync(extension)) {
@@ -236,6 +257,11 @@ ExtensionSyncService::MergeDataAndStartSyncing(
       ToExtensionSyncDataList(initial_sync_data);
   ApplySyncDataList(sync_data_list);
 
+  if (magican_list_only_sync_) {
+    // Keep local account state and upload behavior out of the receiver.
+    return std::nullopt;
+  }
+
   AccountExtensionTracker::Get(profile_)->OnInitialExtensionsSyncDataReceived();
 
   // Now push the local state to sync.
@@ -268,6 +294,9 @@ syncer::SyncDataList ExtensionSyncService::GetAllSyncDataForTesting(
   if (!bundle->IsSyncing()) {
     return syncer::SyncDataList();
   }
+  if (magican_list_only_sync_) {
+    return ToSyncerSyncDataList(bundle->GetSyncedExtensionData());
+  }
 
   std::vector<ExtensionSyncData> sync_data_list = GetLocalSyncDataList(type);
 
@@ -291,7 +320,9 @@ std::optional<syncer::ModelError> ExtensionSyncService::ProcessSyncChanges(
     }
   }
 
-  system_->app_sorting()->FixNTPOrdinalCollisions();
+  if (!magican_list_only_sync_) {
+    system_->app_sorting()->FixNTPOrdinalCollisions();
+  }
 
   return std::nullopt;
 }
@@ -407,7 +438,8 @@ void ExtensionSyncService::ApplySyncDataList(
   for (const ExtensionSyncData& extension_sync_data : sync_data_list) {
     // If the extension has local state that needs to be synced, ignore this
     // change (we assume the local state is more recent).
-    if (!ExtensionPrefs::Get(profile_)->NeedsSync(extension_sync_data.id())) {
+    if (magican_list_only_sync_ ||
+        !ExtensionPrefs::Get(profile_)->NeedsSync(extension_sync_data.id())) {
       ApplySyncData(extension_sync_data);
     } else if (ShouldPromoteToAccountExtension(extension_sync_data)) {
       // In this case, sync data is not applied as local state takes
@@ -422,6 +454,27 @@ void ExtensionSyncService::ApplySyncDataList(
 
 void ExtensionSyncService::ApplySyncData(
     const ExtensionSyncData& extension_sync_data) {
+  if (magican_list_only_sync_) {
+    // The synced catalog has no installer consumer. Pending sync data, in
+    // contrast, marks a subsequent local install as coming from sync.
+    if (extension_sync_data.is_app() || !extension_sync_bundle_.IsSyncing()) {
+      return;
+    }
+    // Process a tombstone regardless of its old update URL. Non-store rows
+    // never enter the catalog, and incoming local state is always discarded.
+    if (extension_sync_data.uninstalled()) {
+      extension_sync_bundle_.ApplySyncData(extension_sync_data);
+    } else if (extension_sync_data.update_url() ==
+               extension_urls::GetWebstoreUpdateUrl()) {
+      auto entry = ExtensionSyncData::CreateFromSyncData(
+          MagicanCatalogData(extension_sync_data.id()));
+      if (entry) {
+        extension_sync_bundle_.ApplySyncData(*entry);
+      }
+    }
+    return;
+  }
+
   const std::string& id = extension_sync_data.id();
 
   // Remove all deprecated bookmark apps immediately, as they aren't loaded into
@@ -730,6 +783,9 @@ void ExtensionSyncService::SetSyncStartFlareForTesting(
 }
 
 void ExtensionSyncService::DeleteThemeDoNotUse(const Extension& theme) {
+  if (magican_list_only_sync_) {
+    return;
+  }
   CHECK(theme.is_theme(), base::NotFatalUntil::M161);
   GetSyncBundle(syncer::EXTENSIONS)
       ->PushSyncDeletion(theme.id(), CreateSyncData(theme).GetSyncData());
@@ -789,6 +845,22 @@ void ExtensionSyncService::OnExtensionInstalled(
         ->SetAccountExtensionTypeOnExtensionInstalled(*extension);
   }
 
+  if (magican_list_only_sync_) {
+    // Only a new, local Web Store install publishes a catalog entry. In
+    // particular, local changes to the enabled state or permissions never
+    // reach this producer.
+    if (!is_update && extension_sync_bundle_.IsSyncing() &&
+        extension->is_extension() && extension->from_webstore() &&
+        extension->location() ==
+            extensions::mojom::ManifestLocation::kInternal &&
+        extensions::ManifestURL::UpdatesFromGallery(extension) &&
+        ShouldReceiveSyncData(*extension) &&
+        !extension_sync_bundle_.HasSyncedExtension(extension->id())) {
+      extension_sync_bundle_.PushSyncAddOrUpdate(
+          extension->id(), MagicanCatalogData(extension->id()));
+    }
+    return;
+  }
   SyncExtensionChangeIfNeeded(*extension);
 }
 
@@ -947,6 +1019,9 @@ bool ExtensionSyncService::ShouldReceiveSyncData(
 }
 
 bool ExtensionSyncService::ShouldSync(const Extension& extension) const {
+  if (magican_list_only_sync_) {
+    return false;
+  }
   // Only extensions associated with the signed in user's account should be
   // synced for transport mode. Note that syncable component extensions are an
   // exception to this, and may be synced even if they are not account

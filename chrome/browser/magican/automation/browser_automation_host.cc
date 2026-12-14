@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -42,6 +43,7 @@
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/overlay/automation_overlay_controller.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/magican/signals/page_signals_service.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
@@ -164,6 +166,7 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
                            mojom::NativeControlAction action,
                            std::string text,
                            base::TimeTicks deadline,
+                           std::optional<int64_t> tape_receipt,
                            AutomationHost::NativeInputReply reply) {
   using Error = AutomationHost::NativeInputError;
   using Completion = AutomationHost::NativeInputCompletion;
@@ -192,29 +195,57 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
     return;
   }
   const int bottom_inset = host->ComposerBottomInset(tab);
+  const bool describe_for_tape =
+      tape_receipt.has_value() &&
+      action == mojom::NativeControlAction::kActivate;
   auto on_dispatch = base::BindOnce(
-      [](NativeInputDocumentPin document, mojom::NativeControlAction action,
-         AutomationHost::NativeInputReply reply, Dispatch outcome) {
+      [](base::WeakPtr<BrowserAutomationHost> host,
+         BrowserAutomationHost::NativeWheelInput wheel, const std::string& lane,
+         TabKey tab, NativeInputDocumentPin document,
+         mojom::NativeControlAction action, std::optional<int64_t> tape_receipt,
+         AutomationHost::NativeInputReply reply, Dispatch outcome,
+         std::optional<std::string> button_name) {
         DVLOG(1) << "Magican native control " << static_cast<int>(action)
                  << " outcome: " << static_cast<int>(outcome);
         switch (outcome) {
           case Dispatch::kRejected:
             std::move(reply).Run(base::unexpected(Error::kTargetChanged));
             return;
-          case Dispatch::kDispatched:
-            std::move(reply).Run(document.Completion());
+          case Dispatch::kDispatched: {
+            const auto completion = document.Completion();
+            if (host && tape_receipt && completion == Completion::kDispatched) {
+              auto current = base::BindRepeating(
+                  [](base::WeakPtr<BrowserAutomationHost> host,
+                     const BrowserAutomationHost::NativeWheelInput& wheel,
+                     const NativeInputDocumentPin& document) {
+                    auto* frame = document.Resolve();
+                    return host && frame &&
+                           host->ResolveNativeWheelInput(wheel) == frame;
+                  },
+                  host, wheel, document);
+              if (button_name && button_name->size() > 640) {
+                button_name.reset();
+              }
+              host->registry().NoteTapeButton(lane, tab, *tape_receipt,
+                                              std::move(button_name),
+                                              std::move(current));
+            }
+            std::move(reply).Run(completion);
             return;
+          }
           case Dispatch::kUnconfirmed:
             std::move(reply).Run(Completion::kUnconfirmed);
             return;
         }
       },
-      std::move(document), action, std::move(reply));
+      host, wheel, lane, tab, std::move(document), action,
+      describe_for_tape ? tape_receipt : std::nullopt, std::move(reply));
   channel->remote()->Dispatch(
       std::move(target), action, text, deadline, bottom_inset,
+      describe_for_tape,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(std::move(on_dispatch)),
-          Dispatch::kUnconfirmed));
+          Dispatch::kUnconfirmed, std::optional<std::string>()));
 }
 
 InputSource SourceOfInput(const blink::WebInputEvent& event) {
@@ -416,6 +447,12 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
       owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
+      if (SourceOfInput(event) == InputSource::kUser &&
+          (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+        owner_->wheel_controller_->NotifyLessonUserClick(
+            tab_, base::TimeTicks::Now());
+      }
     }
   }
 
@@ -705,6 +742,8 @@ void BrowserAutomationHost::StartWheel() {
                           base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
                           base::Unretained(this)));
+  wheel_controller_->SetLessonClickCallback(base::BindRepeating(
+      &BrowserAutomationHost::RecordLessonClick, base::Unretained(this)));
   wheel::SetWheelStateProvider(wheel_controller_.get());
 }
 
@@ -973,6 +1012,67 @@ bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
 }
 
+std::optional<base::DictValue> BrowserAutomationHost::PeerPointer(
+    const base::DictValue& params) {
+  const auto* lane = params.FindString("lane");
+  const auto* execution = params.FindString("executionId");
+  const auto* target = params.FindString("targetId");
+  const auto* peer = params.FindString("peer");
+  if (!wheel_controller_ || !HasControlConnection() || !lane ||
+      !execution || !target || !peer ||
+      !registry_.RunIsOpen(*lane) || IsTablessLane(*lane)) {
+    return std::nullopt;
+  }
+  const auto* status = registry_.observers().GetStatus(*lane);
+  if (!status || status->status != LaneRunStatus::kRunning ||
+      status->execution_id != *execution || status->peer != *peer) {
+    return std::nullopt;
+  }
+  const auto owned = FindTarget(*target);
+  if (!owned || !registry_.IsOwned(*lane, owned->tab) ||
+      IsTabPrivate(owned->tab)) {
+    return std::nullopt;
+  }
+  auto* contents = ContentsFor(owned->tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  const auto snapshot = wheel::ReadWheelState(owned->tab);
+  if (!frame || !frame->IsActive() ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      snapshot.driver != wheel::WheelDriver::kPeer ||
+      snapshot.peer_name != *peer) {
+    return std::nullopt;
+  }
+
+  const std::string navigation_id = base::NumberToString(frame->GetNavigationId());
+  const std::string revision = base::NumberToString(snapshot.revision);
+  base::DictValue result;
+  if (params.size() == 4) {
+    result.Set("navigationId", navigation_id);
+    result.Set("wheelRevision", revision);
+    return result;
+  }
+
+  const auto* provided_navigation = params.FindString("navigationId");
+  const auto* provided_revision = params.FindString("wheelRevision");
+  const auto x = params.FindDouble("x");
+  const auto y = params.FindDouble("y");
+  if (params.size() != 8 || !provided_navigation || !provided_revision ||
+      *provided_navigation != navigation_id || *provided_revision != revision ||
+      !x || !y || !std::isfinite(*x) || !std::isfinite(*y) ||
+      *x < 0 || *x >= 1 || *y < 0 || *y >= 1) {
+    return std::nullopt;
+  }
+  PublishPeerPagePointer(
+      contents,
+      PeerPagePointer{.document = frame->GetWeakDocumentPtr(),
+                      .navigation_id = frame->GetNavigationId(),
+                      .wheel_revision = snapshot.revision,
+                      .peer_name = snapshot.peer_name,
+                      .viewport_fraction = gfx::PointF(
+                          static_cast<float>(*x), static_cast<float>(*y))});
+  return result;
+}
+
 bool BrowserAutomationHost::IsUserDrivingLane(
     const std::string& lane,
     std::string_view execution_id) const {
@@ -1044,6 +1144,49 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
       "Magican.executionControlRequested",
       ExecutionControlParams(request_id, lane, execution_id, action,
                              from_wheel));
+}
+
+void BrowserAutomationHost::SetLessonTapeScope(
+    int producer_tab,
+    const content::WeakDocumentPtr& producer_document,
+    const std::string& execution_id,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  if (!wheel_controller_) {
+    return;
+  }
+  const auto lane = wheel_controller_->LaneForExecution(execution_id);
+  auto* contents = producer_tab ? ContentsFor(producer_tab) : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!lane || !contents || magican::NoAiTab(contents) ||
+      !registry_.IsOwned(*lane, producer_tab) || !frame ||
+      producer_document.AsRenderFrameHostIfValid() != frame) {
+    wheel_controller_->SetLessonTapeScope(std::nullopt);
+    return;
+  }
+  wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
+      producer_tab, execution_id, lesson_id, tab_revision});
+}
+
+bool BrowserAutomationHost::RecordLessonClick(
+    const wheel::LessonTapeScope& scope,
+    const std::string& lane,
+    const std::string& request_id) {
+  if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
+      !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
+      lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
+      scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
+      scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
+      scope.tab_revision.size() > 256) {
+    return false;
+  }
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", scope.execution_id);
+  params.Set("lessonId", scope.lesson_id);
+  params.Set("tabRevision", scope.tab_revision);
+  return SendControlEvent("Magican.lessonClickRecorded", params);
 }
 
 std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
@@ -1211,7 +1354,9 @@ void BrowserAutomationHost::CaptureTapeFrame(
       contents, std::move(still_valid),
       base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
       base::BindOnce(
-          [](ControlReply reply, std::optional<std::string> capture_target,
+          [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+             const std::string& execution_id, TabKey tab, ControlReply reply,
+             std::optional<std::string> capture_target,
              std::optional<int64_t> tape_receipt_id,
              base::expected<std::string, std::string> png) {
             constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
@@ -1222,17 +1367,32 @@ void BrowserAutomationHost::CaptureTapeFrame(
             }
             base::DictValue result;
             result.Set("png", std::move(*png));
-            if (capture_target) {
-              result.Set("targetId", std::move(*capture_target));
-            }
             // The guarded capture proves custody at snapshot time.
             result.Set("captureDriver", "agent");
             if (tape_receipt_id) {
-              result.Set("tapeReceiptId", base::NumberToString(*tape_receipt_id));
+              const auto receipt = base::NumberToString(*tape_receipt_id);
+              result.Set("tapeReceiptId", receipt);
+              const auto* button = host && capture_target
+                                       ? host->registry().ReadTapeButton(
+                                             lane, execution_id, tab,
+                                             *capture_target, *tape_receipt_id)
+                                       : nullptr;
+              if (button) {
+                result.Set("controlReceiptId", receipt);
+                result.Set("controlRole", "button");
+                if (button->name) {
+                  result.Set("controlNameSource", "accessible_name");
+                  result.Set("controlName", *button->name);
+                }
+              }
+            }
+            if (capture_target) {
+              result.Set("targetId", std::move(*capture_target));
             }
             std::move(reply).Run(std::move(result));
           },
-          std::move(reply), capture_target, tape_receipt_id));
+          weak_factory_.GetWeakPtr(), lane, execution_id, tab, std::move(reply),
+          capture_target, tape_receipt_id));
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(

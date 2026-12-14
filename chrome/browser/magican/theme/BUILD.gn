@@ -24,6 +24,21 @@ source_set("motion") {
   ]
 }
 
+source_set("window_motion_lease") {
+  sources = [
+    "window_motion_lease.cc",
+    "window_motion_lease.h",
+  ]
+  deps = [
+    ":motion",
+    "//base",
+    "//chrome/browser/ui:browser_window_header",
+    "//components/sessions:session_id",
+    "//components/tabs:public",
+    "//content/public/browser",
+  ]
+}
+
 # The baked frame table is platform-independent. macOS and Linux expose the
 # browser-owned picker and document binding.
 source_set("palette") {
@@ -117,7 +132,11 @@ if (is_mac || is_linux) {
       "//url",
     ]
     if (is_mac) {
-      deps += [ "//chrome/browser/magican/helpers:supervisor" ]
+      deps += [
+        "//chrome/browser/magican/helpers:supervisor",
+        "//chrome/browser/magican/settings:core",
+        "//chrome/browser/magican/startup",
+      ]
     }
   }
 }

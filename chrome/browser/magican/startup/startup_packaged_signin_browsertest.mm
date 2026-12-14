@@ -40,6 +40,7 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
@@ -487,6 +488,17 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   EXPECT_EQ("true,false,false,undefined,undefined",
             content::EvalJs(work, kReadAuthority));
 
+  const GURL ordinary("about:blank");
+  ASSERT_TRUE(content::NavigateToURL(work, ordinary));
+  ASSERT_EQ(ordinary, work->GetLastCommittedURL());
+  ASSERT_TRUE(work->GetController().CanGoBack());
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                          other_window, *work));
+  auto* another_personal = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(another_personal);
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(
+      browser(), another_personal, *work));
+
   const GURL setup_url = work_url.Resolve("/setup?mode=managed");
   ASSERT_TRUE(content::NavigateToURL(work, setup_url));
   EXPECT_EQ("true,false,false,undefined,undefined",
@@ -524,6 +536,40 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   EXPECT_EQ("undefined",
             content::EvalJs(
                 work, "typeof window.magicanHost.selectSearchConversation"));
+}
+
+class PackagedWorkspaceIdentityBrowserTest : public InProcessBrowserTest {
+ public:
+  PackagedWorkspaceIdentityBrowserTest() {
+    feature_list_.InitWithFeatures(
+        {}, {chrome::features::kMagicanWorkspaces, ::features::kInitialWebUI});
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(PackagedWorkspaceIdentityBrowserTest,
+                       PersonalIdentityWithWorkspacesDisabled) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<PackagedTestDocuments>());
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      tab, GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work")));
+  EXPECT_EQ("true,false,false,undefined,undefined", content::EvalJs(tab, R"(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound,
+                   typeof host.workspaceFetch, typeof host.workspaceMetadataChanged].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )"));
 }
 
 }  // namespace

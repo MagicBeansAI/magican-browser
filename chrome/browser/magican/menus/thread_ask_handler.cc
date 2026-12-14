@@ -22,13 +22,14 @@ ThreadAskHandler::~ThreadAskHandler() = default;
 
 bool ThreadAskHandler::TryOpen(content::WebContents* contents,
                                content::RenderFrameHost* selection_frame,
-                               bool require_selection) {
+                               bool require_selection,
+                               const std::string& draft_prompt) {
   auto* tab =
       contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
   auto* owner = browser ? Get(browser->GetUnownedUserDataHost()) : nullptr;
-  return owner &&
-         owner->handler_.Run(*contents, selection_frame, require_selection);
+  return owner && owner->handler_.Run(*contents, selection_frame,
+                                      require_selection, draft_prompt);
 }
 
 }  // namespace magican::menus

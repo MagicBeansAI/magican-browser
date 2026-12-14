@@ -190,6 +190,11 @@ struct VoiceArming {
   bool armed_on_battery = true;
   std::string orb_shortcut = "Alt+O";
   std::optional<std::string> composer_shortcut = "Alt+Space";
+  /// The Voice note and live hold-to-talk chords (a decision of 14 Dec:
+  /// the browser's own global accelerator listener registers them).
+  /// Absent — the default — registers nothing.
+  std::optional<std::string> voice_note_shortcut;
+  std::optional<std::string> live_ptt_shortcut;
 
   bool operator==(const VoiceArming&) const = default;
 };

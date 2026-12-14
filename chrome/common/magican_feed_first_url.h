@@ -126,6 +126,36 @@ inline bool IsMagicanFeedFirstUrl(const GURL& url, bool allow_dev) {
          !MagicanQueryBlocksFeedFirst(url.query());
 }
 
+// AU1.shell.F7 (focusBar): the packaged pages that may ask the browser to
+// focus the window's floor Composer bar. The feed paths keep their claim
+// admission; the chat family joins them because S1's floorChatEntry calls
+// focusBar from /chat (and /t/<name>/chat), where the bar is the only
+// composer while the floor owns chat. Origin and feature gates still apply
+// at the window (PackagedMagicanFloorOwnsChat); this is the path check only.
+inline bool IsMagicanFloorFocusPath(const GURL& url) {
+  if (IsMagicanFeedPath(url)) {
+    return true;
+  }
+  std::string_view path = url.path();
+  if (path.size() > 1 && path.back() == '/') {
+    path.remove_suffix(1);
+  }
+  if (path == "/" || path == "/chat") {
+    return true;
+  }
+  // Named chat admits exactly one nonempty team segment between "/t/" and
+  // "/chat": /t/<name>/chat, not /t/<name>/extra/chat or /t//chat.
+  if (path.size() >= std::string_view("/t/a/chat").size() &&
+      path.starts_with("/t/") && path.ends_with("/chat")) {
+    const std::string_view team = path.substr(
+        std::string_view("/t/").size(),
+        path.size() - std::string_view("/t/").size() -
+            std::string_view("/chat").size());
+    return !team.empty() && team.find('/') == std::string_view::npos;
+  }
+  return false;
+}
+
 }  // namespace chrome
 
 #endif  // CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_

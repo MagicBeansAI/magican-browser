@@ -7,9 +7,11 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -39,6 +41,7 @@ class Profile;
 namespace magican::em {
 
 class EmProfileService;
+class TabAudioCaptureSession;
 
 // One regular tab's select, linger and finish detectors. Created only for a
 // non-incognito, non-guest, non-automation profile. The renderer is armed
@@ -66,11 +69,31 @@ class EmTabHelper : public content::WebContentsObserver,
   void StopListening();
   // The Ear's state on this tab for the capture strip. `active_tab` is whether
   // this is the window's active tab.
-  TabCaptureState CaptureState(bool active_tab) const;
+  TabCaptureSnapshot CaptureSnapshot(bool active_tab) const;
   bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
+  // Explicit "Listen to this tab" consent: starts per-WebContents loopback
+  // audio capture for the current HTTP(S) document. Never called by polling.
+  bool CanStartTabAudioCapture() const;
+  bool StartTabAudioCapture();
+  void StopTabAudioCapture();
+  bool IsTabAudioCapturing() const;
+  // The engine capture and thread IDs once this tab's listen is admitted.
+  std::optional<std::pair<std::string, std::string>> ActiveTabAudioMeeting()
+      const;
+  // True when a live tab-audio session and its primary document exist.
+  bool CanControlBackgroundTabAudio() const;
+  // Applies a native control to the exact audio session and document.
+  // Never changes page observation.
+  bool ControlTabAudio(TabAudioControl action,
+                       const content::WeakDocumentPtr& expected_document,
+                       const base::UnguessableToken& expected_session);
+  base::WeakPtr<EmTabHelper> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+  bool IsTabAudioRecording() const;
+
  private:
+  void StopTabAudioCaptureForLifecycle();
   bool IsListeningStopped() const;
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
@@ -219,6 +242,8 @@ class EmTabHelper : public content::WebContentsObserver,
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
+  scoped_refptr<TabAudioCaptureSession> tab_audio_;
+  base::UnguessableToken tab_audio_id_;
   base::RepeatingTimer tick_;
   base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};

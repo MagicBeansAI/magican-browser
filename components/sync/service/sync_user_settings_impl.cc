@@ -414,6 +414,15 @@ DataTypeSet SyncUserSettingsImpl::GetPreferredDataTypes() const {
       // selectable group also includes dictionary and search engine data.
       allowed.Remove(DICTIONARY);
       allowed.Remove(SEARCH_ENGINES);
+      // Magican credentials are a separate, default-off opt-in (dark PR35;
+      // design profile.html §5). The kPasswords selectable group would also
+      // pull in passkeys and password sharing invitations, so the Magican
+      // credential path admits PASSWORDS only, and only when the opt-in is
+      // on. Passkeys never ride a Magican profile (PR35 D0-Q2).
+      allowed.Remove(WEBAUTHN_CREDENTIAL);
+      if (!prefs_->IsMagicanPasswordsEnabled()) {
+        allowed.Remove(PASSWORDS);
+      }
     }
     // Otherwise no user data until the custom passphrase is in place
     // (design §5).

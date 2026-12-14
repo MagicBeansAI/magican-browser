@@ -2719,6 +2719,10 @@ source_set("browser_tests") {
   }
 
   if (is_mac) {
+    deps += [
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/common:magican_ui_origin",
+    ]
     deps += [ "//chrome/test/base:test_utils_mac" ]
   }
 

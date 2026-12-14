@@ -92,6 +92,7 @@ class PageActionController;
 namespace views {
 class Button;
 class ImageButton;
+class ImageView;
 class Label;
 class LabelButton;
 }  // namespace views
@@ -369,6 +370,7 @@ class LocationBarView
   OmniboxPopupUI* GetOmniboxPopupUI();
 
  private:
+  std::u16string ComposerAddressForDisplay() const;
   FRIEND_TEST_ALL_PREFIXES(SecurityIndicatorTest, CheckIndicatorText);
   FRIEND_TEST_ALL_PREFIXES(TouchLocationBarViewBrowserTest,
                            OmniboxViewViewsSize);
@@ -683,6 +685,8 @@ class LocationBarView
   // Magican Go · Do · Teach trio: the group, and its three segments in
   // OmniboxViewViews::MagicanVerb order. Null unless CanUseMagicanVerbs().
   raw_ptr<views::View> magican_verb_chip_ = nullptr;
+  // Small native Star placement in the omnibar, dim until focus.
+  raw_ptr<views::ImageView> magican_star_ = nullptr;
   // command.workspace. Present on a normal window on Mac and Linux, including
   // when the verb chip was not created. Null on a popup.
   raw_ptr<views::LabelButton> doors_button_ = nullptr;
@@ -749,6 +753,7 @@ class LocationBarView
 #endif
 #if BUILDFLAG(IS_MAC)
   raw_ptr<views::LabelButton> glance_note_count_ = nullptr;
+  std::array<raw_ptr<views::Label>, 3> glance_fact_chips_{};
   struct GlanceNoteRead;
   std::unique_ptr<GlanceNoteRead> glance_note_read_;
   uint64_t glance_note_generation_ = 0;

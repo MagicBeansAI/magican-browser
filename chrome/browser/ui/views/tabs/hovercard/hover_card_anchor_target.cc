@@ -129,8 +129,8 @@ void HoverCardAnchorTarget::SetHoverCardDataFrom(
   card_data.domain_data = {domain, false, gfx::ELIDE_HEAD, is_domain_url};
   card_data.wheel_status_data.text =
       tab_data.wheel_driver
-          ? l10n_util::GetStringUTF16(
-                magican::wheel::DriverLabelId(*tab_data.wheel_driver))
+          ? magican::wheel::DriverLabelText(*tab_data.wheel_driver,
+                                            tab_data.wheel_tutor)
           : std::u16string();
 
   card_data.foreign_devtools_status_data.text =

@@ -35,27 +35,22 @@ namespace {
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
 // The types the user left on. History also needs explicit opt-in and both
-// encrypted types in the active Nigori policy.
+// encrypted types in the active Nigori policy; Passwords needs the explicit
+// Magican Passwords opt-in (dark PR35 pref, design profile.html §5).
 syncer::UserSelectableTypeSet EnabledUserTypes(
     const PrefService& prefs,
     const syncer::SyncUserSettings& settings) {
-  syncer::UserSelectableTypeSet types;
-  if (prefs.GetBoolean(kSyncBookmarksPref)) {
-    types.Put(syncer::UserSelectableType::kBookmarks);
-  }
-  if (prefs.GetBoolean(kSyncTabsPref)) {
-    types.Put(syncer::UserSelectableType::kTabs);
-  }
-  if (prefs.GetBoolean(kSyncPreferencesPref)) {
-    types.Put(syncer::UserSelectableType::kPreferences);
-  }
-  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+  return SelectedMagicanSyncTypes(
+      prefs,
       settings.GetAllEncryptedDataTypes().HasAll(
-          syncer::kMagicanEncryptedHistoryTypes)) {
-    types.Put(syncer::UserSelectableType::kHistory);
-  }
-  return types;
+          syncer::kMagicanEncryptedHistoryTypes));
 }
+
+// The staged selection is an explicit allowlist: SelectTypes writes exactly
+// what EnabledUserTypes returns (the glue toggles plus the gated History and
+// Passwords opt-ins) and never composes in anything the stock selection
+// carries — the stock default is Sync Everything, which expands to every
+// registered group (Autofill included; sync_prefs.cc).
 
 class PassphraseGlue : public syncer::SyncServiceObserver,
                        public base::SupportsUserData::Data {
@@ -82,6 +77,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     pref_registrar_.Add(
         syncer::prefs::kMagicanSyncHistory,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncPasswords,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
@@ -126,6 +124,18 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
         !settings->IsPassphraseRequired();
     const auto& prefs = *profile_->GetPrefs();
+    if (prefs.GetBoolean(kFreshSetApplyPendingPref) &&
+        FreshSetApplyConfirmed(passphrase_type,
+                               settings->IsPassphraseRequired(),
+                               service_->IsEngineInitialized())) {
+      // The owed fresh-set apply (kFreshSetApplyPendingPref) has landed: the
+      // initialized transport for the staged identity reports the custom
+      // passphrase in use and not required, so the key on this Mac decrypts
+      // the hub's Nigori and the selected types are applying. Drop the
+      // notice pref here so the scoped Settings surface stops offering
+      // recovery, and a later relaunch does not re-show it.
+      profile_->GetPrefs()->ClearPref(kFreshSetApplyPendingPref);
+    }
     syncer::UserSelectableTypeSet types;
     if (decrypted) {
       const auto& pending = prefs.GetDict(kPairedBookmarkJoinPref);
@@ -167,6 +177,19 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
 
   void SelectTypes(syncer::UserSelectableTypeSet types) {
     syncer::SyncUserSettings* settings = service_->GetUserSettings();
+    // `types` is already the Magican allowlist (SelectedMagicanSyncTypes), so
+    // the staged join admits exactly those types — never anything the stock
+    // selection happens to carry. A fresh or reused stock selection defaults
+    // to Sync Everything (kSyncKeepEverythingSynced on), which expands
+    // GetSelectedTypes() to every registered selectable group, Autofill
+    // included; composing that in would silently opt those records into the
+    // joined Magican set, so the explicit write below bounds the admitted set
+    // to the allowlist instead. This holds through the staged-join window
+    // (only Bookmarks is armed there) and leaves stock (non-Magican)
+    // profiles untouched — only this glue runs on a Magican profile.
+    // Credential custody does not depend on this either: the engine admits
+    // PASSWORDS only when the Magican opt-in is on and never admits passkeys
+    // (sync_user_settings_impl.cc).
     if (!settings->IsSyncEverythingEnabled() &&
         settings->GetSelectedTypes() == types) {
       return;
@@ -233,6 +256,19 @@ void NotifyKeyChanged(base::WeakPtr<Profile> profile) {
 
 }  // namespace
 
+bool FreshSetApplyConfirmed(
+    std::optional<syncer::PassphraseType> passphrase_type,
+    bool passphrase_required,
+    bool engine_initialized) {
+  // Only the initialized transport for the staged identity confirms the
+  // apply. During initialization GetPassphraseType() reads the cached
+  // preference and IsPassphraseRequired() is false (kUnknownDuring-
+  // Initialization), so a cached custom type must not count yet.
+  return engine_initialized &&
+         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
+         !passphrase_required;
+}
+
 void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service) {
   std::optional<SyncSettings> settings = ReadSyncSettings(*profile.GetPrefs());
   if (!settings || !service) {
@@ -241,6 +277,10 @@ void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service) {
   profile.SetUserData(
       kGlueKey, std::make_unique<PassphraseGlue>(
                     &profile, std::move(settings->sync_profile_id), service));
+}
+
+void ReloadSyncKey(Profile& profile) {
+  NotifyKeyChanged(profile.GetWeakPtr());
 }
 
 void CreateSyncKey(Profile& profile,

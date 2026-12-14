@@ -495,6 +495,38 @@ TEST(MagicanMenusTest, SavePageDropNeedsAnEligiblePageAndHost) {
                 ContextMenuRow::kSeparator, ContextMenuRow::kMore});
 }
 
+TEST(MagicanMenusTest, DrawOverlaySitsBeforeEverydayMagic) {
+  // `show_draw_overlay` (the fourth argument) is the macOS Draw row. It
+  // lands before Everyday Magic, after its own separator, in every submenu
+  // shape, and alone when nothing else shows.
+  auto page = PageParams("https://example.com/");
+  ExpectLayout(LayoutContextMenu(page, false, false, true), true,
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kMore,
+                ContextMenuRow::kSeparator, ContextMenuRow::kDrawOverlay});
+  ExpectLayout(LayoutContextMenu(page, true, false, true), true,
+               {ContextMenuRow::kSummarizePage, ContextMenuRow::kAskPage,
+                ContextMenuRow::kSeparator, ContextMenuRow::kMore,
+                ContextMenuRow::kSeparator, ContextMenuRow::kDrawOverlay,
+                ContextMenuRow::kSeparator, ContextMenuRow::kEverydayMagic});
+  auto field = PageParams("https://example.com/");
+  field.selection_text = u"hi";
+  field.is_editable = true;
+  ExpectLayout(LayoutContextMenu(field, false, false, true), true,
+               {ContextMenuRow::kRewrite, ContextMenuRow::kShorten,
+                ContextMenuRow::kClarify, ContextMenuRow::kSeparator,
+                ContextMenuRow::kMore, ContextMenuRow::kSeparator,
+                ContextMenuRow::kDrawOverlay});
+
+  content::ContextMenuParams link = PageParams("https://example.com/");
+  link.link_url = GURL("https://example.com/b");
+  ExpectLayout(LayoutContextMenu(link, false, false, true), false,
+               {ContextMenuRow::kDrawOverlay});
+  ExpectLayout(LayoutContextMenu(link, true, false, true), false,
+               {ContextMenuRow::kDrawOverlay, ContextMenuRow::kSeparator,
+                ContextMenuRow::kEverydayMagic});
+}
+
 TEST(MagicanMenusTest, PageDropOnlySavesTitleAndCleanLink) {
   auto payload = BuildPageDropPayload(
       GURL("https://user:password@example.com/report?token=test#fragment"),
@@ -528,6 +560,20 @@ TEST(MagicanMenusTest, SelectionProbeRejectsASecureOrFailedAnswer) {
   EXPECT_FALSE(SelectionProbeAdmits(true, false, true, true, false));
   EXPECT_FALSE(SelectionProbeAdmits(true, true, false, true, false));
   EXPECT_FALSE(SelectionProbeAdmits(true, true, true, false, false));
+}
+
+TEST(MagicanMenusTest, WritingActionDraftPromptCoversEveryMenuCommand) {
+  EXPECT_STREQ(WritingActionDraftPrompt("summarize"),
+               "Summarize this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("summarize_page"),
+               "Summarize this page");
+  EXPECT_STREQ(WritingActionDraftPrompt("rewrite"), "Rewrite this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("shorten"), "Shorten this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("clarify"), "Clarify this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt("draft_reply"),
+               "Draft a reply to this selection");
+  EXPECT_STREQ(WritingActionDraftPrompt(""), "");
+  EXPECT_STREQ(WritingActionDraftPrompt("unknown"), "");
 }
 
 class RecordsCommands : public ui::SimpleMenuModel::Delegate {

@@ -1220,6 +1220,44 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest, UpdateAccessibleURL) {
             after_url.spec());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest, TapeSheetSlotRevokedOnTabSwitch) {
+  AddTab(browser(), GURL("about:blank"));
+  auto* tabs = browser()->GetTabStripModel();
+  auto* view = browser_view();
+  auto* source = tabs->GetActiveWebContents();
+  ASSERT_TRUE(source);
+  bool revoked = false;
+  auto release = view->AcquireMagicanTapeSheet(
+      *source, base::BindOnce([](bool* called) { *called = true; }, &revoked));
+  ASSERT_TRUE(release);
+  EXPECT_TRUE(view->HasMagicanTapeSheet());
+  EXPECT_FALSE(view->AcquireMagicanTapeSheet(*source, base::BindOnce([] {})));
+  ASSERT_TRUE(view->ShowMagicanTapeSheet(*source, "fixture-channel"));
+  EXPECT_TRUE(view->window_scrim_view()->GetVisible());
+  EXPECT_TRUE(source->ShouldIgnoreInputEventsForTesting());
+  EXPECT_FALSE(view->ShowMagicanTapeSheet(*source, "other-channel"));
+
+  tabs->ActivateTabAt(0);
+  EXPECT_FALSE(view->window_scrim_view()->GetVisible());
+  EXPECT_FALSE(source->ShouldIgnoreInputEventsForTesting());
+  EXPECT_TRUE(revoked);
+  EXPECT_FALSE(view->HasMagicanTapeSheet());
+  EXPECT_FALSE(view->AcquireMagicanTapeSheet(*source, base::BindOnce([] {})));
+
+  auto* next_source = tabs->GetActiveWebContents();
+  ASSERT_TRUE(next_source);
+  ASSERT_NE(source, next_source);
+  auto next_release =
+      view->AcquireMagicanTapeSheet(*next_source, base::BindOnce([] {}));
+  ASSERT_TRUE(next_release);
+  std::move(release).Run();
+  EXPECT_TRUE(view->HasMagicanTapeSheet());
+  std::move(next_release).Run();
+  EXPECT_FALSE(view->HasMagicanTapeSheet());
+}
+#endif
+
 IN_PROC_BROWSER_TEST_F(BrowserViewTest, UpdateAccessibleURLOnTabSelection) {
   // Create two tabs with different URLs
   const GURL url1("data:text/html,tab1");

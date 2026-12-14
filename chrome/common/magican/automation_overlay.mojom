@@ -44,6 +44,7 @@ struct OverlayRect {
 
 // Browser-owned display channel for an active primary document.
 interface AutomationOverlayAgent {
+  SetCursorName(string name);
   Update(OverlayState state, bool effects_enabled);
   ShowEffect(OverlayAction action, OverlayEffectPhase phase, OverlayRect? rect);
   Clear();

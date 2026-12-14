@@ -30,6 +30,7 @@ source_set("side_panel") {
     "magican/magican_side_panel_coordinator.h",
     "magican/magican_thread_action_state.cc",
     "magican/magican_thread_action_state.h",
+    "magican/retired_host_column.h",
     "reading_list/read_later_side_panel_web_view.cc",
     "reading_list/read_later_side_panel_web_view.h",
     "reading_list/reading_list_side_panel_coordinator.cc",
@@ -222,6 +223,7 @@ source_set("side_panel") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/composer",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/magican/theme:preview",
     ]
   }
@@ -266,6 +268,7 @@ source_set("browser_tests") {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/browser/ui/toasts",
       "//chrome/common",
       "//chrome/common:magican_features",
       "//content/public/browser",

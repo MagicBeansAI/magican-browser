@@ -87,12 +87,15 @@ GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin) {
     replacements.SetRefStr(url.ref());
   }
   const GURL destination = origin.ReplaceComponents(replacements);
-  const GURL retired_thread = RetiredPackagedThreadDestination(destination);
+  const GURL retired_thread = RetiredThreadDestination(destination, origin);
   return retired_thread.is_valid() ? retired_thread : destination;
 }
 
-GURL RetiredPackagedThreadDestination(const GURL& url) {
-  if (!PackagedMagicanFloorOwnsChat(url)) {
+GURL RetiredThreadDestination(const GURL &url, const GURL &ui_origin) {
+  const bool configured_local_ui =
+      IsMagicanDevUiUrl(url) &&
+      url::Origin::Create(ui_origin).IsSameOriginWith(url);
+  if (!IsPackagedMagicanUiUrl(url) && !configured_local_ui) {
     return GURL();
   }
   // Decode route names as the packaged router does. Escaped separators

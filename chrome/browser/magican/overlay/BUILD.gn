@@ -70,6 +70,15 @@ source_set("browser_tests") {
     "//net:test_support",
     "//url",
   ]
+  if (is_mac || is_linux) {
+    deps += [
+      "//chrome/browser/magican/shell:tutor_coach_overlay",
+      "//third_party/blink/public/common:headers",
+      "//ui/events:dom_keycode_converter",
+      "//ui/events:events_base",
+      "//ui/gfx/geometry",
+    ]
+  }
 }
 
 source_set("lane_observer") {

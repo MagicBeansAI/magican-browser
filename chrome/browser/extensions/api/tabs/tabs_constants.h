@@ -38,6 +38,8 @@ inline constexpr char kCannotGetZoomThisTabError[] =
 inline constexpr char kNoLastFocusedWindowError[] = "No last-focused window";
 inline constexpr char kNoTabInBrowserWindowError[] =
     "There is no tab in browser window.";
+inline constexpr char kWorkspaceTabMoveBlocked[] =
+    "This Magican tab cannot move between Workspace windows.";
 inline constexpr char kInvalidTabIndexBreaksGroupContiguity[] =
     "Tab operation is invalid as the specified input would disrupt group "
     "continuity in the tab strip.";

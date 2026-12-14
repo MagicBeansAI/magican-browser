@@ -137,10 +137,20 @@ class ToolbarView : public views::AccessiblePaneView,
       base::RepeatingCallback<bool()> runs_notifier_available,
       base::RepeatingCallback<void(const std::string&)> open_runs_item);
   views::View* wheel_strip_view() const;
-  void SetWheelCaptureStatus(std::u16string status, std::u16string scope);
+  void SetWheelCaptureStatus(std::u16string status,
+                             std::u16string scope,
+                             bool has_tab_audio,
+                             bool audio_recording);
   void SetWheelCaptureControls(bool paused,
                                base::RepeatingClosure toggle,
-                               base::RepeatingClosure stop);
+                               base::RepeatingClosure stop,
+                               base::RepeatingClosure open_notes = {});
+  void SetWheelCaptureNotesResult(bool opened);
+  void SetWheelCapturePick(base::RepeatingClosure pick_region);
+  void SetWheelCaptureDisclosure(std::u16string status,
+                                 std::u16string scope,
+                                 base::RepeatingClosure confirm,
+                                 base::RepeatingClosure cancel);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void ToggleMagicanThemePicker();
   magican::theme::ThemePickerButton* theme_picker_button() {

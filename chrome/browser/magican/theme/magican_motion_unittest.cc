@@ -106,5 +106,58 @@ TEST(MagicanMotionTest, StillHasNoTravelAndNamedLevelsKeepTheirDuration) {
             base::Milliseconds(220));
 }
 
+// design-language.html "Motion Ambient": a background layer's period is
+// 12 s or longer and only one ambient layer shows per window. kDurDrift is
+// the native ambient clock and must clear the floor; the flash budget stays
+// the faster, unrelated ceiling for alarm-style loops.
+TEST(MagicanMotionTest, AmbientPeriodFloorAndLayerBudgetMatchTheDesign) {
+  EXPECT_EQ(kMinAmbientPeriod, base::Seconds(12));
+  EXPECT_GE(kDurDrift, kMinAmbientPeriod);
+  EXPECT_GE(kMinAmbientPeriod, kMinFlashPeriod);
+  EXPECT_EQ(kMaxAmbientLayers, 1);
+}
+
+TEST(MagicanMotionTest, WindowMotionBudgetCapsFlourishesMomentsAndAmbient) {
+  MotionBudget first;
+  MotionBudget second;
+  EXPECT_TRUE(first.TryAcquireFlourish(Level::kFull));
+  EXPECT_TRUE(first.TryAcquireFlourish(Level::kCalm));
+  EXPECT_TRUE(first.TryAcquireFlourish(Level::kFull));
+  EXPECT_FALSE(first.TryAcquireFlourish(Level::kFull));
+  EXPECT_FALSE(first.TryAcquireFlourish(Level::kCalm));
+  EXPECT_EQ(first.flourishes(), 3);
+  EXPECT_EQ(first.kept(), 2);
+  // A separate window keeps its own budget.
+  EXPECT_TRUE(second.TryAcquireFlourish(Level::kFull));
+  EXPECT_EQ(second.kept(), 0);
+  first.ReleaseFlourish();
+  first.ReleaseFlourish();
+  EXPECT_EQ(first.kept(), 2);
+  first.ReleaseFlourish();
+  EXPECT_EQ(first.kept(), 0);
+
+  EXPECT_TRUE(first.TryAcquireMoment(Level::kFull));
+  EXPECT_TRUE(first.TryAcquireMoment(Level::kCalm));
+  EXPECT_FALSE(first.TryAcquireMoment(Level::kFull));
+  first.ReleaseMoment();
+  EXPECT_TRUE(first.TryAcquireMoment(Level::kFull));
+
+  EXPECT_TRUE(first.AcquireAmbient(Level::kFull));
+  EXPECT_FALSE(first.AcquireAmbient(Level::kCalm));
+  EXPECT_TRUE(first.ambient_active());
+  first.ReleaseAmbient();
+  EXPECT_FALSE(first.ambient_active());
+}
+
+TEST(MagicanMotionTest, StillMotionHoldsNoBudgetSlots) {
+  MotionBudget budget;
+  EXPECT_FALSE(budget.TryAcquireFlourish(Level::kStill));
+  EXPECT_FALSE(budget.TryAcquireMoment(Level::kStill));
+  EXPECT_FALSE(budget.AcquireAmbient(Level::kStill));
+  EXPECT_EQ(budget.flourishes(), 0);
+  EXPECT_EQ(budget.moments(), 0);
+  EXPECT_FALSE(budget.ambient_active());
+}
+
 }  // namespace
 }  // namespace magican::motion

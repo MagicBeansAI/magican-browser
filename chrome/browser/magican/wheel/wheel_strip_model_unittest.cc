@@ -19,6 +19,56 @@ WheelStripInput Driving() {
   return input;
 }
 
+TEST(WheelStripModelTest, PeerHoldsTheWheelWithTakeOverUnavailable) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "A peer has the wheel");
+  EXPECT_EQ(decision.detail, "Another device or person drives this tab.");
+  // Take over is shown but cannot complete: retiring the peer through its
+  // admitted authority does not exist yet.
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(decision.action_enabled);
+  EXPECT_EQ(decision.disabled_reason, "The peer still holds the wheel");
+}
+
+TEST(WheelStripModelTest, PeerNameReplacesTheAnonymousDetail) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  input.peer_name = "Asha's MacBook";
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "A peer has the wheel");
+  EXPECT_EQ(decision.detail, "Asha's MacBook");
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(decision.action_enabled);
+  EXPECT_EQ(decision.disabled_reason, "The peer still holds the wheel");
+}
+
+TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
+  WheelStripInput input = Driving();
+  input.peer_name = "Asha's MacBook";
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Magican has the wheel");
+  EXPECT_TRUE(decision.detail.empty());
+}
+
+TEST(WheelStripModelTest, NamesTheAdmittedLessonDriverTutor) {
+  WheelStripInput input = Driving();
+  input.tutor = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Tutor has the wheel");
+}
+
+TEST(WheelStripModelTest, EarAudioAndConsentKeepTheirControlsWhileSharing) {
+  using Ear = WheelEarCapture;
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kRecordingAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kPausedAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kDisclosure));
+  EXPECT_TRUE(ShowsBrowserSharing(true, true, Ear::kPageActivity));
+  EXPECT_TRUE(ShowsBrowserSharing(true, false, Ear::kRecordingAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(false, true, Ear::kPageActivity));
+}
+
 TEST(WheelStripModelTest, ExistingNeedsYouRowSettlesOnlyOnEntry) {
   EXPECT_TRUE(ExistingWheelRowEntersNeedsYou(true, true, false, true));
   EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, true, true));
@@ -137,9 +187,9 @@ TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
   input.driver = WheelDriver::kNeedsYou;
   input.sign_in_handoff = true;
   const auto decision = DecideWheelStrip(input);
-  EXPECT_EQ(decision.message,
-            "Finish signing in on this tab, then confirm in Attention");
-  EXPECT_EQ(decision.detail, "Nobody holds the wheel.");
+  EXPECT_EQ(decision.message, "Magican paused for a sign-in.");
+  EXPECT_EQ(decision.detail,
+            "Nobody holds the wheel. Sign in here, then confirm in Attention.");
   EXPECT_EQ(decision.action, WheelStripAction::kNone);
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
@@ -204,6 +254,38 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   input.submission_request_id = std::nullopt;
   input.driver = WheelDriver::kNeedsYou;
   EXPECT_FALSE(DecideWheelStrip(input).guard);
+}
+
+TEST(WheelStripModelTest, TwoStatusStripsShareTheStackHeight) {
+  EXPECT_EQ(kStatusStripRowDip, 42);
+  EXPECT_EQ(kStatusStripArrivalDip, 8);
+  EXPECT_EQ(StatusStripStackHeight(false, false), 0);
+  EXPECT_EQ(StatusStripStackHeight(true, false), kStatusStripRowDip);
+  EXPECT_EQ(StatusStripStackHeight(false, true), kStatusStripRowDip);
+  EXPECT_EQ(StatusStripStackHeight(true, true), kStatusStripRowDip * 2);
+}
+
+TEST(WheelStripModelTest, StackArrivalMovesTransformWithoutResizingPage) {
+  const int stacked_height = StatusStripStackHeight(true, true);
+  EXPECT_EQ(stacked_height, 84);
+  EXPECT_FLOAT_EQ(StatusStripSettleOffsetDip(0.0, /*still=*/false), -8.f);
+  float previous = -8.f;
+  for (double progress : {0.1, 0.25, 0.5, 0.75, 0.9}) {
+    const float offset = StatusStripSettleOffsetDip(progress, /*still=*/false);
+    EXPECT_GT(offset, previous);
+    EXPECT_LE(offset, 0.f);
+    previous = offset;
+    // One resize to 84 DIP covers both bands for the whole settle.
+    EXPECT_EQ(StatusStripStackHeight(true, true), stacked_height);
+  }
+  EXPECT_FLOAT_EQ(StatusStripSettleOffsetDip(1.0, /*still=*/false), 0.f);
+}
+
+TEST(WheelStripModelTest, StackArrivalSnapsToRestInStillMotion) {
+  EXPECT_TRUE(motion::DurationFor(motion::Level::kStill, motion::kDurHandoff)
+                  .is_zero());
+  EXPECT_FLOAT_EQ(StatusStripSettleOffsetDip(0.0, /*still=*/true), 0.f);
+  EXPECT_FLOAT_EQ(StatusStripSettleOffsetDip(0.5, /*still=*/true), 0.f);
 }
 
 }  // namespace

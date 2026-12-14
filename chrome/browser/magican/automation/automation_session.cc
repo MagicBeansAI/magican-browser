@@ -322,6 +322,11 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
+std::optional<base::DictValue> AutomationHost::PeerPointer(
+    const base::DictValue& params) {
+  return std::nullopt;
+}
+
 bool AutomationHost::IsUserDrivingLane(const std::string& lane,
                                        std::string_view execution_id) const {
   return false;
@@ -891,6 +896,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
+      case BrowserLevelAction::kPeerPointer:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
@@ -984,6 +990,20 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
       return;
+    case BrowserLevelAction::kPeerPointer: {
+      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
+          edge_control_ || observe_only_) {
+        SendError(id, kErrorMethodNotAllowed, "peer pointer requires control");
+        return;
+      }
+      auto result = host_->PeerPointer(params);
+      if (!result) {
+        SendError(id, kErrorInvalidParams, "peer pointer is no longer current");
+        return;
+      }
+      SendResult(id, std::move(*result));
+      return;
+    }
     case BrowserLevelAction::kReadWheelDriver:
       ReadWheelDriver(id, params);
       return;
@@ -2361,7 +2381,9 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   if (!pending_item_id) {
     pending_item_id = FindOptional(params, "pending_item_id");
   }
-  if ((pending_item_id && !pending_item_id->is_string()) ||
+  const base::Value* peer = FindOptional(params, "peer");
+  if ((peer && !peer->is_string()) ||
+      (pending_item_id && !pending_item_id->is_string()) ||
       (escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string()) ||
       (control_request_id && !control_request_id->is_string()) ||
@@ -2400,6 +2422,14 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     }
     if (pending_item_id && IsPendingItemId(pending_item_id->GetString())) {
       lane_status.pending_item_id = pending_item_id->GetString();
+    }
+    // A peer-driven run names who drives, so the chip can show the identity
+    // and not an icon alone. Empty and missing leave the field unset; the
+    // bound keeps the chip a chip and not a second title.
+    if (client_ == kClientMagician && peer_.verified && !edge_control_ &&
+        !observe_only_ && peer && !peer->GetString().empty() &&
+        peer->GetString().size() <= 32) {
+      lane_status.peer = peer->GetString();
     }
     if (host_->AcceptsLaneStatus(lane_status)) {
       host_->registry().observers().SetStatus(std::move(lane_status));
@@ -2848,8 +2878,11 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
       edit ? "type" : prepared.action == Action::kActivate ? "pointer_release" : "";
   auto tape_action = BeginNativeTapeAction(prepared.tab, work_action);
   const auto deadline = BeginNativeControlRequest(id, /*dispatch=*/true);
+  const std::optional<int64_t> tape_receipt =
+      tape_action ? std::optional(tape_action->command_id) : std::nullopt;
   std::move(prepared.run)
       .Run(edit ? *value : std::string(), std::min(deadline, prepared.expiry),
+           tape_receipt,
            base::BindOnce(&AutomationSession::OnNativeControlDispatched,
                           weak_factory_.GetWeakPtr(), id,
                           native_control_generation_, std::move(tape_action)));

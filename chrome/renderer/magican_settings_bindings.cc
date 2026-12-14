@@ -35,14 +35,45 @@ constexpr char kUnavailable[] =
     R"({"ok":false,"error":"Magican Settings is unavailable"})";
 constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 
+#if BUILDFLAG(IS_LINUX)
+bool IsLinuxStudioTerminalUrl(const GURL& url) {
+  return base::FeatureList::IsEnabled(
+             chrome::features::kMagicanVibeDevTerminalKeys) &&
+         chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe";
+}
+#endif
+
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch) => {
-    if (workspaceIdentityOnly) {
-      return Object.freeze({workspaceIdentity: () => invoke('workspaceIdentity', {})});
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity) => {
+    if (globalThis.location.protocol === 'chrome-untrusted:' &&
+        globalThis.location.hostname === 'magican-app' &&
+        globalThis.location.pathname === '/tape-keep-sheet') {
+      return Object.freeze({
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+        attachTapeKeepSheet: () => invoke('attachTapeKeepSheet', {})
+          .then(reply => reply.ok ? reply.channel : null),
+      });
     }
+    const tapeKeepSheet = workspaceCandidate ? Object.freeze({
+      begin: (ticket, task, execution) =>
+        invoke('beginTapeSheet', {ticket, task, execution}).then(reply => reply.ok === true),
+      present: (ticket, task, execution) =>
+        invoke('presentTapeSheet', {ticket, task, execution})
+          .then(reply => reply.ok ? reply.channel : null),
+      waitForClose: (ticket, task, execution) =>
+        invoke('waitForTapeSheetClose', {ticket, task, execution}).then(() => {}),
+      end: (ticket, task, execution) =>
+        invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
+    }) : null;
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    if (workspaceIdentityOnly) {
+      const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
+      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      return Object.freeze(host);
+    }
     if (voiceOnly) {
       return Object.freeze({getWakeModelInventory});
     }
@@ -57,6 +88,7 @@ constexpr char kCreateBridge[] = R"js(
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
@@ -75,12 +107,16 @@ constexpr char kCreateBridge[] = R"js(
     const readVibeDevPreviewFrame =
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
+      if (dropLite) return Object.freeze({vibeTerminalFocus});
       return Object.freeze({
         vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
       });
     }
     function withStartup(host) {
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
       if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
@@ -127,12 +163,16 @@ constexpr char kCreateBridge[] = R"js(
         host.openProfileRecovery = () => invoke('openProfileRecovery', {});
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
-        host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
         host.sync = Object.freeze({
           async currentSet() {
             const reply = await invoke('workspaceSyncCurrentSet', {});
             return reply.ok ? reply.set : null;
+          },
+          async currentDevice() {
+            const reply = await invoke('workspaceSyncCurrentSet', {});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply.currentDevice ?? null;
           },
           async status(set) {
             const reply = await invoke('workspaceSyncStatus', {set});
@@ -143,7 +183,10 @@ constexpr char kCreateBridge[] = R"js(
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
+        host.confirmWorkspaceSpend = approval =>
+          invoke('confirmWorkspaceSpend', {approval});
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
@@ -222,6 +265,7 @@ constexpr char kCreateBridge[] = R"js(
           invoke('setShortcutRecording', {recording}),
       getHotkeyMapping: () => invoke('getHotkeyMapping', {}),
       runVoiceRecordingTest: () => invoke('runVoiceRecordingTest', {}),
+      openDrawOverlay: () => invoke('openDrawOverlay', {}),
       openSharedSettings: section => openSettings('openSharedSettings', section),
       openThisMacSettings: section => openSettings('openThisMacSettings', section),
     });
@@ -231,10 +275,13 @@ constexpr char kCreateBridge[] = R"js(
 // Feed-first defines window.magicanHost before this reply, ReadOnly, so a
 // second DefineOwnProperty cannot replace it. Copy the settings or drop-lite
 // methods onto that object and freeze it. The feed-first keys are already
-// there; this copy refreshes them from the browser's Admit result.
+// there; this copy refreshes them from the browser's Admit result, except
+// the welcome focusBar, which the frozen host's native binding keeps.
 bool CopyOntoExistingHost(v8::Local<v8::Context> context,
                           v8::Local<v8::Object> from,
-                          v8::Local<v8::Object> to) {
+                          v8::Local<v8::Object> to,
+                          bool preserve_native_focus_bar) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   v8::Local<v8::Array> names;
   if (!from->GetOwnPropertyNames(context).ToLocal(&names)) {
     return false;
@@ -243,8 +290,24 @@ bool CopyOntoExistingHost(v8::Local<v8::Context> context,
     v8::Local<v8::Value> key;
     v8::Local<v8::Value> value;
     if (!names->Get(context, i).ToLocal(&key) ||
-        !from->Get(context, key).ToLocal(&value) ||
-        !to->Set(context, key, value).FromMaybe(false)) {
+        !from->Get(context, key).ToLocal(&value)) {
+      return false;
+    }
+    if (preserve_native_focus_bar &&
+        key->StrictEquals(gin::StringToV8(isolate, "focusBar"))) {
+      // AU1.shell.F7: the frozen feed-first host already carries the native
+      // focusBar, which admits the whole floor-focus family (feed and chat).
+      // This copy's focusBar re-enters through the Settings document stamp,
+      // which the same-document Feed-to-chat move never restamps, so copying
+      // it would shadow the native binding and the call would be refused
+      // before dispatch. Keep the native one when it is already there.
+      v8::Local<v8::Value> existing;
+      if (to->Get(context, key).ToLocal(&existing) &&
+          existing->IsFunction()) {
+        continue;
+      }
+    }
+    if (!to->Set(context, key, value).FromMaybe(false)) {
       return false;
     }
   }
@@ -274,23 +337,15 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool setup_candidate =
       url.SchemeIs("chrome") && path == "/" &&
       (url.host() == "magican-setup" || url.host() == "magican-run");
-  const bool workspace_candidate =
-      base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
-      chrome::IsPackagedMagicanUiUrl(url);
-  const bool terminal_candidate =
-      base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
-      chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
-  const bool voice_inventory_candidate =
-      chrome::IsPackagedMagicanUiUrl(url) &&
-      (path == "/settings/voice" || path == "/settings/voice/");
-  if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !voice_inventory_candidate && !terminal_candidate &&
-      !chrome::IsPackagedWelcomeResumeUrl(url) &&
+  // Even with Workspaces disabled, packaged tabs need native proof that
+  // they are Personal. Install separately gates the Workspace commands.
+  const bool packaged_identity_candidate = chrome::IsPackagedMagicanUiUrl(url);
+  if (!server_candidate && !setup_candidate && !packaged_identity_candidate &&
       !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
 #else
-  if (!chrome::IsMagicanDropBridgeUrl(url)) {
+  if (!chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
     return;
   }
 #endif
@@ -379,6 +434,7 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool welcome_resume_only = chrome::IsPackagedWelcomeResumeUrl(url);
   const bool welcome_candidate =
       chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url);
+  const bool packaged_identity = chrome::IsPackagedMagicanUiUrl(url);
   const bool workspace_menu =
       chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu";
   const bool workspace_candidate =
@@ -390,23 +446,27 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
   const bool has_voice_inventory =
-      wake_inventory_admitted || workspace_candidate ||
-      (chrome::IsPackagedMagicanUiUrl(url) &&
-       (url.path() == "/settings" || url.path() == "/settings/"));
+      wake_inventory_admitted ||
+      (!workspace_identity_only &&
+       (workspace_candidate ||
+        (packaged_identity &&
+         (url.path() == "/settings" || url.path() == "/settings/"))));
 #else
-  // The Linux Mojo endpoint only admits Drop. Moving through packaged
-  // routes must never turn that admission into the Settings API.
+  // Linux admits Drop or the Studio terminal focus method. Neither grants
+  // the Settings API.
   const bool drop_only = true;
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
   const bool welcome_resume_only = false;
-  const bool terminal_host = false;
-  const bool terminal_only = false;
+  const bool terminal_host = IsLinuxStudioTerminalUrl(
+      GURL(render_frame()->GetWebFrame()->GetDocument().Url()));
+  const bool terminal_only = terminal_host;
   const bool has_voice_inventory = false;
+  const bool packaged_identity = false;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 14> args = {
+  std::array<v8::Local<v8::Value>, 15> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -420,7 +480,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, voice_only),
       v8::Boolean::New(isolate, has_voice_inventory),
       v8::Boolean::New(isolate, workspace_identity_only),
-      v8::Boolean::New(isolate, panel_search)};
+      v8::Boolean::New(isolate, panel_search),
+      v8::Boolean::New(isolate, packaged_identity)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -433,8 +494,9 @@ void SettingsBindings::Install(bool settings_admitted,
           ->Get(context, gin::StringToV8(isolate, "magicanHost"))
           .ToLocal(&existing) &&
       existing->IsObject()) {
-    if (!CopyOntoExistingHost(context, bridge.As<v8::Object>(),
-                             existing.As<v8::Object>())) {
+    if (!CopyOntoExistingHost(
+            context, bridge.As<v8::Object>(), existing.As<v8::Object>(),
+            /*preserve_native_focus_bar=*/welcome_candidate)) {
       return;
     }
   } else if (!context->Global()

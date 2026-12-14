@@ -26,6 +26,7 @@ struct AutomationStatusFacts {
   std::string platform;
   bool screen_capture = false;
   bool osascript_present = false;
+  bool reminders_available = false;
   bool cua_driver = false;
   bool cua_available = false;
   AutomationGrant apple_events;
@@ -36,8 +37,8 @@ struct AutomationStatusFacts {
 // The Accessibility row. Only macOS has a per-app grant to report.
 AutomationGrant AccessibilityStatus(std::string_view platform, bool trusted);
 
-// Desktop's JSON object, field for field. `available` accepts a usable
-// CuaDriver session, or the native macOS screen and Apple Events route.
+// Desktop's status object plus the Mac Reminders capability. `available`
+// accepts a usable CuaDriver session, or native screen and Apple Events.
 std::string AutomationStatusBody(const AutomationStatusFacts& facts);
 
 // GET /host/automation/status. nullopt for every other method and path.

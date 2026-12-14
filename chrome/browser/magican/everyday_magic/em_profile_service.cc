@@ -691,6 +691,21 @@ bool EmProfileService::ReadContextCurrent(const ReadContext& context) const {
   return current && *current == context;
 }
 
+std::optional<Caller> EmProfileService::CaptureCaller() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!CallerCurrent() || !IsLoopbackEngine(caller_.origin)) {
+    return std::nullopt;
+  }
+  return AdmitCaller(caller_.origin, caller_.bearer, caller_.principal,
+                     caller_.workspace);
+}
+
+scoped_refptr<network::SharedURLLoaderFactory> EmProfileService::CaptureFactory()
+    const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return Factory();
+}
+
 bool EmProfileService::CallerCurrent() const {
   if (!caller_context_ || base::Time::Now() >= caller_expiry_ ||
       !ReadContextCurrent(*caller_context_)) {

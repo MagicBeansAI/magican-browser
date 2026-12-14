@@ -32,6 +32,14 @@ std::unique_ptr<GoChrome> CreateGoChrome(
 ui::TrackedElement* GetGoActionAnchor(BrowserWindowInterface& browser,
                                       std::optional<actions::ActionId> action);
 LocationBar* GetGoLocationBar(BrowserWindowInterface& browser);
+// AU1.language.DL6 slice 2 (delegation form; G1's D2 retire-vs-keep is still
+// pending): the Go location entry focuses the owning window's admitted
+// composer bar, mirroring the web startInBar() handoff. Returns true only
+// when a Go presentation owns the entry for `browser` and that window's bar
+// is admitted and takes focus. Every other case returns false so callers
+// keep the Go location entry's existing behavior (the narrow-address
+// fallback).
+bool FocusGoLocationEntryInComposerBar(BrowserWindowInterface& browser);
 }  // namespace magican::composer
 
 #endif  // CHROME_BROWSER_UI_VIEWS_LOCATION_BAR_COMPOSER_GO_CHROME_H_

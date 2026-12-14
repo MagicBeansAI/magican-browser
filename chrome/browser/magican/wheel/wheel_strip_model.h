@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 
 namespace magican::wheel {
@@ -51,6 +52,10 @@ struct WheelStripInput {
   bool provider_installed = false;
   bool foreign_control = false;
   std::optional<WheelDriver> driver;
+  // Name from the same snapshot. The strip uses it only for the peer
+  // detail. Empty keeps the anonymous peer sentence.
+  std::string peer_name;
+  bool tutor = false;
   bool user_hold = false;
   bool window_active = false;
   bool tab_visible = false;
@@ -83,6 +88,22 @@ struct WheelStripDecision {
 // The provider is required for Wheel and submission guard controls.
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input);
 
+enum class WheelEarCapture {
+  kPageActivity,
+  kDisclosure,
+  kRecordingAudio,
+  kPausedAudio,
+};
+
+// Chromium still shows its sharing indicators. This band gives the Ear
+// disclosure and exact recorder controls priority over generic sharing copy.
+inline bool ShowsBrowserSharing(bool live_media_capture,
+                                bool current_ear,
+                                WheelEarCapture ear) {
+  return live_media_capture &&
+         (!current_ear || ear == WheelEarCapture::kPageActivity);
+}
+
 // A visible Wheel row arriving at needs-you settles once even when its row
 // count does not change. Newly visible rows use the ordinary row arrival.
 inline bool ExistingWheelRowEntersNeedsYou(bool was_visible,
@@ -111,6 +132,31 @@ inline WheelStripCall CallFor(const WheelStripDecision& decision) {
     case WheelStripAction::kNone:
       return WheelStripCall::kNone;
   }
+}
+
+// Wheel and Capture share one row height. A hidden band adds nothing.
+// The arrival distance is motion on the stack. It is not extra page height.
+inline constexpr int kStatusStripRowDip = 42;
+inline constexpr int kStatusStripArrivalDip = 8;
+
+inline int StatusStripStackHeight(bool wheel_band, bool capture_band) {
+  const int bands =
+      static_cast<int>(wheel_band) + static_cast<int>(capture_band);
+  return bands * kStatusStripRowDip;
+}
+
+// Vertical offset of the stack during the arrival handoff. It starts 8 DIP
+// above rest and eases to 0 without overshoot; Still lands at 0 immediately.
+// Preferred page height never reads this value.
+inline float StatusStripSettleOffsetDip(double clock_progress, bool still) {
+  if (still || clock_progress >= 1.0) {
+    return 0.f;
+  }
+  if (clock_progress <= 0.0) {
+    return -static_cast<float>(kStatusStripArrivalDip);
+  }
+  return static_cast<float>(-kStatusStripArrivalDip) *
+         static_cast<float>(1.0 - motion::EaseSettle(clock_progress));
 }
 
 }  // namespace magican::wheel

@@ -91,6 +91,40 @@ bool FiniteControls(const DrawControls& controls) {
   return true;
 }
 
+bool ValidLessonStep(const LessonStepTarget& step) {
+  return !Trimmed(step.lesson_id).empty() &&
+         (!Trimmed(step.execution_id).empty() ||
+          (!Trimmed(step.stage_id).empty() &&
+           !Trimmed(step.step_id).empty())) &&
+         !Trimmed(step.tab_revision).empty() && step.step_count > 0 &&
+         step.step_index >= 1 && step.step_index <= step.step_count &&
+         FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
+         std::isfinite(step.cursor_y) && step.cursor_x >= step.element_rect.x &&
+         step.cursor_x <= step.element_rect.x + step.element_rect.width &&
+         step.cursor_y >= step.element_rect.y &&
+         step.cursor_y <= step.element_rect.y + step.element_rect.height;
+}
+
+base::DictValue RectValue(const DrawRect& rect) {
+  return base::DictValue()
+      .Set("x", rect.x)
+      .Set("y", rect.y)
+      .Set("width", rect.width)
+      .Set("height", rect.height);
+}
+
+void PushClearLessonShape(std::vector<base::DictValue>* pending,
+                          const LessonStepTarget& step) {
+  if (pending->size() >= kMaxPendingShapes) {
+    return;
+  }
+  pending->push_back(base::DictValue()
+                         .Set("type", "clear_lesson_overlay")
+                         .Set("coordinate_space", "overlay")
+                         .Set("lesson_id", step.lesson_id)
+                         .Set("tab_revision", step.tab_revision));
+}
+
 bool UsesContinue(std::string_view pause_kind) {
   const std::string kind = base::ToLowerASCII(Trimmed(pause_kind));
   return kind == "maxiterations" || kind == "max_iterations" ||
@@ -124,6 +158,29 @@ ResumeRoute RouteFor(const ResumeRequest& request) {
     return ResumeRoute::kCancel;
   }
   return ResumeRoute::kContinue;
+}
+
+WheelLoanScope LoanScopeFor(const ResumeRequest& request) {
+  if (!request.answer.has_value() ||
+      AnswerType(*request.answer) != "confirmation") {
+    return WheelLoanScope::kNone;
+  }
+  const std::optional<bool> confirmed = request.answer->FindBool("confirmed");
+  if (!confirmed.has_value() || !confirmed.value()) {
+    return WheelLoanScope::kNone;
+  }
+  const std::string* scope = request.answer->FindString("scope");
+  if (!scope) {
+    return WheelLoanScope::kNone;
+  }
+  const std::string normalized = base::ToLowerASCII(Trimmed(*scope));
+  if (normalized == "one_step") {
+    return WheelLoanScope::kOneStep;
+  }
+  if (normalized == "rest_of_lesson") {
+    return WheelLoanScope::kRestOfLesson;
+  }
+  return WheelLoanScope::kNone;
 }
 
 bool NormalizeStatus(const TutorStatus& input, TutorStatus* out) {
@@ -201,6 +258,8 @@ DrawTutorSession::DrawTutorSession(DrawOverlayAcquisition* acquisition,
 }
 
 DrawTutorSession::~DrawTutorSession() {
+  SetWheelLoan(std::nullopt);
+  NotifyLessonStep();
   // Release only a window this session holds. A decline is not one.
   if (!window_acquired_) {
     return;
@@ -214,6 +273,52 @@ void DrawTutorSession::SetHudSession(HudSession* session) {
   hud_session_ = session;
 }
 
+void DrawTutorSession::SetWheelLoanCallback(WheelLoanCallback callback) {
+  wheel_loan_callback_ = std::move(callback);
+}
+
+void DrawTutorSession::SetLessonStepCallback(LessonStepCallback callback) {
+  lesson_step_callback_ = std::move(callback);
+}
+
+void DrawTutorSession::NotifyLessonStep() {
+  if (lesson_step_callback_) {
+    lesson_step_callback_.Run(lesson_step_);
+  }
+}
+
+void DrawTutorSession::SetWheelLoan(std::optional<WheelLoan> loan) {
+  if (loan == wheel_loan_) {
+    return;
+  }
+  wheel_loan_ = std::move(loan);
+  if (wheel_loan_callback_) {
+    wheel_loan_callback_.Run(wheel_loan_);
+  }
+}
+
+bool DrawTutorSession::WheelLoanCoversStep(
+    std::string_view execution_id,
+    std::string_view lesson_id,
+    std::string_view tab_revision,
+    std::string_view step_id,
+    size_t step_index) const {
+  if (!wheel_loan_ || !lesson_step_ ||
+      wheel_loan_->execution_id != Trimmed(execution_id) ||
+      wheel_loan_->lesson_id != Trimmed(lesson_id) ||
+      wheel_loan_->tab_revision != Trimmed(tab_revision) ||
+      lesson_step_->execution_id != Trimmed(execution_id) ||
+      lesson_step_->lesson_id != Trimmed(lesson_id) ||
+      lesson_step_->tab_revision != Trimmed(tab_revision) ||
+      lesson_step_->step_id != Trimmed(step_id) ||
+      lesson_step_->step_index != step_index) {
+    return false;
+  }
+  return wheel_loan_->scope == WheelLoanScope::kRestOfLesson ||
+         (wheel_loan_->step_id == Trimmed(step_id) &&
+          wheel_loan_->granted_at_step == step_index);
+}
+
 DrawPresentation DrawTutorSession::Presentation() const {
   DrawPresentation presentation;
   presentation.visible = true;
@@ -225,6 +330,7 @@ DrawPresentation DrawTutorSession::Presentation() const {
   presentation.detail = status_.detail;
   presentation.selected_execution_id = selected_execution_id_;
   presentation.controls = controls_;
+  presentation.lesson_step = lesson_step_;
   return presentation;
 }
 
@@ -297,8 +403,14 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   status_ = std::move(next);
   has_status_ = true;
   // Idle does not show a window. A window already held receives the
-  // new status on the presentation it has.
+  // new status on the presentation it has, without the lesson overlay.
   if (status_.status != "working") {
+    if (lesson_step_) {
+      PushClearLessonShape(&pending_, *lesson_step_);
+      lesson_step_.reset();
+      NotifyLessonStep();
+    }
+    SetWheelLoan(std::nullopt);
     if (window_acquired_) {
       acquisition_->Update(Presentation());
     }
@@ -307,6 +419,99 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
   window_wanted_ = true;
   Present();
   return DrawTutorResult::kOk;
+}
+
+DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
+  if (!ValidLessonStep(step)) {
+    return DrawTutorResult::kRefused;
+  }
+  step.lesson_id = Trimmed(step.lesson_id);
+  step.execution_id = Trimmed(step.execution_id);
+  step.tab_revision = Trimmed(step.tab_revision);
+  step.step_id = Trimmed(step.step_id);
+  step.title = TakeCodePoints(Trimmed(step.title), kDetailCodePoints);
+  step.instruction = TakeCodePoints(Trimmed(step.instruction), 400);
+  if (lesson_step_) {
+    if (*lesson_step_ == step) {
+      return DrawTutorResult::kOk;
+    }
+    if (!lesson_step_->execution_id.empty()) {
+      PushClearLessonShape(&pending_, *lesson_step_);
+    }
+  }
+  if (wheel_loan_ &&
+      (wheel_loan_->execution_id != step.execution_id ||
+       wheel_loan_->lesson_id != step.lesson_id ||
+       wheel_loan_->tab_revision != step.tab_revision ||
+       (wheel_loan_->scope == WheelLoanScope::kOneStep &&
+        (wheel_loan_->granted_at_step != step.step_index ||
+         wheel_loan_->step_id != step.step_id)))) {
+    SetWheelLoan(std::nullopt);
+  }
+  if (!step.execution_id.empty() && pending_.size() + 3 <= kMaxPendingShapes) {
+    const std::string progress = "step " + std::to_string(step.step_index) +
+                                 " of " + std::to_string(step.step_count);
+    pending_.push_back(base::DictValue()
+                           .Set("type", "element_highlight")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("rect", RectValue(step.element_rect)));
+    pending_.push_back(base::DictValue()
+                           .Set("type", "ghost_cursor")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("x", step.cursor_x)
+                           .Set("y", step.cursor_y)
+                           .Set("step_index", static_cast<int>(step.step_index))
+                           .Set("step_count", static_cast<int>(step.step_count)));
+    pending_.push_back(base::DictValue()
+                           .Set("type", "coach_card")
+                           .Set("coordinate_space", "overlay")
+                           .Set("lesson_id", step.lesson_id)
+                           .Set("tab_revision", step.tab_revision)
+                           .Set("title", step.title)
+                           .Set("body", step.instruction)
+                           .Set("progress", progress)
+                           .Set("anchor", RectValue(step.element_rect)));
+  }
+  lesson_step_ = std::move(step);
+  NotifyLessonStep();
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  } else {
+    window_wanted_ = true;
+    Present();
+  }
+  return DrawTutorResult::kOk;
+}
+
+DrawTutorResult DrawTutorSession::ClearLessonStep(
+    std::string_view lesson_id,
+    std::string_view tab_revision) {
+  if (!lesson_step_ || lesson_step_->lesson_id != Trimmed(lesson_id) ||
+      lesson_step_->tab_revision != Trimmed(tab_revision)) {
+    return DrawTutorResult::kRefused;
+  }
+  if (!lesson_step_->execution_id.empty()) {
+    PushClearLessonShape(&pending_, *lesson_step_);
+  }
+  lesson_step_.reset();
+  SetWheelLoan(std::nullopt);
+  NotifyLessonStep();
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  }
+  return DrawTutorResult::kOk;
+}
+
+void DrawTutorSession::ClearPageLessonStep(const LessonStepTarget& step) {
+  if (lesson_step_ && !step.stage_id.empty() &&
+      lesson_step_->stage_id == step.stage_id &&
+      lesson_step_->step_id == step.step_id) {
+    ClearLessonStep(step.lesson_id, step.tab_revision);
+  }
 }
 
 DrawTutorResult DrawTutorSession::SelectExecution(std::string execution_id) {
@@ -369,11 +574,26 @@ DrawTutorResult DrawTutorSession::StartAutomation(std::string prompt,
 DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   request.execution_id = Trimmed(request.execution_id);
   request.input_type = Trimmed(request.input_type);
+  request.tab_revision = Trimmed(request.tab_revision);
   if (request.execution_id.empty() || request.input_type.empty()) {
     return DrawTutorResult::kRefused;
   }
   ClassifiedResume resume;
   resume.route = RouteFor(request);
+  if (resume.route == ResumeRoute::kCancel && wheel_loan_ &&
+      wheel_loan_->execution_id == request.execution_id) {
+    SetWheelLoan(std::nullopt);
+  }
+  resume.loan_scope = LoanScopeFor(request);
+  if (resume.loan_scope != WheelLoanScope::kNone) {
+    if (!lesson_step_ || request.tab_revision.empty() ||
+        request.execution_id != lesson_step_->execution_id ||
+        request.tab_revision != lesson_step_->tab_revision ||
+        Trimmed(request.step_id).empty() ||
+        Trimmed(request.step_id) != lesson_step_->step_id) {
+      return DrawTutorResult::kRefused;
+    }
+  }
   resume.execution_id = std::move(request.execution_id);
   resume.input_type = std::move(request.input_type);
   resume.pause_kind = Trimmed(request.pause_kind);
@@ -383,9 +603,16 @@ DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   resume.agent_id = Trimmed(request.agent_id);
   resume.goal_id = Trimmed(request.goal_id);
   resume.cycle_id = Trimmed(request.cycle_id);
+  resume.tab_revision = std::move(request.tab_revision);
   resume.answer = std::move(request.answer);
   if (!engine_->Submit(resume)) {
     return DrawTutorResult::kUnavailable;
+  }
+  if (resume.loan_scope != WheelLoanScope::kNone) {
+    SetWheelLoan(WheelLoan{lesson_step_->lesson_id,
+                           lesson_step_->tab_revision, resume.execution_id,
+                           lesson_step_->step_id, resume.loan_scope,
+                           lesson_step_->step_index});
   }
   return DrawTutorResult::kOk;
 }
@@ -402,6 +629,7 @@ DrawTutorResult DrawTutorSession::TutorActive(std::vector<TutorRun>* runs) {
 
 DrawTutorResult DrawTutorSession::StopTutor(size_t* stopped) {
   CHECK(stopped);
+  SetWheelLoan(std::nullopt);
   size_t count = 0;
   if (!engine_->Stop(&count)) {
     return DrawTutorResult::kUnavailable;

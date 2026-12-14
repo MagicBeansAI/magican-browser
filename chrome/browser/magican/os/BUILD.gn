@@ -50,6 +50,38 @@ source_set("permission_request") {
       "//dbus",
     ]
   }
+
+  # macOS: the browser process's own TCC prompts (microphone, accessibility,
+  # screen recording, input monitoring), behind this target's visibility.
+  # Full Disk Access, Speech Recognition and Messages Automation keep the
+  # caller routes; the signed helper keeps its own adapter for helper-held
+  # grants (os/README.md).
+  if (is_mac) {
+    visibility += [ ":unit_tests" ]
+    sources += [
+      "permission_request_mac.h",
+      "permission_request_mac.mm",
+    ]
+    deps = [ "//base" ]
+    frameworks = [
+      "ApplicationServices.framework",
+      "AVFoundation.framework",
+      "CoreGraphics.framework",
+    ]
+  }
+}
+
+if (is_mac) {
+  # The macOS factory's selection and availability. Nothing here calls
+  # Request, so no macOS prompt is raised by the test.
+  source_set("unit_tests") {
+    testonly = true
+    sources = [ "permission_request_mac_unittest.cc" ]
+    deps = [
+      ":permission_request",
+      "//testing/gtest",
+    ]
+  }
 }
 
 source_set("credential_store_mutation") {

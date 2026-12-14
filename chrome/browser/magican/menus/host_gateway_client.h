@@ -12,10 +12,10 @@
 #include "base/files/file_path.h"
 #include "base/values.h"
 
-// The Ask menus' one HTTP call: POST /host/contextual-assist/open on the
-// desktop's loopback host gateway, the call the extension makes
-// (contextual_assist_menu.js:149-160). The route moves with Phase 2; the call
-// shape stays. The gateway now wants the desktop's per-launch token
+// The Ask menus' HTTP calls on the desktop's loopback host gateway: the
+// Assist open the extension makes (contextual_assist_menu.js:149-160), and
+// the Draw overlay's status open. The routes move with Phase 2; the call
+// shapes stay. The gateway now wants the desktop's per-launch token
 // (FIX-desktop-host, host_gateway_auth.rs:12-15). On macOS and Linux the
 // browser reads it from the gateway root's run/host-gateway.token.
 // browser.sock stays in the automation run directory.
@@ -24,6 +24,11 @@ namespace magican::menus {
 // E/config.js:22 and contextual_assist_menu.js:7.
 inline constexpr char kContextualAssistOpenUrl[] =
     "http://127.0.0.1:3017/host/contextual-assist/open";
+// The Draw overlay entry: a working status acquires and presents the
+// draw-overlay surface (helpers/desktop_duties.cc dispatches the same
+// route to desktop.draw_status; surfaces_mac.mm shows the panel).
+inline constexpr char kDrawOverlayStatusUrl[] =
+    "http://127.0.0.1:3017/host/overlay/status";
 // host_gateway_auth.rs:12-15.
 inline constexpr char kHostTokenHeader[] = "x-magician-host-token";
 inline constexpr char kHostTokenFileName[] = "host-gateway.token";
@@ -54,6 +59,13 @@ bool HostGatewayTokenParses();
 // A missing root or token logs and drops. The post stays on :3017.
 // UI thread.
 void PostContextualAssistOpen(base::DictValue payload);
+
+// "Draw": posts {"status":"working"} to /host/overlay/status so the desktop
+// helper acquires and presents the draw-overlay surface. No page, selection
+// or tab fields ride along; the overlay is a screen surface. macOS only:
+// the surface is the signed helper's panel. A missing token or a down
+// gateway logs and drops, the same as the Assist open. UI thread.
+void PostDrawOverlayOpen();
 
 }  // namespace magican::menus
 

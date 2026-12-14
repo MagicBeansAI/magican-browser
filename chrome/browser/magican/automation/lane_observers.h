@@ -95,6 +95,10 @@ struct LaneStatus {
   // scoped to this exact run. Absent means no verified link, so a surface
   // opens the general attention list rather than guessing an item.
   std::optional<std::string> pending_item_id;
+  // The peer's name when another device or person drives this run (contract
+  // v1 §4.5). Absent means this engine drives it, so the wheel shows You,
+  // Magican or Needs you as before.
+  std::optional<std::string> peer;
 };
 
 // Display-only classification of a pointer command's CDP subtype.
