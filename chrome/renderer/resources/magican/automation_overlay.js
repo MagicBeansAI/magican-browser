@@ -10,6 +10,12 @@
   // over through setStrings() right after this script runs; until then
   // update() shows nothing.
   let strings = {states: {}, actions: {}, stepFailed: '', cursorTag: ''};
+  let cursorName = '';
+
+  function cursorLabel() {
+    return cursorName ? `${strings.cursorTag} · ${cursorName}` :
+                        strings.cursorTag;
+  }
 
   // Driver colours: violet means an agent is acting, blue means done. They
   // are magican::theme::kDriverAgent and kDriverDone
@@ -173,7 +179,7 @@
     arrow.append(pointer);
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = strings.cursorTag;
+    tag.textContent = cursorLabel();
     cursor.append(arrow, tag);
 
     const spotlight = document.createElement('div');
@@ -205,6 +211,7 @@
     view?.host.remove();
     view = undefined;
     state = undefined;
+    cursorName = '';
   }
 
   function setStrings(next) {
@@ -215,7 +222,14 @@
       cursorTag: String(next?.cursorTag ?? ''),
     };
     if (view) {
-      view.tag.textContent = strings.cursorTag;
+      view.tag.textContent = cursorLabel();
+    }
+  }
+
+  function setCursorName(name) {
+    cursorName = String(name ?? '').trim();
+    if (view) {
+      view.tag.textContent = cursorLabel();
     }
   }
 
@@ -282,5 +296,5 @@
 
   window.addEventListener('pagehide', clear);
   globalThis.magicanAutomationOverlay =
-      Object.freeze({setStrings, update, effect, clear});
+      Object.freeze({setStrings, setCursorName, update, effect, clear});
 })();

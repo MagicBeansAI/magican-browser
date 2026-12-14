@@ -169,6 +169,11 @@ constexpr char kCreateBridge[] = R"js(
             const reply = await invoke('workspaceSyncCurrentSet', {});
             return reply.ok ? reply.set : null;
           },
+          async currentDevice() {
+            const reply = await invoke('workspaceSyncCurrentSet', {});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply.currentDevice ?? null;
+          },
           async status(set) {
             const reply = await invoke('workspaceSyncStatus', {set});
             if (!reply.ok) throw new Error(reply.error);
@@ -178,6 +183,7 @@ constexpr char kCreateBridge[] = R"js(
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
         host.confirmWorkspaceSpend = approval =>
           invoke('confirmWorkspaceSpend', {approval});

@@ -37,6 +37,9 @@ namespace magican::sync {
 // BuildSyncService attaches it after the service is initialised. UI thread.
 void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service);
 
+// Reload the replacement after Keychain promotion. UI thread.
+void ReloadSyncKey(Profile& profile);
+
 // Whether the initialized transport for the staged identity confirms the
 // owed fresh-set apply, so kFreshSetApplyPendingPref may be dropped.
 // `passphrase_type` and `passphrase_required` are the service's current

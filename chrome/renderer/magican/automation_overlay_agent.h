@@ -5,6 +5,7 @@
 #ifndef CHROME_RENDERER_MAGICAN_AUTOMATION_OVERLAY_AGENT_H_
 #define CHROME_RENDERER_MAGICAN_AUTOMATION_OVERLAY_AGENT_H_
 
+#include <string>
 #include <string_view>
 
 #include "base/memory/weak_ptr.h"
@@ -44,6 +45,7 @@ class AutomationOverlayAgent final : public content::RenderFrameObserver,
                                 int world_id) override;
 
   // mojom::AutomationOverlayAgent:
+  void SetCursorName(const std::string& name) override;
   void Update(mojom::OverlayState state, bool effects_enabled) override;
   void ShowEffect(mojom::OverlayAction action,
                   mojom::OverlayEffectPhase phase,

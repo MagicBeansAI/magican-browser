@@ -84,8 +84,11 @@ void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,
                           OpenDesktopPath open_live_work = {},
                           OpenDesktopOrbTool open_orb_tool = {});
-// A scoped notch completion is reflected by the browser-owned menu-bar item.
-using PublishNotchCompletionBadge = base::RepeatingCallback<bool(bool)>;
+// Scoped notch activity is reflected by the browser-owned menu-bar item.
+// `needs_you` selects the persistent amber attention halo instead of the
+// short blue completion pop.
+using PublishNotchCompletionBadge =
+    base::RepeatingCallback<bool(bool visible, bool needs_you)>;
 void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish);
 void DispatchNotchCompletionBadge(const base::DictValue& request);
 // A direct menu-bar gesture retires queued completions as well as the badge.

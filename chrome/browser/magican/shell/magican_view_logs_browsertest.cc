@@ -15,6 +15,7 @@
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/thread_restrictions.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
@@ -188,5 +189,23 @@ IN_PROC_BROWSER_TEST_F(MagicanViewLogsBrowserTest,
       static_cast<int>(TestTimeouts::action_timeout().InMilliseconds()));
   EXPECT_EQ(EngineOrigin() + " offline", content::EvalJs(active, engine_state));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(MagicanViewLogsBrowserTest,
+                       MenuBarShellSurvivesLastBrowserWindow) {
+  MagicanShellController* controller =
+      g_browser_process->GetFeatures()->magican_shell_controller();
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(controller->status_icon_for_testing());
+
+  // The shell owns the profile independently of BrowserWindow. Closing its
+  // last browser window must leave the one-app menu item and its Composer
+  // summon route alive.
+  CloseBrowserSynchronously(browser());
+  ASSERT_TRUE(controller->status_icon_for_testing());
+  controller->OnStatusIconClicked();
+  EXPECT_TRUE(controller->status_icon_for_testing());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 }  // namespace magican::shell

@@ -20,7 +20,7 @@ TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
     "workspace": "work",
     "devices": [
       {"principal":"owner","workspace":"work","device_id":"mac",
-       "client_kind":"desktop","label":"Studio Mac","last_seen_ms":1760000000123,
+       "client_kind":"desktop","label":"Studio Mac","last_seen_ms":1760000000123,"last_synced_ms":1759999000123,
        "capabilities":["edge_client"],"peer_key":"identity"},
       {"principal":"owner","workspace":"home","device_id":"mac",
        "client_kind":"desktop","label":"Other workspace"},
@@ -39,7 +39,7 @@ TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
   ASSERT_TRUE(installs);
   auto expected = base::JSONReader::ReadList(R"json([
     {"client_kind":"desktop","device_id":"mac","label":"Studio Mac",
-     "last_seen_ms":1760000000123},
+     "last_seen_ms":1760000000123,"last_synced_ms":1759999000123},
     {"client_kind":"desktop","device_id":"quiet","label":"Quiet Mac"}
   ])json",
                                              base::JSON_PARSE_RFC);

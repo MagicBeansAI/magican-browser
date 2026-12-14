@@ -62,10 +62,14 @@ source_set("composer") {
   }
   if (is_linux) {
     sources += [
+      "linux_studio_listener.cc",
+      "linux_studio_listener.h",
       "linux_studio_pin.cc",
       "linux_studio_pin.h",
     ]
     deps += [
+      "//chrome/browser/magican/browser_ui:vibedev_preview_frame",
+      "//chrome/browser/magican/common:linux_peer",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/settings:core",
       "//chrome/browser/ui:browser_init_state",

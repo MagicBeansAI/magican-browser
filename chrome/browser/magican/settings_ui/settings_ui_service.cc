@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -92,6 +93,7 @@
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/sync/magican_sync_hub.h"
+#include "chrome/browser/magican/sync/magican_sync_key_store.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/magican/sync/magican_sync_service.h"
@@ -2142,6 +2144,95 @@ bool WorkspaceSyncUnlocked(Profile& profile,
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
 }
 
+std::optional<sync::SyncRotationCheckpoint> ReadWorkspaceResetCheckpoint(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& id) {
+  const auto profile = ReadLocalSyncProfile(session, id);
+  if (!profile || !profile->tabs_binding_matches) {
+    return std::nullopt;
+  }
+  const auto reply = session->Request(
+      "GET",
+      base::StrCat(
+          {"/api/magician/v2/settings/browser-sync/profiles/", id, "/reset"}),
+      {});
+  if (!reply || reply->status != 200 || reply->body.size() > 1024) {
+    return std::nullopt;
+  }
+  const auto point =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* birthday = point ? point->FindString("birthday") : nullptr;
+  const auto version = point ? point->FindDouble("version") : std::nullopt;
+  constexpr double kMaxExactInteger = 9007199254740991.0;
+  if (!birthday || birthday->empty() || birthday->size() > 128 || !version ||
+      !std::isfinite(*version) || *version < 0 || *version > kMaxExactInteger ||
+      std::trunc(*version) != *version) {
+    return std::nullopt;
+  }
+  return sync::SyncRotationCheckpoint{*birthday,
+                                      static_cast<int64_t>(*version)};
+}
+
+std::optional<std::string> RotateWorkspaceSyncCode(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    scoped_refptr<startup::CustodyLiveness> live,
+    bool may_start,
+    const std::string& profile_id) {
+  if (!live->data.load()) {
+    return std::nullopt;
+  }
+  const auto checkpoint = ReadWorkspaceResetCheckpoint(session, profile_id);
+  if (!checkpoint) {
+    return std::nullopt;
+  }
+  const std::string path =
+      base::StrCat({"/api/magician/v2/settings/browser-sync/profiles/",
+                    profile_id, "/reset/rotation"});
+  return sync::RotateStoredSyncKey(
+      profile_id, *checkpoint, may_start,
+      [&](base::DictValue body) -> std::optional<base::DictValue> {
+        if (!live->data.load()) {
+          return std::nullopt;
+        }
+        auto encoded = base::WriteJson(body);
+        if (!encoded) {
+          return std::nullopt;
+        }
+        auto reply = session->Request("POST", path, std::move(*encoded));
+        if (!reply || reply->status != 200 ||
+            reply->body.size() > 1024 * 1024) {
+          return std::nullopt;
+        }
+        return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+      });
+}
+
+void FinishWorkspaceSyncRotation(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    SettingsReply reply,
+    std::optional<std::string> rotation) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  const bool current =
+      window && startup::WorkspaceSessionForWindow(*window) == session &&
+      sync::GetLocalSyncEndpointGeneration() == endpoint_generation &&
+      ActiveLocalSyncProfile(*window->GetProfile(), session->roster().engine) ==
+          profile_id;
+  if (rotation && current) {
+    sync::ReloadSyncKey(*window->GetProfile());
+    sync::AcknowledgeStoredSyncRotation(profile_id, *rotation);
+  }
+  Finish(true, std::move(reply),
+         rotation && current
+             ? base::DictValue().Set("ok", true)
+             : SettingsUiError(
+                   "The reset could not be confirmed. Try again here to "
+                   "recover the same reset."));
+}
+
 void FinishWorkspaceSyncCode(
     content::WeakDocumentPtr document,
     scoped_refptr<startup::WorkspaceWindowSession> session,
@@ -2539,8 +2630,22 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             if (current_set) {
-              Finish(false, std::move(reply),
-                     base::DictValue().Set("ok", true).Set("set", *set));
+              const std::string* principal =
+                  result.json->FindString("principal");
+              auto response = base::DictValue().Set("ok", true).Set("set", *set);
+              // VerifyOffer checked the exact paired device, browser profile
+              // and scoped sign-in set. Only that proof can label this Mac.
+              if (principal && !principal->empty()) {
+                response.Set(
+                    "currentDevice",
+                    base::DictValue()
+                        .Set("deviceId", binding.access.device_id)
+                        .Set("principal", *principal)
+                        .Set("workspace",
+                             binding.workspace ? binding.workspace->workspace_id
+                                               : std::string("default")));
+              }
+              Finish(false, std::move(reply), std::move(response));
               return;
             }
             --Pending().normal;
@@ -2603,6 +2708,70 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
   }
 }
 
+base::DictValue LocalEngineMac(const startup::Scope& scope) {
+  return base::DictValue()
+      .Set("runsEngine", true)
+      .Set("deviceId", "local")
+      .Set("principal", scope.principal)
+      .Set("workspace", scope.workspace);
+}
+
+void ReadPersonalSyncCurrentSet(content::RenderFrameHost& frame,
+                                BrowserWindowInterface& window,
+                                const startup::Scope& scope,
+                                SettingsReply reply) {
+  if (!sync::GetLocalSyncEndpoint()) {
+    std::move(reply).Run(
+        base::DictValue().Set("ok", true).Set("set", "personal"));
+    return;
+  }
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+    return;
+  }
+  auto owner = startup::MakeCustodyOwner(window.GetProfile()->GetPath());
+  auto ticket = startup::ObserveCustody(owner);
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  ++Pending().normal;
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&startup::ReadWorkspaceRoster, std::move(owner),
+                         std::move(ticket)),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> original_window,
+                 startup::Scope expected, uint64_t endpoint_generation,
+                 SettingsReply reply,
+                 std::optional<startup::WorkspaceRoster> roster) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window = frame ? PersonalSyncWindow(*frame) : nullptr;
+                const auto endpoint = sync::GetLocalSyncEndpoint();
+                if (!window || window != original_window.get() || !roster ||
+                    !startup::IsWorkspaceRosterCurrent(*roster) ||
+                    base::Time::Now() >= roster->login_expiry ||
+                    PersonalSyncScope(*window->GetProfile()) != expected ||
+                    roster->login_scope != expected || !endpoint ||
+                    sync::GetLocalSyncEndpointGeneration() !=
+                        endpoint_generation) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError(kPairedTabsUnverified));
+                  return;
+                }
+                auto result =
+                    base::DictValue().Set("ok", true).Set("set", "personal");
+                if (url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(roster->engine)) {
+                  result.Set("currentDevice", LocalEngineMac(expected));
+                }
+                Finish(false, std::move(reply), std::move(result));
+              },
+              frame.GetWeakDocumentPtr(), window.GetWeakPtr(), scope,
+              sync::GetLocalSyncEndpointGeneration(), std::move(task_reply)))) {
+    Finish(false, std::move(refused_reply),
+           SettingsUiError(kPairedTabsUnverified));
+  }
+}
+
 void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
                                 std::string_view command,
                                 const base::DictValue& args,
@@ -2617,8 +2786,7 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   }
   auto scope = window ? PersonalSyncScope(*window->GetProfile()) : std::nullopt;
   if (scope && command == "workspaceSyncCurrentSet" && args.empty()) {
-    std::move(reply).Run(
-        base::DictValue().Set("ok", true).Set("set", "personal"));
+    ReadPersonalSyncCurrentSet(frame, *window, *scope, std::move(reply));
     return;
   }
   const bool read = command == "workspaceSyncStatus";
@@ -2675,9 +2843,22 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
   if (command == "workspaceSyncCurrentSet" && session && args.empty()) {
-    std::move(reply).Run(
-        base::DictValue().Set("ok", true).Set(
-            "set", session->workspace().sign_in_set));
+    if (!session->current() ||
+        !startup::IsWorkspaceRosterCurrent(session->roster())) {
+      std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+      return;
+    }
+    auto result = base::DictValue()
+                      .Set("ok", true)
+                      .Set("set", session->workspace().sign_in_set);
+    const auto endpoint = sync::GetLocalSyncEndpoint();
+    if (endpoint && url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(session->roster().engine)) {
+      result.Set("currentDevice",
+                 LocalEngineMac({session->roster().login_scope.principal,
+                                 session->workspace().id}));
+    }
+    std::move(reply).Run(std::move(result));
     return;
   }
   const auto* set = args.FindString("set");
@@ -2687,12 +2868,14 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   const bool memory_write = command == "workspaceSyncSetHistoryMemory";
   const bool open_tabs = command == "workspaceSyncOpenTabs";
   const bool show_code = command == "workspaceSyncShowCode";
+  const bool reset_code = command == "workspaceSyncResetCode";
   const auto enabled = args.FindBool("on");
   const auto selection = std::ranges::find(
       kWorkspaceSyncTypes, type ? std::string_view(*type) : std::string_view(),
       &WorkspaceSyncType::name);
   if (!session || !set || *set != session->workspace().sign_in_set ||
-      (!read && !write && !memory_write && !open_tabs && !show_code) ||
+      (!read && !write && !memory_write && !open_tabs && !show_code &&
+       !reset_code) ||
       args.size() != (write          ? 3u
                       : memory_write ? 2u
                                      : 1u) ||
@@ -2735,6 +2918,32 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
     change.Set(selection->field, *enabled);
   }
   const uint64_t endpoint_generation = sync::GetLocalSyncEndpointGeneration();
+  if (reset_code) {
+    const auto& roster_id = session->workspace().sync_profile_id;
+    if (!roster_id || *roster_id != *id || Pending().authorization) {
+      std::move(reply).Run(
+          SettingsUiError("This sign-in set's reset is unavailable."));
+      return;
+    }
+    const bool may_start = WorkspaceSyncUnlocked(
+        profile, SyncServiceFactory::GetForProfile(&profile));
+    auto live =
+        PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+    Pending().authorization = true;
+    auto [task_reply, refused_reply] =
+        base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&RotateWorkspaceSyncCode, session, std::move(live),
+                           may_start, *id),
+            base::BindOnce(&FinishWorkspaceSyncRotation,
+                           frame.GetWeakDocumentPtr(), session, *id,
+                           endpoint_generation, std::move(task_reply)))) {
+      Finish(true, std::move(refused_reply),
+             SettingsUiError("This sign-in set's reset is unavailable."));
+    }
+    return;
+  }
   if (show_code) {
     if (!WorkspaceSyncUnlocked(profile,
                                SyncServiceFactory::GetForProfile(&profile))) {
@@ -2854,9 +3063,13 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                           .Set("supported", std::move(supported))
                           .Set("enabled", std::move(enabled))
                           .Set("locked", !unlocked)
-                          .Set("needsSignIn",
-                               prefs.GetBoolean(sync::kFreshSetApplyPendingPref))
+                          .Set(
+                              "needsSignIn",
+                              prefs.GetBoolean(sync::kFreshSetApplyPendingPref))
                           .Set("preferencesOnly", true)
+                          .Set("resetAvailable",
+                               tabs_binding_matches &&
+                                   session->workspace().sync_profile_id == id)
                           .Set("historyIntoMemory",
                                memory_supported &&
                                    profile_row.FindBool("history_into_memory")

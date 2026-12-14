@@ -1087,6 +1087,12 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
         seen && seen->GetIfDouble().value_or(0) > 0) {
       install.Set("last_seen_ms", seen->Clone());
     }
+    // A sync receipt is independent of contact and belongs to this exact
+    // already-scoped device row; never synthesize it from last_seen_ms.
+    if (const auto* synced = device->Find("last_synced_ms");
+        synced && synced->GetIfDouble().value_or(0) > 0) {
+      install.Set("last_synced_ms", synced->Clone());
+    }
     installs.Append(std::move(install));
   }
   return installs;

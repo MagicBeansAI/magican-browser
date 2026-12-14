@@ -9,6 +9,7 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/notreached.h"
+#include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
@@ -276,8 +277,14 @@ void AutomationOverlayLaneObserver::UpdateTab(
             weak_factory_.GetWeakPtr(), tab));
   }
   if (status && AllowsAgentEffects(snapshot)) {
+    // The lane identifier is an opaque routing key. Only the admitted peer
+    // display name identifies a person; without one, keep the localized
+    // Magican cursor tag on its own.
+    const std::string cursor_name = status->lane == lane && status->peer
+                                        ? *status->peer
+                                        : std::string();
     AutomationOverlayController::GetOrCreateForWebContents(contents)->Update(
-        ToOverlayState(*status));
+        ToOverlayState(*status), std::move(cursor_name));
   } else if (auto* controller = FindController(contents)) {
     controller->Clear();
   }

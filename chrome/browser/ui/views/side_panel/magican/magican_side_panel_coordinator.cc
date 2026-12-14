@@ -2120,7 +2120,15 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
     return;
   }
   if (!capture || !capture->SourceIfCurrent()) {
+    // The page or its selection could not be captured (a secure field, a
+    // selection that did not answer, a page that moved on). The Ask already
+    // belongs to the floor, so it is refused the way a floor decline is:
+    // the one-shot capture clears and the refusal toast shows, rather than
+    // the Ask doing nothing.
     ClearPendingCapturedAsk();
+    if (auto* toasts = ToastController::From(browser_)) {
+      toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+    }
     return;
   }
   capture->SetInvalidatedCallback(base::BindRepeating(

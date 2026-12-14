@@ -24,6 +24,7 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/linux_studio_pin.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #endif
 #if BUILDFLAG(IS_MAC)
@@ -724,6 +725,16 @@ class ServerSettingsDocument final
 #if BUILDFLAG(IS_LINUX)
     if (GetDocumentSurface(render_frame_host()) ==
         SettingsSurface::kVibeDevTerminal) {
+      if (command == "readVibeDevPreviewFrame") {
+        const auto* project = args->FindString("project");
+        if (!project || args->size() != 1) {
+          std::move(finish).Run(base::DictValue().Set("ok", false));
+          return;
+        }
+        composer::ReadLinuxStudioPreview(render_frame_host(), *project,
+                                         std::move(finish));
+        return;
+      }
       const auto focused = args->FindBool("focused");
       const bool accepted = command == "vibeTerminalFocus" &&
                             args->size() == 1 && focused.has_value() &&

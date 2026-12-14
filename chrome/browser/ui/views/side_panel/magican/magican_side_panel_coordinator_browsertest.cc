@@ -27,6 +27,8 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
@@ -359,6 +361,33 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
       source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
   EXPECT_FALSE(magican::menus::ThreadAskHandler::TryOpen(
       source, /*selection_frame=*/nullptr, /*require_selection=*/false));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  EXPECT_FALSE(coordinator->web_contents());
+}
+
+// AU1.shell.F7 / SC5: an Ask whose capture refuses after it starts (here a
+// selection Ask on a page with nothing selected) is still the floor's Ask.
+// It shows the refusal toast and never opens the panel, instead of doing
+// nothing.
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       RefusedAskCaptureShowsTheAskUnavailableToast) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("localhost", "/source")));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::ExecJs(source, R"js(
+    document.body.textContent = 'nothing selected';
+    getSelection().removeAllRanges();
+  )js"));
+  auto* toasts = ToastController::From(browser());
+  ASSERT_TRUE(toasts);
+  ASSERT_FALSE(toasts->IsShowingToast());
+
+  ASSERT_TRUE(magican::menus::ThreadAskHandler::TryOpen(
+      source, source->GetPrimaryMainFrame(), /*require_selection=*/true));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return toasts->GetCurrentToastId() == ToastId::kMagicanAskUnavailable;
+  }));
   auto* coordinator = MagicanSidePanelCoordinator::From(browser());
   ASSERT_TRUE(coordinator);
   EXPECT_FALSE(coordinator->web_contents());

@@ -550,6 +550,14 @@ TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
   EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
 
+  const auto first_peer_revision = Read(kTab).revision;
+  peer.peer = "Bea's MacBook";
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Bea's MacBook");
+  EXPECT_NE(Read(kTab).revision, first_peer_revision);
+
+  peer.peer = "Asha's MacBook";
   // The owner's ask outranks the peer.
   peer.status = LaneRunStatus::kWaitingUser;
   peer.escalation = "loop_detected";
