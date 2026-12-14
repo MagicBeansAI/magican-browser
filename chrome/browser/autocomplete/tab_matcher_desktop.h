@@ -5,6 +5,9 @@
 #ifndef CHROME_BROWSER_AUTOCOMPLETE_TAB_MATCHER_DESKTOP_H_
 #define CHROME_BROWSER_AUTOCOMPLETE_TAB_MATCHER_DESKTOP_H_
 
+#include <utility>
+
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/omnibox/browser/tab_matcher.h"
@@ -14,9 +17,14 @@
 // Implementation of TabMatcher shared across all desktop platforms.
 class TabMatcherDesktop : public TabMatcher {
  public:
+  using WebContentsGetter = base::RepeatingCallback<content::WebContents*()>;
+
   TabMatcherDesktop(const TemplateURLService* template_url_service,
-                    Profile* profile)
-      : template_url_service_{template_url_service}, profile_{profile} {}
+                    Profile* profile,
+                    WebContentsGetter web_contents_getter = {})
+      : template_url_service_(template_url_service),
+        profile_(profile),
+        web_contents_getter_(std::move(web_contents_getter)) {}
 
   // TabMatcher implementation.
   bool IsTabOpenWithURL(const GURL& gurl,
@@ -35,6 +43,7 @@ class TabMatcherDesktop : public TabMatcher {
 
   raw_ptr<const TemplateURLService> template_url_service_;
   raw_ptr<Profile> profile_ = nullptr;
+  WebContentsGetter web_contents_getter_;
 };
 
 #endif  // CHROME_BROWSER_AUTOCOMPLETE_TAB_MATCHER_DESKTOP_H_

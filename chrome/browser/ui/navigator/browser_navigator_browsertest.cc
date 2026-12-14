@@ -1040,6 +1040,69 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, SwitchToTabCorrectWindow) {
                            false));
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       SwitchToTabRespectsExactWorkspaceIdentity) {
+  auto* profile = browser()->GetProfile();
+  constexpr char kCurrentReference[] =
+      R"({"principal":"owner","workspace":"work","sign_in_set":"personal","generation":"current"})";
+  constexpr char kOldReference[] =
+      R"({"principal":"owner","workspace":"work","sign_in_set":"personal","generation":"old"})";
+
+  const auto create_window = [&](const char* reference) {
+    BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    params.magican_workspace_restore_hint = "work";
+    params.magican_workspace_restore_reference = reference;
+    return CreateBrowserWindow(std::move(params));
+  };
+  auto* source = create_window(kCurrentReference);
+  ASSERT_TRUE(source);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  auto* old = create_window(kOldReference);
+  ASSERT_TRUE(old);
+
+  const GURL url("chrome://dino/");
+  NavigateHelper(url, old, WindowOpenDisposition::kNewForegroundTab, true);
+  NavigateParams from_source(source, url, ui::PAGE_TRANSITION_TYPED);
+  from_source.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(nullptr,
+            GetIndexAndBrowserOfMatchingTab(profile, from_source).first);
+  NavigateParams from_personal(browser(), url, ui::PAGE_TRANSITION_TYPED);
+  from_personal.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(nullptr,
+            GetIndexAndBrowserOfMatchingTab(profile, from_personal).first);
+
+  const GURL fallback_url("chrome://version/");
+  auto* source_contents = source->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(source_contents);
+  NavigateParams from_unmatched_opener(profile, fallback_url,
+                                      ui::PAGE_TRANSITION_TYPED);
+  from_unmatched_opener.source_contents = source_contents;
+  from_unmatched_opener.disposition = WindowOpenDisposition::kSwitchToTab;
+  Navigate(&from_unmatched_opener);
+  ASSERT_EQ(from_unmatched_opener.browser, source);
+  ASSERT_TRUE(content::WaitForLoadStop(source_contents));
+  EXPECT_EQ(source_contents->GetLastCommittedURL(), fallback_url);
+  EXPECT_EQ(
+      old->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
+      url);
+
+  auto* sibling = create_window(kCurrentReference);
+  ASSERT_TRUE(sibling);
+  NavigateHelper(url, sibling, WindowOpenDisposition::kNewForegroundTab, true);
+  NavigateParams from_opener(profile, url, ui::PAGE_TRANSITION_TYPED);
+  from_opener.source_contents =
+      source->GetTabStripModel()->GetActiveWebContents();
+  from_opener.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(sibling,
+            GetIndexAndBrowserOfMatchingTab(profile, from_opener).first);
+  EXPECT_EQ(sibling,
+            NavigateHelper(url, source, WindowOpenDisposition::kSwitchToTab,
+                           /*wait_for_navigation=*/false));
+}
+#endif
+
 // TODO(crbug.com/40806044): Reactivate the test.
 // This test verifies that "switch to tab" prefers the latest used browser,
 // if multiple exist.

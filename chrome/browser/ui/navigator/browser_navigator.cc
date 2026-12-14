@@ -431,6 +431,15 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
         if (browser_and_index.first) {
           return browser_and_index;
         }
+#if BUILDFLAG(IS_MAC)
+        // A fenced window without a tab strip must not hand off to an
+        // unrelated normal window that shares its sign-in profile.
+        const auto* state =
+            params.browser ? BrowserInitState::From(params.browser) : nullptr;
+        if (state && state->RequiresMagicanWorkspaceSession()) {
+          return {nullptr, -1};
+        }
+#endif
       }
     }
       [[fallthrough]];
@@ -810,6 +819,25 @@ base::WeakPtr<content::NavigationHandle> NavigateImpl(
   TRACE_EVENT1("navigation", "chrome::Navigate", "disposition",
                params->disposition);
   CHECK(params);
+#if BUILDFLAG(IS_MAC)
+  if (!params->browser && params->source_contents &&
+      (params->disposition == WindowOpenDisposition::kSwitchToTab ||
+       params->disposition == WindowOpenDisposition::kSingletonTab)) {
+    // The no-match fallback must start from the same browser as URL lookup.
+    auto* tab =
+        tabs::TabInterface::MaybeGetFromContents(params->source_contents);
+    auto* opener = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (!opener || opener->IsDeleteScheduled() ||
+        opener->GetProfile() != params->initiating_profile) {
+      return nullptr;
+    }
+    const auto* state = BrowserInitState::From(opener);
+    if (opener->GetType() == BrowserWindowInterface::TYPE_NORMAL ||
+        (state && state->RequiresMagicanWorkspaceSession())) {
+      params->browser = opener;
+    }
+  }
+#endif
   BrowserWindowInterface* source_browser = params->browser;
   if (source_browser) {
     params->initiating_profile = source_browser->GetProfile();

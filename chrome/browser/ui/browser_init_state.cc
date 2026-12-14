@@ -143,6 +143,32 @@ const BrowserInitState* BrowserInitState::From(
   return Get(browser->GetUnownedUserDataHost());
 }
 
+// static
+// A sign-in profile can back several Workspaces. URL reuse must stay in the
+// initiating workspace even when those windows share cookies.
+bool BrowserInitState::CanReuseMagicanWorkspaceTabs(
+    const BrowserWindowInterface* source,
+    const BrowserWindowInterface& candidate) {
+  if (source == &candidate) {
+    return true;
+  }
+  const auto* source_state = source ? BrowserInitState::From(source) : nullptr;
+  const auto* candidate_state = BrowserInitState::From(&candidate);
+  const bool source_scoped =
+      source_state && source_state->RequiresMagicanWorkspaceSession();
+  const bool candidate_scoped =
+      candidate_state && candidate_state->RequiresMagicanWorkspaceSession();
+  if (!source_scoped || !candidate_scoped) {
+    return !source_scoped && !candidate_scoped;
+  }
+  // A slug alone can survive a Workspace being removed and recreated.
+  const auto source_identity =
+      source_state->magican_workspace_restore_identity();
+  return source_identity &&
+         source_identity ==
+             candidate_state->magican_workspace_restore_identity();
+}
+
 BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,
                                    ui::UnownedUserDataHost& host)
     : browser_window_create_params_(

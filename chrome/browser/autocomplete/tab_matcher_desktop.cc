@@ -5,6 +5,7 @@
 #include "chrome/browser/autocomplete/tab_matcher_desktop.h"
 
 #include "base/feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -12,6 +13,11 @@
 #include "components/omnibox/common/omnibox_features.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents_user_data.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
+#include "components/tabs/public/tab_interface.h"
+#endif
 
 namespace {
 class AutocompleteClientWebContentsUserData
@@ -98,10 +104,19 @@ std::vector<TabMatcher::TabWrapper> TabMatcherDesktop::GetOpenTabs(
 
 std::vector<content::WebContents*> TabMatcherDesktop::GetOpenWebContents(
     bool exclude_active_tab) const {
-  content::WebContents* active_tab = nullptr;
-  if (BrowserWindowInterface* const active_bwi =
-          GetLastActiveBrowserWindowInterfaceWithAnyProfile()) {
-    active_tab = active_bwi->GetTabStripModel()->GetActiveWebContents();
+  content::WebContents* active_tab =
+      web_contents_getter_ ? web_contents_getter_.Run() : nullptr;
+#if BUILDFLAG(IS_MAC)
+  const auto* source_tab =
+      active_tab ? tabs::TabInterface::MaybeGetFromContents(active_tab)
+                 : nullptr;
+  const auto* source =
+      source_tab ? source_tab->GetBrowserWindowInterface() : nullptr;
+#endif
+  if (!active_tab) {
+    if (auto* active_bwi = GetLastActiveBrowserWindowInterfaceWithAnyProfile()) {
+      active_tab = active_bwi->GetTabStripModel()->GetActiveWebContents();
+    }
   }
 
   std::vector<content::WebContents*> all_tabs;
@@ -110,6 +125,13 @@ std::vector<content::WebContents*> TabMatcherDesktop::GetOpenWebContents(
       // Only look at the same profile (and anonymity level).
       continue;
     }
+
+#if BUILDFLAG(IS_MAC)
+    if (bwi->IsDeleteScheduled() ||
+        !BrowserInitState::CanReuseMagicanWorkspaceTabs(source, *bwi)) {
+      continue;
+    }
+#endif
 
     TabStripModel* const tab_strip_model = bwi->GetTabStripModel();
     for (int i = 0; i < tab_strip_model->count(); ++i) {
