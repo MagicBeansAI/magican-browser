@@ -460,6 +460,14 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
     case mojom::NotifiersCommand::kOpenUrgent:
       event.Set("command", "openUrgent");
       break;
+    case mojom::NotifiersCommand::kOpenEar:
+      event.Set("command", "openEar");
+      event.Set("revision", static_cast<double>(revision));
+      break;
+    case mojom::NotifiersCommand::kOpenRuns:
+      event.Set("command", "openRuns");
+      event.Set("revision", static_cast<double>(revision));
+      break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");
       break;

@@ -3634,6 +3634,24 @@ void BrowserView::OpenEverydayMagicEar() {
   }
 }
 
+bool BrowserView::OpenEarNotifier() {
+  // The Ear drop-down is mounted only while Ear listens or is paused on the
+  // active tab; otherwise the caller opens the full-page Ear fallback.
+  return HasNotifiersOverlay() && notifiers_->GetGeometry() &&
+         (notifiers_->GetGeometry()->ear_listening ||
+          notifiers_->GetGeometry()->capture_state ==
+              magican::mojom::NotifiersCaptureState::kPaused) &&
+         notifiers_->SendCommand(magican::mojom::NotifiersCommand::kOpenEar);
+}
+
+bool BrowserView::OpenRunsNotifier() {
+  // Dispatch the Runs surface specifically, never the most urgent pill. While
+  // startup withholds publishers or the overlay is hidden (cold start), the
+  // caller opens the full-page Runs tab instead.
+  return CanOpenRunsNotifier() && notifiers_->IsDrawn() &&
+         notifiers_->SendCommand(magican::mojom::NotifiersCommand::kOpenRuns);
+}
+
 void BrowserView::OnComposerDocumentReady(bool ready) {
   composer_ready_ = ready;
 #if BUILDFLAG(IS_MAC)

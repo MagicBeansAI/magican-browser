@@ -264,7 +264,9 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
           if (state.type === 'command') {
             window.resolveNotifiersCommand(state.command === 'openRunsItem'
               ? state.pendingItemId + ':' + state.revision
-              : state.command + ':' + state.anchorX);
+              : state.command === 'openEar' || state.command === 'openRuns'
+                ? state.command + ':' + state.anchorX + ':' + state.revision
+                : state.command + ':' + state.anchorX);
             return;
           }
           window.magican.notifiers.setHitRegions(state.revision, [
@@ -287,6 +289,26 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenEar, 480));
+  EXPECT_EQ("openEar:480:" + std::to_string(overlay.revision()),
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenRuns, 320));
+  EXPECT_EQ("openRuns:320:" + std::to_string(overlay.revision()),
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenRunsItem, 0, "invalid/id"));
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     window.notifiersCommand = new Promise(resolve => {
