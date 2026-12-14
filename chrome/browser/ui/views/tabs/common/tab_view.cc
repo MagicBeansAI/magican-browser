@@ -399,6 +399,7 @@ TabView::TabView(TabCollectionNode* collection_node)
   wheel_chip_->SetTab(tab);
   // A tab that arrives Done (attach, restore) paints it settled.
   wheel_chip_->SetFinished(tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                           tab->MagicanFinishedExecutionId(),
                            /*animate=*/false);
 
   if (orientation_ == TabStripOrientation::kVertical) {
@@ -472,6 +473,7 @@ TabView::TabView(TabCollectionNode* collection_node)
                                  tab->GetBrowserWindowInterface());
             view->wheel_chip_->SetFinished(
                 tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                tab->MagicanFinishedExecutionId(),
                 /*animate=*/true);
             view->SchedulePaint();
           },

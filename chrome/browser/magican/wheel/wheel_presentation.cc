@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
@@ -479,20 +480,29 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
     handover_.SetDuration(duration);
     handover_.Start();
   }
-  // A finished tab's last driver clearing is its edge into Done. A new
-  // driver ends the draw.
-  UpdateDoneDraw(was_done, /*animate=*/true);
+  // A finished tab's last driver clearing is its edge into Done, when the
+  // finish named its run. A new driver ends the draw.
+  UpdateDoneDraw(was_done, /*animate=*/finish_has_run_);
   UpdateHalo();
   RepaintHost();
 }
 
-void WheelChipView::SetFinished(bool finished, bool animate) {
+void WheelChipView::SetFinished(bool finished,
+                                std::string_view execution_id,
+                                bool animate) {
   if (finished == finished_) {
     return;
   }
   const bool was_done = IsDone();
   finished_ = finished;
-  UpdateDoneDraw(was_done, animate);
+  // Once per run: a finish with no id, or a repeat of the run this chip
+  // already drew or settled, paints Done settled.
+  finish_has_run_ = finished && !execution_id.empty();
+  const bool new_run = finish_has_run_ && execution_id != drawn_execution_id_;
+  if (new_run) {
+    drawn_execution_id_ = std::string(execution_id);
+  }
+  UpdateDoneDraw(was_done, animate && new_run);
   RepaintHost();
 }
 

@@ -1091,7 +1091,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, SeenFinishDrawsOnce) {
   ASSERT_TRUE(tab_view_->GetWidget()->IsVisibleOnScreen());
   EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
   ASSERT_TRUE(
       base::test::RunUntil([&] { return !chip()->IsDrawingDoneForTesting(); }));
@@ -1102,7 +1102,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, CalmKeepsTheDraw) {
   SetMotion("calm");
   tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
   ASSERT_TRUE(tab_view_);
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
 }
 
@@ -1118,7 +1118,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, StillPaintsDoneAtOnce) {
   SetMotion("still");
   tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
   ASSERT_TRUE(tab_view_);
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   EXPECT_TRUE(tab->IsMagicanTabFinished());
   EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 }
@@ -1127,7 +1127,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, NewDriverEndsTheDraw) {
   SetMotion("full");
   tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
   ASSERT_TRUE(tab_view_);
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   ASSERT_TRUE(chip()->IsDrawingDoneForTesting());
 
   tabs::TabData data = tab_view_->data();
@@ -1148,7 +1148,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedTabDoesNotDraw) {
   ASSERT_NO_FATAL_FAILURE(ClipOutOfStrip());
 
   // Its finish is not seen, so it paints Done settled.
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   EXPECT_TRUE(tab->IsMagicanTabFinished());
   EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 }
@@ -1157,7 +1157,7 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedMidDrawSkipsToDone) {
   SetMotion("full");
   tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
   ASSERT_TRUE(tab_view_);
-  tab->MarkMagicanTabFinished(true);
+  tab->MarkMagicanRunFinished(true, "exec-1");
   ASSERT_TRUE(chip()->IsDrawingDoneForTesting());
 
   magican::wheel::WheelChipView* mutable_chip = MutableChip();
@@ -1175,6 +1175,67 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedMidDrawSkipsToDone) {
   draw.Step(start + base::Milliseconds(32));
   EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
   EXPECT_TRUE(tab->IsMagicanTabFinished());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, DrawsOnlyForTheShownRunOnce) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  // The lane's live status names the run this tab shows.
+  tab->MarkMagicanRunFinished(false, "exec-shown");
+
+  // A Done edge with no id names no run.
+  tab->MarkMagicanRunFinished(true, "");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // An unrelated run's completion is not this tab's finish.
+  tab->MarkMagicanRunFinished(true, "exec-other");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The shown run's finish draws once.
+  tab->MarkMagicanRunFinished(true, "exec-shown");
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_EQ(tab->MagicanFinishedExecutionId(), "exec-shown");
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+  ASSERT_TRUE(
+      base::test::RunUntil([&] { return !chip()->IsDrawingDoneForTesting(); }));
+
+  // A repeat of that finish is not a new edge.
+  tab->MarkMagicanRunFinished(true, "exec-shown");
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The same run reported live and then finished again stays settled.
+  tab->MarkMagicanRunFinished(false, "exec-shown");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  tab->MarkMagicanRunFinished(true, "exec-shown");
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // A next run starts. The earlier run's late completion is stale.
+  tab->MarkMagicanRunFinished(false, "exec-next");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  EXPECT_TRUE(tab->MagicanFinishedExecutionId().empty());
+  tab->MarkMagicanRunFinished(true, "exec-shown");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The next run's own finish draws.
+  tab->MarkMagicanRunFinished(true, "exec-next");
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+}
+
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, FinishWithoutIdPaintsSettled) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  // The id-less path (restore) still makes the tab Done, settled.
+  tab->MarkMagicanTabFinished(true);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_TRUE(tab->MagicanFinishedExecutionId().empty());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 }
 
 class TaggedDebuggerClient : public content::TestDevToolsProtocolClient {
