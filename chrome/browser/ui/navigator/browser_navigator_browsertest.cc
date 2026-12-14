@@ -983,6 +983,21 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
   EXPECT_EQ(nullptr,
             GetIndexAndBrowserOfMatchingTab(profile, from_personal).first);
 
+  const GURL fallback_url("chrome://version/");
+  auto* source_contents = source->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(source_contents);
+  NavigateParams from_unmatched_opener(profile, fallback_url,
+                                      ui::PAGE_TRANSITION_TYPED);
+  from_unmatched_opener.source_contents = source_contents;
+  from_unmatched_opener.disposition = WindowOpenDisposition::kSwitchToTab;
+  Navigate(&from_unmatched_opener);
+  ASSERT_EQ(from_unmatched_opener.browser, source);
+  ASSERT_TRUE(content::WaitForLoadStop(source_contents));
+  EXPECT_EQ(source_contents->GetLastCommittedURL(), fallback_url);
+  EXPECT_EQ(
+      old->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
+      url);
+
   auto* sibling = create_window(kCurrentReference);
   ASSERT_TRUE(sibling);
   NavigateHelper(url, sibling, WindowOpenDisposition::kNewForegroundTab, true);

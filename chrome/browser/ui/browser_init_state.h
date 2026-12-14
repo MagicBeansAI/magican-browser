@@ -42,6 +42,12 @@ class BrowserInitState {
   static BrowserInitState* From(BrowserWindowInterface* browser);
   static const BrowserInitState* From(const BrowserWindowInterface* browser);
 
+  // URL reuse and tab suggestions stay in the originating Workspace. With no
+  // source, only untagged windows are eligible.
+  static bool CanReuseMagicanWorkspaceTabs(
+      const BrowserWindowInterface* source,
+      const BrowserWindowInterface& candidate);
+
   const BrowserWindowCreateParams& create_params() const {
     return browser_window_create_params_;
   }
