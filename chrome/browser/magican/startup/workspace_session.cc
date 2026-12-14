@@ -12,6 +12,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
@@ -22,11 +23,15 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "url/origin.h"
 
 namespace magican::startup {
@@ -37,6 +42,22 @@ constexpr char kWindowSession[] =
     "/api/magician/v2/auth/session/workspace-window";
 constexpr char kBrowserSyncStatus[] = "/api/magician/v2/settings/browser-sync";
 constexpr size_t kRosterLimit = 512;
+
+class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
+ public:
+  BrowserWindowInterface* window() const { return window_.get(); }
+
+ private:
+  friend class content::WebContentsUserData<HostedViewOwner>;
+  HostedViewOwner(content::WebContents* contents,
+                  BrowserWindowInterface& browser)
+      : WebContentsUserData(*contents), window_(browser.GetWeakPtr()) {}
+
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(HostedViewOwner);
 
 bool IsSlug(std::string_view value) {
   return !value.empty() && value.size() <= 32 &&
@@ -683,6 +704,49 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
+std::optional<PrincipalThemePreference> RequestPrincipalTheme(
+    CustodyOwner owner,
+    CustodyTicket ticket,
+    uint64_t route_revision,
+    std::optional<std::string> theme) {
+  auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (!route || route->revision != route_revision || !ticket.current() ||
+      !url::Origin::Create(route->url)
+           .IsSameOriginWith(GURL(chrome::kMagicanEngineOrigin))) {
+    return std::nullopt;
+  }
+  const auto current = [&] {
+    return ticket.current() &&
+           settings::EngineRouteRevision() == route_revision;
+  };
+  auto login = ReadCustody(owner, route->url);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+  if (!login || !transport || !VerifyCustodySession(*login, *transport) ||
+      !current()) {
+    return std::nullopt;
+  }
+  constexpr char kPath[] = "/api/magician/v2/you/preferences";
+  auto body = theme ? base::WriteJson(base::DictValue().Set("theme", *theme))
+                    : std::optional<std::string>(std::in_place);
+  if (!body) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, theme ? "PUT" : "GET", route->url.Resolve(kPath),
+                    std::move(*body));
+  if (!current() || !reply || reply->status != 200 ||
+      reply->body.size() > 4096) {
+    return std::nullopt;
+  }
+  auto result = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const std::string* id = result ? result->FindString("theme") : nullptr;
+  auto saved = result ? result->FindBool("saved") : std::nullopt;
+  if (!id || id->empty() || id->size() > 64 || !saved) {
+    return std::nullopt;
+  }
+  return PrincipalThemePreference{*id, *saved};
+}
+
 std::optional<int> ReadGlancePageNoteCount(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session,
@@ -835,11 +899,12 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
   constexpr struct {
     const char* path;
     const char* key;
+    bool can_be_unavailable;
   } kLists[] = {
-      {"/api/magician/v2/peers", "peers"},
-      {"/api/magician/v2/peers/invites", "invites"},
-      {"/api/magician/v2/remote-machines", "machines"},
-      {"/api/magician/v2/devices", "devices"},
+      {"/api/magician/v2/peers", "peers", true},
+      {"/api/magician/v2/peers/invites", "invites", true},
+      {"/api/magician/v2/remote-machines", "machines", false},
+      {"/api/magician/v2/devices", "devices", false},
   };
   constexpr std::string_view kDevices = "devices";
   const Scope scope{
@@ -854,6 +919,14 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     auto reply =
         session ? session->Request("GET", list.path, {})
                 : Send(*login, "GET", roster.engine.Resolve(list.path), {});
+    // A disabled or temporarily unavailable Peers service does not make the
+    // separately verified device roster unavailable. Keep auth errors and
+    // malformed responses fail-closed.
+    if (list.can_be_unavailable && reply && reply->status == 503) {
+      snapshot.Set(list.key, base::ListValue());
+      snapshot.Set("peerListsUnavailable", true);
+      continue;
+    }
     auto body =
         reply && reply->status == 200
             ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
@@ -875,10 +948,70 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     }
     snapshot.Set(list.key, std::move(*rows));
   }
+  constexpr char kHandoffs[] = "/api/magician/v2/work/circle-handoffs";
+  auto handoffs =
+      session ? session->Request("GET", kHandoffs, {})
+              : Send(*login, "GET", roster.engine.Resolve(kHandoffs), {});
+  if (auto body =
+          handoffs && handoffs->status == 200
+              ? base::JSONReader::ReadDict(handoffs->body, base::JSON_PARSE_RFC)
+              : std::nullopt) {
+    if (auto* rows = body->FindList("handoffs")) {
+      snapshot.Set("handoffs", std::move(*rows));
+    }
+  }
   if (!IsWorkspaceRosterCurrent(roster) || (session && !session->current())) {
     return std::nullopt;
   }
   return snapshot;
+}
+
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body) {
+  constexpr char kLaunch[] = "/api/magician/v2/work/circle-handoffs/launch";
+  constexpr char kViewer[] = "/api/magician/v2/auth/browser-signin/view";
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request("POST", kLaunch, std::move(body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto custody = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+    if (!custody ||
+        VerifyCustodySession(*custody, *transport) != roster.login_scope) {
+      return std::nullopt;
+    }
+    reply =
+        Send(*custody, "POST", roster.engine.Resolve(kLaunch), std::move(body));
+  }
+  if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto result = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  std::ranges::fill(reply->body, '\0');
+  auto* ticket = result ? result->FindString("ticket") : nullptr;
+  const auto* viewer_path =
+      result ? result->FindString("viewer_path") : nullptr;
+  if (!ticket || !viewer_path || *viewer_path != kViewer ||
+      ticket->size() != 68 || !ticket->starts_with("bsi_") ||
+      !std::ranges::all_of(std::string_view(*ticket).substr(4), [](char c) {
+        return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+      })) {
+    return std::nullopt;
+  }
+  GURL::Replacements parts;
+  parts.SetRefStr(*ticket);
+  auto viewer = roster.engine.Resolve(kViewer).ReplaceComponents(parts);
+  std::ranges::fill(*ticket, '\0');
+  return viewer;
 }
 
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
@@ -969,6 +1102,61 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   const auto* init = BrowserInitState::From(&browser);
   return init && init->RequiresMagicanWorkspaceSession();
+}
+
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser) {
+  HostedViewOwner::CreateForWebContents(&contents, browser);
+}
+
+void UnregisterWorkspaceHostedView(content::WebContents& contents) {
+  contents.RemoveUserData(HostedViewOwner::UserDataKey());
+}
+
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.IsActive() || frame.IsErrorDocument() || !frame.GetWebUI() ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      frame.GetParentOrOuterDocument()) {
+    return nullptr;
+  }
+  const auto* registration = HostedViewOwner::FromWebContents(contents);
+  auto* browser = registration ? registration->window() : nullptr;
+  return browser && !browser->IsDeleteScheduled() &&
+                 browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 browser->GetProfile() == contents->GetBrowserContext()
+             ? browser
+             : nullptr;
+}
+
+std::optional<WindowScopeAuthority> LiveWindowScope(
+    const BrowserWindowInterface& browser) {
+  if (RequiresWorkspaceWindowSession(browser)) {
+    auto session = WorkspaceSessionForWindow(browser);
+    if (!session) {
+      return std::nullopt;
+    }
+    return WindowScopeAuthority{
+        .scope = Scope{session->roster().login_scope.principal,
+                       session->workspace().id},
+        .grant = {},
+        .workspace_session = std::move(session)};
+  }
+  const auto key = reinterpret_cast<uintptr_t>(browser.GetProfile());
+  auto grant = GetStartupSession().SessionAuthority(key);
+  auto scope = GetStartupSession().VerifiedScope(key);
+  if (!grant || !scope) {
+    return std::nullopt;
+  }
+  return WindowScopeAuthority{.scope = std::move(*scope),
+                              .grant = std::move(*grant),
+                              .workspace_session = nullptr};
 }
 
 base::expected<WorkspaceRoster, WorkspaceRestoreReadError>

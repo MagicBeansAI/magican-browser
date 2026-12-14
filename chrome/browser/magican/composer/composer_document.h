@@ -7,11 +7,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "base/functional/callback.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -130,6 +132,8 @@ bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
 // the same address cannot claim the native registration.
 BrowserWindowInterface* HostedConversationWindow(
     content::RenderFrameHost& source);
+BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source);
+bool IsProfileComposerPanel(content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
@@ -152,6 +156,20 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
                       base::OnceCallback<void(bool)> reply);
+// AU1.language.DL34: hand a typed omnibox Do or Teach prompt to this
+// window's Composer floor as a reviewed draft. Never submits a run.
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply);
+// Native capture strip only: offer the verified meeting thread to Quick Chat.
+void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
+                                content::RenderFrameHost& source,
+                                const std::string& thread_id,
+                                base::RepeatingCallback<bool()> capture_current,
+                                base::OnceCallback<void(bool)> reply);
+void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,
@@ -163,6 +181,18 @@ void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
                    const std::string& mode,
                    base::OnceCallback<void(bool)> reply);
+// AU3.first-days.8: hand a finished dictated ask from the active Drop Lite
+// capture to the window's floor composer as a Do draft. This shares the
+// OpenFeedDraft custody — the floor applies the draft and acknowledges
+// under the same lease, and a false reply means the caller keeps the
+// transcript. The native hold-to-talk gesture is the user action, so no
+// renderer transient activation is consumed; the caller owns the fallback
+// landing and never drops the transcript on refusal.
+void OpenDictatedFeedDraft(content::RenderFrameHost& source,
+                           const std::optional<startup::WindowScopeAuthority>&
+                               capture_scope,
+                           const std::string& text,
+                           base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 #if BUILDFLAG(IS_MAC)

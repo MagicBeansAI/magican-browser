@@ -858,6 +858,7 @@ source_set("browser_view") {
   if (is_mac) {
     deps = [
       "//chrome/browser/magican/startup",
+      "//chrome/browser/magican/theme",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   } else {
@@ -2462,6 +2463,7 @@ source_set("browser_tests") {
       ":left_loom_web_view",
       ":magican_notifiers_view",
       "//chrome/browser/ui:browser_element_identifiers",
+      "//chrome/browser/ui/side_panel:side_panel_views_dependent",
       "//chrome/browser/ui/tabs:tab_strip",
       "//components/omnibox/browser:location_bar",
       "//ui/views:test_support",
@@ -3408,6 +3410,9 @@ source_set("contents_container_view_impl") {
     "//ui/gfx/geometry",
     "//ui/views",
   ]
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/shell:tutor_coach_overlay" ]
+  }
 }
 
 source_set("multi_contents_view") {

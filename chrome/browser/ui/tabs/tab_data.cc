@@ -9,6 +9,7 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/collaboration/messaging/messaging_backend_service_factory.h"
@@ -46,13 +47,12 @@ std::optional<magican::wheel::TabPurposeLabel> PurposeLabelFor(
 #endif
 }
 
-// Whether the Ear is listening on this tab. A tab with no helper, on a profile
-// the Ear does not serve, is never listening.
+// Whether the Ear is recording tab audio. Page observation does not show REC.
 bool EarIsListening(tabs::TabInterface& tab) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   auto* features = tab.GetTabFeatures();
   auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  return helper && helper->IsRecording();
+  return helper && helper->IsTabAudioRecording();
 #else
   return false;
 #endif
@@ -101,9 +101,10 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   tab_data.is_tab_discarded = tab_ui_helper->IsDiscarded();
   tab_data.last_committed_url = tab_ui_helper->GetLastCommittedURL();
   tab_data.alert_state = tab_alert_controller->GetAlertToShow();
-  tab_data.wheel_driver =
-      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value())
-          .driver;
+  const auto wheel_state =
+      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value());
+  tab_data.wheel_driver = wheel_state.driver;
+  tab_data.wheel_peer_name = base::UTF8ToUTF16(wheel_state.peer_name);
   if (magican::wheel::IsWheelUiEnabled()) {
     using magican::wheel::ForeignDevToolsState;
     auto* state =
@@ -159,6 +160,7 @@ bool TabData::operator==(const TabData& other) const {
          last_committed_url == other.last_committed_url &&
          alert_state == other.alert_state &&
          wheel_driver == other.wheel_driver &&
+         wheel_peer_name == other.wheel_peer_name &&
          purpose_label == other.purpose_label &&
          has_foreign_devtools == other.has_foreign_devtools &&
          live_media_capture == other.live_media_capture &&
@@ -283,9 +285,12 @@ void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
   // custody. The same update also removes the label on lane retirement.
   const auto purpose_label =
       tab_interface_ ? PurposeLabelFor(*tab_interface_) : std::nullopt;
+  const std::u16string peer_name = base::UTF8ToUTF16(snapshot.peer_name);
   if (tab_data_.wheel_driver != snapshot.driver ||
+      tab_data_.wheel_peer_name != peer_name ||
       tab_data_.purpose_label != purpose_label) {
     tab_data_.wheel_driver = snapshot.driver;
+    tab_data_.wheel_peer_name = peer_name;
     tab_data_.purpose_label = purpose_label;
     NotifyTabDataChanged(TabChangeType::kAll);
   }

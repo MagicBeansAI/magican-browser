@@ -24,7 +24,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterStringPref(kSyncProfileIdPref, std::string());
   registry->RegisterStringPref(kSyncRoutePref, std::string());
   // Default on. The passphrase glue still selects nothing until the custom
-  // passphrase is in use, and never selects a type outside these three.
+  // passphrase is in use, and selects a type outside these three only on an
+  // explicit opt-in (History, Passwords).
   registry->RegisterBooleanPref(kSyncBookmarksPref, true);
   registry->RegisterBooleanPref(kSyncTabsPref, true);
   registry->RegisterBooleanPref(kSyncPreferencesPref, true);
@@ -49,6 +50,11 @@ syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
   if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
       history_encrypted) {
     types.Put(syncer::UserSelectableType::kHistory);
+  }
+  // Website logins come over only when the Magican Passwords opt-in is on
+  // (design profile.html §5; dark PR35 pref, default off).
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
+    types.Put(syncer::UserSelectableType::kPasswords);
   }
   return types;
 }

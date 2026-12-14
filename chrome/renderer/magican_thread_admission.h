@@ -11,15 +11,11 @@
 
 namespace magican {
 
-// Only the legacy panel document can request the binding. The browser
-// separately checks the exact side panel, origin and current document.
-inline bool IsAdmittedThreadDocument(const GURL& url) {
-  if (!url.is_valid() || url.has_username() || url.has_password() ||
-      url.path() != chrome::kMagicanLegacyThreadDocumentPath ||
-      chrome::PackagedMagicanFloorOwnsChat(url)) {
-    return false;
-  }
-  return url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url);
+// The native Thread panel document host is retired (AU1.shell.R5): no
+// renderer document may install the legacy Thread binding. The Composer
+// floor owns chat and page capture.
+inline bool IsAdmittedThreadDocument(const GURL&) {
+  return false;
 }
 
 // These match the RenderFrameCreated guards. A platform that constructs a

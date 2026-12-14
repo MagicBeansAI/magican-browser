@@ -72,13 +72,16 @@ struct TabData {
   // Alert properties:
   std::optional<TabAlert> alert_state;
   std::optional<magican::wheel::WheelDriver> wheel_driver;
+  // The peer's name while wheel_driver is kPeer: the chip paints it in place
+  // of the static Peer label so the owner sees who drives.
+  std::u16string wheel_peer_name;
   // Teach or Thread on a Magican tab with that purpose. The vertical
   // row's chip names it; the horizontal strip keeps only Needs you.
   std::optional<magican::wheel::TabPurposeLabel> purpose_label;
   bool has_foreign_devtools = false;
   bool live_media_capture = false;
-  // The Ear is listening on this tab, read from the tab's own helper. With
-  // `live_media_capture` it drives the tab's REC chip and capture mark.
+  // The Ear is recording this tab's audio. Paused audio and page observation
+  // do not show the tab's REC chip or capture mark.
   bool ear_listening = false;
 
   // TabInterface properties:

@@ -147,6 +147,7 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican_thread_binding.mojom-shared.h"
 #include "ui/base/cocoa/appkit_utils.h"
@@ -1096,7 +1097,7 @@ void OmniboxViewViews::SetMagicanVerb(MagicanVerb verb, bool announce) {
 #if BUILDFLAG(IS_MAC)
   auto* panel =
       MagicanSidePanelCoordinator::From(location_bar_view_->browser());
-  if (panel) {
+  if (panel && !MagicanSidePanelCoordinator::UsesFloorChat()) {
     if (!IsMagicanPrompt()) {
       panel->CancelOmniboxThreadEdit();
     } else {
@@ -2356,16 +2357,51 @@ bool OmniboxViewViews::HandleKeyEvent(views::Textfield* textfield,
           return false;
         }
 #if BUILDFLAG(IS_MAC)
-        auto* panel =
-            MagicanSidePanelCoordinator::From(location_bar_view_->browser());
+        auto* browser = location_bar_view_->browser();
+        auto* panel = MagicanSidePanelCoordinator::From(browser);
         auto* model = controller()->edit_model();
         if (event.is_repeat()) {
           return true;
         }
         const auto user_text = model->user_text();
         const auto prompt = base::TrimWhitespace(user_text, base::TRIM_ALL);
-        if (!shift && !control && !alt && !command && panel &&
-            model->user_input_in_progress() &&
+        if (shift || control || alt || command ||
+            !model->user_input_in_progress()) {
+          location_bar_view_->GetViewAccessibility().AnnounceAlert(
+              l10n_util::GetStringUTF16(IDS_MAGICAN_OMNIBOX_SEND_FAILED));
+          return true;
+        }
+        if (MagicanSidePanelCoordinator::UsesFloorChat()) {
+          auto* contents = location_bar_view_->GetWebContents();
+          if (!prompt.empty() && browser && contents) {
+            magican::composer::OpenOmniboxFloorDraft(
+                *browser, *contents, base::UTF16ToUTF8(prompt),
+                magican_verb_ == MagicanVerb::kDo
+                    ? magican::mojom::ComposerMode::kDo
+                    : magican::mojom::ComposerMode::kTeach,
+                base::BindOnce(
+                    [](base::WeakPtr<OmniboxViewViews> self, bool accepted) {
+                      if (!self) {
+                        return;
+                      }
+                      if (accepted) {
+                        self->ResetMagicanVerb();
+                      } else {
+                        self->location_bar_view_->GetViewAccessibility()
+                            .AnnounceAlert(l10n_util::GetStringUTF16(
+                                IDS_MAGICAN_OMNIBOX_SEND_FAILED));
+                      }
+                    },
+                    weak_factory_.GetWeakPtr()));
+          } else {
+            location_bar_view_->GetViewAccessibility().AnnounceAlert(
+                l10n_util::GetStringUTF16(
+                    prompt.empty() ? IDS_MAGICAN_OMNIBOX_ENTER_PROMPT
+                                   : IDS_MAGICAN_OMNIBOX_SEND_FAILED));
+          }
+          return true;
+        }
+        if (panel &&
             panel->SubmitOmniboxThreadAction(base::UTF16ToUTF8(prompt))) {
           ResetMagicanVerb();
         } else {

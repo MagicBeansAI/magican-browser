@@ -67,7 +67,7 @@ void ProfileMenuCoordinator::Show(
     base::RepeatingCallback<views::BubbleAnchor()> anchor_provider) {
   if ((anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton())
           .IsNull() ||
-      IsShowing()) {
+      !CanShow()) {
     return;
   }
 
@@ -95,7 +95,7 @@ void ProfileMenuCoordinator::Show(
                                       ? anchor_provider.Run()
                                       : menu->GetAvatarToolbarButton();
               auto* browser = menu->GetBrowser();
-              if (menu->IsShowing() || anchor.IsNull() ||
+              if (!menu->CanShow() || anchor.IsNull() ||
                   !browser->GetWindow() || !browser->GetWindow()->IsActive()) {
                 return;
               }
@@ -266,7 +266,7 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
   // menu is already shown.
   auto avatar_toolbar_button =
       anchor_provider ? anchor_provider.Run() : GetAvatarToolbarButton();
-  if (IsShowing() || avatar_toolbar_button.IsNull()) {
+  if (!CanShow() || avatar_toolbar_button.IsNull()) {
     return;
   }
 
@@ -391,6 +391,16 @@ void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
   web_view->RequestFocus();
 }
 #endif
+
+bool ProfileMenuCoordinator::CanShow() {
+#if BUILDFLAG(IS_MAC)
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(GetBrowser());
+      view && view->HasMagicanTapeSheet()) {
+    return false;
+  }
+#endif
+  return !IsShowing();
+}
 
 bool ProfileMenuCoordinator::IsShowing() const {
   return bubble_tracker_.view() != nullptr;

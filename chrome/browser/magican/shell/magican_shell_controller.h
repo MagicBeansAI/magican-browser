@@ -27,7 +27,12 @@
 #include "chrome/browser/status_icons/status_icon_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
+
+namespace content {
+class WebContents;
+}
 
 class Profile;
 class ProfileManager;
@@ -57,6 +62,7 @@ namespace magican::shell {
 class DrawOverlayAcquisition;
 class DrawTutorEngine;
 class DrawTutorSession;
+struct LessonStepTarget;
 class HudSession;
 class HudWindowAcquisition;
 class MagicanAttentionWindow;
@@ -169,6 +175,12 @@ class MagicanShellController : public ProfileManagerObserver,
 
   // StatusIconMenuModel::Delegate:
   void ExecuteCommand(int command_id, int event_flags) override;
+
+  // Lesson-step ingress for the engine lesson stream: captures the exact
+  // producer tab and live primary document before drawing the step and
+  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  bool PresentLessonStep(content::WebContents* producer,
+                         LessonStepTarget step);
 
  private:
   class HotkeyRegistrar;
@@ -287,6 +299,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
+  void SyncLessonTapeScope(const std::optional<LessonStepTarget>& step);
 
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
@@ -299,6 +312,8 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<DrawOverlayAcquisition> draw_window_;
   std::unique_ptr<DrawTutorEngine> draw_engine_;
   std::unique_ptr<DrawTutorSession> draw_tutor_;
+  int lesson_producer_tab_ = 0;
+  content::WeakDocumentPtr lesson_producer_document_;
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;

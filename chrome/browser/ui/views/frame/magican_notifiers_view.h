@@ -26,6 +26,7 @@
 #include "ui/views/masked_targeter_delegate.h"
 #include "ui/views/view_tracker.h"
 
+class BrowserWindowInterface;
 class GURL;
 class SkPath;
 
@@ -60,7 +61,7 @@ class MagicanNotifiersView : public views::WebView,
                        bool profile_publishers_allowed);
   ~MagicanNotifiersView() override;
 
-  void Load();
+  void Load(BrowserWindowInterface* browser = nullptr);
   void SetPageArea(const gfx::Rect& page_area,
                    int window_height,
                    bool presentation);

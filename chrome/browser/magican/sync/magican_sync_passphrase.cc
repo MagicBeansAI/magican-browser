@@ -35,7 +35,8 @@ namespace {
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
 // The types the user left on. History also needs explicit opt-in and both
-// encrypted types in the active Nigori policy.
+// encrypted types in the active Nigori policy; Passwords needs the explicit
+// Magican Passwords opt-in (dark PR35 pref, design profile.html §5).
 syncer::UserSelectableTypeSet EnabledUserTypes(
     const PrefService& prefs,
     const syncer::SyncUserSettings& settings) {
@@ -44,6 +45,12 @@ syncer::UserSelectableTypeSet EnabledUserTypes(
       settings.GetAllEncryptedDataTypes().HasAll(
           syncer::kMagicanEncryptedHistoryTypes));
 }
+
+// The staged selection is an explicit allowlist: SelectTypes writes exactly
+// what EnabledUserTypes returns (the glue toggles plus the gated History and
+// Passwords opt-ins) and never composes in anything the stock selection
+// carries — the stock default is Sync Everything, which expands to every
+// registered group (Autofill included; sync_prefs.cc).
 
 class PassphraseGlue : public syncer::SyncServiceObserver,
                        public base::SupportsUserData::Data {
@@ -70,6 +77,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     pref_registrar_.Add(
         syncer::prefs::kMagicanSyncHistory,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncPasswords,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }
@@ -162,6 +172,19 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
 
   void SelectTypes(syncer::UserSelectableTypeSet types) {
     syncer::SyncUserSettings* settings = service_->GetUserSettings();
+    // `types` is already the Magican allowlist (SelectedMagicanSyncTypes), so
+    // the staged join admits exactly those types — never anything the stock
+    // selection happens to carry. A fresh or reused stock selection defaults
+    // to Sync Everything (kSyncKeepEverythingSynced on), which expands
+    // GetSelectedTypes() to every registered selectable group, Autofill
+    // included; composing that in would silently opt those records into the
+    // joined Magican set, so the explicit write below bounds the admitted set
+    // to the allowlist instead. This holds through the staged-join window
+    // (only Bookmarks is armed there) and leaves stock (non-Magican)
+    // profiles untouched — only this glue runs on a Magican profile.
+    // Credential custody does not depend on this either: the engine admits
+    // PASSWORDS only when the Magican opt-in is on and never admits passkeys
+    // (sync_user_settings_impl.cc).
     if (!settings->IsSyncEverythingEnabled() &&
         settings->GetSelectedTypes() == types) {
       return;

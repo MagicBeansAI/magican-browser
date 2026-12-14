@@ -653,6 +653,15 @@ void LocationBarView::Init() {
     }
     magican_verb_chip_ = AddChildView(std::move(trio));
     UpdateMagicanVerbChip(/*verb_index=*/0, /*announce=*/false);
+
+    // The omnibar carries the same native Star shape as the menu-bar item.
+    // Keep it quiet while idle; focus promotes it to the active accent.
+    auto star = std::make_unique<views::ImageView>(
+        ui::ImageModel::FromVectorIcon(kMagicanStarIcon,
+                                       kColorOmniboxTextDimmed, 14));
+    star->SetCanProcessEventsWithinSubtree(false);
+    star->SetFocusBehavior(View::FocusBehavior::NEVER);
+    magican_star_ = AddChildView(std::move(star));
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -1079,7 +1088,8 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     label->SetEnabledColor(color);
     const gfx::FontList font = label->font_list();
     label->SetFontList(
-        font.Derive(13 - font.GetFontSize(), gfx::Font::NORMAL, weight));
+        font.Derive(magican::kLinkViewHostFontSize - font.GetFontSize(),
+                    gfx::Font::NORMAL, weight));
     label->GetViewAccessibility().SetIsIgnored(true);
     return label;
   }
@@ -1625,11 +1635,25 @@ gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
   return composer_identity_ ? composer_identity_->HostBounds() : gfx::Rect();
 }
 
+std::u16string LocationBarView::ComposerAddressForDisplay() const {
+#if BUILDFLAG(IS_MAC)
+  const auto* view =
+      browser_ ? BrowserView::GetBrowserViewForBrowser(browser_) : nullptr;
+  if (view) {
+    auto address = view->GetInstalledAppAddressForDisplay();
+    if (!address.empty()) {
+      return address;
+    }
+  }
+#endif
+  return GetLocationBarModel()->GetURLForDisplay();
+}
+
 std::u16string LocationBarView::ComposerTopRowHost() const {
   if (composer_identity_ && composer_identity_->GetVisible()) {
     return std::u16string(composer_identity_->DisplayedHost());
   }
-  const auto address = GetLocationBarModel()->GetURLForDisplay();
+  const auto address = ComposerAddressForDisplay();
   return std::u16string(magican::SplitLinkViewAddress(address).host);
 }
 
@@ -1936,6 +1960,17 @@ void LocationBarView::Layout(PassKey) {
     }
   }
 
+  if (magican_star_) {
+    magican_star_->SetVisible(!composer_active_ &&
+                              !ShouldShowKeywordBubble() && !IsDropLite());
+    if (magican_star_->GetVisible()) {
+      leading_decorations.AddDecoration(
+          vertical_padding, location_height, /*auto_collapse=*/true,
+          /*max_fraction=*/0, /*intra_item_padding=*/4, /*edge_padding=*/0,
+          magican_star_);
+    }
+  }
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (drop_lite_chip_) {
 #if BUILDFLAG(IS_MAC)
@@ -2104,7 +2139,7 @@ void LocationBarView::Layout(PassKey) {
   const std::vector<int> previous_rules =
       std::exchange(composer_link_rules_, {});
   if (showing_identity) {
-    const auto address = GetLocationBarModel()->GetURLForDisplay();
+    const auto address = ComposerAddressForDisplay();
     const auto [host, path] = magican::SplitLinkViewAddress(address);
     composer_identity_->SetAddress(host, path,
                                    GetLocationBarModel()->GetURL());
@@ -3449,7 +3484,8 @@ bool LocationBarView::CanUseMagicanVerbs() const {
          browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
          profile_->IsRegularProfile() && !is_popup_mode_ &&
          !is_full_webui_omnibox_ &&
-         !magican::MagicanSidePanelCoordinator::UsesFloorChat() &&
+         (!magican::MagicanSidePanelCoordinator::UsesFloorChat() ||
+          base::FeatureList::IsEnabled(chrome::features::kMagicanComposerBar)) &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          base::FeatureList::IsEnabled(
              chrome::features::kMagicanNativeAutomation);
@@ -3537,6 +3573,10 @@ void LocationBarView::OnOmniboxFocused() {
   // the omnibox is intentional, snapping is better than transitioning here.
   hover_animation_.Reset();
   RefreshBackground();
+  if (magican_star_) {
+    magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
+        kMagicanStarIcon, kColorMagicanDriverAgent, 14));
+  }
 
   // The AI mode page action should only be visible when the omnibox
   // is focused, so if there is a change in focus, refresh the icon.
@@ -3557,6 +3597,10 @@ void LocationBarView::OnOmniboxBlurred() {
     views::FocusRing::Get(this)->Refresh();
   }
   RefreshBackground();
+  if (magican_star_) {
+    magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
+        kMagicanStarIcon, kColorOmniboxTextDimmed, 14));
+  }
 
   // The AI mode page action should only be visible when the omnibox
   // is focused, so if there is a change in focus, refresh the icon.

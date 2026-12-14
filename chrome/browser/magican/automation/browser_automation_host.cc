@@ -416,6 +416,12 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
       owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
+      if (SourceOfInput(event) == InputSource::kUser &&
+          (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+        owner_->wheel_controller_->NotifyLessonUserClick(
+            tab_, base::TimeTicks::Now());
+      }
     }
   }
 
@@ -705,6 +711,8 @@ void BrowserAutomationHost::StartWheel() {
                           base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
                           base::Unretained(this)));
+  wheel_controller_->SetLessonClickCallback(base::BindRepeating(
+      &BrowserAutomationHost::RecordLessonClick, base::Unretained(this)));
   wheel::SetWheelStateProvider(wheel_controller_.get());
 }
 
@@ -1044,6 +1052,49 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
       "Magican.executionControlRequested",
       ExecutionControlParams(request_id, lane, execution_id, action,
                              from_wheel));
+}
+
+void BrowserAutomationHost::SetLessonTapeScope(
+    int producer_tab,
+    const content::WeakDocumentPtr& producer_document,
+    const std::string& execution_id,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  if (!wheel_controller_) {
+    return;
+  }
+  const auto lane = wheel_controller_->LaneForExecution(execution_id);
+  auto* contents = producer_tab ? ContentsFor(producer_tab) : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!lane || !contents || magican::NoAiTab(contents) ||
+      !registry_.IsOwned(*lane, producer_tab) || !frame ||
+      producer_document.AsRenderFrameHostIfValid() != frame) {
+    wheel_controller_->SetLessonTapeScope(std::nullopt);
+    return;
+  }
+  wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
+      producer_tab, execution_id, lesson_id, tab_revision});
+}
+
+bool BrowserAutomationHost::RecordLessonClick(
+    const wheel::LessonTapeScope& scope,
+    const std::string& lane,
+    const std::string& request_id) {
+  if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
+      !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
+      lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
+      scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
+      scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
+      scope.tab_revision.size() > 256) {
+    return false;
+  }
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", scope.execution_id);
+  params.Set("lessonId", scope.lesson_id);
+  params.Set("tabRevision", scope.tab_revision);
+  return SendControlEvent("Magican.lessonClickRecorded", params);
 }
 
 std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(

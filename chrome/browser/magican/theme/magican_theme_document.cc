@@ -15,11 +15,14 @@
 #include "base/containers/flat_map.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ref.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"
+#include "base/supports_user_data.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
 #include "base/values.h"
@@ -50,6 +53,10 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/helpers/helper_appearance.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #endif
 
 namespace magican::theme {
@@ -150,6 +157,167 @@ Appearance ResolveCurrentAppearance(Appearance appearance, bool dark) {
   return appearance;
 }
 
+#if BUILDFLAG(IS_MAC)
+class PrincipalThemeSync : public base::SupportsUserData::Data {
+ public:
+  static PrincipalThemeSync* ForProfile(Profile& profile) {
+    if (!base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) ||
+        !profile.IsRegularProfile() || profile.IsOffTheRecord()) {
+      return nullptr;
+    }
+    static constexpr int kKey = 0;
+    auto* sync = static_cast<PrincipalThemeSync*>(profile.GetUserData(&kKey));
+    if (!sync) {
+      auto instance = std::make_unique<PrincipalThemeSync>(profile);
+      sync = instance.get();
+      profile.SetUserData(&kKey, std::move(instance));
+    }
+    return sync;
+  }
+
+  explicit PrincipalThemeSync(Profile& profile)
+      : profile_(profile),
+        owner_(startup::MakeCustodyOwner(profile.GetPath())),
+        listener_(startup::GetStartupSession().AddListener(
+            base::BindRepeating(&PrincipalThemeSync::OnSessionChanged,
+                                base::Unretained(this)))) {}
+
+  ~PrincipalThemeSync() override {
+    startup::GetStartupSession().RemoveListener(listener_);
+  }
+
+  struct Authority {
+    startup::CustodyTicket ticket;
+    uint64_t route;
+
+    bool Matches(const Authority& other) const {
+      return ticket.current() && other.ticket.current() &&
+             ticket.revision == other.ticket.revision &&
+             ticket.observed == other.ticket.observed && route == other.route;
+    }
+  };
+
+  Authority CurrentAuthority() const {
+    return Authority{startup::ObserveCustody(owner_),
+                     settings::EngineRouteRevision()};
+  }
+
+  void Refresh() {
+    auto authority = CurrentAuthority();
+    const auto local = ReadAppearance(*profile_, /*include_frame=*/true);
+    if (pending_ && (!authority.Matches(pending_->authority) ||
+                     !SameThemeChoice(local, pending_->appearance))) {
+      pending_.reset();
+    }
+    if (in_flight_) {
+      return;
+    }
+    std::optional<std::string> write =
+        pending_ ? std::make_optional(pending_->appearance.theme)
+                 : std::nullopt;
+    auto request = base::BindOnce(startup::RequestPrincipalTheme, owner_,
+                                  authority.ticket, authority.route, write);
+    in_flight_ = startup::CustodyTaskRunner(owner_)->PostTaskAndReplyWithResult(
+        FROM_HERE, std::move(request),
+        base::BindOnce(&PrincipalThemeSync::OnReply, weak_factory_.GetWeakPtr(),
+                       std::move(authority), revision_, local,
+                       std::move(write)));
+  }
+
+  void PickerCommitted(const Authority& expected) {
+    auto authority = CurrentAuthority();
+    const Appearance local = ReadAppearance(*profile_);
+    if (!authority.Matches(expected) || !local.committed) {
+      return;
+    }
+    pending_ = PendingChoice{std::move(authority), local};
+    ++revision_;
+    Refresh();
+  }
+
+ private:
+  struct PendingChoice {
+    Authority authority;
+    Appearance appearance;
+  };
+
+  static bool SameThemeChoice(const Appearance& a, const Appearance& b) {
+    return a.committed == b.committed && a.auto_family == b.auto_family &&
+           (!a.auto_family.empty() || a.theme == b.theme);
+  }
+
+  uintptr_t profile_key() const {
+    return reinterpret_cast<uintptr_t>(&*profile_);
+  }
+
+  void OnSessionChanged(uintptr_t key, bool /*auth_lost*/) {
+    if (key != profile_key()) {
+      return;
+    }
+    auto current = CurrentAuthority();
+    if (last_authority_ && current.Matches(*last_authority_)) {
+      return;
+    }
+    last_authority_ = std::move(current);
+    Refresh();
+  }
+
+  void OnReply(Authority authority,
+               uint64_t revision,
+               Appearance local,
+               std::optional<std::string> write,
+               std::optional<startup::PrincipalThemePreference> reply) {
+    in_flight_ = false;
+    auto current = CurrentAuthority();
+    if (!current.Matches(authority) || revision != revision_) {
+      Refresh();
+      return;
+    }
+    if (!reply || !reply->saved) {
+      return;
+    }
+    if (write) {
+      if (reply->theme == *write) {
+        pending_.reset();
+      }
+      return;
+    }
+    const FramePalette* selected = FindFramePalette(reply->theme);
+    if (!selected ||
+        !SameThemeChoice(local,
+                         ReadAppearance(*profile_, /*include_frame=*/true)) ||
+        (local.committed && local.theme == reply->theme)) {
+      return;
+    }
+    if (local.auto_family.empty()) {
+      SaveAppearance(*profile_, reply->theme, {});
+      return;
+    }
+    // A dark variant can be published by another Mac in Auto. Match it to
+    // a complete family and continue following this Mac's appearance.
+    for (const auto& palette : AllFramePalettes()) {
+      if (ResolveFramePalette(palette.id, /*dark=*/true) &&
+          ResolveFramePalette(palette.id, selected->mode == FrameMode::kDark) ==
+              selected) {
+        if (palette.id != local.auto_family) {
+          SaveAppearance(*profile_, reply->theme, palette.id);
+        }
+        return;
+      }
+    }
+  }
+
+  const raw_ref<Profile> profile_;
+  const startup::CustodyOwner owner_;
+  const uint64_t listener_;
+  std::optional<Authority> last_authority_;
+  std::optional<PendingChoice> pending_;
+  uint64_t revision_ = 0;
+  bool in_flight_ = false;
+  base::WeakPtrFactory<PrincipalThemeSync> weak_factory_{this};
+};
+#endif
+
 class ThemeCallLimiter {
  public:
   bool Allow() {
@@ -182,7 +350,16 @@ class ThemeDocument final
                 base::SelfDeletingPassKey key)
       : DocumentService(frame, std::move(receiver), key),
         content::WebContentsObserver(
-            content::WebContents::FromRenderFrameHost(&frame)) {}
+            content::WebContents::FromRenderFrameHost(&frame)) {
+#if BUILDFLAG(IS_MAC)
+    if (OwnedPicker(frame)) {
+      auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+      if (auto* sync = PrincipalThemeSync::ForProfile(*profile)) {
+        picker_authority_ = sync->CurrentAuthority();
+      }
+    }
+#endif
+  }
 
  private:
   ~ThemeDocument() override = default;
@@ -276,7 +453,22 @@ class ThemeDocument final
       std::move(reply).Run(false);
       return;
     }
-    std::move(reply).Run(CommitAppearance(theme_id, auto_family));
+#if BUILDFLAG(IS_MAC)
+    auto& frame = render_frame_host();
+    auto authority = picker_authority_;
+    const bool user_confirmed =
+        authority && frame.ConsumeTransientUserActivation();
+    auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+#endif
+    const bool saved = CommitAppearance(theme_id, auto_family);
+#if BUILDFLAG(IS_MAC)
+    if (saved && user_confirmed) {
+      if (auto* sync = PrincipalThemeSync::ForProfile(*profile)) {
+        sync->PickerCommitted(*authority);
+      }
+    }
+#endif
+    std::move(reply).Run(saved);
   }
 
   void ClosePicker() override {
@@ -484,6 +676,9 @@ class ThemeDocument final
     }
   }
 
+#if BUILDFLAG(IS_MAC)
+  std::optional<PrincipalThemeSync::Authority> picker_authority_;
+#endif
   ThemeCallLimiter limiter_;
   mojo::Remote<chrome::mojom::MagicanThemeObserver> observer_;
   PrefChangeRegistrar pref_changes_;
@@ -582,6 +777,14 @@ bool SaveAppearance(Profile& profile,
   update->Set("autoFamily", auto_family);
   return true;
 }
+
+#if BUILDFLAG(IS_MAC)
+void RefreshPrincipalTheme(Profile& profile) {
+  if (auto* sync = PrincipalThemeSync::ForProfile(profile)) {
+    sync->Refresh();
+  }
+}
+#endif
 
 void BindTheme(content::RenderFrameHost* frame,
                mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver) {
