@@ -407,7 +407,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurface
 MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
     const GURL& ui_origin,
     const GURL& url) {
-  if (!chrome::PackagedMagicanFloorOwnsChat(ui_origin) ||
+  if (!chrome::MagicanFloorOwnsChat(ui_origin) ||
       !IsAllowedNavigationUrl(ui_origin, url)) {
     return RetiredPanelSurface::kNone;
   }
@@ -421,7 +421,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
   if (url.path() == kSidePanelPath || url.path() == "/side-panel/") {
     return RetiredPanelSurface::kRuns;
   }
-  return RetiredPanelSurface::kNone;
+  return RetiredPanelSurface::kFullPage;
 }
 
 // static
@@ -885,11 +885,23 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // Steer before the fragment restore so a #focus-left-loom request is seen
   // before UpdateTabFragment clears it. Neither task loads from inside this
   // callback.
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
-                     weak_factory_.GetWeakPtr(),
-                     navigation_handle->HasUserGesture()));
+  // A cancelled own push may finish before a frame is selected; only a
+  // committed navigation has a frame to pin the deferred steering task to.
+  if (navigation_handle->HasCommitted()) {
+    content::RenderFrameHost* committed_frame =
+        navigation_handle->GetRenderFrameHost();
+    const auto* committed_entry =
+        web_contents()->GetController().GetLastCommittedEntry();
+    const GURL committed_url = web_contents()->GetLastCommittedURL();
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
+                       weak_factory_.GetWeakPtr(),
+                       committed_frame ? committed_frame->GetWeakDocumentPtr()
+                                       : content::WeakDocumentPtr(),
+                       committed_entry ? committed_entry->GetUniqueID() : 0,
+                       committed_url, navigation_handle->HasUserGesture()));
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
@@ -1257,18 +1269,37 @@ bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
     RetiredPanelSurface surface,
     bool has_pending_action) {
   return (surface == RetiredPanelSurface::kEar ||
-          surface == RetiredPanelSurface::kRuns) &&
+          surface == RetiredPanelSurface::kRuns ||
+          surface == RetiredPanelSurface::kFullPage) &&
          !has_pending_action;
 }
 
+// static
+bool MagicanSidePanelCoordinator::IsCurrentPanelCommit(bool same_document,
+                                                       bool same_entry,
+                                                       bool same_url) {
+  return same_document && same_entry && same_url;
+}
+
 void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
+    content::WeakDocumentPtr document,
+    int entry_unique_id,
+    const GURL& committed_url,
     bool user_initiated) {
   content::WebContents* contents = web_contents();
   if (!UsesFloorChat() || !contents) {
     return;
   }
+  const auto* frame = contents->GetPrimaryMainFrame();
+  const auto* entry = contents->GetController().GetLastCommittedEntry();
+  if (!IsCurrentPanelCommit(
+          frame && document.AsRenderFrameHostIfValid() == frame,
+          entry && entry->GetUniqueID() == entry_unique_id,
+          contents->GetLastCommittedURL() == committed_url)) {
+    return;
+  }
   const RetiredPanelSurface surface =
-      RetiredPanelSurfaceForUrl(GetUiOrigin(), contents->GetLastCommittedURL());
+      RetiredPanelSurfaceForUrl(GetUiOrigin(), committed_url);
   const bool has_pending_action =
       pending_ask_capture_ || pending_thread_action_ || omnibox_thread_draft_;
   if (!ShouldSteerRetiredPanelSurface(surface, has_pending_action)) {
@@ -1280,8 +1311,9 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   explicit_ear_open_ = false;
-  // A restored or programmatically opened Runs/Ear panel gives its width back
-  // without popping a notifier at startup; the toolbar pills stay available.
+  // A restored or programmatically opened floor panel gives its width back
+  // without popping a notifier or tab at startup; the toolbar pills stay
+  // available.
   if (!user_initiated) {
     panel->Close();
     return;
@@ -1289,6 +1321,14 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
   if (surface == RetiredPanelSurface::kEar) {
     // As with Runs, do not discard the old view unless its replacement opens.
     if (ShowEverydayMagicEar()) panel->Close();
+    return;
+  }
+  if (surface == RetiredPanelSurface::kFullPage) {
+    if (IsAllowedNavigationUrl(GetUiOrigin(), committed_url) &&
+        chrome::AddSelectedTabWithURL(browser_, committed_url,
+                                      ui::PAGE_TRANSITION_LINK)) {
+      panel->Close();
+    }
     return;
   }
   // Keep the existing Runs view until its replacement is actually open.

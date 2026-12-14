@@ -239,5 +239,14 @@ TEST(WheelStripModelTest, SubmissionGuardHidesTheWheelControls) {
   EXPECT_FALSE(DecideWheelStrip(input).guard);
 }
 
+TEST(WheelStripModelTest, TwoStatusStripsShareTheStackHeight) {
+  EXPECT_EQ(kStatusStripRowDip, 42);
+  EXPECT_EQ(kStatusStripArrivalDip, 8);
+  EXPECT_EQ(StatusStripStackHeight(false, false), 0);
+  EXPECT_EQ(StatusStripStackHeight(true, false), kStatusStripRowDip);
+  EXPECT_EQ(StatusStripStackHeight(false, true), kStatusStripRowDip);
+  EXPECT_EQ(StatusStripStackHeight(true, true), kStatusStripRowDip * 2);
+}
+
 }  // namespace
 }  // namespace magican::wheel

@@ -24,6 +24,7 @@
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/views/view_tracker.h"
@@ -32,7 +33,6 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/ref_counted.h"
 #include "chrome/common/magican_thread_binding.mojom-forward.h"
-#include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
 namespace magican {
@@ -128,18 +128,31 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                           const GURL& url,
                                           bool allow_offline_ui);
 
-  enum class RetiredPanelSurface { kNone, kLoom, kEar, kRuns };
+  enum class RetiredPanelSurface {
+    kNone,
+    kLoom,
+    kEar,
+    kRuns,
+    kFullPage,
+  };
 
-  // On the packaged floor, classifies the Loom, Ear and Runs/Ambient surfaces
-  // whose home is outside the right panel. Non-floor hosts return kNone.
+  // On any floor host (packaged or development), classifies the Loom, Ear,
+  // Runs/Ambient and other full-page surfaces whose home is outside the right
+  // panel. Non-floor hosts return kNone.
   static RetiredPanelSurface RetiredPanelSurfaceForUrl(const GURL& ui_origin,
                                                        const GURL& url);
 
-  // On the packaged floor, Ear and Runs surfaces live in the floating
-  // notifiers (or a tab), including after a session restore. A pending Ask
-  // or Thread action keeps the panel open.
+  // On a floor host, Ear, Runs and other full-page surfaces live outside the
+  // right panel (in a notifier or a tab), including after a session restore.
+  // A pending Ask or Thread action keeps the panel open.
   static bool ShouldSteerRetiredPanelSurface(RetiredPanelSurface surface,
                                              bool has_pending_action);
+
+  // A posted steering task acts only when the panel still shows the exact
+  // committed document, navigation entry and URL that scheduled it.
+  static bool IsCurrentPanelCommit(bool same_document,
+                                   bool same_entry,
+                                   bool same_url);
 
   // Full-page Ear fallback when the floating Ear notifier is not showing:
   // native Magican Settings on Mac, the frameless Everyday Magic page on Linux.
@@ -306,9 +319,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // when that rail is reserved. Posted, never called from inside
   // DidFinishNavigation.
   void SteerPanelLoomToLeftRail();
-  // Closes a committed Ear or Runs/Ambient document out of the packaged right
-  // panel and, for an explicit gesture, hands it to its notifier or tab home.
-  void SteerRetiredPanelSurface(bool user_initiated);
+  // Closes a committed Ear, Runs/Ambient or other full-page document out of
+  // the floor right panel and, for an explicit gesture, hands it to its
+  // notifier or tab home.
+  void SteerRetiredPanelSurface(content::WeakDocumentPtr document,
+                                int entry_unique_id,
+                                const GURL& committed_url,
+                                bool user_initiated);
   std::string CurrentTabFragment() const;
   void UpdateTabFragment();
   void ClearPendingPush();
