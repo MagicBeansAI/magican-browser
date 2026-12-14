@@ -216,7 +216,10 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                             content::JsReplace(R"js(
     (async () => {
       magican.notifiers.setRunsAttention($1, true);
-      return await magican.notifiers.readWorkspaceRuns($1) === null;
+      const runs = await magican.notifiers.readWorkspaceRuns($1);
+      const question = await magican.notifiers.readWorkspaceRunsQuestion(
+          $1, 'pending:unknown');
+      return runs === null && question === null;
     })()
   )js",
                                                static_cast<double>(revision))));

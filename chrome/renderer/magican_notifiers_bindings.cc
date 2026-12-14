@@ -64,6 +64,17 @@ constexpr char kInstall[] = R"js(
         });
         try { return json ? JSON.parse(json) : null; } catch { return null; }
       },
+      async readWorkspaceRunsQuestion(revision, itemId) {
+        if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff ||
+            typeof itemId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(itemId) ||
+            itemId === '.' || itemId === '..') return null;
+        const json = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(''), 3000);
+          invoke('readWorkspaceRunsQuestion', revision, itemId,
+                 value => { clearTimeout(timer); resolve(value); });
+        });
+        try { return json ? JSON.parse(json) : null; } catch { return null; }
+      },
       async readWorkspacePageMemory(revision) {
         if (!Number.isSafeInteger(revision) || revision < 0 || revision > 0xffffffff) return null;
         const json = await new Promise(resolve => {
@@ -269,6 +280,20 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
       } else {
         host_->ReadWorkspaceEar(revision, std::move(reply));
       }
+    }
+  } else if (method == "readWorkspaceRunsQuestion") {
+    uint32_t revision;
+    std::string item_id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&item_id) &&
+        args->GetNext(&callback)) {
+      host_->ReadWorkspaceRunsQuestion(
+          revision, item_id,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(
+                  &NotifiersBindings::ResolveJson, weak_factory_.GetWeakPtr(),
+                  v8::Global<v8::Function>(args->isolate(), callback)),
+              std::string()));
     }
   } else if (method == "validatePageContext") {
     uint32_t revision;
