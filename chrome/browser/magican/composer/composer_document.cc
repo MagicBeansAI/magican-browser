@@ -1021,6 +1021,7 @@ class ComposerDocument final
       startup::Scope scope,
       std::string project,
       std::string task,
+      bool show_preview,
       OpenDevStudioCallback reply,
       std::optional<LinuxStudioAdmission> admission);
 #endif
@@ -3972,7 +3973,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   auto grant = startup_session.SessionAuthority(key);
   auto scope = startup_session.VerifiedScope(key);
-  if (!grant || !scope || opening_dev_studio_ || show_preview ||
+  if (!grant || !scope || opening_dev_studio_ ||
       !diff_request_id.empty() || !terminal_thread.empty() ||
       !IsLinuxStudioSelector(project) ||
       (task && !IsLinuxStudioSelector(*task)) ||
@@ -3995,7 +3996,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                          weak_factory_.GetWeakPtr(), std::move(source),
                          tab_revision_, dev_studio_mode_revision_,
                          std::move(*grant), std::move(*scope), project,
-                         task.value_or(std::string()), std::move(ready)))) {
+                         task.value_or(std::string()), show_preview,
+                         std::move(ready)))) {
     opening_dev_studio_ = false;
     std::move(unavailable).Run(false);
   }
@@ -4037,6 +4039,7 @@ void ComposerDocument::OnLinuxStudioAdmission(
     startup::Scope scope,
     std::string project,
     std::string task,
+    bool show_preview,
     OpenDevStudioCallback reply,
     std::optional<LinuxStudioAdmission> admission) {
   auto& startup_session = startup::GetStartupSession();
@@ -4053,7 +4056,7 @@ void ComposerDocument::OnLinuxStudioAdmission(
 
   auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
   auto verify = base::BindOnce(&VerifyLinuxStudioProject, *admission, scope,
-                               project, task);
+                               project, task, show_preview);
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -4065,6 +4068,7 @@ void ComposerDocument::OnLinuxStudioAdmission(
                  base::UnguessableToken revision, uint64_t mode_revision,
                  LinuxStudioAdmission admission, std::string grant,
                  startup::Scope scope, std::string project, std::string task,
+                 bool show_preview,
                  OpenDevStudioCallback reply, bool verified) {
                 if (!self) {
                   std::move(reply).Run(false);
@@ -4080,12 +4084,13 @@ void ComposerDocument::OnLinuxStudioAdmission(
                     verified && window &&
                     startup_session.SessionAuthority(key) == grant &&
                     OpenLinuxStudioPin(*window, admission, scope, project,
-                                       task);
+                                       task, show_preview);
                 std::move(reply).Run(opened);
               },
               weak_factory_.GetWeakPtr(), std::move(source), revision,
               mode_revision, *admission, std::move(grant), std::move(scope),
-              std::move(project), std::move(task), std::move(ready)))) {
+              std::move(project), std::move(task), show_preview,
+              std::move(ready)))) {
     opening_dev_studio_ = false;
     std::move(unavailable).Run(false);
   }

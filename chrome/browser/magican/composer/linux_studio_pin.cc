@@ -5,13 +5,24 @@
 #include "chrome/browser/magican/composer/linux_studio_pin.h"
 
 #include <algorithm>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/task/thread_pool.h"
+#include "base/unguessable_token.h"
+#include "base/uuid.h"
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/composer/linux_studio_listener.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
@@ -23,8 +34,12 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "crypto/hash.h"
@@ -70,19 +85,27 @@ class LinuxStudioPin : public content::WebContentsUserData<LinuxStudioPin> {
            project_ == project;
   }
 
+  const startup::Scope& scope() const { return scope_; }
+  const LinuxStudioAdmission& admission() const { return admission_; }
+  void SetAdmission(const LinuxStudioAdmission& admission) {
+    admission_ = admission;
+  }
+
  private:
   friend class content::WebContentsUserData<LinuxStudioPin>;
   LinuxStudioPin(content::WebContents* tab,
                  startup::Scope scope,
-                 uint64_t route_revision,
+                 LinuxStudioAdmission admission,
                  std::string project)
       : WebContentsUserData(*tab),
         scope_(std::move(scope)),
-        route_revision_(route_revision),
+        route_revision_(admission.route_revision),
+        admission_(admission),
         project_(std::move(project)) {}
 
   const startup::Scope scope_;
   const uint64_t route_revision_;
+  LinuxStudioAdmission admission_;
   const std::string project_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
@@ -98,12 +121,19 @@ bool CanHostStudio(BrowserWindowInterface& window, const Profile* profile) {
          window.GetTabStripModel() && window.GetWindow();
 }
 
-GURL StudioUrl(std::string_view project, std::string_view task) {
+GURL StudioUrl(std::string_view project,
+               std::string_view task,
+               bool show_preview) {
   GURL url = net::AppendQueryParameter(
       GURL(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"})),
       "project", project);
   if (!task.empty()) {
     url = net::AppendQueryParameter(url, "task", task);
+  }
+  if (show_preview) {
+    url = net::AppendQueryParameter(url, "stage", "preview");
+    url = net::AppendQueryParameter(
+        url, "n", base::UnguessableToken::Create().ToString());
   }
   return url;
 }
@@ -113,6 +143,165 @@ bool IsStudioProject(const GURL& url, std::string_view project) {
   return chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe" &&
          net::GetValueForKeyInQuery(url, "project", &current) &&
          current == project;
+}
+
+std::optional<base::DictValue> ReadStudioEndpoint(
+    const LinuxStudioAdmission& admission,
+    const startup::Scope& scope,
+    std::string_view path) {
+  const auto route = StudioEngineRoute();
+  if (!route || route->revision != admission.route_revision) {
+    return std::nullopt;
+  }
+  auto bearer = ReadStudioBearer();
+  if (!bearer) {
+    return std::nullopt;
+  }
+  const auto url = net::AppendQueryParameter(route->url.Resolve(path),
+                                             "workspace", scope.workspace);
+  const bool matches = crypto::hash::Sha256(*bearer) == admission.bearer_tag;
+  const auto transport = credential::CreateDirectLoopbackFetchTransport();
+  credential::OutboundHttp request;
+  if (matches && transport &&
+      settings::EngineRouteRevision() == route->revision) {
+    request.method = "GET";
+    request.url = url.spec();
+    request.headers.emplace_back("authorization", "Bearer " + *bearer);
+    request.headers.emplace_back("accept", "application/json");
+  }
+  std::ranges::fill(*bearer, '\0');
+  if (request.headers.empty()) {
+    return std::nullopt;
+  }
+  const auto reply = transport->Send(request);
+  std::ranges::fill(request.headers.front().second, '\0');
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > 128 * 1024 ||
+      settings::EngineRouteRevision() != admission.route_revision ||
+      ReadLinuxStudioAdmission() != admission) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+}
+
+struct LinuxPreviewProof {
+  GURL origin;
+  base::Uuid generation;
+  LinuxEngineListener engine;
+  std::set<std::string> sockets;
+  bool operator==(const LinuxPreviewProof&) const = default;
+};
+
+std::optional<LinuxPreviewProof> ReadProjectPreview(
+    const LinuxStudioAdmission& admission,
+    const startup::Scope& scope,
+    std::string_view project) {
+  const auto engine_port = static_cast<uint16_t>(
+      GURL(chrome::kMagicianEngineOrigin).EffectiveIntPort());
+  const auto engine = ReadLinuxEngineListener(engine_port);
+  if (!engine || !IsLinuxStudioSelector(project)) {
+    return std::nullopt;
+  }
+  const auto response = ReadStudioEndpoint(
+      admission, scope,
+      base::StrCat({"/api/magician/v2/vibedev/projects/", project,
+                    "/preview?verify_listener=true"}));
+  if (!response || !response->FindBool("ready").value_or(false)) {
+    return std::nullopt;
+  }
+  const auto* listener = response->FindDict("verified_listener");
+  const auto* origin = listener ? listener->FindString("origin") : nullptr;
+  const auto* listener_project =
+      listener ? listener->FindString("project_id") : nullptr;
+  const auto* generation_text =
+      listener ? listener->FindString("generation") : nullptr;
+  const auto* inodes = listener ? listener->FindList("socket_inodes") : nullptr;
+  const auto* local_url = response->FindString("local_url");
+  const auto port = response->FindInt("port");
+  if (!origin || !listener_project || *listener_project != project ||
+      !generation_text || !inodes || inodes->empty() || inodes->size() > 16 ||
+      !local_url || !port || *port <= 0 || *port > 65535 ||
+      *port == engine_port) {
+    return std::nullopt;
+  }
+  const GURL endpoint(*origin);
+  const auto generation = base::Uuid::ParseLowercase(*generation_text);
+  if (!endpoint.SchemeIsHTTPOrHTTPS() || endpoint.host() != "localhost" ||
+      endpoint.EffectiveIntPort() != *port || endpoint.path() != "/" ||
+      endpoint.has_query() || endpoint.has_ref() || endpoint.has_username() ||
+      endpoint.has_password() || GURL(*local_url) != endpoint ||
+      !generation.is_valid()) {
+    return std::nullopt;
+  }
+  std::set<std::string> sockets;
+  for (const auto& item : *inodes) {
+    const auto* inode_text = item.GetIfString();
+    uint64_t inode = 0;
+    if (!inode_text || !base::StringToUint64(*inode_text, &inode) ||
+        inode == 0 || !sockets.insert(*inode_text).second) {
+      return std::nullopt;
+    }
+  }
+  if (ReadLinuxEngineListener(engine_port) != engine ||
+      ReadLinuxListenerSockets(static_cast<uint16_t>(*port)) != sockets ||
+      ReadLinuxStudioAdmission() != admission) {
+    return std::nullopt;
+  }
+  return LinuxPreviewProof{endpoint, generation, *engine, std::move(sockets)};
+}
+
+class LinuxPreviewRequest
+    : public content::DocumentUserData<LinuxPreviewRequest> {
+ public:
+  bool pending = false;
+
+ private:
+  friend class content::DocumentUserData<LinuxPreviewRequest>;
+  explicit LinuxPreviewRequest(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(LinuxPreviewRequest);
+
+const LinuxStudioPin* CurrentProject(content::RenderFrameHost* frame,
+                                     std::string_view project) {
+  if (!frame || !frame->IsActive() || !frame->IsInPrimaryMainFrame() ||
+      frame->GetParentOrOuterDocument() || !frame->GetWebUI() ||
+      !frame->GetLastCommittedOrigin().IsSameOriginWith(
+          frame->GetLastCommittedURL()) ||
+      !IsStudioProject(frame->GetLastCommittedURL(), project)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  auto* profile =
+      contents ? Profile::FromBrowserContext(contents->GetBrowserContext())
+               : nullptr;
+  if (!profile || !window || !CanHostStudio(*window, profile) ||
+      !window->IsActive() ||
+      window->GetTabStripModel()->GetActiveWebContents() != contents ||
+      contents->GetController().GetPendingEntry() || NoAiTab(contents)) {
+    return nullptr;
+  }
+  const auto* pin = LinuxStudioPin::FromWebContents(contents);
+  const auto key = reinterpret_cast<uintptr_t>(profile);
+  auto& session = startup::GetStartupSession();
+  const auto scope = session.VerifiedScope(key);
+  if (!pin || !scope ||
+      !pin->Matches(*scope, settings::EngineRouteRevision(), project) ||
+      !session.MatchesSessionBearerTag(key, pin->admission().bearer_tag)) {
+    return nullptr;
+  }
+  return pin;
+}
+
+base::DictValue PreviewUnavailable() {
+  return base::DictValue()
+      .Set("ok", false)
+      .Set("error", "A local preview is unavailable here");
 }
 
 }  // namespace
@@ -138,60 +327,33 @@ std::optional<LinuxStudioAdmission> ReadLinuxStudioAdmission() {
 bool VerifyLinuxStudioProject(const LinuxStudioAdmission& admission,
                               const startup::Scope& scope,
                               std::string_view project,
-                              std::string_view task) {
-  const auto route = StudioEngineRoute();
-  if (!route || route->revision != admission.route_revision ||
-      !IsLinuxStudioSelector(project) ||
+                              std::string_view task,
+                              bool show_preview) {
+  if (!IsLinuxStudioSelector(project) ||
       (!task.empty() && !IsLinuxStudioSelector(task))) {
     return false;
   }
-  auto bearer = ReadStudioBearer();
-  if (!bearer) {
-    return false;
-  }
-  const auto url = net::AppendQueryParameter(
-      route->url.Resolve(
-          task.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
-                                       project, "/info"})
-                       : base::StrCat({"/api/magician/v2/vibedev/projects/",
-                                       project, "/continuation/", task})),
-      "workspace", scope.workspace);
-  const bool matches = crypto::hash::Sha256(*bearer) == admission.bearer_tag;
-  const auto transport = credential::CreateDirectLoopbackFetchTransport();
-  credential::OutboundHttp request;
-  if (matches && transport &&
-      settings::EngineRouteRevision() == route->revision) {
-    request.method = "GET";
-    request.url = url.spec();
-    request.headers.emplace_back("authorization", "Bearer " + *bearer);
-    request.headers.emplace_back("accept", "application/json");
-  }
-  std::ranges::fill(*bearer, '\0');
-  if (request.headers.empty()) {
-    return false;
-  }
-  const auto reply = transport->Send(request);
-  std::ranges::fill(request.headers.front().second, '\0');
-  if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > 128 * 1024 ||
-      settings::EngineRouteRevision() != admission.route_revision ||
-      ReadLinuxStudioAdmission() != admission) {
-    return false;
-  }
-  const auto data =
-      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto data = ReadStudioEndpoint(
+      admission, scope,
+      task.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                   project, "/info"})
+                   : base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                   project, "/continuation/", task}));
   const auto* returned_project =
       data ? data->FindString("project_id") : nullptr;
   const auto* returned_task = data ? data->FindString("task_id") : nullptr;
   return returned_project && *returned_project == project &&
-         (task.empty() || (returned_task && *returned_task == task));
+         (task.empty() || (returned_task && *returned_task == task)) &&
+         (!show_preview ||
+          ReadProjectPreview(admission, scope, project).has_value());
 }
 
 bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         const LinuxStudioAdmission& admission,
                         const startup::Scope& scope,
                         std::string_view project,
-                        std::string_view task) {
+                        std::string_view task,
+                        bool show_preview) {
   const auto* profile = source.GetProfile();
   if (!CanHostStudio(source, profile) ||
       settings::EngineRouteRevision() != admission.route_revision) {
@@ -226,7 +388,7 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
       BrowserCollection::Order::kCreation);
 
   auto owner_ref = owner->GetWeakPtr();
-  const GURL destination = StudioUrl(project, task);
+  const GURL destination = StudioUrl(project, task, show_preview);
   base::WeakPtr<content::WebContents> target_ref;
   if (!target) {
     target = chrome::AddSelectedTabWithURL(owner, destination,
@@ -235,8 +397,8 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
       return false;
     }
     target_ref = target->GetWeakPtr();
-    LinuxStudioPin::CreateForWebContents(
-        target, scope, admission.route_revision, std::string(project));
+    LinuxStudioPin::CreateForWebContents(target, scope, admission,
+                                         std::string(project));
   } else {
     target_ref = target->GetWeakPtr();
     auto& controller = target->GetController();
@@ -244,6 +406,7 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
     if (pending && !IsStudioProject(pending->GetURL(), project)) {
       return false;
     }
+    LinuxStudioPin::FromWebContents(target)->SetAdmission(admission);
     const GURL visible =
         pending ? pending->GetURL() : target->GetLastCommittedURL();
     if ((!IsStudioProject(visible, project) || !task.empty()) &&
@@ -269,6 +432,104 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
   owner_ref->GetWindow()->Show();
   owner_ref->GetWindow()->Activate();
   return true;
+}
+
+void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
+                            std::string project,
+                            bool for_frame,
+                            base::OnceCallback<void(base::DictValue)> reply) {
+  const auto* pin = IsLinuxStudioSelector(project)
+                        ? CurrentProject(&frame, project)
+                        : nullptr;
+  if (!pin) {
+    std::move(reply).Run(PreviewUnavailable());
+    return;
+  }
+  auto* request = LinuxPreviewRequest::GetOrCreateForCurrentDocument(&frame);
+  if (request->pending) {
+    std::move(reply).Run(PreviewUnavailable());
+    return;
+  }
+  request->pending = true;
+  const auto admission = pin->admission();
+  const auto scope = pin->scope();
+  const auto source = frame.GetLastCommittedURL();
+  auto [finished, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto prove = base::BindOnce(
+      [](const LinuxStudioAdmission& admission, const startup::Scope& scope,
+         const std::string& project) {
+        return ReadProjectPreview(admission, scope, project);
+      },
+      admission, scope, project);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(prove),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 LinuxStudioAdmission admission, startup::Scope scope,
+                 std::string project, GURL source, bool for_frame,
+                 base::OnceCallback<void(base::DictValue)> reply,
+                 std::optional<LinuxPreviewProof> preview) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (auto* request =
+                        frame
+                            ? LinuxPreviewRequest::GetForCurrentDocument(frame)
+                            : nullptr) {
+                  request->pending = false;
+                }
+                auto current = base::BindRepeating(
+                    [](content::WeakDocumentPtr document,
+                       LinuxStudioAdmission admission,
+                       const std::string& project, const GURL& source) {
+                      auto* frame = document.AsRenderFrameHostIfValid();
+                      const auto* pin = CurrentProject(frame, project);
+                      return pin && pin->admission() == admission &&
+                             frame->GetLastCommittedURL() == source;
+                    },
+                    document, admission, project, source);
+                if (!preview || !current.Run()) {
+                  std::move(reply).Run(PreviewUnavailable());
+                  return;
+                }
+                GURL target = preview->origin;
+                if (for_frame) {
+                  const std::vector<std::string> sockets(
+                      preview->sockets.begin(), preview->sockets.end());
+                  target = browser_ui::IssueVibeDevPreviewFrame(
+                      *frame, preview->origin,
+                      base::StrCat(
+                          {project, "/",
+                           preview->generation.AsLowercaseString(), "/",
+                           base::NumberToString(preview->engine.process_id),
+                           "/", base::JoinString(sockets, ",")}),
+                      std::move(current),
+                      base::BindRepeating(
+                          [](const LinuxStudioAdmission& admission,
+                             const startup::Scope& scope,
+                             const std::string& project,
+                             const LinuxPreviewProof& expected) {
+                            return ReadProjectPreview(admission, scope,
+                                                      project) == expected;
+                          },
+                          admission, scope, project, *preview));
+                }
+                if (!target.is_valid()) {
+                  std::move(reply).Run(PreviewUnavailable());
+                  return;
+                }
+                std::move(reply).Run(
+                    base::DictValue()
+                        .Set("ok", true)
+                        .Set("url", target.spec())
+                        .Set("openUrl", preview->origin.spec()));
+              },
+              frame.GetWeakDocumentPtr(), admission, scope, std::move(project),
+              source, for_frame, std::move(finished)))) {
+    request->pending = false;
+    std::move(unavailable).Run(PreviewUnavailable());
+  }
 }
 
 }  // namespace magican::composer
