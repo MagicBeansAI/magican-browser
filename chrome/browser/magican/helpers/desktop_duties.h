@@ -72,6 +72,13 @@ using OpenDesktopPath = base::RepeatingCallback<bool(std::string_view)>;
 using PublishPendingApprovalCount = base::RepeatingCallback<bool(int)>;
 enum class DesktopOrbTool { kAssist, kQuickAutomate };
 using OpenDesktopOrbTool = base::RepeatingCallback<bool(DesktopOrbTool)>;
+// The Orb's Assist tool opens the one Composer bar first when the packaged
+// floor owns chat and a shell opener is registered; if the bar is
+// unavailable or declines, the desktop Assist panel remains the fallback.
+constexpr bool ShouldRouteOrbAssistToFloor(bool floor_owns_chat,
+                                           bool tool_opener_bound) {
+  return floor_owns_chat && tool_opener_bound;
+}
 // open_live_work takes a selected work item ID, or an empty ID for the list.
 void RegisterDesktopShell(OpenDesktopPath open,
                           PublishPendingApprovalCount count,

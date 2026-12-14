@@ -1887,7 +1887,10 @@ bool MagicanShellController::OpenOrbTool(helpers::DesktopOrbTool tool) {
   }
   switch (tool) {
     case helpers::DesktopOrbTool::kAssist:
-      return false;
+      if (!quick_box_ || !quick_box_->IsComposerAvailable()) {
+        return false;
+      }
+      return quick_box_->Show();
     case helpers::DesktopOrbTool::kQuickAutomate:
       if (!orb_quick_automate_box_) {
         orb_quick_automate_box_ = std::make_unique<MagicanQuickBox>(
