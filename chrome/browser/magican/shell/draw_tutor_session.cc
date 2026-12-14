@@ -291,15 +291,20 @@ bool DrawTutorSession::WheelLoanCoversStep(
     std::string_view tab_revision,
     std::string_view step_id,
     size_t step_index) const {
-  if (!wheel_loan_ ||
+  if (!wheel_loan_ || !lesson_step_ ||
       wheel_loan_->execution_id != Trimmed(execution_id) ||
       wheel_loan_->lesson_id != Trimmed(lesson_id) ||
       wheel_loan_->tab_revision != Trimmed(tab_revision) ||
-      wheel_loan_->step_id != Trimmed(step_id)) {
+      lesson_step_->execution_id != Trimmed(execution_id) ||
+      lesson_step_->lesson_id != Trimmed(lesson_id) ||
+      lesson_step_->tab_revision != Trimmed(tab_revision) ||
+      lesson_step_->step_id != Trimmed(step_id) ||
+      lesson_step_->step_index != step_index) {
     return false;
   }
   return wheel_loan_->scope == WheelLoanScope::kRestOfLesson ||
-         wheel_loan_->granted_at_step == step_index;
+         (wheel_loan_->step_id == Trimmed(step_id) &&
+          wheel_loan_->granted_at_step == step_index);
 }
 
 DrawPresentation DrawTutorSession::Presentation() const {
