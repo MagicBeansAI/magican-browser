@@ -83,6 +83,26 @@
       border-color: #d9404f;
       box-shadow: none;
     }
+    /* Design: Cursors & marks — one ring in the driver hue at the click
+       point, growing and fading once (640ms, the shared settle curve).
+       Marks only: pointer-events stay off, the page never changes. */
+    .ovl-ring {
+      position: absolute;
+      width: 34px;
+      height: 34px;
+      margin: -17px 0 0 -17px;
+      border-radius: 50%;
+      border: 2px solid ${DRIVER.agent};
+      pointer-events: none !important;
+      animation: ovl-ring 640ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @keyframes ovl-ring {
+      from { transform: scale(0.3); opacity: 1; }
+      to { transform: scale(1.5); opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ovl-ring { display: none; }
+    }
     .panel {
       bottom: 20px;
       right: 20px;
@@ -234,10 +254,21 @@
     }
     const x = Math.max(0, Math.min(rect.x, innerWidth));
     const y = Math.max(0, Math.min(rect.y, innerHeight));
-    const {cursor, spotlight} = view;
+    const {cursor, spotlight, host} = view;
     cursor.removeAttribute('hidden');
     cursor.style.transform = `translate(${x}px, ${y}px)`;
     spotlight.hidden = action === 'move';
+    if (action === 'click') {
+      // One ring per click, centred on the point; removed on its own
+      // animationend, with a timeout fallback if frames are dropped.
+      const ring = document.createElement('div');
+      ring.className = 'ovl-ring';
+      ring.style.left = `${x}px`;
+      ring.style.top = `${y}px`;
+      ring.addEventListener('animationend', () => ring.remove());
+      host.append(ring);
+      setTimeout(() => ring.remove(), 700);
+    }
     spotlight.dataset.phase = phase;
     spotlight.style.left = `${x - (rect.width ? 0 : 10)}px`;
     spotlight.style.top = `${y - (rect.height ? 0 : 10)}px`;
