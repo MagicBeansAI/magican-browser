@@ -38,7 +38,7 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch) => {
     if (workspaceIdentityOnly) {
       return Object.freeze({workspaceIdentity: () => invoke('workspaceIdentity', {})});
     }
@@ -58,7 +58,7 @@ constexpr char kCreateBridge[] = R"js(
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
     }
-    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+    if (panelSearch) {
       return Object.freeze({
         selectSearchConversation: (kind, id) =>
           invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
@@ -332,7 +332,8 @@ void SettingsBindings::OnDestruct() {
 
 void SettingsBindings::Install(bool settings_admitted,
                                bool wake_inventory_admitted,
-                               bool workspace_identity_only) {
+                               bool workspace_identity_only,
+                               bool panel_search) {
   if ((!settings_admitted && !wake_inventory_admitted) || installed_ ||
       context_.IsEmpty()) {
     return;
@@ -400,7 +401,7 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool has_voice_inventory = false;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 13> args = {
+  std::array<v8::Local<v8::Value>, 14> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -413,7 +414,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, terminal_only),
       v8::Boolean::New(isolate, voice_only),
       v8::Boolean::New(isolate, has_voice_inventory),
-      v8::Boolean::New(isolate, workspace_identity_only)};
+      v8::Boolean::New(isolate, workspace_identity_only),
+      v8::Boolean::New(isolate, panel_search)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
