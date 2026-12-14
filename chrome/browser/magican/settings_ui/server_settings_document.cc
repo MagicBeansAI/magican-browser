@@ -414,8 +414,17 @@ class ServerSettingsDocument final
       const bool valid =
           args->empty() ||
           (args->size() == 1 && lane && lane->size() <= 800);
+      // The packaged app is one document: this settings host binding
+      // installed on /home or /feed survives the same-document move to
+      // /chat, where the host route's feed admission refuses. Fall back to
+      // the page admission for the chat family (AU1.shell.F7).
+      auto& frame = render_frame_host();
+      const bool chat_path =
+          chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL()) &&
+          !chrome::IsMagicanFeedPath(frame.GetLastCommittedURL());
       const bool focused =
-          valid && composer::FocusComposerBarFromHost(render_frame_host());
+          valid && (composer::FocusComposerBarFromHost(frame) ||
+                    (chat_path && composer::FocusComposerBarFromPage(frame)));
       std::move(finish).Run(base::DictValue().Set("ok", focused));
       return;
     }

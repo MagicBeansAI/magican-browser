@@ -143,8 +143,17 @@ inline bool IsMagicanFloorFocusPath(const GURL& url) {
   if (path == "/" || path == "/chat") {
     return true;
   }
-  return path.size() >= std::string_view("/t/a/chat").size() &&
-         path.starts_with("/t/") && path.ends_with("/chat");
+  // Named chat admits exactly one nonempty team segment between "/t/" and
+  // "/chat": /t/<name>/chat, not /t/<name>/extra/chat or /t//chat.
+  if (path.size() >= std::string_view("/t/a/chat").size() &&
+      path.starts_with("/t/") && path.ends_with("/chat")) {
+    const std::string_view team = path.substr(
+        std::string_view("/t/").size(),
+        path.size() - std::string_view("/t/").size() -
+            std::string_view("/chat").size());
+    return !team.empty() && team.find('/') == std::string_view::npos;
+  }
+  return false;
 }
 
 }  // namespace chrome
