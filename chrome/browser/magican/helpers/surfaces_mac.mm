@@ -805,6 +805,8 @@ void NoteAssistMenuOpen(bool open);
 - (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)updateNotchOrbVisibility;
+- (void)clearDockedCaption;
+- (BOOL)showDockedCaption;
 - (base::DictValue)status;
 @end
 
@@ -889,6 +891,8 @@ void NoteAssistMenuOpen(bool open);
   base::DictValue _selection;
   magican::helpers::SurfaceStateCallback _emitState;
   NSUInteger _blackboardGeneration;
+  BOOL _dockedCaptionVisible;
+  uint64_t _dockedCaptionGeneration;
   BOOL _coachCardActive;
   magican::helpers::CoachPageRect _coachPageRect;
   std::vector<magican::helpers::CoachPageRect> _tutorDepthRects;
@@ -1219,20 +1223,28 @@ void NoteAssistMenuOpen(bool open);
     const CGFloat height = expanded ? 364 : drawer_height;
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
+  // A short, passive caption borrows width from the ear. It never presents
+  // or activates a browser window and leaves existing drawer sizing in charge.
+  const CGFloat caption_width = _dockedCaptionVisible ? 286 : NSWidth(base);
+  const CGFloat caption_height = _dockedCaptionVisible ? 56 : NSHeight(base);
   if (_notchRuns.count) {
     const bool compact =
         [_notchRuns.firstObject objectForKey:@"waitingCount"] != nil;
     const NSUInteger rows = std::min(_notchRuns.count, kNotchRunRowLimit);
     const CGFloat stack_height = compact ? 28 + 21 * (rows - 1) : 28 * rows;
     const CGFloat height = std::max<CGFloat>(
-        NSHeight(base), (_attentionOnly ? 0 : 42) + 40 + stack_height);
-    const CGFloat width = _runLabelOpen ? 238 : NSWidth(base);
+        caption_height, (_attentionOnly ? 0 : 42) + 40 + stack_height);
+    const CGFloat width = _runLabelOpen
+                              ? std::max<CGFloat>(238, caption_width)
+                              : caption_width;
     return AnchorTopRight(ear, NSMakeSize(width, height), work);
   }
   if (_composerEnabled && !_attentionOnly && _notchCount.intValue > 0) {
-    return AnchorTopRight(ear, NSMakeSize(NSWidth(base), kOrbHeight), work);
+    return AnchorTopRight(ear, NSMakeSize(caption_width, kOrbHeight), work);
   }
-  return base;
+  return _dockedCaptionVisible
+             ? AnchorTopRight(ear, NSMakeSize(caption_width, caption_height), work)
+             : base;
 }
 
 - (void)presentOrb:(NSString*)mode {
@@ -1273,6 +1285,7 @@ void NoteAssistMenuOpen(bool open);
                      @"notch_width_points" : @0,
                      @"notch_height_points" : @0,
                      @"voice_visible" : @(!_attentionOnly),
+                     @"caption_revision" : @(_dockedCaptionVisible ? _dockedCaptionGeneration : 0),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
                      @"actions_open" : @(_orbActionsOpen),
@@ -1280,6 +1293,37 @@ void NoteAssistMenuOpen(bool open);
                      @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
                    }];
+}
+
+- (void)clearDockedCaption {
+  if (!_dockedCaptionVisible) {
+    return;
+  }
+  _dockedCaptionVisible = NO;
+  ++_dockedCaptionGeneration;
+  [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
+}
+
+- (BOOL)showDockedCaption {
+  if (_attentionOnly || !_committed || !_browserPresented || _disposed ||
+      !_panel.visible || _inboxOpen || _runsOpen || _orbActionsOpen ||
+      ![_latest[@"orb://presentation"][@"mode"] isEqualToString:@"resting"] ||
+      ![_subscriptions.allValues containsObject:@"orb://caption"]) {
+    return NO;
+  }
+  _dockedCaptionVisible = YES;
+  const uint64_t generation = ++_dockedCaptionGeneration;
+  [self presentOrb:@"resting"];
+  __weak MagicanDesktopSurface* weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC),
+                 dispatch_get_main_queue(), ^{
+                   MagicanDesktopSurface* surface = weak;
+                   if (surface && !surface->_disposed &&
+                       surface->_dockedCaptionGeneration == generation) {
+                     [surface clearDockedCaption];
+                   }
+                 });
+  return YES;
 }
 
 - (BOOL)beginOrbDrag {
@@ -2031,6 +2075,7 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)hideWithState:(NSString*)state {
+  [self clearDockedCaption];
   [self closeNotchCompletion];
   _orbPressY.reset();
   _orbDragOriginY.reset();
@@ -2320,6 +2365,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  [self clearDockedCaption];
   _ambientVisible.reset();
   if (_spec->kind == Kind::kDraw) {
     [self clearTutorTestMeControl];
@@ -2419,6 +2465,25 @@ void NoteAssistMenuOpen(bool open);
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
+  }
+  if (_spec->kind == Kind::kOrb && [event isEqualToString:@"orb://caption"]) {
+    NSDictionary* caption = base::apple::ObjCCast<NSDictionary>(payload);
+    NSString* text = base::apple::ObjCCast<NSString>(caption[@"text"]);
+    if ([caption[@"role"] isEqual:@"user"] &&
+        [ReadBoolean(caption[@"final_caption"]) boolValue] &&
+        text.length > 0 && text.length <= 8 * 1024 && [self showDockedCaption]) {
+      NSMutableDictionary* compact = [caption mutableCopy];
+      compact[@"dock_revision"] = @(_dockedCaptionGeneration);
+      payload = compact;
+    }
+  } else if (_spec->kind == Kind::kOrb &&
+             [event isEqualToString:@"orb://phase"]) {
+    NSDictionary* phase = base::apple::ObjCCast<NSDictionary>(payload);
+    id state = phase[@"state"];
+    if (state && [@[ @"off", @"disarming", @"paused", @"heard" ]
+                     containsObject:state]) {
+      [self clearDockedCaption];
+    }
   }
   // Tray visibility is a preference for the legacy orb. The Composer ear
   // takes its visibility from the browser's surface lease.

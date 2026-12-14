@@ -202,6 +202,71 @@ TEST_F(WakeCheckpointTest, RestartDoesNotResetWakeFailure) {
   EXPECT_EQ(WakeArms(), 1);
 }
 
+TEST(VoiceCheckpointTest, SpeechCaptionRequiresTheCurrentReleasedRecording) {
+  auto gestures = base::MakeRefCounted<GestureQueue>();
+  VoiceCheckpoint checkpoint("speech", "", gestures, "orb-lease",
+                             base::MakeRefCounted<WakeRecovery>());
+  std::string lease;
+  std::string recording;
+  std::string transcribing;
+  std::vector<std::string> captions;
+  auto transcript = [&](std::string_view id, std::string_view text) {
+    checkpoint.OnEvent({Message::Kind::kEvent, 0, "voice.transcript",
+                        base::DictValue()
+                            .Set("lease", lease)
+                            .Set("recording_id", id)
+                            .Set("transcript", text)});
+  };
+  VoiceCheckpoint::Request request = base::BindLambdaForTesting(
+      [&](std::string method, base::DictValue params) -> std::optional<Message> {
+        base::DictValue payload;
+        if (method == "voice.acquire") {
+          lease = *params.FindString("lease");
+        } else if (method == "voice.mic.status") {
+          payload.Set("microphone", "granted");
+        } else if (method == "voice.speech.record") {
+          recording = *params.FindString("recording_id");
+        } else if (method == "voice.speech.transcribe") {
+          transcribing = *params.FindString("recording_id");
+        } else if (method == "voice.speech.cancel") {
+          transcript(transcribing, "arrived during cancellation");
+        } else if (method == "surface.event") {
+          captions.push_back(*params.FindDict("payload")->FindString("text"));
+        }
+        return Message{Message::Kind::kResult, 1, {}, std::move(payload)};
+      });
+  const auto send = base::BindRepeating([](Message) { return true; });
+  auto gesture = [&](VoiceGesture event) {
+    gestures->Push(event);
+    return checkpoint.Poll(request, send);
+  };
+
+  ASSERT_TRUE(checkpoint.Start(request, {}));
+  ASSERT_TRUE(gesture(VoiceGesture::kHoldStart));
+  ASSERT_FALSE(recording.empty());
+  const auto old = recording;
+  ASSERT_TRUE(gesture(VoiceGesture::kHoldRelease));
+  EXPECT_EQ(transcribing, old);
+  transcript(old, "already buffered");
+  ASSERT_TRUE(gesture(VoiceGesture::kCancel));
+  EXPECT_TRUE(captions.empty());
+
+  ASSERT_TRUE(gesture(VoiceGesture::kHoldStart));
+  ASSERT_NE(recording, old);
+  transcript(old, "arrived during the next hold");
+  transcript(recording, "arrived before release");
+  ASSERT_TRUE(checkpoint.Poll(request, send));
+  EXPECT_TRUE(captions.empty());
+
+  ASSERT_TRUE(gesture(VoiceGesture::kHoldRelease));
+  EXPECT_EQ(transcribing, recording);
+  transcript(old, "arrived after the next release");
+  transcript(recording, "current final");
+  transcript(recording, "duplicate final");
+  ASSERT_TRUE(checkpoint.Poll(request, send));
+  EXPECT_EQ(captions, std::vector<std::string>{"current final"});
+}
+
 class RecordingCheckpointTest : public testing::Test {
  protected:
   enum class Reply {
