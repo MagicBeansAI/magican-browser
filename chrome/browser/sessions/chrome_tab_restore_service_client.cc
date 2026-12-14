@@ -58,13 +58,16 @@ sessions::LiveTabContext* ChromeTabRestoreServiceClient::CreateLiveTabContext(
 #endif
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 sessions::LiveTabContext*
 ChromeTabRestoreServiceClient::ResolveScopedTabRestoreContext(
     sessions::LiveTabContext* candidate,
     const sessions::tab_restore::Tab& tab,
     const sessions::tab_restore::Tab* companion) {
-  const std::vector<const sessions::tab_restore::Tab*> tabs{&tab, companion};
+  std::vector<const sessions::tab_restore::Tab*> tabs{&tab};
+  if (companion) {
+    tabs.push_back(companion);
+  }
   return BrowserLiveTabContext::ResolveWorkspaceTabRestore(profile_, candidate,
                                                            tabs);
 }

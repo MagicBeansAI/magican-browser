@@ -67,7 +67,7 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/window_open_disposition.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/strings/string_util.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/url_constants.h"
@@ -133,7 +133,7 @@ int GetInsertionIndexInGroup(const TabStripModel& tab_strip_model,
                   static_cast<int>(group_range.end()));
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 bool IsScopedGroupedTabRestore(const sessions::tab_restore::Tab& tab) {
   return tab.group && !tab.split_id &&
          (tab.extra_data.contains(BrowserInitState::kMagicanWorkspaceKey) ||
@@ -220,7 +220,7 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
   std::map<std::string, std::string> extra_data;
   tabs::TabInterface* const tab = tab_strip_model_->GetTabAtIndex(index);
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (const auto* init = BrowserInitState::From(&browser_.get())) {
     const auto* entry =
         tab->GetContents()->GetController().GetLastCommittedEntry();
@@ -268,7 +268,7 @@ BrowserLiveTabContext::GetExtraDataForWindow() const {
     if (!init->left_loom_dock().empty()) {
       data.emplace(BrowserInitState::kLeftLoomDockKey, init->left_loom_dock());
     }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (init->RequiresMagicanWorkspaceSession()) {
       data.emplace(BrowserInitState::kMagicanWorkspaceKey,
                    init->magican_workspace_restore_hint());
@@ -404,7 +404,7 @@ void BrowserLiveTabContext::SetFocusedTabGroup(
     return;
   }
   auto local_group = group;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const auto alias = workspace_restore_groups_.find(group);
   if (alias != workspace_restore_groups_.end()) {
     local_group = alias->second;
@@ -454,7 +454,7 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
     group_id = std::nullopt;
   }
   std::optional<base::Uuid> saved_group_id = tab.saved_group_id;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const bool scoped_group_restore = group_id && !is_restoring_group_or_window &&
                                     IsScopedGroupedTabRestore(tab);
   const auto* init = BrowserInitState::From(&browser_.get());
@@ -573,7 +573,7 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
   return sessions::ContentLiveTab::GetOrCreateForWebContents(web_contents);
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 tab_groups::TabGroupId BrowserLiveTabContext::LocalWorkspaceRestoreGroup(
     tab_groups::TabGroupId historical_group) {
   const auto alias = workspace_restore_groups_.find(historical_group);
@@ -619,7 +619,7 @@ sessions::LiveTab* BrowserLiveTabContext::ReplaceRestoredTab(
           : nullptr;
 
   std::optional<chrome::RestoredTabPosition> position;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (IsScopedGroupedTabRestore(tab)) {
     const auto group = GetLocalRestoredGroup(tab);
     const int active_index = tab_strip_model_->active_index();
@@ -701,7 +701,7 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
   create_params->initial_workspace = workspace;
   create_params->user_title = user_title;
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (auto hint = extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
       hint != extra_data.end()) {
     create_params->magican_workspace_restore_hint = hint->second;
@@ -754,7 +754,7 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
   return BrowserLiveTabContext::From(browser);
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 // static
 sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     Profile* profile,

@@ -599,7 +599,7 @@ if (!is_android) {
       "//ui/base",
       "//ui/base/mojom:ui_base_types",
     ]
-    if (is_mac) {
+    if (is_mac || is_linux) {
       deps += [ "//chrome/common:magican_ui_origin" ]
     }
   }
