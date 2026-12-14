@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
@@ -55,7 +56,7 @@ class AutomationOverlayController final
   static void RegisterProfilePrefs(PrefRegistrySimple* registry);
   ~AutomationOverlayController() override;
 
-  void Update(mojom::OverlayState state);
+  void Update(mojom::OverlayState state, std::string cursor_name = {});
   void Clear();
 
   // Captured just before an accepted input command is dispatched. Pass the
@@ -92,6 +93,7 @@ class AutomationOverlayController final
   bool IsCurrentCommand(const CommandContext& context) const;
 
   std::optional<mojom::OverlayState> state_;
+  std::string cursor_name_;
   std::optional<PendingMove> pending_move_;
   uint64_t revision_ = 0;
   uint64_t command_ = 0;
