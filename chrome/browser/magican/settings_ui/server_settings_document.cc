@@ -22,6 +22,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
+#include "chrome/browser/magican/startup/doors_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -115,7 +116,8 @@ std::optional<SettingsSurface> GetDocumentSurface(
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
   }
-  if (IsOverviewPresentationFrame(frame)) {
+  if (IsOverviewPresentationFrame(frame) ||
+      startup::DoorsOwnerForDocument(frame)) {
     return SettingsSurface::kWorkspaceIdentityOnly;
   }
   if (composer::IsLoomConversationHost(frame)) {

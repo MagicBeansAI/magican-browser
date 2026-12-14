@@ -80,6 +80,7 @@
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
+#include "chrome/browser/magican/startup/doors_document.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -2963,6 +2964,9 @@ base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
   auto* window = PackagedAppTabWindow(frame);
   if (!window) {
     window = composer::HostedConversationWindow(frame);
+  }
+  if (!window) {
+    window = startup::DoorsOwnerForDocument(frame);
   }
   if (!window || window->IsDeleteScheduled() ||
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||

@@ -36,6 +36,8 @@ source_set("startup") {
   ]
   if (is_mac) {
     sources += [
+      "doors_document.cc",
+      "doors_document.h",
       "startup_custody.cc",
       "startup_custody.h",
       "startup_packaged_exchange.cc",
