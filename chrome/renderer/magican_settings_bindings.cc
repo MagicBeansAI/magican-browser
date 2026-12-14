@@ -46,7 +46,7 @@ bool IsLinuxStudioTerminalUrl(const GURL& url) {
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity, linuxPackage) => {
     if (globalThis.location.protocol === 'chrome-untrusted:' &&
         globalThis.location.hostname === 'magican-app' &&
         globalThis.location.pathname === '/tape-keep-sheet') {
@@ -114,6 +114,11 @@ constexpr char kCreateBridge[] = R"js(
     const readVibeDevPreviewFrame =
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
+      if (linuxPackage) return Object.freeze({
+        vibeTerminalFocus,
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+        workspaceFetch: request => invoke('workspaceFetch', request),
+      });
       if (dropLite) return Object.freeze({vibeTerminalFocus});
       return Object.freeze({
         vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
@@ -128,6 +133,7 @@ constexpr char kCreateBridge[] = R"js(
         host.uninstallWakeModel = uninstallWakeModel;
       }
       if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
+      if (linuxPackage) host.workspaceFetch = request => invoke('workspaceFetch', request);
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
@@ -219,6 +225,7 @@ constexpr char kCreateBridge[] = R"js(
         }),
       });
     }
+    if (linuxPackage) return withStartup({});
     async function openSettings(command, section) {
       const reply = await invoke(
           command, section === undefined ? {} : {section});
@@ -356,7 +363,8 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
 #else
-  if (!chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
+  if (!chrome::IsPackagedMagicanUiUrl(url) &&
+      !chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
     return;
   }
 #endif
@@ -456,6 +464,7 @@ void SettingsBindings::Install(bool settings_admitted,
       chrome::IsPackagedMagicanUiUrl(url);
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
+  const bool linux_package = false;
   const bool has_voice_inventory =
       wake_inventory_admitted ||
       (!workspace_identity_only &&
@@ -463,9 +472,10 @@ void SettingsBindings::Install(bool settings_admitted,
         (packaged_identity &&
          (url.path() == "/settings" || url.path() == "/settings/"))));
 #else
-  // Linux admits Drop or the Studio terminal focus method. Neither grants
-  // the Settings API.
-  const bool drop_only = true;
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  // Linux's packaged Workspace reads use their own native command gate.
+  const bool linux_package = chrome::IsPackagedMagicanUiUrl(url);
+  const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
@@ -474,10 +484,10 @@ void SettingsBindings::Install(bool settings_admitted,
       GURL(render_frame()->GetWebFrame()->GetDocument().Url()));
   const bool terminal_only = terminal_host;
   const bool has_voice_inventory = false;
-  const bool packaged_identity = false;
+  const bool packaged_identity = linux_package;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 15> args = {
+  std::array<v8::Local<v8::Value>, 16> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -492,7 +502,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, has_voice_inventory),
       v8::Boolean::New(isolate, workspace_identity_only),
       v8::Boolean::New(isolate, panel_search),
-      v8::Boolean::New(isolate, packaged_identity)};
+      v8::Boolean::New(isolate, packaged_identity),
+      v8::Boolean::New(isolate, linux_package)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

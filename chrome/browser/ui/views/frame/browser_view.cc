@@ -7895,9 +7895,31 @@ void BrowserView::AddedToWidget() {
       magican::startup::LinuxWorkspaceWindowSession::Restore(
           *browser_, base::BindRepeating(
                          [](base::WeakPtr<BrowserView> view) {
-                           if (view && view->GetWidget() &&
-                               view->GetFrameView()) {
-                             view->GetFrameView()->InvalidateLayout();
+                           if (!view || !view->GetWidget() || !view->GetFrameView()) {
+                             return;
+                           }
+                           view->GetFrameView()->InvalidateLayout();
+                           const auto owner = view->browser_->GetWeakPtr();
+                           auto* strip = owner->GetTabStripModel();
+                           std::vector<base::WeakPtr<content::WebContents>> tabs;
+                           for (int index = 0; index < strip->count(); ++index) {
+                             auto* tab = strip->GetWebContentsAt(index);
+                             if (chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL())) {
+                               tabs.push_back(tab->GetWeakPtr());
+                             }
+                           }
+                           // The app reads identity once per document. Renew its
+                           // document stamp when the native binding changes.
+                           for (const auto& tab : tabs) {
+                             if (!owner || owner->IsDeleteScheduled() || !tab ||
+                                 owner->GetTabStripModel()->GetIndexOfWebContents(tab.get()) ==
+                                     TabStripModel::kNoTab ||
+                                 !chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL()) ||
+                                 tab->GetController().GetPendingEntry()) {
+                               continue;
+                             }
+                             tab->GetController().Reload(content::ReloadType::NORMAL,
+                                                         /*check_for_repost=*/true);
                            }
                          },
                          weak_ptr_factory_.GetWeakPtr()));
