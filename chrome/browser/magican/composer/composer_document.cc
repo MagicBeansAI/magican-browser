@@ -19,6 +19,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
@@ -46,6 +47,7 @@
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -451,12 +453,14 @@ BrowserWindowInterface* ForegroundConversationWindow(
   return host->browser.get();
 }
 
-BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+BrowserWindowInterface* ForegroundPackagedWindow(
+    content::RenderFrameHost& frame,
+    base::FunctionRef<bool(const GURL&)> admitted_path) {
   const auto& url = frame.GetLastCommittedURL();
   if (!frame.IsActive() || !frame.IsInPrimaryMainFrame() ||
       frame.GetParentOrOuterDocument() || frame.IsErrorDocument() ||
       !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
-      !chrome::IsMagicanFeedPath(url) ||
+      !admitted_path(url) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return nullptr;
   }
@@ -475,6 +479,20 @@ BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
                  window->GetTabStripModel()->GetActiveWebContents() == contents
              ? window
              : nullptr;
+}
+
+BrowserWindowInterface* ForegroundFeedWindow(content::RenderFrameHost& frame) {
+  return ForegroundPackagedWindow(frame, [](const GURL& url) {
+    return chrome::IsMagicanFeedPath(url);
+  });
+}
+
+// AU1.shell.F7 (focusBar): the packaged chat family may ask for floor focus
+// without gaining any feed claim admission.
+BrowserWindowInterface* ForegroundFloorWindow(content::RenderFrameHost& frame) {
+  return ForegroundPackagedWindow(frame, [](const GURL& url) {
+    return chrome::IsMagicanFloorFocusPath(url);
+  });
 }
 
 bool FeedComposerIsVisible(content::WebContents& contents) {
@@ -2475,7 +2493,7 @@ void ComposerDocument::FinishPageContext(
     current_offers.emplace(
         id, OfferedContextTab{token, frame->GetWeakDocumentPtr(), url});
     other_tabs.push_back(mojom::ComposerContextTab::New(
-        token, url.spec(), base::UTF16ToUTF8(source->GetTitle())));
+        token, url.spec(), base::UTF16ToUTF8(source->GetTitle()), id));
   };
 
   // The floating panel has no browser tab strip. Its context menu offers the
@@ -2786,18 +2804,18 @@ bool ComposerDocument::StudioReplyReady(content::RenderFrameHost& source) {
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
-      !session->focus_dock || !tab || tab->GetPrimaryMainFrame() != &source ||
+      !session->browser || session->browser->IsDeleteScheduled() ||
+      !client_.is_bound() || !session->focus_dock || !tab ||
+      tab->GetPrimaryMainFrame() != &source ||
       mode_ != mojom::ComposerMode::kDev || NoAiTab(tab) ||
       !FeedComposerIsVisible(*tab)) {
     return false;
   }
-  if (startup::RequiresWorkspaceWindowSession(*session->browser) &&
-      !startup::WorkspaceSessionForWindow(*session->browser)) {
-    return false;
-  }
   const auto policy = ReadModePolicy(tab);
+  // Studio keeps its editor until the floor can accept the same reply.
   return policy && policy->is_studio &&
-         ModeAllowed(*policy, mojom::ComposerMode::kDev);
+         ModeAllowed(*policy, mojom::ComposerMode::kDev) &&
+         LiveFeedAuthority(*session->browser).has_value();
 }
 
 bool ComposerDocument::StudioDraftOfferIsCurrent() {
@@ -3090,6 +3108,11 @@ void ComposerDocument::ReadCapturedAsk(const std::string& id,
           mojom::ComposerThreadBinding::New(id, std::move(snapshot)));
       return;
     }
+    // The original capture has been invalidated or its source is no longer
+    // the active page. It cannot be read under this action again: release its
+    // retained lease so a fresh Ask can be offered. Never substitute the new
+    // page or clear the user's draft.
+    ReleaseCapturedAsk();
   }
 #endif
   std::move(reply).Run(nullptr);
@@ -4767,6 +4790,29 @@ bool FocusComposerBarFromHost(content::RenderFrameHost& source) {
   auto focus = owner->second->focus_hosted_start;
   return focus.Run(source);
 }
+
+bool FocusComposerBarFromPage(content::RenderFrameHost& source) {
+  auto* window = ForegroundFloorWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->focus_hosted_start) {
+    return false;
+  }
+  auto focus = owner->second->focus_hosted_start;
+  return focus.Run(source);
+}
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+// The feed-first document owns the packaged page's focusBar request
+// (AU1.shell.F7). Composer already depends on startup and startup must not
+// depend back, so the page-admitted focus entry is handed over at load and
+// the feed-first document calls through the resolver.
+[[maybe_unused]] const bool kFloorFocusResolverForStartup = [] {
+  startup::SetFloorBarFocusResolver(
+      base::BindRepeating(&FocusComposerBarFromPage));
+  return true;
+}();
+#endif
 
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,

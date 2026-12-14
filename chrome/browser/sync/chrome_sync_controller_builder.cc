@@ -99,8 +99,13 @@ void ChromeSyncControllerBuilder::SetSecurityEventRecorder(
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 void ChromeSyncControllerBuilder::SetExtensionSyncService(
-    ExtensionSyncService* extension_sync_service) {
+    ExtensionSyncService* extension_sync_service,
+    bool magican_list_only) {
   extension_sync_service_.Set(extension_sync_service);
+  magican_extension_list_only_ = magican_list_only;
+  if (extension_sync_service && magican_extension_list_only_) {
+    extension_sync_service->EnableMagicanListOnlySync();
+  }
 }
 
 void ChromeSyncControllerBuilder::SetExtensionSystemProfile(Profile* profile) {
@@ -218,19 +223,23 @@ ChromeSyncControllerBuilder::Build(syncer::SyncService* sync_service) {
           ExtensionDataTypeController::DelegateMode::
               kTransportModeWithSingleModel,
           extension_system_profile_.value(),
-          std::make_unique<extensions::ExtensionLocalDataBatchUploader>(
-              extension_system_profile_.value())));
+          magican_extension_list_only_
+              ? nullptr
+              : std::make_unique<extensions::ExtensionLocalDataBatchUploader>(
+                    extension_system_profile_.value())));
 
-      controllers.push_back(
-          std::make_unique<ExtensionSettingDataTypeController>(
-              syncer::EXTENSION_SETTINGS, data_type_store_factory,
-              extensions::settings_sync_util::GetSyncableServiceProvider(
-                  extension_system_profile_.value(),
-                  syncer::EXTENSION_SETTINGS),
-              dump_stack,
-              ExtensionSettingDataTypeController::DelegateMode::
-                  kTransportModeWithSingleModel,
-              extension_system_profile_.value()));
+      if (!magican_extension_list_only_) {
+        controllers.push_back(
+            std::make_unique<ExtensionSettingDataTypeController>(
+                syncer::EXTENSION_SETTINGS, data_type_store_factory,
+                extensions::settings_sync_util::GetSyncableServiceProvider(
+                    extension_system_profile_.value(),
+                    syncer::EXTENSION_SETTINGS),
+                dump_stack,
+                ExtensionSettingDataTypeController::DelegateMode::
+                    kTransportModeWithSingleModel,
+                extension_system_profile_.value()));
+      }
     }
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 

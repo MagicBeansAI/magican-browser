@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -54,6 +55,7 @@
 #include "content/public/browser/permission_result.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "third_party/blink/public/common/permissions/permission_utils.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/base/identifier/typed_identifier.h"
@@ -315,8 +317,16 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   views::WebView* composer_bar_for_testing() const;
   bool FocusComposerCommand();
+  // AU1.language.DL6 slice 2: the Go location entry delegates its focus to
+  // the admitted bar through this path. Returns false when the bar is not
+  // admitted or cannot take focus, preserving the Go location fallback.
+  bool FocusComposerBarEntry();
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
+  bool StartListeningToActiveTab();
+  void ConfirmPendingTabAudioDisclosure();
+  void CancelPendingTabAudioDisclosure();
+  void ClearPendingTabAudioDisclosure();
   bool OpenEarNotifier();
   bool OpenRunsNotifier();
 #endif
@@ -367,6 +377,12 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC)
   // Dims this window while its avatar bubble shows a workspace sheet.
   void SetMagicanWorkspaceSheetVisible(bool visible);
+  base::OnceClosure AcquireMagicanTapeSheet(
+      content::WebContents& source,
+      base::OnceClosure on_revoked) override;
+  bool HasMagicanTapeSheet() const;
+  bool ShowMagicanTapeSheet(content::WebContents& source,
+                            const std::string& channel) override;
 #endif
 
   base::WeakPtr<BrowserView> GetAsWeakPtr() {
@@ -997,6 +1013,10 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void UpdateNotifiersLayout();
   magican::em::EmTabHelper* ActiveNotifiersEar() const;
+  // The first other tab in this window with a live, controllable tab-audio
+  // capture session (recording or paused), so the strip still shows it after
+  // a tab switch. Page-only pause markers and stopped sessions are excluded.
+  magican::em::EmTabHelper* BackgroundNotifiersEar() const;
   void WatchNotifiersCapture();
   void UpdateNotifiersCapture();
 #endif
@@ -1335,7 +1355,16 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   raw_ptr<magican::ComposerBarView> composer_bar_ = nullptr;
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
-  base::CallbackListSubscription notifiers_capture_subscription_;
+  std::vector<base::CallbackListSubscription>
+      notifiers_capture_subscriptions_;
+  base::WeakPtr<magican::em::EmTabHelper> watched_background_ear_;
+  // Origins disclosed for per-tab audio capture in this window session, and
+  // the origin currently awaiting first-use strip confirmation.
+  std::set<std::string> tab_audio_disclosed_origins_;
+  std::optional<std::string> pending_tab_audio_origin_;
+  raw_ptr<content::WebContents> pending_tab_audio_contents_ = nullptr;
+  content::WeakDocumentPtr pending_tab_audio_document_;
+  int64_t pending_tab_audio_navigation_id_ = 0;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
@@ -1396,6 +1425,18 @@ class BrowserView : public BrowserWindow,
   // This is currently not used on macOS where the platform draws a native
   // scrim for window modals (NSWindow sheet).
   raw_ptr<ScrimView> window_scrim_view_ = nullptr;
+#if BUILDFLAG(IS_MAC)
+  void RevokeMagicanTapeSheet();
+  void RevokeMagicanTapeSheetIfCurrent(unsigned generation);
+  void CloseMagicanTapeSheetView();
+  void LayoutMagicanTapeSheet();
+
+  raw_ptr<views::WebView> magican_tape_sheet_view_ = nullptr;
+  std::optional<content::WebContents::ScopedIgnoreInputEvents>
+      magican_tape_sheet_input_block_;
+  base::OnceClosure revoke_magican_tape_sheet_;
+  unsigned magican_tape_sheet_generation_ = 0;
+#endif
   raw_ptr<ScrimView> side_panel_content_transition_scrim_view_ = nullptr;
 
   // Anchor point for help bubbles and other dialogs that want to reliably

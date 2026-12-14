@@ -319,7 +319,8 @@ syncer::DataTypeController::TypeVector CreateCommonControllers(
 
 syncer::DataTypeController::TypeVector CreateChromeControllers(
     Profile* profile,
-    syncer::SyncService* sync_service) {
+    syncer::SyncService* sync_service,
+    bool magican_sync_enabled) {
   ChromeSyncControllerBuilder builder;
 
   builder.SetDataTypeStoreService(
@@ -328,7 +329,8 @@ syncer::DataTypeController::TypeVector CreateChromeControllers(
       SecurityEventRecorderFactory::GetForProfile(profile));
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
-  builder.SetExtensionSyncService(ExtensionSyncService::Get(profile));
+  builder.SetExtensionSyncService(ExtensionSyncService::Get(profile),
+                                  magican_sync_enabled);
   builder.SetExtensionSystemProfile(profile);
 #endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
@@ -392,10 +394,12 @@ syncer::DataTypeController::TypeVector CreateChromeControllers(
 
 syncer::DataTypeController::TypeVector CreateControllers(
     Profile* profile,
-    syncer::SyncService* sync_service) {
+    syncer::SyncService* sync_service,
+    bool magican_sync_enabled) {
   syncer::DataTypeController::TypeVector controllers =
       CreateCommonControllers(profile, sync_service);
-  base::Extend(controllers, CreateChromeControllers(profile, sync_service));
+  base::Extend(controllers, CreateChromeControllers(profile, sync_service,
+                                                    magican_sync_enabled));
   return controllers;
 }
 
@@ -451,6 +455,7 @@ std::unique_ptr<KeyedService> BuildSyncService(
   init_params.os_crypt_async = g_browser_process->os_crypt_async();
 
   bool local_sync_backend_enabled = false;
+  bool magican_sync_enabled = false;
   // Only check the local sync backend pref on the supported platforms of
   // Windows, Mac and Linux.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -466,7 +471,6 @@ std::unique_ptr<KeyedService> BuildSyncService(
   // instead of the LoopbackServer file (design-C1arch-profile-sync.md §4).
   // On only when local sync is on and the profile names a sync profile and a
   // route; the decision holds for this run (toggling needs a relaunch).
-  bool magican_sync_enabled = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (local_sync_backend_enabled) {
     init_params.create_magican_sync_transport =
@@ -514,7 +518,8 @@ std::unique_ptr<KeyedService> BuildSyncService(
 
   auto sync_service =
       std::make_unique<syncer::SyncServiceImpl>(std::move(init_params));
-  sync_service->Initialize(CreateControllers(profile, sync_service.get()));
+  sync_service->Initialize(
+      CreateControllers(profile, sync_service.get(), magican_sync_enabled));
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   // Magican: the sync key as the custom passphrase, and the v1 types once it

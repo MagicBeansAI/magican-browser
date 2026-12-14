@@ -715,6 +715,26 @@ TEST(SettingsDocumentTest, OrbShortcutRespectsSavedValueAndExplicitClear) {
   EXPECT_EQ(invalid->duty, "note");
 }
 
+TEST(SettingsDocumentTest, VoiceChordsParseFromTheVoiceSection) {
+  const auto arming = ReadVoiceArming(
+      "[voice]\nvoice_note_shortcut = 'Alt+N'\n"
+      "live_ptt_shortcut = 'Control+Shift+P'\n");
+  ASSERT_TRUE(arming.has_value());
+  EXPECT_EQ(arming->voice_note_shortcut, "Alt+N");
+  EXPECT_EQ(arming->live_ptt_shortcut, "Control+Shift+P");
+  // Absent keys keep the chords unregistered.
+  const auto defaults = ReadVoiceArming("");
+  ASSERT_TRUE(defaults);
+  EXPECT_FALSE(defaults->voice_note_shortcut.has_value());
+  EXPECT_FALSE(defaults->live_ptt_shortcut.has_value());
+  // An empty saved value clears the chord; a non-string is malformed.
+  const auto cleared = ReadVoiceArming(
+      "[voice]\nvoice_note_shortcut = ''\nlive_ptt_shortcut = 5\n");
+  ASSERT_TRUE(cleared);
+  EXPECT_FALSE(cleared->voice_note_shortcut.has_value());
+  EXPECT_FALSE(cleared->live_ptt_shortcut.has_value());
+}
+
 TEST(SettingsDocumentTest, SavedDocumentUsesDesktopVoiceDefaults) {
   const auto arming = ReadVoiceArming("[network]\nmagician_port = 3002\n");
   ASSERT_TRUE(arming.has_value());

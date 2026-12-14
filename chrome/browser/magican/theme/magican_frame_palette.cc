@@ -481,10 +481,17 @@ bool SaveLook(PrefService& prefs, std::string_view look) {
 }
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
-  registry->RegisterStringPref(kThemeIdPref, kDefaultThemeId);
-  registry->RegisterDictionaryPref(kAppearancePref);
+  // Theme, Look, and motion travel with the Settings (PREFERENCES) sync type.
+  // The first-run picker flag stays local to each Mac.
+  registry->RegisterStringPref(
+      kThemeIdPref, kDefaultThemeId,
+      user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
+  registry->RegisterDictionaryPref(
+      kAppearancePref, user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
   registry->RegisterBooleanPref(kThemePickerSeenPref, false);
-  registry->RegisterStringPref(kThemeMotionPref, "full");
+  registry->RegisterStringPref(
+      kThemeMotionPref, "full",
+      user_prefs::PrefRegistrySyncable::SYNCABLE_PREF);
 }
 
 }  // namespace magican::theme

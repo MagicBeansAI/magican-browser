@@ -1397,6 +1397,27 @@ std::optional<VoiceArming> ReadVoiceArming(std::string_view on_disk) {
   } else {
     arming.composer_shortcut.reset();
   }
+  // The Voice note and live hold-to-talk chords (N38-family decision:
+  // registered by the browser's own accelerator listener). An empty
+  // saved value clears the chord; a malformed one registers nothing.
+  std::string voice_note_shortcut =
+      arming.voice_note_shortcut.value_or(std::string());
+  if (ApplyString(*doc, &voice_note_shortcut, "voice",
+                  "voice_note_shortcut") &&
+      !voice_note_shortcut.empty() && voice_note_shortcut.size() <= 128) {
+    arming.voice_note_shortcut = std::move(voice_note_shortcut);
+  } else {
+    arming.voice_note_shortcut.reset();
+  }
+  std::string live_ptt_shortcut =
+      arming.live_ptt_shortcut.value_or(std::string());
+  if (ApplyString(*doc, &live_ptt_shortcut, "voice",
+                  "live_ptt_shortcut") &&
+      !live_ptt_shortcut.empty() && live_ptt_shortcut.size() <= 128) {
+    arming.live_ptt_shortcut = std::move(live_ptt_shortcut);
+  } else {
+    arming.live_ptt_shortcut.reset();
+  }
   if (!ApplyString(*doc, &arming.orb_shortcut, "orb", "hotkey") ||
       arming.orb_shortcut.size() > 128) {
     arming.orb_shortcut.clear();

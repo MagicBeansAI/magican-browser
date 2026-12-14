@@ -66,13 +66,13 @@ class WheelStripView::WheelRow : public views::View {
     if (!colors) {
       return;
     }
-    // The hue changes once, halfway (design-language.html, "Wheel who ·
-    // control · premium"): the whole row flips with the knob's own halfway
-    // flip instead of a wipe sweeping the strip.
-    const WheelDriver shown =
-        ShownHandoverHue(progress_, incoming_, outgoing_);
-    canvas->FillRect(GetMirroredRect(gfx::Rect(0, 0, width(), height())),
-                     colors->GetColor(DriverBackgroundColorId(shown)));
+    // Paint separate outgoing and incoming regions: driver colors never mix.
+    canvas->FillRect(GetLocalBounds(),
+                     colors->GetColor(DriverBackgroundColorId(outgoing_)));
+    const int incoming_width = WheelHandoffWipeWidth(
+        width(), motion::EaseSettle(progress_));
+    canvas->FillRect(GetMirroredRect(gfx::Rect(0, 0, incoming_width, height())),
+                     colors->GetColor(DriverBackgroundColorId(incoming_)));
   }
 
  private:
@@ -574,9 +574,19 @@ void WheelStripView::OnAction() {
 void WheelStripView::SetCaptureControls(bool paused,
                                        base::RepeatingClosure toggle,
                                        base::RepeatingClosure stop) {
+  SetCaptureControlsWithLabel(paused, std::move(toggle), std::move(stop), {});
+}
+
+void WheelStripView::SetCaptureControlsWithLabel(
+    bool paused,
+    base::RepeatingClosure toggle,
+    base::RepeatingClosure stop,
+    std::u16string_view toggle_label) {
   toggle_capture_ = std::move(toggle);
   stop_capture_ = std::move(stop);
-  capture_toggle_->SetText(paused ? u"Resume" : u"Pause");
+  capture_toggle_->SetText(toggle_label.empty()
+                               ? (paused ? u"Resume" : u"Pause")
+                               : std::u16string(toggle_label));
   capture_toggle_->SetVisible(!toggle_capture_.is_null());
   capture_stop_->SetVisible(!stop_capture_.is_null());
 }
@@ -653,8 +663,7 @@ void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
     SetSettleOffset(
         -8.f * (1.f - motion::EaseSettle(animation->GetCurrentValue())));
   } else if (animation == &handover_ && outgoing_driver_) {
-    // The raw progress, not the eased one: the row flips at the same
-    // halfway instant the knob does.
+    // Send raw clock progress; the row uses the shared settle easing.
     wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),
                         animation->GetCurrentValue());
   }

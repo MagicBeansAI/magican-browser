@@ -57,6 +57,9 @@ class ExtensionSyncService : public syncer::SyncableService,
   // Convenience function to get the ExtensionSyncService for a BrowserContext.
   static ExtensionSyncService* Get(content::BrowserContext* context);
 
+  // Selects Magican's read-only extension catalog before sync starts.
+  void EnableMagicanListOnlySync();
+
   // Notifies Sync (if needed) of a newly-installed extension or a change to
   // an existing extension. Call this when you change an extension setting that
   // is synced as part of ExtensionSyncData (e.g. incognito_enabled).
@@ -190,6 +193,7 @@ class ExtensionSyncService : public syncer::SyncableService,
   // set during ApplySyncData, so that ExtensionSyncService doesn't end up
   // notifying itself while applying sync changes.
   bool ignore_updates_;
+  bool magican_list_only_sync_ = false;
 
   extensions::SyncBundle app_sync_bundle_;
   extensions::SyncBundle extension_sync_bundle_;

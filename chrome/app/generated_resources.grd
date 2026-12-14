@@ -966,6 +966,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC" desc="Magican: the context menu check that turns Everyday Magic on or off. Everyday Magic is a product name and is not translated.">
           Everyday Magic
         </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_DRAW" desc="Magican: the context menu item that opens the Draw overlay, the on-screen markup surface.">
+          Draw
+        </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
           <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp
         </message>

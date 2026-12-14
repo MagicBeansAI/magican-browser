@@ -12,6 +12,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -452,6 +453,8 @@ class HelperNotifications final : public os::Notifications {
 };
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
+void UpdateNeedsYouNotification(bool pending);
+void OpenNeedsYouNotificationOverlay();
 bool QueueNotchAnswer(NSDictionary* args);
 void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
@@ -703,6 +706,7 @@ void NoteAssistMenuOpen(bool open);
                    emitState:
                        (const magican::helpers::SurfaceStateCallback&)emitState;
 - (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count;
+- (BOOL)canDeliverNeedsYouNotification;
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
@@ -1476,7 +1480,7 @@ void NoteAssistMenuOpen(bool open);
   auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
   panel.level = _panel.level;
   panel.collectionBehavior = _panel.collectionBehavior;
-  panel.backgroundColor = NSColor.windowBackgroundColor;
+  [panel configureNotchCompletionShape];
   panel.hasShadow = YES;
   panel.ignoresMouseEvents = YES;
   NSTextField* label = [NSTextField
@@ -1975,6 +1979,11 @@ void NoteAssistMenuOpen(bool open);
   [self updateCoachHit];
 }
 
+- (BOOL)canDeliverNeedsYouNotification {
+  return _spec->kind == Kind::kNotify && _browserPresented && _committed &&
+         !_disposed && [_latest[@"notifications-enabled-changed"] boolValue];
+}
+
 - (void)hide {
   if (_spec->kind == Kind::kOrb &&
       ([self isComposerVoiceEar] || _trayVoiceVisible == true) &&
@@ -2403,6 +2412,9 @@ void NoteAssistMenuOpen(bool open);
     }
     _latest[event] = enabled;
     if (!enabled.boolValue) {
+      if (_spec->kind == Kind::kNotify) {
+        magican::helpers::UpdateNeedsYouNotification(false);
+      }
       [self hide];
     }
     [self sendEvent:event payload:enabled];
@@ -3928,6 +3940,113 @@ void NoteAssistMenuOpen(bool open);
 }
 @end
 
+// The desktop helper owns its own notification center, separate from the
+// browser's website notifications. The request contains no inbox data.
+@interface MagicanNeedsYouNotification
+    : NSObject <UNUserNotificationCenterDelegate>
+- (void)setPending:(BOOL)pending;
+@end
+
+@implementation MagicanNeedsYouNotification {
+  NSString* _identifier;
+  BOOL _hasPending;
+}
+
+- (void)removeRequest:(NSString*)identifier
+               center:(UNUserNotificationCenter*)center {
+  NSArray* ids = @[ identifier ];
+  [center removePendingNotificationRequestsWithIdentifiers:ids];
+  [center removeDeliveredNotificationsWithIdentifiers:ids];
+}
+
+- (void)deliverRequest:(NSString*)identifier
+                center:(UNUserNotificationCenter*)center {
+  if (![_identifier isEqualToString:identifier]) {
+    return;
+  }
+  UNMutableNotificationContent* content =
+      [[UNMutableNotificationContent alloc] init];
+  content.title = @"Magican needs you";
+  content.body = @"Open Notifications to see what’s waiting.";
+  UNNotificationRequest* request =
+      [UNNotificationRequest requestWithIdentifier:identifier
+                                           content:content
+                                           trigger:nil];
+  void (^afterDelivery)(NSError* _Nullable) = ^(NSError* _Nullable error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!error && ![self->_identifier isEqualToString:identifier]) {
+        [self removeRequest:identifier center:center];
+      }
+    });
+  };
+  [center addNotificationRequest:request withCompletionHandler:afterDelivery];
+}
+
+- (void)setPending:(BOOL)pending {
+  if (_hasPending == pending) {
+    return;
+  }
+  _hasPending = pending;
+  UNUserNotificationCenter* center =
+      UNUserNotificationCenter.currentNotificationCenter;
+  if (!pending) {
+    NSString* identifier = _identifier;
+    _identifier = nil;
+    if (identifier) {
+      [self removeRequest:identifier center:center];
+    }
+    return;
+  }
+  if (center.delegate && center.delegate != self) {
+    return;
+  }
+  center.delegate = self;
+  NSString* identifier = NSUUID.UUID.UUIDString;
+  _identifier = identifier;
+  // This path runs only with Magican notifications enabled. macOS still
+  // owns permission, including a user's decision to deny notification alerts.
+  void (^afterAuthorization)(BOOL, NSError* _Nullable) =
+      ^(BOOL granted, NSError* _Nullable error) {
+        if (granted && !error) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            [self deliverRequest:identifier center:center];
+          });
+        }
+      };
+  [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                        completionHandler:afterAuthorization];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+       willPresentNotification:(UNNotification*)notification
+         withCompletionHandler:
+             (void (^)(UNNotificationPresentationOptions))completionHandler {
+  NSString* identifier = notification.request.identifier;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    completionHandler([self->_identifier isEqualToString:identifier]
+                          ? UNNotificationPresentationOptionBanner |
+                                UNNotificationPresentationOptionList
+                          : 0);
+  });
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+    didReceiveNotificationResponse:(UNNotificationResponse*)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+  NSString* identifier = response.notification.request.identifier;
+  NSString* action = response.actionIdentifier;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if ([self->_identifier isEqualToString:identifier] &&
+        [action isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      self->_identifier = nil;
+      [self removeRequest:identifier center:center];
+      magican::helpers::OpenNeedsYouNotificationOverlay();
+    }
+    completionHandler();
+  });
+}
+@end
+
 namespace magican::helpers {
 
 namespace {
@@ -3935,6 +4054,19 @@ namespace {
 NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
   return surfaces;
+}
+
+void UpdateNeedsYouNotification(bool pending) {
+  static MagicanNeedsYouNotification* notification =
+      [[MagicanNeedsYouNotification alloc] init];
+  [notification setPending:pending];
+}
+
+void OpenNeedsYouNotificationOverlay() {
+  MagicanDesktopSurface* surface = Surfaces()[@"notify-overlay"];
+  if ([surface canDeliverNeedsYouNotification]) {
+    [surface show];
+  }
 }
 
 NotchAnswerQueue& NotchAnswers() {
@@ -3962,6 +4094,7 @@ NSString* const kNotchOpenUnconfirmed =
     @"Attention tab.";
 
 void ClearNotchPublisher(bool retire_document) {
+  UpdateNeedsYouNotification(false);
   if (retire_document) {
     for (const auto& open : NotchAnswers().RetireDocument()) {
       ReportNotchAnswer(base::SysUTF8ToNSString(open.item),
@@ -4219,6 +4352,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
+    MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+    UpdateNeedsYouNotification(count.intValue > 0 &&
+                               [publisher canDeliverNeedsYouNotification]);
     // Retain the snapshot even when the notification fallback owns the Ask.
     NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
     return orb && [orb publishNotchInbox:visible_inbox

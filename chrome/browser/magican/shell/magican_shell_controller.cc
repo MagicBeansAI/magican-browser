@@ -310,16 +310,20 @@ MagicanShellController* GetShellController() {
 class MagicanShellController::HotkeyRegistrar
     : public ui::GlobalAcceleratorListener::Observer {
  public:
+  enum class Kind { kComposer, kVoiceNote };
+
   HotkeyRegistrar(MagicanShellController* controller,
-                  const ui::Accelerator& hotkey)
-      : controller_(controller) {
+                  const ui::Accelerator& hotkey,
+                  Kind kind = Kind::kComposer)
+      : kind_(kind), controller_(controller) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
     if (!listener || hotkey.IsEmpty()) {
       return;
     }
 #if BUILDFLAG(IS_LINUX)
-    if (listener->IsRegistrationHandledExternally()) {
+    if (kind_ == Kind::kComposer &&
+        listener->IsRegistrationHandledExternally()) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
       command.set_accelerator(hotkey);
@@ -370,6 +374,10 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
+    if (kind_ == Kind::kVoiceNote) {
+      controller_->OnVoiceNoteChord();
+      return;
+    }
     if (controller_->quick_box_ &&
         controller_->quick_box_->IsComposerAvailable()) {
       if (!pressed_) {
@@ -443,6 +451,7 @@ class MagicanShellController::HotkeyRegistrar
   base::OneShotTimer hold_;
   base::OneShotTimer release_watchdog_;
 #endif
+  Kind kind_ = Kind::kComposer;
   const raw_ptr<MagicanShellController> controller_;
   bool registered_ = false;
 #if BUILDFLAG(IS_LINUX)
@@ -765,6 +774,11 @@ void MagicanShellController::Start(Profile* profile) {
       base::BindRepeating(&MagicanShellController::ApplySavedComposerShortcut,
                           weak_factory_.GetWeakPtr()));
 #endif
+#if BUILDFLAG(IS_MAC)
+  helpers::Supervisor::SetVoiceChordsObserver(base::BindRepeating(
+      &MagicanShellController::ApplySavedVoiceChords,
+      weak_factory_.GetWeakPtr()));
+#endif
   TrayItem quick_automate(
       TraySlot::kQuickAutomate, kQuickAutomateLabel,
       base::BindRepeating(&MagicanShellController::ShowQuickBox,
@@ -1070,6 +1084,56 @@ void MagicanShellController::ApplySavedComposerShortcut(
   }
   RebuildMenu();
 }
+
+void MagicanShellController::ApplySavedVoiceChords(
+    std::optional<ui::Accelerator> voice_note,
+    std::optional<ui::Accelerator> live_ptt) {
+  // The Voice note press registers now. The live hold-to-talk chord
+  // waits for the bar gesture channel (a decision of 14 Dec), so its
+  // row reports the saved chord without an active binding until then.
+  voice_note_dictating_ = false;
+  if (!voice_note || voice_note->IsEmpty()) {
+    voice_note_registrar_.reset();
+    voice_note_chord_ = ui::Accelerator();
+    voice_note_conflict_ = false;
+    return;
+  }
+  if (voice_note_registrar_ && voice_note_registrar_->registered() &&
+      voice_note_chord_ == *voice_note) {
+    // Unchanged and still registered: rebuilding the registrar would
+    // drop the chord — RegisterAccelerator refuses a duplicate.
+    return;
+  }
+  auto next = std::make_unique<HotkeyRegistrar>(
+      this, *voice_note, HotkeyRegistrar::Kind::kVoiceNote);
+  if (next->registered()) {
+    voice_note_chord_ = *voice_note;
+    voice_note_registrar_ = std::move(next);
+    voice_note_conflict_ = false;
+  } else {
+    // Keep the still-live previous registration (if any) and record the
+    // refusal so the mapping can surface the conflict.
+    voice_note_conflict_ = true;
+  }
+}
+
+void MagicanShellController::OnVoiceNoteChord() {
+  if (!quick_box_) {
+    return;
+  }
+  // The Voice note is the panel's own dictate (a decision of 14 Dec):
+  // press opens the panel and starts recording, pressing again stops it
+  // and leaves the transcription in the quick chat as a draft, never
+  // sent.
+  if (!quick_box_->IsShowing()) {
+    quick_box_->Show();
+  }
+  if (quick_box_->SendComposerGesture(
+          voice_note_dictating_ ? mojom::ComposerFocusReason::kDictateStop
+                                : mojom::ComposerFocusReason::kDictateStart)) {
+    voice_note_dictating_ = !voice_note_dictating_;
+  }
+}
 #endif
 
 void MagicanShellController::AddComposerShortcutMapping(
@@ -1089,6 +1153,25 @@ void MagicanShellController::AddComposerShortcutMapping(
     mapping.Set("composer_shortcut_note", composer_shortcut_note_);
   }
 #endif
+}
+
+void MagicanShellController::AddVoiceChordMapping(
+    base::DictValue& mapping) const {
+  const bool voice_note_active =
+      voice_note_registrar_ && voice_note_registrar_->registered();
+  mapping.Set("voice_note_active", voice_note_active);
+  if (voice_note_active) {
+    mapping.Set(
+        "voice_note_binding",
+        base::UTF16ToUTF8(voice_note_chord_.GetShortcutText()));
+  }
+  if (voice_note_conflict_) {
+    mapping.Set("voice_note_note", "Shortcut in use by another app");
+  }
+  // The live hold-to-talk chord registers with the bar gesture channel
+  // (a decision of 14 Dec); until it lands, the row reports the saved
+  // chord from the config and no active binding.
+  mapping.Set("live_ptt_active", false);
 }
 
 void MagicanShellController::RebuildMenu() {
@@ -1804,7 +1887,10 @@ bool MagicanShellController::OpenOrbTool(helpers::DesktopOrbTool tool) {
   }
   switch (tool) {
     case helpers::DesktopOrbTool::kAssist:
-      return false;
+      if (!quick_box_ || !quick_box_->IsComposerAvailable()) {
+        return false;
+      }
+      return quick_box_->Show();
     case helpers::DesktopOrbTool::kQuickAutomate:
       if (!orb_quick_automate_box_) {
         orb_quick_automate_box_ = std::make_unique<MagicanQuickBox>(
@@ -1921,6 +2007,12 @@ void MagicanShellController::OpenInTab(const GURL& url) {
 void AddComposerShortcutMapping(base::DictValue& mapping) {
   if (auto* controller = GetShellController()) {
     controller->AddComposerShortcutMapping(mapping);
+  }
+}
+
+void AddVoiceChordMapping(base::DictValue& mapping) {
+  if (auto* controller = GetShellController()) {
+    controller->AddVoiceChordMapping(mapping);
   }
 }
 

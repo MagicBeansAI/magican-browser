@@ -79,6 +79,36 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
             "A loopback call to the user's own Magican host."
         })");
 
+constexpr net::NetworkTrafficAnnotationTag kDrawTrafficAnnotation =
+    net::DefineNetworkTrafficAnnotation("magican_draw_overlay_open", R"(
+        semantics {
+          sender: "Magican context menu"
+          description:
+            "Asks the local Magican host to open the Draw overlay, the "
+            "on-screen markup surface."
+          trigger:
+            "The user picks 'Draw' in the Magican page context menu."
+          data:
+            "Only the per-launch host token and a fixed working status. No "
+            "page, selection or tab content leaves the browser on this call."
+          destination: LOCAL
+          internal {
+            contacts {
+              owners: "//chrome/browser/magican/menus/BUILD.gn"
+            }
+          }
+          last_reviewed: "2026-12-14"
+        }
+        policy {
+          cookies_allowed: NO
+          setting:
+            "Only sent while native automation is on (the default; "
+            "--disable-features=MagicanNativeAutomation turns it off) and "
+            "the user picks the item."
+          policy_exception_justification:
+            "A loopback call to the user's own Magican host."
+        })");
+
 #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_LINUX)
 // Mac and Linux read the token through the host gateway. This cap is only
 // compiled with the direct file read.
@@ -98,8 +128,8 @@ void OnOpenAnswered(std::unique_ptr<network::SimpleURLLoader> loader,
                     scoped_refptr<net::HttpResponseHeaders> headers) {
   const int status = headers ? headers->response_code() : 0;
   if (loader->NetError() != net::OK || status < 200 || status > 299) {
-    LOG(WARNING) << "magican menus: the host gateway rejected the "
-                    "contextual-assist open (net error "
+    LOG(WARNING) << "magican menus: the host gateway rejected the menus' "
+                    "open (net error "
                  << loader->NetError() << ", HTTP " << status << ")";
   }
 }
@@ -110,7 +140,10 @@ std::optional<std::string> ReadGatewayToken() {
 }
 #endif
 
-void SendOpen(base::DictValue payload, std::optional<std::string> token) {
+void SendOpen(GURL url,
+              base::DictValue payload,
+              bool draw_overlay,
+              std::optional<std::string> token) {
   if (!token) {
     LOG(WARNING) << "magican menus: no host gateway token in the run "
                     "directory";
@@ -125,7 +158,7 @@ void SendOpen(base::DictValue payload, std::optional<std::string> token) {
     return;
   }
   auto request = std::make_unique<network::ResourceRequest>();
-  request->url = GURL(kContextualAssistOpenUrl);
+  request->url = std::move(url);
   request->method = "POST";
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   // The token must not follow a redirect anywhere else.
@@ -138,7 +171,9 @@ void SendOpen(base::DictValue payload, std::optional<std::string> token) {
   request->load_flags = net::LOAD_BYPASS_PROXY;
   request->headers.SetHeader(kHostTokenHeader, *token);
   std::unique_ptr<network::SimpleURLLoader> loader =
-      network::SimpleURLLoader::Create(std::move(request), kTrafficAnnotation);
+      network::SimpleURLLoader::Create(
+          std::move(request),
+          draw_overlay ? kDrawTrafficAnnotation : kTrafficAnnotation);
   loader->AttachStringForUpload(std::move(*body), "application/json");
   loader->SetTimeoutDuration(kRequestTimeout);
   loader->SetAllowHttpErrorResults(true);
@@ -185,7 +220,8 @@ void PostContextualAssistOpen(base::DictValue payload) {
       {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&ReadGatewayToken),
-      base::BindOnce(&SendOpen, std::move(payload)));
+      base::BindOnce(&SendOpen, GURL(kContextualAssistOpenUrl),
+                     std::move(payload), /*draw_overlay=*/false));
 #else
   const base::FilePath run_directory = GetRunDirectory();
   if (run_directory.empty()) {
@@ -199,7 +235,24 @@ void PostContextualAssistOpen(base::DictValue payload) {
        base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
       base::BindOnce(&ReadHostToken,
                      run_directory.AppendASCII(kHostTokenFileName)),
-      base::BindOnce(&SendOpen, std::move(payload)));
+      base::BindOnce(&SendOpen, GURL(kContextualAssistOpenUrl),
+                     std::move(payload), /*draw_overlay=*/false));
+#endif
+}
+
+void PostDrawOverlayOpen() {
+#if BUILDFLAG(IS_MAC)
+  // The same token read as the Assist open; the surface is the signed
+  // helper's panel, so the row is macOS-only and this stays too.
+  base::DictValue body;
+  body.Set("status", "working");
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(&ReadGatewayToken),
+      base::BindOnce(&SendOpen, GURL(kDrawOverlayStatusUrl), std::move(body),
+                     /*draw_overlay=*/true));
 #endif
 }
 
