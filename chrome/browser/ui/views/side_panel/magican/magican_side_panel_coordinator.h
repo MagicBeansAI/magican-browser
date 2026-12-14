@@ -349,7 +349,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                               bool require_selection);
   void AcceptThreadCapture(
       uint64_t action,
-      std::optional<uint64_t> ask_navigation,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
   void NotifyThreadBindingChanged();
   void ClearThreadBindings();
@@ -387,7 +386,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::optional<uint64_t> offered_floor_ask_;
   uint64_t thread_action_ = 0;
   uint64_t thread_capture_request_ = 0;
-  uint64_t thread_panel_navigation_ = 0;
   uint64_t thread_revision_ = 0;
 #endif
   bool side_panel_marked_ = false;

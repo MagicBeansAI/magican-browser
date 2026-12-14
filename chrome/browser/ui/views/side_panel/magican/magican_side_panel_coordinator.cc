@@ -817,13 +817,6 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   if (own_push) {
     ClearPendingPush();
   }
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  const bool failed = !navigation_handle->HasCommitted() ||
-                      navigation_handle->IsErrorPage();
-  if (!navigation_handle->IsSameDocument() && !offered_floor_ask_ && failed) {
-    ClearPendingCapturedAsk();
-  }
-#endif
   if (!navigation_handle->HasCommitted() && !own_push) {
     return;
   }
@@ -1861,9 +1854,8 @@ void MagicanSidePanelCoordinator::NotifyThreadBindingChanged() {
 
 void MagicanSidePanelCoordinator::ClearThreadBindings() {
   ++thread_capture_request_;
-  if (!offered_floor_ask_) {
-    ClearPendingCapturedAsk();
-  }
+  // Hiding or clearing the retired tools panel never cancels a pending floor
+  // Ask; its lifetime is bound to the original source document.
   CancelOmniboxThreadEdit();
   pending_thread_action_.reset();
   std::erase_if(delivered_thread_actions_,
@@ -1893,12 +1885,7 @@ void MagicanSidePanelCoordinator::DidStartNavigation(
   if (!navigation->IsSameDocument() ||
       !navigation->GetURL().EqualsIgnoringRef(
           web_contents()->GetLastCommittedURL())) {
-    // A newer navigation supersedes a pending Ask. Fragment-only tab and
-    // ticket updates are still part of the same recipient.
-    ++thread_panel_navigation_;
-    if (!offered_floor_ask_) {
-      ClearPendingCapturedAsk();
-    }
+    // Panel navigation no longer supersedes a floor Ask.
     std::erase_if(delivered_thread_actions_,
                   [](const auto& entry) { return !entry.second->floor; });
     pending_thread_action_.reset();
@@ -1921,20 +1908,17 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
       source, selection_frame, require_selection,
       /*keep_on_tab_switch=*/true,
       base::BindOnce(&MagicanSidePanelCoordinator::AcceptThreadCapture,
-                     weak_factory_.GetWeakPtr(), action,
-                     /*ask_navigation=*/thread_panel_navigation_));
+                     weak_factory_.GetWeakPtr(), action));
   return true;
 }
 
 void MagicanSidePanelCoordinator::AcceptThreadCapture(
     uint64_t action,
-    std::optional<uint64_t> ask_navigation,
     std::unique_ptr<magican::ThreadBindingCapture> capture) {
-  if (!ask_navigation || pending_ask_request_ != action) {
+  if (pending_ask_request_ != action) {
     return;
   }
-  if (*ask_navigation != thread_panel_navigation_ || !capture ||
-      !capture->SourceIfCurrent()) {
+  if (!capture || !capture->SourceIfCurrent()) {
     ClearPendingCapturedAsk();
     return;
   }
