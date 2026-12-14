@@ -2764,6 +2764,19 @@ bool ValidStudioDraftContext(const std::string& json) {
     }
     known_fields += 2;
   }
+  if (context->contains("referenceTaskIds")) {
+    const auto* references = context->FindList("referenceTaskIds");
+    if (!references || references->empty() || references->size() > 32 ||
+        !std::ranges::all_of(*references, [](const base::Value& value) {
+          const auto* id = value.GetIfString();
+          return BoundedStudioDraftText(id, 512) &&
+                 std::ranges::all_of(*id,
+                                     [](char c) { return c > ' ' && c < 127; });
+        })) {
+      return false;
+    }
+    ++known_fields;
+  }
   return known_fields == context->size();
 }
 
