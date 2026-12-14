@@ -78,15 +78,6 @@ GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin) {
     return GURL();
   }
 
-  const std::string_view legacy_panel = kMagicanLegacyThreadDocumentPath;
-  const std::string_view route = path;
-  if (PackagedMagicanFloorOwnsChat(origin) &&
-      (route == "/thread" || route == "/thread/" || route == legacy_panel ||
-       (route.ends_with('/') &&
-        route.substr(0, route.size() - 1) == legacy_panel))) {
-    path = "/chat";
-  }
-
   GURL::Replacements replacements;
   replacements.SetPathStr(path);
   if (url.has_query()) {
@@ -95,7 +86,29 @@ GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin) {
   if (url.has_ref()) {
     replacements.SetRefStr(url.ref());
   }
-  return origin.ReplaceComponents(replacements);
+  const GURL destination = origin.ReplaceComponents(replacements);
+  const GURL retired_thread = RetiredPackagedThreadDestination(destination);
+  return retired_thread.is_valid() ? retired_thread : destination;
+}
+
+GURL RetiredPackagedThreadDestination(const GURL& url) {
+  if (!PackagedMagicanFloorOwnsChat(url)) {
+    return GURL();
+  }
+  // Decode route names as the packaged router does. Escaped separators
+  // still belong to their original segment.
+  const std::string decoded =
+      base::UnescapeURLComponent(url.path(), base::UnescapeRule::NORMAL);
+  std::string_view path = decoded;
+  if (path.ends_with('/')) {
+    path.remove_suffix(1);
+  }
+  if (path != "/thread" && path != kMagicanLegacyThreadDocumentPath) {
+    return GURL();
+  }
+  GURL::Replacements replacements;
+  replacements.SetPathStr("/chat");
+  return url.ReplaceComponents(replacements);
 }
 
 GURL PublicMagicanAppUrl(const GURL& url) {

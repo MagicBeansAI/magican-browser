@@ -403,6 +403,26 @@ TEST(MagicanAppPathTest, LegacyThreadAliasesOpenThePackagedChat) {
             origin.Resolve("/side-panel/threading"));
 }
 
+TEST(MagicanAppPathTest, RetiredPackagedThreadAddressesOpenChat) {
+  base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  for (const char* path :
+       {"/thread", "/side-panel/thread", "/side-panel/%74hread/"}) {
+    const GURL url =
+        origin.Resolve(std::string(path) + "?thread=sample&session=one#note");
+    EXPECT_EQ(chrome::RetiredPackagedThreadDestination(url),
+              origin.Resolve("/chat?thread=sample&session=one#note"));
+  }
+  for (const char* path :
+       {"/side-panel%2Fthread", "/side-panel/threading", "/chat?session=one"}) {
+    EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(origin.Resolve(path))
+                     .is_valid());
+  }
+  EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(
+                   GURL("http://localhost:5173/side-panel/thread"))
+                   .is_valid());
+}
+
 TEST(MagicanAppPathTest, DisabledFloorKeepsTheLegacyPanelAlias) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
@@ -410,6 +430,9 @@ TEST(MagicanAppPathTest, DisabledFloorKeepsTheLegacyPanelAlias) {
   EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
                 GURL("magican://side-panel/thread?session=one"), origin),
             origin.Resolve("/side-panel/thread?session=one"));
+  EXPECT_FALSE(chrome::RetiredPackagedThreadDestination(
+                   origin.Resolve("/side-panel/thread?session=one"))
+                   .is_valid());
 }
 #endif
 
