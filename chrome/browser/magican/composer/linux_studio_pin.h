@@ -10,9 +10,14 @@
 #include <optional>
 #include <string_view>
 
+#include "base/functional/callback_forward.h"
+#include "base/values.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
 class BrowserWindowInterface;
+namespace content {
+class RenderFrameHost;
+}
 
 namespace magican::composer {
 
@@ -30,14 +35,22 @@ std::optional<LinuxStudioAdmission> ReadLinuxStudioAdmission();
 bool VerifyLinuxStudioProject(const LinuxStudioAdmission& admission,
                               const startup::Scope& scope,
                               std::string_view project,
-                              std::string_view task);
+                              std::string_view task,
+                              bool show_preview);
 
 // UI-only, after a successful verified read and a fresh document/scope check.
 bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         const LinuxStudioAdmission& admission,
                         const startup::Scope& scope,
                         std::string_view project,
-                        std::string_view task);
+                        std::string_view task,
+                        bool show_preview);
+
+// Dispatch only from the native Studio settings document. A current pinned
+// project is required before the worker can issue a revalidated frame.
+void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
+                            std::string project,
+                            base::OnceCallback<void(base::DictValue)> reply);
 
 }  // namespace magican::composer
 
