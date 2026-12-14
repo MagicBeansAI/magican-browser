@@ -403,7 +403,7 @@ class ProfileMenuViewBrowserTest : public ProfileMenuViewTestBase,
 };
 
 #if BUILDFLAG(IS_MAC)
-class WorkspaceProfilePromoBrowserTest : public InProcessBrowserTest {
+class WorkspaceProfilePromoBrowserTest : public ProfileMenuViewBrowserTest {
  public:
   WorkspaceProfilePromoBrowserTest() {
     features_.InitAndEnableFeature(chrome::features::kMagicanWorkspaces);
@@ -434,7 +434,35 @@ IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
   EXPECT_EQ(nullptr, menu->GetProfileMenuViewBaseForTesting());
 }
-#endif
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
+                       PendingStockPromoOpensWorkspaceMenuAfterRestore) {
+  auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
+  ASSERT_TRUE(widget);
+  widget->Activate();
+  views::test::WaitForWidgetActive(widget, /*active=*/true);
+
+  auto* menu = ProfileMenuCoordinator::From(browser());
+  ASSERT_TRUE(menu);
+  batch_upload_test_helper().SetReturnDescriptionOnRequest(true);
+  menu->Show(/*is_source_accelerator=*/false, /*from_avatar_promo=*/true);
+  ASSERT_FALSE(menu->IsShowing());
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+
+  batch_upload_test_helper().FireReturnDescriptionRequest();
+  ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
+  EXPECT_EQ(nullptr, menu->GetProfileMenuViewBaseForTesting());
+}
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(ProfileMenuViewBrowserTest,
                        ProfileMenuDoesNotOutliveBrowser) {
