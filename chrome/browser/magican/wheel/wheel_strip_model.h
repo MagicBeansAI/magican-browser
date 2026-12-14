@@ -116,6 +116,17 @@ inline WheelStripCall CallFor(const WheelStripDecision& decision) {
   }
 }
 
+// Wheel and Capture share one row height. A hidden band adds nothing.
+// The arrival distance is motion on the stack. It is not extra page height.
+inline constexpr int kStatusStripRowDip = 42;
+inline constexpr int kStatusStripArrivalDip = 8;
+
+inline int StatusStripStackHeight(bool wheel_band, bool capture_band) {
+  const int bands =
+      static_cast<int>(wheel_band) + static_cast<int>(capture_band);
+  return bands * kStatusStripRowDip;
+}
+
 }  // namespace magican::wheel
 
 #endif  // CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STRIP_MODEL_H_

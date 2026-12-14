@@ -25,7 +25,7 @@ class LabelButton;
 namespace magican::wheel {
 
 inline constexpr int kWheelStripViewId = 90413015;
-inline constexpr int kWheelStripRowHeight = 42;
+inline constexpr int kWheelStripRowHeight = kStatusStripRowDip;
 
 // The one status.wheel strip. The chip stays the chip. This view paints the
 // decision from DecideWheelStrip and invokes the enabled action only.
@@ -75,6 +75,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   class PositionView;
   class WheelRow;
   class RecDot;
+  class CaptureStrip;
 
   void SetDecision(const WheelStripDecision& decision);
   void OnAction();
@@ -94,7 +95,7 @@ class WheelStripView : public views::View, public gfx::AnimationDelegate {
   std::optional<motion::Level> motion_level_;
   ActionCallback action_;
   raw_ptr<views::View> bands_ = nullptr;
-  raw_ptr<views::View> capture_row_ = nullptr;
+  raw_ptr<CaptureStrip> capture_row_ = nullptr;
   raw_ptr<RecDot> rec_dot_ = nullptr;
   raw_ptr<views::Label> capture_ = nullptr;
   raw_ptr<views::Label> capture_scope_ = nullptr;
