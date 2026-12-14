@@ -348,11 +348,9 @@ TEST(MagicanSidePanelCoordinatorTest, FormatsTheBindTicketMessage) {
             MagicanSidePanelCoordinator::BindTicketMessage(42, "", ""));
 }
 
-TEST(MagicanPanelDocumentPathTest, SelectsTheThreadDocumentWhenEnabled) {
-  EXPECT_EQ(std::string_view("/side-panel/thread"),
-            magican::MagicanPanelDocumentPath(true));
+TEST(MagicanPanelDocumentPathTest, AlwaysLoadsTheToolDocument) {
   EXPECT_EQ(std::string_view("/side-panel"),
-            magican::MagicanPanelDocumentPath(false));
+            magican::MagicanPanelDocumentPath());
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
@@ -454,64 +452,42 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
       origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
+TEST(MagicanSidePanelCoordinatorTest, RetiredThreadDocumentHasNoPanelTicket) {
   const GURL origin("http://localhost:5173");
   const GURL thread("http://localhost:5173/side-panel/thread?session=existing");
   const GURL request(
       "http://localhost:5173/side-panel/thread?session=existing"
       "#bind=42&gen=9&nonce=thread_9");
-  {
-    base::test::ScopedFeatureList phase3;
-    phase3.InitAndDisableFeature(chrome::features::kMagicanPhase3);
-    EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
-        origin, thread, std::nullopt, "tab=42&gen=9"));
-    EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-        origin, request));
-  }
-
   base::test::ScopedFeatureList phase3;
   phase3.InitAndEnableFeature(chrome::features::kMagicanPhase3);
-  // AU2.composer.77: with the Composer bar enabled (the default) the
-  // development origin is a floor host, and the floor panel refuses the
-  // Thread document. The parsing rules below still govern the remaining
-  // legacy host (the bar switched off).
+  // AU2.composer.77 and AU1.shell.R5: the development origin is a floor host
+  // while the Composer bar is enabled, and the native Thread document host is
+  // retired on every host.
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, thread, /*allow_offline_ui=*/true));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/%73ide-panel/thread"),
+      /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread?session=existing"),
       /*allow_offline_ui=*/true));
-  EXPECT_EQ(
-      GURL("http://localhost:5173/side-panel/thread?session=existing#tab=42&gen=9"),
-      MagicanSidePanelCoordinator::FragmentPushTarget(
-          origin, thread, std::nullopt, "tab=42&gen=9"));
-  const auto ticket =
-      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request);
-  ASSERT_TRUE(ticket);
-  EXPECT_EQ(42, ticket->tab_id);
-  EXPECT_EQ(9u, ticket->generation);
-  EXPECT_EQ("thread_9", ticket->nonce);
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      GURL("http://127.0.0.1:3002"), request));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, origin.Resolve("/thread#bind=42&gen=9&nonce=thread_9")));
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ParseBindTicketRequest(
-      origin, GURL("http://localhost:5173/loom#bind=42&gen=9&nonce=thread_9")));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      origin, thread, std::nullopt, "tab=42&gen=9"));
+  EXPECT_FALSE(
+      MagicanSidePanelCoordinator::ParseBindTicketRequest(origin, request));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteSurvivesWithTheBarOff) {
-  // With the Composer bar switched off the development origin is a legacy
-  // host again: it keeps the Thread document and its bind-ticket route, the
-  // same fallback the packaged origin uses.
+TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteStaysRetiredWithTheBarOff) {
+  // Even with the Composer bar switched off, the native Thread document host
+  // is retired (AU1.shell.R5); only the tool document keeps bind tickets.
   base::test::ScopedFeatureList bar_off;
   bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   const GURL origin("http://localhost:5173");
   const GURL thread = origin.Resolve("/side-panel/thread?session=existing");
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, thread, /*allow_offline_ui=*/true));
-  EXPECT_EQ(GURL("http://localhost:5173/side-panel/thread?session=existing"
-                 "#tab=42&gen=9"),
-            MagicanSidePanelCoordinator::FragmentPushTarget(
-                origin, thread, std::nullopt, "tab=42&gen=9"));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::FragmentPushTarget(
+      origin, thread, std::nullopt, "tab=42&gen=9"));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread?session=existing"),
       /*allow_offline_ui=*/true));

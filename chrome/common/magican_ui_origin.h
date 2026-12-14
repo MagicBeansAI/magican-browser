@@ -30,7 +30,7 @@ inline bool IsPackagedMagicanUiUrl(const GURL& url) {
 }
 
 // Packaged chat belongs to the Composer floor, leaving the side panel
-// available for tools.
+// available for tools. The native Thread panel document host is retired.
 inline bool PackagedMagicanFloorOwnsChat(const GURL& origin) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   return IsPackagedMagicanUiUrl(origin) &&
