@@ -112,9 +112,10 @@ the same frozen host as `window.magicanHost.join` and fires
 paired-offer fetch and require the page's sign-in set and profile id to match
 the stashed offer exactly; `submitCode` verifies the code over the device pipe
 and never stores or forwards it. `bookmarkSets` reads only the local
-workspace-profile mapping — a profile whose bookmark model has not loaded
-rejects the read (`bookmark_sets_unavailable`) instead of reporting "no
-bookmarks" — and `bookmarkChoice` reuses the staged bookmark
+workspace-profile mapping — a profile whose bookmark model has not loaded,
+or a mapped profile that failed to load, rejects the read
+(`bookmark_sets_unavailable`) instead of reporting "no bookmarks" — and
+`bookmarkChoice` reuses the staged bookmark
 merge. `bookmarkChoice` and `finish` are one confirmed join operation: the
 choice does not consume the transient activation, so the Join button's
 gesture settles the enrollment at `finish`. `finish` enrolls the target
@@ -127,8 +128,9 @@ bookmarks, tabs and passwords off until a code joins later. `finish` never
 reports `applied` without that settlement: a lost target profile replies
 `sync_unavailable`, a pending record that drifted from the staged join replies
 `wrong_sign_in_set`, an unreadable bookmark model replies
-`bookmark_sets_unavailable`, and a target still holding local bookmarks
-replies `bookmark_choice_required` — each retryable, none completion. Workspace listing
+`bookmark_sets_unavailable`, a target still holding local bookmarks
+replies `bookmark_choice_required`, and a resumed finish with no retained
+verified key replies `sync_unavailable` — each retryable, none completion. Workspace listing
 (`loadWorkspaces`) asks the engine for the principal's workspace rows
 (`GET /api/magician/v2/browser-sync/join-workspaces`) and fails closed until
 the engine serves them.

@@ -1892,8 +1892,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       size_t next,
       base::ListValue matches,
       Profile* target) {
-    const auto has_bookmarks =
-        target ? ProfileHasBookmarks(*target) : std::optional<bool>(false);
+    // A null target means the mapped profile failed to load: that is an
+    // unknown read, not an empty one, so it must not coerce to "no
+    // bookmarks".
+    const auto has_bookmarks = target ? ProfileHasBookmarks(*target)
+                                      : std::optional<bool>(std::nullopt);
     if (!has_bookmarks) {
       // The host cannot tell whether this set holds bookmarks: fail the read
       // (the JoinHost contract rejects an unknown answer) instead of letting
@@ -2288,14 +2291,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       chrome::AttemptRestart();
       return;
     }
+    // A resumed finish can reach here only with the enrolled route already
+    // active (a restart handled above). A retained verified key still
+    // installs and settles directly; without one the staged join cannot be
+    // proven settled (the resume pref cannot restore an in-memory key
+    // across a relaunch), so the finish must stay retryable instead of
+    // reporting applied.
     if (join_key) {
       InstallJoinFinishKey(std::move(callback_id), document,
                            target->GetWeakPtr(), scoped.pending.Clone(),
                            scoped.sync_id, *join_key, /*restart=*/false);
       return;
     }
-    ResolveJavascriptCallback(
-        callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
+    ReplyError(callback_id, "sync_unavailable",
+               "The join could not be verified. Reopen the sync offer and try "
+               "again.");
+    return;
   }
 
   void InstallJoinFinishKey(base::Value callback_id,
