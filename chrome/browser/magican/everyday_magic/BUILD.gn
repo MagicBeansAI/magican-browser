@@ -62,6 +62,7 @@ source_set("everyday_magic") {
     "//chrome/browser/magican/settings:core",
     "//chrome/browser/magican/startup",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui:browser_init_state",
     "//chrome/browser/ui/browser_window",
     "//chrome/common",
     "//components/input",
