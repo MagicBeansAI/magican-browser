@@ -36,9 +36,11 @@ constexpr TabCaptureState DeriveTabCaptureState(bool listening,
   return active_tab ? TabCaptureState::kOwnTab : TabCaptureState::kRecording;
 }
 
-// The scope copy shown on the capture strip for `state`. Microphone-only Ear
-// listening on the active tab must never claim "this tab's audio only";
-// that copy is reserved for an active tab-audio capture session.
+// The scope copy shown on the capture strip for `state`. Without an active
+// tab-audio session, the Ear helper observes page activity on the document
+// (select, linger, finish); that must never be labelled audio or microphone
+// capture. "this tab's audio only" is reserved for an active tab-audio
+// capture session.
 inline constexpr std::u16string_view TabCaptureScopeLabel(
     TabCaptureState state,
     bool tab_audio_capturing) {
@@ -49,10 +51,10 @@ inline constexpr std::u16string_view TabCaptureScopeLabel(
       return u"another tab";
     case TabCaptureState::kOwnTab:
       return tab_audio_capturing ? u"this tab's audio only"
-                                 : u"microphone on this tab";
+                                 : u"page activity on this tab";
     case TabCaptureState::kPaused:
       return tab_audio_capturing ? u"this tab's audio paused"
-                                 : u"microphone paused on this tab";
+                                 : u"page activity paused";
   }
   return u"";
 }

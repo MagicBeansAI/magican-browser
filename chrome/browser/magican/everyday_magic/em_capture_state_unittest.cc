@@ -25,19 +25,29 @@ TEST(EmCaptureStateTest, PauseWinsAndIsNotStopped) {
   EXPECT_EQ(DeriveTabCaptureState(true, true, false), TabCaptureState::kPaused);
 }
 
-TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromMicrophone) {
-  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kOwnTab,
+TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
+  const auto own_tab_page_observation =
+      DeriveTabCaptureState(/*listening=*/true, /*paused=*/false,
+                            /*active_tab=*/true);
+  ASSERT_EQ(own_tab_page_observation, TabCaptureState::kOwnTab);
+  EXPECT_EQ(TabCaptureScopeLabel(own_tab_page_observation,
                                  /*tab_audio_capturing=*/true),
             u"this tab's audio only");
-  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kOwnTab,
+  EXPECT_EQ(TabCaptureScopeLabel(own_tab_page_observation,
                                  /*tab_audio_capturing=*/false),
-            u"microphone on this tab");
-  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kPaused,
+            u"page activity on this tab");
+
+  const auto paused_page_observation =
+      DeriveTabCaptureState(/*listening=*/false, /*paused=*/true,
+                            /*active_tab=*/true);
+  ASSERT_EQ(paused_page_observation, TabCaptureState::kPaused);
+  EXPECT_EQ(TabCaptureScopeLabel(paused_page_observation,
                                  /*tab_audio_capturing=*/true),
             u"this tab's audio paused");
-  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kPaused,
+  EXPECT_EQ(TabCaptureScopeLabel(paused_page_observation,
                                  /*tab_audio_capturing=*/false),
-            u"microphone paused on this tab");
+            u"page activity paused");
+
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
                                  /*tab_audio_capturing=*/true),
             u"another tab");
