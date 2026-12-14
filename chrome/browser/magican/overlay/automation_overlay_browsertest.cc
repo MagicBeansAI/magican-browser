@@ -91,7 +91,10 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
       contents, embedded_test_server()->GetURL("/title1.html")));
   content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
   ASSERT_TRUE(content::ExecJs(contents, R"(
-    document.body.innerHTML = '<button style="position:fixed;left:15px;top:25px;width:70px;height:40px">Share</button>';
+    document.body.innerHTML = `
+      <button style="position:fixed;left:15px;top:25px;width:70px;height:40px">
+        <span aria-hidden="true">Ignored</span><span><b>Share</b></span>
+      </button>`;
   )"));
   base::test::TestFuture<std::optional<shell::DrawRect>> located;
   shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
