@@ -20,12 +20,15 @@ namespace magican::menus {
 // "secure" with no field text, title, or page and frame location. Any
 // other failure, while the frame is still the same document, posts
 // admission-failed with no field text. A gone frame sends nothing. Ask
-// does not open Thread.
+// does not open Thread. Where the packaged floor owns chat the Ask routes
+// to the Composer floor through the Thread Ask capture instead; the
+// panel path below runs only on explicit legacy hosts.
 void RunAskFromMenu(MenuClick click,
                     content::GlobalRenderFrameHostId frame,
                     bool open_menu = false);
 
 // "Ask Magican about this page" (contextual_assist_menu.js:163-193).
+// Same floor routing as RunAskFromMenu.
 void RunAskAboutPage(MenuClick click, bool open_menu = false);
 
 // A writing item. `action_id` is the catalog id. The payload carries
