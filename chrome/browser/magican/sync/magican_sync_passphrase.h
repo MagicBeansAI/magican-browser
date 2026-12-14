@@ -11,6 +11,7 @@
 
 #include "base/functional/callback_forward.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
+#include "components/sync/base/passphrase_enums.h"
 
 class Profile;
 
@@ -35,6 +36,19 @@ namespace magican::sync {
 //
 // BuildSyncService attaches it after the service is initialised. UI thread.
 void AttachPassphraseGlue(Profile& profile, syncer::SyncService* service);
+
+// Whether the initialized transport for the staged identity confirms the
+// owed fresh-set apply, so kFreshSetApplyPendingPref may be dropped.
+// `passphrase_type` and `passphrase_required` are the service's current
+// reports and `engine_initialized` its initialized state. While the engine
+// initializes, GetPassphraseType() still reads the cached preference and
+// IsPassphraseRequired() is false (kUnknownDuringInitialization), so a
+// cached custom passphrase type looks decrypted before the current engine
+// has confirmed anything; only an initialized engine counts.
+bool FreshSetApplyConfirmed(
+    std::optional<syncer::PassphraseType> passphrase_type,
+    bool passphrase_required,
+    bool engine_initialized);
 
 // For the sync page (slice F4). All UI thread; the Keychain work is
 // asynchronous.

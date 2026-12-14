@@ -163,6 +163,7 @@ try {
 
 const syncStatus = document.querySelector('#sync-status');
 const syncFreshSet = document.querySelector('#sync-fresh-set');
+const syncFreshSetAction = document.querySelector('#sync-fresh-set-action');
 const syncFreshSetDismiss = document.querySelector('#sync-fresh-set-dismiss');
 const syncPending = document.querySelector('#sync-pending');
 const syncRelaunch = document.querySelector('#sync-relaunch');
@@ -331,8 +332,29 @@ async function refreshSync() {
     newProfileRelaunchPending = reply.new_profile_relaunch_pending === true;
   }
   paintRelaunch(reply.pending_relaunch);
-  syncFreshSet.hidden = reply.fresh_set_apply_pending !== true;
-  syncFreshSetDismiss.hidden = reply.fresh_set_apply_pending !== true;
+  // The signed-out prompt stays (design profile.html §AU1.profile.PR48);
+  // only the next owed recovery action is offered, from facts already in
+  // this reply: `role` reports whether this Mac holds the sync profile's
+  // key, and `pending_relaunch` whether the staged identity still owes a
+  // relaunch. Key setup (making or joining a code) is distinct from signing
+  // in to sites.
+  const freshSetPending = reply.fresh_set_apply_pending === true;
+  syncFreshSet.hidden = !freshSetPending;
+  syncFreshSetDismiss.hidden = !freshSetPending;
+  syncFreshSetAction.hidden = true;
+  if (freshSetPending) {
+    if (reply.role === '') {
+      syncFreshSetAction.textContent =
+          'Next: make or join a sync code below to finish signing in.';
+      syncFreshSetAction.hidden = false;
+    } else if (reply.pending_relaunch) {
+      syncFreshSetAction.textContent =
+          'Next: relaunch Magican to finish applying.';
+      syncFreshSetAction.hidden = false;
+    }
+    // Key present and the relaunch already applied: nothing left to ask;
+    // the passphrase glue drops the pref once it confirms the apply.
+  }
   syncRouteLocal.checked = reply.route === 'local';
   syncRoutePipe.checked = reply.route === 'pipe';
   syncRouteLocal.disabled = reply.on || !reply.local_available;
@@ -624,6 +646,7 @@ syncFreshSetDismiss.addEventListener('click', async () => {
       throw new Error(reply.error);
     }
     syncFreshSet.hidden = true;
+    syncFreshSetAction.hidden = true;
     syncFreshSetDismiss.hidden = true;
   } catch (error) {
     showSyncError(error.message);
