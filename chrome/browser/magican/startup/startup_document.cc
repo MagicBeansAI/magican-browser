@@ -654,7 +654,9 @@ void FeedFirstDocument::OpenFloorDraft(const std::string& text,
   // The same page admission as FocusComposerBar, plus the words check and a
   // live gesture. The registered Composer resolves the floor window (origin,
   // active normal window, active tab, regular profile), consumes the gesture
-  // and fills the draft; it never sends.
+  // and fills the draft; it never sends. Where the draft lease cannot be
+  // granted (Linux, see MagicanFloorDraftAdvertised) the composer registers
+  // no resolver, so a stray call is refused here.
   auto resolver = GetFloorDraftResolver();
   if (!packaged || !document.visible || !frame.IsActive() ||
       !frame.IsInPrimaryMainFrame() ||

@@ -411,11 +411,19 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   // focus ("Start in the bar"). The Mac /vibe studio binding below replaces
   // this on that one page with its draft-aware studio focus.
   // The draft-bearing /chat link hands its words to the same floor
-  // (openFloorDraft); the browser admits the same pages as focusBar.
+  // (openFloorDraft); the browser admits the same pages as focusBar. It is
+  // published only where the draft lease can be granted (Mac): on Linux the
+  // live authority always refuses a page source, so the method is absent and
+  // the page keeps the words.
   if (!SetProperty(context, host_object, "focusBar", focus_composer_bar) ||
-      !SetProperty(context, host_object, "openFloorDraft", open_floor_draft) ||
       !SetProperty(context, host_object, "focusRunBar", focus_run_bar)) {
     return false;
+  }
+  if constexpr (chrome::MagicanFloorDraftAdvertised()) {
+    if (!SetProperty(context, host_object, "openFloorDraft",
+                     open_floor_draft)) {
+      return false;
+    }
   }
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());

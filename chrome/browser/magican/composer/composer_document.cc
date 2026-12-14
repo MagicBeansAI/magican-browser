@@ -3528,7 +3528,13 @@ void ComposerDocument::BeginFloorPageDraft(
     FeedStarter starter,
     base::OnceCallback<void(bool)> reply) {
   // A page draft is always a drafted starter (never blank, never a Loom
-  // conversation) and always consumes the page's gesture.
+  // conversation) and always consumes the page's gesture. It passes no
+  // capture, so on Linux LiveFeedAuthority refuses it at offer and at
+  // acknowledgement; openFloorDraft is therefore not advertised there.
+  static_assert(!chrome::MagicanFloorLeaseAdmitsPageSource(
+                    chrome::MagicanFloorPlatform::kLinux) &&
+                !chrome::MagicanFloorDraftAdvertised(
+                    chrome::MagicanFloorPlatform::kLinux));
   BeginFloorConversationInternal(source, std::string(), std::string(),
                                  std::move(starter), /*blank_starter=*/false,
                                  /*consume_activation=*/true,
@@ -5653,7 +5659,12 @@ bool FocusComposerBarFromPage(content::RenderFrameHost& source) {
 [[maybe_unused]] const bool kFloorFocusResolverForStartup = [] {
   startup::SetFloorBarFocusResolver(
       base::BindRepeating(&FocusComposerBarFromPage));
-  startup::SetFloorDraftResolver(base::BindRepeating(&OpenFloorDraft));
+  // The page draft runs BeginFloorPageDraft, which passes no capture, so
+  // LiveFeedAuthority never admits the Linux profile grant for it. Register
+  // it only where that lease can be granted (Mac).
+  if constexpr (chrome::MagicanFloorDraftAdvertised()) {
+    startup::SetFloorDraftResolver(base::BindRepeating(&OpenFloorDraft));
+  }
   startup::SetRunBarFocusResolver(base::BindRepeating(
       [](content::RenderFrameHost& source, chrome::mojom::RunBarMode mode,
          base::OnceCallback<void(bool)> reply) {

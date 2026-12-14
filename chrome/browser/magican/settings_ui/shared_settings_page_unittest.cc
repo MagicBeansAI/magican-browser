@@ -275,6 +275,30 @@ TEST(SharedSettingsPageUrlTest, FloorDraftCarriesOnlyBoundedWords) {
   EXPECT_FALSE(chrome::IsMagicanFloorDraftText("bad \xFF byte"));
 }
 
+TEST(SharedSettingsPageUrlTest, FloorDraftAdvertisedOnlyWhereLeaseGrants) {
+  // AU1.shell.F7 (openFloorDraft): the page draft rides the Feed-draft lease
+  // with no browser-chrome capture. Linux admits its verified profile grant
+  // only to native callers, so the lease always refuses a page there and the
+  // method must not be advertised. Each platform is named, so this Mac test
+  // binary checks the Linux answer too.
+  using chrome::MagicanFloorPlatform;
+  for (const auto platform :
+       {MagicanFloorPlatform::kMac, MagicanFloorPlatform::kLinux,
+        MagicanFloorPlatform::kOther}) {
+    EXPECT_FALSE(chrome::MagicanFloorDraftAdvertised(platform) &&
+                 !chrome::MagicanFloorLeaseAdmitsPageSource(platform))
+        << static_cast<int>(platform);
+  }
+  EXPECT_TRUE(chrome::MagicanFloorDraftAdvertised(MagicanFloorPlatform::kMac));
+  EXPECT_FALSE(
+      chrome::MagicanFloorDraftAdvertised(MagicanFloorPlatform::kLinux));
+  EXPECT_FALSE(
+      chrome::MagicanFloorDraftAdvertised(MagicanFloorPlatform::kOther));
+  EXPECT_EQ(chrome::MagicanFloorDraftAdvertised(),
+            chrome::MagicanFloorDraftAdvertised(
+                chrome::kCurrentMagicanFloorPlatform));
+}
+
 TEST(SharedSettingsPageUrlTest, MissingEngineDoesNotBecomeThePackagedPage) {
   EXPECT_FALSE(SharedSettingsPageUrl(GURL()).is_valid());
 }
