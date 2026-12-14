@@ -18,6 +18,14 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_feed_first_url.h"
+#include "chrome/common/url_constants.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "url/origin.h"
+#endif
+
 namespace {
 
 bool IsMagicanScopeId(std::string_view id) {
@@ -167,6 +175,33 @@ bool BrowserInitState::CanReuseMagicanWorkspaceTabs(
   return source_identity &&
          source_identity ==
              candidate_state->magican_workspace_restore_identity();
+}
+
+// static
+bool BrowserInitState::CanTransferMagicanAppTab(
+    const BrowserWindowInterface* source,
+    const BrowserWindowInterface* target,
+    const content::WebContents& contents) {
+#if BUILDFLAG(IS_MAC)
+  if (source && source == target) {
+    return true;
+  }
+  const auto& url = contents.GetLastCommittedURL();
+  const auto* frame = contents.GetPrimaryMainFrame();
+  if (!url.SchemeIs(chrome::kMagicanScheme) &&
+      !chrome::IsPackagedMagicanUiUrl(url) &&
+      (!frame || !chrome::IsPackagedMagicanUiUrl(
+                     frame->GetLastCommittedOrigin().GetURL()))) {
+    return true;
+  }
+  const auto* source_state = source ? From(source) : nullptr;
+  const auto* target_state = target ? From(target) : nullptr;
+  return source_state && !source_state->RequiresMagicanWorkspaceSession() &&
+         (!target ||
+          (target_state && !target_state->RequiresMagicanWorkspaceSession()));
+#else
+  return true;
+#endif
 }
 
 BrowserInitState::BrowserInitState(BrowserWindowCreateParams params,

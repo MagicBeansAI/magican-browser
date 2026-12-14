@@ -1632,6 +1632,12 @@ if (!is_android) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
     ]
+    if (is_mac) {
+      deps += [
+        "//chrome/common:magican_ui_origin",
+        "//content/public/browser",
+      ]
+    }
   }
 
   source_set("browser_tab_strip") {
