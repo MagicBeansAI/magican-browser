@@ -183,7 +183,13 @@ class MagicanPageMarksView : public views::View,
 #endif
     handoff_.Stop();
     outgoing_driver_.reset();
-    // An old agent target is never presented as the person's cursor.
+    // Keep the agent's last point only as a short-lived outgoing mark. The
+    // person's ring follows the real pointer, never this captured point.
+    const std::optional<gfx::PointF> yielding_agent =
+        previous == magican::wheel::WheelDriver::kMagican &&
+                snapshot.driver == magican::wheel::WheelDriver::kYou && target_
+            ? std::make_optional(CurrentPoint())
+            : std::nullopt;
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
     auto* contents = page_->web_contents();
@@ -193,9 +199,13 @@ class MagicanPageMarksView : public views::View,
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
     if (!duration.is_zero()) {
       outgoing_driver_ = previous;
+      retiring_agent_ = yielding_agent;
       handoff_.SetDuration(duration);
       magican::wheel::UseWheelHandoffClock(handoff_);
       handoff_.Start();
+      // The outgoing human ring still follows the real pointer during the
+      // reverse handoff, even though the agent is now the driver.
+      RefreshHumanMonitor();
       SchedulePaint();
     }
   }
@@ -269,6 +279,7 @@ class MagicanPageMarksView : public views::View,
     hide_.Stop();
     glide_.Stop();
     target_.reset();
+    retiring_agent_.reset();
     SchedulePaint();
   }
 
@@ -298,6 +309,7 @@ class MagicanPageMarksView : public views::View,
   }
 
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override {
+    if (!active) retiring_agent_.reset();
     RefreshHumanMonitor();
     SchedulePaint();
   }
@@ -308,20 +320,32 @@ class MagicanPageMarksView : public views::View,
   }
 
   void OnVisibilityChanged(content::Visibility visibility) override {
-    if (visibility != content::Visibility::VISIBLE) human_monitor_.reset();
-    else RefreshHumanMonitor();
+    if (visibility != content::Visibility::VISIBLE) {
+      human_monitor_.reset();
+      retiring_agent_.reset();
+    } else {
+      RefreshHumanMonitor();
+    }
     SchedulePaint();
   }
 
   void WebContentsDestroyed() override {
     human_monitor_.reset();
+    retiring_agent_.reset();
     SchedulePaint();
   }
 
   void OnEvent(const ui::Event& event) override { SchedulePaint(); }
 
+  bool TracksHumanPointer() const {
+    return wheel_driver_ == magican::wheel::WheelDriver::kYou ||
+           (wheel_driver_ == magican::wheel::WheelDriver::kMagican &&
+            handoff_.is_animating() &&
+            outgoing_driver_ == magican::wheel::WheelDriver::kYou);
+  }
+
   void RefreshHumanMonitor() {
-    const bool human = wheel_driver_ == magican::wheel::WheelDriver::kYou;
+    const bool human = TracksHumanPointer();
     auto* widget = GetWidget();
     auto* contents = page_->web_contents();
     if (!human || !widget || !widget->IsActive() || !IsDrawn() ||
@@ -344,19 +368,24 @@ class MagicanPageMarksView : public views::View,
                                      magican::motion::kDurHandoff).is_zero()) {
       handoff_.Stop();
       outgoing_driver_.reset();
+      retiring_agent_.reset();
+      RefreshHumanMonitor();
     }
     SchedulePaint();
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
-    if (animation == &handoff_) outgoing_driver_.reset();
+    if (animation == &handoff_) {
+      outgoing_driver_.reset();
+      retiring_agent_.reset();
+      RefreshHumanMonitor();
+    }
     SchedulePaint();
   }
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
     auto* contents = page_->web_contents();
-    if (wheel_driver_ != magican::wheel::WheelDriver::kYou ||
-        !IsDrawn() || !contents ||
+    if (!TracksHumanPointer() || !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE ||
         !GetWidget() || !GetWidget()->IsActive() || !display::Screen::Get())
       return;
@@ -385,9 +414,42 @@ class MagicanPageMarksView : public views::View,
     canvas->DrawCircle(center, radius, ring);
   }
 
+  void PaintYieldingAgent(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
+    auto* contents = page_->web_contents();
+    if (!retiring_agent_ || !handoff_.is_animating() ||
+        wheel_driver_ != magican::wheel::WheelDriver::kYou || !IsDrawn() ||
+        !contents || contents != web_contents() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        !GetWidget() || !GetWidget()->IsActive()) {
+      return;
+    }
+    const gfx::PointF point = *retiring_agent_;
+    constexpr float kWidth = 18.f;
+    const float progress = static_cast<float>(
+        magican::motion::EaseSettle(handoff_.GetCurrentValue()));
+    const float remaining = kWidth * (1.f - progress);
+    gfx::ScopedCanvas clip(canvas);
+    const float left = base::i18n::IsRTL()
+                           ? point.x()
+                           : point.x() + kWidth - remaining;
+    canvas->ClipRect(gfx::RectF(left, point.y() - 1.f, remaining, 19.f));
+    SkPathBuilder pointer;
+    pointer.moveTo(point.x(), point.y())
+        .lineTo(point.x() + 5.f, point.y() + 16.f)
+        .lineTo(point.x() + 9.f, point.y() + 10.f)
+        .lineTo(point.x() + 16.f, point.y() + 8.f)
+        .close();
+    cc::PaintFlags paint;
+    paint.setAntiAlias(true);
+    paint.setStyle(cc::PaintFlags::kFill_Style);
+    paint.setColor(colors.GetColor(kColorMagicanDriverAgent));
+    canvas->DrawPath(pointer.detach(), paint);
+  }
+
   void OnPaint(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
     if (!colors) return;
+    PaintYieldingAgent(canvas, *colors);
     PaintHumanHandoff(canvas, *colors);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     PaintTutorCoach(canvas, *colors);
@@ -586,6 +648,8 @@ class MagicanPageMarksView : public views::View,
   const raw_ref<ContentsWebView> page_;
   const raw_ptr<const PrefService> prefs_;
   std::optional<gfx::PointF> target_;
+  // Only paints during an active agent-to-person handoff; never an input target.
+  std::optional<gfx::PointF> retiring_agent_;
   gfx::PointF from_;
   gfx::RectF spotlight_;
   magican::mojom::OverlayEffectPhase phase_ =
