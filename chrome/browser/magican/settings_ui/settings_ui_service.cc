@@ -3482,6 +3482,7 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     if (*command == Command::kGetHotkeyMapping) {
       auto mapping = supervisor->GetGestureMapping();
       shell::AddComposerShortcutMapping(mapping);
+      shell::AddVoiceChordMapping(mapping);
       Finish(
           false, std::move(reply),
           base::DictValue().Set("ok", true).Set("mapping", std::move(mapping)));

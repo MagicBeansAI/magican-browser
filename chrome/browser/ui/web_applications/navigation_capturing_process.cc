@@ -21,6 +21,7 @@
 #include "base/types/optional_util.h"
 #include "base/types/pass_key.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -54,6 +55,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_features.h"
 #include "third_party/blink/public/mojom/manifest/display_mode.mojom-shared.h"
+#include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "url/gurl.h"
@@ -139,7 +141,7 @@ BrowserWindowInterface* CreateWebAppWindowFromNavigationParams(
   return created_browser;
 }
 
-void ReparentToAppBrowser(content::WebContents* old_web_contents,
+bool ReparentToAppBrowser(content::WebContents* old_web_contents,
                           const webapps::AppId& app_id,
                           blink::mojom::DisplayMode target_display_mode,
                           const GURL& target_url) {
@@ -167,7 +169,12 @@ void ReparentToAppBrowser(content::WebContents* old_web_contents,
       target_browser = nullptr;
     }
   }
-  if (!target_browser) {
+  const bool create_window = !target_browser;
+  if (create_window) {
+    if (!BrowserInitState::CanTransferMagicanAppTab(main_browser, nullptr,
+                                                    *old_web_contents)) {
+      return false;
+    }
     target_browser = CreateWebAppWindowMaybeWithHomeTab(
         app_id,
         CreateParamsForApp(app_id, /*is_popup=*/false, /*trusted_source=*/true,
@@ -175,10 +182,16 @@ void ReparentToAppBrowser(content::WebContents* old_web_contents,
                            /*user_gesture=*/true));
   }
   CHECK(AppBrowserController::IsWebApp(target_browser));
-  ReparentWebContentsIntoBrowserImpl(main_browser, old_web_contents,
-                                     target_browser,
-                                     AppBrowserController::From(target_browser)
-                                         ->IsUrlInHomeTabScope(target_url));
+  if (ReparentWebContentsIntoBrowserImpl(
+          main_browser, old_web_contents, target_browser,
+          AppBrowserController::From(target_browser)
+              ->IsUrlInHomeTabScope(target_url))) {
+    return true;
+  }
+  if (create_window) {
+    target_browser->GetWindow()->Close();
+  }
+  return false;
 }
 
 BrowserWindowInterface* FindNormalBrowser(const Profile& profile) {
@@ -196,7 +209,7 @@ BrowserWindowInterface* FindNormalBrowser(const Profile& profile) {
   return normal_browser;
 }
 
-void ReparentWebContentsToTabbedBrowser(
+bool ReparentWebContentsToTabbedBrowser(
     content::WebContents* old_web_contents,
     WindowOpenDisposition disposition,
     BrowserWindowInterface* navigate_params_browser) {
@@ -220,15 +233,26 @@ void ReparentWebContentsToTabbedBrowser(
 
   // Create a new browser window if the navigation was triggered via a
   // shift-click, or if there are no open tabbed browser windows at the moment.
+  const bool create_window = disposition == WindowOpenDisposition::kNewWindow ||
+                             !existing_browser_window;
+  if (create_window && !BrowserInitState::CanTransferMagicanAppTab(
+                           source_browser, nullptr, *old_web_contents)) {
+    return false;
+  }
   BrowserWindowInterface* target_browser_window =
-      (disposition == WindowOpenDisposition::kNewWindow ||
-       !existing_browser_window)
+      create_window
           ? CreateBrowserWindow(BrowserWindowCreateParams(
                 source_browser->GetProfile(), /*from_user_gesture=*/true))
           : existing_browser_window;
 
-  ReparentWebContentsIntoBrowserImpl(
-      source_browser, old_web_contents, target_browser_window);
+  if (ReparentWebContentsIntoBrowserImpl(source_browser, old_web_contents,
+                                         target_browser_window)) {
+    return true;
+  }
+  if (create_window) {
+    target_browser_window->GetWindow()->Close();
+  }
+  return false;
 }
 
 // Record the result of navigation capturing before redirection happens or a
@@ -259,9 +283,10 @@ ReparentIfPossibleOrInitiateIsolatedWebAppLaunch(
     provider.scheduler().LaunchApp(app_id, target_url, std::move(callback));
     return content::NavigationThrottle::CANCEL;
   } else {
-    ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
-                         target_url);
-    return content::NavigationThrottle::PROCEED;
+    return ReparentToAppBrowser(old_web_contents, app_id, target_display_mode,
+                                target_url)
+               ? content::NavigationThrottle::PROCEED
+               : content::NavigationThrottle::CANCEL_AND_IGNORE;
   }
 }
 
@@ -1233,9 +1258,12 @@ NavigationCapturingProcess::HandleRedirectImpl() {
       debug_data_.Set("!redirection_result", "Reparent, btab");
       redirection_result_ =
           NavigationCapturingRedirectionResult::kReparentBrowserTabToBrowserTab;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
+      if (!ReparentWebContentsToTabbedBrowser(
+              web_contents_for_navigation, disposition_,
+              navigation_params_browser_.get())) {
+        redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+        return {content::NavigationThrottle::CANCEL_AND_IGNORE, std::nullopt};
+      }
     } else {
       debug_data_.Set("!redirection_result", "Noop1");
       redirection_result_ = NavigationCapturingRedirectionResult::kSameContext;
@@ -1266,9 +1294,12 @@ NavigationCapturingProcess::HandleRedirectImpl() {
       debug_data_.Set("!redirection_result", "app to btab");
       redirection_result_ =
           NavigationCapturingRedirectionResult::kReparentAppToBrowserTab;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
+      if (!ReparentWebContentsToTabbedBrowser(
+              web_contents_for_navigation, disposition_,
+              navigation_params_browser_.get())) {
+        redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+        return {content::NavigationThrottle::CANCEL_AND_IGNORE, std::nullopt};
+      }
       return {content::NavigationThrottle::PROCEED, *target_app_id};
     }
     debug_data_.Set("!redirection_result", "app to app");
@@ -1390,9 +1421,12 @@ NavigationCapturingProcess::HandleRedirectImpl() {
       debug_data_.Set("!redirection_result", "btab");
       redirection_result_ =
           NavigationCapturingRedirectionResult::kAppBrowserTabOpened;
-      ReparentWebContentsToTabbedBrowser(web_contents_for_navigation,
-                                         disposition_,
-                                         navigation_params_browser_.get());
+      if (!ReparentWebContentsToTabbedBrowser(
+              web_contents_for_navigation, disposition_,
+              navigation_params_browser_.get())) {
+        redirection_result_ = NavigationCapturingRedirectionResult::kNotHandled;
+        return {content::NavigationThrottle::CANCEL_AND_IGNORE, std::nullopt};
+      }
     }
     return {content::NavigationThrottle::PROCEED, *target_app_id};
   }

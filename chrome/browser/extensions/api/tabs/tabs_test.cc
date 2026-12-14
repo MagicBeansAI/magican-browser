@@ -119,6 +119,11 @@
 #include "ui/ozone/public/ozone_platform.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/common/magican_ui_origin.h"
+#endif
+
 #if !BUILDFLAG(IS_ANDROID)
 #include "chrome/browser/resource_coordinator/tab_lifecycle_unit_source.h"
 #include "chrome/browser/resource_coordinator/tab_manager.h"
@@ -571,6 +576,52 @@ IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
   // ... and it is incognito.
   EXPECT_TRUE(api_test_utils::GetBoolean(result, "incognito"));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(ExtensionTabsTest,
+                       PackagedTabMoveRespectsWorkspaceFence) {
+  auto* source_browser = browser_window_interface();
+  auto* source_tabs = GetTabListInterface();
+  auto* work = source_tabs->GetActiveTab()->GetContents();
+  const GURL work_url = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work");
+  ASSERT_TRUE(content::NavigateToURL(work, work_url));
+  ASSERT_EQ(work_url, work->GetLastCommittedURL());
+  const int tab_id = ExtensionTabUtil::GetTabId(work);
+
+  auto* target_browser = CreateBrowser(profile());
+  ASSERT_TRUE(target_browser);
+  ASSERT_TRUE(BrowserInitState::From(target_browser)
+                  ->RestoreImportedMagicanWorkspace(
+                      {"test-owner", "target-workspace", "personal",
+                       "2026-12-14T00:00:00Z"}));
+  const auto extension =
+      ExtensionBuilder("Tabs").AddAPIPermission("tabs").Build();
+  auto move = base::MakeRefCounted<TabsMoveFunction>();
+  move->set_extension(extension);
+  EXPECT_EQ(
+      tabs_constants::kWorkspaceTabMoveBlocked,
+      utils::RunFunctionAndReturnError(
+          move.get(),
+          base::StringPrintf(R"([%d, {"windowId": %d, "index": -1}])", tab_id,
+                             ExtensionTabUtil::GetWindowId(target_browser)),
+          profile()));
+  EXPECT_EQ(work, source_tabs->GetActiveTab()->GetContents());
+
+  ASSERT_TRUE(BrowserInitState::From(source_browser)
+                  ->RestoreImportedMagicanWorkspace(
+                      {"test-owner", "source-workspace", "personal",
+                       "2026-12-14T00:00:00Z"}));
+  const auto window_count = GlobalBrowserCollection::GetInstance()->GetSize();
+  auto create = base::MakeRefCounted<WindowsCreateFunction>();
+  create->set_extension(extension);
+  EXPECT_EQ(tabs_constants::kWorkspaceTabMoveBlocked,
+            utils::RunFunctionAndReturnError(
+                create.get(), base::StringPrintf(R"([{"tabId": %d}])", tab_id),
+                profile()));
+  EXPECT_EQ(window_count, GlobalBrowserCollection::GetInstance()->GetSize());
+  EXPECT_EQ(work, source_tabs->GetActiveTab()->GetContents());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(ExtensionTabsTest, QueryCurrentWindowTabs) {
   const size_t kExtraWindows = 3;

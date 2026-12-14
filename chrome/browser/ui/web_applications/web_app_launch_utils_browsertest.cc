@@ -9,7 +9,9 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/test/bind.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
@@ -28,6 +30,10 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/views/widget/any_widget_observer.h"
 #include "ui/views/widget/widget.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "chrome/common/magican_ui_origin.h"
+#endif
 
 namespace web_app {
 namespace {
@@ -106,7 +112,8 @@ IN_PROC_BROWSER_TEST_P(ReparentWebContentsTest, ReparentToAppAndBack) {
     web_app::AppBrowserController::From(app_browser)
         ->MaybeSetInitialUrlOnReparentTab();
   }
-  ReparentWebContentsIntoBrowserImpl(browser(), to_reparent, app_browser);
+  ASSERT_TRUE(
+      ReparentWebContentsIntoBrowserImpl(browser(), to_reparent, app_browser));
 
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
   EXPECT_EQ(1, app_browser->GetTabStripModel()->count());
@@ -137,7 +144,8 @@ IN_PROC_BROWSER_TEST_P(ReparentWebContentsTest, ReparentToAppAndBack) {
   // close.
   ui_test_utils::BrowserDestroyedObserver browser_destroyed_observer(
       app_browser);
-  ReparentWebContentsIntoBrowserImpl(app_browser, to_reparent, browser());
+  ASSERT_TRUE(
+      ReparentWebContentsIntoBrowserImpl(app_browser, to_reparent, browser()));
   browser_destroyed_observer.Wait();
   EXPECT_EQ(2, browser()->tab_strip_model()->count());
   EXPECT_EQ(browser()->tab_strip_model()->GetActiveWebContents(), to_reparent);
@@ -154,6 +162,47 @@ INSTANTIATE_TEST_SUITE_P(
     [](const testing::TestParamInfo<ReparentingUrl>& param_info) {
       return ToString(param_info.param);
     });
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(WebAppBrowserTestBase,
+                       PackagedDocumentCannotReparentAcrossWorkspaceFence) {
+  const GURL app_url =
+      embedded_https_test_server().GetURL("/web_apps/simple/index.html");
+  const webapps::AppId app_id =
+      InstallWebAppInNewTabAndClose(browser(), app_url);
+  auto* source_tabs = browser()->GetTabStripModel();
+  auto* work = source_tabs->GetActiveWebContents();
+  const GURL work_url = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/work");
+  ASSERT_TRUE(content::NavigateToURL(work, work_url));
+  ASSERT_EQ(work_url, work->GetLastCommittedURL());
+  const int original_count = source_tabs->count();
+
+  auto* app_browser =
+      CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
+          GenerateApplicationNameFromAppId(app_id),
+          /*trusted_source=*/true, gfx::Rect(), profile(),
+          /*user_gesture=*/true));
+  ASSERT_TRUE(app_browser);
+  ASSERT_TRUE(BrowserInitState::From(app_browser)
+                  ->RestoreImportedMagicanWorkspace(
+                      {"test-owner", "test-workspace", "personal",
+                       "2026-12-14T00:00:00Z"}));
+
+  EXPECT_FALSE(
+      ReparentWebContentsIntoBrowserImpl(browser(), work, app_browser));
+  EXPECT_EQ(work, source_tabs->GetActiveWebContents());
+  EXPECT_EQ(original_count, source_tabs->count());
+  EXPECT_TRUE(app_browser->GetTabStripModel()->empty());
+
+  ASSERT_TRUE(
+      BrowserInitState::From(browser())->RestoreImportedMagicanWorkspace(
+          {"test-owner", "source-workspace", "personal",
+           "2026-12-14T00:00:00Z"}));
+  EXPECT_EQ(nullptr, ReparentWebContentsIntoAppBrowser(work, app_id));
+  EXPECT_EQ(work, source_tabs->GetActiveWebContents());
+  EXPECT_EQ(original_count, source_tabs->count());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(WebAppBrowserTestBase,
                        ReparentWebContentsWindowClosedOnShow) {
