@@ -257,6 +257,7 @@ constexpr char kCreateBridge[] = R"js(
           invoke('setShortcutRecording', {recording}),
       getHotkeyMapping: () => invoke('getHotkeyMapping', {}),
       runVoiceRecordingTest: () => invoke('runVoiceRecordingTest', {}),
+      openDrawOverlay: () => invoke('openDrawOverlay', {}),
       openSharedSettings: section => openSettings('openSharedSettings', section),
       openThisMacSettings: section => openSettings('openThisMacSettings', section),
     });

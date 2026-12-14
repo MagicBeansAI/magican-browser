@@ -61,6 +61,7 @@
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/token_files.h"
+#include "chrome/browser/magican/menus/host_gateway_client.h"
 #include "chrome/browser/magican/runtime/container_create.h"
 #include "chrome/browser/magican/runtime/container_runtime.h"
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
@@ -180,6 +181,7 @@ enum class Command {
   kSetShortcutRecording,
   kGetHotkeyMapping,
   kRunVoiceRecordingTest,
+  kOpenDrawOverlay,
 };
 
 std::optional<Command> ParseCommand(std::string_view command) {
@@ -229,6 +231,7 @@ std::optional<Command> ParseCommand(std::string_view command) {
       {"setShortcutRecording", Command::kSetShortcutRecording},
       {"getHotkeyMapping", Command::kGetHotkeyMapping},
       {"runVoiceRecordingTest", Command::kRunVoiceRecordingTest},
+      {"openDrawOverlay", Command::kOpenDrawOverlay},
   };
   for (const auto& [name, value] : kCommands) {
     if (name == command) {
@@ -3526,6 +3529,18 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
       *surface == SettingsSurface::kLocalLogin &&
       chrome::IsPackagedMagicanUiUrl(caller_origin)) {
     StartPackagedLogin(frame, std::move(args), std::move(reply));
+    return;
+  }
+
+  if (*command == Command::kOpenDrawOverlay) {
+#if BUILDFLAG(IS_MAC)
+    // Best effort: this acknowledges the queued request, not presentation.
+    menus::PostDrawOverlayOpen();
+    Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+#else
+    Finish(false, std::move(reply),
+           SettingsUiError("Draw is not available on this computer"));
+#endif
     return;
   }
 
