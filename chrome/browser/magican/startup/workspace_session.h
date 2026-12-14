@@ -317,6 +317,13 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
 
+// Ask the current engine to exchange a pending Circle request for its fixed
+// viewer.
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body);
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
