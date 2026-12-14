@@ -765,8 +765,9 @@ void CreateWorkspaceWindow(
 // (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
 // the engine's current binding_target and the row's sign_in_binding must both
 // name this workspace's sign-in set (never a workspace generation, so every
-// window sharing the set agrees). StageFreshSetSync applies
-// through this Mac's local loopback route, so the chosen row must also list
+// window sharing the set agrees). When the authenticated roster already pins
+// a sync_profile_id, only that exact profile may resolve. StageFreshSetSync
+// applies through this Mac's local loopback route, so the chosen row must also list
 // "local" in its members — the membership ReadLocalSyncProfile verifies.
 // Zero or more than one match fails closed: an ambiguous or absent binding
 // is not a sync identity.
@@ -799,7 +800,8 @@ std::string ResolveFreshSetSyncProfile(
   for (const auto& value : *profiles) {
     const auto* profile = value.GetIfDict();
     const auto* id = profile ? profile->FindString("id") : nullptr;
-    if (!id || !binding_matches(profile->FindDict("sign_in_binding"))) {
+    if (!id || !binding_matches(profile->FindDict("sign_in_binding")) ||
+        (workspace.sync_profile_id && *id != *workspace.sync_profile_id)) {
       continue;
     }
     const auto* members = profile->FindList("members");
