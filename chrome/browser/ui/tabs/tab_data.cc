@@ -192,6 +192,9 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   tab_detached_subscription_ =
       tab_interface_->RegisterWillDetach(base::BindRepeating(
           &TabDataObserver::OnTabDetached, base::Unretained(this)));
+  tab_inserted_subscription_ =
+      tab_interface_->RegisterDidInsert(base::BindRepeating(
+          &TabDataObserver::OnTabInserted, base::Unretained(this)));
   TabResourceUsageTabHelper* const tab_resource_usage_tab_helper =
       TabResourceUsageTabHelper::From(tab_interface_);
   tab_resource_usage_subscription_ =
@@ -217,6 +220,9 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   group_changed_subscription_ =
       tab_interface_->RegisterGroupChanged(base::BindRepeating(
           &TabDataObserver::OnGroupChanged, base::Unretained(this)));
+  split_changed_subscription_ =
+      tab_interface_->RegisterSplitChanged(base::BindRepeating(
+          &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
   ownership_changed_subscription_ =
       tab_interface_->RegisterMagicanOwnershipChanged(base::BindRepeating(
           &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
@@ -324,8 +330,8 @@ void TabDataObserver::OnGroupChanged(
 }
 
 void TabDataObserver::UpdatePurposeLabelSoon() {
-  // The group-change callback runs inside the tab strip model's update, and
-  // AssignPurposeToTab stores the purpose after grouping the tab.
+  // Tab-strip events can run before the collection or contents is replaced.
+  // AssignPurposeToTab also stores the purpose after grouping the tab.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&TabDataObserver::UpdatePurposeLabel,
                                 weak_factory_.GetWeakPtr()));
@@ -362,6 +368,7 @@ void TabDataObserver::OnBlockedStateChanged(tabs::TabInterface* tab_interface,
 void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
                                      content::WebContents* old_web_contents,
                                      content::WebContents* new_web_contents) {
+  UpdatePurposeLabelSoon();
   const bool had_foreign_devtools = tab_data_.has_foreign_devtools;
   if (magican::wheel::IsWheelUiEnabled()) {
     ObserveForeignDevTools(new_web_contents);
@@ -390,17 +397,25 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     pinned_state_change_subscription_ = base::CallbackListSubscription();
     blocked_state_change_subscription_ = base::CallbackListSubscription();
     tab_detached_subscription_ = base::CallbackListSubscription();
+    tab_inserted_subscription_ = {};
     tab_resource_usage_subscription_ = base::CallbackListSubscription();
     wheel_observation_.reset();
     foreign_devtools_subscription_ = {};
     live_media_capture_subscription_ = {};
     ear_listening_subscription_ = {};
     group_changed_subscription_ = {};
+    split_changed_subscription_ = {};
     ownership_changed_subscription_ = {};
     teach_stage_purpose_subscription_ = {};
     weak_factory_.InvalidateWeakPtrs();
     tab_interface_ = nullptr;
+  } else {
+    UpdatePurposeLabelSoon();
   }
+}
+
+void TabDataObserver::OnTabInserted(tabs::TabInterface* tab_interface) {
+  UpdatePurposeLabelSoon();
 }
 
 void TabDataObserver::OnResourceUsageChanged(

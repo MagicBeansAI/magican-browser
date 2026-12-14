@@ -20,6 +20,11 @@ base::CallbackListSubscription TabInterface::RegisterMagicanOwnershipChanged(
   return {};
 }
 
+base::CallbackListSubscription TabInterface::RegisterSplitChanged(
+    base::RepeatingClosure callback) {
+  return {};
+}
+
 void TabInterface::DeleteSelf() {
   delete this;
 }

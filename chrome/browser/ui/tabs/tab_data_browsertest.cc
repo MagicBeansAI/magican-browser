@@ -6,13 +6,17 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/byte_size.h"
+#include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/run_loop.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/favicon/favicon_utils.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -48,6 +52,13 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/image/image_skia.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/purposes/tab_purposes.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
+#include "components/split_tabs/split_tab_id.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#endif
 
 namespace tabs {
 
@@ -411,6 +422,68 @@ IN_PROC_BROWSER_TEST_F(TabDataObserverBrowserTest, TabLifecycleManagement) {
   EXPECT_EQ(data_usage.tab_resource_usage->memory_usage(),
             base::ByteSize(1234));
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(TabDataObserverBrowserTest,
+                       TeachPurposeTracksTabStructureAndContents) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL(url::kAboutBlankURL),
+      WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  auto* strip = browser()->GetTabStripModel();
+  ASSERT_EQ(strip->count(), 2);
+  auto* stage = strip->GetActiveTab();
+  auto* peer = strip->GetTabAtIndex(1 - strip->active_index());
+  strip->SetMagicanTabOwnership(*stage, true);
+  strip->SetMagicanTabOwnership(*peer, true);
+
+  TabDataObserver observer(stage);
+  magican::purposes::RegisterTeachStageTab(
+      *stage->GetContents(),
+      {tab_groups::TabGroupPurposeKind::kLesson, "lesson",
+       std::string(64, 'a')},
+      base::BindRepeating(
+          [](base::WeakPtr<TabInterface> tab, SessionID owner) {
+            auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+            return window && window->GetSessionID() == owner;
+          },
+          stage->GetWeakPtr(), browser()->GetSessionID()));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(observer.tab_data().purpose_label,
+            magican::wheel::TabPurposeLabel::kTeach);
+
+  const auto split = strip->AddToNewSplit(
+      {strip->GetIndexOfTab(stage), strip->GetIndexOfTab(peer)},
+      split_tabs::SplitTabVisualData(),
+      split_tabs::SplitTabCreatedSource::kToolbarButton);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(observer.tab_data().purpose_label);
+  strip->RemoveSplit(split);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(observer.tab_data().purpose_label,
+            magican::wheel::TabPurposeLabel::kTeach);
+
+  auto* other = CreateBrowser(browser()->GetProfile())->GetTabStripModel();
+  auto detached = strip->DetachTabAtForInsertion(strip->GetIndexOfTab(stage));
+  other->InsertDetachedTabAt(other->count(), std::move(detached),
+                             AddTabTypes::ADD_NONE);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(observer.tab_data().purpose_label);
+  detached = other->DetachTabAtForInsertion(other->GetIndexOfTab(stage));
+  strip->InsertDetachedTabAt(strip->count(), std::move(detached),
+                             AddTabTypes::ADD_NONE);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_EQ(observer.tab_data().purpose_label,
+            magican::wheel::TabPurposeLabel::kTeach);
+
+  strip->DiscardWebContents(
+      stage->GetContents(),
+      content::WebContents::Create(
+          content::WebContents::CreateParams(browser()->GetProfile())));
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(observer.tab_data().purpose_label);
+}
+#endif
 
 IN_PROC_BROWSER_TEST_F(TabDataObserverBrowserTest,
                        CollaborationMessagingTabDataInvalidatedOnTabClosure) {
