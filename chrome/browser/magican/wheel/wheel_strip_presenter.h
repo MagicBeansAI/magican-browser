@@ -48,7 +48,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   void OnToolbarLaidOut();
   void SetCaptureStatus(std::u16string status,
                         std::u16string scope,
-                        bool audio_recording);
+                        WheelEarCapture ear);
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop,
@@ -79,7 +79,7 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   std::optional<automation::TabKey> capture_tab_;
   std::u16string capture_status_;
   std::u16string capture_scope_;
-  bool audio_recording_ = false;
+  WheelEarCapture ear_capture_ = WheelEarCapture::kPageActivity;
   bool capture_paused_ = false;
   base::RepeatingClosure capture_toggle_;
   base::RepeatingClosure capture_stop_;

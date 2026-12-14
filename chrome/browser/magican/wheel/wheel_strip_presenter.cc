@@ -144,19 +144,19 @@ void WheelStripPresenter::OnWheelChanged() {
 
 void WheelStripPresenter::SetCaptureStatus(std::u16string status,
                                            std::u16string scope,
-                                           bool audio_recording) {
+                                           WheelEarCapture ear) {
   auto* tab = browser_ ? browser_->GetActiveTabInterface() : nullptr;
   const auto key = tab ? std::optional<automation::TabKey>(
                              tab->GetHandle().raw_value())
                        : std::nullopt;
   if (capture_tab_ == key && capture_status_ == status &&
-      capture_scope_ == scope && audio_recording_ == audio_recording) {
+      capture_scope_ == scope && ear_capture_ == ear) {
     return;
   }
   capture_tab_ = key;
   capture_status_ = std::move(status);
   capture_scope_ = std::move(scope);
-  audio_recording_ = audio_recording;
+  ear_capture_ = ear;
   Refresh();
 }
 
@@ -291,13 +291,14 @@ void WheelStripPresenter::Refresh() {
     const Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
     strip->SetMotionLevel(
         motion::MotionLevelFor(profile ? profile->GetPrefs() : nullptr));
-    if (live_capture) {
+    const bool current_ear = tab_key_ && tab_key_ == capture_tab_;
+    if (ShowsBrowserSharing(live_capture, current_ear, ear_capture_)) {
       strip->SetBands(decision_, u"This tab · Capturing",
                       u"Live audio, camera or screen sharing", true);
       strip->SetCaptureControls(false, {}, {});
-    } else if (tab_key_ && tab_key_ == capture_tab_) {
+    } else if (current_ear) {
       strip->SetBands(decision_, capture_status_, capture_scope_,
-                      audio_recording_);
+                      ear_capture_ == WheelEarCapture::kRecordingAudio);
       strip->SetCaptureControlsWithLabel(
           capture_paused_, capture_toggle_, capture_stop_,
           capture_toggle_label_, capture_stop_label_, capture_open_notes_,

@@ -762,10 +762,15 @@ views::View* ToolbarView::wheel_strip_view() const {
 
 void ToolbarView::SetWheelCaptureStatus(std::u16string status,
                                         std::u16string scope,
+                                        bool has_tab_audio,
                                         bool audio_recording) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope),
-                                   audio_recording);
+    using Ear = magican::wheel::WheelEarCapture;
+    Ear ear = Ear::kPageActivity;
+    if (has_tab_audio) {
+      ear = audio_recording ? Ear::kRecordingAudio : Ear::kPausedAudio;
+    }
+    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope), ear);
   }
 }
 
@@ -791,8 +796,9 @@ void ToolbarView::SetWheelCaptureDisclosure(
     base::RepeatingClosure confirm,
     base::RepeatingClosure cancel) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope),
-                                   /*audio_recording=*/false);
+    wheel_strip_->SetCaptureStatus(
+        std::move(status), std::move(scope),
+        magican::wheel::WheelEarCapture::kDisclosure);
     wheel_strip_->SetCaptureControls(false, std::move(confirm),
                                      std::move(cancel), {}, u"Start listening",
                                      u"Cancel");

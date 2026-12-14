@@ -139,6 +139,7 @@ class ToolbarView : public views::AccessiblePaneView,
   views::View* wheel_strip_view() const;
   void SetWheelCaptureStatus(std::u16string status,
                              std::u16string scope,
+                             bool has_tab_audio,
                              bool audio_recording);
   void SetWheelCaptureControls(bool paused,
                                base::RepeatingClosure toggle,

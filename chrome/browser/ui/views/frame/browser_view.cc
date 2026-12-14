@@ -4368,9 +4368,9 @@ void BrowserView::UpdateNotifiersCapture() {
 #endif
     toolbar_->SetWheelCaptureControls(paused, std::move(toggle),
                                       std::move(stop), std::move(open_notes));
-    toolbar_->SetWheelCaptureStatus(std::move(capture_status),
-                                    std::move(capture_scope),
-                                    capture.audio_recording());
+    toolbar_->SetWheelCaptureStatus(
+        std::move(capture_status), std::move(capture_scope),
+        capture.has_audio(), capture.audio_recording());
   }
   if (!service) {
     notifiers_->SetEarListening(false);

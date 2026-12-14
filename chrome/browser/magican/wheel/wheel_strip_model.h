@@ -86,6 +86,22 @@ struct WheelStripDecision {
 // The provider is required for Wheel and submission guard controls.
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input);
 
+enum class WheelEarCapture {
+  kPageActivity,
+  kDisclosure,
+  kRecordingAudio,
+  kPausedAudio,
+};
+
+// Chromium still shows its sharing indicators. This band gives the Ear
+// disclosure and exact recorder controls priority over generic sharing copy.
+inline bool ShowsBrowserSharing(bool live_media_capture,
+                                bool current_ear,
+                                WheelEarCapture ear) {
+  return live_media_capture &&
+         (!current_ear || ear == WheelEarCapture::kPageActivity);
+}
+
 // A visible Wheel row arriving at needs-you settles once even when its row
 // count does not change. Newly visible rows use the ordinary row arrival.
 inline bool ExistingWheelRowEntersNeedsYou(bool was_visible,
