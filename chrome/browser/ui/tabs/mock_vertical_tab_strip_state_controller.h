@@ -36,6 +36,7 @@ class MockVerticalTabStripStateController
   MOCK_METHOD(void, SetCompanionRailCollapsed, (bool), (override));
   MOCK_METHOD(void, SetCompanionRailPinWidthShortfall, (int), (override));
   MOCK_METHOD(int, GetCompanionRailPinWidthShortfall, (), (const, override));
+  MOCK_METHOD(void, SetCompanionRailMaxWidth, (int), (override));
   MOCK_METHOD(bool, GetPreferredCollapsed, (), (const, override));
   MOCK_METHOD(int, GetUncollapsedWidth, (), (const, override));
   MOCK_METHOD(void, SetUncollapsedWidth, (int), (override));

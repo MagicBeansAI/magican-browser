@@ -16,10 +16,15 @@
 #include "base/scoped_observation.h"
 #include "chrome/browser/importer/importer_progress_observer.h"
 #include "chrome/browser/importer/profile_writer.h"
+#include "chrome/common/importer/profile_import.mojom-forward.h"
 #include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/user_data_importer/common/importer_data_types.h"
 #include "ui/gfx/native_ui_types.h"
+
+namespace os_crypt_async {
+class Encryptor;
+}
 
 class ChromiumImportSnapshotDir;
 class ChromiumPasswordImportSession;
@@ -66,6 +71,12 @@ class ExternalProcessImporterHost
   // close Firefox to continue) and the outcome is as if the user had canceled
   // the import operation.
   void set_headless() { headless_ = true; }
+
+  // Workspace sign-in retirement requires a complete copy. An earlier
+  // import watermark is not evidence that the target has its data.
+  void set_require_complete_chromium_copy() {
+    require_complete_chromium_copy_ = true;
+  }
   bool is_headless() const { return headless_; }
 
   void set_parent_window(gfx::NativeWindow parent_window) {
@@ -96,7 +107,7 @@ class ExternalProcessImporterHost
   void NotifyImportItemEnded(user_data_importer::ImportItem item);
   void NotifyImportItemFailed(user_data_importer::ImportItem item,
                               importer::ImportItemError error);
-  void NotifyImportEnded();
+  void NotifyImportEnded(bool complete = false);
 
  private:
   // ExternalProcessImporterHost deletes itself in OnImportEnded().
@@ -144,6 +155,10 @@ class ExternalProcessImporterHost
   void DropPasswordsUnlessSessionBound();
 
   void OnSnapshotDirCreated(std::unique_ptr<ChromiumImportSnapshotDir> dir);
+  void ReadWorkspaceBookmarks(
+      scoped_refptr<os_crypt_async::Encryptor> encryptor);
+  void OnWorkspaceBookmarksRead(
+      chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks);
 
   // True if UI is not to be shown.
   bool headless_;
@@ -184,6 +199,9 @@ class ExternalProcessImporterHost
 
   // Bitmask of items to be imported (see user_data_importer::ImportItem enum).
   uint16_t items_;
+
+  bool require_complete_chromium_copy_ = false;
+  chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_workspace_bookmarks_;
 
   // Chromium-family sources: the consented password session, if any.
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;

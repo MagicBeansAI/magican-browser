@@ -276,7 +276,11 @@ void WheelStripPresenter::Refresh() {
                       u"Live audio, camera or screen sharing", true);
       strip->SetCaptureControls(false, {}, {});
     } else if (tab_key_ && tab_key_ == capture_tab_) {
-      strip->SetBands(decision_, capture_status_, capture_scope_, false);
+      // The Ear's Listening row is a live capture like any other: its dot
+      // shows whenever the copy is present and the Ear is not paused, and
+      // it clears on stop with the row itself.
+      const bool ear_live = !capture_paused_ && !capture_status_.empty();
+      strip->SetBands(decision_, capture_status_, capture_scope_, ear_live);
       strip->SetCaptureControls(capture_paused_, capture_toggle_, capture_stop_);
     } else {
       strip->SetBands(decision_, {}, {}, false);

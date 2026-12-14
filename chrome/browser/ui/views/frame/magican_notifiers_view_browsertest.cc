@@ -176,7 +176,11 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   ASSERT_TRUE(ordinary_tab);
   ASSERT_TRUE(ordinary_tab->GetPrimaryMainFrame());
   overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
-      [&attention](bool active) { attention.push_back(active); }));
+      [&attention](bool active,
+                   const magican::startup::WorkspaceWindowSession* session) {
+        EXPECT_FALSE(session);
+        attention.push_back(active);
+      }));
 
   const auto revision = overlay.revision();
   EXPECT_FALSE(overlay.SetRunsAttention(*ordinary_tab->GetPrimaryMainFrame(),
@@ -208,7 +212,11 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
   auto* contents = overlay.GetWebContents();
   ASSERT_TRUE(content::WaitForLoadStop(contents));
   overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
-      [&attention](bool active) { attention.push_back(active); }));
+      [&attention](bool active,
+                   const magican::startup::WorkspaceWindowSession* session) {
+        EXPECT_FALSE(session);
+        attention.push_back(active);
+      }));
   const auto revision = overlay.revision();
 
   EXPECT_EQ(true,

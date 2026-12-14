@@ -886,12 +886,19 @@ void VerticalTabStripRegionView::OnResize(int resize_amount,
        state_controller_->GetCompanionRailPinWidthShortfall() > 0);
   new_state.uncollapsed_width = target_collapse_state_.uncollapsed_width;
   if (!new_state.collapsed) {
-    new_state.uncollapsed_width =
-        std::clamp(proposed_width, tabs::kVerticalTabStripUncollapsedMinWidth,
-                   tabs::kVerticalTabStripUncollapsedMaxWidth);
-    if (std::abs(new_state.uncollapsed_width -
+    const int companion_max = state_controller_->GetCompanionRailMaxWidth();
+    const int max_width =
+        companion_max > 0
+            ? std::min(tabs::kVerticalTabStripUncollapsedMaxWidth, companion_max)
+            : tabs::kVerticalTabStripUncollapsedMaxWidth;
+    new_state.uncollapsed_width = std::clamp(
+        proposed_width,
+        std::min(tabs::kVerticalTabStripUncollapsedMinWidth, max_width),
+        max_width);
+    if (tabs::kVerticalTabStripDefaultUncollapsedWidth <= max_width &&
+        std::abs(new_state.uncollapsed_width -
                  tabs::kVerticalTabStripDefaultUncollapsedWidth) <
-        kSnapDistance) {
+            kSnapDistance) {
       new_state.uncollapsed_width =
           tabs::kVerticalTabStripDefaultUncollapsedWidth;
     }

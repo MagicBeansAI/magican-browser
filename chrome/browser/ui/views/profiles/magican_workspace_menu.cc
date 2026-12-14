@@ -480,6 +480,57 @@ void ReadCircle(MenuOwner owner,
   }
 }
 
+void FinishShare(MenuOwner owner,
+                 content::WeakDocumentPtr document,
+                 std::optional<WorkspaceRoster> roster,
+                 WorkspaceMenuReply reply,
+                 startup::WorkspaceSignInMigration migration) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
+      migration.status != 200) {
+    std::move(reply).Run(Failed("That sign-in change is no longer current."));
+    return;
+  }
+  MigrateWorkspaceSignIns(
+      *owner.window, std::move(*roster), std::move(migration),
+      base::BindOnce(
+          [](MenuOwner owner, WorkspaceMenuReply reply, bool migrated) {
+            if (migrated && owner.widget) {
+              owner.widget->Close();
+            }
+            std::move(reply).Run(migrated ? Success()
+                                          : Failed("The workspace data could not be moved."));
+          },
+          std::move(owner), std::move(reply)));
+}
+
+void StartShare(MenuOwner owner,
+                content::WeakDocumentPtr document,
+                std::string workspace_id,
+                std::string share_with,
+                std::string body,
+                WorkspaceMenuReply reply,
+                std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Workspace authorization is unavailable."));
+    return;
+  }
+  auto worker_roster = *roster;
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::ShareWorkspaceSignIns, std::move(worker_roster),
+                         std::move(workspace_id), std::move(share_with),
+                         std::move(body)),
+          base::BindOnce(&FinishShare, std::move(owner), document,
+                         std::move(*roster), std::move(task_reply)))) {
+    std::move(refused_reply)
+        .Run(Failed("The sign-in change could not start. Try again."));
+  }
+}
+
 void InvokeMenu(MenuOwner owner,
                 content::RenderFrameHost& frame,
                 std::string_view command,
@@ -660,6 +711,31 @@ void InvokeMenu(MenuOwner owner,
     ReadWorkspaceMenu(*window,
                       base::BindOnce(&Activate, std::move(owner), document, *id,
                                      std::string(), std::move(reply)));
+    return;
+  }
+  if (*action == "share") {
+    const auto* id = args.FindString("workspace");
+    const auto* share_with = args.FindString("share_with");
+    const auto* source_generation = args.FindString("expected_source_generation");
+    const auto* source_set = args.FindString("expected_source_set");
+    const auto* destination_generation =
+        args.FindString("expected_destination_generation");
+    const auto* destination_set = args.FindString("expected_destination_set");
+    if (!id || !share_with || !source_generation || !source_set ||
+        !destination_generation || !destination_set ||
+        args.FindBool("confirm_retire_own_set") != true || args.size() != 8) {
+      std::move(reply).Run(Failed("Confirm the exact sign-in change first."));
+      return;
+    }
+    auto body = args.Clone();
+    body.Remove("action");
+    body.Remove("workspace");
+    auto window = owner.window;
+    ReadWorkspaceMenu(*window,
+                      base::BindOnce(&StartShare, std::move(owner), document,
+                                     std::move(*id), std::move(*share_with),
+                                     base::WriteJson(body).value_or(std::string()),
+                                     std::move(reply)));
     return;
   }
   if (args.size() != 1 ||

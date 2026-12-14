@@ -183,7 +183,8 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   scoped_refptr<menus::VisibleTabCaptureCancellation> region_preview;
 #endif
   base::RepeatingClosure panel_visibility_changed;
-  base::RepeatingCallback<void(bool)> runs_attention;
+  base::RepeatingCallback<void(bool, const startup::WorkspaceWindowSession*)>
+      runs_attention;
   ToolbarModeCallback toolbar_mode;
   base::RepeatingCallback<void(mojom::ComposerDockRegionPtr)> address_anchor;
   base::RepeatingCallback<void(const std::string&)> publish_displayed_run;
@@ -607,7 +608,9 @@ class ComposerDocument final
       const std::optional<FeedAuthority>& authority);
   content::WebContents* NavigationTarget();
   mojom::ComposerTabStatePtr ReadState();
-  void SetRunsAttention(bool active);
+  void SetRunsAttention(
+      bool active,
+      const startup::WorkspaceWindowSession* workspace_session);
   void BeginCapturedAsk(content::WebContents& source,
                         uint64_t capture_request,
                         base::OnceCallback<void(bool)> reply);
@@ -1650,17 +1653,21 @@ mojom::ComposerTabStatePtr ComposerDocument::ReadState() {
       std::move(startup_dev_queue_json));
 }
 
-void ComposerDocument::SetRunsAttention(bool active) {
+void ComposerDocument::SetRunsAttention(
+    bool active,
+    [[maybe_unused]] const startup::WorkspaceWindowSession* workspace_session) {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->browser) {
     return;
   }
-#if BUILDFLAG(IS_MAC)
-  // The packaged Notifiers publisher uses the profile grant. A separately
-  // scoped workspace floor cannot receive a cue from that publisher.
-  active = active && !startup::RequiresWorkspaceWindowSession(*session->browser);
-#endif
   auto authority = active ? LiveFeedAuthority(*session->browser) : std::nullopt;
+#if BUILDFLAG(IS_MAC)
+  // A profile publisher carries no workspace session. A bound publisher
+  // carries the exact native session that authorized its Runs snapshot.
+  if (authority && authority->workspace_session.get() != workspace_session) {
+    authority.reset();
+  }
+#endif
   if (runs_attention_authority_ != authority) {
     runs_attention_authority_ = std::move(authority);
     client_->OnTabState(ReadState());
@@ -4944,10 +4951,13 @@ void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   }
 }
 
-void SetFloorRunsAttention(content::WebContents& contents, bool active) {
+void SetFloorRunsAttention(
+    content::WebContents& contents,
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session) {
   auto* session = ComposerSession::FromWebContents(&contents);
   if (session && !session->IsPanel() && session->runs_attention) {
-    session->runs_attention.Run(active);
+    session->runs_attention.Run(active, workspace_session);
   }
 }
 

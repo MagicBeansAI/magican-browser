@@ -1334,9 +1334,10 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
             GetProfile(), profile_publishers_allowed));
 #if BUILDFLAG(IS_MAC)
     notifiers_->SetRunsAttentionCallback(base::BindRepeating(
-        [](base::WeakPtr<BrowserView> view, bool active) {
+        [](base::WeakPtr<BrowserView> view, bool active,
+           const magican::startup::WorkspaceWindowSession* workspace_session) {
           if (view && view->composer_bar_ && view->composer_ready_) {
-            view->composer_bar_->SetRunsAttention(active);
+            view->composer_bar_->SetRunsAttention(active, workspace_session);
           }
         },
         weak_ptr_factory_.GetWeakPtr()));
@@ -2596,7 +2597,8 @@ std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
   if (motion == Motion::kCalm) {
     return base::Milliseconds(peek ? 100 : 160);
   }
-  return base::Milliseconds(peek ? 180 : 350);
+  // Panels slide on the 320 ms settle token; peeks use the 180 ms quick token.
+  return peek ? magican::motion::kDurQuick : magican::motion::kDurBase;
 }
 
 BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
@@ -2732,6 +2734,11 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
             ? left_loom_coordinator_->TabsPinWidthShortfall(
                   page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth)
             : 0);
+    controller->SetCompanionRailMaxWidth(
+        controller->ShouldDisplayVerticalTabs() &&
+                (!IsFullscreen() || IsToolbarVisible())
+            ? left_loom_coordinator_->MaxTabsWidthForPage(page_budget_width)
+            : 0);
   }
 }
 
@@ -2747,7 +2754,20 @@ void BrowserView::OnResize(int resize_amount, bool done_resizing) {
   const int width = *left_loom_resize_start_ + resize_amount;
   constexpr int kSnapWidth = (Loom::kFoldedWidth + Loom::kMinOpenWidth) / 2;
   if (width >= kSnapWidth) {
-    left_loom_coordinator_->SetPreferredWidth(width);
+    int tabs_extra = 0;
+    if (auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+        controller && controller->ShouldDisplayVerticalTabs() &&
+        !controller->IsCollapsed() && vertical_tab_strip_region_view_) {
+      tabs_extra = std::max(0, vertical_tab_strip_region_view_->width() -
+                                   tabs::kVerticalTabStripCollapsedWidth);
+    }
+    const int max_width = std::clamp(
+        left_loom_coordinator_->MaxLoomWidthForPage(
+            LeftLoomPageBudgetWidth() - tabs_extra,
+            tabs::kVerticalTabStripCollapsedWidth),
+        Loom::kMinOpenWidth, Loom::kMaxOpenWidth);
+    left_loom_coordinator_->SetPreferredWidth(
+        std::min(width, max_width));
     if (!left_loom_coordinator_->loom_open()) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
     }

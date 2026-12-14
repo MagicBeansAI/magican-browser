@@ -307,6 +307,11 @@ TEST(LeftLoomCoordinatorTest, OneBudgetServesLayoutPinAndDock) {
   // folded tabs it returns exactly the folded width.
   EXPECT_EQ(coordinator.MaxTabsWidthForPage(minimum), kFoldedTabs);
   EXPECT_EQ(coordinator.MaxTabsWidthForPage(minimum + 100), kFoldedTabs + 100);
+  // The Loom resize handle reads the symmetric page budget: at the dock
+  // threshold it fits the folded rail, and it grows with the spare room.
+  EXPECT_EQ(coordinator.MaxLoomWidthForPage(minimum, kFoldedTabs), kFoldedTabs);
+  EXPECT_EQ(coordinator.MaxLoomWidthForPage(minimum + 100, kFoldedTabs),
+            kFoldedTabs + 100);
   // A pin is refused until the explicit pin width, never earlier than docking.
   constexpr int kMaxTabs = 400;
   EXPECT_GE(*coordinator.LoomPinWidthShortfall(minimum, kMaxTabs), 1);

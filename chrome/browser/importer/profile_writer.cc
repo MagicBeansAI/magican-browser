@@ -128,6 +128,22 @@ bool HasChildURL(const BookmarkNode* parent, const GURL& url) {
   });
 }
 
+bool HasExactImportedBookmark(
+    const BookmarkNode* parent,
+    const user_data_importer::ImportedBookmarkEntry& bookmark) {
+  return std::ranges::any_of(parent->children(), [&](const auto& node) {
+    if (!node->is_url() || node->url() != bookmark.url ||
+        node->GetTitle() != bookmark.title) {
+      return false;
+    }
+    std::string source_guid;
+    return bookmark.source_guid.empty() ||
+           (node->GetMetaInfo(ProfileWriter::kImportGuidMetaInfoKey,
+                              &source_guid) &&
+            source_guid == bookmark.source_guid);
+  });
+}
+
 // Follows `path` from `root` without creating anything. Returns nullptr if a
 // folder on the way is missing.
 const BookmarkNode* FindPath(const BookmarkNode* root,
@@ -323,7 +339,8 @@ void ProfileWriter::AddBookmarks(
 size_t ProfileWriter::AddBookmarksUnderImportRoot(
     const std::vector<user_data_importer::ImportedBookmarkEntry>& bookmarks,
     const std::u16string& root_folder_name,
-    const std::string& source_key) {
+    const std::string& source_key,
+    bool require_complete_copy) {
   if (bookmarks.empty() || source_key.empty()) {
     return 0;
   }
@@ -334,7 +351,7 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
   const BookmarkNode* root = FindFolderWithMetaInfo(
       model->root_node(), kImportSourceMetaInfoKey, source_key);
   std::set<std::string> known_guids;
-  if (root) {
+  if (root && !require_complete_copy) {
     CollectMetaInfo(root, kImportGuidMetaInfoKey, &known_guids);
   }
 
@@ -346,7 +363,7 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
     if (!bookmark.is_folder && !bookmark.url.is_valid()) {
       continue;
     }
-    if (!bookmark.source_guid.empty() &&
+    if (!require_complete_copy && !bookmark.source_guid.empty() &&
         known_guids.contains(bookmark.source_guid)) {
       continue;
     }
@@ -354,11 +371,16 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
       // Skip what the target folder already holds, before creating any
       // folder on the way to it.
       const BookmarkNode* existing_parent = FindPath(root, bookmark.path);
-      if (existing_parent &&
-          (bookmark.is_folder
-               ? FindChildFolder(existing_parent, bookmark.title) != nullptr
-               : HasChildURL(existing_parent, bookmark.url))) {
-        continue;
+      if (existing_parent) {
+        if (bookmark.is_folder) {
+          if (FindChildFolder(existing_parent, bookmark.title)) {
+            continue;
+          }
+        } else if (require_complete_copy
+                       ? HasExactImportedBookmark(existing_parent, bookmark)
+                       : HasChildURL(existing_parent, bookmark.url)) {
+          continue;
+        }
       }
     } else {
       const BookmarkNode* bookmark_bar =
@@ -384,7 +406,9 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
     BookmarkNode::MetaInfoMap meta_info;
     if (!bookmark.source_guid.empty()) {
       meta_info[kImportGuidMetaInfoKey] = bookmark.source_guid;
-      known_guids.insert(bookmark.source_guid);
+      if (!require_complete_copy) {
+        known_guids.insert(bookmark.source_guid);
+      }
     }
     const BookmarkNode::MetaInfoMap* meta_info_ptr =
         meta_info.empty() ? nullptr : &meta_info;
@@ -407,6 +431,16 @@ size_t ProfileWriter::AddBookmarksUnderImportRoot(
 
   model->EndExtensiveChanges();
   return added;
+}
+
+void ProfileWriter::CommitImportedBookmarks(
+    base::OnceCallback<void(bool)> done) {
+  auto* model = BookmarkModelFactory::GetForBrowserContext(profile_);
+  if (!model) {
+    std::move(done).Run(false);
+    return;
+  }
+  model->CommitUserBookmarkWrites(std::move(done));
 }
 
 void ProfileWriter::RecordChromiumImport(

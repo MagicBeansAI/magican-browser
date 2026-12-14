@@ -269,6 +269,26 @@ bool ChromiumProfileFixture::WriteHistory(
   return true;
 }
 
+bool ChromiumProfileFixture::WriteHistoryVisits(
+    const std::vector<base::Time>& visits) {
+  sql::Database db(sql::test::kTestTag);
+  if (!db.Open(path_.AppendASCII("History")) ||
+      !db.Execute(
+          "CREATE TABLE visits(url INTEGER NOT NULL, "
+          "visit_time INTEGER NOT NULL, transition INTEGER NOT NULL)")) {
+    return false;
+  }
+  for (const auto& time : visits) {
+    sql::Statement statement(db.GetUniqueStatement(
+        "INSERT INTO visits(url, visit_time, transition) VALUES (1, ?, 0)"));
+    statement.BindInt64(0, ToWebKitMicros(time));
+    if (!statement.Run()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool ChromiumProfileFixture::WriteWebData(
     const std::vector<FixtureKeyword>& keywords,
     const std::vector<FixtureAutofillEntry>& autofill) {

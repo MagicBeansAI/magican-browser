@@ -266,6 +266,9 @@ class ProfileManager : public Profile::Delegate {
   // otherwise return null.
   Profile* GetProfileByPath(const base::FilePath& path) const;
 
+  // Also covers a regular profile unloaded earlier in this process.
+  bool HasUsedProfilePath(const base::FilePath& path) const;
+
 #if !BUILDFLAG(IS_ANDROID)
   // Asynchronously creates a new profile in the next available multiprofile
   // directory. Directories are named "profile_1", "profile_2", etc., in

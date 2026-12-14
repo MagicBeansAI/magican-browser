@@ -83,6 +83,15 @@ struct WheelStripDecision {
 // The provider is required for Wheel and submission guard controls.
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input);
 
+// A visible Wheel row arriving at needs-you settles once even when its row
+// count does not change. Newly visible rows use the ordinary row arrival.
+inline bool ExistingWheelRowEntersNeedsYou(bool was_visible,
+                                          bool is_visible,
+                                          bool was_needs_you,
+                                          bool is_needs_you) {
+  return was_visible && is_visible && !was_needs_you && is_needs_you;
+}
+
 inline WheelStripCall CallFor(const WheelStripDecision& decision) {
   if (!decision.action_enabled) {
     return WheelStripCall::kNone;

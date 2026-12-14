@@ -1741,6 +1741,7 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
 #if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanWorkspaceProfiles);
   registry->RegisterDictionaryPref(prefs::kMagicanLegacyWorkspaceImports);
+  registry->RegisterDictionaryPref(prefs::kMagicanSignInMigrationCompletions);
 #endif
   autofill::prefs::RegisterLocalStatePrefs(registry);
   breadcrumbs::RegisterPrefs(registry);
