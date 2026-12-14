@@ -169,6 +169,9 @@ bool IsAllowedBrowserSyncPath(std::string_view path) {
   const std::string_view query =
       query_at == std::string_view::npos ? std::string_view()
                                          : rest.substr(query_at + 1);
+  if (rest == "join-offer") {
+    return true;
+  }
   if (path_only == "profiles") {
     return query.empty();
   }
@@ -248,7 +251,9 @@ std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequest() {
 std::optional<MagicanSyncRoutes::Request> MagicanSyncRoutes::TakeRequestForPath(
     std::string_view path,
     std::optional<uint64_t> expected_revision) {
-  if (!IsAllowedBrowserSyncPath(path)) {
+  if (!IsAllowedBrowserSyncPath(path) ||
+      (path == "/api/magician/v2/browser-sync/join-offer" &&
+       settings_.route != SyncRoute::kPipe)) {
     return std::nullopt;
   }
   base::AutoLock lock(lock_);
