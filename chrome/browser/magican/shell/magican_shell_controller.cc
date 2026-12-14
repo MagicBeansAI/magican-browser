@@ -327,15 +327,22 @@ class MagicanShellController::HotkeyRegistrar
       : kind_(kind), controller_(controller) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
-    if (!listener || hotkey.IsEmpty()) {
+    if (!listener) {
       return;
     }
 #if BUILDFLAG(IS_LINUX)
+    const bool portal_chooses_chord =
+        !base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch);
     if (kind_ == Kind::kComposer &&
-        listener->IsRegistrationHandledExternally()) {
+        listener->IsRegistrationHandledExternally() &&
+        (!hotkey.IsEmpty() || portal_chooses_chord)) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
-      command.set_accelerator(hotkey);
+      // Without an override, publish a command without a preferred trigger.
+      // The desktop chooses the chord and owns permission for the shortcut.
+      if (!hotkey.IsEmpty()) {
+        command.set_accelerator(hotkey);
+      }
       ui::CommandMap commands;
       commands.emplace(kPortalShortcutCommand, command);
       listener->OnCommandsChanged(
@@ -347,6 +354,9 @@ class MagicanShellController::HotkeyRegistrar
       return;
     }
 #endif
+    if (hotkey.IsEmpty()) {
+      return;
+    }
     registered_ = listener->RegisterAccelerator(hotkey, this);
     if (!registered_) {
       LOG(WARNING) << "Magican quick box hotkey is taken or unavailable";
@@ -825,7 +835,7 @@ void MagicanShellController::Start(Profile* profile) {
   }
 #endif
   hotkey_ = HotkeyFromCommandLine();
-  if (!hotkey_.IsEmpty()) {
+  if (!hotkey_.IsEmpty() || BUILDFLAG(IS_LINUX)) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
   }
 #if BUILDFLAG(IS_MAC)
