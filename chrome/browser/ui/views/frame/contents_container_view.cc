@@ -30,6 +30,8 @@
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 #endif
 #include "chrome/browser/magican/theme/magican_motion.h"
+#include "chrome/browser/magican/theme/window_motion_lease.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
@@ -136,7 +138,7 @@ class MagicanPageMarksView : public views::View,
           view->wheel_initialized_ = false;
           view->wheel_driver_.reset();
           view->RefreshHumanMonitor();
-          view->handoff_.Stop();
+          view->StopHandoff();
           view->Clear();
         },
         base::Unretained(this)));
@@ -151,7 +153,7 @@ class MagicanPageMarksView : public views::View,
     wheel_initialized_ = false;
     wheel_driver_.reset();
     RefreshHumanMonitor();
-    handoff_.Stop();
+    StopHandoff();
     Clear();
     auto* contents = page_->web_contents();
     Observe(contents);
@@ -181,8 +183,7 @@ class MagicanPageMarksView : public views::View,
       SchedulePaint();
     }
 #endif
-    handoff_.Stop();
-    outgoing_driver_.reset();
+    StopHandoff();
     // An old agent target is never presented as the person's cursor.
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
@@ -191,13 +192,25 @@ class MagicanPageMarksView : public views::View,
         contents->GetVisibility() != content::Visibility::VISIBLE) return;
     const auto duration = magican::motion::DurationFor(
         magican::motion::MotionLevelFor(prefs_), magican::motion::kDurHandoff);
-    if (!duration.is_zero()) {
+    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
+    auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (!duration.is_zero() && window) {
+      handoff_moment_ = magican::motion::AcquireWindowMoment(*window);
+      if (!handoff_moment_) {
+        return;
+      }
       outgoing_driver_ = previous;
       handoff_.SetDuration(duration);
       magican::wheel::UseWheelHandoffClock(handoff_);
       handoff_.Start();
       SchedulePaint();
     }
+  }
+
+  void StopHandoff() {
+    handoff_.Stop();
+    handoff_moment_.RunAndReset();
+    outgoing_driver_.reset();
   }
 
   void OnMark(content::WebContents* source,
@@ -278,7 +291,7 @@ class MagicanPageMarksView : public views::View,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
       coach_.reset();
 #endif
-      handoff_.Stop();
+      StopHandoff();
       Clear();
     }
     RefreshHumanMonitor();
@@ -308,7 +321,11 @@ class MagicanPageMarksView : public views::View,
   }
 
   void OnVisibilityChanged(content::Visibility visibility) override {
-    if (visibility != content::Visibility::VISIBLE) human_monitor_.reset();
+    if (visibility != content::Visibility::VISIBLE) {
+      human_monitor_.reset();
+      StopHandoff();
+      SchedulePaint();
+    }
     else RefreshHumanMonitor();
     SchedulePaint();
   }
@@ -342,14 +359,16 @@ class MagicanPageMarksView : public views::View,
     if (animation == &handoff_ &&
         magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
                                      magican::motion::kDurHandoff).is_zero()) {
-      handoff_.Stop();
-      outgoing_driver_.reset();
+      StopHandoff();
     }
     SchedulePaint();
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
-    if (animation == &handoff_) outgoing_driver_.reset();
+    if (animation == &handoff_) {
+      handoff_moment_.RunAndReset();
+      outgoing_driver_.reset();
+    }
     SchedulePaint();
   }
 
@@ -593,6 +612,7 @@ class MagicanPageMarksView : public views::View,
   bool click_ring_ = false;
   gfx::LinearAnimation glide_;
   gfx::LinearAnimation handoff_;
+  base::ScopedClosureRunner handoff_moment_;
   bool wheel_initialized_ = false;
   std::optional<magican::wheel::WheelDriver> wheel_driver_;
   std::optional<magican::wheel::WheelDriver> outgoing_driver_;
