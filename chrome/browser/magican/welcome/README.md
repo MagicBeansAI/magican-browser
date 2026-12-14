@@ -99,3 +99,23 @@ The Own Reach registrar guide can read the selected Cloudflare zone through
 the selected loopback engine's administrator-only Cloudflare token preflight.
 It sends only the zone and the candidate read token, holds neither in the
 browser broker, and uses the same document and engine-route fence as setup.
+
+## Join your Magican
+
+`window.magicanWelcome.join` carries the ten-method JoinHost contract from
+designs/profile.html §5 (`findEngine`, `checkApproval`, `readSyncBinding`,
+`confirmSyncBinding`, `submitCode`, `loadWorkspaces`, `bookmarkSets`,
+`bookmarkChoice`, `finish`, `setUpNew`). The packaged page passes it through
+the `isJoinHost` gate before mounting the join flow; the bridge also exposes
+the same frozen host as `window.magicanHost.join` and fires
+`magicanhostready` for the standalone `/join` route. The binding ops reuse the
+paired-offer fetch and require the page's sign-in set and profile id to match
+the stashed offer exactly; `submitCode` verifies the code over the device pipe
+and never stores or forwards it. `bookmarkSets` reads only the local
+workspace-profile mapping, and `bookmarkChoice` reuses the staged bookmark
+merge. `finish` enrolls the target sign-in set through the pipe route: with a
+verified code it also installs the verified key, and without one it takes the
+engine's plain membership, so the passphrase glue keeps bookmarks, tabs and
+passwords off until a code joins later. Workspace listing
+(`loadWorkspaces`) asks the engine for the principal's workspace rows and
+fails closed until the engine serves them.

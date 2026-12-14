@@ -311,4 +311,75 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
              : VerifiedPairedSyncCode{State::kWrongCode, std::nullopt};
 }
 
+bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
+                          base::DictValue offered) {
+  const auto* profile = offered.FindDict("profile");
+  const auto* id = profile ? profile->FindString("id") : nullptr;
+  if (!id || !sync::IsValidSyncProfileId(*id) ||
+      !profile->FindBool("confirmed").value_or(false) ||
+      !HasLivePairedOrigin(access)) {
+    return false;
+  }
+  auto request =
+      PairedSyncRequest(access, "POST", kPairedSyncPath + *id + "/join");
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  const auto reply = transport->Send(request);
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > kMaxPairedSyncOfferBytes ||
+      !HasLivePairedOrigin(access)) {
+    return false;
+  }
+  const auto joined =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  return joined && joined->FindString("id") &&
+         *joined->FindString("id") == *id &&
+         joined->FindBool("joined").value_or(false);
+}
+
+std::optional<base::ListValue> FetchJoinWorkspaces(
+    edge::EdgeSyncPipeAccess access) {
+  if (!HasLivePairedOrigin(access)) {
+    return std::nullopt;
+  }
+  const auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+  auto reply = transport->Send(PairedSyncRequest(
+      access, "GET", "/api/magician/v2/browser-sync/join-workspaces"));
+  if (!reply.has_value() || reply->status != 200 ||
+      reply->body.size() > 16 * 1024 || !access.lease->IsLive()) {
+    return std::nullopt;
+  }
+  auto rows = base::JSONReader::ReadList(reply->body, base::JSON_PARSE_RFC);
+  if (!rows || rows->size() > 64) {
+    return std::nullopt;
+  }
+  base::ListValue choices;
+  for (const auto& row : *rows) {
+    const auto* workspace = row.GetIfDict();
+    const auto* id =
+        workspace ? workspace->FindString("workspace_id") : nullptr;
+    const auto* label =
+        workspace ? workspace->FindString("display_name") : nullptr;
+    const auto* set =
+        workspace ? workspace->FindString("sign_in_set") : nullptr;
+    if (!workspace || workspace->size() != 2 + (set ? 1 : 0) || !id ||
+        id->empty() || id->size() > 64 || !label || label->empty() ||
+        label->size() > 128 ||
+        (set && (set->empty() || set->size() > 128 ||
+                 set->find('/') != std::string::npos))) {
+      return std::nullopt;
+    }
+    auto choice =
+        base::DictValue().Set("workspaceId", *id).Set("displayName", *label);
+    if (set) {
+      choice.Set("signInSet", *set);
+    } else {
+      choice.Set("signInSet", base::Value());
+    }
+    choices.Append(std::move(choice));
+  }
+  return choices;
+}
+
 }  // namespace magican::welcome

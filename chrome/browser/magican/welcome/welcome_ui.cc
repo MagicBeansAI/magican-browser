@@ -13,18 +13,19 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/timer/timer.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/weak_ptr.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "chrome/browser/browser_process.h"
@@ -54,13 +55,17 @@
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/sync/local_or_syncable_bookmark_sync_service_factory.h"
 #include "chrome/browser/sync/magican_bookmark_join.h"
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/common/pref_names.h"
+#include "components/bookmarks/browser/bookmark_node.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/sync/base/pref_names.h"
+#include "components/sync_bookmarks/bookmark_model_view.h"
+#include "components/sync_bookmarks/bookmark_sync_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -323,13 +328,78 @@ bool IsReachRequest(const base::DictValue& args) {
   const auto* setup = args.FindDict("setup");
   const auto* relay_name = args.Find("relay_name");
   return args.size() == (relay_name ? 3u : 2u) &&
-         args.FindBool("accept_certificate_terms") == true &&
-         setup && setup->size() == 3 &&
-         IsSetupIdentifier(setup->Find("engine_id")) &&
+         args.FindBool("accept_certificate_terms") == true && setup &&
+         setup->size() == 3 && IsSetupIdentifier(setup->Find("engine_id")) &&
          IsSetupIdentifier(setup->Find("setup_id")) &&
          IsSequence(setup->Find("expected_revision")) &&
          (!relay_name ||
           (relay_name->is_string() && IsRelayName(&relay_name->GetString())));
+}
+
+bool IsJoinSignInSet(const base::Value* value) {
+  // The principal/set separator never comes from the page: a set id alone
+  // cannot reach into another principal's mapping row.
+  return IsShortString(value, 128) &&
+         value->GetString().find('/') == std::string::npos;
+}
+
+// The exact JoinBinding payload the join page may send back. profileId
+// carries the hub-minted shape, not an arbitrary string.
+bool IsJoinBinding(const base::Value* value) {
+  if (!value || !value->is_dict()) {
+    return false;
+  }
+  const auto& binding = value->GetDict();
+  const auto* profile_id = binding.FindString("profileId");
+  return binding.size() == 5 && IsJoinSignInSet(binding.Find("signInSet")) &&
+         profile_id && sync::IsValidSyncProfileId(*profile_id) &&
+         IsShortString(binding.Find("profileLabel")) &&
+         IsShortString(binding.Find("workspaceLabel")) &&
+         IsOneOf(binding.Find("state"),
+                 {"owner-confirmation-required", "bound"});
+}
+
+// The JoinBinding reply for `set`, or nullopt when the fetched offer does not
+// bind this exact sign-in set to a valid sync profile.
+std::optional<base::DictValue> JoinBindingForSet(const base::DictValue& offer,
+                                                 std::string_view set) {
+  const auto* binding = offer.FindDict("binding");
+  const auto* binding_set =
+      binding ? binding->FindString("sign_in_set") : nullptr;
+  const auto* slot = offer.FindDict("profile");
+  const auto* id = slot ? slot->FindString("id") : nullptr;
+  const auto* label = slot ? slot->FindString("label") : nullptr;
+  const auto* workspace = offer.FindString("workspace_label");
+  if (!binding_set || *binding_set != set || !id ||
+      !sync::IsValidSyncProfileId(*id) || !label || !workspace) {
+    return std::nullopt;
+  }
+  return base::DictValue()
+      .Set("signInSet", *binding_set)
+      .Set("profileId", *id)
+      .Set("profileLabel", *label)
+      .Set("workspaceLabel", *workspace)
+      .Set("state", slot->FindBool("confirmed").value_or(false)
+                        ? "bound"
+                        : "owner-confirmation-required");
+}
+
+// Whether the local profile already holds bookmarks the join picker must ask
+// about. Folders alone do not count; only a non-empty bar/other/mobile tree.
+bool ProfileHasBookmarks(Profile& profile) {
+  if (!profile.IsRegularProfile() || profile.IsOffTheRecord()) {
+    return false;
+  }
+  auto* service =
+      LocalOrSyncableBookmarkSyncServiceFactory::GetForProfile(&profile);
+  auto* model = service ? service->bookmark_model_view() : nullptr;
+  if (!model || !model->loaded() || !model->bookmark_bar_node() ||
+      !model->other_node() || !model->mobile_node()) {
+    return false;
+  }
+  return !model->bookmark_bar_node()->children().empty() ||
+         !model->other_node()->children().empty() ||
+         !model->mobile_node()->children().empty();
 }
 
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
@@ -404,6 +474,42 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   }
   if (operation == "getSnapshot" || operation == "openStorageSettings" ||
       operation == "checkJoinApproval") {
+    return args.empty();
+  }
+  if (operation == "readJoinSyncBinding") {
+    return args.size() == 1 && IsJoinSignInSet(args.Find("set"));
+  }
+  if (operation == "confirmJoinSyncBinding") {
+    return args.size() == 1 && IsJoinBinding(args.Find("binding"));
+  }
+  if (operation == "submitJoinCode") {
+    const auto* profile_id = args.FindString("profileId");
+    return args.size() == 3 && IsJoinSignInSet(args.Find("set")) &&
+           profile_id && sync::IsValidSyncProfileId(*profile_id) &&
+           IsShortString(args.Find("code"), 128);
+  }
+  if (operation == "loadJoinWorkspaces") {
+    return args.empty();
+  }
+  if (operation == "bookmarkJoinSets") {
+    const auto* sets = args.FindList("sets");
+    return args.size() == 1 && sets && sets->size() <= 16 &&
+           std::ranges::all_of(*sets, [](const base::Value& set) {
+             return IsJoinSignInSet(&set);
+           });
+  }
+  if (operation == "bookmarkJoinChoice") {
+    return args.size() == 2 && IsJoinSignInSet(args.Find("set")) &&
+           IsOneOf(args.Find("choice"), {"keep", "replace"});
+  }
+  if (operation == "finishJoin") {
+    const auto* ids = args.FindList("workspaceIds");
+    return args.size() == 1 && ids && !ids->empty() && ids->size() <= 64 &&
+           std::ranges::all_of(*ids, [](const base::Value& id) {
+             return IsShortString(&id, 64);
+           });
+  }
+  if (operation == "setUpNew") {
     return args.empty();
   }
   if (operation == "voicePreviewEnable" || operation == "voicePreviewDisable") {
@@ -791,6 +897,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     first_drop_write_pending_ = false;
     tab_offers_.Reset();
     permission_read_pending_ = false;
+    join_workspaces_pending_ = false;
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -1060,6 +1167,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                          *contents);
       return;
     }
+    if (operation == "readJoinSyncBinding" ||
+        operation == "confirmJoinSyncBinding" ||
+        operation == "submitJoinCode" || operation == "loadJoinWorkspaces" ||
+        operation == "bookmarkJoinSets" || operation == "bookmarkJoinChoice" ||
+        operation == "finishJoin" || operation == "setUpNew") {
+      HandleJoinHost(values[0], operation, values[2].GetDict(), *profile,
+                     *frame, *contents);
+      return;
+    }
     if (operation == "getPermissionStatus" || operation == "checkPermission" ||
         restart_driver) {
       std::string permission;
@@ -1327,6 +1443,627 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     verified_paired_key_ = std::move(result.key);
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", true));
+  }
+
+  // -- Join your Magican host (designs/profile.html §5) -------------------
+  //
+  // The page-facing ops below admit the JoinHost contract shapes and reuse
+  // the paired-offer state, the verified-code check and the bookmark staging
+  // machinery. A sign-in set argument must match the currently stashed offer
+  // exactly: the fetched offer, not the page, carries the authority.
+
+  void HandleJoinHost(const base::Value& callback_id,
+                      std::string_view operation,
+                      const base::DictValue& args,
+                      Profile& profile,
+                      content::RenderFrameHost& frame,
+                      content::WebContents& contents) {
+    if (operation == "setUpNew") {
+      // The packaged page switches to the new-setup scene locally; a hosted
+      // /join page leaves navigation to its own shell. Admitted only as a
+      // gesture so an injected script cannot drive the scene silently.
+      if (!frame.ConsumeTransientUserActivation()) {
+        ReplyError(callback_id, "interaction_required",
+                   "Select Set up a new Magican in Welcome.");
+        return;
+      }
+      ResolveJavascriptCallback(
+          callback_id, base::DictValue().Set("ok", true).Set("value", true));
+      return;
+    }
+    if (operation == "readJoinSyncBinding") {
+      HandleReadJoinSyncBinding(callback_id, *args.FindString("set"), profile,
+                                frame, contents);
+      return;
+    }
+    if (operation == "confirmJoinSyncBinding") {
+      HandleConfirmJoinSyncBinding(callback_id, *args.FindDict("binding"),
+                                   profile, frame, contents);
+      return;
+    }
+    if (operation == "submitJoinCode") {
+      HandleSubmitJoinCode(callback_id, args, profile, frame, contents);
+      return;
+    }
+    if (operation == "loadJoinWorkspaces") {
+      HandleLoadJoinWorkspaces(callback_id, profile, frame, contents);
+      return;
+    }
+    if (operation == "bookmarkJoinSets") {
+      HandleBookmarkJoinSets(callback_id, *args.FindList("sets"), profile,
+                             frame, contents);
+      return;
+    }
+    if (operation == "bookmarkJoinChoice") {
+      HandleBookmarkJoinChoice(callback_id, args, profile, frame, contents);
+      return;
+    }
+    HandleFinishJoin(callback_id, *args.FindList("workspaceIds"), profile,
+                     frame, contents);
+  }
+
+  void HandleReadJoinSyncBinding(const base::Value& callback_id,
+                                 std::string set,
+                                 Profile& profile,
+                                 content::RenderFrameHost& frame,
+                                 content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to join this Mac.");
+      return;
+    }
+    if (paired_offer_pending_) {
+      ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!access) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    // A fresh read supersedes any earlier offer stashed for this window.
+    paired_offer_.reset();
+    paired_offer_access_.reset();
+    paired_offer_id_.clear();
+    verified_paired_key_.reset();
+    paired_offer_pending_ = true;
+    auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access, std::nullopt);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishReadJoinSyncBinding,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), std::move(*access), std::move(set));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+    }
+  }
+
+  void FinishReadJoinSyncBinding(content::WeakDocumentPtr document,
+                                 base::Value callback_id,
+                                 edge::EdgeSyncPipeAccess requested,
+                                 std::string set,
+                                 std::optional<base::DictValue> offer) {
+    paired_offer_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* service = edge::GetEdgeSettingsService(*profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SamePairedAccess(requested, *current)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be checked.");
+      return;
+    }
+    auto binding = offer ? JoinBindingForSet(*offer, set) : std::nullopt;
+    if (!binding) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", base::Value()));
+      return;
+    }
+    paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    paired_offer_ = std::move(*offer);
+    paired_offer_access_ = std::move(current);
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(*binding)));
+  }
+
+  void HandleConfirmJoinSyncBinding(const base::Value& callback_id,
+                                    const base::DictValue& binding,
+                                    Profile& profile,
+                                    content::RenderFrameHost& frame,
+                                    content::WebContents& contents) {
+    const auto& set = *binding.FindString("signInSet");
+    if (paired_offer_pending_ || !IsPairedSyncDocument(&frame, &contents) ||
+        !paired_offer_ || paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and try again.");
+      return;
+    }
+    auto expected = JoinBindingForSet(*paired_offer_, set);
+    if (!expected || *expected != binding ||
+        *binding.FindString("state") != "owner-confirmation-required") {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Confirm in Welcome.");
+      return;
+    }
+    paired_offer_pending_ = true;
+    auto access = *paired_offer_access_;
+    auto fetch = base::BindOnce(&FetchPairedSyncOffer, access,
+                                std::optional(paired_offer_->Clone()));
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishConfirmJoinSyncBinding,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), access, std::move(set));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be confirmed.");
+    }
+  }
+
+  void FinishConfirmJoinSyncBinding(content::WeakDocumentPtr document,
+                                    base::Value callback_id,
+                                    edge::EdgeSyncPipeAccess requested,
+                                    std::string set,
+                                    std::optional<base::DictValue> offer) {
+    paired_offer_pending_ = false;
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto confirmed = offer &&
+                             IsCurrentPairedOffer(*profile, paired_offer_id_) &&
+                             SamePairedAccess(requested, *paired_offer_access_)
+                         ? JoinBindingForSet(*offer, set)
+                         : std::nullopt;
+    if (!confirmed || *confirmed->FindString("state") != "bound") {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sync profile could not be confirmed.");
+      return;
+    }
+    paired_offer_ = std::move(*offer);
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(*confirmed)));
+  }
+
+  void HandleSubmitJoinCode(const base::Value& callback_id,
+                            const base::DictValue& args,
+                            Profile& profile,
+                            content::RenderFrameHost& frame,
+                            content::WebContents& contents) {
+    const auto& set = *args.FindString("set");
+    const auto& profile_id = *args.FindString("profileId");
+    if (!IsPairedSyncDocument(&frame, &contents) || !paired_offer_ ||
+        paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and code again.");
+      return;
+    }
+    const auto expected = JoinBindingForSet(*paired_offer_, set);
+    if (!expected || *expected->FindString("profileId") != profile_id ||
+        *expected->FindString("state") != "bound") {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
+    base::DictValue verify_args;
+    verify_args.Set("offerId", paired_offer_id_);
+    verify_args.Set("code", *args.FindString("code"));
+    HandleVerifyPairedSyncCode(callback_id, verify_args, profile, frame,
+                               contents);
+  }
+
+  void HandleLoadJoinWorkspaces(const base::Value& callback_id,
+                                Profile& profile,
+                                content::RenderFrameHost& frame,
+                                content::WebContents& contents) {
+    if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents.GetController().GetPendingEntry()) {
+      ReplyError(callback_id, "wrong_surface",
+                 "Open Welcome to join this Mac.");
+      return;
+    }
+    if (join_workspaces_pending_) {
+      ReplyError(callback_id, "workspaces_busy",
+                 "Wait for the current workspace check.");
+      return;
+    }
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!access) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    join_workspaces_pending_ = true;
+    auto fetch = base::BindOnce(&FetchJoinWorkspaces, *access);
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishLoadJoinWorkspaces,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), std::move(*access));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      join_workspaces_pending_ = false;
+      ReplyError(callback_id, "workspaces_unavailable",
+                 "Your workspaces could not be loaded.");
+    }
+  }
+
+  void FinishLoadJoinWorkspaces(content::WeakDocumentPtr document,
+                                base::Value callback_id,
+                                edge::EdgeSyncPipeAccess requested,
+                                std::optional<base::ListValue> rows) {
+    join_workspaces_pending_ = false;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsJavascriptAllowed() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive() ||
+        frame->GetLastCommittedURL() != GURL(kWelcomeUrl) ||
+        contents->GetController().GetPendingEntry() ||
+        !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* service = edge::GetEdgeSettingsService(*profile);
+    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!current || !SamePairedAccess(requested, *current) || !rows) {
+      ReplyError(callback_id, "workspaces_unavailable",
+                 "Your workspaces could not be loaded.");
+      return;
+    }
+    ResolveJavascriptCallback(
+        callback_id,
+        base::DictValue().Set("ok", true).Set("value", std::move(*rows)));
+  }
+
+  void HandleBookmarkJoinSets(const base::Value& callback_id,
+                              const base::ListValue& sets,
+                              Profile& profile,
+                              content::RenderFrameHost& frame,
+                              content::WebContents& contents) {
+    if (paired_offer_pending_ || !IsPairedSyncDocument(&frame, &contents) ||
+        !paired_offer_ || paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and try again.");
+      return;
+    }
+    const auto* principal = paired_offer_->FindString("principal");
+    auto* local_state =
+        g_browser_process ? g_browser_process->local_state() : nullptr;
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!principal || !local_state || !manager) {
+      ReplyError(callback_id, "bookmark_sets_unavailable",
+                 "This Mac's bookmarks could not be checked.");
+      return;
+    }
+    const auto& mappings =
+        local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+    std::vector<std::pair<std::string, std::string>> directories;
+    for (const auto& value : sets) {
+      const auto* set = value.GetIfString();
+      const auto* mapped =
+          set ? mappings.FindString(*principal + "/" + *set) : nullptr;
+      const bool duplicate =
+          mapped && std::ranges::any_of(directories, [&](const auto& entry) {
+            return entry.second == *mapped;
+          });
+      if (mapped && !duplicate) {
+        directories.emplace_back(*set, *mapped);
+      }
+    }
+    if (directories.empty()) {
+      // No local profile for any requested set: none can have bookmarks.
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", base::ListValue()));
+      return;
+    }
+    LoadBookmarkJoinSetProfiles(frame.GetWeakDocumentPtr(), callback_id.Clone(),
+                                paired_offer_id_, std::move(directories),
+                                /*next=*/0, base::ListValue());
+  }
+
+  void LoadBookmarkJoinSetProfiles(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::string offer_id,
+      std::vector<std::pair<std::string, std::string>> directories,
+      size_t next,
+      base::ListValue matches) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    if (next == directories.size()) {
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", std::move(matches)));
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* manager = g_browser_process->profile_manager();
+    if (!IsCurrentPairedOffer(*owner, offer_id) || !manager) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
+    manager->LoadProfileByPath(
+        manager->user_data_dir().Append(
+            base::FilePath::FromUTF8Unsafe(directories[next].second)),
+        /*incognito=*/false,
+        base::BindOnce(&WelcomeMessageHandler::FinishBookmarkJoinSetProfile,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(offer_id),
+                       std::move(directories), next, std::move(matches)));
+  }
+
+  void FinishBookmarkJoinSetProfile(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::string offer_id,
+      std::vector<std::pair<std::string, std::string>> directories,
+      size_t next,
+      base::ListValue matches,
+      Profile* target) {
+    if (target && ProfileHasBookmarks(*target)) {
+      matches.Append(directories[next].first);
+    }
+    LoadBookmarkJoinSetProfiles(document, std::move(callback_id),
+                                std::move(offer_id), std::move(directories),
+                                next + 1, std::move(matches));
+  }
+
+  void HandleBookmarkJoinChoice(const base::Value& callback_id,
+                                const base::DictValue& args,
+                                Profile& profile,
+                                content::RenderFrameHost& frame,
+                                content::WebContents& contents) {
+    const auto& set = *args.FindString("set");
+    if (!IsPairedSyncDocument(&frame, &contents) || !paired_offer_ ||
+        paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and code again.");
+      return;
+    }
+    const auto* binding = paired_offer_->FindDict("binding");
+    const auto* binding_set =
+        binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!binding_set || *binding_set != set) {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
+    base::DictValue action;
+    action.Set("offerId", paired_offer_id_);
+    action.Set("choice", *args.FindString("choice"));
+    HandlePairedBookmarkAction(callback_id, action, profile, frame, contents);
+  }
+
+  void HandleFinishJoin(const base::Value& callback_id,
+                        const base::ListValue& workspace_ids,
+                        Profile& profile,
+                        content::RenderFrameHost& frame,
+                        content::WebContents& contents) {
+    if (paired_offer_pending_ || !IsPairedSyncDocument(&frame, &contents) ||
+        !paired_offer_ || paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and try again.");
+      return;
+    }
+    const auto* workspace = paired_offer_->FindString("workspace_id");
+    const bool chosen =
+        workspace && std::ranges::any_of(workspace_ids, [&](const auto& id) {
+          return id.is_string() && id.GetString() == *workspace;
+        });
+    if (!chosen) {
+      ReplyError(callback_id, "wrong_workspaces",
+                 "Choose the workspace for this Mac and try again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Join in Welcome.");
+      return;
+    }
+    auto scoped = ResolvePairedBookmarkTarget(profile, *paired_offer_,
+                                              *paired_offer_access_);
+    if (!scoped) {
+      ReplyError(
+          callback_id, "wrong_sign_in_set",
+          "Open this workspace on this Mac, then check the sync offer again.");
+      return;
+    }
+    if (verified_paired_key_) {
+      LoadJoinFinishTarget(frame.GetWeakDocumentPtr(), callback_id.Clone(),
+                           std::move(*scoped), /*install_key=*/true);
+      return;
+    }
+    // Code-free finish (designs/profile.html §5): enroll this Mac for
+    // Magican-only access. No verified sync key is installed, so the
+    // passphrase glue keeps the encrypted types off until a code joins.
+    paired_offer_pending_ = true;
+    auto admit = base::BindOnce(&JoinPairedMembership, *paired_offer_access_,
+                                paired_offer_->Clone());
+    auto reply =
+        base::BindOnce(&WelcomeMessageHandler::FinishJoinMembership,
+                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                       callback_id.Clone(), std::move(*scoped));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(admit), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The join could not be confirmed on the engine.");
+    }
+  }
+
+  void FinishJoinMembership(content::WeakDocumentPtr document,
+                            base::Value callback_id,
+                            PairedBookmarkTarget scoped,
+                            bool joined) {
+    paired_offer_pending_ = false;
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!joined || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The join could not be confirmed on the engine.");
+      return;
+    }
+    LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
+                         /*install_key=*/false);
+  }
+
+  void LoadJoinFinishTarget(content::WeakDocumentPtr document,
+                            base::Value callback_id,
+                            PairedBookmarkTarget scoped,
+                            bool install_key) {
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set could not be opened.");
+      return;
+    }
+    manager->LoadProfileByPath(
+        manager->user_data_dir().Append(
+            base::FilePath::FromUTF8Unsafe(scoped.directory)),
+        /*incognito=*/false,
+        base::BindOnce(&WelcomeMessageHandler::EnrollJoinFinish,
+                       weak_factory_.GetWeakPtr(), std::move(document),
+                       std::move(callback_id), std::move(scoped), install_key));
+  }
+
+  void EnrollJoinFinish(content::WeakDocumentPtr document,
+                        base::Value callback_id,
+                        PairedBookmarkTarget scoped,
+                        bool install_key,
+                        Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!target || !IsRegularProfile(target) ||
+        target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set changed.");
+      return;
+    }
+
+    auto& prefs = *target->GetPrefs();
+    const auto desired = sync::ReadSyncSettings(prefs);
+    const auto& pending = prefs.GetDict(sync::kPairedBookmarkJoinPref);
+    auto same_pipe = [&](const std::optional<sync::SyncSettings>& settings) {
+      return settings && settings->route == sync::SyncRoute::kPipe &&
+             settings->sync_profile_id == scoped.sync_id;
+    };
+    const auto active = sync::ActiveSyncSettings(*target);
+    if (prefs.IsManagedPreference(syncer::prefs::kEnableLocalSyncBackend) ||
+        (!pending.empty() && pending != scoped.pending) ||
+        (pending.empty() &&
+         (desired || active ||
+          prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend))) ||
+        (desired && !same_pipe(desired)) || (active && !same_pipe(active))) {
+      ReplyError(callback_id, "sync_already_configured",
+                 "This sign-in set already has a sync configuration. Review it "
+                 "in Settings.");
+      return;
+    }
+
+    bool restart_required = false;
+    if (pending.empty()) {
+      if (scoped.personal && !g_browser_process->local_state()
+                                  ->GetDict(prefs::kMagicanWorkspaceProfiles)
+                                  .contains(scoped.mapping_key)) {
+        ScopedDictPrefUpdate mappings(g_browser_process->local_state(),
+                                      prefs::kMagicanWorkspaceProfiles);
+        mappings->Set(scoped.mapping_key, scoped.directory);
+      }
+      prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
+    }
+    if (!same_pipe(active)) {
+      prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
+      prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+      prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
+      restart_required = true;
+    }
+    if (restart_required) {
+      // Resume after the relaunch; the restart applies the enrolled route.
+      owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", "restart_required"));
+      chrome::AttemptRestart();
+      return;
+    }
+    if (install_key && verified_paired_key_) {
+      sync::InstallVerifiedPairedSyncKey(
+          *target, scoped.sync_id, *verified_paired_key_,
+          base::BindOnce(
+              [](base::WeakPtr<WelcomeMessageHandler> handler,
+                 base::Value callback_id, bool installed) {
+                if (!handler) {
+                  return;
+                }
+                if (!installed) {
+                  handler->ReplyError(callback_id, "sync_unavailable",
+                                      "The sync key could not be installed.");
+                  return;
+                }
+                handler->ResolveJavascriptCallback(
+                    std::move(callback_id),
+                    base::DictValue().Set("ok", true).Set("value", "applied"));
+              },
+              weak_factory_.GetWeakPtr(), std::move(callback_id)));
+      return;
+    }
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
   }
 
   void CancelPairedBookmarkAttempt() {
@@ -2103,6 +2840,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool credit_restart_failed_ = false;
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
+  bool join_workspaces_pending_ = false;
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
