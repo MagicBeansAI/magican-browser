@@ -4683,6 +4683,12 @@ bool IsPanelSearchConversationHost(content::RenderFrameHost& source) {
   return host && host->source == ConversationSource::kPanelSearch;
 }
 
+BrowserWindowInterface* HostedConversationWindow(
+    content::RenderFrameHost& source) {
+  const auto* host = GetFloorConversationHost(source);
+  return host ? host->browser.get() : nullptr;
+}
+
 namespace {
 
 void SelectFloorConversation(content::RenderFrameHost& source,

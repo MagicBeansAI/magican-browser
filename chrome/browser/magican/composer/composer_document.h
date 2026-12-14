@@ -126,6 +126,10 @@ void RegisterPanelSearchConversationHost(
     BrowserWindowInterface& browser,
     base::RepeatingCallback<bool()> is_drawn);
 bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+// The exact window that created this Loom or Search host. A normal tab with
+// the same address cannot claim the native registration.
+BrowserWindowInterface* HostedConversationWindow(
+    content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,

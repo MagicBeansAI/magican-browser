@@ -62,6 +62,7 @@ constexpr char kCreateBridge[] = R"js(
       return Object.freeze({
         selectSearchConversation: (kind, id) =>
           invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});

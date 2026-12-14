@@ -1063,6 +1063,42 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   EXPECT_EQ(deep_link, tab->GetPrimaryMainFrame()->GetLastCommittedURL());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       DedicatedLoomReadsItsWindowAuthority) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  ASSERT_TRUE(loom());
+  auto* contents = loom()->web_contents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, GURL("chrome-untrusted://magican-app/loom?left-loom=1")));
+  constexpr char kReadIdentity[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply =>
+          resolve([reply.ok, reply.required, reply.bound].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    });
+  )JS";
+  EXPECT_EQ("true,false,false", content::EvalJs(contents, kReadIdentity));
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+  EXPECT_EQ("true,true,false", content::EvalJs(contents, kReadIdentity));
+}
+#endif  // BUILDFLAG(IS_MAC)
+
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, DedicatedViewConfinesItsDocument) {
   ASSERT_TRUE(loom());
   auto* contents = loom()->web_contents();
