@@ -4131,7 +4131,11 @@ void BrowserView::WatchNotifiersCapture() {
   notifiers_capture_subscriptions_.clear();
   auto* active = ActiveNotifiersEar();
   auto* background = BackgroundNotifiersEar();
-  watched_background_ear_ = background;
+  if (background) {
+    watched_background_ear_ = background->GetWeakPtr();
+  } else {
+    watched_background_ear_.reset();
+  }
   if (!notifiers_) {
     return;
   }
