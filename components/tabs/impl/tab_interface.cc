@@ -79,6 +79,10 @@ bool TabInterface::IsMagicanTabFinished() const {
   return false;
 }
 
+std::string TabInterface::MagicanFinishedExecutionId() const {
+  return std::string();
+}
+
 bool TabInterface::IsMagicanTabHandOffShowing() const {
   return false;
 }

@@ -2179,7 +2179,9 @@ void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
   const bool finished = status.status == LaneRunStatus::kSucceeded;
   for (TabKey key : registry_.OwnedTabs(status.lane)) {
     if (auto* tab = tabs::TabHandle(key).Get()) {
-      tab->MarkMagicanTabFinished(finished);
+      // The run's executionId keys the tab's Done edge: a late, unrelated or
+      // earlier run's completion does not finish the run the tab shows.
+      tab->MarkMagicanRunFinished(finished, status.execution_id);
     }
   }
   TagTaskGroup(status.lane);

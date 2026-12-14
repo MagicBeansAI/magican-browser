@@ -467,6 +467,7 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
     // A tab that arrives Done (attach, restore) paints it settled.
     wheel_chip_->SetFinished(tab_interface->IsMagicanOwned() &&
                                  tab_interface->IsMagicanTabFinished(),
+                             tab_interface->MagicanFinishedExecutionId(),
                              /*animate=*/false);
     magican_tab_changed_ =
         tab_interface->RegisterMagicanOwnershipChanged(base::BindRepeating(
@@ -480,6 +481,7 @@ Tab::Tab(tabs::TabHandle handle, TabSlotController* controller)
                   view->controller_->GetBrowserWindowInterface());
               view->wheel_chip_->SetFinished(
                   tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                  tab->MagicanFinishedExecutionId(),
                   /*animate=*/true);
               view->SchedulePaint();
             },

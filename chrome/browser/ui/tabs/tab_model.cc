@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/tabs/tab_model.h"
 
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "base/auto_reset.h"
@@ -125,11 +126,41 @@ void TabModel::MarkMagicanTabFinished(bool finished) {
     if (finished) {
       ArmMagicanRest();
     } else {
+      magican_finished_execution_id_.clear();
       magican_rest_timer_.Stop();
     }
     PersistMagicanOwnership();
     magican_ownership_changed_.Notify();
   }
+}
+
+void TabModel::MarkMagicanRunFinished(bool finished,
+                                      std::string_view execution_id) {
+  // A status with no id names no run: it neither moves the tab to another
+  // run nor finishes one.
+  if (!magican_owned_ || execution_id.empty()) {
+    return;
+  }
+  if (!finished) {
+    // A live status names the run this tab shows from now on.
+    magican_run_execution_id_ = std::string(execution_id);
+    MarkMagicanTabFinished(false);
+    return;
+  }
+  // A late, unrelated or earlier run's completion is not this tab's finish,
+  // and a repeat of a finish is not a new edge.
+  if (magican_finished_ || (!magican_run_execution_id_.empty() &&
+                            execution_id != magican_run_execution_id_)) {
+    return;
+  }
+  magican_run_execution_id_ = std::string(execution_id);
+  // Set before the notify, so the views read the run that finished.
+  magican_finished_execution_id_ = std::string(execution_id);
+  MarkMagicanTabFinished(true);
+}
+
+std::string TabModel::MagicanFinishedExecutionId() const {
+  return magican_finished_execution_id_;
 }
 
 base::CallbackListSubscription TabModel::RegisterMagicanOwnershipChanged(
@@ -164,6 +195,8 @@ void TabModel::SetMagicanOwned(bool owned, base::PassKey<TabStripModel>) {
   }
   magican_owned_ = owned;
   magican_finished_ = false;
+  magican_run_execution_id_.clear();
+  magican_finished_execution_id_.clear();
   magican_rest_timer_.Stop();
 }
 
