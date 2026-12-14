@@ -72,6 +72,32 @@ std::string MagicanAppPathForAlias(const GURL& url) {
                               : url.GetPath());
 }
 
+GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin) {
+  std::string path = MagicanAppPathForAlias(url);
+  if (path.empty()) {
+    return GURL();
+  }
+
+  const std::string_view legacy_panel = kMagicanLegacyThreadDocumentPath;
+  const std::string_view route = path;
+  if (PackagedMagicanFloorOwnsChat(origin) &&
+      (route == "/thread" || route == "/thread/" || route == legacy_panel ||
+       (route.ends_with('/') &&
+        route.substr(0, route.size() - 1) == legacy_panel))) {
+    path = "/chat";
+  }
+
+  GURL::Replacements replacements;
+  replacements.SetPathStr(path);
+  if (url.has_query()) {
+    replacements.SetQueryStr(url.query());
+  }
+  if (url.has_ref()) {
+    replacements.SetRefStr(url.ref());
+  }
+  return origin.ReplaceComponents(replacements);
+}
+
 GURL PublicMagicanAppUrl(const GURL& url) {
   std::string path = MagicanAppPathForAlias(url);
   if (path.empty()) {
