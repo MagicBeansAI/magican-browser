@@ -187,6 +187,7 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   bool panel_visible = false;
 #if BUILDFLAG(IS_MAC)
   scoped_refptr<menus::VisibleTabCaptureCancellation> region_preview;
+  std::optional<base::UnguessableToken> live_ptt_hold;
 #endif
   base::RepeatingClosure panel_visibility_changed;
   base::RepeatingCallback<void(bool, const startup::WorkspaceWindowSession*)>
@@ -1360,6 +1361,9 @@ void ComposerDocument::SetClient(
   }
   client_.Bind(std::move(client));
   generation_ = ++session->generation;
+#if BUILDFLAG(IS_MAC)
+  session->live_ptt_hold.reset();
+#endif
   client_.set_disconnect_handler(base::BindOnce(
       &ComposerDocument::DisconnectClient, weak_factory_.GetWeakPtr()));
   session->focus = base::BindRepeating(
@@ -1531,6 +1535,9 @@ void ComposerDocument::DisconnectClient() {
   }
   ReleaseDropMic();
   RevokeRecoveryTicket();
+  if (auto* session = CurrentSession()) {
+    CancelComposerLivePtt(session->GetWebContents());
+  }
 #endif
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
@@ -1596,7 +1603,10 @@ bool ComposerDocument::SendFocus(mojom::ComposerFocusReason reason) {
   if (panel_only && !session->IsPanel()) {
     return false;
   }
-  if (reason == mojom::ComposerFocusReason::kBlur || panel_only) {
+  if (reason == mojom::ComposerFocusReason::kBlur || panel_only ||
+      reason == mojom::ComposerFocusReason::kLivePttPress ||
+      reason == mojom::ComposerFocusReason::kLivePttRelease ||
+      reason == mojom::ComposerFocusReason::kLivePttCancel) {
     client_->OnFocusRequest(reason);
     return true;
   }
@@ -2902,6 +2912,9 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 #if BUILDFLAG(IS_MAC)
     RevokeRecoveryTicket();
     tape_run_.reset();
+    if (!session->IsPanel()) {
+      CancelComposerLivePtt(session->GetWebContents());
+    }
 #endif
     ResolveFeedConversation(false);
     if (!session->IsPanel()) {
@@ -2923,6 +2936,9 @@ void ComposerDocument::InvalidateContext() {
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
+  if (auto* session = CurrentSession()) {
+    CancelComposerLivePtt(session->GetWebContents());
+  }
   studio_mode_anchor_ = gfx::Rect();
   picked_preview_revision_.reset();
   tape_run_.reset();
@@ -5492,9 +5508,12 @@ void SetPanelComposerVisible(content::WebContents& contents, bool visible) {
   }
   session->panel_visible = visible;
 #if BUILDFLAG(IS_MAC)
-  if (!visible && session->region_preview) {
-    session->region_preview->data.Set();
-    session->region_preview.reset();
+  if (!visible) {
+    CancelComposerLivePtt(contents);
+    if (session->region_preview) {
+      session->region_preview->data.Set();
+      session->region_preview.reset();
+    }
   }
 #endif
   if (session->panel_visibility_changed) {
@@ -5561,6 +5580,78 @@ bool RequestComposerFocus(content::WebContents& contents,
 }
 
 #if BUILDFLAG(IS_MAC)
+void CancelComposerLivePtt(content::WebContents& contents) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  if (!session || !session->live_ptt_hold) {
+    return;
+  }
+  session->live_ptt_hold.reset();
+  RequestComposerFocus(contents, mojom::ComposerFocusReason::kLivePttCancel);
+}
+
+base::OnceCallback<void(bool)> BeginComposerLivePtt(
+    Profile& profile,
+    content::WebContents* interactive_panel) {
+  content::WebContents* target = interactive_panel;
+  if (!target) {
+    for (const auto& [id, owner] : FloorOwners()) {
+      if (owner->browser && owner->browser->GetProfile() == &profile &&
+          owner->IsInteractive()) {
+        if (target) {
+          return {};
+        }
+        target = &owner->GetWebContents();
+      }
+    }
+  }
+  auto* frame = target ? target->GetPrimaryMainFrame() : nullptr;
+  auto* session = frame ? AdmittedSession(*frame) : nullptr;
+  if (!session || !session->IsInteractive() || session->live_ptt_hold ||
+      target->GetBrowserContext() != &profile) {
+    return {};
+  }
+  content::WeakDocumentPtr tab_document;
+  if (!session->IsPanel()) {
+    auto* tab = session->browser->GetTabStripModel()->GetActiveWebContents();
+    auto* active_frame = tab ? tab->GetPrimaryMainFrame() : nullptr;
+    if (!active_frame || NoAiTab(tab)) {
+      return {};
+    }
+    tab_document = active_frame->GetWeakDocumentPtr();
+  }
+  if (!RequestComposerFocus(*target, mojom::ComposerFocusReason::kLivePttPress)) {
+    return {};
+  }
+  const auto hold = base::UnguessableToken::Create();
+  session->live_ptt_hold = hold;
+  return base::BindOnce(
+      [](content::WeakDocumentPtr composer, uint64_t generation,
+         content::WeakDocumentPtr expected_tab, base::UnguessableToken hold,
+         bool released) {
+        auto* frame = composer.AsRenderFrameHostIfValid();
+        auto* session = frame ? AdmittedSession(*frame) : nullptr;
+        if (!session || session->generation != generation ||
+            session->live_ptt_hold != hold) {
+          return;
+        }
+        session->live_ptt_hold.reset();
+        bool current = released && session->IsInteractive();
+        if (current && !session->IsPanel()) {
+          auto* tab =
+              session->browser->GetTabStripModel()->GetActiveWebContents();
+          auto* pinned = expected_tab.AsRenderFrameHostIfValid();
+          current = tab && pinned && tab->GetPrimaryMainFrame() == pinned &&
+                    !NoAiTab(tab);
+        }
+        RequestComposerFocus(session->GetWebContents(),
+                             current
+                                 ? mojom::ComposerFocusReason::kLivePttRelease
+                                 : mojom::ComposerFocusReason::kLivePttCancel);
+      },
+      frame->GetWeakDocumentPtr(), session->generation, std::move(tab_document),
+      hold);
+}
+
 namespace {
 
 bool IsStudioReplySource(content::RenderFrameHost& frame) {

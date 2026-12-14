@@ -52,6 +52,10 @@ enum ComposerFocusReason {
   kPanelHidden,
   // Fold Quick Chat while keeping the native panel and draft open.
   kFoldQuickChat,
+  // A separate chord holds the microphone only in an existing Live call.
+  kLivePttPress,
+  kLivePttRelease,
+  kLivePttCancel,
 };
 
 struct ComposerPanelRoom {

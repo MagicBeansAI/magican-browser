@@ -1376,10 +1376,22 @@ SavedArming ReadSavedArming(base::FilePath bundle) {
   return saved;
 }
 
-ui::Accelerator SavedAccelerator(std::string_view chord) {
+ui::Accelerator SavedAccelerator(std::string_view chord,
+                                  bool allow_backquote = false) {
   std::string normalized;
+  constexpr std::string_view kBackquote = "Backquote";
+  const bool backquote =
+      allow_backquote && base::EndsWith(chord, "+Backquote",
+                                        base::CompareCase::INSENSITIVE_ASCII);
+  std::string parseable_chord(chord);
+  // The extension command parser validates modifiers and letter keys.
+  // Capture the physical grave key even when Option produces a dead key.
+  if (backquote) {
+    parseable_chord.replace(parseable_chord.size() - kBackquote.size(),
+                           kBackquote.size(), "A");
+  }
   for (const auto part : base::SplitStringPiece(
-           chord, "+", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
+           parseable_chord, "+", base::TRIM_WHITESPACE, base::SPLIT_WANT_ALL)) {
     if (part.empty()) {
       return {};
     }
@@ -1401,7 +1413,11 @@ ui::Accelerator SavedAccelerator(std::string_view chord) {
                                           : std::string(part));
     }
   }
-  return ui::Command::StringToAccelerator(normalized);
+  auto accelerator = ui::Command::StringToAccelerator(normalized);
+  if (backquote && !accelerator.IsEmpty()) {
+    return ui::Accelerator(ui::VKEY_OEM_3, accelerator.modifiers());
+  }
+  return accelerator;
 }
 
 class ScreenShortcutObserver final
@@ -1826,7 +1842,7 @@ class SupervisorMac final : public Supervisor {
         }
       }
       if (const auto& chord = saved.arming.live_ptt_shortcut) {
-        auto parsed = SavedAccelerator(*chord);
+        auto parsed = SavedAccelerator(*chord, /*allow_backquote=*/true);
         if (!chord->empty() && !parsed.IsEmpty()) {
           live_ptt_chord = parsed;
         }
