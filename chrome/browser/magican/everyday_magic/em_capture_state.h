@@ -7,6 +7,8 @@
 
 #include <string_view>
 
+#include "base/unguessable_token.h"
+
 namespace magican::em {
 
 // What the Ear is doing on one tab, for the composer's capture strip. It is
@@ -21,6 +23,22 @@ enum class TabCaptureState {
   // The person paused the Ear on this document.
   kPaused,
 };
+
+// A recording's token is native-only. A new recording on the same document
+// must never inherit a button bound to the previous recording.
+struct TabCaptureSnapshot {
+  TabCaptureState state = TabCaptureState::kStopped;
+  base::UnguessableToken audio_session;
+
+  bool has_audio() const { return !audio_session.is_empty(); }
+  bool audio_recording() const {
+    return has_audio() && (state == TabCaptureState::kOwnTab ||
+                           state == TabCaptureState::kRecording);
+  }
+  bool operator==(const TabCaptureSnapshot&) const = default;
+};
+
+enum class TabAudioControl { kPause, kResume, kStop };
 
 // A pause wins over everything: a paused document is not listening, but the
 // strip must say it is paused rather than stopped.
@@ -48,7 +66,8 @@ constexpr bool IsControllableBackgroundCapture(bool tab_audio_active,
 // same window.
 inline constexpr std::u16string_view BackgroundTabCaptureScopeLabel(
     bool paused) {
-  return paused ? u"another tab (paused)" : u"another tab";
+  return paused ? u"audio from another tab paused"
+                : u"audio from another tab only";
 }
 
 // The scope copy shown on the capture strip for `state`. Without an active

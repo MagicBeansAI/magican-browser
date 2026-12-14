@@ -761,9 +761,11 @@ views::View* ToolbarView::wheel_strip_view() const {
 }
 
 void ToolbarView::SetWheelCaptureStatus(std::u16string status,
-                                        std::u16string scope) {
+                                        std::u16string scope,
+                                        bool audio_recording) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
+    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope),
+                                   audio_recording);
   }
 }
 
@@ -789,7 +791,8 @@ void ToolbarView::SetWheelCaptureDisclosure(
     base::RepeatingClosure confirm,
     base::RepeatingClosure cancel) {
   if (wheel_strip_) {
-    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
+    wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope),
+                                   /*audio_recording=*/false);
     wheel_strip_->SetCaptureControls(false, std::move(confirm),
                                      std::move(cancel), {}, u"Start listening",
                                      u"Cancel");

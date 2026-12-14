@@ -143,18 +143,20 @@ void WheelStripPresenter::OnWheelChanged() {
 }
 
 void WheelStripPresenter::SetCaptureStatus(std::u16string status,
-                                           std::u16string scope) {
+                                           std::u16string scope,
+                                           bool audio_recording) {
   auto* tab = browser_ ? browser_->GetActiveTabInterface() : nullptr;
   const auto key = tab ? std::optional<automation::TabKey>(
                              tab->GetHandle().raw_value())
                        : std::nullopt;
   if (capture_tab_ == key && capture_status_ == status &&
-      capture_scope_ == scope) {
+      capture_scope_ == scope && audio_recording_ == audio_recording) {
     return;
   }
   capture_tab_ = key;
   capture_status_ = std::move(status);
   capture_scope_ = std::move(scope);
+  audio_recording_ = audio_recording;
   Refresh();
 }
 
@@ -294,11 +296,8 @@ void WheelStripPresenter::Refresh() {
                       u"Live audio, camera or screen sharing", true);
       strip->SetCaptureControls(false, {}, {});
     } else if (tab_key_ && tab_key_ == capture_tab_) {
-      // The Ear's Listening row is a live capture like any other: its dot
-      // shows whenever the copy is present and the Ear is not paused, and
-      // it clears on stop with the row itself.
-      const bool ear_live = !capture_paused_ && !capture_status_.empty();
-      strip->SetBands(decision_, capture_status_, capture_scope_, ear_live);
+      strip->SetBands(decision_, capture_status_, capture_scope_,
+                      audio_recording_);
       strip->SetCaptureControlsWithLabel(
           capture_paused_, capture_toggle_, capture_stop_,
           capture_toggle_label_, capture_stop_label_, capture_open_notes_,
