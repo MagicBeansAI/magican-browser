@@ -1635,10 +1635,11 @@ if (!is_android) {
       "//chrome/browser/profiles:profile",
       "//chrome/browser/ui/browser_window",
     ]
-    if (is_mac) {
+    if (is_mac || is_linux) {
       deps += [
         "//chrome/common:magican_ui_origin",
         "//content/public/browser",
+        "//url",
       ]
     }
   }
@@ -1944,15 +1945,20 @@ if (!is_android) {
       ]
     }
 
+    if (is_mac || is_linux) {
+      deps += [
+        ":browser_init_state",
+        "//chrome/common:magican_ui_origin",
+      ]
+    }
+
     if (is_mac) {
       sources += [ "fullscreen_util_mac_browsertest.cc" ]
       deps += [
-        ":browser_init_state",
         ":fullscreen_util_mac",
         "//chrome/browser/magican/welcome",
         "//chrome/browser/magican/welcome:policy",
         "//chrome/browser/ui/cocoa/test:test_support",
-        "//chrome/common:magican_ui_origin",
         "//ui/accelerated_widget_mac",
         "//ui/base:test_support",
       ]

@@ -60,13 +60,16 @@
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
-#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
+#include "content/public/common/content_switches.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_switches.h"
 #endif
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
@@ -485,7 +488,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
                        PendingPackagedTabKeepsWorkspaceCustody) {
   auto* personal = browser()->GetTabStripModel()->GetActiveWebContents();
@@ -574,7 +577,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
     EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
   }
 }
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsToNewWindow) {
   // Single Tab Move to New Window.
