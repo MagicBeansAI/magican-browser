@@ -2000,7 +2000,12 @@ std::optional<std::string> ActiveLocalSyncProfile(
   return active->sync_profile_id;
 }
 
-std::optional<base::DictValue> ReadLocalSyncProfile(
+struct LocalWorkspaceSyncProfile {
+  base::DictValue row;
+  bool tabs_binding_matches;
+};
+
+std::optional<LocalWorkspaceSyncProfile> ReadLocalSyncProfile(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     const std::string& profile_id) {
   const auto reply = session->Request(
@@ -2028,9 +2033,15 @@ std::optional<base::DictValue> ReadLocalSyncProfile(
                  return name && *name == "local";
                });
       });
-  return selected == profiles->end()
-             ? std::nullopt
-             : std::optional(selected->GetDict().Clone());
+  if (selected == profiles->end()) {
+    return std::nullopt;
+  }
+  const auto& row = selected->GetDict();
+  const auto& workspace = session->workspace();
+  return LocalWorkspaceSyncProfile{
+      row.Clone(),
+      HasWorkspaceSyncTabsBinding(*result, row, workspace.sign_in_set,
+                                  workspace.generation)};
 }
 
 bool VerifyLocalSyncMembership(
@@ -2260,11 +2271,11 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                  std::string id, uint64_t endpoint_generation, bool read,
                  bool open_tabs, std::optional<bool> memory_choice,
                  base::DictValue change, SettingsReply reply,
-                 std::optional<base::DictValue> profile_row) {
+                 std::optional<LocalWorkspaceSyncProfile> local_profile) {
                 --Pending().normal;
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
-                if (!profile_row || !window ||
+                if (!local_profile || !window ||
                     startup::WorkspaceSessionForWindow(*window) != session ||
                     sync::GetLocalSyncEndpointGeneration() !=
                         endpoint_generation ||
@@ -2274,6 +2285,16 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                       "This sign-in set's sync profile could not be verified."));
                   return;
                 }
+                const bool tabs_binding_matches =
+                    local_profile->tabs_binding_matches;
+                if (!tabs_binding_matches &&
+                    (open_tabs || change.FindBool("tabs").value_or(false))) {
+                  std::move(reply).Run(
+                      SettingsUiError("This sign-in set's sync profile could "
+                                      "not be verified."));
+                  return;
+                }
+                const auto& profile_row = local_profile->row;
                 auto& profile = *window->GetProfile();
                 const auto& prefs = *profile.GetPrefs();
                 const auto* sync_service =
@@ -2288,11 +2309,11 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                     unlocked,
                     prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory));
                 const bool memory_supported =
-                    profile_row->FindBool("history_memory_supported")
+                    profile_row.FindBool("history_memory_supported")
                         .value_or(false);
                 if (memory_choice) {
                   const auto* binding =
-                      profile_row->FindDict("sign_in_binding");
+                      profile_row.FindDict("sign_in_binding");
                   const auto* binding_set =
                       binding ? binding->FindString("sign_in_set") : nullptr;
                   if (!memory_supported || !binding_set ||
@@ -2325,6 +2346,9 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   base::ListValue supported;
                   base::ListValue enabled;
                   for (const auto& type : kWorkspaceSyncTypes) {
+                    if (type.name == "tabs" && !tabs_binding_matches) {
+                      continue;
+                    }
                     const bool is_history = type.name == "history";
                     if (!is_history || history.supported) {
                       supported.Append(type.name);
@@ -2344,7 +2368,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                           .Set("preferencesOnly", true)
                           .Set("historyIntoMemory",
                                memory_supported &&
-                                   profile_row->FindBool("history_into_memory")
+                                   profile_row.FindBool("history_into_memory")
                                        .value_or(false))
                           .Set("historyIntoMemorySupported", memory_supported));
                   return;
