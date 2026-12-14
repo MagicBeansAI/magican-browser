@@ -92,9 +92,11 @@ bool PrepareRotationBlocking(const std::string& sync_profile_id,
     return false;
   }
   const auto active = ReadBlocking(sync_profile_id);
-  if (!active || active->role != SyncKeyRole::kCreated) {
+  if (!active) {
     return false;
   }
+  // The verified set owner can prepare on a remaining Mac after the Mac
+  // that created the old code is lost. The replacement is owned locally.
   const std::string account = base::StrCat({"reset:", sync_profile_id});
   const std::string checkpoint = base::NumberToString(version);
   // A new local key must not inherit an outstanding rotation, even if the
