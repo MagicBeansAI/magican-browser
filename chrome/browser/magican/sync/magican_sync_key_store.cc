@@ -116,8 +116,8 @@ bool WritePendingRotation(const std::string& account,
 void ReadSyncKey(const std::string& sync_profile_id,
                  base::OnceCallback<void(std::optional<StoredSyncKey>)> reply) {
   base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, kKeychainTraits, base::BindOnce(&ReadBlocking, sync_profile_id),
-      std::move(reply));
+      FROM_HERE, kKeychainTraits,
+      base::BindOnce(&ReadBlocking, sync_profile_id), std::move(reply));
 }
 
 void WriteSyncKey(const std::string& sync_profile_id,
@@ -188,9 +188,20 @@ std::optional<std::string> RotateStoredSyncKey(
   const bool current_checkpoint =
       pending->request.checkpoint.birthday == checkpoint.birthday &&
       pending->request.checkpoint.version == checkpoint.version;
-  if (!UploadSyncRotation(pending->request, *active,
-                          may_start && current_checkpoint && !already_promoted,
-                          exchange)) {
+  const bool may_upload = may_start && current_checkpoint && !already_promoted;
+  auto result =
+      UploadSyncRotation(pending->request, *active, may_upload, exchange);
+  if (result == SyncRotationResult::kRetired && may_upload) {
+    // A later confirmed reset retired this ID. Only its explicit receipt
+    // permits discarding our pending key while the old generation is active.
+    pending->request.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    pending->request.replacement = {GenerateSyncKey(), SyncKeyRole::kCreated};
+    if (!WritePendingRotation(account, *pending, /*replace=*/true)) {
+      return std::nullopt;
+    }
+    result = UploadSyncRotation(pending->request, *active, true, exchange);
+  }
+  if (result != SyncRotationResult::kCommitted) {
     return std::nullopt;
   }
 

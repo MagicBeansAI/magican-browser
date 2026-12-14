@@ -29,13 +29,15 @@ struct SyncRotationRequest {
 using SyncRotationExchange =
     base::FunctionRef<std::optional<base::DictValue>(base::DictValue)>;
 
+enum class SyncRotationResult { kCommitted, kRetired, kIncomplete };
+
 // Replays the exact receipt if one exists. Otherwise reads, re-encrypts and
 // sends the retained records directly to the verified hub. No keys or
 // plaintext are placed in an outgoing request.
-bool UploadSyncRotation(const SyncRotationRequest& rotation,
-                        const StoredSyncKey& active,
-                        bool may_upload,
-                        SyncRotationExchange exchange);
+SyncRotationResult UploadSyncRotation(const SyncRotationRequest& rotation,
+                                      const StoredSyncKey& active,
+                                      bool may_upload,
+                                      SyncRotationExchange exchange);
 
 }  // namespace magican::sync
 

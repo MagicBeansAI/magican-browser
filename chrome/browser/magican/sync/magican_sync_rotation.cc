@@ -11,6 +11,7 @@
 #include "base/base64.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "components/sync/model/crypto/key_derivation_params.h"
 #include "components/sync/nigori/cross_user_sharing_keys.h"
 #include "components/sync/nigori/cryptographer_impl.h"
@@ -116,10 +117,10 @@ std::optional<base::ListValue> RewritePage(
 
 }  // namespace
 
-bool UploadSyncRotation(const SyncRotationRequest& rotation,
-                        const StoredSyncKey& active,
-                        bool may_upload,
-                        SyncRotationExchange exchange) {
+SyncRotationResult UploadSyncRotation(const SyncRotationRequest& rotation,
+                                      const StoredSyncKey& active,
+                                      bool may_upload,
+                                      SyncRotationExchange exchange) {
   const auto send = [&](base::DictValue action) {
     return exchange(base::DictValue()
                         .Set("request_id", rotation.id)
@@ -139,21 +140,25 @@ bool UploadSyncRotation(const SyncRotationRequest& rotation,
            *version > rotation.checkpoint.version;
   };
   if (commit()) {
-    return true;
+    return SyncRotationResult::kCommitted;
   }
   if (!may_upload) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
 
   auto page = send(base::DictValue().Set("type", "read").Set("after", "0"));
+  const auto* retired = page ? page->FindString("retired_request_id") : nullptr;
+  if (retired && *retired == rotation.id) {
+    return SyncRotationResult::kRetired;
+  }
   sync_pb::EntitySpecifics current;
   if (!page || !ReadSpecifics(page->FindString("nigori"), current) ||
       !current.has_nigori()) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
   const auto& nigori = current.nigori();
   if (nigori.passphrase_type() != sync_pb::NigoriSpecifics::CUSTOM_PASSPHRASE) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
   const auto old_params = ExistingDerivation(nigori);
   auto old = CryptographerImpl::CreateEmpty();
@@ -163,7 +168,7 @@ bool UploadSyncRotation(const SyncRotationRequest& rotation,
   if (!old_params || !SelectKey(*old, active.key, *old_params) ||
       !old->CanDecrypt(nigori.encryption_keybag()) ||
       !SelectKey(*replacement, rotation.replacement.key, new_params)) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
   // Verify the custom passphrase against authenticated ciphertext, not just
   // the key name, including when there are no browser records to rewrite.
@@ -174,19 +179,19 @@ bool UploadSyncRotation(const SyncRotationRequest& rotation,
       keys.ParseFromString(old_keybag);
   std::ranges::fill(old_keybag, '\0');
   if (!verified) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
   // These separate keys serve incoming invitations. Retain them without
   // giving the new Nigori the retired browser-data keys.
   auto sharing = syncer::CrossUserSharingKeys::CreateEmpty();
   for (const auto& key : keys.cross_user_sharing_private_key()) {
     if (!sharing.AddKeyPairFromProto(key)) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
   }
   if (nigori.has_cross_user_sharing_public_key() &&
       !sharing.HasKeyPair(nigori.cross_user_sharing_public_key().version())) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
   replacement->ReplaceCrossUserSharingKeys(std::move(sharing));
 
@@ -209,47 +214,57 @@ bool UploadSyncRotation(const SyncRotationRequest& rotation,
   next_nigori->set_custom_passphrase_time(
       base::Time::Now().InMillisecondsSinceUnixEpoch());
 
-  const auto started =
-      send(base::DictValue()
-               .Set("type", "begin")
-               .Set("nigori", base::Base64Encode(next.SerializeAsString())));
+  auto begin = base::DictValue()
+                   .Set("type", "begin")
+                   .Set("nigori", base::Base64Encode(next.SerializeAsString()));
+  // The owner just confirmed a reset. Retire only the exact interrupted
+  // upload observed at this checkpoint, after verifying the active old key.
+  if (const auto* previous = page->FindString("pending_request_id")) {
+    if (!base::Uuid::ParseLowercase(*previous).is_valid() ||
+        *previous == rotation.id) {
+      return SyncRotationResult::kIncomplete;
+    }
+    begin.Set("replaces", *previous);
+  }
+  const auto started = send(std::move(begin));
   if (!started || !started->FindBool("staged").value_or(false)) {
-    return false;
+    return SyncRotationResult::kIncomplete;
   }
 
   int64_t after = 0;
   while (page) {
     const auto* records = page->FindList("records");
     if (!records) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
     const auto* next_value = page->Find("next");
     if (!next_value || next_value->is_none() != records->empty()) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
     if (records->empty()) {
-      return commit();
+      return commit() ? SyncRotationResult::kCommitted
+                      : SyncRotationResult::kIncomplete;
     }
     const auto cursor = ReadVersion(*page, "next");
     if (!cursor || *cursor <= after || *cursor > rotation.checkpoint.version) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
     auto rewritten = RewritePage(*records, *old, *replacement);
     if (!rewritten) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
     const auto staged = send(base::DictValue()
                                  .Set("type", "upload")
                                  .Set("records", std::move(*rewritten)));
     if (!staged || !staged->FindBool("staged").value_or(false)) {
-      return false;
+      return SyncRotationResult::kIncomplete;
     }
     after = *cursor;
     page = send(base::DictValue()
                     .Set("type", "read")
                     .Set("after", base::NumberToString(after)));
   }
-  return false;
+  return SyncRotationResult::kIncomplete;
 }
 
 }  // namespace magican::sync
