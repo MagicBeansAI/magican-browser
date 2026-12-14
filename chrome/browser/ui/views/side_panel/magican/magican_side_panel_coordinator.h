@@ -406,7 +406,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
                               bool require_selection,
-                              const std::string& draft_prompt);
+                              const std::string& draft_prompt,
+                              bool report_refusal);
   void AcceptThreadCapture(
       uint64_t action,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
