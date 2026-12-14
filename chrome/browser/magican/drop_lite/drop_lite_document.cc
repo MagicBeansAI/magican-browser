@@ -569,8 +569,10 @@ bool DropLiteDocument::SetSpokenClaim(const base::DictValue& args) {
 }
 
 #if BUILDFLAG(IS_MAC)
-bool DropLiteDocument::OfferFloorDraft(base::DictValue payload,
-                                       std::string transcript) {
+bool DropLiteDocument::OfferFloorDraft(
+    base::DictValue payload,
+    std::string transcript,
+    const std::optional<startup::Scope>& capture_scope) {
   auto& offer = DictatedOffer();
   if (offer.is_null() || pending_floor_release_) {
     return false;
@@ -578,7 +580,8 @@ bool DropLiteDocument::OfferFloorDraft(base::DictValue payload,
   const uint64_t generation = capture_generation_;
   pending_floor_release_ = PendingFloorRelease{
       generation, std::move(payload), std::move(transcript)};
-  offer.Run(render_frame_host(), pending_floor_release_->transcript,
+  offer.Run(render_frame_host(), capture_scope,
+            pending_floor_release_->transcript,
             base::BindOnce(&DropLiteDocument::ResolveFloorRelease,
                            GetWeakPtr(), generation));
   return true;

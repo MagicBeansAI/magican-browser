@@ -48,6 +48,7 @@
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/profiles/profile.h"
@@ -4961,9 +4962,11 @@ void OpenFeedDraft(content::RenderFrameHost& source,
                      std::move(reply));
 }
 
-void OpenDictatedFeedDraft(content::RenderFrameHost& source,
-                           const std::string& text,
-                           base::OnceCallback<void(bool)> reply) {
+void OpenDictatedFeedDraft(
+    content::RenderFrameHost& source,
+    const std::optional<startup::Scope>& capture_scope,
+    const std::string& text,
+    base::OnceCallback<void(bool)> reply) {
   constexpr size_t kMaxDraftBytes = 8 * 1024;
   if (text.empty() || text.size() > kMaxDraftBytes ||
       text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
@@ -4975,6 +4978,16 @@ void OpenDictatedFeedDraft(content::RenderFrameHost& source,
   const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
                             : FloorOwners().end();
   if (owner == FloorOwners().end() || !owner->second->offer_dictated_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  // The capture froze the window's scope authority when the hold began. An
+  // account or workspace change during the hold retires the offer: the
+  // draft may only enter the custody it was spoken under. A refused offer
+  // keeps the transcript with the caller's existing release path.
+  const auto live = LiveFeedAuthority(*window);
+  if (!live || !capture_scope || capture_scope->principal != live->principal ||
+      capture_scope->workspace != live->workspace) {
     std::move(reply).Run(false);
     return;
   }

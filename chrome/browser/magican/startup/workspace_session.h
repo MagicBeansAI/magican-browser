@@ -332,6 +332,13 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
 
+// The scope authority a long-lived native hold binds to: the bound workspace
+// window session's roster scope, or the profile startup session's verified
+// scope. This is the scope half of the composer's LiveFeedAuthority, exposed
+// so a capture can freeze it at hold start and require the same authority
+// when the hold's draft is later offered.
+std::optional<Scope> LiveWindowScope(const BrowserWindowInterface& browser);
+
 }  // namespace magican::startup
 
 #endif  // CHROME_BROWSER_MAGICAN_STARTUP_WORKSPACE_SESSION_H_

@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -969,6 +970,19 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   const auto* init = BrowserInitState::From(&browser);
   return init && init->RequiresMagicanWorkspaceSession();
+}
+
+std::optional<Scope> LiveWindowScope(const BrowserWindowInterface& browser) {
+  if (RequiresWorkspaceWindowSession(browser)) {
+    auto session = WorkspaceSessionForWindow(browser);
+    if (!session) {
+      return std::nullopt;
+    }
+    return Scope{session->roster().login_scope.principal,
+                 session->workspace().id};
+  }
+  const auto key = reinterpret_cast<uintptr_t>(browser.GetProfile());
+  return GetStartupSession().VerifiedScope(key);
 }
 
 base::expected<WorkspaceRoster, WorkspaceRestoreReadError>
