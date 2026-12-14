@@ -149,6 +149,15 @@ GURL NotifierDestination(std::string_view path) {
                                                                   : GURL();
 }
 
+bool IsWorkspaceRunsDestination(std::string_view path) {
+  constexpr std::string_view kWorkspaceRunsDestinations[] = {
+      "/attention",
+      "/live-work",
+      kLeftLoomRunsPath,
+  };
+  return std::ranges::contains(kWorkspaceRunsDestinations, path);
+}
+
 class NotifiersContents
     : public content::WebContentsUserData<NotifiersContents> {
  public:
@@ -369,10 +378,9 @@ class NotifiersDocument
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (CurrentWorkspaceRunsSnapshot(revision)) {
-      view_->SetRunsAttention(
-          render_frame_host(), revision, active,
-          MagicanNotifiersView::RunsAttentionSource::kVerifiedWorkspace);
+    if (auto session = CurrentWorkspaceRunsSnapshot(revision)) {
+      view_->SetRunsAttention(render_frame_host(), revision, active,
+                              session.get());
     }
 #endif
   }
@@ -405,6 +413,12 @@ class NotifiersDocument
   void PauseEar(uint32_t revision) override {
     if (view_) {
       view_->PauseEar(render_frame_host(), revision);
+    }
+  }
+
+  void ListenToTab(uint32_t revision) override {
+    if (view_) {
+      view_->ListenToTab(render_frame_host(), revision);
     }
   }
 
@@ -847,14 +861,13 @@ class NotifiersDocument
 
   void ClearWorkspaceRunsAttention() {
     workspace_runs_pending_items_.clear();
-    workspace_runs_attention_session_.reset();
+    auto session = std::move(workspace_runs_attention_session_);
     workspace_runs_attention_timer_.Stop();
     const auto revision =
         std::exchange(workspace_runs_attention_revision_, std::nullopt);
-    if (view_ && revision) {
-      view_->SetRunsAttention(
-          render_frame_host(), *revision, false,
-          MagicanNotifiersView::RunsAttentionSource::kVerifiedWorkspace);
+    if (view_ && revision && session) {
+      view_->SetRunsAttention(render_frame_host(), *revision, false,
+                              session.get());
     }
   }
 #endif
@@ -1126,12 +1139,23 @@ void MagicanNotifiersView::OpenAppPath(content::RenderFrameHost& frame,
                                        uint32_t revision,
                                        std::string_view path) {
   const bool ear_settings = path == "/settings/this-mac#browser";
-  if ((!profile_publishers_allowed() && !ear_settings) || !CanBind(frame) ||
-      revision != revision_ || presentation_ || !IsDrawn() || !open_app_path_) {
+  const bool runs_fallback =
+      path == "/live-work" && runs_fallback_revision_ &&
+      *runs_fallback_revision_ == revision_ && revision == revision_;
+  const bool workspace_runs_destination =
+      !profile_publishers_allowed_ && IsWorkspaceRunsDestination(path);
+  if (runs_fallback) {
+    runs_fallback_revision_.reset();
+  }
+  if ((!profile_publishers_allowed() && !ear_settings &&
+       !workspace_runs_destination) ||
+      !CanBind(frame) || revision != revision_ || presentation_ ||
+      (!IsDrawn() && !runs_fallback) || !open_app_path_) {
     return;
   }
   const GURL destination = NotifierDestination(path);
-  if (destination.is_valid() && frame.ConsumeTransientUserActivation() &&
+  if (destination.is_valid() &&
+      (runs_fallback || frame.ConsumeTransientUserActivation()) &&
       open_app_path_.Run(destination)) {
     DismissWithoutRestoringFocus();
   }
@@ -1227,6 +1251,29 @@ void MagicanNotifiersView::PauseEar(content::RenderFrameHost& frame,
   }
 }
 
+void MagicanNotifiersView::SetListenToTabCallback(
+    base::RepeatingClosure listen_to_tab) {
+  listen_to_tab_ = std::move(listen_to_tab);
+}
+
+void MagicanNotifiersView::ListenToTab(content::RenderFrameHost& frame,
+                                       uint32_t revision) {
+  // Deliberately not gated on ear_listening_: starting capture is the action
+  // an idle or paused Ear takes. Still requires the current bound document
+  // and a fresh user gesture.
+  if (CanBind(frame) && revision == revision_ && !presentation_ && IsDrawn() &&
+      listen_to_tab_ && frame.ConsumeTransientUserActivation()) {
+    listen_to_tab_.Run();
+  }
+}
+
+void MagicanNotifiersView::SetEarAvailable(bool available) {
+  if (ear_available_ != available) {
+    ear_available_ = available;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   std::optional<std::string> current_run_id;
   if (profile_publishers_allowed() && !presentation_ &&
@@ -1237,7 +1284,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
       revision_, width(), height(), max_dropdown_height_, presentation_,
       ear_listening_, ear_loudness_, profile_publishers_allowed(),
       capture_state_, startup_peer_expected_, /*workspace_ear_available=*/false,
-      std::move(current_run_id));
+      std::move(current_run_id), ear_available_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(
@@ -1266,6 +1313,11 @@ bool MagicanNotifiersView::SendCommand(mojom::NotifiersCommand command,
     return false;
   }
   focus_on_report_ = command != mojom::NotifiersCommand::kDismiss;
+  if (command == mojom::NotifiersCommand::kOpenRuns) {
+    runs_fallback_revision_ = revision_;
+  } else if (command == mojom::NotifiersCommand::kDismiss) {
+    runs_fallback_revision_.reset();
+  }
   if (focus_on_report_ && GetFocusManager()) {
     auto* focused = GetFocusManager()->GetFocusedView();
     if (!focused || !Contains(focused)) {
@@ -1332,7 +1384,7 @@ bool MagicanNotifiersView::CanBind(
 }
 
 void MagicanNotifiersView::SetRunsAttentionCallback(
-    base::RepeatingCallback<void(bool)> callback) {
+    RunsAttentionCallback callback) {
   runs_attention_ = std::move(callback);
 }
 
@@ -1340,14 +1392,14 @@ bool MagicanNotifiersView::SetRunsAttention(
     const content::RenderFrameHost& frame,
     uint32_t revision,
     bool active,
-    RunsAttentionSource source) {
-  const bool profile_source = source == RunsAttentionSource::kProfile;
+    const startup::WorkspaceWindowSession* workspace_session) {
+  const bool profile_source = !workspace_session;
   if (!runs_attention_ || revision != revision_ || !CanBind(frame) ||
       profile_source != profile_publishers_allowed() || presentation_ ||
       bounds().IsEmpty()) {
     return false;
   }
-  runs_attention_.Run(active);
+  runs_attention_.Run(active, workspace_session);
   return true;
 }
 
@@ -1443,13 +1495,14 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 
 void MagicanNotifiersView::ResetHitRegions() {
   ++revision_;
+  runs_fallback_revision_.reset();
   focus_on_report_ = false;
   return_focus_.SetView(nullptr);
   hit_regions_.clear();
   sheet_backdrop_ = false;
   SetVisible(false);
   if (runs_attention_) {
-    runs_attention_.Run(false);
+    runs_attention_.Run(false, nullptr);
   }
   geometry_observers_.Notify();
 }

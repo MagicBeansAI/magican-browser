@@ -114,6 +114,30 @@ void PublishComposerShortcut(std::optional<ui::Accelerator> accelerator,
   }
 }
 
+struct VoiceChordsState {
+  Supervisor::VoiceChordsObserver observer;
+  std::optional<ui::Accelerator> voice_note;
+  std::optional<ui::Accelerator> live_ptt;
+};
+
+VoiceChordsState& GetVoiceChordsState() {
+  static base::NoDestructor<VoiceChordsState> state;
+  return *state;
+}
+
+void PublishVoiceChords(std::optional<ui::Accelerator> voice_note,
+                        std::optional<ui::Accelerator> live_ptt) {
+  auto& state = GetVoiceChordsState();
+  if (state.voice_note == voice_note && state.live_ptt == live_ptt) {
+    return;
+  }
+  state.voice_note = voice_note;
+  state.live_ptt = live_ptt;
+  if (state.observer) {
+    state.observer.Run(state.voice_note, state.live_ptt);
+  }
+}
+
 constexpr base::TimeDelta kStopGrace = base::Milliseconds(750);
 constexpr base::TimeDelta kLaunchPoll = base::Milliseconds(100);
 
@@ -1790,6 +1814,24 @@ class SupervisorMac final : public Supervisor {
         }
       }
       PublishComposerShortcut(accelerator, recording_);
+      // The Voice note and live hold-to-talk chords register the same
+      // way (a decision of 14 Dec: the browser's own accelerator
+      // listener is their only consumer).
+      std::optional<ui::Accelerator> voice_note_chord;
+      std::optional<ui::Accelerator> live_ptt_chord;
+      if (const auto& chord = saved.arming.voice_note_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (!chord->empty() && !parsed.IsEmpty()) {
+          voice_note_chord = parsed;
+        }
+      }
+      if (const auto& chord = saved.arming.live_ptt_shortcut) {
+        auto parsed = SavedAccelerator(*chord);
+        if (!chord->empty() && !parsed.IsEmpty()) {
+          live_ptt_chord = parsed;
+        }
+      }
+      PublishVoiceChords(voice_note_chord, live_ptt_chord);
     }
     if (!from_preferences_) {
       return;
@@ -2054,6 +2096,14 @@ void Supervisor::SetComposerShortcutObserver(
   state.observer = std::move(observer);
   if (state.observer) {
     state.observer.Run(state.accelerator, state.recording);
+  }
+}
+
+void Supervisor::SetVoiceChordsObserver(VoiceChordsObserver observer) {
+  auto& state = GetVoiceChordsState();
+  state.observer = std::move(observer);
+  if (state.observer) {
+    state.observer.Run(state.voice_note, state.live_ptt);
   }
 }
 

@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller_impl.h"
 
+#include <algorithm>
 #include <optional>
 
 #include "base/auto_reset.h"
@@ -258,6 +259,11 @@ void VerticalTabStripStateControllerImpl::SetCompanionRailPinWidthShortfall(
 int VerticalTabStripStateControllerImpl::GetCompanionRailPinWidthShortfall()
     const {
   return companion_rail_pin_width_shortfall_;
+}
+
+void VerticalTabStripStateControllerImpl::SetCompanionRailMaxWidth(
+    int max_width) {
+  companion_rail_max_width_ = std::max(0, max_width);
 }
 
 bool VerticalTabStripStateControllerImpl::GetPreferredCollapsed() const {

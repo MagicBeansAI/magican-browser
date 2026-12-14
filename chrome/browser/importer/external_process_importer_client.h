@@ -49,7 +49,7 @@ class ExternalProcessImporterClient
       const ExternalProcessImporterClient&) = delete;
 
   // Launches the task to start the external process.
-  void Start();
+  void Start(chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks);
 
   // Called by the ExternalProcessImporterHost on import cancel.
   void Cancel();

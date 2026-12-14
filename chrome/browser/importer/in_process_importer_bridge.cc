@@ -130,7 +130,8 @@ void InProcessImporterBridge::AddBookmarks(
           std::max(chromium_run_.newest_bookmark, bookmark.creation_time);
     }
     writer_->AddBookmarksUnderImportRoot(bookmarks, first_folder_name,
-                                         chromium_source_key_);
+                                         chromium_source_key_,
+                                         require_complete_copy_);
     return;
   }
   writer_->AddBookmarks(bookmarks, first_folder_name);
@@ -285,7 +286,8 @@ void InProcessImporterBridge::OnHistoryWritten(
 }
 
 void InProcessImporterBridge::MaybeRecordLedger() {
-  if (!import_finished_ || pending_history_writes_ > 0 || ledger_recorded_) {
+  if (!host_ || !import_finished_ || pending_history_writes_ > 0 ||
+      ledger_recorded_) {
     return;
   }
   ledger_recorded_ = true;
@@ -294,10 +296,29 @@ void InProcessImporterBridge::MaybeRecordLedger() {
     chromium_run_.clean_items &= ~user_data_importer::HISTORY;
   }
   writer_->RecordChromiumImport(chromium_source_key_, chromium_run_);
+  if (notify_end_pending_) {
+    if (history_write_failed_) {
+      host_->NotifyImportItemFailed(user_data_importer::HISTORY,
+                                    importer::ImportItemError::kSourceUnreadable);
+    }
+    host_->NotifyImportEnded(!history_write_failed_);
+  }
 }
 
 void InProcessImporterBridge::NotifyEnded() {
-  host_->NotifyImportEnded();
+  if (!host_) {
+    return;
+  }
+  if (!chromium_source_key_.empty() && import_finished_ &&
+      pending_history_writes_ > 0) {
+    notify_end_pending_ = true;
+    return;
+  }
+  if (history_write_failed_ && import_finished_) {
+    host_->NotifyImportItemFailed(user_data_importer::HISTORY,
+                                  importer::ImportItemError::kSourceUnreadable);
+  }
+  host_->NotifyImportEnded(import_finished_ && !history_write_failed_);
 }
 
 std::u16string InProcessImporterBridge::GetLocalizedString(int message_id) {

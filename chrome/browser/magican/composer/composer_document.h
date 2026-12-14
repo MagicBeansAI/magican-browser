@@ -24,6 +24,10 @@ class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
+namespace magican::startup {
+class WorkspaceWindowSession;
+}  // namespace magican::startup
+
 namespace magican::composer {
 
 inline constexpr char kComposerUrl[] =
@@ -94,7 +98,10 @@ void RegisterPanelComposerContents(
 // A visible panel follows the front browser in its own profile.
 void SetPanelComposerVisible(content::WebContents& contents, bool visible);
 // Publishes a cue to the current authenticated floor, never to the Mac panel.
-void SetFloorRunsAttention(content::WebContents& contents, bool active);
+void SetFloorRunsAttention(
+    content::WebContents& contents,
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session);
 void PublishPanelRoom(content::WebContents& contents,
                       mojom::ComposerPanelRoomPtr room);
 using ToolbarModeCallback = base::RepeatingCallback<
@@ -119,6 +126,10 @@ void RegisterPanelSearchConversationHost(
     BrowserWindowInterface& browser,
     base::RepeatingCallback<bool()> is_drawn);
 bool IsPanelSearchConversationHost(content::RenderFrameHost& source);
+// The exact window that created this Loom or Search host. A normal tab with
+// the same address cannot claim the native registration.
+BrowserWindowInterface* HostedConversationWindow(
+    content::RenderFrameHost& source);
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,
@@ -130,6 +141,10 @@ void RequestComposerMode(content::RenderFrameHost& source,
                          base::OnceCallback<void(bool)> reply);
 // Focus the matched window's floor bar from a current Feed or Loom click.
 bool FocusComposerBarFromHost(content::RenderFrameHost& source);
+// AU1.shell.F7 (focusBar): the same floor focus as FocusComposerBarFromHost,
+// but admitted for the packaged chat family (/chat, /t/<name>/chat) as well
+// as the feed paths. Only focus admission widens; the claim paths do not.
+bool FocusComposerBarFromPage(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
@@ -137,6 +152,13 @@ void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
                       base::OnceCallback<void(bool)> reply);
+// AU1.language.DL34: hand a typed omnibox Do or Teach prompt to this
+// window's Composer floor as a reviewed draft. Never submits a run.
+void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
+                           content::WebContents& source,
+                           const std::string& text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,

@@ -465,8 +465,14 @@ class LeftLoomWebView : public views::WebView,
     }
     const bool installed_app = IsInstalledAppSurfaceUrl(url);
 #if BUILDFLAG(IS_MAC)
+    // A pinned app opens as its own tab at the app's isolated origin. The
+    // packaged /apps/<installation> page stays the management fallback: it
+    // still takes links that carry other state (an explicit ?open=managed, a
+    // ref, or a query native does not own), and every non-installed path
+    // below.
     if (installed_app && !url.has_ref() &&
-        (url.query() == "open=isolated" || url.query() == "open=scripted")) {
+        (url.query().empty() || url.query() == "open=isolated" ||
+         url.query() == "open=scripted")) {
       const auto path = url.path().substr(std::string_view("/apps/").size());
       const auto slash = path.find('/');
       const auto route = slash == std::string_view::npos

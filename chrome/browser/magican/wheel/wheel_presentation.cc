@@ -13,20 +13,25 @@
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
+#include "cc/paint/paint_canvas.h"
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/path_effect.h"
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/window_occlusion_watcher.h"
+#include "chrome/browser/profiles/profile.h"
+#include "content/public/browser/web_contents.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/tabs/public/tab_interface.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
+#include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_container.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/font.h"
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/point_f.h"
@@ -64,6 +69,14 @@ constexpr float kCompactHaloInset = 1.5f;
 constexpr float kCompactDiamondHalf = 3.25f;
 // A host narrower than this paints no compact form.
 constexpr int kMinCompactHostWidth = 8;
+
+// Run finished fits one --dur-handoff frame (motion-and-delight.html, "Run
+// finished": "len: frame --dur-handoff"). Its demo's proportions: the ring
+// closes over 500 of 800 ms, and the check draws from 450 ms to the end.
+constexpr double kDoneRingEnd = 0.625;
+constexpr double kDoneCheckStart = 0.5625;
+// The badge check's length: (-2, 0) to (-0.5, 1.5) to (2.5, -1.5).
+constexpr float kDoneCheckLength = 6.37f;
 
 const gfx::FontList& ChipFont() {
   static const base::NoDestructor<gfx::FontList> font(
@@ -205,6 +218,12 @@ void WheelChipView::PaintTabOwnership(gfx::Canvas& canvas,
   paint.setStrokeWidth(1.5f);
   const bool owned = tab.IsMagicanOwned();
   const bool done = owned && tab.IsMagicanTabFinished() && !driver_;
+  // Run finished: 1 once settled. The ring closes, then the check draws.
+  const float ring = done ? DoneDrawPhase(0, kDoneRingEnd) : 1.0f;
+  const float check = done ? DoneDrawPhase(kDoneCheckStart, 1) : 1.0f;
+  const SkColor agent_hue =
+      colors.GetColor(DriverHueColorId(WheelDriver::kMagican));
+  const SkColor done_hue = colors.GetColor(kColorMagicanDriverDone);
   const auto paint_ownership = [&](const gfx::RectF& area,
                                    base::FunctionRef<void()> draw) {
     if (driver_) {
@@ -214,10 +233,9 @@ void WheelChipView::PaintTabOwnership(gfx::Canvas& canvas,
       });
       return;
     }
-    const ui::ColorId hue =
-        done ? kColorMagicanDriverDone
-             : DriverHueColorId(WheelDriver::kMagican);
-    paint.setColor(colors.GetColor(hue));
+    // The outline fades to Done blue while the ring closes.
+    paint.setColor(done ? color_utils::AlphaBlend(done_hue, agent_hue, ring)
+                        : agent_hue);
     draw();
   };
   if ((owned || driver_ == WheelDriver::kMagican) && tab_bounds.width() > 10) {
@@ -235,23 +253,43 @@ void WheelChipView::PaintTabOwnership(gfx::Canvas& canvas,
   }
   if (owned && !favicon_bounds.IsEmpty()) {
     const gfx::Point center = favicon_bounds.CenterPoint();
-    paint_ownership(gfx::RectF(center.x() - 11, center.y() - 11, 22, 22),
-                    [&] { canvas.DrawCircle(center, 10, paint); });
+    if (done && ring < 1) {
+      // Done blue closes the agent ring from the top, clockwise in reading
+      // order (LaneRing.svelte's arc), as two arcs that never overlap.
+      const SkRect oval = SkRect::MakeLTRB(center.x() - 10, center.y() - 10,
+                                           center.x() + 10, center.y() + 10);
+      const float sweep = 360 * ring * (base::i18n::IsRTL() ? -1 : 1);
+      paint.setColor(done_hue);
+      canvas.sk_canvas()->drawArc(oval, -90, sweep, paint);
+      paint.setColor(agent_hue);
+      canvas.sk_canvas()->drawArc(oval, -90 + sweep,
+                                  (sweep < 0 ? -360 : 360) - sweep, paint);
+    } else {
+      paint_ownership(gfx::RectF(center.x() - 11, center.y() - 11, 22, 22),
+                      [&] { canvas.DrawCircle(center, 10, paint); });
+    }
     const gfx::Point badge(
         center.x() + (base::i18n::IsRTL() ? -8 : 8), center.y() + 7);
-    if (done && tab_bounds.Contains(gfx::Rect(badge.x() - 4,
-                                             badge.y() - 4, 8, 8))) {
+    if (done && check > 0 &&
+        tab_bounds.Contains(gfx::Rect(badge.x() - 4, badge.y() - 4, 8, 8))) {
       paint.setStyle(cc::PaintFlags::kFill_Style);
-      paint.setColor(colors.GetColor(kColorMagicanDriverDoneBackground));
+      paint.setColor(WithOpacity(
+          colors.GetColor(kColorMagicanDriverDoneBackground), check));
       canvas.DrawCircle(gfx::PointF(badge), 4, paint);
       paint.setStyle(cc::PaintFlags::kStroke_Style);
       paint.setStrokeWidth(1);
       paint.setColor(colors.GetColor(kColorMagicanDriverDoneForeground));
-      SkPathBuilder check;
-      check.moveTo(badge.x() - 2, badge.y())
+      if (check < 1) {
+        // The check draws from its short stroke to its tip.
+        const float dash[] = {kDoneCheckLength * check, kDoneCheckLength};
+        paint.setPathEffect(cc::PathEffect::MakeDash(dash, 2, 0.f));
+      }
+      SkPathBuilder check_mark;
+      check_mark.moveTo(badge.x() - 2, badge.y())
           .lineTo(badge.x() - 0.5f, badge.y() + 1.5f)
           .lineTo(badge.x() + 2.5f, badge.y() - 1.5f);
-      canvas.DrawPath(check.detach(), paint);
+      canvas.DrawPath(check_mark.detach(), paint);
+      paint.setPathEffect(nullptr);
     }
   }
 }
@@ -366,6 +404,7 @@ WheelChipView::WheelChipView() {
   SetVisible(false);
   UseWheelHandoffClock(handover_);
   handover_.SetDuration(HandoffDuration());
+  UseWheelHandoffClock(done_draw_);
   // The halo keep token stays kDurHalo. Still is a pose, not a shorter loop.
   halo_.SetDuration(motion::kDurHalo);
 }
@@ -374,6 +413,21 @@ WheelChipView::~WheelChipView() = default;
 
 void WheelChipView::SetTab(tabs::TabInterface* tab) {
   occlusion_.reset();
+  if (motion_pref_changes_.prefs()) {
+    motion_pref_changes_.Reset();
+  }
+  if (tab && tab->GetContents()) {
+    auto* profile = Profile::FromBrowserContext(
+        tab->GetContents()->GetBrowserContext());
+    if (profile && profile->GetPrefs()->FindPreference(theme::kThemeMotionPref)) {
+      motion_pref_changes_.Init(profile->GetPrefs());
+      motion_pref_changes_.Add(
+          theme::kThemeMotionPref,
+          base::BindRepeating(&WheelChipView::RefreshMotionPreference,
+                              base::Unretained(this)));
+      RefreshMotionPreference();
+    }
+  }
   if (tab) {
     // Unretained: this view owns the watcher.
     occlusion_ = std::make_unique<WindowOcclusionWatcher>(
@@ -382,32 +436,33 @@ void WheelChipView::SetTab(tabs::TabInterface* tab) {
   }
 }
 
+void WheelChipView::RefreshMotionPreference() {
+  if (motion_pref_changes_.prefs()) {
+    SetMotionLevel(motion::MotionLevelFor(motion_pref_changes_.prefs()));
+  }
+}
+
 void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
+  const bool was_done = IsDone();
   if (driver == driver_) {
     return;
   }
-  const int progress = HandoverProgress();
+  // The raw halfway of a running handover decides which hue the chip is
+  // showing right now; capture it before the animation stops.
+  const double raw_progress = handover_.GetCurrentValue();
   handover_.Stop();
   const base::TimeDelta duration = HandoffDuration();
   if (driver_ && driver && duration.is_positive()) {
-    if (progress == kHandoffSteps || outgoing_bands_.empty()) {
-      outgoing_bands_.assign(1, {*driver_, chip_width_, kHandoffSteps});
-      wipe_width_ = std::max({WidthFor(WheelDriver::kYou),
-                              WidthFor(WheelDriver::kMagican),
-                              WidthFor(WheelDriver::kNeedsYou),
-                              WidthFor(WheelDriver::kPeer)});
-    } else if (progress > 0) {
-      // Freeze the pixels already revealed by the interrupted wipe. On the
-      // next frame the new driver starts at the leading edge of this mix.
-      const auto remaining = std::find_if(
-          outgoing_bands_.begin(), outgoing_bands_.end(),
-          [progress](const DriverBand& band) { return band.end > progress; });
-      outgoing_bands_.erase(outgoing_bands_.begin(), remaining);
-      if (outgoing_bands_.front().driver != *driver_) {
-        outgoing_bands_.insert(outgoing_bands_.begin(),
-                               {*driver_, chip_width_, progress});
-      }
-    }
+    // The hue changes once, halfway: retarget from the exact hue on the
+    // chip now — the running handover's incoming driver past its own raw
+    // halfway, else its pre-handover hue. A stale band tail would make
+    // the chip revert before the second handoff reaches halfway.
+    const WheelDriver shown = outgoing_bands_.empty()
+                                  ? *driver_
+                                  : ShownHandoverHue(raw_progress, *driver_,
+                                                     outgoing_bands_.back().driver);
+    outgoing_bands_.assign(1, {shown, chip_width_, kHandoffSteps});
+    wipe_width_ = std::max({wipe_width_, WidthFor(shown)});
   } else {
     outgoing_bands_.clear();
   }
@@ -417,8 +472,45 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
     handover_.SetDuration(duration);
     handover_.Start();
   }
+  // A finished tab's last driver clearing is its edge into Done. A new
+  // driver ends the draw.
+  UpdateDoneDraw(was_done, /*animate=*/true);
   UpdateHalo();
   RepaintHost();
+}
+
+void WheelChipView::SetFinished(bool finished, bool animate) {
+  if (finished == finished_) {
+    return;
+  }
+  const bool was_done = IsDone();
+  finished_ = finished;
+  UpdateDoneDraw(was_done, animate);
+  RepaintHost();
+}
+
+void WheelChipView::UpdateDoneDraw(bool was_done, bool animate) {
+  if (!IsDone()) {
+    // Stop() reports a cancel, which does not repaint; the callers do.
+    done_draw_.Stop();
+    return;
+  }
+  const base::TimeDelta duration = HandoffDuration();
+  // Once per edge, only where it can be seen, and never for Still.
+  if (was_done || !animate || !duration.is_positive() || !CanDrawDone()) {
+    return;
+  }
+  done_draw_.SetDuration(duration);
+  done_draw_.Start();
+}
+
+float WheelChipView::DoneDrawPhase(double start, double end) const {
+  if (!done_draw_.is_animating()) {
+    return 1.0f;
+  }
+  const double t = std::clamp(
+      (done_draw_.GetCurrentValue() - start) / (end - start), 0.0, 1.0);
+  return static_cast<float>(motion::EaseSettle(t));
 }
 
 void WheelChipView::SetPurpose(std::optional<TabPurposeLabel> purpose) {
@@ -453,6 +545,18 @@ void WheelChipView::SetPeerName(const std::u16string& peer_name) {
   RepaintHost();
 }
 
+void WheelChipView::SetRecording(bool recording) {
+  if (recording == recording_) {
+    return;
+  }
+  recording_ = recording;
+  chip_width_ = driver_ ? WidthFor(*driver_) : 0;
+  if (parent()) {
+    parent()->InvalidateLayout();
+  }
+  RepaintHost();
+}
+
 std::u16string WheelChipView::GetLabelForTesting() const {
   if (driver_) {
     return LabelFor(*driver_);
@@ -471,6 +575,11 @@ void WheelChipView::SetMotionLevel(motion::Level level) {
   if (level == motion::Level::kStill && handover_.is_animating()) {
     handover_.Stop();
     FinishHandover();
+  }
+  if (level == motion::Level::kStill && done_draw_.is_animating()) {
+    // Still paints Done at once.
+    done_draw_.Stop();
+    RepaintHost();
   }
   if (driver_ == WheelDriver::kNeedsYou) {
     UpdateHalo();
@@ -586,6 +695,7 @@ void WheelChipView::RemovedFromWidget() {
   widget_observation_.Reset();
   halo_pause_.Stop();
   halo_.Stop();
+  done_draw_.Stop();
 }
 
 void WheelChipView::VisibilityChanged(views::View* starting_from,
@@ -618,6 +728,16 @@ void WheelChipView::AnimationProgressed(const gfx::Animation* animation) {
       // The ownership ring is painted by the tab, even on wide tabs.
       RepaintHost();
     }
+    return;
+  }
+  if (animation == &done_draw_) {
+    // Still came on, or the tab went out of sight (hidden, scrolled or
+    // clipped out of the strip, its window off screen): paint Done settled.
+    if (!HandoffDuration().is_positive() || !CanDrawDone()) {
+      done_draw_.Stop();
+    }
+    // The ring and the check are painted by the tab.
+    RepaintHost();
     return;
   }
   if (animation == &halo_ && (HaloIsStill() || !CanAnimateHalo())) {
@@ -669,6 +789,9 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
+  if (recording_ && driver != WheelDriver::kNeedsYou) {
+    return kRecordingLabel;
+  }
   // A peer chip names who drives (design-language.html, "Driver chip"): the
   // run's peer origin, never an icon alone. The identity wins over a purpose
   // rename — the driver is the fact the chip exists to carry — and the
@@ -713,6 +836,12 @@ bool WheelChipView::CanAnimateHalo() const {
          !widget->IsMinimized() && !(occlusion_ && occlusion_->IsOccluded());
 }
 
+bool WheelChipView::CanDrawDone() const {
+  // IsDrawn() stays true for a tab scrolled or clipped out of the strip's
+  // viewport; its visible bounds do not.
+  return CanAnimateHalo() && !parent()->GetVisibleBounds().IsEmpty();
+}
+
 int WheelChipView::HandoverProgress() const {
   return handover_.is_animating()
              ? static_cast<int>(kHandoffSteps *
@@ -737,30 +866,25 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-
-  const bool rtl = base::i18n::IsRTL();
-  auto paint_band = [&](WheelDriver driver, int width, int start, int end) {
-    if (end <= start) {
-      return;
-    }
-    const float offset =
-        area.width() * (rtl ? kHandoffSteps - end : start) / kHandoffSteps;
-    const float span = area.width() * (end - start) / kHandoffSteps;
-    gfx::ScopedCanvas saved(&canvas);
-    canvas.ClipRect(
-        gfx::RectF(area.x() + offset, area.y(), span, area.height()));
-    paint(driver, width);
-  };
-
-  paint_band(*driver_, chip_width_, 0, progress);
-  int start = progress;
-  for (const auto& band : outgoing_bands_) {
-    if (band.end > start) {
-      paint_band(band.driver, band.chip_width, start, band.end);
-      start = band.end;
-    }
+  // Both clips are complementary: transparent gaps in the incoming compact
+  // glyph cannot expose an outgoing ring or dot in the revealed span.
+  const auto regions = WheelHandoffRegions(
+      area.width(), motion::EaseSettle(handover_.GetCurrentValue()),
+      base::i18n::IsRTL());
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.outgoing_x, area.y(),
+                               regions.outgoing_width, area.height()));
+    paint(outgoing_bands_.back().driver, chip_width_);
+  }
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.incoming_x, area.y(),
+                               regions.incoming_width, area.height()));
+    paint(*driver_, chip_width_);
   }
 }
+
 
 void WheelChipView::PaintChip(gfx::Canvas& canvas,
                               std::optional<WheelDriver> driver,
@@ -771,8 +895,11 @@ void WheelChipView::PaintChip(gfx::Canvas& canvas,
   }
   cc::PaintFlags flags;
   flags.setAntiAlias(true);
-  // Without a driver the chip is REC, or else a purpose in Magican's colours.
-  const bool recording = !driver && recording_;
+  // Live capture paints REC in its own red hue, even over a You or Magican
+  // driver; Needs you keeps its amber hue. Without a driver or REC the chip
+  // is a purpose in Magican's colours.
+  const bool recording =
+      recording_ && (!driver || *driver != WheelDriver::kNeedsYou);
   const WheelDriver hue = driver.value_or(WheelDriver::kMagican);
   const auto background = recording ? kColorMagicanDriverRecBackground
                                     : DriverBackgroundColorId(hue);
@@ -909,7 +1036,15 @@ void WheelChipView::StartHaloPulse() {
   if (driver_ != WheelDriver::kNeedsYou || !GetWidget()) {
     return;
   }
-  // The one halo path. No loop for a saved Still, for OS reduced motion
+  // A saved Still is observable: SetMotionLevel calls UpdateHalo again when
+  // the preference changes. Do not wake a timer for a static ring.
+  if (motion_level_ == motion::Level::kStill) {
+    halo_pause_.Stop();
+    halo_.Stop();
+    RepaintHost();
+    return;
+  }
+  // The one halo path. No loop for OS reduced motion
   // when no level was pushed, or while the halo is out
   // of sight (hidden tab, occluded or minimized window): no frames, only a
   // timer that looks again a few periods later. A saved Full keeps the

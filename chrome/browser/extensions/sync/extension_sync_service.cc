@@ -194,6 +194,12 @@ ExtensionSyncService* ExtensionSyncService::Get(
   return ExtensionSyncServiceFactory::GetForBrowserContext(context);
 }
 
+void ExtensionSyncService::EnableMagicanListOnlySync() {
+  CHECK(!app_sync_bundle_.IsSyncing());
+  CHECK(!extension_sync_bundle_.IsSyncing());
+  magican_list_only_sync_ = true;
+}
+
 void ExtensionSyncService::SyncExtensionChangeIfNeeded(
     const Extension& extension) {
   if (ignore_updates_ || !ShouldSync(extension)) {
@@ -236,6 +242,11 @@ ExtensionSyncService::MergeDataAndStartSyncing(
       ToExtensionSyncDataList(initial_sync_data);
   ApplySyncDataList(sync_data_list);
 
+  if (magican_list_only_sync_) {
+    // Keep local account state and upload behavior out of the receiver.
+    return std::nullopt;
+  }
+
   AccountExtensionTracker::Get(profile_)->OnInitialExtensionsSyncDataReceived();
 
   // Now push the local state to sync.
@@ -268,6 +279,9 @@ syncer::SyncDataList ExtensionSyncService::GetAllSyncDataForTesting(
   if (!bundle->IsSyncing()) {
     return syncer::SyncDataList();
   }
+  if (magican_list_only_sync_) {
+    return ToSyncerSyncDataList(bundle->GetSyncedExtensionData());
+  }
 
   std::vector<ExtensionSyncData> sync_data_list = GetLocalSyncDataList(type);
 
@@ -291,7 +305,9 @@ std::optional<syncer::ModelError> ExtensionSyncService::ProcessSyncChanges(
     }
   }
 
-  system_->app_sorting()->FixNTPOrdinalCollisions();
+  if (!magican_list_only_sync_) {
+    system_->app_sorting()->FixNTPOrdinalCollisions();
+  }
 
   return std::nullopt;
 }
@@ -407,7 +423,8 @@ void ExtensionSyncService::ApplySyncDataList(
   for (const ExtensionSyncData& extension_sync_data : sync_data_list) {
     // If the extension has local state that needs to be synced, ignore this
     // change (we assume the local state is more recent).
-    if (!ExtensionPrefs::Get(profile_)->NeedsSync(extension_sync_data.id())) {
+    if (magican_list_only_sync_ ||
+        !ExtensionPrefs::Get(profile_)->NeedsSync(extension_sync_data.id())) {
       ApplySyncData(extension_sync_data);
     } else if (ShouldPromoteToAccountExtension(extension_sync_data)) {
       // In this case, sync data is not applied as local state takes
@@ -422,6 +439,15 @@ void ExtensionSyncService::ApplySyncDataList(
 
 void ExtensionSyncService::ApplySyncData(
     const ExtensionSyncData& extension_sync_data) {
+  if (magican_list_only_sync_) {
+    // The synced catalog has no installer consumer. Pending sync data, in
+    // contrast, marks a subsequent local install as coming from sync.
+    if (!extension_sync_data.is_app() && extension_sync_bundle_.IsSyncing()) {
+      extension_sync_bundle_.ApplySyncData(extension_sync_data);
+    }
+    return;
+  }
+
   const std::string& id = extension_sync_data.id();
 
   // Remove all deprecated bookmark apps immediately, as they aren't loaded into
@@ -730,6 +756,9 @@ void ExtensionSyncService::SetSyncStartFlareForTesting(
 }
 
 void ExtensionSyncService::DeleteThemeDoNotUse(const Extension& theme) {
+  if (magican_list_only_sync_) {
+    return;
+  }
   CHECK(theme.is_theme(), base::NotFatalUntil::M161);
   GetSyncBundle(syncer::EXTENSIONS)
       ->PushSyncDeletion(theme.id(), CreateSyncData(theme).GetSyncData());
@@ -947,6 +976,9 @@ bool ExtensionSyncService::ShouldReceiveSyncData(
 }
 
 bool ExtensionSyncService::ShouldSync(const Extension& extension) const {
+  if (magican_list_only_sync_) {
+    return false;
+  }
   // Only extensions associated with the signed in user's account should be
   // synced for transport mode. Note that syncable component extensions are an
   // exception to this, and may be synced even if they are not account

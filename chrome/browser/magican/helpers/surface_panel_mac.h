@@ -14,6 +14,8 @@
 - (void)releaseKeyboardFocusKeepingVisible:(BOOL)visible;
 // Both the chip expansion and the host-driven open use passive placement.
 - (void)resizeAssistToFrame:(NSRect)frame;
+// Completion notch: square top, rounded lower corners, still nonactivating.
+- (void)configureNotchCompletionShape;
 @end
 
 #endif  // CHROME_BROWSER_MAGICAN_HELPERS_SURFACE_PANEL_MAC_H_

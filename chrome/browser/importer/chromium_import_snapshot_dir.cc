@@ -4,20 +4,25 @@
 
 #include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 
+#include <optional>
 #include <set>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
+#include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/synchronization/lock.h"
 #include "base/task/thread_pool.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "chrome/common/importer/profile_import.mojom.h"
 
 namespace {
 
@@ -61,6 +66,24 @@ base::FilePath TempRoot(const base::FilePath& temp_root) {
   }
   base::FilePath system_temp;
   return base::GetTempDir(&system_temp) ? system_temp : base::FilePath();
+}
+
+// Mirrors use the same 64 MiB bound as the utility bookmark reader.
+constexpr size_t kMaxWorkspaceBookmarkBytes = 64 * 1024 * 1024;
+
+bool ReadWorkspaceBookmarkFile(const base::FilePath& path,
+                               std::optional<std::string>& result) {
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid()) {
+    return file.error_details() == base::File::FILE_ERROR_NOT_FOUND;
+  }
+  const int64_t size = file.GetLength();
+  if (size < 0 || static_cast<uint64_t>(size) > kMaxWorkspaceBookmarkBytes) {
+    return false;
+  }
+  result.emplace();
+  return base::ReadFileToStringWithMaxSize(path, &*result,
+                                           kMaxWorkspaceBookmarkBytes);
 }
 
 }  // namespace
@@ -149,6 +172,52 @@ int ChromiumImportSnapshotDir::SweepStale(const base::FilePath& temp_root) {
 }
 
 namespace importer {
+
+chrome::mojom::VerifiedWorkspaceBookmarksPtr ReadVerifiedWorkspaceBookmarks(
+    const base::FilePath& source_dir,
+    base::FunctionRef<bool(const std::string&, std::string*)> decrypt) {
+  if (!base::DirectoryExists(source_dir)) {
+    return nullptr;
+  }
+
+  auto snapshot = chrome::mojom::VerifiedWorkspaceBookmarks::New();
+  for (std::string_view name : {"Bookmarks", "AccountBookmarks"}) {
+    std::optional<std::string> verified;
+    if (!ReadWorkspaceBookmarkFile(source_dir.AppendASCII(name), verified)) {
+      return nullptr;
+    }
+    for (std::string_view suffix : {"", "2"}) {
+      std::optional<std::string> encrypted;
+      const auto filename = base::StrCat({"Encrypted", name, suffix});
+      if (!ReadWorkspaceBookmarkFile(source_dir.AppendASCII(filename),
+                                     encrypted)) {
+        return nullptr;
+      }
+      if (!encrypted) {
+        continue;
+      }
+      std::string decrypted;
+      if (!decrypt(*encrypted, &decrypted) ||
+          decrypted.size() > kMaxWorkspaceBookmarkBytes ||
+          (verified && decrypted != *verified)) {
+        return nullptr;
+      }
+      if (!verified) {
+        verified = std::move(decrypted);
+      }
+    }
+    if (verified) {
+      // A present empty file is malformed. Reserve the empty wire value for
+      // a store that was absent at the verified read.
+      if (verified->empty()) {
+        return nullptr;
+      }
+      auto& buffer = name == "Bookmarks" ? snapshot->local : snapshot->account;
+      buffer = mojo_base::BigBuffer(base::as_byte_span(*verified));
+    }
+  }
+  return snapshot;
+}
 
 void ScheduleChromiumImportSnapshotSweep() {
   base::ThreadPool::PostTask(

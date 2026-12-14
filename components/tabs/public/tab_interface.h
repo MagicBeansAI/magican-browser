@@ -337,6 +337,14 @@ class TabInterface : public SupportsTabHandles {
   virtual base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback);
 
+  // True when this insert is a saved-session restore. The new-tab rise stays
+  // off so a restored strip does not play one rise per tab.
+  virtual bool SkipsArrivalRise() const;
+
+  // True only while the current insert should play the new-tab rise. That is
+  // a tab's first time in a strip, and not a saved-session restore.
+  virtual bool AdmitsArrivalRise() const;
+
   // Return true if the tab is pinned in its tabstrip, or false otherwise.
   virtual bool IsPinned() const = 0;
 

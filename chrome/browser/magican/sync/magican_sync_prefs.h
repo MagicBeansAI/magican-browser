@@ -9,6 +9,8 @@
 #include <string>
 #include <string_view>
 
+#include "components/sync/base/user_selectable_type.h"
+
 class PrefService;
 
 namespace user_prefs {
@@ -46,6 +48,17 @@ inline constexpr char kPairedBookmarkJoinPref[] =
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
 
+// A fresh sign-in set the workspace switcher created from synced data
+// (design profile.html §AU1.profile.PR48): the sync profile the set was
+// created from is recorded in kSyncProfileIdPref, but the first apply still
+// owes a relaunch (the SyncService is built before these prefs exist) and,
+// on a Mac with no sync key for the profile yet, a key made or joined in
+// the scoped Settings sync page. The scoped Settings surface reads this to
+// offer "Sign in again on this Mac" recovery; it clears the pref once the
+// apply has run.
+inline constexpr char kFreshSetApplyPendingPref[] =
+    "magican.sync.fresh_set_apply_pending";
+
 inline constexpr char kRouteLocal[] = "local";
 inline constexpr char kRoutePipe[] = "pipe";
 
@@ -57,6 +70,14 @@ struct SyncSettings {
 };
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+
+// The user-selectable types left on for this profile (design profile.html
+// §4): Bookmarks, Open tabs, Settings (PREFERENCES, which carries the
+// syncable theme and Look prefs), and History only when opted in and the
+// active Nigori policy encrypts both history types.
+syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
+    const PrefService& prefs,
+    bool history_encrypted);
 
 // Whether `id` has the shape the hub mints.
 bool IsValidSyncProfileId(std::string_view id);

@@ -58,6 +58,17 @@ sessions::LiveTabContext* ChromeTabRestoreServiceClient::CreateLiveTabContext(
 #endif
 }
 
+#if BUILDFLAG(IS_MAC)
+sessions::LiveTabContext*
+ChromeTabRestoreServiceClient::ResolveScopedTabRestoreContext(
+    sessions::LiveTabContext* candidate,
+    const sessions::tab_restore::Tab& tab,
+    const sessions::tab_restore::Tab* companion) {
+  return BrowserLiveTabContext::ResolveWorkspaceTabRestore(profile_, candidate,
+                                                           tab, companion);
+}
+#endif
+
 sessions::LiveTabContext*
 ChromeTabRestoreServiceClient::FindLiveTabContextForTab(
     const sessions::LiveTab* tab) {

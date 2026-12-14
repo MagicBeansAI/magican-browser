@@ -32,6 +32,10 @@
 #include "chrome/browser/android/tab_android.h"
 #endif
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
+#endif
+
 content::NavigationController::LoadURLParams LoadURLParamsFromNavigateParams(
     NavigateParams* params) {
   content::NavigationController::LoadURLParams load_url_params(params->url);
@@ -204,20 +208,34 @@ int GetIndexOfExistingTabMatchingURL(BrowserWindowInterface* browser,
 std::pair<BrowserWindowInterface*, int> GetIndexAndBrowserOfMatchingTab(
     Profile* profile,
     const NavigateParams& params) {
+#if BUILDFLAG(IS_MAC)
+  const BrowserWindowInterface* source = params.browser;
+  if (!source && params.source_contents) {
+    const auto* tab =
+        tabs::TabInterface::MaybeGetFromContents(params.source_contents);
+    source = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  }
+#endif
   BrowserWindowInterface* browser_of_existing_tab = nullptr;
   int idx = -1;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
       [&](BrowserWindowInterface* browser) {
         // When tab switching, only look at same profile and anonymity level.
-        if (profile == browser->GetProfile() && !browser->IsDeleteScheduled()) {
-          int index = GetIndexOfExistingTabMatchingURL(browser, params);
-          if (index >= 0) {
-            browser_of_existing_tab = browser;
-            idx = index;
-            return false;  // stop iterating
-          }
+        if (profile != browser->GetProfile() || browser->IsDeleteScheduled()) {
+          return true;
         }
-        return true;  // continue iterating
+#if BUILDFLAG(IS_MAC)
+        if (!BrowserInitState::CanReuseMagicanWorkspaceTabs(source, *browser)) {
+          return true;
+        }
+#endif
+        const int index = GetIndexOfExistingTabMatchingURL(browser, params);
+        if (index < 0) {
+          return true;
+        }
+        browser_of_existing_tab = browser;
+        idx = index;
+        return false;  // stop iterating
       });
   return {browser_of_existing_tab, idx};
 }

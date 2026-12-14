@@ -147,6 +147,7 @@ source_set("supervisor") {
     "//chrome/browser/magican/settings",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
+    "//chrome/common:magican_ui_origin",
     "//content/public/browser",
     "//content/public/common",
     "//crypto",
@@ -221,6 +222,7 @@ mac_app_bundle("helper_app") {
     "CoreGraphics.framework",
     "ImageIO.framework",
     "QuartzCore.framework",
+    "UserNotifications.framework",
     "WebKit.framework",
   ]
   weak_frameworks = [ "ScreenCaptureKit.framework" ]  # macOS 12.3
@@ -292,6 +294,7 @@ source_set("unit_tests") {
     ":supervisor",
     "//base/test:test_support",
     "//chrome/browser/magican/host:token_files",
+    "//chrome/common:magican_ui_origin",
     "//content/test:test_support",
     "//testing/gtest",
   ]

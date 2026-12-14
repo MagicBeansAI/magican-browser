@@ -799,6 +799,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS" desc="Notice shown when a workspace gets a fresh local website sign-in set.">
           Sign in again on this Mac
         </message>
+        <message name="IDS_MAGICAN_FRESH_WORKSPACE_SIGN_INS_SETTINGS" desc="Button on the fresh sign-in set notice that opens the sign-in set's Magican settings, where the synced-data apply is completed. Magican is the product name and is not translated.">
+          Open Settings
+        </message>
         <message name="IDS_MAGICAN_ASK_UNAVAILABLE" desc="Toast shown when the browser composer could not take an Ask action for this page.">
           Couldn’t open Ask for this page. Try again from the page.
         </message>
@@ -968,6 +971,9 @@ are declared in tools/grit/grit_args.gni.
         </message>
         <message name="IDS_CONTENT_CONTEXT_MAGICAN_EVERYDAY_MAGIC" desc="Magican: the context menu check that turns Everyday Magic on or off. Everyday Magic is a product name and is not translated.">
           Everyday Magic
+        </message>
+        <message name="IDS_CONTENT_CONTEXT_MAGICAN_DRAW" desc="Magican: the context menu item that opens the Draw overlay, the on-screen markup surface.">
+          Draw
         </message>
         <message name="IDS_MAGICAN_WHATSAPP_CALL_INCOMING" desc="Magican: the infobar shown on every tab while a WhatsApp Web call is ringing. CALLER is the caller's name or number, or the text of IDS_MAGICAN_WHATSAPP_CALL_SOMEONE.">
           <ph name="CALLER">$1<ex>Ada</ex></ph> is calling on WhatsApp

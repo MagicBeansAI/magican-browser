@@ -584,7 +584,8 @@ ExtensionFunction::ResponseAction WindowsCreateFunction::Run() {
 
     // Validate the tab information. Return an error if it's not valid.
     auto tab_validation = tabs_util::ValidateTabForMove(
-        source_window, window_profile, web_contents, is_locked_fullscreen);
+        source_window, window_profile, web_contents, /*target_browser=*/nullptr,
+        is_locked_fullscreen);
     if (!tab_validation.has_value()) {
       return RespondNow(Error(std::move(tab_validation.error())));
     }
@@ -843,6 +844,9 @@ ExtensionFunction::ResponseValue WindowsCreateFunction::OnBrowserWindowCreated(
       if (tabs_util::MoveTabToWindow(
               this, *create_data_->tab_id, new_window, new_index,
               /*allow_other_window_types=*/true, &error) < 0) {
+        if (error == tabs_constants::kWorkspaceTabMoveBlocked) {
+          new_window->GetWindow()->Close();
+        }
         return Error(std::move(error));
       }
 

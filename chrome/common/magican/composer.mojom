@@ -157,6 +157,10 @@ struct ComposerContextTab {
   string id;
   string url;
   string title;
+  // The tab's session id, in the same id space as
+  // ThreadBindingSnapshot.tab_id. Lets the page tell a remembered tab from a
+  // different tab at the same address; it grants no context authority.
+  int32 tab_id;
 };
 
 struct ComposerPickedElement {

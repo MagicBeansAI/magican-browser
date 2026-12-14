@@ -53,7 +53,7 @@ bool EarIsListening(tabs::TabInterface& tab) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   auto* features = tab.GetTabFeatures();
   auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  return helper && helper->IsListening();
+  return helper && helper->IsRecording();
 #else
   return false;
 #endif

@@ -4,6 +4,8 @@
 
 #import "chrome/browser/magican/helpers/surface_panel_mac.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 @implementation MagicanSurfacePanel
 @synthesize admitsKey = _admitsKey;
 
@@ -36,6 +38,17 @@
       [self orderFrontRegardless];
     }
   }
+}
+
+- (void)configureNotchCompletionShape {
+  self.opaque = NO;
+  self.backgroundColor = NSColor.clearColor;
+  NSView* content = self.contentView;
+  content.wantsLayer = YES;
+  content.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
+  content.layer.cornerRadius = 17.0;
+  content.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
+  content.layer.masksToBounds = YES;
 }
 
 - (void)resizeAssistToFrame:(NSRect)frame {

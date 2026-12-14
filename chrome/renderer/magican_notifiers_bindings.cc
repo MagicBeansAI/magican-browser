@@ -124,6 +124,9 @@ constexpr char kInstall[] = R"js(
       pauseEar(revision) {
         if (Number.isSafeInteger(revision)) invoke('pauseEar', revision);
       },
+      listenToTab(revision) {
+        if (Number.isSafeInteger(revision)) invoke('listenToTab', revision);
+      },
       setRunsAttention(revision, active) {
         if (Number.isSafeInteger(revision) && revision >= 0 &&
             revision <= 0xffffffff && typeof active === 'boolean') {
@@ -191,6 +194,7 @@ void NotifiersBindings::OnDestruct() {
 void NotifiersBindings::Reset() {
   weak_factory_.InvalidateWeakPtrs();
   listener_.Reset();
+  geometry_revision_.reset();
   client_.reset();
   host_.reset();
   context_.Reset();
@@ -250,6 +254,7 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> listener;
     if (args->GetNext(&listener)) {
       listener_.Reset(args->isolate(), listener);
+      geometry_revision_.reset();
       client_.reset();
       host_->Subscribe(client_.BindNewPipeAndPassRemote());
     }
@@ -362,6 +367,11 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision)) {
       host_->PauseEar(revision);
     }
+  } else if (method == "listenToTab") {
+    uint32_t revision;
+    if (args->GetNext(&revision)) {
+      host_->ListenToTab(revision);
+    }
   } else if (method == "setRunsAttention") {
     uint32_t revision;
     bool active;
@@ -390,6 +400,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   }
   base::DictValue state;
   state.Set("type", "geometry");
+  geometry_revision_ = geometry->revision;
   state.Set("revision", static_cast<double>(geometry->revision));
   state.Set("width", geometry->width);
   state.Set("height", geometry->height);
@@ -399,6 +410,7 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
   state.Set("startupPeerExpected", geometry->startup_peer_expected);
   state.Set("workspaceEarAvailable", geometry->workspace_ear_available);
+  state.Set("earAvailable", geometry->ear_available);
   if (geometry->current_run_id) {
     state.Set("currentRunId", *geometry->current_run_id);
   }
@@ -455,10 +467,23 @@ void NotifiersBindings::OnCommand(mojom::NotifiersCommand command,
   event.Set("type", "command");
   switch (command) {
     case mojom::NotifiersCommand::kOpenThisPage:
+      // The native Glance control opens only the page it addressed.
+      if (geometry_revision_ != revision) {
+        return;
+      }
       event.Set("command", "openThisPage");
+      event.Set("revision", static_cast<double>(revision));
       break;
     case mojom::NotifiersCommand::kOpenUrgent:
       event.Set("command", "openUrgent");
+      break;
+    case mojom::NotifiersCommand::kOpenEar:
+      event.Set("command", "openEar");
+      event.Set("revision", static_cast<double>(revision));
+      break;
+    case mojom::NotifiersCommand::kOpenRuns:
+      event.Set("command", "openRuns");
+      event.Set("revision", static_cast<double>(revision));
       break;
     case mojom::NotifiersCommand::kDismiss:
       event.Set("command", "dismiss");

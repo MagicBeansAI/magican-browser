@@ -4,6 +4,10 @@
 
 #include "chrome/browser/ui/webui/cr_components/searchbox/searchbox_omnibox_client.h"
 
+#include <utility>
+
+#include "base/functional/bind.h"
+#include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
@@ -45,7 +49,17 @@ SearchboxOmniboxClient::~SearchboxOmniboxClient() = default;
 
 std::unique_ptr<AutocompleteProviderClient>
 SearchboxOmniboxClient::CreateAutocompleteProviderClient() {
+#if BUILDFLAG(IS_MAC)
+  auto get_web_contents = base::BindRepeating(
+      [](base::WeakPtr<SearchboxOmniboxClient> client) {
+        return client ? client->web_contents() : nullptr;
+      },
+      weak_factory_.GetWeakPtr());
+  return std::make_unique<ChromeAutocompleteProviderClient>(
+      profile_, std::move(get_web_contents));
+#else
   return std::make_unique<ChromeAutocompleteProviderClient>(profile_);
+#endif
 }
 
 bool SearchboxOmniboxClient::IsPasteAndGoEnabled() const {

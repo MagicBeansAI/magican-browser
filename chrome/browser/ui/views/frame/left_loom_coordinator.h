@@ -78,6 +78,10 @@ class LeftLoomCoordinator {
   // instead of its own copy of the arithmetic, so the pin buttons, the dock
   // decision and the layout read one budget.
   int MaxTabsWidthForPage(int width_after_side_panel) const;
+  // The symmetric cap for the Loom resize handle: the page keeps
+  // kPreferredPageWidth beside the folded vertical tab strip and both gaps.
+  int MaxLoomWidthForPage(int width_after_side_panel,
+                          int folded_tabs_width) const;
   int TabsPinWidthShortfall(int available_width, int maximum_tabs_width) const;
   void RecordRailFocus(bool loom) { prefer_loom_for_space_ = loom; }
   void UpdatePageBudget(int available_width,

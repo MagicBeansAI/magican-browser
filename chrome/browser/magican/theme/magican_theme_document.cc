@@ -430,7 +430,12 @@ class ThemeDocument final
 
   void OnBatterySaverActiveChanged(bool) override { NotifyAmbient(); }
 
-  void OnBatterySaverModeManagerDestroyed() override { battery_saver_.Reset(); }
+  void OnBatterySaverModeManagerDestroyed() override {
+    battery_saver_.Reset();
+    // Recompute with the same no-manager policy used at initial admission;
+    // otherwise an earlier saver pause persists until an unrelated event.
+    NotifyAmbient();
+  }
 
   void PrimaryPageChanged(content::Page&) override {
     // A BFCache document can miss appearance changes while it is inactive.

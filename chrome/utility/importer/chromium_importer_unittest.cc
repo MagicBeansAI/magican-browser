@@ -8,9 +8,12 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
+#include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/strings/utf_string_conversions.h"
@@ -20,6 +23,7 @@
 #include "chrome/common/importer/importer_autofill_form_data_entry.h"
 #include "chrome/common/importer/importer_bridge.h"
 #include "chrome/common/importer/mock_importer_bridge.h"
+#include "chrome/common/importer/profile_import.mojom.h"
 #include "components/favicon_base/favicon_usage_data.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
@@ -388,6 +392,79 @@ TEST_F(ChromiumImporterTest, HistoryWatermarkReadsOnlyNewerVisits) {
 
   ASSERT_EQ(1u, rows.size());
   EXPECT_EQ(GURL("https://new.example/"), rows[0].url);
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyPreservesEarlierVisitsForOneUrl) {
+  const base::Time recent = kT0 + base::Hours(1);
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://a.example/", .last_visit = recent}}));
+  ASSERT_TRUE(profile_->WriteHistoryVisits({kT0, recent}));
+
+  std::vector<user_data_importer::ImporterURLRow> rows;
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).WillOnce(SaveArg<0>(&rows));
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
+
+  ASSERT_EQ(2u, rows.size());
+  EXPECT_EQ(recent, rows[0].last_visit);
+  EXPECT_EQ(kT0, rows[1].last_visit);
+  EXPECT_EQ(rows[0].url, rows[1].url);
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyRefusesHistoryWithoutVisits) {
+  ASSERT_TRUE(profile_->WriteHistory(
+      {{.url = "https://a.example/", .last_visit = kT0}}));
+  EXPECT_CALL(*bridge_, SetHistoryItems(_, _)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::HISTORY,
+                               importer::ImportItemError::kSourceMalformed));
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->StartImport(source, user_data_importer::HISTORY, bridge_.get());
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyRefusesAnIncompleteBookmarkTree) {
+  ASSERT_TRUE(profile_->WriteBookmarks(
+      {FixtureBookmark("Good", "https://a.example/", "", kT0),
+       FixtureBookmark("Unreadable URL", "not a URL", "", kT0)},
+      {}, {}));
+  std::string verified_bytes;
+  ASSERT_TRUE(base::ReadFileToString(profile_->path().AppendASCII("Bookmarks"),
+                                     &verified_bytes));
+  auto verified = chrome::mojom::VerifiedWorkspaceBookmarks::New();
+  verified->local = mojo_base::BigBuffer(base::as_byte_span(verified_bytes));
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).Times(0);
+  EXPECT_CALL(*bridge_,
+              NotifyItemFailed(user_data_importer::FAVORITES,
+                               importer::ImportItemError::kSourceMalformed));
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->SetVerifiedWorkspaceBookmarks(std::move(verified));
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+}
+
+TEST_F(ChromiumImporterTest, WorkspaceCopyConsumesVerifiedBytesWithoutMirror) {
+  const std::string account = R"({"roots":{"other":{"children":[
+      {"type":"url","name":"From encrypted","url":"https://a.example/"}]}}})";
+  auto verified = chrome::mojom::VerifiedWorkspaceBookmarks::New();
+  verified->account = mojo_base::BigBuffer(base::as_byte_span(account));
+
+  std::vector<ImportedBookmarkEntry> bookmarks;
+  EXPECT_CALL(*bridge_, AddBookmarks(_, _)).WillOnce(SaveArg<0>(&bookmarks));
+  EXPECT_CALL(*bridge_, NotifyItemFailed(_, _)).Times(0);
+  auto source = MakeSource();
+  source.require_complete_copy = true;
+  auto importer = base::MakeRefCounted<ChromiumImporter>();
+  importer->SetVerifiedWorkspaceBookmarks(std::move(verified));
+  importer->StartImport(source, user_data_importer::FAVORITES, bridge_.get());
+
+  ASSERT_EQ(1u, bookmarks.size());
+  EXPECT_EQ(GURL("https://a.example/"), bookmarks[0].url);
 }
 
 TEST_F(ChromiumImporterTest, HistoryUsesBrowserImportedSource) {

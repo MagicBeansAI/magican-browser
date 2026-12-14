@@ -66,6 +66,8 @@ std::string AutomationStatusBody(const AutomationStatusFacts& facts) {
   body.Set("native_automation_available", native_automation_available);
   body.Set("screen_capture", facts.screen_capture);
   body.Set("applescript", facts.osascript_present);
+  body.Set("reminders_available",
+           facts.platform == "macos" && facts.reminders_available);
   body.Set("apple_events", GrantRow(facts.apple_events));
   body.Set("accessibility", GrantRow(facts.accessibility));
   body.Set("cua_driver", facts.cua_driver);
@@ -88,6 +90,11 @@ std::optional<RouteReply> ReplyForAutomationStatus(std::string_view method,
       IsFile(kScreenCapture);
   facts.osascript_present =
       IsCheckedHostRoute("POST", "/host/applescript") && IsFile(kOsascript);
+  // Report the installed Reminders operation without requesting Automation
+  // consent. The approved create call is what may bring up the system prompt.
+  facts.reminders_available =
+      IsCheckedHostRoute("POST", "/host/reminders/create") &&
+      IsFile(kOsascript);
   facts.cua_driver = ResolveHostCuaDriver().has_value();
   facts.cua_available =
       facts.cua_driver && IsCheckedHostRoute("POST", "/host/ax/status");

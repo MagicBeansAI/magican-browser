@@ -358,6 +358,16 @@ IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest, ResizeSnapsToDefault) {
   }
 }
 
+IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest,
+                       ResizeDoesNotSnapAboveCompanionMax) {
+  const int default_width = tabs::kVerticalTabStripDefaultUncollapsedWidth;
+  state_controller()->SetCompanionRailMaxWidth(default_width - 1);
+  region_view()->OnResize(default_width - region_view()->width() - 1, true);
+  EXPECT_EQ(default_width - 1,
+            region_view()->target_collapse_state_for_testing().uncollapsed_width);
+  EXPECT_EQ(default_width - 1, state_controller()->GetUncollapsedWidth());
+}
+
 IN_PROC_BROWSER_TEST_F(VerticalTabStripRegionViewTest, ResizeViewBigger) {
   auto render_mode = gfx::AnimationTestApi::SetRichAnimationRenderMode(
       gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);

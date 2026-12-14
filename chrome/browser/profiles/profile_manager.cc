@@ -1009,6 +1009,11 @@ Profile* ProfileManager::GetProfileByPath(const base::FilePath& path) const {
   return profile_info ? profile_info->GetCreatedProfile() : nullptr;
 }
 
+bool ProfileManager::HasUsedProfilePath(const base::FilePath& path) const {
+  DCHECK_CURRENTLY_ON(BrowserThread::UI);
+  return profiles_info_.contains(path) || ever_loaded_profiles_.contains(path);
+}
+
 // static
 Profile* ProfileManager::GetProfileFromProfileKey(ProfileKey* profile_key) {
   Profile* profile = g_browser_process->profile_manager()->GetProfileByPath(

@@ -7,6 +7,9 @@
 #include "base/strings/string_util.h"
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/data_type.h"
+#include "components/sync/base/pref_names.h"
+#include "components/sync/base/user_selectable_type.h"
 
 namespace magican::sync {
 
@@ -27,6 +30,27 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kSyncPreferencesPref, true);
   registry->RegisterDictionaryPref(kPairedBookmarkJoinPref);
   registry->RegisterBooleanPref(kResumePairedBookmarkJoinPref, false);
+  registry->RegisterBooleanPref(kFreshSetApplyPendingPref, false);
+}
+
+syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
+    const PrefService& prefs,
+    bool history_encrypted) {
+  syncer::UserSelectableTypeSet types;
+  if (prefs.GetBoolean(kSyncBookmarksPref)) {
+    types.Put(syncer::UserSelectableType::kBookmarks);
+  }
+  if (prefs.GetBoolean(kSyncTabsPref)) {
+    types.Put(syncer::UserSelectableType::kTabs);
+  }
+  if (prefs.GetBoolean(kSyncPreferencesPref)) {
+    types.Put(syncer::UserSelectableType::kPreferences);
+  }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+      history_encrypted) {
+    types.Put(syncer::UserSelectableType::kHistory);
+  }
+  return types;
 }
 
 bool IsValidSyncProfileId(std::string_view id) {

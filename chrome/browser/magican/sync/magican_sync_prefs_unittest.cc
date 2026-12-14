@@ -4,8 +4,16 @@
 
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
+#include "base/functional/bind.h"
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/pref_registry/pref_registry_syncable.h"
+#include "components/sync/base/data_type.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#include <set>
+#include <string>
 
 namespace magican::sync {
 namespace {
@@ -41,14 +49,61 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncPreferencesPref));
-  // Passwords and history are "coming". No pref can turn them on.
+  // Passwords and priority preferences are never syncable here.
   EXPECT_FALSE(prefs.FindPreference("magican.sync.passwords"));
-  EXPECT_FALSE(prefs.FindPreference("magican.sync.history"));
   EXPECT_FALSE(prefs.FindPreference("magican.sync.priority_preferences"));
 
   prefs.SetBoolean(kSyncBookmarksPref, false);
   EXPECT_FALSE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
+}
+
+TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
+  std::set<std::string> admitted;
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  prefs.registry()->SetSyncableRegistrationCallback(base::BindRepeating(
+      [](std::set<std::string>* paths, std::string_view path, uint32_t) {
+        paths->insert(std::string(path));
+      },
+      &admitted));
+  RegisterProfilePrefs(prefs.registry());
+  magican::theme::RegisterProfilePrefs(prefs.registry());
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+  prefs.registry()->SetSyncableRegistrationCallback({});
+
+  // Theme, Look, and motion are admitted to preference sync; Magican's own
+  // sync route and toggles stay local-only.
+  EXPECT_TRUE(admitted.contains(magican::theme::kThemeIdPref));
+  EXPECT_TRUE(admitted.contains(magican::theme::kAppearancePref));
+  EXPECT_TRUE(admitted.contains(magican::theme::kThemeMotionPref));
+  EXPECT_FALSE(admitted.contains(kSyncProfileIdPref));
+  EXPECT_FALSE(admitted.contains(kSyncRoutePref));
+  EXPECT_FALSE(admitted.contains(kSyncPreferencesPref));
+
+  const auto all = SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kBookmarks));
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kTabs));
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kPreferences));
+  EXPECT_FALSE(all.Has(syncer::UserSelectableType::kHistory));
+
+  EXPECT_EQ("standard", magican::theme::ReadLook(prefs));
+  ASSERT_TRUE(magican::theme::SaveLook(prefs, magican::theme::kTerminalLook));
+  EXPECT_EQ("terminal", magican::theme::ReadLook(prefs));
+
+  prefs.SetBoolean(kSyncPreferencesPref, false);
+  const auto no_settings =
+      SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_FALSE(no_settings.Has(syncer::UserSelectableType::kPreferences));
+  EXPECT_TRUE(no_settings.Has(syncer::UserSelectableType::kBookmarks));
+  EXPECT_TRUE(no_settings.Has(syncer::UserSelectableType::kTabs));
+
+  prefs.SetBoolean(kSyncPreferencesPref, true);
+  prefs.SetBoolean(syncer::prefs::kMagicanSyncHistory, true);
+  EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/false)
+                   .Has(syncer::UserSelectableType::kHistory));
+  EXPECT_TRUE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
+                  .Has(syncer::UserSelectableType::kHistory));
 }
 
 TEST(MagicanSyncPrefsTest, ProfileIdShape) {
@@ -57,6 +112,18 @@ TEST(MagicanSyncPrefsTest, ProfileIdShape) {
   EXPECT_FALSE(IsValidSyncProfileId("sp_0123456789ABCDEF0123456789abcdef"));
   EXPECT_FALSE(IsValidSyncProfileId("sp_0123456789abcdef0123456789abcde"));
   EXPECT_FALSE(IsValidSyncProfileId("xx_0123456789abcdef0123456789abcdef"));
+}
+
+TEST(MagicanSyncPrefsTest, FreshSetApplyPendingDoesNotImplySyncSettings) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // The fresh-create stage (magican_workspace_switcher.cc StageFreshSetSync)
+  // flips this on the new set's profile; on its own it neither turns sync on
+  // nor validates the identity prefs.
+  EXPECT_FALSE(prefs.GetBoolean(kFreshSetApplyPendingPref));
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+  prefs.SetBoolean(kFreshSetApplyPendingPref, true);
+  EXPECT_FALSE(ReadSyncSettings(prefs));
 }
 
 }  // namespace

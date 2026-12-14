@@ -128,6 +128,7 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
     content::WebContents* contents,
     BrowserWindowInterface* target_browser,
     const webapps::AppId& app_id,
+    const std::optional<GURL>& app_scope,
     bool insert_as_pinned_home_tab) {
   CHECK(target_browser->GetType() == BrowserWindowInterface::TYPE_APP,
         base::NotFatalUntil::M162);
@@ -135,7 +136,14 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
                                           insert_as_pinned_home_tab));
   BrowserWindowInterface* source_browser =
       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-  CHECK(contents);
+  CHECK(source_browser);
+  if (!BrowserInitState::CanTransferMagicanAppTab(source_browser,
+                                                  target_browser, *contents)) {
+    return nullptr;
+  }
+  const auto source = source_browser->GetWeakPtr();
+  const auto target = target_browser->GetWeakPtr();
+  const auto original = contents->GetWeakPtr();
 
   if (!insert_as_pinned_home_tab) {
     MaybeAddPinnedHomeTab(target_browser, app_id);
@@ -143,16 +151,29 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
 
   // Avoid causing an existing non-app browser window to close if this is the
   // last tab remaining.
-  if (source_browser->GetTabStripModel()->count() == 1) {
-    chrome::NewTab(source_browser, NewTabTypes::kNoUserAction);
+  if (source && !source->IsDeleteScheduled() &&
+      source->GetTabStripModel()->count() == 1) {
+    chrome::NewTab(source.get(), NewTabTypes::kNoUserAction);
   }
 
-  base::WeakPtr<BrowserWindowInterface> target_browser_weak =
-      target_browser->GetWeakPtr();
-  ReparentWebContentsIntoBrowserImpl(
-      source_browser, contents, target_browser,
-      /*insert_as_pinned_home_tab=*/insert_as_pinned_home_tab);
-  return target_browser_weak.get();
+  if (!source || source->IsDeleteScheduled() || !original ||
+      source->GetTabStripModel()->GetIndexOfWebContents(original.get()) ==
+          TabStripModel::kNoTab ||
+      !CanReparentWebContentsIntoBrowser(target.get(),
+                                         insert_as_pinned_home_tab) ||
+      !BrowserInitState::CanTransferMagicanAppTab(source.get(), target.get(),
+                                                  *original)) {
+    return nullptr;
+  }
+  if (app_scope) {
+    PrunePreScopeNavigationHistory(*app_scope, original.get());
+  }
+  if (!ReparentWebContentsIntoBrowserImpl(source.get(), original.get(),
+                                          target.get(),
+                                          insert_as_pinned_home_tab)) {
+    return nullptr;
+  }
+  return target.get();
 }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -326,7 +347,7 @@ bool CanReparentWebContentsIntoBrowser(BrowserWindowInterface* target_browser,
   return true;
 }
 
-void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
+bool ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
                                         content::WebContents* web_contents,
                                         BrowserWindowInterface* target_browser,
                                         bool insert_as_pinned_home_tab) {
@@ -338,6 +359,13 @@ void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
   CHECK_EQ(source_browser->GetProfile(), target_browser->GetProfile());
   CHECK(CanReparentWebContentsIntoBrowser(target_browser,
                                           insert_as_pinned_home_tab));
+
+  // Use the actual destination and committed document before either session
+  // service or tab strip is changed.
+  if (!BrowserInitState::CanTransferMagicanAppTab(
+          source_browser, target_browser, *web_contents)) {
+    return false;
+  }
 
   // In a reparent, the owning session service needs to be told it's tab
   // has been removed, otherwise it will reopen the tab on restoration.
@@ -421,7 +449,7 @@ void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
   target_browser->GetWindow()->Show();
 
   if (!target_browser_weak) {
-    return;
+    return true;
   }
 
   // The window will be registered correctly, however the tab will not be
@@ -430,6 +458,7 @@ void ReparentWebContentsIntoBrowserImpl(BrowserWindowInterface* source_browser,
   SessionServiceBase* target_service =
       GetAppropriateSessionServiceForProfile(target_browser);
   target_service->ResetFromCurrentBrowsers();
+  return true;
 }
 
 std::optional<webapps::AppId> GetWebAppForActiveTab(
@@ -566,10 +595,14 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
   // indication to the user, so disallow it.
   CHECK(!profile->IsOffTheRecord(), base::NotFatalUntil::M162);
 
-  // Clear navigation history that occurred before the user most recently
-  // entered the app's scope. The minimal-ui Back button will be initially
-  // disabled if the previous page was outside scope. Packaged apps are not
-  // affected.
+  auto* source_browser =
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  if (!source_browser || !BrowserInitState::CanTransferMagicanAppTab(
+                             source_browser, nullptr, *contents)) {
+    std::move(completion_callback).Run(contents);
+    return nullptr;
+  }
+
   WebAppProvider* provider = WebAppProvider::GetForWebApps(profile);
   CHECK(provider);
   WebAppRegistrar& registrar = provider->registrar_unsafe();
@@ -580,16 +613,15 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
   }
   bool is_iwa = registrar.AppMatches(app_id, WebAppFilter::IsIsolatedApp()) ||
                 registrar.AppMatches(app_id, WebAppFilter::IsIsolatedSubApp());
-  // Since iwa will result in a new app open and this web contents closed,
-  // History pruning is not necessary.
+  // Disable the minimal-ui Back button for history outside the app's scope
+  // once the original tab is admitted to its new window.
+  std::optional<GURL> app_scope;
   if (!is_iwa &&
       registrar.AppMatches(app_id, WebAppFilter::IsAppSurfaceableToUser())) {
-    std::optional<GURL> app_scope = registrar.GetAppScope(app_id);
+    app_scope = registrar.GetAppScope(app_id);
     if (!app_scope) {
       app_scope = registrar.GetAppStartUrl(app_id).GetWithoutFilename();
     }
-
-    PrunePreScopeNavigationHistory(*app_scope, contents);
   }
   WebAppTabHelper* tab_helper = WebAppTabHelper::FromWebContents(contents);
   // This function assumes `contents` is from a browser tab.
@@ -668,7 +700,10 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
     }
   }
 
-  if (!browser) {
+  const bool created_browser = !browser;
+  const auto source = source_browser->GetWeakPtr();
+  const auto original = contents->GetWeakPtr();
+  if (created_browser) {
     browser = CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
         GenerateApplicationNameFromAppId(app_id), true /* trusted_source */,
         gfx::Rect(), profile, true /* user_gesture */));
@@ -683,11 +718,22 @@ BrowserWindowInterface* ReparentWebContentsIntoAppBrowser(
   bool as_pinned_home_tab =
       AppBrowserController::From(browser)->IsUrlInHomeTabScope(launch_url);
 
-  BrowserWindowInterface* reparented_browser =
-      ReparentWebContentsIntoAppBrowser(contents, browser, app_id,
-                                        as_pinned_home_tab);
+  const auto target = browser->GetWeakPtr();
+  BrowserWindowInterface* reparented_browser = nullptr;
+  if (source && original &&
+      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+          original.get()) == source.get()) {
+    reparented_browser = ReparentWebContentsIntoAppBrowser(
+        original.get(), browser, app_id, app_scope, as_pinned_home_tab);
+  }
   if (!reparented_browser) {
+    if (created_browser && target && !target->IsDeleteScheduled()) {
+      target->GetWindow()->Close();
+    }
     return nullptr;
+  }
+  if (!original) {
+    return reparented_browser;
   }
 
   UpdateLaunchMetricsAndStats(

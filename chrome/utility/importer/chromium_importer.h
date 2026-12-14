@@ -16,6 +16,7 @@
 #include "base/files/file_path.h"
 #include "base/types/expected.h"
 #include "chrome/common/importer/imported_encrypted_login.h"
+#include "chrome/common/importer/profile_import.mojom-forward.h"
 #include "chrome/utility/importer/chromium_file_snapshot.h"
 #include "chrome/utility/importer/importer.h"
 #include "components/user_data_importer/common/imported_bookmark_entry.h"
@@ -43,6 +44,10 @@ class ChromiumImporter : public Importer {
   ChromiumImporter(const ChromiumImporter&) = delete;
   ChromiumImporter& operator=(const ChromiumImporter&) = delete;
 
+  // Called before StartImport for browser-verified workspace copies.
+  void SetVerifiedWorkspaceBookmarks(
+      chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks);
+
   // Importer:
   void StartImport(const user_data_importer::SourceProfile& source_profile,
                    uint16_t items,
@@ -68,8 +73,11 @@ class ChromiumImporter : public Importer {
                          std::vector<ImportedEncryptedLogin>* logins);
 
   // Reads `Bookmarks` or `AccountBookmarks` into `bookmarks`.
-  void ReadBookmarksFile(
+  bool ReadBookmarksFile(
       std::string_view name,
+      std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
+  bool ParseBookmarks(
+      std::string_view contents,
       std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
   // Sends favicons for `page_urls` (in that order, up to a cap).
   void ImportFavicons(const std::vector<GURL>& page_urls);
@@ -89,6 +97,7 @@ class ChromiumImporter : public Importer {
   user_data_importer::SourceProfile source_profile_;
   uint16_t items_ = 0;
   std::unique_ptr<ChromiumFileSnapshot> snapshot_;
+  chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks_;
   std::optional<base::expected<std::unique_ptr<sql::Database>,
                                ChromiumFileSnapshot::Error>>
       web_data_;

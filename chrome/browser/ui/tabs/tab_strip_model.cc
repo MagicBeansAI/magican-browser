@@ -4144,15 +4144,22 @@ int TabStripModel::InsertTabAtImpl(
     had_pinned_tabs_in_focus_session_ = true;
   }
   index = ConstrainInsertionIndex(index, pin);
+  const bool session_restore = (add_types & ADD_SESSION_RESTORE) != 0;
+  if (session_restore) {
+    tab->SetSkipsArrivalRise(true, base::PassKey<TabStripModel>());
+  }
+  const bool first_insertion = !tab->HasEnteredStrip();
   bool magican_arrival = false;
   if (!pin) {
     if ((add_types & ADD_MAGICAN_OWNED) != 0 && profile()->IsRegularProfile() &&
         !profile()->IsOffTheRecord()) {
-      magican_arrival = !tab->IsMagicanOwned();
+      magican_arrival = !session_restore && !tab->IsMagicanOwned();
       tab->SetMagicanOwned(true, base::PassKey<TabStripModel>());
       if ((add_types & ADD_MAGICAN_FINISHED) != 0) {
         tab->MarkMagicanTabFinished(true);
       }
+    } else if (first_insertion && !session_restore) {
+      magican_arrival = true;
     }
     if (group) {
       auto* first = group_model_->GetTabGroup(*group)->GetFirstTab();
@@ -4163,6 +4170,10 @@ int TabStripModel::InsertTabAtImpl(
     const int boundary = IndexOfFirstUserTab();
     index = tab->IsMagicanOwned() ? std::min(index, boundary)
                                   : std::max(index, boundary);
+  } else if (first_insertion && !session_restore) {
+    // A newly-created pinned tab is still an arrival. A tab pinned after it
+    // entered a strip, or restored from a session, keeps its existing pose.
+    magican_arrival = true;
   }
 
   tabs::TabModel* const active_tab_model = GetActiveTabModel();
@@ -4196,8 +4207,14 @@ int TabStripModel::InsertTabAtImpl(
     tab->SetBlocked(manager->IsDialogActive());
   }
 
+  if (magican_arrival) {
+    tab->SetAdmitsArrivalRise(true, base::PassKey<TabStripModel>());
+  }
+  tab->MarkEnteredStrip(base::PassKey<TabStripModel>());
+  tabs::TabModel* const inserted = tab.get();
   InsertTabAtIndexImpl(std::move(tab), index, group, pin, active,
                        magican_arrival);
+  inserted->SetAdmitsArrivalRise(false, base::PassKey<TabStripModel>());
 
   return index;
 }
