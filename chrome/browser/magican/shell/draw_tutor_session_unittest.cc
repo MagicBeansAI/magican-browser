@@ -725,7 +725,7 @@ TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
 
   auto regrant = LoanAsk("one_step", "rev-7");
   regrant.step_id = "other-step";
-  ASSERT_EQ(DrawTutorResult::kOk, session.SubmitResume(regrant));
+  ASSERT_EQ(DrawTutorResult::kOk, session.SubmitResume(std::move(regrant)));
   auto next = same_ordinal;
   next.step_index = 3;
   next.step_id = "submit";
@@ -807,13 +807,16 @@ TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
             session.SubmitResume(LoanAsk("one_step", " ")));
   auto wrong_execution = LoanAsk("one_step", "rev-7");
   wrong_execution.execution_id = "exec-other";
-  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(wrong_execution));
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(std::move(wrong_execution)));
   auto wrong_step = LoanAsk("one_step", "rev-7");
   wrong_step.step_id = "other-step";
-  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(wrong_step));
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(std::move(wrong_step)));
   auto blank_step = LoanAsk("one_step", "rev-7");
   blank_step.step_id = " ";
-  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(blank_step));
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(std::move(blank_step)));
   EXPECT_EQ(0, engine.submits);
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 
