@@ -1597,7 +1597,41 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   } else {
     contents = OpenInNewSurface(lane, profile, GURL(url));
   }
-  return TargetFor(contents);
+  auto target = TargetFor(contents);
+  const auto presentation = presentations_.find(lane);
+  const auto stage_window = surfaces_.find(lane);
+  if (target && presentation != presentations_.end() &&
+      presentation->second.surface == SurfaceKind::kOwnWindow &&
+      presentation->second.teach_stage && stage_window != surfaces_.end()) {
+    const auto& teach_stage = *presentation->second.teach_stage;
+    // Only CreateTab can install this marker. BindTab, adoption, popup
+    // discovery and contents replacement never pick up a lesson purpose.
+    purposes::RegisterTeachStageTab(
+        *contents,
+        {tab_groups::TabGroupPurposeKind::kLesson, teach_stage.lesson_id,
+         teach_stage.storage_scope},
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserAutomationHost> host,
+               base::WeakPtr<content::WebContents> created,
+               const std::string& lane, TabKey key, SessionID window,
+               const TeachStagePurpose& purpose) {
+              if (!host || !created || !host->registry_.RunIsOpen(lane) ||
+                  !host->registry_.IsOwned(lane, key)) {
+                return false;
+              }
+              const auto current = host->presentations_.find(lane);
+              const auto* tab = tabs::TabHandle(key).Get();
+              const auto* browser =
+                  tab ? tab->GetBrowserWindowInterface() : nullptr;
+              return current != host->presentations_.end() &&
+                     current->second.teach_stage == purpose && browser &&
+                     browser->GetSessionID() == window &&
+                     tab->GetContents() == created.get();
+            },
+            weak_factory_.GetWeakPtr(), contents->GetWeakPtr(), lane,
+            target->tab, stage_window->second.window, teach_stage));
+  }
+  return target;
 }
 
 BrowserWindowInterface* BrowserAutomationHost::LiveSurfaceWindow(
@@ -1834,6 +1868,9 @@ void BrowserAutomationHost::SetLanePresentation(
   if (presentation.focus) {
     stored.focus = presentation.focus;
   }
+  if (presentation.teach_stage && !stored.teach_stage) {
+    stored.teach_stage = presentation.teach_stage;
+  }
   // A new label renames the group at once; a new surface or focus applies
   // to the next surface the lane makes (contract v1 §4.1).
   if (relabel) {
@@ -1842,7 +1879,15 @@ void BrowserAutomationHost::SetLanePresentation(
 }
 
 void BrowserAutomationHost::EndLanePresentation(const std::string& lane) {
-  presentations_.erase(lane);
+  auto presentation = presentations_.extract(lane);
+  if (!presentation || !presentation.mapped().teach_stage) {
+    return;
+  }
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    if (auto* contents = ContentsFor(key)) {
+      purposes::RefreshTeachStagePurpose(*contents);
+    }
+  }
 }
 
 std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {

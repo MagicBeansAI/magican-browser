@@ -90,6 +90,24 @@ bool ValidWorkActionExecutionId(std::string_view execution) {
          });
 }
 
+std::optional<TeachStagePurpose> ReadTeachStagePurpose(
+    std::string_view lane,
+    const base::Value& value) {
+  if (!lane.starts_with("stage-") || lane.size() != 38 ||
+      !base::ContainsOnlyChars(lane.substr(6), "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  const auto* dict = value.GetIfDict();
+  const auto* lesson = dict ? dict->FindString("lessonId") : nullptr;
+  const auto* scope = dict ? dict->FindString("scopeKey") : nullptr;
+  if (!lesson || !ValidWorkActionExecutionId(*lesson) || !scope ||
+      scope->size() != 64 ||
+      !base::ContainsOnlyChars(*scope, "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  return TeachStagePurpose{*lesson, *scope, base::UnguessableToken::Create()};
+}
+
 // Only known commands that do something on this lane. Report the action
 // connotation without retaining the command body's target, data or values.
 std::string_view WorkActionName(std::string_view method,
@@ -2067,6 +2085,15 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     return;
   }
   const bool wants_isolated = partition != nullptr;
+  std::optional<TeachStagePurpose> teach_stage;
+  if (const auto* value = params.Find("teachStage")) {
+    if (!peer_.verified || edge_control_ || host_->IsHeadless() ||
+        wants_isolated || !surface || surface->GetString() != "own_window" ||
+        !(teach_stage = ReadTeachStagePurpose(*lane, *value))) {
+      SendError(id, kErrorInvalidParams, "invalid Teach stage presentation");
+      return;
+    }
+  }
   if (wants_isolated) {
     tabless::IsolatedGrantRequest request;
     if (surface) {
@@ -2157,6 +2184,7 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     }
   }
   LanePresentation presentation;
+  presentation.teach_stage = std::move(teach_stage);
   if (label) {
     // Empty after trimming counts as absent.
     presentation.label = NormalizeLaneLabel(label->GetString());

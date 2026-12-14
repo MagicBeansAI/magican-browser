@@ -256,6 +256,10 @@ class TabInterface : public SupportsTabHandles {
   virtual base::CallbackListSubscription RegisterGroupChanged(
       GroupChangedCallback callback) = 0;
 
+  // Runs after the tab's split membership changes.
+  virtual base::CallbackListSubscription RegisterSplitChanged(
+      base::RepeatingClosure callback);
+
   // Register for this callback to detect when the blocked state changes.
   using BlockedStateChangedCallback =
       base::RepeatingCallback<void(TabInterface*, bool new_blocked_state)>;

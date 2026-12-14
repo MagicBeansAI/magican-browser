@@ -448,6 +448,11 @@ base::CallbackListSubscription TabModel::RegisterGroupChanged(
   return group_changed_callback_list_.Add(std::move(callback));
 }
 
+base::CallbackListSubscription TabModel::RegisterSplitChanged(
+    base::RepeatingClosure callback) {
+  return split_changed_callback_list_.Add(std::move(callback));
+}
+
 base::CallbackListSubscription TabModel::RegisterBlockedStateChanged(
     TabInterface::BlockedStateChangedCallback callback) {
   return blocked_state_changed_callback_list_.Add(std::move(callback));
@@ -503,6 +508,13 @@ bool TabModel::IsSplit() const {
 
 std::optional<split_tabs::SplitTabId> TabModel::GetSplit() const {
   return split_;
+}
+
+void TabModel::SetSplit(std::optional<split_tabs::SplitTabId> split) {
+  if (split_ != split) {
+    split_ = split;
+    split_changed_callback_list_.Notify();
+  }
 }
 
 std::optional<tab_groups::TabGroupId> TabModel::GetGroup() const {
@@ -574,7 +586,7 @@ void TabModel::UpdateProperties() {
   }
   SetPinned(pinned);
   SetGroup(group);
-  set_split(split);
+  SetSplit(split);
 }
 
 TabModel::ScopedTabModalUIImpl::ScopedTabModalUIImpl(TabModel* tab)
