@@ -199,26 +199,37 @@ bool BrowserInitState::CanTransferMagicanAppTab(
   if (source && source == target) {
     return true;
   }
-  const auto& committed_url = contents.GetLastCommittedURL();
-  const auto* frame = contents.GetPrimaryMainFrame();
-  const auto* committed = contents.GetController().GetLastCommittedEntry();
-  const auto* pending = contents.GetController().GetPendingEntry();
-  // The live renderer may still show an ordinary page while a packaged
-  // navigation is in flight. Keep that navigation in its original window too.
-  const bool pending_app =
-      pending && (IsMagicanAppNavigationUrl(pending->GetURL()) ||
-                  IsMagicanAppNavigationUrl(pending->GetVirtualURL()));
-  if (!pending_app && !IsMagicanAppNavigationUrl(committed_url) &&
-      (!frame ||
-       !IsMagicanAppNavigationUrl(frame->GetLastCommittedOrigin().GetURL())) &&
-      (!committed || !IsMagicanAppNavigationUrl(committed->GetVirtualURL()))) {
-    return true;
-  }
   const auto* source_state = source ? From(source) : nullptr;
   const auto* target_state = target ? From(target) : nullptr;
-  return source_state && !source_state->RequiresMagicanWorkspaceSession() &&
-         (!target ||
-          (target_state && !target_state->RequiresMagicanWorkspaceSession()));
+  if (source_state && !source_state->RequiresMagicanWorkspaceSession() &&
+      (!target ||
+       (target_state && !target_state->RequiresMagicanWorkspaceSession()))) {
+    return true;
+  }
+
+  const auto& controller = contents.GetController();
+  const auto& committed_url = contents.GetLastCommittedURL();
+  const auto* frame = contents.GetPrimaryMainFrame();
+  // The live renderer may still show an ordinary page while a packaged
+  // navigation is in flight. Keep that navigation in its original window too.
+  const auto is_app_entry = [](const content::NavigationEntry* entry) {
+    return entry && (IsMagicanAppNavigationUrl(entry->GetURL()) ||
+                     IsMagicanAppNavigationUrl(entry->GetVirtualURL()));
+  };
+  if (is_app_entry(controller.GetPendingEntry()) ||
+      IsMagicanAppNavigationUrl(committed_url) ||
+      (frame &&
+       IsMagicanAppNavigationUrl(frame->GetLastCommittedOrigin().GetURL()))) {
+    return false;
+  }
+  // A live Personal document can be restored from the back-forward cache.
+  // Keep its history in the originating custody even when another page is up.
+  for (int i = 0; i < controller.GetEntryCount(); ++i) {
+    if (is_app_entry(controller.GetEntryAtIndex(i))) {
+      return false;
+    }
+  }
+  return true;
 #else
   return true;
 #endif

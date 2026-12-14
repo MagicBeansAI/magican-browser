@@ -38,11 +38,12 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity) => {
     if (globalThis.location.protocol === 'chrome-untrusted:' &&
         globalThis.location.hostname === 'magican-app' &&
         globalThis.location.pathname === '/tape-keep-sheet') {
       return Object.freeze({
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
         attachTapeKeepSheet: () => invoke('attachTapeKeepSheet', {})
           .then(reply => reply.ok ? reply.channel : null),
       });
@@ -58,12 +59,13 @@ constexpr char kCreateBridge[] = R"js(
       end: (ticket, task, execution) =>
         invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
     }) : null;
+    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
+      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
       return Object.freeze(host);
     }
-    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
     if (voiceOnly) {
       return Object.freeze({getWakeModelInventory});
     }
@@ -98,11 +100,13 @@ constexpr char kCreateBridge[] = R"js(
     if (terminalOnly) {
       return Object.freeze({
         vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
       });
     }
     function withStartup(host) {
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
       if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
@@ -149,7 +153,6 @@ constexpr char kCreateBridge[] = R"js(
         host.openProfileRecovery = () => invoke('openProfileRecovery', {});
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
-        host.workspaceIdentity = () => invoke('workspaceIdentity', {});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
         host.sync = Object.freeze({
           async currentSet() {
@@ -420,6 +423,7 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool welcome_resume_only = chrome::IsPackagedWelcomeResumeUrl(url);
   const bool welcome_candidate =
       chrome::IsPackagedMagicanUiUrl(url) && chrome::IsMagicanFeedPath(url);
+  const bool packaged_identity = chrome::IsPackagedMagicanUiUrl(url);
   const bool workspace_menu =
       chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu";
   const bool workspace_candidate =
@@ -431,9 +435,11 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
   const bool has_voice_inventory =
-      wake_inventory_admitted || workspace_candidate ||
-      (chrome::IsPackagedMagicanUiUrl(url) &&
-       (url.path() == "/settings" || url.path() == "/settings/"));
+      wake_inventory_admitted ||
+      (!workspace_identity_only &&
+       (workspace_candidate ||
+        (packaged_identity &&
+         (url.path() == "/settings" || url.path() == "/settings/"))));
 #else
   // The Linux Mojo endpoint only admits Drop. Moving through packaged
   // routes must never turn that admission into the Settings API.
@@ -445,9 +451,10 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool terminal_host = false;
   const bool terminal_only = false;
   const bool has_voice_inventory = false;
+  const bool packaged_identity = false;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 14> args = {
+  std::array<v8::Local<v8::Value>, 15> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -461,7 +468,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, voice_only),
       v8::Boolean::New(isolate, has_voice_inventory),
       v8::Boolean::New(isolate, workspace_identity_only),
-      v8::Boolean::New(isolate, panel_search)};
+      v8::Boolean::New(isolate, panel_search),
+      v8::Boolean::New(isolate, packaged_identity)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

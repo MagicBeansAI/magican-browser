@@ -12,6 +12,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
@@ -27,6 +28,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "url/origin.h"
 
 namespace magican::startup {
@@ -37,6 +41,22 @@ constexpr char kWindowSession[] =
     "/api/magician/v2/auth/session/workspace-window";
 constexpr char kBrowserSyncStatus[] = "/api/magician/v2/settings/browser-sync";
 constexpr size_t kRosterLimit = 512;
+
+class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
+ public:
+  BrowserWindowInterface* window() const { return window_.get(); }
+
+ private:
+  friend class content::WebContentsUserData<HostedViewOwner>;
+  HostedViewOwner(content::WebContents* contents,
+                  BrowserWindowInterface& browser)
+      : WebContentsUserData(*contents), window_(browser.GetWeakPtr()) {}
+
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(HostedViewOwner);
 
 bool IsSlug(std::string_view value) {
   return !value.empty() && value.size() <= 32 &&
@@ -978,6 +998,37 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   const auto* init = BrowserInitState::From(&browser);
   return init && init->RequiresMagicanWorkspaceSession();
+}
+
+void RegisterWorkspaceHostedView(content::WebContents& contents,
+                                 BrowserWindowInterface& browser) {
+  HostedViewOwner::CreateForWebContents(&contents, browser);
+}
+
+void UnregisterWorkspaceHostedView(content::WebContents& contents) {
+  contents.RemoveUserData(HostedViewOwner::UserDataKey());
+}
+
+BrowserWindowInterface* WorkspaceHostedViewOwner(
+    content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.IsActive() || frame.IsErrorDocument() || !frame.GetWebUI() ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      frame.GetParentOrOuterDocument()) {
+    return nullptr;
+  }
+  const auto* registration = HostedViewOwner::FromWebContents(contents);
+  auto* browser = registration ? registration->window() : nullptr;
+  return browser && !browser->IsDeleteScheduled() &&
+                 browser->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 browser->GetProfile() == contents->GetBrowserContext()
+             ? browser
+             : nullptr;
 }
 
 base::expected<WorkspaceRoster, WorkspaceRestoreReadError>

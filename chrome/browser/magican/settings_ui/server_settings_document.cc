@@ -28,6 +28,7 @@
 #include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/magican/startup/doors_document.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -142,8 +143,13 @@ std::optional<SettingsSurface> GetDocumentSurface(
   if (IsLoomHandoffPage(frame)) {
     return SettingsSurface::kLoomHandoff;
   }
-  if (base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) &&
-      IsPackagedWorkspaceIdentityFrame(frame)) {
+  if (IsPackagedWorkspaceIdentityFrame(frame) ||
+      (IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+       chrome::IsPackagedMagicanUiUrl(url) &&
+       frame.GetLastCommittedOrigin().IsSameOriginWith(url) &&
+       (startup::WorkspaceHostedViewOwner(frame) ||
+        composer::HostedComposerWindow(frame) ||
+        composer::IsProfileComposerPanel(frame)))) {
     return SettingsSurface::kWorkspaceIdentityOnly;
   }
   return std::nullopt;
@@ -164,8 +170,7 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
   const auto surface = GetDocumentSurface(frame);
   const auto* document =
       AdmittedSettingsDocument::GetForCurrentDocument(&frame);
-  if (!surface || *surface == SettingsSurface::kVoiceSettings || !document ||
-      document->surface() != *surface) {
+  if (!surface || !document || document->surface() != *surface) {
     return false;
   }
 #if BUILDFLAG(IS_MAC)
@@ -322,6 +327,7 @@ class ServerSettingsDocument final
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
         surface == SettingsSurface::kWorkspaceIdentityOnly ||
+        surface == SettingsSurface::kVoiceSettings ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
       return;
@@ -342,7 +348,8 @@ class ServerSettingsDocument final
     const auto surface = settings ? GetDocumentSurface(render_frame_host())
                                   : std::nullopt;
     const bool workspace_identity_only =
-        surface == SettingsSurface::kWorkspaceIdentityOnly;
+        surface == SettingsSurface::kWorkspaceIdentityOnly ||
+        surface == SettingsSurface::kVoiceSettings;
     const bool panel_search =
         surface == SettingsSurface::kPanelSearchConversation;
 #else
@@ -527,6 +534,12 @@ class ServerSettingsDocument final
       if (command == "attachTapeKeepSheet" && args->empty() && channel) {
         std::move(finish).Run(
             base::DictValue().Set("ok", true).Set("channel", *channel));
+      } else if (command == "workspaceIdentity" && args->empty() && channel) {
+        std::move(finish).Run(base::DictValue()
+                                  .Set("ok", true)
+                                  .Set("required", true)
+                                  .Set("bound", false)
+                                  .Set("nativeView", "tape-keep-sheet"));
       } else {
         std::move(finish).Run(
             SettingsUiError("Only the Tape sheet is available"));
@@ -559,7 +572,8 @@ class ServerSettingsDocument final
       }
       return;
     }
-    if (source == SettingsSurface::kWorkspaceIdentityOnly) {
+    if (source == SettingsSurface::kWorkspaceIdentityOnly ||
+        source == SettingsSurface::kVoiceSettings) {
       std::move(finish).Run(
           SettingsUiError("Only workspace identity is available"));
       return;

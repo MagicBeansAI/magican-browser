@@ -7569,7 +7569,7 @@ void BrowserView::AddedToWidget() {
     composer_bar_->Load();
   }
   if (notifiers_) {
-    notifiers_->Load();
+    notifiers_->Load(&*browser_);
   }
 #endif
   if (left_loom_rail_) {

@@ -33,6 +33,7 @@
 #include "chrome/browser/magican_url.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #endif
 #include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
@@ -927,6 +928,7 @@ MagicanSidePanelCoordinator::CreateMagicanWebView(
   content::WebContents* contents = web_view->GetWebContents(initial_url);
 #if BUILDFLAG(IS_MAC)
   magican::theme::AssociateThemeWindow(*contents, *browser_);
+  magican::startup::RegisterWorkspaceHostedView(*contents, *browser_);
   magican::composer::RegisterPanelSearchConversationHost(
       *contents, *browser_,
       base::BindRepeating(
@@ -1636,6 +1638,9 @@ void MagicanSidePanelCoordinator::DetachObservedWebContents() {
   side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
+#if BUILDFLAG(IS_MAC)
+    magican::startup::UnregisterWorkspaceHostedView(*contents);
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     magican::browser_ui::SetEverydayMagicPanel(*contents, false);
 #endif

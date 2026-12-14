@@ -40,6 +40,7 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
@@ -486,6 +487,17 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   )JS";
   EXPECT_EQ("true,false,false,undefined,undefined",
             content::EvalJs(work, kReadAuthority));
+
+  const GURL ordinary("about:blank");
+  ASSERT_TRUE(content::NavigateToURL(work, ordinary));
+  ASSERT_EQ(ordinary, work->GetLastCommittedURL());
+  ASSERT_TRUE(work->GetController().CanGoBack());
+  EXPECT_FALSE(BrowserInitState::CanTransferMagicanAppTab(browser(),
+                                                          other_window, *work));
+  auto* another_personal = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(another_personal);
+  EXPECT_TRUE(BrowserInitState::CanTransferMagicanAppTab(
+      browser(), another_personal, *work));
 
   const GURL setup_url = work_url.Resolve("/setup?mode=managed");
   ASSERT_TRUE(content::NavigateToURL(work, setup_url));
