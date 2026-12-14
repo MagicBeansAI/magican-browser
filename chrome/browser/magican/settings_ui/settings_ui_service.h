@@ -38,6 +38,7 @@ enum class SettingsSurface {
   kWorkspace,
   kWorkspaceIdentityOnly,
   kWorkspaceMenu,
+  kTapeKeepSheet,
   kVibeDevTerminal,
   kVoiceSettings,
   // A packaged /loom page in a window with no workspace session. It may only

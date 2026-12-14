@@ -1233,8 +1233,14 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest, TapeSheetSlotRevokedOnTabSwitch) {
   ASSERT_TRUE(release);
   EXPECT_TRUE(view->HasMagicanTapeSheet());
   EXPECT_FALSE(view->AcquireMagicanTapeSheet(*source, base::BindOnce([] {})));
+  ASSERT_TRUE(view->ShowMagicanTapeSheet(*source, "fixture-channel"));
+  EXPECT_TRUE(view->window_scrim_view()->GetVisible());
+  EXPECT_TRUE(source->ShouldIgnoreInputEventsForTesting());
+  EXPECT_FALSE(view->ShowMagicanTapeSheet(*source, "other-channel"));
 
   tabs->ActivateTabAt(0);
+  EXPECT_FALSE(view->window_scrim_view()->GetVisible());
+  EXPECT_FALSE(source->ShouldIgnoreInputEventsForTesting());
   EXPECT_TRUE(revoked);
   EXPECT_FALSE(view->HasMagicanTapeSheet());
   EXPECT_FALSE(view->AcquireMagicanTapeSheet(*source, base::BindOnce([] {})));

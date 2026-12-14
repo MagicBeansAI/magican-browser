@@ -16,6 +16,7 @@
 #include "base/json/json_writer.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
+#include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -114,6 +115,11 @@ std::optional<SettingsSurface> GetDocumentSurface(
       IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
       frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return SettingsSurface::kWelcomeResume;
+  }
+  if (url == GURL(startup::kTapeKeepSheetUrl)) {
+    return startup::GetTapeKeepSheetChannel(frame)
+               ? std::make_optional(SettingsSurface::kTapeKeepSheet)
+               : std::nullopt;
   }
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/workspace-menu") {
     return startup::GetWorkspaceMenu(frame)
@@ -312,6 +318,7 @@ class ServerSettingsDocument final
 #if BUILDFLAG(IS_MAC)
     const auto surface = GetDocumentSurface(render_frame_host());
     if (surface == SettingsSurface::kWorkspaceMenu ||
+        surface == SettingsSurface::kTapeKeepSheet ||
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
         surface == SettingsSurface::kWorkspaceIdentityOnly ||
@@ -356,6 +363,8 @@ class ServerSettingsDocument final
     std::string execution;
     base::ScopedClosureRunner slot;
     SettingsReply closed;
+    base::WeakPtr<BrowserWindowInterface> owner;
+    bool presented = false;
   };
 
   void ReleaseTapeSheet() {
@@ -367,6 +376,16 @@ class ServerSettingsDocument final
     if (claim->closed) {
       std::move(claim->closed).Run(base::DictValue().Set("ok", true));
     }
+  }
+
+  bool IsTapeSheetSource() {
+    auto& frame = render_frame_host();
+    const GURL& url = frame.GetLastCommittedURL();
+    return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+           chrome::IsPackagedMagicanUiUrl(url) &&
+           frame.GetLastCommittedOrigin().IsSameOriginWith(url) &&
+           (url.path() == "/work" || url.path() == "/work/" ||
+            url.path() == "/chat" || url.path() == "/chat/");
   }
 
   void RunTapeSheetCommand(std::string_view command,
@@ -387,6 +406,28 @@ class ServerSettingsDocument final
       if (!tape_sheet_ || *ticket != tape_sheet_->ticket ||
           *task != tape_sheet_->task || *execution != tape_sheet_->execution) {
         std::move(reply).Run(SettingsUiError("The Tape sheet is closed"));
+      } else if (command == "presentTapeSheet") {
+        auto* contents =
+            content::WebContents::FromRenderFrameHost(&render_frame_host());
+        auto owner = tape_sheet_->owner;
+        auto* window =
+            contents && owner && !owner->IsDeleteScheduled() &&
+                    GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                        contents) == owner.get() &&
+                    owner->GetWindow() && owner->GetWindow()->IsActive() &&
+                    IsTapeSheetSource() &&
+                    !contents->GetController().GetPendingEntry()
+                ? BrowserWindow::FindBrowserWindowWithWebContents(contents)
+                : nullptr;
+        const std::string channel = base::UnguessableToken::Create().ToString();
+        if (tape_sheet_->presented || !window ||
+            !window->ShowMagicanTapeSheet(*contents, channel)) {
+          std::move(reply).Run(SettingsUiError("The Tape sheet cannot open"));
+          return;
+        }
+        tape_sheet_->presented = true;
+        std::move(reply).Run(
+            base::DictValue().Set("ok", true).Set("channel", channel));
       } else if (command == "endTapeSheet") {
         ReleaseTapeSheet();
         std::move(reply).Run(base::DictValue().Set("ok", true));
@@ -400,12 +441,7 @@ class ServerSettingsDocument final
     }
 
     auto& frame = render_frame_host();
-    const GURL& url = frame.GetLastCommittedURL();
-    if (tape_sheet_ || !IsActiveRegularPrimaryFrame(frame) ||
-        !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
-        !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
-        (url.path() != "/work" && url.path() != "/work/" &&
-         url.path() != "/chat" && url.path() != "/chat/")) {
+    if (tape_sheet_ || !IsTapeSheetSource()) {
       std::move(reply).Run(SettingsUiError("Tape sheet is unavailable"));
       return;
     }
@@ -441,6 +477,7 @@ class ServerSettingsDocument final
         .execution = *execution,
         .slot = base::ScopedClosureRunner(std::move(slot)),
         .closed = {},
+        .owner = browser->GetWeakPtr(),
     });
     std::move(reply).Run(base::DictValue().Set("ok", true));
   }
@@ -484,8 +521,20 @@ class ServerSettingsDocument final
       return;
     }
     const auto source = GetDocumentSurface(render_frame_host());
-    if (command == "beginTapeSheet" || command == "waitForTapeSheetClose" ||
-        command == "endTapeSheet") {
+    if (source == SettingsSurface::kTapeKeepSheet) {
+      const auto* channel =
+          startup::GetTapeKeepSheetChannel(render_frame_host());
+      if (command == "attachTapeKeepSheet" && args->empty() && channel) {
+        std::move(finish).Run(
+            base::DictValue().Set("ok", true).Set("channel", *channel));
+      } else {
+        std::move(finish).Run(
+            SettingsUiError("Only the Tape sheet is available"));
+      }
+      return;
+    }
+    if (command == "beginTapeSheet" || command == "presentTapeSheet" ||
+        command == "waitForTapeSheetClose" || command == "endTapeSheet") {
       RunTapeSheetCommand(command, *args, std::move(finish));
       return;
     }

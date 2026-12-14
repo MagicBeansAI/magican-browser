@@ -361,6 +361,10 @@ class BrowserWindow : public ui::BaseWindow {
       base::OnceClosure on_revoked) {
     return {};
   }
+  virtual bool ShowMagicanTapeSheet(content::WebContents& source,
+                                    const std::string& channel) {
+    return false;
+  }
 #endif
 
   // Shows the Update Recommended dialog box.
