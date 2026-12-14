@@ -348,7 +348,8 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
     const base::DictValue& roster,
     const Scope& scope);
 
-// Fixed read-only Circle endpoints for this workspace menu.
+// Fixed read-only Circle endpoints for this workspace menu. The snapshot
+// carries the verified roster scope; it carries no session credential.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);

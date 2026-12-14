@@ -29,7 +29,8 @@ TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
       {"principal":"owner","workspace":"work","device_id":"phone",
        "client_kind":"ios","label":"Phone"},
       {"principal":"owner","workspace":"work","device_id":"quiet",
-       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null}
+       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null,
+       "last_synced_ms":-1}
     ]
   })json",
                                            base::JSON_PARSE_RFC);
