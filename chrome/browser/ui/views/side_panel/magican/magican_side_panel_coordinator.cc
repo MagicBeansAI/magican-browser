@@ -1071,6 +1071,15 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
     return;
   }
   if (UsesFloorChat()) {
+    // Keep Search reachable without opening a right panel when the composer
+    // cannot accept focus. This is the same validated UI route the legacy
+    // panel used; it carries no search text or page data in the URL.
+    const GURL search = SearchUrl();
+    if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
+        chrome::AddSelectedTabWithURL(browser_, search,
+                                      ui::PAGE_TRANSITION_LINK)) {
+      return;
+    }
     if (auto* toasts = ToastController::From(browser_)) {
       toasts->MaybeShowToast(
           ToastParams(ToastId::kMagicanCommandSearchUnavailable));
