@@ -486,11 +486,11 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
   settle_.Stop();
   const base::TimeDelta duration = HandoffDuration();
   if ((showing_more || entered_needs_you) && !duration.is_zero()) {
-    SetSettleOffset(static_cast<float>(-kStatusStripArrivalDip));
+    SetSettleOffset(StatusStripSettleOffsetDip(0.0, /*still=*/false));
     settle_.SetDuration(duration);
     settle_.Start();
   } else {
-    SetSettleOffset(0.f);
+    SetSettleOffset(StatusStripSettleOffsetDip(1.0, /*still=*/true));
   }
 }
 
@@ -705,8 +705,8 @@ void WheelStripView::AnimationProgressed(const gfx::Animation* animation) {
     return;
   }
   if (animation == &settle_) {
-    SetSettleOffset(static_cast<float>(-kStatusStripArrivalDip) *
-                    (1.f - motion::EaseSettle(animation->GetCurrentValue())));
+    SetSettleOffset(StatusStripSettleOffsetDip(
+        animation->GetCurrentValue(), /*still=*/false));
   } else if (animation == &handover_ && outgoing_driver_) {
     // Send raw clock progress; the row uses the shared settle easing.
     wheel_row_->SetWipe(*outgoing_driver_, StripDriver(decision_),

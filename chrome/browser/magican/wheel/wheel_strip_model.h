@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 
 namespace magican::wheel {
@@ -141,6 +142,20 @@ inline int StatusStripStackHeight(bool wheel_band, bool capture_band) {
   const int bands =
       static_cast<int>(wheel_band) + static_cast<int>(capture_band);
   return bands * kStatusStripRowDip;
+}
+
+// Vertical offset of the stack during the arrival handoff. It starts 8 DIP
+// above rest and eases to 0 without overshoot; Still lands at 0 immediately.
+// Preferred page height never reads this value.
+inline float StatusStripSettleOffsetDip(double clock_progress, bool still) {
+  if (still || clock_progress >= 1.0) {
+    return 0.f;
+  }
+  if (clock_progress <= 0.0) {
+    return -static_cast<float>(kStatusStripArrivalDip);
+  }
+  return static_cast<float>(-kStatusStripArrivalDip) *
+         static_cast<float>(1.0 - motion::EaseSettle(clock_progress));
 }
 
 }  // namespace magican::wheel
