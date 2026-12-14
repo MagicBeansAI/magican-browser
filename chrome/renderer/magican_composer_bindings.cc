@@ -1134,6 +1134,7 @@ void ComposerBindings::ResolvePageContext(
     value.Set("id", tab->id);
     value.Set("url", tab->url);
     value.Set("title", tab->title);
+    value.Set("tabId", tab->tab_id);
     tabs.Append(std::move(value));
   }
   base::DictValue value;
