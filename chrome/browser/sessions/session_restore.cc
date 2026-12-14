@@ -1499,15 +1499,16 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       }
     }
     if (!normal_startup_tabs.empty()) {
+      const auto is_live_personal = [](BrowserWindowInterface* browser) {
+        return browser && !browser->IsDeleteScheduled() &&
+               !BrowserInitState::From(browser)
+                    ->RequiresMagicanWorkspaceSession();
+      };
       BrowserWindowInterface* startup_browser = last_normal_browser;
-      if (BrowserInitState::From(last_normal_browser)
-              ->RequiresMagicanWorkspaceSession()) {
-        startup_browser = last_personal_browser;
-        if (startup_browser && (startup_browser->IsDeleteScheduled() ||
-                                BrowserInitState::From(startup_browser)
-                                    ->RequiresMagicanWorkspaceSession())) {
-          startup_browser = nullptr;
-        }
+      if (!is_live_personal(startup_browser)) {
+        startup_browser = is_live_personal(last_personal_browser)
+                              ? last_personal_browser
+                              : nullptr;
       }
       const bool needs_personal_window = !startup_browser;
       if (needs_personal_window) {
