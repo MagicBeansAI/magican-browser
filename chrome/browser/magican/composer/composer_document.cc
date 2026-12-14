@@ -547,7 +547,7 @@ struct FeedAuthority {
 
 std::optional<FeedAuthority> LiveFeedAuthority(
     [[maybe_unused]] BrowserWindowInterface& window,
-    [[maybe_unused]] bool native_meeting = false) {
+    [[maybe_unused]] bool admit_linux_profile = false) {
 #if BUILDFLAG(IS_MAC)
   if (startup::RequiresWorkspaceWindowSession(window)) {
     auto session = startup::WorkspaceSessionForWindow(window);
@@ -560,12 +560,11 @@ std::optional<FeedAuthority> LiveFeedAuthority(
                          .workspace_session = std::move(session)};
   }
 #elif BUILDFLAG(IS_LINUX)
-  // Tab audio on Linux already has the verified profile grant. Its native
-  // Meeting notes entry can use that grant, but it cannot stand in for a
-  // workspace window's own session or enable other floor admission paths.
+  // Explicit native callers can use the verified Linux profile grant. It
+  // cannot stand in for a Workspace window's own session.
   const auto* init = BrowserInitState::From(&window);
-  if (!native_meeting || !window.GetProfile()->IsRegularProfile() || !init ||
-      init->RequiresMagicanWorkspaceSession()) {
+  if (!admit_linux_profile || !window.GetProfile()->IsRegularProfile() ||
+      !init || init->RequiresMagicanWorkspaceSession()) {
     return std::nullopt;
   }
 #endif
@@ -585,6 +584,11 @@ std::optional<FeedAuthority> LiveFeedAuthority(
   }
 #endif
   return std::nullopt;
+}
+
+std::optional<FeedAuthority> LiveFloorAskAuthority(
+    BrowserWindowInterface& window) {
+  return LiveFeedAuthority(window, /*admit_linux_profile=*/true);
 }
 
 std::optional<FeedAuthority> LiveTutorPageAuthority(
@@ -3501,7 +3505,7 @@ void ComposerDocument::BeginCapturedAsk(
     std::move(reply).Run(false);
     return;
   }
-  auto authority = LiveFeedAuthority(*session->browser);
+  auto authority = LiveFloorAskAuthority(*session->browser);
   if (!authority) {
     std::move(reply).Run(false);
     return;
@@ -3537,7 +3541,7 @@ void ComposerDocument::ClaimCapturedAsk(const std::string& id,
         !tab->GetController().GetPendingEntry() && CanSharePageContext(*tab) &&
         pending_feed_->tab_revision == tab_revision_ &&
         base::Time::Now() < pending_feed_->deadline &&
-        LiveFeedAuthority(*session->browser) == pending_feed_->authority) {
+        LiveFloorAskAuthority(*session->browser) == pending_feed_->authority) {
       auto* coordinator =
           MagicanSidePanelCoordinator::From(session->browser.get());
       auto claim = coordinator
@@ -3580,12 +3584,11 @@ void ComposerDocument::ReadCapturedAsk(const std::string& id,
   auto* session = CurrentSession();
   auto* tab = ActiveTab();
   if (captured_ask_ && !captured_ask_->read && captured_ask_->id == id &&
-      session && tab &&
-      session->IsInteractive() && !session->IsPanel() &&
+      session && tab && session->IsInteractive() && !session->IsPanel() &&
       mode_ == mojom::ComposerMode::kDo && CanSharePageContext(*tab) &&
       !tab->GetController().GetPendingEntry() &&
       session->browser.get() == captured_ask_->browser.get() &&
-      LiveFeedAuthority(*session->browser) == captured_ask_->authority) {
+      LiveFloorAskAuthority(*session->browser) == captured_ask_->authority) {
     auto* coordinator =
         MagicanSidePanelCoordinator::From(session->browser.get());
     auto snapshot = coordinator ? coordinator->ReadFloorAsk(
@@ -3618,7 +3621,7 @@ void ComposerDocument::ReportCapturedAsk(const std::string& id,
   auto* session = CurrentSession();
   if (session_id.empty() || !session || !session->browser ||
       session->browser.get() != captured_ask_->browser.get() ||
-      LiveFeedAuthority(*session->browser) != captured_ask_->authority) {
+      LiveFloorAskAuthority(*session->browser) != captured_ask_->authority) {
     ReleaseCapturedAsk();
     return;
   }
@@ -5522,6 +5525,21 @@ void SelectHostedConversation(content::RenderFrameHost& source,
   }
   SelectFloorConversation(source, ForegroundConversationWindow(source), kind,
                           id, std::move(reply));
+}
+
+base::RepeatingCallback<bool()> PinFloorAskAuthority(
+    BrowserWindowInterface& window) {
+  auto authority = LiveFloorAskAuthority(window);
+  if (!authority) {
+    return {};
+  }
+  return base::BindRepeating(
+      [](base::WeakPtr<BrowserWindowInterface> window,
+         const FeedAuthority& expected) {
+        return window && !window->IsDeleteScheduled() &&
+               LiveFloorAskAuthority(*window) == expected;
+      },
+      window.GetWeakPtr(), std::move(*authority));
 }
 
 void OfferCapturedAsk(BrowserWindowInterface& window,

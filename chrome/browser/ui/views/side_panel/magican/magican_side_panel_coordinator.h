@@ -13,7 +13,7 @@
 #include <string_view>
 
 #include "base/callback_list.h"
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -23,8 +23,8 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_observer.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
-#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/views/view_tracker.h"
@@ -32,6 +32,7 @@
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/ref_counted.h"
+#include "base/timer/timer.h"
 #include "chrome/common/magican_thread_binding.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -275,6 +276,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   chrome::mojom::ThreadActionPtr ClaimFloorAsk(
       content::RenderFrameHost& frame,
       uint64_t capture_request);
+  // Native action on the original window's transient Retry toast.
+  void RetryCapturedAsk(const std::string& request);
   void ReportFloorAskPurpose(content::RenderFrameHost& frame,
                              const std::string& generation,
                              const std::string& purpose_id,
@@ -388,7 +391,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   chrome::mojom::ThreadActionPtr ClaimAskPurpose(
       content::RenderFrameHost& panel_frame,
       bool floor = false);
+  void OfferPendingCapturedAsk(uint64_t capture_request);
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
+  void ExpireCapturedAskRetry(uint64_t capture_request);
   void ClearPendingCapturedAsk();
   bool MatchesFloorAskSource() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
@@ -440,6 +445,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::string pending_ask_draft_prompt_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
+  base::RepeatingCallback<bool()> pending_ask_authority_;
+  base::OneShotTimer retry_ask_timer_;
+  bool retried_ask_ = false;
   uint64_t thread_action_ = 0;
   uint64_t thread_capture_request_ = 0;
   uint64_t thread_revision_ = 0;
