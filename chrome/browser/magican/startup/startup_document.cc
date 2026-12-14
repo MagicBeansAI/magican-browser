@@ -394,9 +394,11 @@ class FeedFirstDocument final
     const auto document = Current();
     if (kind == "connect") {
       auto& frame = render_frame_host();
+      const bool initial = text == "fd3-start:whatsapp" ||
+                           text == "fd3-start:telegram";
       if (!has_scope || !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
           !document.visible || !frame.IsActive() ||
-          !frame.ConsumeTransientUserActivation()) {
+          (!initial && !frame.ConsumeTransientUserActivation())) {
         std::move(reply).Run(false);
         return;
       }
