@@ -1589,28 +1589,42 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     sessions::tab_restore::Type session_restore_type,
     LiveTab** live_tab,
     bool is_restoring_group_or_window) {
+  const bool replacing_tab =
+      disposition == WindowOpenDisposition::kCurrentTab && context;
+  // We only respect the tab's original browser if there's no disposition.
+  if (disposition == WindowOpenDisposition::kUnknown && tab.browser_id) {
+    context = client_->FindLiveTabContextWithID(
+        SessionID::FromSerializedValue(tab.browser_id));
+  }
+
+  // Whole windows and groups choose their destination together. A grouped tab
+  // normally returns to its existing group, even if that group moved.
+  if (!replacing_tab && tab.group.has_value()) {
+    // TODO: This needs to look at the saved id.
+    LiveTabContext* group_context =
+        client_->FindLiveTabContextWithGroup(tab.group.value());
+    if (group_context) {
+      context = group_context;
+    }
+  }
+
+  if (!is_restoring_group_or_window && !tab.group.has_value()) {
+    auto* candidate =
+        disposition == WindowOpenDisposition::kNewWindow ? nullptr : context;
+    if (auto* scoped =
+            client_->ResolveScopedTabRestoreContext(candidate, tab)) {
+      if (scoped != context &&
+          disposition != WindowOpenDisposition::kNewBackgroundTab) {
+        disposition = WindowOpenDisposition::kNewForegroundTab;
+      }
+      context = scoped;
+    }
+  }
+
   LiveTab* restored_tab;
-  if (disposition == WindowOpenDisposition::kCurrentTab && context) {
+  if (replacing_tab && disposition == WindowOpenDisposition::kCurrentTab) {
     restored_tab = context->ReplaceRestoredTab(tab);
   } else {
-    // We only respect the tab's original browser if there's no disposition.
-    if (disposition == WindowOpenDisposition::kUnknown && tab.browser_id) {
-      context = client_->FindLiveTabContextWithID(
-          SessionID::FromSerializedValue(tab.browser_id));
-    }
-
-    // Restore a grouped tab into its original group, even if the group has
-    // since been moved to a different context. If the original group doesn't
-    // exist any more, fall back to using the tab's original browser.
-    if (tab.group.has_value()) {
-      // TODO: This needs to look at the saved id.
-      LiveTabContext* group_context =
-          client_->FindLiveTabContextWithGroup(tab.group.value());
-      if (group_context) {
-        context = group_context;
-      }
-    }
-
     int tab_index = -1;
 
     // |context| will be NULL in cases where one isn't already available (eg,

@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_SESSIONS_CHROME_TAB_RESTORE_SERVICE_CLIENT_H_
 
 #include "base/memory/raw_ptr.h"
+#include "build/build_config.h"
 #include "components/sessions/core/tab_restore_service_client.h"
 #include "ui/base/mojom/window_show_state.mojom-forward.h"
 
@@ -34,6 +35,11 @@ class ChromeTabRestoreServiceClient : public sessions::TabRestoreServiceClient {
       const std::string& workspace,
       const std::string& user_title,
       const std::map<std::string, std::string>& extra_data) override;
+#if BUILDFLAG(IS_MAC)
+  sessions::LiveTabContext* ResolveScopedTabRestoreContext(
+      sessions::LiveTabContext* candidate,
+      const sessions::tab_restore::Tab& tab) override;
+#endif
   sessions::LiveTabContext* FindLiveTabContextForTab(
       const sessions::LiveTab* tab) override;
   sessions::LiveTabContext* FindLiveTabContextWithID(
