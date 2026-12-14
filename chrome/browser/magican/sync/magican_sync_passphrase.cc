@@ -39,22 +39,10 @@ const char kGlueKey[] = "magican.sync.passphrase_glue";
 syncer::UserSelectableTypeSet EnabledUserTypes(
     const PrefService& prefs,
     const syncer::SyncUserSettings& settings) {
-  syncer::UserSelectableTypeSet types;
-  if (prefs.GetBoolean(kSyncBookmarksPref)) {
-    types.Put(syncer::UserSelectableType::kBookmarks);
-  }
-  if (prefs.GetBoolean(kSyncTabsPref)) {
-    types.Put(syncer::UserSelectableType::kTabs);
-  }
-  if (prefs.GetBoolean(kSyncPreferencesPref)) {
-    types.Put(syncer::UserSelectableType::kPreferences);
-  }
-  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncHistory) &&
+  return SelectedMagicanSyncTypes(
+      prefs,
       settings.GetAllEncryptedDataTypes().HasAll(
-          syncer::kMagicanEncryptedHistoryTypes)) {
-    types.Put(syncer::UserSelectableType::kHistory);
-  }
-  return types;
+          syncer::kMagicanEncryptedHistoryTypes));
 }
 
 class PassphraseGlue : public syncer::SyncServiceObserver,
