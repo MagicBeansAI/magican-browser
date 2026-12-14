@@ -239,6 +239,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
       request_mode;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      open_run_bar;
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_hosted_start;
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(content::RenderFrameHost&)> studio_reply_ready;
@@ -528,6 +532,18 @@ BrowserWindowInterface* ForegroundFloorWindow(content::RenderFrameHost& frame) {
   });
 }
 
+BrowserWindowInterface* ForegroundRunBarWindow(
+    content::RenderFrameHost& frame) {
+  return ForegroundPackagedWindow(frame, [](const GURL& url) {
+    auto path = url.path();
+    if (path.size() > 1 && path.back() == '/') {
+      path.remove_suffix(1);
+    }
+    return chrome::IsMagicanFeedPath(url) || path == "/loom" ||
+           path == "/live-work" || path == "/coding-runs";
+  });
+}
+
 bool FeedComposerIsVisible(content::WebContents& contents) {
   const auto* window =
       BrowserWindow::FindBrowserWindowWithWebContents(&contents);
@@ -547,7 +563,7 @@ struct FeedAuthority {
 
 std::optional<FeedAuthority> LiveFeedAuthority(
     [[maybe_unused]] BrowserWindowInterface& window,
-    [[maybe_unused]] bool native_meeting = false) {
+    [[maybe_unused]] bool admit_linux_profile = false) {
 #if BUILDFLAG(IS_MAC)
   if (startup::RequiresWorkspaceWindowSession(window)) {
     auto session = startup::WorkspaceSessionForWindow(window);
@@ -560,12 +576,11 @@ std::optional<FeedAuthority> LiveFeedAuthority(
                          .workspace_session = std::move(session)};
   }
 #elif BUILDFLAG(IS_LINUX)
-  // Tab audio on Linux already has the verified profile grant. Its native
-  // Meeting notes entry can use that grant, but it cannot stand in for a
-  // workspace window's own session or enable other floor admission paths.
+  // Explicit native callers can use the verified Linux profile grant. It
+  // cannot stand in for a Workspace window's own session.
   const auto* init = BrowserInitState::From(&window);
-  if (!native_meeting || !window.GetProfile()->IsRegularProfile() || !init ||
-      init->RequiresMagicanWorkspaceSession()) {
+  if (!admit_linux_profile || !window.GetProfile()->IsRegularProfile() ||
+      !init || init->RequiresMagicanWorkspaceSession()) {
     return std::nullopt;
   }
 #endif
@@ -902,6 +917,13 @@ class ComposerDocument final
   void BeginModeRequest(content::RenderFrameHost& source,
                         mojom::ComposerMode mode,
                         base::OnceCallback<void(bool)> reply);
+  void OpenRunBar(content::RenderFrameHost& source,
+                  mojom::ComposerMode mode,
+                  base::OnceCallback<void(bool)> reply);
+  bool CanOpenRunBar(content::RenderFrameHost& source,
+                     mojom::ComposerMode mode);
+  void FinishRunBarRequest(const std::string& request_id, bool opened) override;
+  void CancelRunBarRequest();
   void BeginFloorConversation(content::RenderFrameHost& source,
                               const std::string& loom_kind,
                               const std::string& id,
@@ -1195,6 +1217,18 @@ class ComposerDocument final
   std::optional<CapturedAsk> captured_ask_;
   std::optional<PendingFeedConversation> pending_feed_;
   base::OneShotTimer feed_timer_;
+  struct PendingRunBarRequest {
+    base::UnguessableToken id;
+    base::UnguessableToken tab_revision;
+    content::WeakDocumentPtr source;
+    GURL url;
+    FeedAuthority authority;
+    mojom::ComposerMode mode;
+    base::Time deadline;
+    base::OnceCallback<void(bool)> reply;
+  };
+  std::optional<PendingRunBarRequest> pending_run_bar_;
+  base::OneShotTimer run_bar_timer_;
   FloorConversationSourceObserver floor_source_{
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
@@ -1495,6 +1529,8 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
+    session->open_run_bar = base::BindRepeating(&ComposerDocument::OpenRunBar,
+                                                weak_factory_.GetWeakPtr());
     session->focus_hosted_start = base::BindRepeating(
         [](base::WeakPtr<ComposerDocument> document,
            content::RenderFrameHost& source) {
@@ -1608,6 +1644,7 @@ void ComposerDocument::SetClient(
 }
 
 void ComposerDocument::DisconnectClient() {
+  CancelRunBarRequest();
   StopTutorPageCoach();
 #if BUILDFLAG(IS_MAC)
   if (tab_view_cancellation_) {
@@ -1661,6 +1698,7 @@ void ComposerDocument::DisconnectClient() {
     session->offer_captured_ask.Reset();
     session->offer_omnibox_draft.Reset();
     session->request_mode.Reset();
+    session->open_run_bar.Reset();
     session->focus_hosted_start.Reset();
 #if BUILDFLAG(IS_MAC)
     session->studio_reply_ready.Reset();
@@ -3039,6 +3077,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
     }
 #endif
     ResolveFeedConversation(false);
+    CancelRunBarRequest();
     if (!session->IsPanel()) {
       auto state = ReadState();
       if (state) {
@@ -3051,6 +3090,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 }
 
 void ComposerDocument::InvalidateContext() {
+  CancelRunBarRequest();
   StopTutorPageCoach();
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
@@ -3109,6 +3149,101 @@ void ComposerDocument::BeginModeRequest(content::RenderFrameHost& source,
   PublishState();
   client_->OnModeRequest(tab_revision_.ToString(), mode);
   std::move(reply).Run(true);
+}
+
+bool ComposerDocument::CanOpenRunBar(content::RenderFrameHost& source,
+                                     mojom::ComposerMode mode) {
+  auto* session = CurrentSession();
+  auto* window = ForegroundRunBarWindow(source);
+  auto* tab = ActiveTab();
+  if (!session || !window || session->browser.get() != window ||
+      session->IsPanel() || !session->IsInteractive() || !session->focus_dock ||
+      !session->go_chrome || !client_.is_bound() || !client_.is_connected() ||
+      !tab || tab->GetPrimaryMainFrame() != &source || NoAiTab(tab) ||
+      (mode != mojom::ComposerMode::kDo && mode != mojom::ComposerMode::kDev)) {
+    return false;
+  }
+  const auto policy = ReadModePolicy(tab);
+  return policy && ModeAllowed(*policy, mode);
+}
+
+void ComposerDocument::OpenRunBar(content::RenderFrameHost& source,
+                                  mojom::ComposerMode mode,
+                                  base::OnceCallback<void(bool)> reply) {
+  if (pending_run_bar_ || pending_feed_ || !CanOpenRunBar(source, mode)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto authority = LiveFeedAuthority(*CurrentSession()->browser,
+                                     /*admit_linux_profile=*/true);
+  if (!authority || !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  constexpr auto kReplyWindow = base::Seconds(2);
+  pending_run_bar_.emplace(PendingRunBarRequest{
+      base::UnguessableToken::Create(), tab_revision_,
+      source.GetWeakDocumentPtr(), source.GetLastCommittedURL(),
+      std::move(*authority), mode, base::Time::Now() + kReplyWindow,
+      std::move(reply)});
+  run_bar_timer_.Start(FROM_HERE, kReplyWindow,
+                       base::BindOnce(&ComposerDocument::CancelRunBarRequest,
+                                      weak_factory_.GetWeakPtr()));
+  const auto current = weak_factory_.GetWeakPtr();
+  PublishState();
+  if (!current || !pending_run_bar_) {
+    return;
+  }
+  const auto& pending = *pending_run_bar_;
+  client_->OnRunBarRequest(pending.id.ToString(),
+                           pending.tab_revision.ToString(), pending.mode,
+                           pending.deadline.InMillisecondsSinceUnixEpoch());
+}
+
+void ComposerDocument::FinishRunBarRequest(const std::string& request_id,
+                                           bool opened) {
+  if (!pending_run_bar_ || request_id != pending_run_bar_->id.ToString()) {
+    return;
+  }
+  auto& pending = *pending_run_bar_;
+  auto* source = pending.source.AsRenderFrameHostIfValid();
+  if (!opened || !source || pending.deadline <= base::Time::Now() ||
+      pending.tab_revision != tab_revision_ ||
+      pending.url != source->GetLastCommittedURL() ||
+      !CanOpenRunBar(*source, pending.mode) || !mode_seen_ ||
+      mode_ != pending.mode ||
+      LiveFeedAuthority(*CurrentSession()->browser,
+                        /*admit_linux_profile=*/true) != pending.authority) {
+    CancelRunBarRequest();
+    return;
+  }
+  auto request = std::move(pending);
+  pending_run_bar_.reset();
+  run_bar_timer_.Stop();
+  auto focus = CurrentSession()->focus_dock;
+  auto current = weak_factory_.GetWeakPtr();
+  const bool focused = focus.Run();
+  source = request.source.AsRenderFrameHostIfValid();
+  const bool accepted =
+      focused && current && source && request.tab_revision == tab_revision_ &&
+      request.url == source->GetLastCommittedURL() && mode_ == request.mode &&
+      CanOpenRunBar(*source, request.mode) &&
+      LiveFeedAuthority(*CurrentSession()->browser,
+                        /*admit_linux_profile=*/true) == request.authority;
+  std::move(request.reply).Run(accepted);
+}
+
+void ComposerDocument::CancelRunBarRequest() {
+  if (!pending_run_bar_) {
+    return;
+  }
+  auto request = std::move(*pending_run_bar_);
+  pending_run_bar_.reset();
+  run_bar_timer_.Stop();
+  if (client_.is_bound() && client_.is_connected()) {
+    client_->OnRunBarRequestCancelled(request.id.ToString());
+  }
+  std::move(request.reply).Run(false);
 }
 
 bool ComposerDocument::FocusHostedStart(content::RenderFrameHost& source) {
@@ -5471,6 +5606,23 @@ bool FocusComposerBarFromPage(content::RenderFrameHost& source) {
 [[maybe_unused]] const bool kFloorFocusResolverForStartup = [] {
   startup::SetFloorBarFocusResolver(
       base::BindRepeating(&FocusComposerBarFromPage));
+  startup::SetRunBarFocusResolver(base::BindRepeating(
+      [](content::RenderFrameHost& source, chrome::mojom::RunBarMode mode,
+         base::OnceCallback<void(bool)> reply) {
+        auto* window = ForegroundRunBarWindow(source);
+        const auto owner = window
+                               ? FloorOwners().find(window->GetSessionID().id())
+                               : FloorOwners().end();
+        if (owner == FloorOwners().end() || !owner->second->open_run_bar) {
+          std::move(reply).Run(false);
+          return;
+        }
+        const auto composer_mode = mode == chrome::mojom::RunBarMode::kDo
+                                       ? mojom::ComposerMode::kDo
+                                       : mojom::ComposerMode::kDev;
+        owner->second->open_run_bar.Run(source, composer_mode,
+                                        std::move(reply));
+      }));
   return true;
 }();
 #endif

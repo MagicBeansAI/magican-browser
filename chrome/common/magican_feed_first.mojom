@@ -11,6 +11,11 @@ interface MagicanFeedFirstClient {
   AuthLost();
 };
 
+enum RunBarMode {
+  kDo,
+  kDev,
+};
+
 enum StartupRetirementResult {
   kRetired,
   kStale,
@@ -96,6 +101,10 @@ interface MagicanFeedFirst {
   // The browser admits the page, not the payload: the page context is a lane
   // hint only, never a draft or a destination.
   FocusComposerBar() => (bool focused);
+
+  // Open the owning bar in the exact requested mode after a user gesture.
+  // This carries no goal, draft, or send authority.
+  FocusRunBar(RunBarMode mode) => (bool opened);
 
   // Keep signed-out browsing on this welcome tab and focus its address
   // field. A spare blank tab, new-tab page, or extra welcome tab may close.
