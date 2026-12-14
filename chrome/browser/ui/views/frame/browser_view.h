@@ -328,8 +328,9 @@ class BrowserView : public BrowserWindow,
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
   bool StartListeningToActiveTab();
-  void ConfirmPendingTabAudioDisclosure();
-  void CancelPendingTabAudioDisclosure();
+  void ShowPendingTabAudioDisclosure();
+  void ConfirmPendingTabAudioDisclosure(uint64_t generation);
+  void CancelPendingTabAudioDisclosure(uint64_t generation);
   void ClearPendingTabAudioDisclosure();
   bool OpenEarNotifier();
   bool OpenRunsNotifier();
@@ -1386,6 +1387,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<content::WebContents> pending_tab_audio_contents_ = nullptr;
   content::WeakDocumentPtr pending_tab_audio_document_;
   int64_t pending_tab_audio_navigation_id_ = 0;
+  uint64_t pending_tab_audio_generation_ = 0;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
