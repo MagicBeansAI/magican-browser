@@ -10,12 +10,14 @@
 
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
+#include "base/base64.h"
 #include "base/containers/to_vector.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "crypto/apple/keychain_v2.h"
 #include "crypto/hash.h"
+#include "crypto/keypair.h"
 
 namespace magican::apps_owner {
 namespace {
@@ -141,9 +143,14 @@ base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError> PublicKey(
   if (point.size() != kP256PointBytes || point.front() != 4) {
     return base::unexpected(SpendConfirmationKeyError::kUnavailable);
   }
+  auto p256_key = crypto::keypair::PublicKey::FromEcP256Point(point);
+  if (!p256_key) {
+    return base::unexpected(SpendConfirmationKeyError::kUnavailable);
+  }
+  const auto spki = p256_key->ToSubjectPublicKeyInfo();
   return SpendConfirmationPublicKey{
       .id = base::HexEncodeLower(crypto::hash::Sha256(point)),
-      .public_key = base::ToVector(point),
+      .public_key_spki = base::Base64Encode(spki),
   };
 }
 
