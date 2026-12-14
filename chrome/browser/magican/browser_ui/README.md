@@ -90,6 +90,14 @@ can play without providing playback signals.
 
 ### Consented per-tab audio capture
 
+The active tab's native capture strip shows **Meeting notes** once the
+engine accepts the capture and returns its meeting thread. The action opens
+that thread in the window's Quick Chat. The offer pins the engine capture ID,
+tab document, navigation and current window authority. The browser withdraws
+a pending offer if the capture or tab changes. Background captures retain the
+existing Pause, Resume and Stop controls.
+
+
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear
 drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
 then shows the first-use per-site disclosure in the native capture strip

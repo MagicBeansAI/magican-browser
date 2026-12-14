@@ -411,6 +411,12 @@ WheelStripView::WheelStripView(ActionCallback action)
           base::BindRepeating(&WheelStripView::OnCaptureStop,
                               base::Unretained(this)),
           u"Stop"));
+  capture_open_notes_ =
+      capture_row_->AddChildView(std::make_unique<views::LabelButton>(
+          base::BindRepeating(&WheelStripView::OnCaptureOpenNotes,
+                              base::Unretained(this)),
+          u"Meeting notes"));
+  capture_open_notes_->SetVisible(false);
   capture_toggle_->SetVisible(false);
   capture_stop_->SetVisible(false);
   capture_row_->SetPreferredSize(gfx::Size(0, kWheelStripRowHeight));
@@ -586,12 +592,16 @@ void WheelStripView::SetCaptureControlsWithLabel(
     bool paused,
     base::RepeatingClosure toggle,
     base::RepeatingClosure stop,
-    std::u16string_view toggle_label) {
+    std::u16string_view toggle_label,
+    base::RepeatingClosure open_notes) {
+  open_capture_notes_ = std::move(open_notes);
+  capture_open_notes_->SetVisible(!open_capture_notes_.is_null());
   toggle_capture_ = std::move(toggle);
   stop_capture_ = std::move(stop);
   capture_toggle_->SetText(toggle_label.empty()
                                ? (paused ? u"Resume" : u"Pause")
                                : std::u16string(toggle_label));
+  capture_stop_->SetText(toggle_label.empty() ? u"Stop" : u"Cancel");
   capture_toggle_->SetVisible(!toggle_capture_.is_null());
   capture_stop_->SetVisible(!stop_capture_.is_null());
 }
@@ -605,6 +615,13 @@ void WheelStripView::OnCaptureToggle() {
 
 void WheelStripView::OnCaptureStop() {
   auto callback = stop_capture_;
+  if (callback) {
+    callback.Run();
+  }
+}
+
+void WheelStripView::OnCaptureOpenNotes() {
+  auto callback = open_capture_notes_;
   if (callback) {
     callback.Run();
   }
@@ -638,6 +655,7 @@ void WheelStripView::ApplyColors() {
   capture_scope_->SetEnabledColor(capture_ink);
   capture_toggle_->SetEnabledTextColors(capture_ink);
   capture_stop_->SetEnabledTextColors(capture_ink);
+  capture_open_notes_->SetEnabledTextColors(capture_ink);
 }
 
 void WheelStripView::OnThemeChanged() {

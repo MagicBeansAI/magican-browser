@@ -140,7 +140,8 @@ class ToolbarView : public views::AccessiblePaneView,
   void SetWheelCaptureStatus(std::u16string status, std::u16string scope);
   void SetWheelCaptureControls(bool paused,
                                base::RepeatingClosure toggle,
-                               base::RepeatingClosure stop);
+                               base::RepeatingClosure stop,
+                               base::RepeatingClosure open_notes = {});
   void SetWheelCaptureDisclosure(std::u16string status,
                                  std::u16string scope,
                                  base::RepeatingClosure confirm,

@@ -189,12 +189,13 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
-#include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
-#include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
+#include "chrome/browser/ui/read_anything/read_anything_entry_point_controller.h"
+#include "chrome/browser/ui/views/frame/composer_bar_view.h"
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 #include "chrome/browser/ui/views/frame/magican_selection_controls.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
@@ -4161,6 +4162,7 @@ void BrowserView::WatchNotifiersCapture() {
 }
 
 void BrowserView::UpdateNotifiersCapture() {
+  magican::composer::RevalidateNativeMeetingQuickChat(*browser_);
   if (!notifiers_) {
     return;
   }
@@ -4239,6 +4241,7 @@ void BrowserView::UpdateNotifiersCapture() {
   if (toolbar_) {
     base::RepeatingClosure toggle;
     base::RepeatingClosure stop;
+    base::RepeatingClosure open_notes;
     auto* contents = helper ? helper->web_contents() : nullptr;
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
     const bool paused = capture == magican::em::TabCaptureState::kPaused;
@@ -4289,7 +4292,40 @@ void BrowserView::UpdateNotifiersCapture() {
       stop = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
                                  frame->GetWeakDocumentPtr(), capture, true);
     }
-    toolbar_->SetWheelCaptureControls(paused, std::move(toggle), std::move(stop));
+    if (frame && !background_capture && !capture_status.empty() && helper) {
+      if (auto meeting = helper->ActiveTabAudioMeeting()) {
+        auto current = base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               content::WeakDocumentPtr document, int64_t navigation_id,
+               const std::pair<std::string, std::string>& expected) {
+              auto* source = document.AsRenderFrameHostIfValid();
+              auto* active = view ? view->GetActiveWebContents() : nullptr;
+              auto* owner = view ? view->ActiveNotifiersEar() : nullptr;
+              return view && view->GetWidget() &&
+                     view->GetWidget()->IsActive() && source && active &&
+                     source == active->GetPrimaryMainFrame() &&
+                     source->GetNavigationId() == navigation_id &&
+                     !active->GetController().GetPendingEntry() && owner &&
+                     owner->ActiveTabAudioMeeting() == expected;
+            },
+            weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+            frame->GetNavigationId(), *meeting);
+        open_notes = base::BindRepeating(
+            [](base::WeakPtr<BrowserView> view,
+               content::WeakDocumentPtr document, std::string thread,
+               base::RepeatingCallback<bool()> current) {
+              auto* source = document.AsRenderFrameHostIfValid();
+              if (view && source && current.Run()) {
+                magican::composer::OpenNativeMeetingQuickChat(
+                    *view->browser_, *source, thread, current);
+              }
+            },
+            weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+            meeting->second, std::move(current));
+      }
+    }
+    toolbar_->SetWheelCaptureControls(paused, std::move(toggle),
+                                      std::move(stop), std::move(open_notes));
     toolbar_->SetWheelCaptureStatus(std::move(capture_status),
                                     std::move(capture_scope));
   }

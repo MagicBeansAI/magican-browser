@@ -159,6 +159,13 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
                            const std::string& text,
                            mojom::ComposerMode mode,
                            base::OnceCallback<void(bool)> reply);
+// Native capture strip only: offer the verified meeting thread to Quick Chat.
+void OpenNativeMeetingQuickChat(
+    BrowserWindowInterface& window,
+    content::RenderFrameHost& source,
+    const std::string& thread_id,
+    base::RepeatingCallback<bool()> capture_current);
+void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,

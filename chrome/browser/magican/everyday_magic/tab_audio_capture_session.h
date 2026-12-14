@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/gtest_prod_util.h"
@@ -62,6 +63,7 @@ class TabAudioCaptureSession final
   void Stop();
   bool IsPaused() const { return state_ == State::kPaused; }
   bool IsActive() const { return state_ != State::kStopped; }
+  std::optional<std::pair<std::string, std::string>> ActiveMeeting() const;
 
   // media::AudioCapturerSource::CaptureCallback (audio thread):
   void Capture(const media::AudioBus* audio_source,
@@ -109,6 +111,10 @@ class TabAudioCaptureSession final
   GURL page_url_;
   std::string title_;
   std::string session_id_;
+  std::string thread_id_;
+  GURL meeting_engine_;
+  std::string meeting_principal_;
+  std::string meeting_workspace_;
   std::string upload_token_;
   uint64_t generation_ = 0;
   uint64_t seq_ = 0;

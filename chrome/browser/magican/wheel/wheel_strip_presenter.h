@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
@@ -48,7 +49,9 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   void SetCaptureStatus(std::u16string status, std::u16string scope);
   void SetCaptureControls(bool paused,
                           base::RepeatingClosure toggle,
-                          base::RepeatingClosure stop);
+                          base::RepeatingClosure stop,
+                          base::RepeatingClosure open_notes = {},
+                          std::u16string_view toggle_label = {});
   views::View* strip_view() { return strip_.view(); }
 
   // automation::LaneStatusObserver:
@@ -75,6 +78,8 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   bool capture_paused_ = false;
   base::RepeatingClosure capture_toggle_;
   base::RepeatingClosure capture_stop_;
+  base::RepeatingClosure capture_open_notes_;
+  std::u16string capture_toggle_label_;
   base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;

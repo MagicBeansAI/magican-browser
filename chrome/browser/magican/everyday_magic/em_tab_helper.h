@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -78,6 +79,9 @@ class EmTabHelper : public content::WebContentsObserver,
   bool StartTabAudioCapture();
   void StopTabAudioCapture();
   bool IsTabAudioCapturing() const;
+  // The engine capture and thread IDs once this tab's listen is admitted.
+  std::optional<std::pair<std::string, std::string>> ActiveTabAudioMeeting()
+      const;
   // True when a live tab-audio session and its primary document exist, so the
   // capture strip can drive ControlBackgroundTabAudio() on this tab.
   bool CanControlBackgroundTabAudio() const;
