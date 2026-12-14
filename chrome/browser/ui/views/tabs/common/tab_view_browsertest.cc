@@ -1844,6 +1844,48 @@ IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, OnlyNeedsYouChipShows) {
   EXPECT_FALSE(chip->GetVisible());
 }
 
+IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, RecordingChipShowsWithDriver) {
+  TabView* tab_view = GetTabView(0);
+  ASSERT_TRUE(tab_view);
+  const auto* chip = tab_view->GetWheelChipForTesting();
+  ASSERT_TRUE(chip);
+  tabs::TabData data = tab_view->data();
+  data.live_media_capture = true;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  ASSERT_TRUE(chip->GetVisible());
+  EXPECT_TRUE(chip->ShowsRecordingLabel());
+  EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+
+  for (const auto driver : {magican::wheel::WheelDriver::kYou,
+                            magican::wheel::WheelDriver::kMagican}) {
+    data.wheel_driver = driver;
+    tab_view->SetDataForTesting(data);
+    WaitForLayout(tab_view);
+    EXPECT_TRUE(chip->GetVisible());
+    EXPECT_TRUE(chip->ShowsRecordingLabel());
+    EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+  }
+
+  data.purpose_label = magican::wheel::TabPurposeLabel::kTeach;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(), u"REC");
+
+  data.wheel_driver = magican::wheel::WheelDriver::kNeedsYou;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_FALSE(chip->ShowsRecordingLabel());
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
+
+  data.live_media_capture = false;
+  tab_view->SetDataForTesting(data);
+  WaitForLayout(tab_view);
+  EXPECT_EQ(chip->GetLabelForTesting(),
+            l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_CHIP_NEEDS_YOU));
+}
+
 IN_PROC_BROWSER_TEST_F(HorizontalTabViewTest, HorizontalSeparators) {
   AppendTab();
   AppendTab();

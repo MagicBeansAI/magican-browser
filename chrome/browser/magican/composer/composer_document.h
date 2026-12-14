@@ -141,6 +141,10 @@ void RequestComposerMode(content::RenderFrameHost& source,
                          base::OnceCallback<void(bool)> reply);
 // Focus the matched window's floor bar from a current Feed or Loom click.
 bool FocusComposerBarFromHost(content::RenderFrameHost& source);
+// AU1.shell.F7 (focusBar): the same floor focus as FocusComposerBarFromHost,
+// but admitted for the packaged chat family (/chat, /t/<name>/chat) as well
+// as the feed paths. Only focus admission widens; the claim paths do not.
+bool FocusComposerBarFromPage(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);

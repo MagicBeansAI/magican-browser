@@ -38,7 +38,8 @@ class ChromeTabRestoreServiceClient : public sessions::TabRestoreServiceClient {
 #if BUILDFLAG(IS_MAC)
   sessions::LiveTabContext* ResolveScopedTabRestoreContext(
       sessions::LiveTabContext* candidate,
-      const sessions::tab_restore::Tab& tab) override;
+      const sessions::tab_restore::Tab& tab,
+      const sessions::tab_restore::Tab* companion) override;
 #endif
   sessions::LiveTabContext* FindLiveTabContextForTab(
       const sessions::LiveTab* tab) override;

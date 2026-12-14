@@ -46,6 +46,12 @@ source_set("everyday_magic") {
     "em_capture_state.h",
     "em_tab_helper.cc",
     "em_tab_helper.h",
+    "tab_audio_capture_session.cc",
+    "tab_audio_capture_session.h",
+    "tab_audio_input_ipc.cc",
+    "tab_audio_input_ipc.h",
+    "tab_audio_pcm.cc",
+    "tab_audio_pcm.h",
   ]
   public_deps = [
     ":core",
@@ -70,6 +76,9 @@ source_set("everyday_magic") {
     "//components/prefs",
     "//components/tabs:public",
     "//crypto",
+    "//media",
+    "//media/mojo/common:common",
+    "//media/mojo/mojom",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
@@ -114,11 +123,17 @@ source_set("unit_tests") {
   sources = [
     "em_capture_state_unittest.cc",
     "everyday_magic_unittest.cc",
+    "tab_audio_capture_session_unittest.cc",
+    "tab_audio_pcm_unittest.cc",
   ]
   deps = [
     ":core",
+    ":everyday_magic",
     "//base",
     "//base/test:test_support",
+    "//media",
+    "//media/mojo/mojom",
+    "//services/network/public/cpp",
     "//net",
     "//testing/gtest",
     "//url",

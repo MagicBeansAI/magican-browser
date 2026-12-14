@@ -94,6 +94,11 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   bool CaptureEnabled() const;
   std::string_view CaptureStatus() const;
 
+  // Verified loopback caller for a consented per-tab audio session. Empty
+  // unless the caller is current and names a loopback engine.
+  std::optional<Caller> CaptureCaller() const;
+  scoped_refptr<network::SharedURLLoaderFactory> CaptureFactory() const;
+
   // True during a settings read. Capture is off, and a tab keeps its dwell
   // across that read. Definite off is capture off without this hold and
   // without a stream that is still connecting.

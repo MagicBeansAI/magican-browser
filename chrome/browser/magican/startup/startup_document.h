@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 
+#include "base/functional/callback.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -20,6 +21,14 @@ namespace magican::startup {
 void BindFeedFirst(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<chrome::mojom::MagicanFeedFirst> receiver);
+
+// AU1.shell.F7 (focusBar): the composer module owns the floor registry and
+// startup must not depend on it, so the page-admitted floor focus entry is
+// installed here and the feed-first document calls through it. An unset
+// resolver refuses, which the page reads as "keep your own composer".
+void SetFloorBarFocusResolver(
+    base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver);
+bool FocusFloorBarFromPage(content::RenderFrameHost& frame);
 
 }  // namespace magican::startup
 

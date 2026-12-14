@@ -1833,11 +1833,14 @@ TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
   EXPECT_TRUE(sent.wire_json.empty());
   EXPECT_NE(sent.page_json.find("project-1"), std::string::npos);
   EXPECT_NE(sent.page_json.find("Build the status card"), std::string::npos);
+  EXPECT_FALSE(session_->CancelStartupRequest(home, false, rows[0].id, handle));
   session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
 
   auto restored = home;
   restored.navigation_id += 1;
   ASSERT_EQ(SeenRows(session_.get(), restored).size(), 1u);
+  EXPECT_FALSE(
+      session_->CancelStartupRequest(restored, false, rows[0].id, handle));
   const auto checking = ClaimRow(session_.get(), restored, rows[0].id,
                                  "checking", handle, restored.navigation_id);
   ASSERT_EQ(checking.send, QueueClaimSend::kDirectDev);
@@ -1853,6 +1856,13 @@ TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
   const auto needs_source = SeenRows(session_.get(), restored);
   ASSERT_EQ(needs_source.size(), 1u);
   EXPECT_EQ(needs_source[0].stage, "needs-source");
+  EXPECT_TRUE(
+      session_->CancelStartupRequest(restored, false, rows[0].id, handle));
+  EXPECT_TRUE(SeenRows(session_.get(), restored).empty());
+  EXPECT_EQ(ClaimRow(session_.get(), restored, rows[0].id, "queued", handle,
+                     restored.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
 }
 
 TEST_F(FeedFirstSessionTest, FloorDevCanWaitForAnExactScopedFeed) {

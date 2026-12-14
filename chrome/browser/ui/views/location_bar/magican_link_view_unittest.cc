@@ -48,6 +48,16 @@ TEST(MagicanLinkView, SplitsHostFromPath) {
   EXPECT_EQ(settings.host, u"chrome://settings");
   EXPECT_EQ(settings.path, u"/people");
 
+  // The magican app alias keeps the app in the host: it is the identity the
+  // capsule never truncates, and only the route/query/ref elide.
+  const auto app = SplitLinkViewAddress(u"magican://apps/install_9f/watch?d=1");
+  EXPECT_EQ(app.host, u"magican://apps/install_9f");
+  EXPECT_EQ(app.path, u"/watch?d=1");
+
+  const auto app_root = SplitLinkViewAddress(u"magican://apps/install_9f");
+  EXPECT_EQ(app_root.host, u"magican://apps/install_9f");
+  EXPECT_TRUE(app_root.path.empty());
+
   const auto empty = SplitLinkViewAddress(u"");
   EXPECT_TRUE(empty.host.empty());
   EXPECT_TRUE(empty.path.empty());

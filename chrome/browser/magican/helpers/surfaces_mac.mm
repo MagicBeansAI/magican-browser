@@ -1476,7 +1476,7 @@ void NoteAssistMenuOpen(bool open);
   auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
   panel.level = _panel.level;
   panel.collectionBehavior = _panel.collectionBehavior;
-  panel.backgroundColor = NSColor.windowBackgroundColor;
+  [panel configureNotchCompletionShape];
   panel.hasShadow = YES;
   panel.ignoresMouseEvents = YES;
   NSTextField* label = [NSTextField

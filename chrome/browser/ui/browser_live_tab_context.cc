@@ -8,6 +8,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include "base/check_deref.h"
@@ -131,6 +132,15 @@ int GetInsertionIndexInGroup(const TabStripModel& tab_strip_model,
   return std::min(static_cast<int>(group_range.start()) + index_in_group,
                   static_cast<int>(group_range.end()));
 }
+
+#if BUILDFLAG(IS_MAC)
+bool IsScopedGroupedTabRestore(const sessions::tab_restore::Tab& tab) {
+  return tab.group && !tab.split_id &&
+         (tab.extra_data.contains(BrowserInitState::kMagicanWorkspaceKey) ||
+          tab.extra_data.contains(
+              BrowserInitState::kMagicanWorkspaceRestoreReferenceKey));
+}
+#endif
 
 }  // namespace
 
@@ -437,6 +447,19 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
     group_id = std::nullopt;
   }
   std::optional<base::Uuid> saved_group_id = tab.saved_group_id;
+#if BUILDFLAG(IS_MAC)
+  const bool scoped_group_restore = group_id && !is_restoring_group_or_window &&
+                                    IsScopedGroupedTabRestore(tab);
+  if (scoped_group_restore) {
+    group_id = GetLocalRestoredGroup(tab);
+    if (!group_id) {
+      saved_group_id.reset();
+      tab_index = tab_strip_model_->count();
+    }
+  }
+#else
+  constexpr bool scoped_group_restore = false;
+#endif
   content::WebContents* web_contents = nullptr;
 
   BrowserWindowInterface* const browser = &*browser_;
@@ -446,7 +469,12 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
   const bool group_deleted_from_model =
       group_id.has_value() && saved_group_id.has_value() &&
       !tab_group_service->GetGroup(saved_group_id.value()).has_value();
-  if (is_normal_tab || is_grouped_tab_unsaved || group_deleted_from_model) {
+  if (is_normal_tab || is_grouped_tab_unsaved || group_deleted_from_model ||
+      scoped_group_restore) {
+    if (scoped_group_restore && group_id && saved_group_id) {
+      tab_index = GetInsertionIndexInGroup(*tab_strip_model_, group_id,
+                                           tab.index_in_group);
+    }
     // Add the tab to the browser.
     web_contents = chrome::AddRestoredTab(
         browser, tab.navigations, tab_index, tab.normalized_navigation_index(),
@@ -526,6 +554,23 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
   return sessions::ContentLiveTab::GetOrCreateForWebContents(web_contents);
 }
 
+#if BUILDFLAG(IS_MAC)
+std::optional<tab_groups::TabGroupId>
+BrowserLiveTabContext::GetLocalRestoredGroup(
+    const sessions::tab_restore::Tab& tab) const {
+  // Opening or moving a saved group would import other tabs on the strength of
+  // this one tab's historical Workspace reference.
+  if (tab.saved_group_id) {
+    return GetGroupIdForSavedGroup(*tab.saved_group_id);
+  }
+  const auto* model = tab_strip_model_->group_model();
+  if (tab.group && model && model->ContainsTabGroup(*tab.group)) {
+    return tab.group;
+  }
+  return std::nullopt;
+}
+#endif
+
 sessions::LiveTab* BrowserLiveTabContext::ReplaceRestoredTab(
     const sessions::tab_restore::Tab& tab) {
   const sessions::tab_restore::PlatformSpecificTabData* tab_platform_data =
@@ -537,10 +582,26 @@ sessions::LiveTab* BrowserLiveTabContext::ReplaceRestoredTab(
                 ->session_storage_namespace()
           : nullptr;
 
+  std::optional<chrome::RestoredTabPosition> position;
+#if BUILDFLAG(IS_MAC)
+  if (IsScopedGroupedTabRestore(tab)) {
+    const auto group = GetLocalRestoredGroup(tab);
+    const int active_index = tab_strip_model_->active_index();
+    const auto active_group = tab_strip_model_->GetTabGroupForTab(active_index);
+    int index = active_index + 1;
+    if (group) {
+      index = GetInsertionIndexInGroup(*tab_strip_model_, group,
+                                       tab.index_in_group);
+    } else if (active_group) {
+      index = GetInsertionIndexInGroup(*tab_strip_model_, active_group, -1);
+    }
+    position = chrome::RestoredTabPosition{index, group};
+  }
+#endif
   WebContents* web_contents = chrome::ReplaceRestoredTab(
       &*browser_, tab.navigations, tab.normalized_navigation_index(),
       tab.extension_app_id, storage_namespace, tab.user_agent_override,
-      tab.extra_data, false /* from_session_restore */);
+      tab.extra_data, /*from_session_restore=*/false, position);
   return sessions::ContentLiveTab::GetOrCreateForWebContents(web_contents);
 }
 
@@ -662,16 +723,46 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
 sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     Profile* profile,
     sessions::LiveTabContext* candidate,
-    const sessions::tab_restore::Tab& tab) {
-  auto hint_entry = tab.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
-  if (hint_entry == tab.extra_data.end()) {
+    const sessions::tab_restore::Tab& tab,
+    const sessions::tab_restore::Tab* companion) {
+  struct RestoreTag {
+    std::string_view hint;
+    std::optional<std::string_view> reference;
+    bool operator==(const RestoreTag&) const = default;
+  };
+  constexpr char kUnresolved[] = "restore-unavailable";
+  const auto read_tag =
+      [](const sessions::tab_restore::Tab& entry) -> std::optional<RestoreTag> {
+    const auto hint =
+        entry.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+    const auto reference = entry.extra_data.find(
+        BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+    if (hint == entry.extra_data.end() && reference == entry.extra_data.end()) {
+      return std::nullopt;
+    }
+    return RestoreTag{
+        hint != entry.extra_data.end() ? std::string_view(hint->second) : "",
+        reference != entry.extra_data.end()
+            ? std::optional<std::string_view>(reference->second)
+            : std::nullopt};
+  };
+
+  auto tag = read_tag(tab);
+  if (companion) {
+    const auto companion_tag = read_tag(*companion);
+    if (!tag) {
+      tag = companion_tag;
+    } else if (companion_tag && tag != companion_tag) {
+      // Both members share one window. Conflicting records cannot choose
+      // either of their Workspace sessions.
+      tag = RestoreTag{kUnresolved, std::nullopt};
+    }
+  }
+  if (!tag) {
     return nullptr;
   }
 
-  const auto& hint = hint_entry->second;
-  const auto reference = tab.extra_data.find(
-      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
-  const bool personal = hint.empty() && reference == tab.extra_data.end();
+  const bool personal = tag->hint.empty() && !tag->reference;
   auto* candidate_browser =
       candidate ? GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
                       candidate->GetSessionID())
@@ -680,10 +771,10 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     const auto* init = BrowserInitState::From(candidate_browser);
     if (init &&
         ((!init->RequiresMagicanWorkspaceSession() && personal) ||
-         (!hint.empty() && reference != tab.extra_data.end() &&
+         (!tag->hint.empty() && tag->reference &&
           init->magican_workspace_restore_identity() &&
-          init->magican_workspace_restore_hint() == hint &&
-          init->magican_workspace_restore_reference() == reference->second))) {
+          init->magican_workspace_restore_hint() == tag->hint &&
+          init->magican_workspace_restore_reference() == *tag->reference))) {
       return candidate;
     }
   }
@@ -694,12 +785,13 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     // A damaged tagged record still opens behind an unresolved fence.
     constexpr char kWorkspaceIdChars[] =
         "abcdefghijklmnopqrstuvwxyz0123456789_-";
-    const bool valid_hint = !hint.empty() && hint.size() <= 32 &&
-                            base::ContainsOnlyChars(hint, kWorkspaceIdChars);
+    const bool valid_hint =
+        !tag->hint.empty() && tag->hint.size() <= 32 &&
+        base::ContainsOnlyChars(tag->hint, kWorkspaceIdChars);
     params.magican_workspace_restore_hint =
-        valid_hint ? hint : "restore-unavailable";
-    if (valid_hint && reference != tab.extra_data.end()) {
-      params.magican_workspace_restore_reference = reference->second;
+        valid_hint ? tag->hint : kUnresolved;
+    if (valid_hint && tag->reference) {
+      params.magican_workspace_restore_reference = *tag->reference;
     }
   }
   return BrowserLiveTabContext::From(CreateBrowserWindow(std::move(params)));

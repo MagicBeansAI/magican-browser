@@ -838,6 +838,9 @@ chromium-metrics-reviews@google.com.
   <int value="100385" label="ExtensionsPinnedByDefault"/>
   <int value="100386" label="AudioFocusEnforcementEnabled"/>
   <int value="100387" label="TtcAutoPinnedMigration"/>
+  <int value="100388" label="MagicanThemeId"/>
+  <int value="100389" label="MagicanAppearance"/>
+  <int value="100390" label="MagicanThemeMotion"/>
 <!-- LINT.ThenChange(/chrome/browser/sync/prefs/chrome_syncable_prefs_database.cc:ChromeSyncablePref)-->
 
 <!-- LINT.IfChange(IosSyncablePref) -->

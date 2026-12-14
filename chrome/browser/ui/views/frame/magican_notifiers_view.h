@@ -71,6 +71,7 @@ class MagicanNotifiersView : public views::WebView,
   void SetEarListening(
       bool listening,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
+  void SetEarAvailable(bool available);
   void SetEarCaptureState(mojom::NotifiersCaptureState state);
   void SetEarControls(
       base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
@@ -79,6 +80,8 @@ class MagicanNotifiersView : public views::WebView,
                       uint32_t revision,
                       mojom::NotifiersEarLoudness loudness);
   void PauseEar(content::RenderFrameHost& frame, uint32_t revision);
+  void SetListenToTabCallback(base::RepeatingClosure listen_to_tab);
+  void ListenToTab(content::RenderFrameHost& frame, uint32_t revision);
   void SetOpenReaderCallback(base::RepeatingCallback<bool()> callback);
   void OpenReader(uint32_t revision);
   void SetOpenPageInfoCallback(base::RepeatingCallback<bool()> callback);
@@ -151,10 +154,12 @@ class MagicanNotifiersView : public views::WebView,
   uint32_t revision_ = 0;
   bool presentation_ = false;
   bool ear_listening_ = false;
+  bool ear_available_ = false;
   mojom::NotifiersCaptureState capture_state_ = mojom::NotifiersCaptureState::kStopped;
   mojom::NotifiersEarLoudness ear_loudness_ = mojom::NotifiersEarLoudness::kGraded;
   base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_ear_loudness_;
   base::RepeatingClosure pause_ear_;
+  base::RepeatingClosure listen_to_tab_;
   bool focus_on_report_ = false;
   int max_dropdown_height_ = 0;
   std::optional<int64_t> pending_navigation_;

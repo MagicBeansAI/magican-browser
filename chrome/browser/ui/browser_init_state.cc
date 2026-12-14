@@ -125,22 +125,26 @@ BrowserWindowCreateParams ValidateMagicanWorkspace(
   // Popups keep the opener's inert fence. Only normal windows can use a
   // verified reference to acquire a Workspace session.
   auto& hint = params.magican_workspace_restore_hint;
-  if (!IsMagicanScopeId(hint)) {
-    hint.clear();
-  }
+  auto& reference = params.magican_workspace_restore_reference;
   auto& binding = params.magican_workspace;
   if (binding && IsMagicanScopeId(binding->principal) &&
       IsMagicanScopeId(binding->workspace_id) &&
       !binding->sign_in_set_id.empty() && binding->color_rgb <= 0xffffff) {
     hint = binding->workspace_id;
-    params.magican_workspace_restore_reference =
-        WriteWorkspaceRestoreReference(*binding);
-  } else {
-    binding.reset();
-    if (!ReadWorkspaceRestoreReference(
-            params.magican_workspace_restore_reference, hint)) {
-      params.magican_workspace_restore_reference.clear();
+    reference = WriteWorkspaceRestoreReference(*binding);
+    return params;
+  }
+
+  binding.reset();
+  if (!IsMagicanScopeId(hint)) {
+    if (!hint.empty() || !reference.empty()) {
+      // A damaged stored selection still requires a Workspace session.
+      // Never validate its reference against the replacement hint.
+      hint = "restore-unavailable";
     }
+    reference.clear();
+  } else if (!ReadWorkspaceRestoreReference(reference, hint)) {
+    reference.clear();
   }
   return params;
 }
