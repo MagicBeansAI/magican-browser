@@ -513,6 +513,25 @@ using content::WebContents;
 using input::NativeWebKeyboardEvent;
 using web_modal::WebContentsModalDialogHost;
 
+#if BUILDFLAG(IS_MAC)
+class MagicanTapeSheetPaintObserver : public content::WebContentsObserver {
+ public:
+  MagicanTapeSheetPaintObserver(content::WebContents* contents,
+                                base::OnceClosure on_first_paint)
+      : content::WebContentsObserver(contents),
+        on_first_paint_(std::move(on_first_paint)) {}
+
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (on_first_paint_) {
+      std::move(on_first_paint_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure on_first_paint_;
+};
+#endif
+
 namespace {
 
 // The visible height of the shadow above the tabs. Clicks in this area are
@@ -762,13 +781,43 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     peek_motion_.SetTweenType(browser_animations::kFlyoutTween);
   }
 
-  void AnimateDockFrom(int previous_width) {
+  void AnimateDockFrom(int previous_width, bool opening) {
     dock_start_width_ =
         std::max(previous_width, magican::LeftLoomCoordinator::kFoldedWidth);
     dock_motion_.Reset();
     const base::TimeDelta duration =
         view_->LeftRailAnimationDuration(/*peek=*/false)
             .value_or(base::TimeDelta());
+    if (!opening && view_->left_loom_rail_ &&
+        view_->left_loom_rail_->layer()) {
+      view_->left_loom_rail_->layer()->GetAnimator()->AbortAllAnimations();
+      view_->left_loom_rail_->layer()->SetOpacity(1.f);
+    }
+    if (opening && view_->left_loom_rail_) {
+      namespace motion = magican::motion;
+      auto* rail = view_->left_loom_rail_.get();
+      const auto level =
+          motion::MotionLevelFor(view_->GetProfile()->GetPrefs());
+      const auto assembly_delay =
+          motion::PanelAssemblyDelay(level, /*premium=*/false);
+      if (!rail->layer()) {
+        rail->SetPaintToLayer();
+        rail->layer()->SetFillsBoundsOpaquely(false);
+      }
+      rail->layer()->GetAnimator()->AbortAllAnimations();
+      if (assembly_delay.is_zero() || duration <= assembly_delay) {
+        rail->layer()->SetOpacity(1.f);
+      } else {
+        rail->layer()->SetOpacity(0.f);
+        views::AnimationBuilder content;
+        content.Once()
+            .SetDuration(assembly_delay)
+            .SetOpacity(rail, 0.f)
+            .Then()
+            .SetDuration(duration - assembly_delay)
+            .SetOpacity(rail, 1.f, gfx::Tween::EASE_OUT_3);
+      }
+    }
     dock_motion_.SetSlideDuration(duration);
     view_->left_loom_coordinator_->SetDockProgress(
         dock_start_width_, duration.is_zero() ? 1.0 : 0.0);
@@ -2484,7 +2533,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       RememberLeftLoomDock();
       if (left_loom_input_ && !left_loom_resize_start_ &&
           left_loom_coordinator_->IsLoomDocked() != was_open) {
-        left_loom_input_->AnimateDockFrom(dock_width);
+        left_loom_input_->AnimateDockFrom(dock_width, /*opening=*/expand);
       }
       break;
     }
@@ -5321,6 +5370,21 @@ bool BrowserView::ShowMagicanTapeSheet(content::WebContents& source,
   magican_tape_sheet_view_ = AddChildView(std::move(view));
   magican_tape_sheet_view_->SetPaintToLayer();
   magican_tape_sheet_view_->layer()->SetFillsBoundsOpaquely(false);
+  namespace motion = magican::motion;
+  const auto level = motion::MotionLevelFor(profile->GetPrefs());
+  const auto assembly_delay =
+      motion::PanelAssemblyDelay(level, /*premium=*/true);
+  const auto panel_duration = motion::DurationFor(level, motion::kDurBase);
+  if (assembly_delay.is_zero() || panel_duration <= assembly_delay) {
+    magican_tape_sheet_view_->layer()->SetOpacity(1.f);
+  } else {
+    magican_tape_sheet_view_->layer()->SetOpacity(0.f);
+    magican_tape_sheet_paint_observer_ =
+        std::make_unique<MagicanTapeSheetPaintObserver>(
+            magican_tape_sheet_view_->web_contents(),
+            base::BindOnce(&BrowserView::StartMagicanTapeSheetReveal,
+                           GetAsWeakPtr(), magican_tape_sheet_generation_));
+  }
   magican_tape_sheet_input_block_.emplace(
       source.IgnoreInputEvents(std::nullopt));
   window_scrim_view_->SetCanProcessEventsWithinSubtree(true);
@@ -5329,6 +5393,30 @@ bool BrowserView::ShowMagicanTapeSheet(content::WebContents& source,
   magican_tape_sheet_view_->LoadInitialURL(url);
   magican_tape_sheet_view_->RequestFocus();
   return true;
+}
+
+void BrowserView::StartMagicanTapeSheetReveal(unsigned generation) {
+  if (generation != magican_tape_sheet_generation_ ||
+      !magican_tape_sheet_view_) {
+    return;
+  }
+  namespace motion = magican::motion;
+  const auto level = motion::MotionLevelFor(browser_->GetProfile()->GetPrefs());
+  const auto assembly_delay =
+      motion::PanelAssemblyDelay(level, /*premium=*/true);
+  const auto panel_duration = motion::DurationFor(level, motion::kDurBase);
+  if (assembly_delay.is_zero() || panel_duration <= assembly_delay) {
+    magican_tape_sheet_view_->layer()->SetOpacity(1.f);
+    return;
+  }
+  views::AnimationBuilder content;
+  content.Once()
+      .SetDuration(assembly_delay)
+      .SetOpacity(magican_tape_sheet_view_.get(), 0.f)
+      .Then()
+      .SetDuration(panel_duration - assembly_delay)
+      .SetOpacity(magican_tape_sheet_view_.get(), 1.f,
+                  gfx::Tween::EASE_OUT_3);
 }
 
 void BrowserView::LayoutMagicanTapeSheet() {
@@ -5341,6 +5429,7 @@ void BrowserView::LayoutMagicanTapeSheet() {
 }
 
 void BrowserView::CloseMagicanTapeSheetView() {
+  magican_tape_sheet_paint_observer_.reset();
   if (magican_tape_sheet_view_) {
     auto* view = magican_tape_sheet_view_.get();
     magican_tape_sheet_view_ = nullptr;

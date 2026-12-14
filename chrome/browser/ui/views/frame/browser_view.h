@@ -150,6 +150,10 @@ class ResizeArea;
 class WebView;
 }  // namespace views
 
+#if BUILDFLAG(IS_MAC)
+class MagicanTapeSheetPaintObserver;
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView
 //
@@ -1451,8 +1455,11 @@ class BrowserView : public BrowserWindow,
   void RevokeMagicanTapeSheetIfCurrent(unsigned generation);
   void CloseMagicanTapeSheetView();
   void LayoutMagicanTapeSheet();
+  void StartMagicanTapeSheetReveal(unsigned generation);
 
   raw_ptr<views::WebView> magican_tape_sheet_view_ = nullptr;
+  std::unique_ptr<MagicanTapeSheetPaintObserver>
+      magican_tape_sheet_paint_observer_;
   std::optional<content::WebContents::ScopedIgnoreInputEvents>
       magican_tape_sheet_input_block_;
   base::OnceClosure revoke_magican_tape_sheet_;

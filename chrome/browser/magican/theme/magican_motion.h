@@ -207,6 +207,12 @@ inline base::TimeDelta DurationFor(Level level, base::TimeDelta duration) {
   return level == Level::kStill ? base::TimeDelta() : duration;
 }
 
+// Native panel content begins after the material-specific assembly interval.
+// A settled Still panel has no delayed reveal.
+inline base::TimeDelta PanelAssemblyDelay(Level level, bool premium) {
+  return DurationFor(level, premium ? kStaggerTight : kStagger);
+}
+
 // Calm and Still settle. Full uses the jelly curve.
 inline double PlayfulCurve(Level level, double t) {
   return level == Level::kFull ? SpringJelly(t) : EaseSettle(t);
