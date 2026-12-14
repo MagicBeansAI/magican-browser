@@ -145,6 +145,7 @@ struct ComposerTabState {
   bool runs_attention = false;
   // The current floor has a verified native scope for a queued Dev draft.
   bool startup_dev_queue_available = false;
+  string startup_dev_queue_json;
 };
 
 struct ComposerThreadBinding {

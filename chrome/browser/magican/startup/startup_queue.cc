@@ -46,6 +46,22 @@ void SetJsonInt(base::DictValue& body, const char* name, uint64_t value) {
   }
 }
 
+base::DictValue QueueSummary(const StartupQueueRow& row) {
+  base::DictValue item;
+  item.Set("id", row.id);
+  item.Set("kind", row.kind);
+  item.Set("stage", row.stage);
+  SetJsonInt(item, "sequence", row.sequence);
+  if (row.scope) {
+    item.Set("scope", base::DictValue()
+                          .Set("principal", row.scope->principal)
+                          .Set("workspace", row.scope->workspace));
+  } else {
+    item.Set("scope", base::Value());
+  }
+  return item;
+}
+
 std::string PageClaimJson(const StartupQueueRow& row, bool with_work) {
   base::DictValue root;
   root.Set("lease", row.lease);
@@ -134,19 +150,24 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
         !dev_check) {
       continue;
     }
-    base::DictValue item;
-    item.Set("id", row.id);
-    item.Set("kind", row.kind);
-    item.Set("stage", row.stage);
-    SetJsonInt(item, "sequence", row.sequence);
-    if (row.scope) {
-      item.Set("scope", base::DictValue()
-                            .Set("principal", row.scope->principal)
-                            .Set("workspace", row.scope->workspace));
-    } else {
-      item.Set("scope", base::Value());
+    rows.Append(QueueSummary(row));
+  }
+  return base::WriteJson(rows).value_or("[]");
+}
+
+std::string StartupSession::ReadStartupFloorDevQueue(uintptr_t profile_key,
+                                                     const Scope& scope) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::ListValue rows;
+  const Profile* profile = Find(profile_key);
+  if (!profile || !SameScope(VerifiedScope(profile_key), scope)) {
+    return "[]";
+  }
+  for (const StartupQueueRow& row : profile->queue) {
+    if (row.from_floor && SameScope(row.scope, scope) &&
+        SameBytes(row.authority, profile->display_handle)) {
+      rows.Append(QueueSummary(row));
     }
-    rows.Append(std::move(item));
   }
   return base::WriteJson(rows).value_or("[]");
 }
