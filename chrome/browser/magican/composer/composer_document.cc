@@ -4004,12 +4004,13 @@ void ComposerDocument::OnLinuxStudioAdmission(
   }
 
   auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto verify = base::BindOnce(&VerifyLinuxStudioProject, *admission, scope,
+                               project, task);
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&VerifyLinuxStudioProject, *admission, scope, project,
-                         task),
+          std::move(verify),
           base::BindOnce(
               [](base::WeakPtr<ComposerDocument> self,
                  content::WeakDocumentPtr source,
