@@ -57,17 +57,19 @@ TutorPageCoachPublisher& PageCoachPublisher() {
   return *publisher;
 }
 
-// The argument is a serialized JSON string, never a selector or script.
-// Return only geometry, and never act on a page or read an editable value.
+// Arguments are serialized JSON values, never selectors or scripts. The
+// optional role enables the explicit scroll-only path, with an exact URL.
 constexpr char kResolveTutorTarget[] = R"JS(
-(target => {
+((target, revealRole, pageUrl) => {
+  if (revealRole && (revealRole !== 'button' && revealRole !== 'link' ||
+      location.href.split('#', 1)[0] !== pageUrl)) return false;
   const viewport = window.visualViewport;
   if (!viewport || viewport.scale !== 1 || viewport.offsetLeft ||
       viewport.offsetTop || !document.body) return null;
   const normalize = text => text.trim().replace(/\s+/g, ' ');
   const expected = normalize(target);
   if (!expected) return null;
-  const named = expected.match(/^(?:the )?(.+) (button|link|heading|image|tab)$/i);
+  const named = revealRole ? ['', expected, revealRole] : expected.match(/^(?:the )?(.+) (button|link|heading|image|tab)$/i);
   const roles = {
     button: 'button,[role="button"]',
     link: 'a[href],[role="link"]',
@@ -110,11 +112,11 @@ constexpr char kResolveTutorTarget[] = R"JS(
   for (let el; (el = walker.nextNode());) {
     if (++count > 6000) return null;
     if (el.closest(excluded)) continue;
-    const matchesId = el.id && '#' + el.id === expected;
+    const matchesId = !revealRole && el.id && '#' + el.id === expected;
     let uncertainLabel = false;
     if (!matchesId) {
       const qualifies = named && el.matches(roles[named[2].toLowerCase()]);
-      if (expected.startsWith('#') || (named && !qualifies)) continue;
+      if ((!revealRole && expected.startsWith('#')) || (named && !qualifies)) continue;
       const explicit = el.getAttribute('aria-label') || el.getAttribute('alt');
       if (explicit && explicit.length > 256 && !qualifies) continue;
       let label = '';
@@ -133,11 +135,17 @@ constexpr char kResolveTutorTarget[] = R"JS(
       if (!uncertainLabel) {
         if (label.length > 256) continue;
         const name = normalize(explicit || label);
-        if (named ? name.toLowerCase() !== named[1].toLowerCase() :
-                    name !== expected) continue;
+        if (named && !revealRole ? name.toLowerCase() !== named[1].toLowerCase() :
+                                  name !== expected) continue;
       }
     }
     if (!el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) {
+      continue;
+    }
+    if (revealRole) {
+      if (uncertainLabel || match) return false;
+      if (!el.getClientRects().length) continue;
+      match = el;
       continue;
     }
     const rect = el.getBoundingClientRect();
@@ -151,7 +159,10 @@ constexpr char kResolveTutorTarget[] = R"JS(
     if (uncertainLabel || match) return null;
     match = {x, y, width: right - x, height: bottom - y};
   }
-  return match;
+  if (!revealRole) return match;
+  if (!match) return false;
+  match.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+  return true;
 })
 )JS";
 
@@ -300,6 +311,16 @@ std::optional<TutorPageCoach> ReadTutorPageCoach(std::string_view json,
   cue.step.tab_revision = field("tab_revision", 64);
   cue.step.title = field("title", 512);
   cue.step.instruction = field("instruction", 1600);
+  if (const auto* action = value->FindDict("authored_action")) {
+    const auto* kind = action->FindString("kind");
+    const auto* role = action->FindString("role");
+    const auto* name = action->FindString("name");
+    if (kind && *kind == "reveal_control" && role &&
+        (*role == "button" || *role == "link") && name && !name->empty() &&
+        name->size() <= 256) {
+      cue.authored_action = TutorControlToReveal{*role, *name};
+    }
+  }
   const int index = value->FindInt("step_index").value_or(0);
   const int count = value->FindInt("step_count").value_or(0);
   if (!cue.page.is_valid() || !cue.page.SchemeIsHTTPOrHTTPS() ||
@@ -378,6 +399,32 @@ void ResolveTutorCoachTarget(
                 DrawRect{*x * scale, *y * scale, *w * scale, *h * scale});
           },
           frame.GetWeakDocumentPtr(), zoom, std::move(sample),
+          std::move(reply)),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
+}
+
+void RevealTutorCoachControl(content::RenderFrameHost& frame,
+                             const TutorControlToReveal& action,
+                             const GURL& page,
+                             base::OnceCallback<void(bool)> reply) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  const auto args = base::WriteJson(
+      base::ListValue()
+          .Append(action.name)
+          .Append(action.role)
+          .Append(page.GetWithoutRef().spec()));
+  if (!args || !contents || contents->GetPrimaryMainFrame() != &frame ||
+      !frame.IsRenderFrameLive() || !IsTutorCoachProducer(*contents) ||
+      !frame.GetLastCommittedURL().EqualsIgnoringRef(page)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  frame.ExecuteJavaScriptInIsolatedWorld(
+      base::UTF8ToUTF16(base::StrCat({kResolveTutorTarget, "(...", *args, ")"})),
+      base::BindOnce(
+          [](base::OnceCallback<void(bool)> reply, base::Value result) {
+            std::move(reply).Run(result.GetIfBool().value_or(false));
+          },
           std::move(reply)),
       ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }

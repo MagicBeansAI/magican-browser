@@ -178,6 +178,14 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('readTutorPageDigest', String(tabRevision), resolve));
         },
+        revealTutorControl(tabRevision, stageId, stepId) {
+          if (![tabRevision, stageId, stepId].every(value =>
+              typeof value === 'string' && value.length > 0 && value.length <= 256)) {
+            return Promise.resolve(false);
+          }
+          return new Promise(resolve =>
+            invoke('revealTutorControl', tabRevision, stageId, stepId, resolve));
+        },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
         },
@@ -700,6 +708,21 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
               std::string()));
+    }
+  } else if (method == "revealTutorControl") {
+    std::string revision;
+    std::string stage;
+    std::string step;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&stage) &&
+        args->GetNext(&step) && args->GetNext(&callback)) {
+      host_->RevealTutorControl(
+          revision, stage, step,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "reportDropMicMounted") {
     std::string revision;
