@@ -105,8 +105,17 @@ std::optional<WorkspaceRow> ReadRow(
       *color > 0xffffff) {
     return std::nullopt;
   }
-  return WorkspaceRow{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
-                      *generation};
+  const auto* sync_profile = row.Find("sync_profile_id");
+  if (sync_profile && (!sync_profile->is_string() ||
+                       sync_profile->GetString().size() > 128)) {
+    return std::nullopt;
+  }
+  WorkspaceRow out{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
+                   *generation};
+  if (sync_profile) {
+    out.sync_profile_id = sync_profile->GetString();
+  }
+  return out;
 }
 
 struct WindowEntry {
@@ -534,6 +543,58 @@ bool IsReceiptForDetach(const WorkspaceRow& binding,
          receipt.generation == binding.generation &&
          receipt.previous_sign_in_set == binding.sign_in_set &&
          receipt.sign_in_set != binding.sign_in_set;
+}
+
+std::optional<std::string> FreshSetRecoveryProfile(
+    const WorkspaceRow& workspace,
+    const base::DictValue& owner_status) {
+  const auto matches_set = [&workspace](const base::DictValue* binding) {
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    return set && *set == workspace.sign_in_set;
+  };
+  const auto matches_generation = [&workspace](const base::DictValue* binding) {
+    const auto* generation =
+        binding ? binding->FindString("workspace_generation") : nullptr;
+    return generation && *generation == workspace.generation;
+  };
+  const auto* target = owner_status.FindDict("binding_target");
+  const auto* profiles = owner_status.FindList("profiles");
+  if (!matches_set(target) || !matches_generation(target) || !profiles) {
+    return std::nullopt;
+  }
+
+  std::optional<std::string> resolved;
+  for (const auto& value : *profiles) {
+    const auto* profile = value.GetIfDict();
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    if (!id || id->empty()) {
+      continue;
+    }
+    const auto* binding = profile->FindDict("sign_in_binding");
+    if (workspace.sync_profile_id) {
+      if (*id != *workspace.sync_profile_id) {
+        continue;
+      }
+      if (!matches_set(binding)) {
+        return std::nullopt;
+      }
+    } else if (!matches_set(binding) || !matches_generation(binding)) {
+      continue;
+    }
+
+    const auto* members = profile->FindList("members");
+    const bool local_member =
+        members && std::ranges::any_of(*members, [](const base::Value& entry) {
+          const auto* member = entry.GetIfDict();
+          const auto* name = member ? member->FindString("member") : nullptr;
+          return name && *name == "local";
+        });
+    if (!local_member || resolved) {
+      return std::nullopt;
+    }
+    resolved = *id;
+  }
+  return resolved;
 }
 
 bool IsBoundWorkspaceRow(const WorkspaceRow& binding, const WorkspaceRow& row) {

@@ -42,9 +42,17 @@ struct WorkspaceRow {
   std::string sign_in_set;
   uint32_t color_rgb;
   std::string generation;
+  std::optional<std::string> sync_profile_id = std::nullopt;
 
   bool operator==(const WorkspaceRow&) const = default;
 };
+
+// Uses the current Workspace binding from the authenticated owner-status
+// response and the roster's pin, when present. The caller validates the
+// returned sync ID's syntax before staging it.
+std::optional<std::string> FreshSetRecoveryProfile(
+    const WorkspaceRow& workspace,
+    const base::DictValue& owner_status);
 
 struct WorkspaceRoster {
   CustodyOwner login_owner;

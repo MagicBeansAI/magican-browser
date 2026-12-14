@@ -2698,6 +2698,27 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
   auto& profile = *window->GetProfile();
   const auto id = ActiveLocalSyncProfile(profile, session->roster().engine);
+  const auto& prefs = *profile.GetPrefs();
+  if (read && !id && prefs.GetBoolean(sync::kFreshSetApplyPendingPref)) {
+    const auto staged = sync::ReadSyncSettings(prefs);
+    const auto& roster_id = session->workspace().sync_profile_id;
+    // A fresh profile stages its prefs after SyncService was built. Until
+    // relaunch, only its exact authenticated roster pin can supply a cue.
+    if (staged && staged->route == sync::SyncRoute::kLocal && roster_id &&
+        staged->sync_profile_id == *roster_id) {
+      std::move(reply).Run(base::DictValue()
+                               .Set("ok", true)
+                               .Set("set", *set)
+                               .Set("supported", base::ListValue())
+                               .Set("enabled", base::ListValue())
+                               .Set("locked", true)
+                               .Set("needsSignIn", true)
+                               .Set("preferencesOnly", true)
+                               .Set("historyIntoMemory", false)
+                               .Set("historyIntoMemorySupported", false));
+      return;
+    }
+  }
   if (!id || (!read && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(
         "This Mac has no active local sync for this sign-in set."));
@@ -2827,6 +2848,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                           .Set("supported", std::move(supported))
                           .Set("enabled", std::move(enabled))
                           .Set("locked", !unlocked)
+                          .Set("needsSignIn",
+                               prefs.GetBoolean(sync::kFreshSetApplyPendingPref))
                           .Set("preferencesOnly", true)
                           .Set("historyIntoMemory",
                                memory_supported &&
