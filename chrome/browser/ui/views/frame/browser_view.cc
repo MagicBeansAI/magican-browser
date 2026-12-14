@@ -2734,6 +2734,11 @@ void BrowserView::UpdateLeftLoomTabCollapse() {
             ? left_loom_coordinator_->TabsPinWidthShortfall(
                   page_budget_width, tabs::kVerticalTabStripUncollapsedMaxWidth)
             : 0);
+    controller->SetCompanionRailMaxWidth(
+        controller->ShouldDisplayVerticalTabs() &&
+                (!IsFullscreen() || IsToolbarVisible())
+            ? left_loom_coordinator_->MaxTabsWidthForPage(page_budget_width)
+            : 0);
   }
 }
 
@@ -2749,7 +2754,20 @@ void BrowserView::OnResize(int resize_amount, bool done_resizing) {
   const int width = *left_loom_resize_start_ + resize_amount;
   constexpr int kSnapWidth = (Loom::kFoldedWidth + Loom::kMinOpenWidth) / 2;
   if (width >= kSnapWidth) {
-    left_loom_coordinator_->SetPreferredWidth(width);
+    int tabs_extra = 0;
+    if (auto* controller = tabs::VerticalTabStripStateController::From(browser_);
+        controller && controller->ShouldDisplayVerticalTabs() &&
+        !controller->IsCollapsed() && vertical_tab_strip_region_view_) {
+      tabs_extra = std::max(0, vertical_tab_strip_region_view_->width() -
+                                   tabs::kVerticalTabStripCollapsedWidth);
+    }
+    const int max_width = std::clamp(
+        left_loom_coordinator_->MaxLoomWidthForPage(
+            LeftLoomPageBudgetWidth() - tabs_extra,
+            tabs::kVerticalTabStripCollapsedWidth),
+        Loom::kMinOpenWidth, Loom::kMaxOpenWidth);
+    left_loom_coordinator_->SetPreferredWidth(
+        std::min(width, max_width));
     if (!left_loom_coordinator_->loom_open()) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
     }

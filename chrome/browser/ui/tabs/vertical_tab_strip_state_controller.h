@@ -80,6 +80,10 @@ class VerticalTabStripStateController {
   // Additional width the companion layout requires to pin the Tabs rail.
   virtual void SetCompanionRailPinWidthShortfall(int shortfall) = 0;
   virtual int GetCompanionRailPinWidthShortfall() const = 0;
+  // Widest expanded Tabs strip that keeps the companion page budget. Zero
+  // when no companion rail is constraining the strip.
+  virtual void SetCompanionRailMaxWidth(int max_width) = 0;
+  virtual int GetCompanionRailMaxWidth() const { return 0; }
   virtual bool GetPreferredCollapsed() const = 0;
 
   virtual int GetUncollapsedWidth() const = 0;
