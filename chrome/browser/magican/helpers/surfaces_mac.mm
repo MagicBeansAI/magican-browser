@@ -457,12 +457,15 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 void UpdateNeedsYouNotification(bool pending);
-void OpenNeedsYouNotificationOverlay();
-bool QueueNotchAnswer(NSDictionary* args);
+void RetryUndeliveredNeedsYouNotification(NSString* attempt);
+bool QueueNotchAnswer(NSDictionary* args,
+                      bool from_system_notification = false);
 void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
 id DrainNotchAnswers();
-std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt);
+std::optional<std::string> CommitNotchOpen(NSString* id,
+                                           NSString* attempt,
+                                           bool system_notifications_enabled);
 void ExpireNotchAnswer(NSString* item, NSString* attempt);
 
 // Main-thread request identity, independent of the staged attachment's ID.
@@ -3499,7 +3502,9 @@ void NoteAssistMenuOpen(bool open);
     if (notchOpen && _browserPresented && args.count == 2) {
       auto target =
           notchItem && notchAttempt
-              ? magican::helpers::CommitNotchOpen(notchItem, notchAttempt)
+              ? magican::helpers::CommitNotchOpen(
+                    notchItem, notchAttempt,
+                    [self canDeliverNeedsYouNotification])
               : std::nullopt;
       if (target) {
         path = base::SysUTF8ToNSString(
@@ -3986,12 +3991,15 @@ void NoteAssistMenuOpen(bool open);
 // browser's website notifications. The request contains no inbox data.
 @interface MagicanNeedsYouNotification
     : NSObject <UNUserNotificationCenterDelegate>
-- (void)setPending:(BOOL)pending;
+- (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue;
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue;
 @end
 
 @implementation MagicanNeedsYouNotification {
   NSString* _identifier;
-  BOOL _hasPending;
+  NSString* _attempt;
+  std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget> _target;
 }
 
 - (void)removeRequest:(NSString*)identifier
@@ -4009,7 +4017,7 @@ void NoteAssistMenuOpen(bool open);
   UNMutableNotificationContent* content =
       [[UNMutableNotificationContent alloc] init];
   content.title = @"Magican needs you";
-  content.body = @"Open Notifications to see what’s waiting.";
+  content.body = @"Open the request in Magican.";
   UNNotificationRequest* request =
       [UNNotificationRequest requestWithIdentifier:identifier
                                            content:content
@@ -4024,19 +4032,21 @@ void NoteAssistMenuOpen(bool open);
   [center addNotificationRequest:request withCompletionHandler:afterDelivery];
 }
 
-- (void)setPending:(BOOL)pending {
-  if (_hasPending == pending) {
+- (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue {
+  auto target = queue ? queue->SelectNotificationTarget(_target) : std::nullopt;
+  if (target == _target) {
     return;
   }
-  _hasPending = pending;
+  _target = std::move(target);
+  _attempt = nil;
   UNUserNotificationCenter* center =
       UNUserNotificationCenter.currentNotificationCenter;
-  if (!pending) {
-    NSString* identifier = _identifier;
-    _identifier = nil;
-    if (identifier) {
-      [self removeRequest:identifier center:center];
-    }
+  NSString* previous = _identifier;
+  _identifier = nil;
+  if (previous) {
+    [self removeRequest:previous center:center];
+  }
+  if (!_target) {
     return;
   }
   if (center.delegate && center.delegate != self) {
@@ -4059,6 +4069,18 @@ void NoteAssistMenuOpen(bool open);
                         completionHandler:afterAuthorization];
 }
 
+- (void)retryUndeliveredAttempt:(NSString*)attempt
+                         queue:(const magican::helpers::NotchAnswerQueue*)queue {
+  if (!queue || ![_attempt isEqualToString:attempt] || !_target ||
+      queue->SelectNotificationTarget(_target) != _target) {
+    return;
+  }
+  // Use a new OS identifier for the same pending item. The old click can
+  // never be reused, and a later snapshot cannot retarget this retry.
+  _target.reset();
+  [self updateFromQueue:queue];
+}
+
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
        willPresentNotification:(UNNotification*)notification
          withCompletionHandler:
@@ -4078,11 +4100,24 @@ void NoteAssistMenuOpen(bool open);
   NSString* identifier = response.notification.request.identifier;
   NSString* action = response.actionIdentifier;
   dispatch_async(dispatch_get_main_queue(), ^{
-    if ([self->_identifier isEqualToString:identifier] &&
+    if (self->_target && [self->_identifier isEqualToString:identifier] &&
         [action isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      const auto& target = *self->_target;
       self->_identifier = nil;
       [self removeRequest:identifier center:center];
-      magican::helpers::OpenNeedsYouNotificationOverlay();
+      NSString* attempt = base::SysUTF8ToNSString(
+          base::Uuid::GenerateRandomV4().AsLowercaseString());
+      self->_attempt = attempt;
+      if (!magican::helpers::QueueNotchAnswer(
+              @{
+                @"id" : base::SysUTF8ToNSString(target.id),
+                @"correlationId" : base::SysUTF8ToNSString(target.correlation),
+                @"kind" : @"open",
+                @"attempt" : attempt
+              },
+              /*from_system_notification=*/true)) {
+        magican::helpers::RetryUndeliveredNeedsYouNotification(attempt);
+      }
     }
     completionHandler();
   });
@@ -4098,22 +4133,26 @@ NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   return surfaces;
 }
 
-void UpdateNeedsYouNotification(bool pending) {
-  static MagicanNeedsYouNotification* notification =
-      [[MagicanNeedsYouNotification alloc] init];
-  [notification setPending:pending];
-}
-
-void OpenNeedsYouNotificationOverlay() {
-  MagicanDesktopSurface* surface = Surfaces()[@"notify-overlay"];
-  if ([surface canDeliverNeedsYouNotification]) {
-    [surface show];
-  }
-}
-
 NotchAnswerQueue& NotchAnswers() {
   static base::NoDestructor<NotchAnswerQueue> queue;
   return *queue;
+}
+
+MagicanNeedsYouNotification* NeedsYouNotification() {
+  static MagicanNeedsYouNotification* notification =
+      [[MagicanNeedsYouNotification alloc] init];
+  return notification;
+}
+
+void UpdateNeedsYouNotification(bool pending) {
+  [NeedsYouNotification() updateFromQueue:pending ? &NotchAnswers() : nullptr];
+}
+
+void RetryUndeliveredNeedsYouNotification(NSString* attempt) {
+  MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+  if ([publisher canDeliverNeedsYouNotification]) {
+    [NeedsYouNotification() retryUndeliveredAttempt:attempt queue:&NotchAnswers()];
+  }
 }
 
 NSArray* __strong& PublishedNotchRuns() {
@@ -4161,9 +4200,12 @@ id DrainNotchAnswers() {
   return JSONValue(NotchAnswers().Drain());
 }
 
-std::optional<std::string> CommitNotchOpen(NSString* id, NSString* attempt) {
+std::optional<std::string> CommitNotchOpen(NSString* id,
+                                           NSString* attempt,
+                                           bool system_notifications_enabled) {
   return NotchAnswers().CommitOpen(base::SysNSStringToUTF8(id),
-                                   base::SysNSStringToUTF8(attempt));
+                                   base::SysNSStringToUTF8(attempt),
+                                   system_notifications_enabled);
 }
 
 void ReportNotchAnswer(NSString* item,
@@ -4187,6 +4229,7 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
     case NotchAnswerQueue::Expiry::kNone:
       break;
     case NotchAnswerQueue::Expiry::kUndelivered:
+      RetryUndeliveredNeedsYouNotification(attempt);
       ReportNotchAnswer(item, attempt, NO,
                         @"Attention did not respond. Try again.");
       break;
@@ -4196,9 +4239,10 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
   }
 }
 
-bool QueueNotchAnswer(NSDictionary* args) {
+bool QueueNotchAnswer(NSDictionary* args, bool from_system_notification) {
   MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
-  if (!publisher || !publisher.browserPresented) {
+  if (!publisher || !publisher.browserPresented ||
+      (from_system_notification && ![publisher canDeliverNeedsYouNotification])) {
     return false;
   }
   if (![NSJSONSerialization isValidJSONObject:args]) {
@@ -4213,7 +4257,9 @@ bool QueueNotchAnswer(NSDictionary* args) {
   auto payload = base::JSONReader::ReadDict(
       std::string_view(static_cast<const char*>(data.bytes), data.length),
       base::JSON_PARSE_RFC);
-  if (!payload || !NotchAnswers().Enqueue(*payload)) {
+  if (!payload ||
+      !(from_system_notification ? NotchAnswers().EnqueueNotificationOpen(*payload)
+                                : NotchAnswers().Enqueue(*payload))) {
     return false;
   }
   NSString* item = base::SysUTF8ToNSString(*payload->FindString("id"));
@@ -4390,13 +4436,15 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
           correlation && correlation.length <= 256) {
         entry.Set("correlationId", base::SysNSStringToUTF8(correlation));
       }
+      if ([ReadBoolean(item[@"systemPending"]) boolValue]) {
+        entry.Set("systemPending", true);
+      }
       inbox.Append(std::move(entry));
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
     MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
-    UpdateNeedsYouNotification(count.intValue > 0 &&
-                               [publisher canDeliverNeedsYouNotification]);
+    UpdateNeedsYouNotification([publisher canDeliverNeedsYouNotification]);
     // Retain the snapshot even when the notification fallback owns the Ask.
     NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
     return orb && [orb publishNotchInbox:visible_inbox

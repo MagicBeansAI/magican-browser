@@ -761,6 +761,84 @@ base::DictValue NotchGesture(std::string_view correlation) {
       .Set("attempt", base::Uuid::GenerateRandomV4().AsLowercaseString());
 }
 
+TEST(NotchAnswerQueueTest, SystemNotificationOpensThePinnedPendingId) {
+  NotchAnswerQueue queue;
+  queue.Publish(base::ListValue()
+                    .Append(base::DictValue().Set("id", "notice").Set(
+                        "correlationId", "notice-event"))
+                    .Append(base::DictValue()
+                                .Set("id", "item")
+                                .Set("correlationId", "first-event")
+                                .Set("systemPending", true)));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  EXPECT_EQ(target->id, "item");
+  EXPECT_EQ(target->correlation, "first-event");
+
+  const auto gesture = NotchGesture("first-event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  const auto& attempt = *gesture.FindString("attempt");
+  EXPECT_FALSE(queue.CommitOpen("item", attempt,
+                                /*system_notifications_enabled=*/false));
+  EXPECT_EQ(queue.CommitOpen("item", attempt), "item");
+}
+
+TEST(NotchAnswerQueueTest, SystemNotificationCannotOpenReplacementOrNotice) {
+  NotchAnswerQueue queue;
+  const auto pending = [](std::string_view correlation) {
+    return base::ListValue().Append(base::DictValue()
+                                        .Set("id", "item")
+                                        .Set("correlationId", correlation)
+                                        .Set("systemPending", true));
+  };
+  queue.Publish(pending("before"));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  queue.Publish(pending("after"));
+  const auto replacement = queue.SelectNotificationTarget(target);
+  ASSERT_TRUE(replacement);
+  EXPECT_EQ(replacement->correlation, "after");
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(NotchGesture("before")));
+
+  const auto gesture = NotchGesture("after");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(gesture));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  queue.Publish(Inbox("after"));
+  EXPECT_FALSE(queue.SelectNotificationTarget(replacement));
+  EXPECT_FALSE(queue.CommitOpen("item", *gesture.FindString("attempt")));
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(gesture));
+  EXPECT_TRUE(queue.Enqueue(gesture));
+}
+
+TEST(NotchAnswerQueueTest, PendingSystemAlertCanRetryAnUndeliveredOpen) {
+  NotchAnswerQueue queue;
+  queue.Publish(base::ListValue().Append(base::DictValue()
+                                            .Set("id", "item")
+                                            .Set("correlationId", "event")
+                                            .Set("systemPending", true)));
+  const auto target = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(target);
+  const auto busy = NotchGesture("event");
+  ASSERT_TRUE(queue.Enqueue(busy));
+  EXPECT_FALSE(queue.EnqueueNotificationOpen(NotchGesture("event")));
+  EXPECT_EQ(queue.SelectNotificationTarget(target), target);
+  EXPECT_EQ(queue.Expire("item", *busy.FindString("attempt")),
+            NotchAnswerQueue::Expiry::kUndelivered);
+
+  const auto first = NotchGesture("event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(first));
+  EXPECT_EQ(queue.Expire("item", *first.FindString("attempt")),
+            NotchAnswerQueue::Expiry::kUndelivered);
+  EXPECT_EQ(queue.SelectNotificationTarget(target), target);
+
+  const auto retry = NotchGesture("event");
+  ASSERT_TRUE(queue.EnqueueNotificationOpen(retry));
+  ASSERT_EQ(queue.Drain().size(), 1u);
+  EXPECT_FALSE(queue.CommitOpen("item", *first.FindString("attempt")));
+  EXPECT_EQ(queue.CommitOpen("item", *retry.FindString("attempt")), "item");
+}
+
 TEST(NotchAnswerQueueTest, RejectsClickOnAnOlderPublicationOfTheSameRow) {
   NotchAnswerQueue queue;
   queue.Publish(Inbox("first"));
