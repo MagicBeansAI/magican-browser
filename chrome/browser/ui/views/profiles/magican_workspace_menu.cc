@@ -15,6 +15,7 @@
 #include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/task/thread_pool.h"
+#include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
@@ -151,10 +152,12 @@ void Activate(MenuOwner owner,
               content::WeakDocumentPtr document,
               std::string id,
               std::string expected_generation,
+              std::optional<base::UnguessableToken> switch_request,
               WorkspaceMenuReply reply,
               std::optional<WorkspaceRoster> roster) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
-      !CanUseRoster(owner, *roster)) {
+      !CanUseRoster(owner, *roster) ||
+      (switch_request && !IsCurrentWorkspaceSwitchRequest(*switch_request))) {
     std::move(reply).Run(Failed("That workspace is unavailable."));
     return;
   }
@@ -167,8 +170,11 @@ void Activate(MenuOwner owner,
   }
   std::move(reply).Run(Success());
   auto window = owner.window;
-  owner.widget->Close();
-  if (window) {
+  if (auto widget = owner.widget) {
+    widget->Close();
+  }
+  if (window &&
+      (!switch_request || IsCurrentWorkspaceSwitchRequest(*switch_request))) {
     ActivateWorkspace(*window, std::move(*roster), std::move(id));
   }
 }
@@ -187,10 +193,10 @@ void FinishCreate(MenuOwner owner,
     return;
   }
   auto window = owner.window;
-  ReadWorkspaceMenu(
-      *window,
-      base::BindOnce(&Activate, std::move(owner), document, std::move(id),
-                     std::move(created.generation), std::move(reply)));
+  ReadWorkspaceMenu(*window,
+                    base::BindOnce(&Activate, std::move(owner), document,
+                                   std::move(id), std::move(created.generation),
+                                   std::nullopt, std::move(reply)));
 }
 
 void StartCreate(MenuOwner owner,
@@ -235,9 +241,9 @@ void FinishRestore(MenuOwner owner,
   }
   auto window = owner.window;
   ReadWorkspaceMenu(
-      *window,
-      base::BindOnce(&Activate, std::move(owner), document, std::move(id),
-                     std::move(expected_generation), std::move(reply)));
+      *window, base::BindOnce(&Activate, std::move(owner), document,
+                              std::move(id), std::move(expected_generation),
+                              std::nullopt, std::move(reply)));
 }
 
 void StartRestore(MenuOwner owner,
@@ -708,9 +714,11 @@ void InvokeMenu(MenuOwner owner,
       return;
     }
     auto window = owner.window;
-    ReadWorkspaceMenu(*window,
-                      base::BindOnce(&Activate, std::move(owner), document, *id,
-                                     std::string(), std::move(reply)));
+    const auto switch_request = BeginWorkspaceSwitchRequest();
+    ReadWorkspaceMenu(
+        *window,
+        base::BindOnce(&Activate, std::move(owner), document, *id,
+                       std::string(), switch_request, std::move(reply)));
     return;
   }
   if (*action == "share") {
