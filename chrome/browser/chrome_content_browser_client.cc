@@ -1024,20 +1024,12 @@ bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
 #endif
 #endif
 
-  const std::string path = chrome::MagicanAppPathForAlias(*url);
-  if (path.empty()) {
+  const GURL destination =
+      chrome::MagicanAppDestinationForAlias(*url, GetMagicanUiOrigin());
+  if (!destination.is_valid()) {
     return false;
   }
-
-  GURL::Replacements replacements;
-  replacements.SetPathStr(path);
-  if (url->has_query()) {
-    replacements.SetQueryStr(url->query());
-  }
-  if (url->has_ref()) {
-    replacements.SetRefStr(url->ref());
-  }
-  *url = GetMagicanUiOrigin().ReplaceComponents(replacements);
+  *url = destination;
   return true;
 }
 

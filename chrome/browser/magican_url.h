@@ -19,6 +19,9 @@ bool IsMagicanDesktopLink(const GURL& url);
 // remain on the source URL. Invalid aliases and desktop actions have no path.
 std::string MagicanAppPathForAlias(const GURL& url);
 
+// Resolves a public app alias against the configured UI origin.
+GURL MagicanAppDestinationForAlias(const GURL& url, const GURL& origin);
+
 // Returns the public URL of an app document or old alias. Other URLs are
 // returned verbatim. This is for display and browser-initiated app openers.
 GURL PublicMagicanAppUrl(const GURL& url);

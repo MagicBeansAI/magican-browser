@@ -8,7 +8,10 @@
 #include <string>
 #include <string_view>
 
+#include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican_url.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/window_open_disposition.h"
@@ -377,6 +380,38 @@ TEST(MagicanAppPathTest, KeptDropConversationIdIsADropRowNotASession) {
   EXPECT_EQ(chrome::KeptDropIdFromConversationId("xdrop:d1"), "");
   EXPECT_EQ(chrome::KeptDropIdFromConversationId(""), "");
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+TEST(MagicanAppPathTest, LegacyThreadAliasesOpenThePackagedChat) {
+  base::test::ScopedFeatureList features(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  const GURL preview("http://localhost:5173");
+
+  for (const char* alias :
+       {"magican://thread?thread=sample&session=one#note",
+        "magican://thread/?thread=sample&session=one#note",
+        "magican://side-panel/thread?thread=sample&session=one#note",
+        "magican://side-panel/thread/?thread=sample&session=one#note"}) {
+    const GURL url(alias);
+    EXPECT_EQ(chrome::MagicanAppDestinationForAlias(url, origin),
+              origin.Resolve("/chat?thread=sample&session=one#note"));
+    EXPECT_EQ(chrome::MagicanAppDestinationForAlias(url, preview).path(),
+              chrome::MagicanAppPathForAlias(url));
+  }
+  EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
+                GURL("magican://side-panel/threading"), origin),
+            origin.Resolve("/side-panel/threading"));
+}
+
+TEST(MagicanAppPathTest, DisabledFloorKeepsTheLegacyPanelAlias) {
+  base::test::ScopedFeatureList features;
+  features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  EXPECT_EQ(chrome::MagicanAppDestinationForAlias(
+                GURL("magican://side-panel/thread?session=one"), origin),
+            origin.Resolve("/side-panel/thread?session=one"));
+}
+#endif
 
 TEST(MagicanAppPathTest, KeptDropOpensTheFeedDeepLink) {
   // The same route as the web Back to the Drop link:
