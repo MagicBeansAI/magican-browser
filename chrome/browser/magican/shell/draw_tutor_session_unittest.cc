@@ -850,5 +850,46 @@ TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
   EXPECT_FALSE(session.active_wheel_loan().has_value());
 }
 
+TEST(DrawTutorSessionTest, LessonStepCallbackTracksOverlayLifetime) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  std::vector<std::optional<LessonStepTarget>> events;
+  {
+    DrawTutorSession session(&window, &engine);
+    session.SetLessonStepCallback(base::BindRepeating(
+        [](std::vector<std::optional<LessonStepTarget>>* log,
+           const std::optional<LessonStepTarget>& step) {
+          log->push_back(step);
+        },
+        &events));
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    ASSERT_EQ(1u, events.size());
+    ASSERT_TRUE(events.back().has_value());
+    EXPECT_EQ("exec-1", events.back()->execution_id);
+
+    auto moved = SampleStep();
+    moved.cursor_x = 160;
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(moved));
+    EXPECT_EQ(2u, events.size());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
+    ASSERT_EQ(3u, events.size());
+    EXPECT_FALSE(events.back().has_value());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    TutorStatus idle;
+    idle.status = "idle";
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(idle));
+    ASSERT_EQ(5u, events.size());
+    EXPECT_FALSE(events.back().has_value());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    EXPECT_EQ(6u, events.size());
+  }
+  ASSERT_EQ(7u, events.size());
+  EXPECT_FALSE(events.back().has_value());
+}
+
 }  // namespace
 }  // namespace magican::shell

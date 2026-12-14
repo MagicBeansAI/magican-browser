@@ -28,6 +28,17 @@ class LaneRegistry;
 
 namespace magican::wheel {
 
+// The active Tutor lesson on the page. Owner clicks on a tab owned by the
+// matching execution are recorded as redacted Tape rows (no coordinates,
+// page text, or screenshots).
+struct LessonTapeScope {
+  std::string execution_id;
+  std::string lesson_id;
+  std::string tab_revision;
+
+  bool operator==(const LessonTapeScope&) const = default;
+};
+
 // The native automation host's UI-sequence publisher. The registry owns
 // tab and run admission. The host reports the lifetime of the admitted tab
 // handle and its current primary document. A notification can run inside a
@@ -79,6 +90,16 @@ class WheelController final : public WheelStateProvider,
       std::string_view execution_id) const;
   bool HasUserHold(automation::TabKey tab) const;
   bool IsSignInHandoffTab(automation::TabKey tab) const;
+
+  using LessonClickCallback = base::RepeatingCallback<void(
+      const LessonTapeScope& scope,
+      const std::string& lane,
+      const std::string& request_id)>;
+  void SetLessonTapeScope(std::optional<LessonTapeScope> scope);
+  void SetLessonClickCallback(LessonClickCallback callback);
+  // Records one owner click on an owned tab of the scoped lesson execution,
+  // coalescing repeat clicks within 250 ms.
+  void NotifyLessonUserClick(automation::TabKey tab, base::TimeTicks now);
 
   base::CallbackListSubscription WatchWheel(automation::TabKey tab,
                                             WheelChanged callback) override;
@@ -155,6 +176,9 @@ class WheelController final : public WheelStateProvider,
   bool notifying_ = false;
   uint64_t run_epoch_ = 0;
   uint64_t revision_ = 0;
+  std::optional<LessonTapeScope> lesson_scope_;
+  LessonClickCallback lesson_click_callback_;
+  base::TimeTicks last_lesson_click_at_;
   base::WeakPtrFactory<WheelController> weak_factory_{this};
 };
 

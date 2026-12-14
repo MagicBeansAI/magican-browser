@@ -64,6 +64,7 @@ class TabManagement;
 
 namespace magican::wheel {
 class WheelController;
+struct LessonTapeScope;
 }  // namespace magican::wheel
 
 namespace magican::automation {
@@ -300,6 +301,9 @@ class BrowserAutomationHost : public AutomationHost,
                             std::string_view execution_id,
                             ExecutionControlAction action,
                             std::string_view request_id);
+  bool RecordLessonClick(const wheel::LessonTapeScope& scope,
+                         const std::string& lane,
+                         const std::string& request_id);
   std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,

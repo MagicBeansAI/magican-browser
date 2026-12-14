@@ -23,6 +23,7 @@ using automation::LaneRunStatus;
 using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
+constexpr auto kLessonClickInterval = base::Milliseconds(250);
 
 bool IsActiveExecution(LaneRunStatus status) {
   return status == LaneRunStatus::kRunning ||
@@ -267,6 +268,41 @@ std::optional<uint64_t> WheelController::TapeCaptureRevision(
 bool WheelController::HasUserHold(TabKey tab) const {
   auto entry = tabs_.find(tab);
   return entry != tabs_.end() && entry->second->user_hold;
+}
+
+void WheelController::SetLessonTapeScope(
+    std::optional<LessonTapeScope> scope) {
+  if (scope == lesson_scope_) {
+    return;
+  }
+  lesson_scope_ = std::move(scope);
+  last_lesson_click_at_ = base::TimeTicks();
+}
+
+void WheelController::SetLessonClickCallback(LessonClickCallback callback) {
+  lesson_click_callback_ = std::move(callback);
+}
+
+void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
+  if (!lesson_scope_ || lesson_click_callback_.is_null()) {
+    return;
+  }
+  const auto lane = registry_->LaneOf(tab);
+  if (!lane || !registry_->RunIsOpen(*lane) ||
+      !registry_->IsOwned(*lane, tab)) {
+    return;
+  }
+  const auto run = runs_.find(*lane);
+  if (run == runs_.end() || run->second.terminal ||
+      run->second.execution_id != lesson_scope_->execution_id ||
+      (last_lesson_click_at_ != base::TimeTicks() &&
+       now - last_lesson_click_at_ < kLessonClickInterval)) {
+    return;
+  }
+  last_lesson_click_at_ = now;
+  const std::string request_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  lesson_click_callback_.Run(*lesson_scope_, *lane, request_id);
 }
 
 bool WheelController::IsSignInHandoffTab(TabKey tab) const {

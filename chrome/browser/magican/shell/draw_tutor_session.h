@@ -269,6 +269,11 @@ class DrawTutorSession {
   using WheelLoanCallback =
       base::RepeatingCallback<void(const std::optional<WheelLoan>&)>;
   void SetWheelLoanCallback(WheelLoanCallback callback);
+  // Observes the active lesson step so the host can enable or disable
+  // redacted owner-click capture for the run's Tape.
+  using LessonStepCallback =
+      base::RepeatingCallback<void(const std::optional<LessonStepTarget>&)>;
+  void SetLessonStepCallback(LessonStepCallback callback);
   const std::optional<WheelLoan>& active_wheel_loan() const {
     return wheel_loan_;
   }
@@ -338,6 +343,7 @@ class DrawTutorSession {
   DrawPresentation Presentation() const;
   bool IsTracked(std::string_view execution_id) const;
   void SetWheelLoan(std::optional<WheelLoan> loan);
+  void NotifyLessonStep();
 
   const raw_ptr<DrawOverlayAcquisition> acquisition_;
   const raw_ptr<DrawTutorEngine> engine_;
@@ -350,6 +356,7 @@ class DrawTutorSession {
   std::optional<LessonStepTarget> lesson_step_;
   std::optional<WheelLoan> wheel_loan_;
   WheelLoanCallback wheel_loan_callback_;
+  LessonStepCallback lesson_step_callback_;
   std::vector<base::DictValue> pending_;
   std::vector<TrackedExecution> tracked_;
   std::string selected_execution_id_;

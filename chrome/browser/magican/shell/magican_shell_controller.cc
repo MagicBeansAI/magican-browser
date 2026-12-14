@@ -27,6 +27,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/automation/automation_service.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
@@ -37,6 +38,7 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/magican/shell/orb_session.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -717,6 +719,9 @@ void MagicanShellController::Start(Profile* profile) {
   auto* draw_engine = draw_engine_.get();
   draw_tutor_ = std::make_unique<DrawTutorSession>(draw_window, draw_engine);
   draw_tutor_->SetHudSession(hud_session_.get());
+  draw_tutor_->SetLessonStepCallback(base::BindRepeating(
+      &MagicanShellController::SyncLessonTapeScope,
+      weak_factory_.GetWeakPtr()));
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -1916,6 +1921,20 @@ void MagicanShellController::OpenInTab(const GURL& url) {
           : WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
+}
+
+void MagicanShellController::SyncLessonTapeScope(
+    const std::optional<LessonStepTarget>& step) {
+  auto* host = automation::GetBrowserAutomationHost();
+  if (!host || !host->wheel_controller()) {
+    return;
+  }
+  if (!step) {
+    host->wheel_controller()->SetLessonTapeScope(std::nullopt);
+    return;
+  }
+  host->wheel_controller()->SetLessonTapeScope(wheel::LessonTapeScope{
+      step->execution_id, step->lesson_id, step->tab_revision});
 }
 
 void AddComposerShortcutMapping(base::DictValue& mapping) {

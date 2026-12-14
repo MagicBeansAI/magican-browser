@@ -591,5 +591,56 @@ TEST_F(WheelControllerTest, OnlyTheExactLiveHandoffTabNeedsTheUser) {
   EXPECT_TRUE(controller_.AgentRevision(kOtherTab));
 }
 
+TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
+  OpenLane();
+  struct Click {
+    LessonTapeScope scope;
+    std::string lane;
+    std::string request_id;
+  };
+  std::vector<Click> clicks;
+  controller_.SetLessonClickCallback(base::BindRepeating(
+      [](std::vector<Click>* out, const LessonTapeScope& scope,
+         const std::string& lane, const std::string& request_id) {
+        out->push_back({scope, lane, request_id});
+      },
+      &clicks));
+
+  const base::TimeTicks start = task_environment_.NowTicks();
+  controller_.NotifyLessonUserClick(kTab, start);
+  EXPECT_TRUE(clicks.empty());
+
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{"execution", "lesson-1", "rev-7"});
+  controller_.NotifyLessonUserClick(kTab, start);
+  ASSERT_EQ(1u, clicks.size());
+  EXPECT_EQ("lane", clicks[0].lane);
+  EXPECT_EQ("lesson-1", clicks[0].scope.lesson_id);
+  EXPECT_EQ("rev-7", clicks[0].scope.tab_revision);
+  EXPECT_FALSE(clicks[0].request_id.empty());
+
+  // Repeat clicks inside the 250 ms window collapse to one frame.
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(100));
+  EXPECT_EQ(1u, clicks.size());
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(300));
+  ASSERT_EQ(2u, clicks.size());
+  EXPECT_NE(clicks[0].request_id, clicks[1].request_id);
+
+  // A new execution on the lane is not the scoped lesson.
+  Push("next-execution", LaneRunStatus::kRunning);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(600));
+  EXPECT_EQ(2u, clicks.size());
+
+  // Setting the new scope resets the throttle window.
+  controller_.SetLessonTapeScope(
+      LessonTapeScope{"next-execution", "lesson-1", "rev-7"});
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(600));
+  EXPECT_EQ(3u, clicks.size());
+
+  controller_.SetLessonTapeScope(std::nullopt);
+  controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(1000));
+  EXPECT_EQ(3u, clicks.size());
+}
+
 }  // namespace
 }  // namespace magican::wheel

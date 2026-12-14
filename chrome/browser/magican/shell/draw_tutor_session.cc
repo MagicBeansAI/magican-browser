@@ -258,6 +258,7 @@ DrawTutorSession::DrawTutorSession(DrawOverlayAcquisition* acquisition,
 
 DrawTutorSession::~DrawTutorSession() {
   SetWheelLoan(std::nullopt);
+  NotifyLessonStep();
   // Release only a window this session holds. A decline is not one.
   if (!window_acquired_) {
     return;
@@ -273,6 +274,16 @@ void DrawTutorSession::SetHudSession(HudSession* session) {
 
 void DrawTutorSession::SetWheelLoanCallback(WheelLoanCallback callback) {
   wheel_loan_callback_ = std::move(callback);
+}
+
+void DrawTutorSession::SetLessonStepCallback(LessonStepCallback callback) {
+  lesson_step_callback_ = std::move(callback);
+}
+
+void DrawTutorSession::NotifyLessonStep() {
+  if (lesson_step_callback_) {
+    lesson_step_callback_.Run(lesson_step_);
+  }
 }
 
 void DrawTutorSession::SetWheelLoan(std::optional<WheelLoan> loan) {
@@ -391,6 +402,7 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
     if (lesson_step_) {
       PushClearLessonShape(&pending_, *lesson_step_);
       lesson_step_.reset();
+      NotifyLessonStep();
     }
     SetWheelLoan(std::nullopt);
     if (window_acquired_) {
@@ -457,6 +469,7 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
                            .Set("anchor", RectValue(step.element_rect)));
   }
   lesson_step_ = std::move(step);
+  NotifyLessonStep();
   if (window_acquired_) {
     acquisition_->Update(Presentation());
   } else {
@@ -476,6 +489,7 @@ DrawTutorResult DrawTutorSession::ClearLessonStep(
   PushClearLessonShape(&pending_, *lesson_step_);
   lesson_step_.reset();
   SetWheelLoan(std::nullopt);
+  NotifyLessonStep();
   if (window_acquired_) {
     acquisition_->Update(Presentation());
   }
