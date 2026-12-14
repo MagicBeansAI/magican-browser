@@ -90,6 +90,7 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "chrome/browser/magican/shell/linux_portal_shortcut.h"
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
@@ -230,10 +231,14 @@ class PortalShortcutStateStore : public ui::GlobalAcceleratorListener::StateStor
 #endif
 
 ui::Accelerator HotkeyFromCommandLine() {
-  const std::string value =
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          kQuickHotkeySwitch);
+  const auto& command_line = *base::CommandLine::ForCurrentProcess();
+  const std::string value = command_line.GetSwitchValueASCII(kQuickHotkeySwitch);
   if (value.empty()) {
+#if BUILDFLAG(IS_LINUX)
+    if (command_line.HasSwitch(kQuickHotkeySwitch)) {
+      return ui::Accelerator();
+    }
+#endif
     if (chrome::features::IsMagicanComposerPanelEnabled()) {
       return ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN);
     }
@@ -331,16 +336,17 @@ class MagicanShellController::HotkeyRegistrar
       return;
     }
 #if BUILDFLAG(IS_LINUX)
-    const bool portal_chooses_chord =
-        !base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch);
+    const auto shortcut = ChooseLinuxPortalShortcut(
+        base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch),
+        !hotkey.IsEmpty());
     if (kind_ == Kind::kComposer &&
         listener->IsRegistrationHandledExternally() &&
-        (!hotkey.IsEmpty() || portal_chooses_chord)) {
+        shortcut != LinuxPortalShortcut::kUnavailable) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
       // Without an override, publish a command without a preferred trigger.
       // The desktop chooses the chord and owns permission for the shortcut.
-      if (!hotkey.IsEmpty()) {
+      if (shortcut == LinuxPortalShortcut::kExplicitTrigger) {
         command.set_accelerator(hotkey);
       }
       ui::CommandMap commands;
