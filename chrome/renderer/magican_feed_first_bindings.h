@@ -69,6 +69,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   bool EnsureStudioReplyRemote();
   void FocusStudioReply(gin::Arguments* arguments);
   void TransferStudioDraft(gin::Arguments* arguments);
+  void PickStudioPreviewElement(gin::Arguments* arguments);
   void AllowsSaved(gin::Arguments* arguments);
   void ClaimLaunch(gin::Arguments* arguments);
   void SignOut(bool logout, gin::Arguments* arguments);

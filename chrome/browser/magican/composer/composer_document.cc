@@ -57,6 +57,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
@@ -205,6 +206,11 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(content::RenderFrameHost&)> studio_reply_ready;
   base::RepeatingCallback<bool(content::RenderFrameHost&)> focus_studio_reply;
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               double,
+                               double,
+                               base::OnceCallback<void(bool)>)>
+      pick_studio_element;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                const std::string&,
                                const std::string&,
@@ -766,6 +772,10 @@ class ComposerDocument final
   bool StudioReplyReady(content::RenderFrameHost& source);
   bool StudioDraftOfferIsCurrent();
   bool FocusStudioReply(content::RenderFrameHost& source);
+  void PickStudioElement(content::RenderFrameHost& source,
+                         double x,
+                         double y,
+                         base::OnceCallback<void(bool)> reply);
   void BeginStudioDraft(content::RenderFrameHost& source,
                         const std::string& text,
                         const std::string& context_json,
@@ -959,6 +969,7 @@ class ComposerDocument final
     std::string token;
   };
   gfx::Rect studio_mode_anchor_;
+  std::optional<base::UnguessableToken> picked_preview_revision_;
   uint64_t recovery_epoch_ = 0;
   std::optional<RecoveryTicket> recovery_ticket_;
   // One registration per navigation ID accepted by this document service.
@@ -1284,6 +1295,17 @@ void ComposerDocument::SetClient(
           return document && document->FocusStudioReply(source);
         },
         weak_factory_.GetWeakPtr());
+    session->pick_studio_element = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, double x, double y,
+           base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          document->PickStudioElement(source, x, y, std::move(reply));
+        },
+        weak_factory_.GetWeakPtr());
     session->offer_studio_draft = base::BindRepeating(
         [](base::WeakPtr<ComposerDocument> document,
            content::RenderFrameHost& source, const std::string& text,
@@ -1399,6 +1421,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->studio_reply_ready.Reset();
     session->focus_studio_reply.Reset();
+    session->pick_studio_element.Reset();
     session->offer_studio_draft.Reset();
 #endif
     session->go_edit_menu.Reset();
@@ -1840,6 +1863,30 @@ void ComposerDocument::ReadPageContext(ReadPageContextCallback reply) {
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   auto authority = PanelContextAuthority();
+#if BUILDFLAG(IS_MAC)
+  if (auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+      frame && picked_preview_revision_ == tab_revision_ &&
+      StudioReplyReady(*frame)) {
+    auto pick = browser_ui::ReadVibeDevPickedElement(*frame);
+    const int tab_id = sessions::SessionTabHelper::IdForTab(source).id();
+    if (pick && tab_id > 0) {
+      const std::string frame_url = pick->frame_url;
+      auto snapshot = chrome::mojom::ThreadBindingSnapshot::New();
+      snapshot->url = frame_url;
+      snapshot->tab_id = tab_id;
+      std::move(reply).Run(mojom::ComposerPageContext::New(
+          tab_revision_.ToString(), std::move(snapshot), std::string(),
+          std::string(), std::vector<mojom::ComposerContextTabPtr>(),
+          mojom::ComposerPickedElement::New(frame_url, std::move(pick->tag),
+                                            std::move(pick->selector),
+                                            std::move(pick->text))));
+      return;
+    }
+    // The child can retire within the same Studio document. Let the usual
+    // page-context admission run when there is no longer an element to offer.
+    picked_preview_revision_.reset();
+  }
+#endif
   if (!session || !session->IsInteractive() || !source ||
       !MatchesPanelContextAuthority(authority) ||
       !CanSharePageContext(*source) || !CanCaptureThreadBinding(*source)) {
@@ -2392,7 +2439,8 @@ void ComposerDocument::FinishPageContext(
   const auto* og = metadata ? metadata->FindString("ogUrl") : nullptr;
   std::move(reply).Run(mojom::ComposerPageContext::New(
       std::move(revision), capture->snapshot()->Clone(),
-      canonical ? *canonical : "", og ? *og : "", std::move(other_tabs)));
+      canonical ? *canonical : "", og ? *og : "", std::move(other_tabs),
+      nullptr));
 }
 
 void ComposerDocument::GetState(GetStateCallback reply) {
@@ -2522,6 +2570,7 @@ void ComposerDocument::InvalidateContext() {
   tab_revision_ = base::UnguessableToken::Create();
 #if BUILDFLAG(IS_MAC)
   studio_mode_anchor_ = gfx::Rect();
+  picked_preview_revision_.reset();
   tape_run_.reset();
   ClearCommittedPreview();
 #endif
@@ -2704,6 +2753,39 @@ bool ComposerDocument::FocusStudioReply(content::RenderFrameHost& source) {
   }
   client_->OnFocusRequest(mojom::ComposerFocusReason::kSummon);
   return true;
+}
+
+void ComposerDocument::PickStudioElement(
+    content::RenderFrameHost& source,
+    double x,
+    double y,
+    base::OnceCallback<void(bool)> reply) {
+  if (!client_.is_bound() || !StudioReplyReady(source) ||
+      !source.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  picked_preview_revision_.reset();
+  browser_ui::PickVibeDevPreviewElement(
+      source, x, y,
+      base::BindOnce(
+          [](base::WeakPtr<ComposerDocument> self,
+             content::WeakDocumentPtr studio, base::UnguessableToken revision,
+             base::OnceCallback<void(bool)> reply, bool picked) {
+            auto* source = studio.AsRenderFrameHostIfValid();
+            if (!picked || !self || !source || !self->client_.is_bound() ||
+                self->tab_revision_ != revision ||
+                !self->StudioReplyReady(*source) ||
+                !browser_ui::ReadVibeDevPickedElement(*source)) {
+              std::move(reply).Run(false);
+              return;
+            }
+            self->picked_preview_revision_ = revision;
+            self->client_->OnPreviewElementPicked(revision.ToString());
+            std::move(reply).Run(true);
+          },
+          weak_factory_.GetWeakPtr(), source.GetWeakDocumentPtr(),
+          tab_revision_, std::move(reply)));
 }
 
 void ComposerDocument::BeginStudioDraft(content::RenderFrameHost& source,
@@ -4890,6 +4972,19 @@ class StudioReplyDocument final
       : DocumentService(frame, std::move(receiver), key) {}
 
  private:
+  void PickPreviewElement(double x,
+                          double y,
+                          PickPreviewElementCallback reply) override {
+    auto& source = render_frame_host();
+    auto* owner = StudioReplyOwner(source);
+    if (!owner || !owner->pick_studio_element) {
+      std::move(reply).Run(false);
+      return;
+    }
+    auto pick = owner->pick_studio_element;
+    pick.Run(source, x, y, std::move(reply));
+  }
+
   void Read(ReadCallback reply) override {
     auto& source = render_frame_host();
     auto* owner = StudioReplyOwner(source);

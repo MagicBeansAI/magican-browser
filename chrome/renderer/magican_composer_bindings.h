@@ -96,6 +96,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
                      const std::string& workspace,
                      int64_t expires_at_ms,
                      const std::string& context_json) override;
+  void OnPreviewElementPicked(const std::string& tab_revision) override;
 
   void Reset();
   void Probe();
