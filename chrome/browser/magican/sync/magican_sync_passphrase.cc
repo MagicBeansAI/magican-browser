@@ -35,7 +35,8 @@ namespace {
 const char kGlueKey[] = "magican.sync.passphrase_glue";
 
 // The types the user left on. History also needs explicit opt-in and both
-// encrypted types in the active Nigori policy.
+// encrypted types in the active Nigori policy; Passwords needs the explicit
+// Passwords sync pref (design profile.html §5).
 syncer::UserSelectableTypeSet EnabledUserTypes(
     const PrefService& prefs,
     const syncer::SyncUserSettings& settings) {
@@ -70,6 +71,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     pref_registrar_.Add(
         syncer::prefs::kMagicanSyncHistory,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
+        syncer::prefs::kSyncPasswords,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();
   }

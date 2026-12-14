@@ -1142,6 +1142,7 @@ void FinishState(base::WeakPtr<Profile> profile,
           .Set("tabs", prefs.GetBoolean(magican::sync::kSyncTabsPref))
           .Set("preferences",
                prefs.GetBoolean(magican::sync::kSyncPreferencesPref))
+          .Set("passwords", prefs.GetBoolean(syncer::prefs::kSyncPasswords))
           .Set("status", state)
           .Set("message", status.message)
           .Set("role", role)

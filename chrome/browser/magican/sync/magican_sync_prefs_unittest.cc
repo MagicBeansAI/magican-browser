@@ -58,6 +58,21 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
 }
 
+TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsSyncPref) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // Registered by SyncPrefs::RegisterProfilePrefs in the browser; registered
+  // here by hand like kMagicanSyncHistory above.
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kSyncPasswords, false);
+  // Default off: a join stages no website logins (design profile.html §5).
+  EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
+                   .Has(syncer::UserSelectableType::kPasswords));
+
+  prefs.SetBoolean(syncer::prefs::kSyncPasswords, true);
+  EXPECT_TRUE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
+                  .Has(syncer::UserSelectableType::kPasswords));
+}
+
 TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   std::set<std::string> admitted;
   sync_preferences::TestingPrefServiceSyncable prefs;
@@ -70,6 +85,7 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   magican::theme::RegisterProfilePrefs(prefs.registry());
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
                                         false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kSyncPasswords, false);
   prefs.registry()->SetSyncableRegistrationCallback({});
 
   // Theme, Look, and motion are admitted to preference sync; Magican's own
