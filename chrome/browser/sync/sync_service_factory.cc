@@ -455,6 +455,7 @@ std::unique_ptr<KeyedService> BuildSyncService(
   init_params.os_crypt_async = g_browser_process->os_crypt_async();
 
   bool local_sync_backend_enabled = false;
+  bool magican_sync_enabled = false;
   // Only check the local sync backend pref on the supported platforms of
   // Windows, Mac and Linux.
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -470,7 +471,6 @@ std::unique_ptr<KeyedService> BuildSyncService(
   // instead of the LoopbackServer file (design-C1arch-profile-sync.md §4).
   // On only when local sync is on and the profile names a sync profile and a
   // route; the decision holds for this run (toggling needs a relaunch).
-  bool magican_sync_enabled = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (local_sync_backend_enabled) {
     init_params.create_magican_sync_transport =
