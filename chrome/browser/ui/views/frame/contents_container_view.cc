@@ -395,19 +395,21 @@ class MagicanPageMarksView : public views::View,
   void OnVisibilityChanged(content::Visibility visibility) override {
     if (visibility != content::Visibility::VISIBLE) {
       human_monitor_.reset();
-      ClearPeerPointer();
       retiring_agent_.reset();
     } else {
       RefreshHumanMonitor();
+    }
+    if (visibility != content::Visibility::VISIBLE) {
+      ClearPeerPointer();
+      return;
     }
     SchedulePaint();
   }
 
   void WebContentsDestroyed() override {
-    ClearPeerPointer();
     human_monitor_.reset();
     retiring_agent_.reset();
-    SchedulePaint();
+    ClearPeerPointer();
   }
 
   void OnEvent(const ui::Event& event) override { SchedulePaint(); }
