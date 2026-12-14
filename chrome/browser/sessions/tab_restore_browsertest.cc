@@ -1425,6 +1425,80 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest, ReopenClosedWorkspaceWindow) {
   EXPECT_EQ("personal", identity->sign_in_set_id);
   EXPECT_EQ("2026-12-14T00:00:00Z", identity->generation);
 }
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
+                       ReopenGroupedWorkspaceTabLeavesOtherTabsInPlace) {
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+  auto* source_state = BrowserInitState::From(source);
+  ASSERT_TRUE(source_state);
+  ASSERT_TRUE(source_state->RestoreImportedMagicanWorkspace(
+      {.principal = "owner",
+       .workspace_id = "review",
+       .sign_in_set_id = "personal",
+       .generation = "current"}));
+  const auto identity = source_state->magican_workspace_restore_identity();
+  ASSERT_TRUE(identity);
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  for (const char* path : {"/title1.html", "/title2.html"}) {
+    ui_test_utils::NavigateToURLWithDisposition(
+        source, embedded_test_server()->GetURL(path),
+        WindowOpenDisposition::kNewForegroundTab,
+        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
+  }
+  auto* strip = source->GetTabStripModel();
+  ASSERT_GE(strip->count(), 2);
+  const int last = strip->count() - 1;
+  const auto group = strip->AddToNewGroup({last - 1, last});
+  auto* group_service = tab_groups::TabGroupSyncServiceFactory::GetForProfile(
+      source->GetProfile());
+  ASSERT_TRUE(group_service);
+  const auto saved_group = group_service->GetGroup(group);
+  ASSERT_TRUE(saved_group);
+
+  content::WebContentsDestroyedWatcher closed(strip->GetWebContentsAt(last));
+  strip->CloseWebContentsAt(last, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  closed.Wait();
+  const int source_count = strip->count();
+
+  auto* service =
+      TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+  ASSERT_FALSE(service->entries().empty());
+  const auto& entry = service->entries().front();
+  ASSERT_EQ(sessions::tab_restore::TAB, entry->type);
+  const auto& tab = static_cast<const sessions::tab_restore::Tab&>(*entry);
+  ASSERT_EQ(tab.saved_group_id, saved_group->saved_guid());
+  auto* personal_tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(personal_tab);
+  const auto personal_weak = personal_tab->GetWeakPtr();
+
+  ui_test_utils::BrowserCreatedObserver created;
+  const auto restored =
+      service->RestoreEntryById(BrowserLiveTabContext::From(browser()),
+                                entry->id, WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(restored);
+  ASSERT_EQ(1u, restored->size());
+  auto* reopened = created.Wait();
+  ASSERT_TRUE(reopened);
+  ASSERT_NE(reopened, source);
+  ASSERT_NE(reopened, browser());
+  const auto* state = BrowserInitState::From(reopened);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_identity(), identity);
+  EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  EXPECT_EQ(source_count, strip->count());
+  EXPECT_EQ(group, strip->GetTabGroupForTab(last - 1));
+  ASSERT_EQ(1, reopened->GetTabStripModel()->count());
+  EXPECT_FALSE(reopened->GetTabStripModel()->GetTabGroupForTab(0));
+  ASSERT_TRUE(personal_weak);
+  EXPECT_EQ(personal_weak.get(),
+            browser()->GetTabStripModel()->GetActiveWebContents());
+}
+
 #endif  // BUILDFLAG(IS_MAC)
 
 // Verifies that active tab index is the same as before closing.

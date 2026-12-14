@@ -1608,7 +1608,10 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     }
   }
 
-  if (!is_restoring_group_or_window && !tab.group.has_value()) {
+  // An individual grouped tab can use scoped custody too. Grouped splits
+  // need a single decision across both halves before either is restored.
+  if (!is_restoring_group_or_window &&
+      (!tab.group.has_value() || !tab.split_id.has_value())) {
     auto* candidate =
         disposition == WindowOpenDisposition::kNewWindow ? nullptr : context;
     if (auto* scoped =

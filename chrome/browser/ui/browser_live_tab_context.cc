@@ -437,6 +437,28 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
     group_id = std::nullopt;
   }
   std::optional<base::Uuid> saved_group_id = tab.saved_group_id;
+#if BUILDFLAG(IS_MAC)
+  const bool scoped_group_restore =
+      group_id && !is_restoring_group_or_window && !tab.split_id &&
+      (tab.extra_data.contains(BrowserInitState::kMagicanWorkspaceKey) ||
+       tab.extra_data.contains(
+           BrowserInitState::kMagicanWorkspaceRestoreReferenceKey));
+  if (scoped_group_restore) {
+    // The selected Workspace window may join a group already open there.
+    // Opening or moving a saved group would import other tabs on the
+    // strength of this one tab's historical Workspace reference.
+    if (saved_group_id) {
+      group_id = GetGroupIdForSavedGroup(*saved_group_id);
+    }
+    const auto* model = tab_strip_model_->group_model();
+    if (!group_id || !model || !model->ContainsTabGroup(*group_id)) {
+      group_id.reset();
+      saved_group_id.reset();
+    }
+  }
+#else
+  constexpr bool scoped_group_restore = false;
+#endif
   content::WebContents* web_contents = nullptr;
 
   BrowserWindowInterface* const browser = &*browser_;
@@ -446,7 +468,12 @@ sessions::LiveTab* BrowserLiveTabContext::AddRestoredTab(
   const bool group_deleted_from_model =
       group_id.has_value() && saved_group_id.has_value() &&
       !tab_group_service->GetGroup(saved_group_id.value()).has_value();
-  if (is_normal_tab || is_grouped_tab_unsaved || group_deleted_from_model) {
+  if (is_normal_tab || is_grouped_tab_unsaved || group_deleted_from_model ||
+      scoped_group_restore) {
+    if (scoped_group_restore && group_id && saved_group_id) {
+      tab_index = GetInsertionIndexInGroup(*tab_strip_model_, group_id,
+                                           tab.index_in_group);
+    }
     // Add the tab to the browser.
     web_contents = chrome::AddRestoredTab(
         browser, tab.navigations, tab_index, tab.normalized_navigation_index(),
@@ -663,14 +690,16 @@ sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
     Profile* profile,
     sessions::LiveTabContext* candidate,
     const sessions::tab_restore::Tab& tab) {
-  auto hint_entry = tab.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
-  if (hint_entry == tab.extra_data.end()) {
+  const auto hint_entry =
+      tab.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+  const auto reference = tab.extra_data.find(
+      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+  if (hint_entry == tab.extra_data.end() && reference == tab.extra_data.end()) {
     return nullptr;
   }
 
-  const auto& hint = hint_entry->second;
-  const auto reference = tab.extra_data.find(
-      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+  const std::string hint =
+      hint_entry == tab.extra_data.end() ? std::string() : hint_entry->second;
   const bool personal = hint.empty() && reference == tab.extra_data.end();
   auto* candidate_browser =
       candidate ? GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
