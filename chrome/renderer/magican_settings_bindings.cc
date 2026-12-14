@@ -171,7 +171,8 @@ constexpr char kCreateBridge[] = R"js(
           },
           async currentDevice() {
             const reply = await invoke('workspaceSyncCurrentSet', {});
-            return reply.ok ? reply.currentDevice ?? null : null;
+            if (!reply.ok) throw new Error(reply.error);
+            return reply.currentDevice ?? null;
           },
           async status(set) {
             const reply = await invoke('workspaceSyncStatus', {set});
