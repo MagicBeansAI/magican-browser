@@ -1135,10 +1135,82 @@ IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, NewDriverEndsTheDraw) {
   tab_view_->SetDataForTesting(data);
   EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 
-  // The finished tab's last driver clearing is its next edge into Done.
+  // The finish already spent its edge into Done, so the driver clearing
+  // paints Done settled instead of replaying the draw.
+  data.wheel_driver.reset();
+  tab_view_->SetDataForTesting(data);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+}
+
+// A finish that arrives while a driver owns the chip draws at the driver's
+// clearing, its first edge into Done, and only there. Steps stay synchronous
+// so no posted tab data update replaces the test's driver.
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, DriverClearSpendsTheFinishOnce) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  tabs::TabData data = tab_view_->data();
+  data.wheel_driver = magican::wheel::WheelDriver::kMagican;
+  tab_view_->SetDataForTesting(data);
+
+  // The run finishes while Magican still drives: not Done yet.
+  tab->MarkMagicanRunFinished(false, "exec-1");
+  tab->MarkMagicanRunFinished(true, "exec-1");
+  ASSERT_TRUE(chip()->driver().has_value());
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The last driver clearing is the finish's first edge into Done: it draws.
   data.wheel_driver.reset();
   tab_view_->SetDataForTesting(data);
   EXPECT_TRUE(chip()->IsDrawingDoneForTesting());
+
+  // A driver reattaching ends the draw. Its clearing is not a new finish.
+  data.wheel_driver = magican::wheel::WheelDriver::kYou;
+  tab_view_->SetDataForTesting(data);
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+  data.wheel_driver.reset();
+  tab_view_->SetDataForTesting(data);
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // The same run re-finished while a driver owns the chip stays settled,
+  // at the finish and at the driver's clearing.
+  data.wheel_driver = magican::wheel::WheelDriver::kMagican;
+  tab_view_->SetDataForTesting(data);
+  tab->MarkMagicanRunFinished(false, "exec-1");
+  EXPECT_FALSE(tab->IsMagicanTabFinished());
+  tab->MarkMagicanRunFinished(true, "exec-1");
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+  data.wheel_driver.reset();
+  tab_view_->SetDataForTesting(data);
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+}
+
+// A finish whose first edge into Done paints settled (the tab cannot be
+// seen) is spent too: a later driver attaching and clearing does not draw.
+IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest,
+                       SettledFinishIsNotReplayedByDriverClear) {
+  SetMotion("full");
+  tabs::TabInterface* tab = InsertMagicanTab(ADD_NONE);
+  ASSERT_TRUE(tab_view_);
+  const gfx::Rect bounds = tab_view_->bounds();
+  ASSERT_NO_FATAL_FAILURE(ClipOutOfStrip());
+  tab->MarkMagicanRunFinished(true, "exec-1");
+  EXPECT_TRUE(tab->IsMagicanTabFinished());
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
+
+  // Back in view, a driver attaches and clears.
+  tab_view_->SetBoundsRect(bounds);
+  ASSERT_FALSE(tab_view_->GetVisibleBounds().IsEmpty());
+  tabs::TabData data = tab_view_->data();
+  data.wheel_driver = magican::wheel::WheelDriver::kYou;
+  tab_view_->SetDataForTesting(data);
+  data.wheel_driver.reset();
+  tab_view_->SetDataForTesting(data);
+  EXPECT_FALSE(chip()->IsDrawingDoneForTesting());
 }
 
 IN_PROC_BROWSER_TEST_F(TabViewRunFinishedTest, ClippedTabDoesNotDraw) {

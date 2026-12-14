@@ -26,6 +26,14 @@ that arrives Done on restore has no id and paints settled. `executionId` alone
 is the identity: a native window is bound to one profile and Workspace, and
 each `executionId` belongs to one task. No contract field was added.
 
+A live finish of a new run is pending until the tab's first edge into Done.
+That edge is the finish itself, or the last driver clearing when a driver
+still owns the chip. The edge spends the finish even when it paints settled
+(the tab cannot be seen, or Still). Later edges never draw for that run: a
+driver attaching and clearing again, or the same run re-finishing while a
+driver owns the chip. A finish seeded when a tab view attaches counts as
+settled.
+
 ### Peer pointers
 
 An admitted peer pointer and its name reveal on the same Wheel handoff beat,

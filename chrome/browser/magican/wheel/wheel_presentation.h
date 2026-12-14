@@ -127,7 +127,10 @@ class TabTrayButton : public views::LabelButton {
 // carry that run's executionId (TabInterface::MarkMagicanRunFinished), and it
 // plays once per executionId. A Done with no id paints settled, as does a
 // second finish of a run it already played or settled for. A late, unrelated
-// or earlier run's completion never makes the tab Done.
+// or earlier run's completion never makes the tab Done. The finish may draw
+// only at its first edge into Done, from the finish itself or from the last
+// driver clearing after it. That edge spends it even when it paints settled,
+// so a driver attaching and clearing again later paints Done settled.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -289,9 +292,10 @@ class WheelChipView : public views::View,
   // Finished with nobody driving: the ring paints Done.
   bool IsDone() const { return finished_ && !driver_; }
 
-  // Starts the Run finished draw on a seen edge into Done, or ends it when
-  // the tab is no longer Done.
-  void UpdateDoneDraw(bool was_done, bool animate);
+  // On the first edge into Done after a live finish of a new run, spends
+  // that finish and starts the Run finished draw if it can be seen. Ends the
+  // draw when the tab is no longer Done.
+  void UpdateDoneDraw(bool was_done);
 
   // The eased progress of the Run finished phase that runs from `start` to
   // `end` of the draw (fractions of it). 1 when nothing is drawing.
@@ -334,11 +338,12 @@ class WheelChipView : public views::View,
 
   // From the host's last SetFinished(). False until the host seeds it.
   bool finished_ = false;
-  // Whether the current finish named its run, so a later edge into Done (the
-  // last driver clearing) may draw.
-  bool finish_has_run_ = false;
-  // The run whose finish this chip last drew or settled. Its next finish is a
-  // repeat and paints settled.
+  // The run of a live, identified finish that has not yet reached Done (a
+  // driver may still own the chip). One-shot: the first edge into Done moves
+  // it to `drawn_execution_id_`, whether that edge draws or paints settled.
+  std::string pending_execution_id_;
+  // The run whose finish this chip last drew, settled or was seeded with. Its
+  // next finish is a repeat and paints settled.
   std::string drawn_execution_id_;
   // The Run finished draw: the ring closes, then the check draws. It shares
   // the handoff clock.

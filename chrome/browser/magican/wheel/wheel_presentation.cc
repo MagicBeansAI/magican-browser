@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
@@ -480,9 +481,9 @@ void WheelChipView::SetDriver(std::optional<WheelDriver> driver) {
     handover_.SetDuration(duration);
     handover_.Start();
   }
-  // A finished tab's last driver clearing is its edge into Done, when the
-  // finish named its run. A new driver ends the draw.
-  UpdateDoneDraw(was_done, /*animate=*/finish_has_run_);
+  // A finished tab's last driver clearing is its edge into Done. It draws
+  // only if no earlier edge spent the finish. A new driver ends the draw.
+  UpdateDoneDraw(was_done);
   UpdateHalo();
   RepaintHost();
 }
@@ -496,25 +497,41 @@ void WheelChipView::SetFinished(bool finished,
   const bool was_done = IsDone();
   finished_ = finished;
   // Once per run: a finish with no id, or a repeat of the run this chip
-  // already drew or settled, paints Done settled.
-  finish_has_run_ = finished && !execution_id.empty();
-  const bool new_run = finish_has_run_ && execution_id != drawn_execution_id_;
-  if (new_run) {
-    drawn_execution_id_ = std::string(execution_id);
+  // already drew or settled, paints Done settled. A live finish of a new run
+  // may draw at its first edge into Done. A seeded one counts as settled.
+  pending_execution_id_.clear();
+  if (finished && !execution_id.empty() &&
+      execution_id != drawn_execution_id_) {
+    if (animate) {
+      pending_execution_id_ = std::string(execution_id);
+    } else {
+      drawn_execution_id_ = std::string(execution_id);
+    }
   }
-  UpdateDoneDraw(was_done, animate && new_run);
+  UpdateDoneDraw(was_done);
   RepaintHost();
 }
 
-void WheelChipView::UpdateDoneDraw(bool was_done, bool animate) {
+void WheelChipView::UpdateDoneDraw(bool was_done) {
   if (!IsDone()) {
     // Stop() reports a cancel, which does not repaint; the callers do.
     done_draw_.Stop();
     return;
   }
+  if (was_done) {
+    return;
+  }
+  // The first edge into Done spends the pending finish, whether it draws or
+  // paints settled. A later edge (a driver attaching and clearing again)
+  // finds nothing pending and paints settled.
+  const bool may_draw = !pending_execution_id_.empty();
+  if (may_draw) {
+    drawn_execution_id_ = std::move(pending_execution_id_);
+    pending_execution_id_.clear();
+  }
   const base::TimeDelta duration = HandoffDuration();
-  // Once per edge, only where it can be seen, and never for Still.
-  if (was_done || !animate || !duration.is_positive() || !CanDrawDone()) {
+  // Only where it can be seen, and never for Still.
+  if (!may_draw || !duration.is_positive() || !CanDrawDone()) {
     return;
   }
   done_draw_.SetDuration(duration);
