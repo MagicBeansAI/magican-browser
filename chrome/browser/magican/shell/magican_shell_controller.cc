@@ -310,16 +310,20 @@ MagicanShellController* GetShellController() {
 class MagicanShellController::HotkeyRegistrar
     : public ui::GlobalAcceleratorListener::Observer {
  public:
+  enum class Kind { kComposer, kVoiceNote };
+
   HotkeyRegistrar(MagicanShellController* controller,
-                  const ui::Accelerator& hotkey)
-      : controller_(controller) {
+                  const ui::Accelerator& hotkey,
+                  Kind kind = Kind::kComposer)
+      : controller_(controller), kind_(kind) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
     if (!listener || hotkey.IsEmpty()) {
       return;
     }
 #if BUILDFLAG(IS_LINUX)
-    if (listener->IsRegistrationHandledExternally()) {
+    if (kind_ == Kind::kComposer &&
+        listener->IsRegistrationHandledExternally()) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
       command.set_accelerator(hotkey);
@@ -370,6 +374,10 @@ class MagicanShellController::HotkeyRegistrar
   // ui::GlobalAcceleratorListener::Observer:
   void OnKeyPressed(const ui::Accelerator& accelerator) override {
 #if BUILDFLAG(IS_MAC)
+    if (kind_ == Kind::kVoiceNote) {
+      controller_->OnVoiceNoteChord();
+      return;
+    }
     if (controller_->quick_box_ &&
         controller_->quick_box_->IsComposerAvailable()) {
       if (!pressed_) {

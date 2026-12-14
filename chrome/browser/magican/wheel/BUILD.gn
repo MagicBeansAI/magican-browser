@@ -46,6 +46,7 @@ source_set("presentation") {
     "//ui/gfx",
     "//ui/gfx/animation",
     "//ui/gfx/geometry",
+    "//components/prefs",
     "//components/tabs:public",
     "//ui/views",
   ]
