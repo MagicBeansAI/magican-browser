@@ -234,7 +234,7 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest, PopupHasNoPanelOpener) {
       [&] { return coordinator->web_contents() != nullptr; }));
   auto* panel = coordinator->web_contents();
   ASSERT_TRUE(content::WaitForLoadStop(panel));
-  ASSERT_EQ("/thread", panel->GetLastCommittedURL().path());
+  ASSERT_EQ("/side-panel/thread", panel->GetLastCommittedURL().path());
 
   ui_test_utils::TabAddedWaiter popup_waiter(browser());
   const GURL popup_url = embedded_test_server()->GetURL("/popup");

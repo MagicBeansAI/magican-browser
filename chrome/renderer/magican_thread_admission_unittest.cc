@@ -15,14 +15,17 @@ namespace {
 
 TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadDocument) {
   EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/thread")));
+      GURL("chrome-untrusted://magican-app/side-panel/thread")));
   EXPECT_TRUE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/thread?session=1")));
+      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
 }
 
 TEST(MagicanThreadAdmissionTest, AdmitsAnHttpThreadDocument) {
-  EXPECT_TRUE(IsAdmittedThreadDocument(GURL("https://example.com/thread")));
-  EXPECT_TRUE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
+  EXPECT_TRUE(
+      IsAdmittedThreadDocument(GURL("https://example.com/side-panel/thread")));
+  EXPECT_TRUE(IsAdmittedThreadDocument(
+      GURL("http://127.0.0.1:3002/side-panel/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(GURL("http://127.0.0.1:3002/thread")));
 }
 
 TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
@@ -31,13 +34,15 @@ TEST(MagicanThreadAdmissionTest, RefusesOtherChromeUntrustedPages) {
   EXPECT_FALSE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/thread/")));
+      GURL("chrome-untrusted://magican-app/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app/thread/extra")));
+      GURL("chrome-untrusted://magican-app/side-panel/thread/")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://other-host/thread")));
+      GURL("chrome-untrusted://magican-app/side-panel/thread/extra")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://magican-app:443/thread")));
+      GURL("chrome-untrusted://other-host/side-panel/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app:443/side-panel/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(GURL("magican://thread")));
 }
 
@@ -45,9 +50,9 @@ TEST(MagicanThreadAdmissionTest, RefusesUserinfo) {
   [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
       chrome_untrusted_authority;
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("chrome-untrusted://user@magican-app/thread")));
+      GURL("chrome-untrusted://user@magican-app/side-panel/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(
-      GURL("https://user:pass@example.com/thread")));
+      GURL("https://user:pass@example.com/side-panel/thread")));
   EXPECT_FALSE(IsAdmittedThreadDocument(GURL()));
 }
 

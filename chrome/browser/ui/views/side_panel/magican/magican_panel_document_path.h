@@ -7,12 +7,15 @@
 
 #include <string_view>
 
+#include "chrome/common/magican_ui_origin.h"
+
 namespace magican {
 
 inline constexpr std::string_view kMagicanSidePanelPath = "/side-panel";
-inline constexpr std::string_view kMagicanThreadPath = "/thread";
+inline constexpr std::string_view kMagicanThreadPath =
+    chrome::kMagicanLegacyThreadDocumentPath;
 
-// The panel document is /thread when thread binding is enabled.
+// Only a panel that needs the legacy binding uses the private document.
 inline constexpr std::string_view MagicanPanelDocumentPath(
     bool thread_binding_enabled) {
   return thread_binding_enabled ? kMagicanThreadPath : kMagicanSidePanelPath;

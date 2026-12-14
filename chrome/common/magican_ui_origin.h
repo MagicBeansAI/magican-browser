@@ -21,6 +21,7 @@ inline constexpr char kMagicianEngineOrigin[] = "http://127.0.0.1:3002";
 inline constexpr char kPackagedMagicanUiHost[] = "magican-app";
 inline constexpr char kPackagedMagicanUiOrigin[] =
     "chrome-untrusted://magican-app";
+inline constexpr char kMagicanLegacyThreadDocumentPath[] = "/side-panel/thread";
 
 inline bool IsPackagedMagicanUiUrl(const GURL& url) {
   return url.is_valid() && url.SchemeIs("chrome-untrusted") &&

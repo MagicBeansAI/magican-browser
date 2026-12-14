@@ -96,7 +96,7 @@ namespace {
 constexpr char kSidePanelPath[] = "/side-panel";
 constexpr char kOfflineUiHost[] = "magican-offline";
 constexpr char kEmptyTabFragment[] = "tab=";
-constexpr char kThreadPath[] = "/thread";
+constexpr std::string_view kThreadPath = magican::kMagicanThreadPath;
 
 bool IsLeftLoomFocusRef(std::string_view ref) {
   return ref == "focus-left-loom" || ref == "focus-left-loom-again";
@@ -107,7 +107,6 @@ bool IsRightPanelLoom(const GURL& url) {
 }
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
-static_assert(magican::kMagicanThreadPath == std::string_view(kThreadPath));
 
 bool ThreadBindingEnabled() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -342,8 +341,10 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
     const GURL& ui_origin,
     const GURL& url,
     bool allow_offline_ui) {
-  if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
-      (url.path() == kThreadPath || url.path() == "/thread/")) {
+  const std::string_view path = url.path();
+  if (path == "/thread" || path == "/thread/" ||
+      (chrome::PackagedMagicanFloorOwnsChat(ui_origin) &&
+       (path == kThreadPath || path == "/side-panel/thread/"))) {
     return false;
   }
   if (chrome::PackagedMagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
