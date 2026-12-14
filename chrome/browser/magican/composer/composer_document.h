@@ -183,6 +183,13 @@ void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
                                 base::RepeatingCallback<bool()> capture_current,
                                 base::OnceCallback<void(bool)> reply);
 void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
+// AU1.shell.SC15: hand a validated purpose group's Ask to this window's
+// Composer floor as one reviewed draft. The membership was revalidated
+// against the live window before this call. Never submits a run.
+void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
+                             const std::string& text,
+                             mojom::ComposerMode mode,
+                             base::OnceCallback<void(bool)> reply);
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,

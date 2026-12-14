@@ -42,6 +42,7 @@ source_set("purposes") {
     "//components/tab_groups",
     "//components/tabs:public",
     "//content/public/browser",
+    "//crypto",
     "//ui/base",
     "//url",
   ]

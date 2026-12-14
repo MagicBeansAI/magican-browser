@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
@@ -66,6 +67,11 @@ class TabOverviewHost : public views::WidgetDelegate,
   void ApplyRest(int32_t session_id);
   bool ApplyFocus(int32_t session_id);
   void ApplyConfirmLoose();
+  // The group-wide Ask (AU1.shell.SC15): consume the one-time ticket,
+  // revalidate the recorded membership against this window's live tabs and
+  // each tab's AI admission, then stage one reviewed Composer draft.
+  void ApplyAskAcross(std::string_view ticket);
+  void OnAskAcrossDraftReply(bool delivered);
 #if BUILDFLAG(IS_MAC)
   // The filing job can outlive the window. Look it up by session again.
   static void PublishOverviewIfOpen(SessionID session);

@@ -312,6 +312,12 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(helpers::ScreenAction)> offer_screen_ask;
 #endif
+  // The group-wide Ask has no single source tab: its source is a validated
+  // purpose group, admitted as browser chrome like the omnibox draft.
+  base::RepeatingCallback<void(std::string,
+                               mojom::ComposerMode,
+                               base::OnceCallback<void(bool)>)>
+      offer_ask_across_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -844,6 +850,9 @@ class ComposerDocument final
                          std::string text,
                          mojom::ComposerMode mode,
                          base::OnceCallback<void(bool)> reply);
+  void BeginAskAcrossDraft(std::string text,
+                           mojom::ComposerMode mode,
+                           base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -1721,6 +1730,8 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
 #endif
+    session->offer_ask_across_draft = base::BindRepeating(
+        &ComposerDocument::BeginAskAcrossDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->open_run_bar = base::BindRepeating(&ComposerDocument::OpenRunBar,
@@ -1895,6 +1906,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->offer_screen_ask.Reset();
 #endif
+    session->offer_ask_across_draft.Reset();
     session->request_mode.Reset();
     session->open_run_bar.Reset();
     session->focus_hosted_start.Reset();
@@ -4264,6 +4276,30 @@ void ComposerDocument::BeginOmniboxDraft(
                          /*browser_chrome_draft=*/true);
 }
 
+void ComposerDocument::BeginAskAcrossDraft(
+    std::string text,
+    mojom::ComposerMode mode,
+    base::OnceCallback<void(bool)> reply) {
+  // The group-wide Ask (AU1.shell.SC15) stages a reviewed draft like the
+  // omnibox lane (DL34), but its source is a validated purpose group, not one
+  // tab: the window's active tab is only the admission anchor, never claimed
+  // as context.
+  content::WebContents* active_tab = ActiveTab();
+  content::RenderFrameHost* frame =
+      active_tab ? active_tab->GetPrimaryMainFrame() : nullptr;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      !frame || (mode != mojom::ComposerMode::kGo &&
+                 mode != mojom::ComposerMode::kDo &&
+                 mode != mojom::ComposerMode::kTeach)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(*frame, std::string(), std::string(),
+                         FeedStarter{mode, std::move(text)},
+                         /*blank_starter=*/false, std::move(reply),
+                         /*browser_chrome_draft=*/true);
+}
+
 void ComposerDocument::BeginCapturedAsk(
     content::WebContents& source,
     uint64_t capture_request,
@@ -6613,6 +6649,27 @@ void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window) {
       owner->second->revalidate_meeting_quick_chat) {
     owner->second->revalidate_meeting_quick_chat.Run();
   }
+}
+
+void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
+                             const std::string& text,
+                             mojom::ComposerMode mode,
+                             base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kGo && mode != mojom::ComposerMode::kDo &&
+       mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_ask_across_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_ask_across_draft.Run(text, mode, std::move(reply));
 }
 
 void OpenFeedQuickStart(content::RenderFrameHost& source,
