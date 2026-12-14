@@ -38,6 +38,7 @@
 #include "chrome/browser/importer/profile_writer.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/browser/profiles/delete_profile_helper.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -72,6 +73,7 @@
 namespace magican {
 namespace {
 
+using startup::MappedSignInProfile;
 using startup::WorkspaceRoster;
 using startup::WorkspaceRow;
 
@@ -358,25 +360,6 @@ BrowserWindowCreateParams::MagicanWorkspaceBinding BindingForSession(
   const auto& workspace = session.workspace();
   return {session.roster().login_scope.principal, workspace.id,
           workspace.sign_in_set, workspace.color_rgb, workspace.generation};
-}
-
-std::optional<base::FilePath> MappedSignInProfile(
-    const base::DictValue& mappings,
-    std::string_view key,
-    const base::FilePath& profile_root) {
-  const auto* directory = mappings.FindString(key);
-  if (!directory || std::ranges::any_of(mappings, [&](const auto& entry) {
-        return entry.first != key && entry.second.is_string() &&
-               entry.second.GetString() == *directory;
-      })) {
-    return std::nullopt;
-  }
-  const auto name = base::FilePath::FromUTF8Unsafe(*directory);
-  if (name.empty() || name != name.BaseName() || name.ReferencesParent() ||
-      name == base::FilePath(FILE_PATH_LITERAL("."))) {
-    return std::nullopt;
-  }
-  return profile_root.Append(name);
 }
 
 std::optional<base::FilePath> RestoreLoginProfileFor(
