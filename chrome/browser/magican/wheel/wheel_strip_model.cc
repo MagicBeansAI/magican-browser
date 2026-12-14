@@ -16,6 +16,7 @@ constexpr char kNobodyIsDriving[] = "Nobody is driving this tab.";
 constexpr char kMagicanMessage[] = "Magican has the wheel";
 constexpr char kPeerMessage[] = "A peer has the wheel";
 constexpr char kPeerDetail[] = "Another device or person drives this tab.";
+constexpr char kPeerHolds[] = "The peer still holds the wheel";
 constexpr char kNeedsYouMessage[] = "Needs you";
 constexpr char kWindowInactive[] = "The window is not active";
 constexpr char kTabHidden[] = "The tab is not visible";
@@ -127,13 +128,15 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       }
       break;
     case WheelDriver::kPeer:
-      // One authority per tab: the peer holds the wheel and the owner can
-      // take it back, the same Take over the Magican case offers.
+      // One authority per tab: the peer holds the wheel. Taking it back
+      // needs retiring the peer through its admitted authority, which no
+      // surface can do yet — the action stays visible but unavailable
+      // rather than promising what the handler cannot complete.
       decision.message = kPeerMessage;
       decision.detail = kPeerDetail;
       decision.action = WheelStripAction::kTakeOver;
-      decision.disabled_reason = InactiveReason(input);
-      decision.action_enabled = decision.disabled_reason.empty();
+      decision.disabled_reason = kPeerHolds;
+      decision.action_enabled = false;
       break;
   }
   return decision;

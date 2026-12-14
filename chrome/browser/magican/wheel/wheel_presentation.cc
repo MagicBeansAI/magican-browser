@@ -669,14 +669,15 @@ gfx::RectF WheelChipView::ChipRect(int chip_width) const {
 }
 
 std::u16string WheelChipView::LabelFor(WheelDriver driver) const {
-  if (purpose_ && driver != WheelDriver::kNeedsYou) {
-    return PurposeChipLabel(*purpose_);
-  }
   // A peer chip names who drives (design-language.html, "Driver chip"): the
-  // run's peer origin, never an icon alone. The static label covers a run
-  // that arrives without a name.
+  // run's peer origin, never an icon alone. The identity wins over a purpose
+  // rename — the driver is the fact the chip exists to carry — and the
+  // static label covers a run that arrives without a name.
   if (driver == WheelDriver::kPeer && !peer_name_.empty()) {
     return peer_name_;
+  }
+  if (purpose_ && driver != WheelDriver::kNeedsYou) {
+    return PurposeChipLabel(*purpose_);
   }
   return l10n_util::GetStringUTF16(DriverChipLabelId(driver));
 }
@@ -821,7 +822,7 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
   flags.setAntiAlias(true);
   flags.setColor(colors->GetColor(DriverForegroundColorId(driver)));
   // Each driver has its own shape, so the mark is not told apart by colour
-  // alone: You a ring, Magican a dot, Needs you a diamond.
+  // alone: You a ring, Magican a dot, Needs you a diamond, a peer a square.
   switch (driver) {
     case WheelDriver::kYou:
       flags.setStyle(cc::PaintFlags::kStroke_Style);
@@ -839,6 +840,14 @@ void WheelChipView::PaintDot(gfx::Canvas& canvas,
           .lineTo(center.x() - kCompactDiamondHalf, center.y())
           .close();
       canvas.DrawPath(diamond.detach(), flags);
+      break;
+    }
+    case WheelDriver::kPeer: {
+      canvas.DrawRoundRect(
+          gfx::RectF(center.x() - kCompactDiamondHalf,
+                     center.y() - kCompactDiamondHalf, 2 * kCompactDiamondHalf,
+                     2 * kCompactDiamondHalf),
+          kCompactDiamondHalf / 2, flags);
       break;
     }
   }
