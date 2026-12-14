@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "build/build_config.h"
 #include "chrome/browser/ui/browser_window_deleter.h"
 #include "chrome/browser/ui/download_close_type.h"
@@ -352,6 +352,16 @@ class BrowserWindow : public ui::BaseWindow {
                             const std::string& thread) {
     return false;
   }
+
+#if BUILDFLAG(IS_MAC)
+  // Reserves this window's sheet slot for the active Tape tab. The returned
+  // closure releases just that claim. A tab change revokes the claim.
+  virtual base::OnceClosure AcquireMagicanTapeSheet(
+      content::WebContents& source,
+      base::OnceClosure on_revoked) {
+    return {};
+  }
+#endif
 
   // Shows the Update Recommended dialog box.
   virtual void ShowUpdateChromeDialog() = 0;

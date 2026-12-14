@@ -4992,6 +4992,35 @@ void BrowserView::SetMagicanWorkspaceSheetVisible(bool visible) {
     window_scrim_view_->SetVisible(visible);
   }
 }
+
+base::OnceClosure BrowserView::AcquireMagicanTapeSheet(
+    content::WebContents& source,
+    base::OnceClosure on_revoked) {
+  auto* menu = ProfileMenuCoordinator::From(browser_);
+  if (!on_revoked || GetActiveWebContents() != &source ||
+      HasMagicanTapeSheet() || (menu && menu->IsShowing())) {
+    return {};
+  }
+
+  revoke_magican_tape_sheet_ = std::move(on_revoked);
+  return base::BindOnce(
+      [](base::WeakPtr<BrowserView> view, unsigned generation) {
+        if (view && view->magican_tape_sheet_generation_ == generation) {
+          view->revoke_magican_tape_sheet_.Reset();
+        }
+      },
+      GetAsWeakPtr(), ++magican_tape_sheet_generation_);
+}
+
+bool BrowserView::HasMagicanTapeSheet() const {
+  return !revoke_magican_tape_sheet_.is_null();
+}
+
+void BrowserView::RevokeMagicanTapeSheet() {
+  if (HasMagicanTapeSheet()) {
+    std::move(revoke_magican_tape_sheet_).Run();
+  }
+}
 #endif
 
 void BrowserView::TitleWasSet(content::NavigationEntry* entry) {
@@ -5666,6 +5695,9 @@ void BrowserView::OnTabStripModelChanged(
   // can change its preferred size. Re-lay-out the toolbar to reflect the
   // possible change.
   if (selection.active_tab_changed()) {
+#if BUILDFLAG(IS_MAC)
+    RevokeMagicanTapeSheet();
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     CancelComposerAddressTravel();
 #endif
