@@ -3620,6 +3620,14 @@ bool BrowserView::FocusComposerCommand() {
          composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
 }
 
+bool BrowserView::FocusComposerBarEntry() {
+  // The Go location entry delegates to the bar's own focus path (the same
+  // SendFocus plumbing the window's focus commands use). A hidden bar
+  // declines, so the caller keeps the existing location fallback.
+  return composer_bar_ && composer_bar_->SendFocus(
+      magican::mojom::ComposerFocusReason::kAddress);
+}
+
 void BrowserView::FocusComposerForNewTab(content::WebContents& contents) {
   if (composer_bar_ && composer_bar_->GetVisible() &&
       GetActiveWebContents() == &contents &&
@@ -4217,6 +4225,13 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
     if (composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kAddress)) {
       return;
     }
+  }
+  // AU1.language.DL6 slice 2: while the composer bar is admitted for this
+  // window, the GoChrome location entry delegates its focus to the bar
+  // instead of the separate Go location face. When the bar declines (not
+  // admitted or hidden), the entry keeps its existing fallback below.
+  if (magican::composer::FocusGoLocationEntryInComposerBar(*browser_)) {
+    return;
   }
 #endif
   // On Windows, changing focus to the location bar causes the browser window to

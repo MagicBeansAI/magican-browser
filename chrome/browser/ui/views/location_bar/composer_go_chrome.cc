@@ -865,4 +865,13 @@ LocationBar* GetGoLocationBar(BrowserWindowInterface& browser) {
   auto* adapter = ActivePresentation(browser);
   return adapter ? adapter->location() : nullptr;
 }
+
+bool FocusGoLocationEntryInComposerBar(BrowserWindowInterface& browser) {
+  if (!ActivePresentation(browser)) {
+    // No Go presentation owns the location entry for this window.
+    return false;
+  }
+  auto* view = BrowserView::GetBrowserViewForBrowser(&browser);
+  return view && view->FocusComposerBarEntry();
+}
 }  // namespace magican::composer
