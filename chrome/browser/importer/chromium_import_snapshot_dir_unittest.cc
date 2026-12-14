@@ -5,9 +5,12 @@
 #include "chrome/browser/importer/chromium_import_snapshot_dir.h"
 
 #include <memory>
+#include <string>
+#include <string_view>
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/strings/strcat.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -50,6 +53,39 @@ TEST_F(ChromiumImportSnapshotDirTest, CreatesPrivateDirAndDeletesIt) {
     ASSERT_TRUE(base::WriteFile(path.AppendASCII("Login Data"), "ciphertext"));
   }
   EXPECT_FALSE(base::PathExists(path));
+}
+
+TEST_F(ChromiumImportSnapshotDirTest, StaleWorkspaceBookmarkMirrorsRefuseCopy) {
+  const std::string cleartext = R"({"roots":{"other":{"children":[]}}})";
+  const std::string changed = R"({"roots":{"other":{"children":[
+      {"type":"url","name":"New","url":"https://example.invalid/"}]}}})";
+  const auto decrypt = [](const std::string& input, std::string* output) {
+    *output = input;  // This tests the comparison with a known decrypt result.
+    return true;
+  };
+  for (std::string_view store : {"Bookmarks", "AccountBookmarks"}) {
+    SCOPED_TRACE(store);
+    base::ScopedTempDir source;
+    ASSERT_TRUE(source.CreateUniqueTempDir());
+    auto snapshot = ChromiumImportSnapshotDir::Create(root_.GetPath());
+    ASSERT_TRUE(snapshot);
+    const auto clear_path = source.GetPath().AppendASCII(store);
+    const auto encrypted_path =
+        source.GetPath().AppendASCII(base::StrCat({"Encrypted", store, "2"}));
+    ASSERT_TRUE(base::WriteFile(clear_path, cleartext));
+    ASSERT_TRUE(base::WriteFile(encrypted_path, changed));
+    EXPECT_FALSE(importer::StageVerifiedWorkspaceBookmarks(
+        source.GetPath(), snapshot->path(), decrypt));
+    EXPECT_FALSE(base::PathExists(snapshot->path().AppendASCII(store)));
+
+    ASSERT_TRUE(base::WriteFile(encrypted_path, cleartext));
+    EXPECT_TRUE(importer::StageVerifiedWorkspaceBookmarks(
+        source.GetPath(), snapshot->path(), decrypt));
+    std::string staged;
+    ASSERT_TRUE(
+        base::ReadFileToString(snapshot->path().AppendASCII(store), &staged));
+    EXPECT_EQ(cleartext, staged);
+  }
 }
 
 TEST_F(ChromiumImportSnapshotDirTest, SweepKeepsLiveAndFreshDirs) {

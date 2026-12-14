@@ -183,6 +183,7 @@ class ChromiumProfileFixture {
   bool WriteRawBookmarks(std::string_view contents);
 
   bool WriteHistory(const std::vector<FixtureHistoryRow>& rows);
+  bool WriteHistoryVisits(const std::vector<base::Time>& visits);
 
   // Writes `Web Data` with the `keywords` and `autofill` tables.
   bool WriteWebData(const std::vector<FixtureKeyword>& keywords,

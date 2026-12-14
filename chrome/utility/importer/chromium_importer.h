@@ -68,7 +68,7 @@ class ChromiumImporter : public Importer {
                          std::vector<ImportedEncryptedLogin>* logins);
 
   // Reads `Bookmarks` or `AccountBookmarks` into `bookmarks`.
-  void ReadBookmarksFile(
+  bool ReadBookmarksFile(
       std::string_view name,
       std::vector<user_data_importer::ImportedBookmarkEntry>* bookmarks);
   // Sends favicons for `page_urls` (in that order, up to a cap).

@@ -358,8 +358,8 @@ void ExternalProcessImporterClient::Cleanup() {
   if (cancelled_)
     return;
 
-  if (process_importer_host_.get())
-    process_importer_host_->NotifyImportEnded();
+  // Chromium history batches may still be committing on the backend.
+  bridge_->NotifyEnded();
   CloseMojoHandles();
   Release();
 }

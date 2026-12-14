@@ -209,10 +209,9 @@ WorkspaceMenuCreation CreateWorkspaceFromMenu(const WorkspaceRoster& roster,
                                               std::string body);
 std::optional<std::vector<WorkspaceTrashRow>> ReadWorkspaceTrashFromMenu(
     const WorkspaceRoster& roster);
-WorkspaceMenuRestore RestoreWorkspaceFromMenu(
-    const WorkspaceRoster& roster,
-    std::string workspace_id,
-    std::string expected_generation);
+WorkspaceMenuRestore RestoreWorkspaceFromMenu(const WorkspaceRoster& roster,
+                                              std::string workspace_id,
+                                              std::string expected_generation);
 // Blocking. Sends the detach with the caller's request id; an exact retry gets
 // the same receipt from the engine even after the set changed. The expected
 // generation and set come from the row the person saw before the gesture.
@@ -222,6 +221,34 @@ WorkspaceMenuDetach DetachWorkspaceSignInsFromMenu(
     std::string request_id,
     std::string expected_generation,
     std::string expected_sign_in_set);
+
+struct WorkspaceSignInMigration {
+  int status = 0;
+  std::string workspace;
+  std::string share_with;
+  std::string workspace_generation;
+  std::string previous_set;
+  std::string current_set;
+  std::string destination_generation;
+  std::string purge_after;
+};
+
+bool WorkspaceSignInConfirmationMatchesRows(const WorkspaceRoster& roster,
+                                            std::string_view workspace_id,
+                                            std::string_view share_with,
+                                            std::string_view body);
+
+// Confirms the exact source/destination rows and returns their durable migration.
+WorkspaceSignInMigration ShareWorkspaceSignIns(const WorkspaceRoster& roster,
+                                               std::string_view workspace_id,
+                                               std::string_view share_with,
+                                               std::string body);
+std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
+    const WorkspaceRoster& roster);
+// Requires the engine's committed source and destination rows and generations.
+bool WorkspaceSignInMigrationMatchesRows(
+    const WorkspaceRoster& roster,
+    const WorkspaceSignInMigration& migration);
 
 // UI sequence. This is an invalidation only. Observers re-read their own
 // authenticated roster and never apply metadata from the notifying document.
