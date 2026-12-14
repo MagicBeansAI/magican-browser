@@ -313,7 +313,7 @@ void SettingsBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
-      false, false, false));
+      false, false, false, false));
 }
 
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
