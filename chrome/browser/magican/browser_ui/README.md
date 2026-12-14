@@ -157,3 +157,9 @@ The horizontal tab deck borrows the compositor clip only while its height
 animates and restores the previous clip before the final page layout. A
 deferred Loom fold keeps its old reservation only within the current page
 budget, including after a window resize or a change to the other rail.
+
+The tab deck shares its native one-shot reservation with the packaged motion
+lease for the same browser window. The packaged app reports its visible
+moment count to the browser-owned window route. The browser resolves the
+committed document, reports the native count and supplies the canonical
+session window ID. The count expires if the source retires or stops reporting.

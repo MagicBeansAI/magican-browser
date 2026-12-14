@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 
+#include "base/functional/callback_helpers.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/ui/tabs/tab_data.h"
 #include "chrome/browser/ui/views/frame/browser_root_view.h"
@@ -22,6 +23,7 @@ namespace tabs {
 struct TabData;
 }
 
+class BrowserWindowInterface;
 class TabDragContext;
 class TabDragTarget;
 class TabHoverCardController;
@@ -124,7 +126,9 @@ class TabStripRegionView : public views::AccessiblePaneView,
 
  protected:
   void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
-  int AnimateMagicanUpperDeckHeight(int target, base::TimeDelta duration);
+  int AnimateMagicanUpperDeckHeight(BrowserWindowInterface& window,
+                                   int target,
+                                   base::TimeDelta duration);
   // Called inside layout when the deck's target turns on or off.
   virtual void OnMagicanDeckToggled() {}
 
@@ -139,6 +143,7 @@ class TabStripRegionView : public views::AccessiblePaneView,
   int magican_deck_painted_ = 0;
   base::TimeTicks magican_deck_started_;
   base::TimeDelta magican_deck_duration_;
+  base::ScopedClosureRunner magican_deck_motion_;
   base::RepeatingTimer magican_deck_timer_;
 };
 

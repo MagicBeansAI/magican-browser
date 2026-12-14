@@ -8,6 +8,7 @@
 #include <cmath>
 
 #include "base/functional/bind.h"
+#include "chrome/browser/magican/theme/window_motion_lease.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/compositor/layer.h"
 
@@ -48,6 +49,7 @@ void TabStripRegionView::RestoreMagicanDeckClip() {
 }
 
 int TabStripRegionView::AnimateMagicanUpperDeckHeight(
+    BrowserWindowInterface& window,
     int target,
     base::TimeDelta duration) {
   const auto now = base::TimeTicks::Now();
@@ -62,6 +64,12 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
     magican_deck_target_ = target;
     if (toggled) {
       OnMagicanDeckToggled();
+    }
+    if (duration.is_positive() && !magican_deck_motion_) {
+      magican_deck_motion_ = magican::motion::AcquireWindowMoment(window);
+      if (!magican_deck_motion_) {
+        duration = base::TimeDelta();
+      }
     }
     magican_deck_duration_ = duration;
     magican_deck_started_ = now;
@@ -80,6 +88,7 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
                 if (base::TimeTicks::Now() - region->magican_deck_started_ >=
                     region->magican_deck_duration_) {
                   region->magican_deck_timer_.Stop();
+                  region->magican_deck_motion_.RunAndReset();
                   region->magican_deck_committed_ =
                       region->magican_deck_target_;
                   region->magican_deck_painted_ =
@@ -98,6 +107,7 @@ int TabStripRegionView::AnimateMagicanUpperDeckHeight(
               base::Unretained(this)));
     } else {
       magican_deck_timer_.Stop();
+      magican_deck_motion_.RunAndReset();
       magican_deck_committed_ = target;
       magican_deck_painted_ = target;
       RestoreMagicanDeckClip();
