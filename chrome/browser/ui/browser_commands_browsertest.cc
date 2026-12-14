@@ -62,6 +62,7 @@
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/common/content_switches.h"
 #endif
 
@@ -883,6 +884,35 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
   ConvertPopupToTabbedBrowser(popup_browser);
   EXPECT_EQ(false, browser_shutdown::HasShutdownStarted());
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       ConvertPopupKeepsAWorkspaceAppDocumentAttached) {
+  auto* popup = CreateBrowserForPopup(browser()->GetProfile());
+  auto* tab = popup->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  ASSERT_TRUE(content::NavigateToURL(
+      tab, GURL(kPackagedMagicanUiOrigin).Resolve("/work")));
+  ASSERT_TRUE(IsPackagedMagicanUiUrl(tab->GetLastCommittedURL()));
+  auto* init = BrowserInitState::From(popup);
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+  const auto browsers = GlobalBrowserCollection::GetInstance()->GetSize();
+  const auto popup_weak = popup->GetWeakPtr();
+  const auto tab_weak = tab->GetWeakPtr();
+
+  ConvertPopupToTabbedBrowser(popup);
+
+  ASSERT_TRUE(popup_weak && tab_weak);
+  EXPECT_EQ(popup_weak->GetTabStripModel()->GetActiveWebContents(),
+            tab_weak.get());
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), browsers);
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, AddingToReadingListOpensToast) {
   GURL main_url(https_server_.GetURL("a.test", "/iframe.html"));
