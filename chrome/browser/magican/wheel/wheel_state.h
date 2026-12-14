@@ -34,6 +34,24 @@ inline int WheelHandoffWipeWidth(int width, double progress) {
   return static_cast<int>(std::max(0, width) * std::clamp(progress, 0.0, 1.0));
 }
 
+// Complementary clips in local coordinates. Keeping the outgoing paint out of
+// the incoming span matters when a compact glyph has transparent pixels.
+struct WheelHandoffWipeRegions {
+  float incoming_x;
+  float incoming_width;
+  float outgoing_x;
+  float outgoing_width;
+};
+
+inline WheelHandoffWipeRegions WheelHandoffRegions(float width, double progress,
+                                                   bool rtl) {
+  const float whole = std::max(0.0f, width);
+  const float incoming = static_cast<float>(whole * std::clamp(progress, 0.0, 1.0));
+  const float outgoing = whole - incoming;
+  return rtl ? WheelHandoffWipeRegions{outgoing, incoming, 0.0f, outgoing}
+             : WheelHandoffWipeRegions{0.0f, incoming, incoming, outgoing};
+}
+
 // The purpose a Magican tab row names instead of its driver
 // (tabs-two-kinds.html, "Which tab is whose"): a Teach stage tab or a
 // Thread's reference tab. Do and Loose tabs have none.

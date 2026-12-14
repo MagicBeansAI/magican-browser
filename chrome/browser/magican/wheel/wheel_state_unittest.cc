@@ -107,6 +107,22 @@ TEST(WheelHandoffWipeWidthTest, ClampsAndKeepsDisjointExtents) {
   EXPECT_EQ(WheelHandoffWipeWidth(-10, 0.5), 0);
 }
 
+TEST(WheelHandoffRegionsTest, IncomingAndOutgoingNeverOverlapInEitherDirection) {
+  for (bool rtl : {false, true}) {
+    for (double progress : {0.0, 0.25, 0.5, 1.0}) {
+      const auto regions = WheelHandoffRegions(40.5f, progress, rtl);
+      EXPECT_FLOAT_EQ(regions.incoming_width + regions.outgoing_width, 40.5f);
+      if (rtl) {
+        EXPECT_FLOAT_EQ(regions.outgoing_x, 0.0f);
+        EXPECT_FLOAT_EQ(regions.incoming_x, regions.outgoing_width);
+      } else {
+        EXPECT_FLOAT_EQ(regions.incoming_x, 0.0f);
+        EXPECT_FLOAT_EQ(regions.outgoing_x, regions.incoming_width);
+      }
+    }
+  }
+}
+
 TEST(WheelShownHandoverHueTest, CapturesEachSideOfRawHalfway) {
   // An interruption before the raw halfway leaves the pre-handoff hue
   // showing, so the retarget starts from it.

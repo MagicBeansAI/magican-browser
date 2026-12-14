@@ -820,17 +820,23 @@ void WheelChipView::PaintDriverWipe(
     paint(*driver_, chip_width_);
     return;
   }
-  // Lay the incoming chip over the outgoing chip through a moving clip.
-  // The disjoint regions use the same settle curve as the strip and cursor;
-  // no intermediate blended driver hue is introduced.
-  paint(outgoing_bands_.back().driver, chip_width_);
-  const int width = WheelHandoffWipeWidth(
-      static_cast<int>(area.width()),
-      motion::EaseSettle(handover_.GetCurrentValue()));
-  const float left = base::i18n::IsRTL() ? area.right() - width : area.x();
-  gfx::ScopedCanvas clip(&canvas);
-  canvas.ClipRect(gfx::RectF(left, area.y(), width, area.height()));
-  paint(*driver_, chip_width_);
+  // Both clips are complementary: transparent gaps in the incoming compact
+  // glyph cannot expose an outgoing ring or dot in the revealed span.
+  const auto regions = WheelHandoffRegions(
+      area.width(), motion::EaseSettle(handover_.GetCurrentValue()),
+      base::i18n::IsRTL());
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.outgoing_x, area.y(),
+                               regions.outgoing_width, area.height()));
+    paint(outgoing_bands_.back().driver, chip_width_);
+  }
+  {
+    gfx::ScopedCanvas clip(&canvas);
+    canvas.ClipRect(gfx::RectF(area.x() + regions.incoming_x, area.y(),
+                               regions.incoming_width, area.height()));
+    paint(*driver_, chip_width_);
+  }
 }
 
 
