@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -29,7 +30,9 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -46,9 +49,12 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/compositor/layer.h"
 #include "ui/events/event.h"
 #include "ui/events/event_observer.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point3_f.h"
+#include "ui/gfx/geometry/transform.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/view_targeter.h"
@@ -335,6 +341,17 @@ class NotifiersDocument
         view_->ObserveExcerptSaves(base::BindRepeating(
             &NotifiersDocument::NotifyExcerptSaved, base::Unretained(this)));
     NotifyGeometry();
+  }
+
+  void AnimateChipToSheet(
+      uint32_t revision,
+      mojom::NotifiersSourceRectPtr source) override {
+    if (!IsCurrent() || !source) {
+      return;
+    }
+    view_->AnimateChipToSheet(
+        render_frame_host(), revision,
+        gfx::RectF(source->x, source->y, source->width, source->height));
   }
 
   void SetHitRegions(uint32_t revision,
@@ -1040,6 +1057,8 @@ MagicanNotifiersView::MagicanNotifiersView(
     bool profile_publishers_allowed)
     : views::WebView(context),
       profile_publishers_allowed_(profile_publishers_allowed) {
+  SetPaintToLayer();
+  layer()->SetFillsBoundsOpaquely(false);
   SetVisible(false);
   SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
 }
@@ -1052,6 +1071,7 @@ void MagicanNotifiersView::AddedToWidget() {
 }
 
 void MagicanNotifiersView::RemovedFromWidget() {
+  CancelChipToSheetAnimation();
   pointer_monitor_.reset();
   views::WebView::RemovedFromWidget();
 }
@@ -1098,6 +1118,7 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
       max_dropdown_height_ == dropdown_height) {
     return;
   }
+  CancelChipToSheetAnimation();
   if (presentation && !presentation_) {
     DismissWithoutRestoringFocus();
   }
@@ -1459,6 +1480,71 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
   return true;
 }
 
+bool MagicanNotifiersView::AnimateChipToSheet(
+    const content::RenderFrameHost& frame,
+    uint32_t revision,
+    const gfx::RectF& source) {
+  const gfx::RectF view_bounds(0, 0, width(), height());
+  if (!CanBind(frame) || revision != revision_ || presentation_ || !IsDrawn() ||
+      !layer() || source.IsEmpty() || width() <= 0 || height() <= 0 ||
+      !GetWebContents() || !std::isfinite(source.x()) ||
+      !std::isfinite(source.y()) || !std::isfinite(source.width()) ||
+      !std::isfinite(source.height()) || !view_bounds.Contains(source)) {
+    return false;
+  }
+
+  CancelChipToSheetAnimation();
+  Profile* profile =
+      Profile::FromBrowserContext(GetWebContents()->GetBrowserContext());
+  const auto level = motion::MotionLevelFor(profile->GetPrefs());
+  chip_to_sheet_duration_ = motion::DurationFor(level, motion::kDurSlow);
+  if (chip_to_sheet_duration_.is_zero()) {
+    layer()->SetTransform(gfx::Transform());
+    return true;
+  }
+
+  chip_to_sheet_source_ = source;
+  chip_to_sheet_started_ = base::TimeTicks::Now();
+  TickChipToSheetAnimation();
+  chip_to_sheet_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
+                             &MagicanNotifiersView::TickChipToSheetAnimation);
+  return true;
+}
+
+void MagicanNotifiersView::TickChipToSheetAnimation() {
+  if (!layer() || !IsDrawn() || !GetWebContents()) {
+    CancelChipToSheetAnimation();
+    return;
+  }
+  const double progress =
+      std::clamp((base::TimeTicks::Now() - chip_to_sheet_started_) /
+                     chip_to_sheet_duration_,
+                 0.0, 1.0);
+  const double settled = motion::EaseSettle(progress);
+  const float scale_x = chip_to_sheet_source_.width() / width();
+  const float scale_y = chip_to_sheet_source_.height() / height();
+  gfx::Transform transform;
+  transform.Translate(chip_to_sheet_source_.x() * (1.0 - settled),
+                      chip_to_sheet_source_.y() * (1.0 - settled));
+  transform.Scale(1.0 + (scale_x - 1.0) * (1.0 - settled),
+                  1.0 + (scale_y - 1.0) * (1.0 - settled));
+  layer()->SetTransform(transform);
+  if (progress >= 1.0) {
+    chip_to_sheet_timer_.Stop();
+    layer()->SetTransform(gfx::Transform());
+  }
+}
+
+void MagicanNotifiersView::CancelChipToSheetAnimation() {
+  chip_to_sheet_timer_.Stop();
+  chip_to_sheet_source_ = gfx::RectF();
+  chip_to_sheet_started_ = base::TimeTicks();
+  chip_to_sheet_duration_ = base::TimeDelta();
+  if (layer()) {
+    layer()->SetTransform(gfx::Transform());
+  }
+}
+
 bool MagicanNotifiersView::GetHitTestMask(SkPath* mask) const {
   SkPathBuilder path;
   if (sheet_backdrop_) {
@@ -1498,6 +1584,7 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 }
 
 void MagicanNotifiersView::ResetHitRegions() {
+  CancelChipToSheetAnimation();
   ++revision_;
   runs_fallback_revision_.reset();
   focus_on_report_ = false;
