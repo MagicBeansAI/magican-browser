@@ -47,7 +47,10 @@ constexpr char kCreateBridge[] = R"js(
       return Object.freeze({getWakeModelInventory});
     }
     if (welcomeResumeOnly) {
-      return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
+      return Object.freeze({
+        openSetupWindow: () => invoke('openSetupWindow', {}),
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+      });
     }
     if (workspaceMenu) {
       return Object.freeze({
