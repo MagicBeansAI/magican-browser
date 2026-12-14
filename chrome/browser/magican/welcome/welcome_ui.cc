@@ -793,8 +793,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
   void BrandUpdateDone(const base::Value::List& args) {
-    if (!args.empty() || !web_ui() || !web_ui()->GetWebContents()) return;
-    CompleteBrandUpdateWindow(*web_ui()->GetWebContents());
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!args.empty() || !contents || !frame ||
+        frame != contents->GetPrimaryMainFrame() || !frame->IsActive()) return;
+    CompleteBrandUpdateWindow(*contents);
   }
 
   // The plan key that owns the click consumed for this credits sign-in.
