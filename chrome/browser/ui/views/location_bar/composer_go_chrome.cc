@@ -352,7 +352,19 @@ class ChromeAdapter final : public GoChrome,
       toolbar_ui_api::mojom::MediaControlStatePtr) override {}
   void OnGlicButtonStateChanged(
       toolbar_ui_api::mojom::GlicButtonStatePtr) override {}
-  void OnFocusRequested(toolbar_ui_api::mojom::FocusRequestTarget) override {}
+  void OnFocusRequested(
+      toolbar_ui_api::mojom::FocusRequestTarget target) override {
+    // AU1.language.DL6 slice 2: a user press in the Go location entry
+    // delegates to the owning window's admitted composer bar, mirroring the
+    // web startInBar() handoff. A bar that declines (not admitted or hidden)
+    // keeps the entry's existing behavior below; non-user requests (e.g. tab
+    // focus restoration) never delegate.
+    if (target == toolbar_ui_api::mojom::FocusRequestTarget::
+                      kLocationBarUserInitiated &&
+        browser_ && FocusGoLocationEntryInComposerBar(*browser_)) {
+      return;
+    }
+  }
   void OverflowButtonClicked(ui::ElementIdentifier) override {}
   std::optional<GURL> ConsumeDroppedUrl(const gfx::PointF&) override {
     return std::nullopt;

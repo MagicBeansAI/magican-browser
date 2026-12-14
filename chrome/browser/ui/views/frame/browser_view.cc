@@ -4226,13 +4226,6 @@ void BrowserView::SetFocusToLocationBar(bool is_user_initiated) {
       return;
     }
   }
-  // AU1.language.DL6 slice 2: while the composer bar is admitted for this
-  // window, the GoChrome location entry delegates its focus to the bar
-  // instead of the separate Go location face. When the bar declines (not
-  // admitted or hidden), the entry keeps its existing fallback below.
-  if (magican::composer::FocusGoLocationEntryInComposerBar(*browser_)) {
-    return;
-  }
 #endif
   // On Windows, changing focus to the location bar causes the browser window to
   // become active. This can steal focus if the user has another window open
