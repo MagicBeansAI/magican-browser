@@ -206,6 +206,7 @@ void TabOverviewHost::Publish() {
   if (!web_contents()) {
 #if BUILDFLAG(IS_MAC)
     magican::theme::AssociateThemeWindow(*contents, *browser_);
+    purposes::RegisterOverviewHost(*contents, *browser_);
 #endif
     Observe(contents);
   }

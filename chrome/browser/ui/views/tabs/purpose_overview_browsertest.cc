@@ -74,6 +74,42 @@ IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
+                       OnlyTheNativeOverviewReceivesOverviewPresentation) {
+  magican::TabOverviewHost::Show(browser());
+  auto* host = magican::TabOverviewHost::GetForTesting(browser());
+  ASSERT_TRUE(host);
+  auto* overview = host->web_contents();
+  ASSERT_TRUE(overview);
+  ASSERT_TRUE(content::WaitForLoadStop(overview));
+
+  constexpr char kReadIdentity[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (typeof host?.workspaceIdentity !== 'function') return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(reply => resolve(
+            [reply.ok, reply.required, reply.bound, reply.nativeView ?? '',
+             typeof host.workspaceFetch, typeof host.credentialStatus].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    })
+  )JS";
+  EXPECT_EQ("true,true,false,tab-overview,undefined,undefined",
+            content::EvalJs(overview, kReadIdentity));
+
+  const GURL address = host->document_url_for_testing();
+  host->CloseForTesting();
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(tab, address));
+  EXPECT_FALSE(
+      magican::purposes::IsOwnedOverviewDocument(*tab->GetPrimaryMainFrame()));
+}
+#endif
+
 IN_PROC_BROWSER_TEST_F(PurposeOverviewBrowserTest,
                        SelectingOverviewTabActivatesItAndClosesOverview) {
   TabStripModel* tabs = browser()->GetTabStripModel();
