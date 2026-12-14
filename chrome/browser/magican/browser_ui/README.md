@@ -60,6 +60,11 @@ frameless `/everyday-magic` page (Linux) in a selected tab. A committed
 `/everyday-magic/ear` or `/side-panel` document in the panel is closed out of
 the panel on the floor, with explicit gestures handed to the notifier or tab.
 The Ear's path is `/everyday-magic/ear`, outside the Thread binding path.
+
+The packaged app and the configured local UI route old `/thread` and
+`/side-panel/thread` addresses to the full Chat page with their query and
+fragment. Chat uses its in-page composer when the browser bar is disabled.
+Other websites keep their own routes.
 With `MagicanEverydayMagicFrames` enabled, the Ear may frame the packaged
 made-frame and video-frame documents. A made-frame may load `about:srcdoc`.
 A video-frame may load the YouTube no-cookie embed for its own video ID.
