@@ -6,6 +6,8 @@
 #define CHROME_BROWSER_MAGICAN_SHELL_TUTOR_COACH_OVERLAY_H_
 
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
@@ -15,11 +17,39 @@
 #include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "url/gurl.h"
 
 namespace magican::shell {
 
 // Restrict a lesson to the exact visible Personal browser document.
 bool IsTutorCoachProducer(content::WebContents& contents);
+
+struct TutorPageCoach {
+  LessonStepTarget step;
+  GURL page;
+  std::string target;
+
+  bool operator==(const TutorPageCoach&) const = default;
+};
+
+std::optional<TutorPageCoach> ReadTutorPageCoach(std::string_view json,
+                                                 std::string_view revision);
+bool TutorCoachMatchesPage(content::WebContents& contents,
+                           const TutorPageCoach& cue);
+void ResolveTutorCoachTarget(
+    content::RenderFrameHost& frame,
+    std::string_view target,
+    base::OnceCallback<void(std::optional<DrawRect>)> reply);
+
+using PresentTutorPageCoach =
+    base::RepeatingCallback<bool(content::WebContents*, LessonStepTarget)>;
+using ClearTutorPageCoach =
+    base::RepeatingCallback<void(const LessonStepTarget&)>;
+void SetTutorPageCoachPublisher(PresentTutorPageCoach present,
+                                ClearTutorPageCoach clear);
+bool HasTutorPageCoachPublisher();
+bool PublishTutorPageCoach(content::WebContents& source, LessonStepTarget step);
+void RetireTutorPageCoach(const LessonStepTarget& step);
 
 struct TutorCoachMark {
   content::WeakDocumentPtr document;

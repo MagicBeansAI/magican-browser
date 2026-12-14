@@ -53,6 +53,8 @@ struct DrawControls {
 // navigation or lesson change must clear it before a stale target is shown.
 struct LessonStepTarget {
   std::string lesson_id;
+  // Presentation-only Stage lessons have a Stage ID and no Wheel execution.
+  std::string stage_id;
   std::string execution_id;
   std::string tab_revision;
   // Raw automation::TabKey of the source tab that produced this step.
@@ -307,6 +309,7 @@ class DrawTutorSession {
   // so a late clear from an older tab cannot erase a newer lesson's overlay.
   DrawTutorResult ClearLessonStep(std::string_view lesson_id,
                                   std::string_view tab_revision);
+  void ClearPageLessonStep(const LessonStepTarget& step);
   const std::optional<LessonStepTarget>& active_lesson_step() const {
     return lesson_step_;
   }

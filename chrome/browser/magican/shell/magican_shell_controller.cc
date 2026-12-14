@@ -740,6 +740,22 @@ void MagicanShellController::Start(Profile* profile) {
   draw_tutor_->SetLessonStepCallback(base::BindRepeating(
       &MagicanShellController::SyncLessonTapeScope,
       weak_factory_.GetWeakPtr()));
+  SetTutorPageCoachPublisher(
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanShellController> controller,
+             content::WebContents* source, LessonStepTarget step) {
+            return controller &&
+                   controller->PresentLessonStep(source, std::move(step));
+          },
+          weak_factory_.GetWeakPtr()),
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanShellController> controller,
+             const LessonStepTarget& step) {
+            if (controller && controller->draw_tutor_) {
+              controller->draw_tutor_->ClearPageLessonStep(step);
+            }
+          },
+          weak_factory_.GetWeakPtr()));
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -1011,6 +1027,7 @@ void MagicanShellController::Stop() {
   orb_geometry_.reset();
   orb_window_.reset();
   // The draw session holds the HUD session, so it goes first.
+  SetTutorPageCoachPublisher({}, {});
   if (draw_tutor_) {
     draw_tutor_->SetHudSession(nullptr);
   }
@@ -2048,6 +2065,10 @@ void MagicanShellController::SyncLessonTapeScope(
   }
   if (!step) {
     lesson_producer_document_ = content::WeakDocumentPtr();
+    host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
+    return;
+  }
+  if (step->execution_id.empty()) {
     host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
     return;
   }

@@ -93,12 +93,13 @@ bool FiniteControls(const DrawControls& controls) {
 
 bool ValidLessonStep(const LessonStepTarget& step) {
   return !Trimmed(step.lesson_id).empty() &&
-         !Trimmed(step.execution_id).empty() &&
+         (!Trimmed(step.execution_id).empty() ||
+          (!Trimmed(step.stage_id).empty() &&
+           !Trimmed(step.step_id).empty())) &&
          !Trimmed(step.tab_revision).empty() && step.step_count > 0 &&
          step.step_index >= 1 && step.step_index <= step.step_count &&
          FiniteRect(step.element_rect) && std::isfinite(step.cursor_x) &&
-         std::isfinite(step.cursor_y) &&
-         step.cursor_x >= step.element_rect.x &&
+         std::isfinite(step.cursor_y) && step.cursor_x >= step.element_rect.x &&
          step.cursor_x <= step.element_rect.x + step.element_rect.width &&
          step.cursor_y >= step.element_rect.y &&
          step.cursor_y <= step.element_rect.y + step.element_rect.height;
@@ -434,7 +435,9 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
     if (*lesson_step_ == step) {
       return DrawTutorResult::kOk;
     }
-    PushClearLessonShape(&pending_, *lesson_step_);
+    if (!lesson_step_->execution_id.empty()) {
+      PushClearLessonShape(&pending_, *lesson_step_);
+    }
   }
   if (wheel_loan_ &&
       (wheel_loan_->execution_id != step.execution_id ||
@@ -445,7 +448,7 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
          wheel_loan_->step_id != step.step_id)))) {
     SetWheelLoan(std::nullopt);
   }
-  if (pending_.size() + 3 <= kMaxPendingShapes) {
+  if (!step.execution_id.empty() && pending_.size() + 3 <= kMaxPendingShapes) {
     const std::string progress = "step " + std::to_string(step.step_index) +
                                  " of " + std::to_string(step.step_count);
     pending_.push_back(base::DictValue()
@@ -491,7 +494,9 @@ DrawTutorResult DrawTutorSession::ClearLessonStep(
       lesson_step_->tab_revision != Trimmed(tab_revision)) {
     return DrawTutorResult::kRefused;
   }
-  PushClearLessonShape(&pending_, *lesson_step_);
+  if (!lesson_step_->execution_id.empty()) {
+    PushClearLessonShape(&pending_, *lesson_step_);
+  }
   lesson_step_.reset();
   SetWheelLoan(std::nullopt);
   NotifyLessonStep();
@@ -499,6 +504,14 @@ DrawTutorResult DrawTutorSession::ClearLessonStep(
     acquisition_->Update(Presentation());
   }
   return DrawTutorResult::kOk;
+}
+
+void DrawTutorSession::ClearPageLessonStep(const LessonStepTarget& step) {
+  if (lesson_step_ && !step.stage_id.empty() &&
+      lesson_step_->stage_id == step.stage_id &&
+      lesson_step_->step_id == step.step_id) {
+    ClearLessonStep(step.lesson_id, step.tab_revision);
+  }
 }
 
 DrawTutorResult DrawTutorSession::SelectExecution(std::string execution_id) {
