@@ -150,7 +150,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // comes back. UI thread only.
   void SetPendingApprovalCount(uint32_t count);
 #if BUILDFLAG(IS_MAC)
-  void SetNotchCompletionBadge(bool visible);
+  void SetNotchCompletionBadge(bool visible, bool needs_you);
 #endif
 
   // Called by the tray's menu model as its menu opens and closes. A rebuild
@@ -369,6 +369,7 @@ class MagicanShellController : public ProfileManagerObserver,
   int pending_approval_count_ = 0;
 #if BUILDFLAG(IS_MAC)
   bool notch_completion_badge_ = false;
+  bool notch_needs_you_badge_ = false;
 #endif
 #if BUILDFLAG(IS_LINUX)
   // Created by Start() and gone by Stop(): they hold the profile.
@@ -441,7 +442,7 @@ void AddVoiceChordMapping(base::DictValue& mapping);
 // False when the shell is off (kMagicanMenuBarItem). UI thread only.
 bool SetPendingApprovalCount(uint32_t count);
 #if BUILDFLAG(IS_MAC)
-bool SetNotchCompletionBadge(bool visible);
+bool SetNotchCompletionBadge(bool visible, bool needs_you);
 #endif
 
 // Opens a magican:// deep link to /attention or /approvals in the attention

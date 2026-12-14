@@ -1072,10 +1072,11 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   tasks.AdvanceClock(base::Seconds(1));
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
       base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
-  std::vector<bool> values;
+  std::vector<std::pair<bool, bool>> values;
   RegisterDesktopShell({}, {});
-  RegisterNotchCompletionBadge(base::BindLambdaForTesting([&](bool visible) {
-    values.push_back(visible);
+  RegisterNotchCompletionBadge(base::BindLambdaForTesting(
+      [&](bool visible, bool needs_you) {
+    values.emplace_back(visible, needs_you);
     return true;
   }));
   PublishDesktopDutyQueue(queue);
@@ -1124,17 +1125,32 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 1u);
-  EXPECT_TRUE(values[0]);
+  EXPECT_TRUE(values[0].first);
+  EXPECT_FALSE(values[0].second);
   DispatchNotchCompletionBadge(base::DictValue()
       .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
       .Set("visible", false));
   tasks.RunUntilIdle();
   EXPECT_EQ(values.size(), 1u);
 
-  PublishDesktopDutyQueue(nullptr);
+  const auto needs_you = next.Clone().Set("needsYou", true);
+  DispatchNotchCompletionBadge(needs_you);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 2u);
-  EXPECT_FALSE(values[1]);
+  EXPECT_TRUE(values[1].first);
+  EXPECT_TRUE(values[1].second);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false)
+      .Set("needsYou", true));
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), 3u);
+  EXPECT_FALSE(values[2].first);
+  EXPECT_TRUE(values[2].second);
+
+  PublishDesktopDutyQueue(nullptr);
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), 3u);
 }
 
 }  // namespace

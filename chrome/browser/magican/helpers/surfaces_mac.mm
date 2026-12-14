@@ -802,6 +802,11 @@ void NoteAssistMenuOpen(bool open);
 - (void)publishNotchCompletionBadge:(BOOL)visible;
 - (void)closeNotchCompletion;
 - (BOOL)notchCompletionUsesStill;
+- (void)showNotchNeedsYou:(NSDictionary*)run;
+- (void)publishNotchNeedsYouBadge:(BOOL)visible;
+- (void)closeNotchNeedsYou;
+- (void)retireNotchNeedsYouForAction;
+- (BOOL)notchNeedsYouUsesStill;
 - (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
 - (void)updateNotchOrbVisibility;
@@ -833,6 +838,12 @@ void NoteAssistMenuOpen(bool open);
   dispatch_source_t _notchRunsExpiry;
   uint64_t _notchRunsExpiryRevision;
   uint64_t _notchRunsOwnerRevision;
+  NSSet<NSString*>* _notchWaitingRuns;
+  NSMutableSet<NSString*>* _notchActedNeedsYouRuns;
+  BOOL _notchNeedsYouBadgeVisible;
+  MagicanSurfacePanel* _notchNeedsYouPanel;
+  NSDictionary* _notchNeedsYouRun;
+  base::TimeTicks _notchNeedsYouStarted;
   MagicanSurfacePanel* _notchCompletionPanel;
   MagicanNotchGentleAnimation* _notchCompletionAnimation;
   NSDictionary* _notchCompletionRun;
@@ -1402,6 +1413,11 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)resetNotchRuns {
   [self closeNotchCompletion];
+  [self closeNotchNeedsYou];
+  [self publishNotchNeedsYouBadge:NO];
+  _notchNeedsYouBadgeVisible = NO;
+  _notchWaitingRuns = nil;
+  _notchActedNeedsYouRuns = [[NSMutableSet alloc] init];
   _notchWorkingRuns = nil;
   _notchSeenCompletions = nil;
   _notchCompletionScopeRevision = nil;
@@ -1430,6 +1446,57 @@ void NoteAssistMenuOpen(bool open);
     }
   }
   _notchRuns = [live copy];
+  NSMutableSet<NSString*>* waiting = [[NSMutableSet alloc] init];
+  NSDictionary* newest_waiting = nil;
+  for (NSDictionary* item in _notchRuns) {
+    if (!NotchRunWaiting(item)) {
+      continue;
+    }
+    NSString* run_id = base::apple::ObjCCast<NSString>(item[@"id"]);
+    if (!run_id.length) {
+      continue;
+    }
+    [waiting addObject:run_id];
+    if (_notchWaitingRuns && ![_notchWaitingRuns containsObject:run_id] &&
+        ![_notchActedNeedsYouRuns containsObject:run_id]) {
+      newest_waiting = item;
+    }
+  }
+  for (NSString* old_id in _notchWaitingRuns) {
+    if (![waiting containsObject:old_id]) {
+      [_notchActedNeedsYouRuns removeObject:old_id];
+    }
+  }
+  const bool first_waiting_snapshot = _notchWaitingRuns == nil;
+  _notchWaitingRuns = [waiting copy];
+  bool has_unacted_waiting = false;
+  for (NSString* run_id in waiting) {
+    if (![_notchActedNeedsYouRuns containsObject:run_id]) {
+      has_unacted_waiting = true;
+      break;
+    }
+  }
+  if (has_unacted_waiting) {
+    if (!_notchNeedsYouBadgeVisible) {
+      _notchNeedsYouBadgeVisible = YES;
+      if (!newest_waiting || first_waiting_snapshot) {
+        _notchNeedsYouStarted = base::TimeTicks::Now();
+        [self publishNotchNeedsYouBadge:YES];
+      }
+    }
+    if (newest_waiting && !first_waiting_snapshot) {
+      _notchNeedsYouStarted = base::TimeTicks::Now();
+      [self publishNotchNeedsYouBadge:YES];
+      NSString* mode = _latest[@"orb://presentation"][@"mode"] ?: @"resting";
+      if ([mode isEqualToString:@"resting"]) {
+        [self showNotchNeedsYou:newest_waiting];
+      }
+    }
+  } else if (_notchNeedsYouBadgeVisible) {
+    _notchNeedsYouBadgeVisible = NO;
+    [self publishNotchNeedsYouBadge:NO];
+    [self closeNotchNeedsYou];
+  }
   if (next_expiry <= kNotchRunGlowMs) {
     const int64_t delay = std::max<int64_t>(1, std::ceil(next_expiry));
     __weak MagicanDesktopSurface* weak = self;
@@ -1505,6 +1572,7 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)showNotchCompletion:(NSDictionary*)run {
   if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+      _notchNeedsYouBadgeVisible ||
       _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
       _orbPressY || _notchCount.intValue > 0) {
     return;
@@ -1615,6 +1683,160 @@ void NoteAssistMenuOpen(bool open);
           }
         }];
   });
+}
+
+- (void)showNotchNeedsYou:(NSDictionary*)run {
+  if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+      _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      _orbPressY || _notchCount.intValue > 0) {
+    return;
+  }
+  NSString* title = base::apple::ObjCCast<NSString>(run[@"title"]);
+  title = [title stringByTrimmingCharactersInSet:
+                     NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (!title.length) {
+    title = @"A run is waiting";
+  }
+  const NSRect work = _screen.visibleFrame;
+  const CGFloat right = NSMinX(_panel.frame) - 4;
+  const CGFloat width = std::min<CGFloat>(320, right - NSMinX(work));
+  constexpr CGFloat kHeight = 36;
+  if (width < 110 || NSHeight(work) < kHeight) {
+    return;
+  }
+
+  [self closeNotchNeedsYou];
+  [self closeNotchCompletion];
+  const CGFloat top = std::clamp(NSMaxY(_panel.frame), NSMinY(work) + kHeight,
+                                 NSMaxY(work));
+  const NSRect frame = NSMakeRect(right - width, top - kHeight, width, kHeight);
+  auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
+  panel.level = _panel.level;
+  panel.collectionBehavior = _panel.collectionBehavior;
+  [panel configureNotchCompletionShape];
+  panel.hasShadow = YES;
+  panel.ignoresMouseEvents = YES;
+
+  NSImage* star_image = NSImageFromImageSkia(
+      gfx::CreateVectorIcon(kMagicanStarIcon, 16, SK_ColorBLACK));
+  [star_image setTemplate:YES];
+  NSImageView* star = [NSImageView imageViewWithImage:star_image];
+  star.frame = NSMakeRect(9, 10, 16, 16);
+  star.imageScaling = NSImageScaleProportionallyUpOrDown;
+  star.contentTintColor = [NSColor colorWithSRGBRed:245.0 / 255.0
+                                              green:165.0 / 255.0
+                                               blue:36.0 / 255.0
+                                              alpha:1.0];
+  [panel.contentView addSubview:star];
+  NSTextField* label = [NSTextField
+      labelWithString:[NSString stringWithFormat:@"Magican needs you · %@",
+                                                 title]];
+  label.maximumNumberOfLines = 1;
+  label.lineBreakMode = NSLineBreakByTruncatingTail;
+  label.frame = NSMakeRect(31, 9, width - 39, kHeight - 18);
+  label.autoresizingMask = NSViewWidthSizable;
+  [panel.contentView addSubview:label];
+  _notchNeedsYouPanel = panel;
+  _notchNeedsYouRun = run;
+  if (_notchNeedsYouStarted.is_null()) {
+    _notchNeedsYouStarted = base::TimeTicks::Now();
+  }
+
+  const bool still = [self notchNeedsYouUsesStill];
+  if (!still) {
+    const NSRect start = NSMakeRect(right - 40, top - kHeight, 40, kHeight);
+    [panel setFrame:start display:NO];
+    panel.alphaValue = 0;
+  }
+  [_panel addChildWindow:panel ordered:NSWindowAbove];
+  if (!still) {
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = 0.35;
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.22 :1.0 :0.36 :1.0];
+          [panel.animator setFrame:frame display:YES];
+          panel.animator.alphaValue = 1;
+        }
+        completionHandler:nil];
+  }
+
+  __weak MagicanDesktopSurface* weak = self;
+  __weak MagicanSurfacePanel* weak_panel = panel;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2600 * NSEC_PER_MSEC),
+                 dispatch_get_main_queue(), ^{
+    MagicanDesktopSurface* surface = weak;
+    MagicanSurfacePanel* shown = weak_panel;
+    if (!surface || !shown || surface->_notchNeedsYouPanel != shown) {
+      return;
+    }
+    if ([surface notchNeedsYouUsesStill]) {
+      [surface closeNotchNeedsYou];
+      return;
+    }
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+          context.duration = 0.22;
+          context.timingFunction = [CAMediaTimingFunction
+              functionWithControlPoints:0.4 :0.0 :1.0 :1.0];
+          shown.animator.alphaValue = 0;
+        }
+        completionHandler:^{
+          MagicanDesktopSurface* current = weak;
+          if (current && current->_notchNeedsYouPanel == shown) {
+            [current closeNotchNeedsYou];
+          }
+        }];
+  });
+}
+
+- (void)publishNotchNeedsYouBadge:(BOOL)visible {
+  if (!_emitEvent || _spec->kind != Kind::kOrb || !_browserPresented ||
+      !_committed || _disposed || !_lease.length) {
+    return;
+  }
+  auto payload = base::DictValue()
+                     .Set("lease", base::SysNSStringToUTF8(_lease))
+                     .Set("visible", visible == YES)
+                     .Set("needsYou", true);
+  if (visible) {
+    if (_notchNeedsYouStarted.is_null()) {
+      return;
+    }
+    payload.Set("startedTicksUs", static_cast<double>(
+                                      _notchNeedsYouStarted.since_origin()
+                                          .InMicroseconds()));
+  }
+  _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                  "desktop.notch.badge", std::move(payload)});
+}
+
+- (void)closeNotchNeedsYou {
+  if (_notchNeedsYouPanel) {
+    [_panel removeChildWindow:_notchNeedsYouPanel];
+    [_notchNeedsYouPanel close];
+    _notchNeedsYouPanel = nil;
+  }
+  _notchNeedsYouRun = nil;
+  _notchNeedsYouStarted = base::TimeTicks();
+}
+
+- (void)retireNotchNeedsYouForAction {
+  if (!_notchActedNeedsYouRuns) {
+    _notchActedNeedsYouRuns = [[NSMutableSet alloc] init];
+  }
+  [_notchActedNeedsYouRuns addObjectsFromArray:_notchWaitingRuns.allObjects];
+  if (_notchNeedsYouBadgeVisible) {
+    _notchNeedsYouBadgeVisible = NO;
+    [self publishNotchNeedsYouBadge:NO];
+  }
+  [self closeNotchNeedsYou];
+}
+
+- (BOOL)notchNeedsYouUsesStill {
+  return _reducedMotion ||
+         [_notchCompletionMotion isEqualToString:@"still"] ||
+         NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 - (void)publishNotchCompletionBadge:(BOOL)visible {
@@ -3237,10 +3459,12 @@ void NoteAssistMenuOpen(bool open);
         return magican::helpers::GetNotchInbox();
       }
       if ([command isEqualToString:@"notch_answer"]) {
-        return _browserPresented && _panel.visible &&
-                       magican::helpers::QueueNotchAnswer(args)
-                   ? NSNull.null
-                   : nil;
+        if (!_browserPresented || !_panel.visible ||
+            !magican::helpers::QueueNotchAnswer(args)) {
+          return nil;
+        }
+        [self retireNotchNeedsYouForAction];
+        return NSNull.null;
       }
       if ([command isEqualToString:@"notch_set_run_label"]) {
         NSNumber* open = args.count == 1 ? ReadBoolean(args[@"open"]) : nil;
@@ -3249,6 +3473,9 @@ void NoteAssistMenuOpen(bool open);
         }
         _runLabelOpen = open.boolValue && !_inboxOpen && !_runsOpen &&
                         !_orbActionsOpen && _notchRuns.count != 0;
+        if (_runLabelOpen) {
+          [self retireNotchNeedsYouForAction];
+        }
         [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
         return NSNull.null;
       }
@@ -3331,6 +3558,7 @@ void NoteAssistMenuOpen(bool open);
         if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
           _inboxOpen = NO;
+          [self retireNotchNeedsYouForAction];
         } else {
           NSNumber* open = ReadBoolean(args[@"open"]);
           if (!open) {
