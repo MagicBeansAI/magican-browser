@@ -692,6 +692,62 @@ IN_PROC_BROWSER_TEST_F(TabRestoreTest,
   EXPECT_EQ(0u, service->entries().size());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(TabRestoreTest,
+                       ReopenSingleTabKeepsItsWorkspaceFromPersonal) {
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  auto* source = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(source);
+  auto* source_state = BrowserInitState::From(source);
+  ASSERT_TRUE(source_state);
+  ASSERT_TRUE(source_state->RestoreImportedMagicanWorkspace(
+      {.principal = "owner",
+       .workspace_id = "review",
+       .sign_in_set_id = "personal",
+       .generation = "current"}));
+  const auto identity = source_state->magican_workspace_restore_identity();
+  ASSERT_TRUE(identity);
+
+  AddFileSchemeTabs(source, 2);
+  auto* strip = source->GetTabStripModel();
+  const int index = strip->active_index();
+  ASSERT_NE(index, TabStripModel::kNoTabIndex);
+  content::WebContentsDestroyedWatcher closed(strip->GetWebContentsAt(index));
+  strip->CloseWebContentsAt(index, TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+  closed.Wait();
+
+  auto* service =
+      TabRestoreServiceFactory::GetForProfile(browser()->GetProfile());
+  ASSERT_TRUE(service);
+  ASSERT_FALSE(service->entries().empty());
+  const auto& tab_entry = service->entries().front();
+  ASSERT_EQ(sessions::tab_restore::TAB, tab_entry->type);
+  auto* personal_tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(personal_tab);
+  const auto personal_weak = personal_tab->GetWeakPtr();
+
+  ui_test_utils::BrowserCreatedObserver created;
+  const auto restored = service->RestoreEntryById(
+      BrowserLiveTabContext::From(browser()), tab_entry->id,
+      WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(restored);
+  ASSERT_EQ(1u, restored->size());
+  auto* reopened = created.Wait();
+  ASSERT_TRUE(reopened);
+  ASSERT_NE(reopened, source);
+  ASSERT_NE(reopened, browser());
+  const auto* state = BrowserInitState::From(reopened);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_identity(), identity);
+  EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  ASSERT_TRUE(personal_weak);
+  EXPECT_EQ(browser()->GetTabStripModel()->GetActiveWebContents(),
+            personal_weak.get());
+}
+#endif
+
 IN_PROC_BROWSER_TEST_F(TabRestoreTest,
                        RestoringAllTabsInGroupRemovesEntryFromService) {
   AddFileSchemeTabs(browser(), 3);

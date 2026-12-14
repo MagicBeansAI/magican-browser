@@ -31,6 +31,10 @@ namespace sessions {
 class LiveTab;
 class LiveTabContext;
 
+namespace tab_restore {
+struct Tab;
+}
+
 // Callback from TabRestoreServiceClient::GetLastSession.
 // The second parameter is the id of the window that was last active.
 // The third parameter indicates if there was an error reading from the file.
@@ -55,6 +59,15 @@ class SESSIONS_EXPORT TabRestoreServiceClient {
       const std::string& workspace,
       const std::string& user_title,
       const std::map<std::string, std::string>& extra_data) = 0;
+
+  // Resolve custody for an independently restored tab. A null result leaves
+  // the standard restore routing in place. A null candidate requests a new
+  // context when the client enforces custody for this tab.
+  virtual LiveTabContext* ResolveScopedTabRestoreContext(
+      LiveTabContext* candidate,
+      const tab_restore::Tab& tab) {
+    return nullptr;
+  }
 
   // Returns the LiveTabContext instance that is associated with
   // |tab|, or null if there is no such instance.

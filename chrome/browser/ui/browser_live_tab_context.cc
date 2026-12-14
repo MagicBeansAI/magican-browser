@@ -66,6 +66,13 @@
 #include "ui/base/mojom/window_show_state.mojom.h"
 #include "ui/base/window_open_disposition.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "base/strings/string_util.h"
+#include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/url_constants.h"
+#include "content/public/browser/navigation_entry.h"
+#endif
+
 using content::NavigationController;
 using content::SessionStorageNamespaceHandle;
 using content::WebContents;
@@ -202,6 +209,26 @@ std::map<std::string, std::string> BrowserLiveTabContext::GetExtraDataForTab(
     int index) const {
   std::map<std::string, std::string> extra_data;
   tabs::TabInterface* const tab = tab_strip_model_->GetTabAtIndex(index);
+
+#if BUILDFLAG(IS_MAC)
+  if (const auto* init = BrowserInitState::From(&browser_.get())) {
+    const auto* entry =
+        tab->GetContents()->GetController().GetLastCommittedEntry();
+    if (init->RequiresMagicanWorkspaceSession() ||
+        (entry && (chrome::IsPackagedMagicanUiUrl(entry->GetURL()) ||
+                   entry->GetVirtualURL().SchemeIs(chrome::kMagicanScheme)))) {
+      // An explicit empty hint records a Personal app tab. Absence of the
+      // key keeps legacy restore behavior. These values grant no session.
+      extra_data.emplace(BrowserInitState::kMagicanWorkspaceKey,
+                         init->magican_workspace_restore_hint());
+      if (!init->magican_workspace_restore_reference().empty()) {
+        extra_data.emplace(
+            BrowserInitState::kMagicanWorkspaceRestoreReferenceKey,
+            init->magican_workspace_restore_reference());
+      }
+    }
+  }
+#endif
 
   if (const auto privacy = magican::NoAiTabSessionValue(tab->GetContents());
       !privacy.empty()) {
@@ -629,6 +656,55 @@ sessions::LiveTabContext* BrowserLiveTabContext::Create(
 
   return BrowserLiveTabContext::From(browser);
 }
+
+#if BUILDFLAG(IS_MAC)
+// static
+sessions::LiveTabContext* BrowserLiveTabContext::ResolveWorkspaceTabRestore(
+    Profile* profile,
+    sessions::LiveTabContext* candidate,
+    const sessions::tab_restore::Tab& tab) {
+  auto hint_entry = tab.extra_data.find(BrowserInitState::kMagicanWorkspaceKey);
+  if (hint_entry == tab.extra_data.end()) {
+    return nullptr;
+  }
+
+  const auto& hint = hint_entry->second;
+  const auto reference = tab.extra_data.find(
+      BrowserInitState::kMagicanWorkspaceRestoreReferenceKey);
+  const bool personal = hint.empty() && reference == tab.extra_data.end();
+  auto* candidate_browser =
+      candidate ? GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+                      candidate->GetSessionID())
+                : nullptr;
+  if (candidate_browser && candidate_browser->GetProfile() == profile) {
+    const auto* init = BrowserInitState::From(candidate_browser);
+    if (init &&
+        ((!init->RequiresMagicanWorkspaceSession() && personal) ||
+         (!hint.empty() && reference != tab.extra_data.end() &&
+          init->magican_workspace_restore_identity() &&
+          init->magican_workspace_restore_hint() == hint &&
+          init->magican_workspace_restore_reference() == reference->second))) {
+      return candidate;
+    }
+  }
+
+  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  if (!personal) {
+    // A damaged tagged record still opens behind an unresolved fence.
+    constexpr char kWorkspaceIdChars[] =
+        "abcdefghijklmnopqrstuvwxyz0123456789_-";
+    const bool valid_hint = !hint.empty() && hint.size() <= 32 &&
+                            base::ContainsOnlyChars(hint, kWorkspaceIdChars);
+    params.magican_workspace_restore_hint =
+        valid_hint ? hint : "restore-unavailable";
+    if (valid_hint && reference != tab.extra_data.end()) {
+      params.magican_workspace_restore_reference = reference->second;
+    }
+  }
+  return BrowserLiveTabContext::From(CreateBrowserWindow(std::move(params)));
+}
+#endif
 
 // static
 sessions::LiveTabContext* BrowserLiveTabContext::FindContextForWebContents(
