@@ -1288,12 +1288,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     SessionService* session_service =
         SessionServiceFactory::GetForProfile(browser->GetProfile());
     CHECK(session_service);
+    const bool is_workspace =
+        BrowserInitState::From(browser)->RequiresMagicanWorkspaceSession();
 
     for (const std::unique_ptr<sessions::SessionTabGroup>& session_tab_group :
          tab_groups) {
       const tab_groups::TabGroupId& new_tab_group_id =
           new_group_ids.at(session_tab_group->id);
-      if (session_tab_group->saved_guid) {
+      if (!is_workspace && session_tab_group->saved_guid) {
         // We add this mapping to ensure the call to
         // TabStripModel::ChangeTabGroupVisuals results in writing the saved
         // guid to disk. This ensures we do not duplicate saved tab groups if
@@ -1309,8 +1311,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       browser->GetTabStripModel()->ChangeTabGroupVisuals(
           new_tab_group_id, session_tab_group->visual_data);
 
-      ProcessSavedGroup(browser->GetProfile(), new_tab_group_id,
-                        session_tab_group->saved_guid);
+      // Keep Workspace groups local during restore. The profile-wide service
+      // can replace their tabs with saved content or upload a new saved group.
+      if (!is_workspace) {
+        ProcessSavedGroup(browser->GetProfile(), new_tab_group_id,
+                          session_tab_group->saved_guid);
+      }
     }
   }
 
