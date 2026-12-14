@@ -236,6 +236,9 @@ interface ComposerClient {
   // (a quick start). The Composer applies it through SetMode, which checks the
   // tab's mode policy and revision again; this is a request, not a command.
   OnModeRequest(string tab_revision, ComposerMode mode);
+  OnRunBarRequest(string request_id, string tab_revision, ComposerMode mode,
+                  int64 expires_at_ms);
+  OnRunBarRequestCancelled(string request_id);
   OnGlance(string tab_revision, uint32 idea);
   OnPanelRoom(ComposerPanelRoom room);
   // Direct pointer or scroll gesture on the active page. No page content.
@@ -309,6 +312,8 @@ interface ComposerHost {
   DragGoSite(string presentation_id);
   SetDockAtTop(bool at_top);
   SetMode(ComposerMode mode, ComposerMotion motion, string? tab_revision);
+  // Composer reports the exact user-initiated request after opening the bar.
+  FinishRunBarRequest(string request_id, bool opened);
   ReportGoAnchors(string presentation_id, array<ComposerGoAnchor> anchors);
   ActivateGoControl(string presentation_id, uint32 id, ComposerGoTrigger trigger);
   // Only the registered dock can take focus, after a trusted user action.

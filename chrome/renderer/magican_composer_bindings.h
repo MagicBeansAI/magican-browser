@@ -50,6 +50,11 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void OnGlance(const std::string& tab_revision, uint32_t idea) override;
   void OnModeRequest(const std::string& tab_revision,
                      mojom::ComposerMode mode) override;
+  void OnRunBarRequest(const std::string& request_id,
+                       const std::string& tab_revision,
+                       mojom::ComposerMode mode,
+                       int64_t expires_at_ms) override;
+  void OnRunBarRequestCancelled(const std::string& request_id) override;
   void OnPanelRoom(mojom::ComposerPanelRoomPtr room) override;
   void OnPageInteraction(const std::string& tab_revision,
                          bool is_scroll) override;

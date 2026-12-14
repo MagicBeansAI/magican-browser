@@ -52,6 +52,11 @@
 namespace magican::startup {
 namespace {
 
+RunBarFocusResolver& GetRunBarFocusResolver() {
+  static base::NoDestructor<RunBarFocusResolver> resolver;
+  return *resolver;
+}
+
 bool AllowDevOrigin() {
 #if defined(OFFICIAL_BUILD)
   return false;
@@ -578,6 +583,8 @@ class FeedFirstDocument final
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
   void FocusComposerBar(FocusComposerBarCallback reply) override;
+  void FocusRunBar(chrome::mojom::RunBarMode mode,
+                   FocusRunBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
   void ReturnToWelcomeStage(ReturnToWelcomeStageCallback reply) override;
 
@@ -625,6 +632,19 @@ void FeedFirstDocument::FocusComposerBar(FocusComposerBarCallback reply) {
     return;
   }
   std::move(reply).Run(FocusFloorBarFromPage(frame));
+}
+
+void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
+                                    FocusRunBarCallback reply) {
+  auto& frame = render_frame_host();
+  auto resolver = GetRunBarFocusResolver();
+  if (!resolver) {
+    std::move(reply).Run(false);
+    return;
+  }
+  // The registered Composer verifies the exact active source and consumes
+  // its gesture. Only that window can finish the request.
+  resolver.Run(frame, mode, std::move(reply));
 }
 
 void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
@@ -756,6 +776,10 @@ FloorBarFocusResolver() {
 void SetFloorBarFocusResolver(
     base::RepeatingCallback<bool(content::RenderFrameHost&)> resolver) {
   FloorBarFocusResolver() = std::move(resolver);
+}
+
+void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
+  GetRunBarFocusResolver() = std::move(resolver);
 }
 
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {

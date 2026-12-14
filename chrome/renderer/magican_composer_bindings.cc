@@ -127,6 +127,11 @@ constexpr char kInstall[] = R"js(
       setMode(mode, motion, tabRevision = '') {
         invoke('setMode', mode, motion, tabRevision);
       },
+      finishRunBarRequest(requestId, opened) {
+        if (!panel && typeof opened === 'boolean') {
+          invoke('finishRunBarRequest', requestId, opened);
+        }
+      },
       setDockAtTop(top) { invoke('setDockAtTop', top); },
       reportGoAnchors(presentation, anchors) {
         if (!Array.isArray(anchors) || anchors.length > 96) return;
@@ -1073,6 +1078,13 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                    ? mojom::ComposerGoTrigger::kPointer
                                    : mojom::ComposerGoTrigger::kKeyboard);
     }
+  } else if (method == "finishRunBarRequest") {
+    std::string request_id;
+    bool opened = false;
+    if (args->GetNext(&request_id) && request_id.size() == 32 &&
+        args->GetNext(&opened)) {
+      host_->FinishRunBarRequest(request_id, opened);
+    }
   } else if (method == "setMode") {
     std::string name;
     std::string motion_name;
@@ -1511,6 +1523,22 @@ void ComposerBindings::OnModeRequest(const std::string& tab_revision,
   payload.Set("tabRevision", tab_revision);
   payload.Set("mode", ModeName(mode));
   Call(listener_, "modeRequest", base::Value(std::move(payload)));
+}
+
+void ComposerBindings::OnRunBarRequest(const std::string& request_id,
+                                       const std::string& tab_revision,
+                                       mojom::ComposerMode mode,
+                                       int64_t expires_at_ms) {
+  Call(listener_, "runBarRequest",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("tabRevision", tab_revision)
+                       .Set("mode", ModeName(mode))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnRunBarRequestCancelled(const std::string& request_id) {
+  Call(listener_, "runBarRequestCancelled", base::Value(request_id));
 }
 
 }  // namespace magican

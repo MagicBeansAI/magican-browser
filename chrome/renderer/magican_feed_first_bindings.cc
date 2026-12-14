@@ -20,6 +20,7 @@
 #include "content/public/renderer/render_frame.h"
 #include "gin/arguments.h"
 #include "gin/converter.h"
+#include "gin/dictionary.h"
 #include "gin/function_template.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
@@ -338,6 +339,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> focus_composer_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusComposerBar, weak));
+  v8::Local<v8::Function> focus_run_bar = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::FocusRunBar, weak));
   v8::Local<v8::Function> browse_welcome_tab = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::BrowseWelcomeTab, weak));
@@ -379,9 +383,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
       focus_address_bar.IsEmpty() || focus_composer_bar.IsEmpty() ||
-      browse_welcome_tab.IsEmpty() ||
-      return_to_welcome_stage.IsEmpty() ||
-      retry.IsEmpty() || sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
+      focus_run_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
+      return_to_welcome_stage.IsEmpty() || retry.IsEmpty() ||
+      sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
       retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
       queue_inspect.IsEmpty() || queue_cancel.IsEmpty() ||
       queue_bind.IsEmpty() || queue_refresh.IsEmpty() ||
@@ -403,7 +407,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   // AU1.shell.F7: every packaged page may ask its window's floor bar to take
   // focus ("Start in the bar"). The Mac /vibe studio binding below replaces
   // this on that one page with its draft-aware studio focus.
-  if (!SetProperty(context, host_object, "focusBar", focus_composer_bar)) {
+  if (!SetProperty(context, host_object, "focusBar", focus_composer_bar) ||
+      !SetProperty(context, host_object, "focusRunBar", focus_run_bar)) {
     return false;
   }
 #if BUILDFLAG(IS_MAC)
@@ -736,6 +741,33 @@ void FeedFirstBindings::FocusComposerBar(gin::Arguments* arguments) {
                      weak_factory_.GetWeakPtr(),
                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
       false));
+}
+
+void FeedFirstBindings::FocusRunBar(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  const auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  v8::Local<v8::Object> options;
+  std::string mode;
+  if (!remote_.is_bound() || !remote_.is_connected() ||
+      arguments->Length() != 1 || !arguments->GetNext(&options) ||
+      !gin::Dictionary(isolate, options).Get("mode", &mode) ||
+      (mode != "do" && mode != "dev")) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  using Mode = chrome::mojom::RunBarMode;
+  remote_->FocusRunBar(
+      mode == "do" ? Mode::kDo : Mode::kDev,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
 }
 
 void FeedFirstBindings::BrowseWelcomeTab(gin::Arguments* arguments) {
