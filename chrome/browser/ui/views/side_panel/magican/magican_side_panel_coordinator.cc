@@ -662,26 +662,23 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
         /*default_content_width_callback=*/base::NullCallback()));
   }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (ThreadBindingEnabled()) {
-    if (register_entry) {
-      entry_observation_.Observe(registry->GetEntryForKey(
-          SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
-    }
-    thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
-        *browser_,
-        base::BindRepeating(
-            [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
-               content::WebContents& source,
-               content::RenderFrameHost* selection_frame,
-               bool require_selection,
-               const std::string& draft_prompt) {
-              return coordinator &&
-                     coordinator->MaybeOpenThreadFromAsk(
-                         source, selection_frame, require_selection,
-                         draft_prompt);
-            },
-            weak_factory_.GetWeakPtr()));
+  if (ThreadBindingEnabled() && register_entry) {
+    entry_observation_.Observe(registry->GetEntryForKey(
+        SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
   }
+  // A floor menu Ask reports refusal even when Thread capture is disabled.
+  thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
+      *browser_,
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+             content::WebContents& source,
+             content::RenderFrameHost* selection_frame, bool require_selection,
+             const std::string& draft_prompt, bool report_refusal) {
+            return coordinator && coordinator->MaybeOpenThreadFromAsk(
+                                      source, selection_frame, require_selection,
+                                      draft_prompt, report_refusal);
+          },
+          weak_factory_.GetWeakPtr()));
 #endif
   browser_->GetTabStripModel()->AddObserver(this);
 }
@@ -2091,12 +2088,18 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
     content::WebContents& source,
     content::RenderFrameHost* selection_frame,
     bool require_selection,
-    const std::string& draft_prompt) {
+    const std::string& draft_prompt,
+    bool report_refusal) {
   // The Ask always routes to the Composer floor, never to the retired
   // side-panel Thread document.
   if (!ThreadBindingEnabled() || draft_prompt.size() > 512 ||
       draft_prompt.find('\0') != std::string::npos ||
       !magican::CanCaptureThreadBinding(source)) {
+    if (report_refusal) {
+      if (auto* toasts = ToastController::From(browser_)) {
+        toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+      }
+    }
     return false;
   }
   ClearPendingCapturedAsk();

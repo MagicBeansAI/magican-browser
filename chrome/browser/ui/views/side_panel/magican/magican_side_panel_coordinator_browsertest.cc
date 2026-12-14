@@ -394,6 +394,25 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
+                       UncapturableMenuAskShowsTheAskUnavailableToast) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* source = browser()->GetTabStripModel()->GetActiveWebContents();
+  auto* toasts = ToastController::From(browser());
+  ASSERT_TRUE(toasts);
+  ASSERT_FALSE(toasts->IsShowingToast());
+
+  EXPECT_FALSE(magican::menus::ThreadAskHandler::TryOpen(
+      source, /*selection_frame=*/nullptr, /*require_selection=*/false,
+      /*draft_prompt=*/std::string(), /*report_refusal=*/true));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return toasts->GetCurrentToastId() == ToastId::kMagicanAskUnavailable;
+  }));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  EXPECT_FALSE(coordinator->web_contents());
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
                        RetiredOmniboxThreadActionDoesNotOpenPanel) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(
       browser(), embedded_test_server()->GetURL("localhost", "/source")));

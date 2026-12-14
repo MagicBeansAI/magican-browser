@@ -174,11 +174,9 @@ void RunSelectionAssist(MenuClick click,
 // and selection Ask entries belong to the Composer, so they route through
 // the same capture/claim plumbing as the native Thread Ask instead of
 // posting a contextual-assist open to the desktop Assist panel; that panel
-// path remains only where the floor does not own chat. A capture that
-// refuses after it starts (secure field, a selection that did not answer)
-// shows the coordinator's Ask-unavailable toast; one that cannot start
-// (Web Store, capture feature off) no-ops. The panel is not a fallback once
-// the floor owns the Ask.
+// path remains only where the floor does not own chat. An Ask that cannot
+// capture the page or selection gets the coordinator's refusal toast and
+// stays on the original page.
 bool RouteAskToFloor(const MenuClick& click,
                      content::RenderFrameHost* selection_frame,
                      bool require_selection = false,
@@ -191,7 +189,7 @@ bool RouteAskToFloor(const MenuClick& click,
       document ? content::WebContents::FromRenderFrameHost(document) : nullptr;
   if (contents) {
     ThreadAskHandler::TryOpen(contents, selection_frame, require_selection,
-                              draft_prompt);
+                              draft_prompt, /*report_refusal=*/true);
   }
   return true;
 }
