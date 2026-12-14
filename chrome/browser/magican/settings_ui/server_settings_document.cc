@@ -367,7 +367,18 @@ class ServerSettingsDocument final
     }
     const auto source = GetDocumentSurface(render_frame_host());
     if (command == "workspaceIdentity" && args->empty()) {
-      std::move(finish).Run(ReadPackagedWorkspaceIdentity(render_frame_host()));
+      if (source == SettingsSurface::kWorkspaceMenu) {
+        // The registered menu has its own scoped commands. It can render
+        // without access to either the Personal or window credential.
+        std::move(finish).Run(base::DictValue()
+                                  .Set("ok", true)
+                                  .Set("required", true)
+                                  .Set("bound", false)
+                                  .Set("nativeView", "workspace-menu"));
+      } else {
+        std::move(finish).Run(
+            ReadPackagedWorkspaceIdentity(render_frame_host()));
+      }
       return;
     }
     if (source == SettingsSurface::kWorkspaceIdentityOnly) {
