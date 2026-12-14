@@ -424,9 +424,9 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
   // A running lane can already have a Wheel row when it reaches a stop.
   // That transition still has the needs-you strip's arrival, even though
   // adding the message does not increase the number of rows.
-  const bool entered_needs_you =
-      was_wheel_visible && wheel_row_->GetVisible() && !was_needs_you &&
-      StripDriver(decision_) == WheelDriver::kNeedsYou;
+  const bool entered_needs_you = ExistingWheelRowEntersNeedsYou(
+      was_wheel_visible, wheel_row_->GetVisible(), was_needs_you,
+      StripDriver(decision_) == WheelDriver::kNeedsYou);
   if (rows == row_count_ && !entered_needs_you) {
     return;
   }
