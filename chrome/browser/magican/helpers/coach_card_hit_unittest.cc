@@ -46,5 +46,50 @@ TEST(CoachCardHitTest, RejectsEmptyAndNonFinite) {
                                       20));
 }
 
+DrawTextInputGate OpenCard() {
+  DrawTextInputGate gate;
+  gate.shown = true;
+  gate.tutor_or_stage = true;
+  gate.card_active = true;
+  gate.card = Card();
+  gate.pointer_x = 50;
+  gate.pointer_y = 30;
+  return gate;
+}
+
+TEST(CoachCardHitTest, DrawTextInputAdmittedOnVisibleCard) {
+  EXPECT_TRUE(DrawTextInputAdmissible(OpenCard()));
+}
+
+TEST(CoachCardHitTest, DrawTextInputRefusedWithoutEveryCondition) {
+  DrawTextInputGate gate = OpenCard();
+  gate.shown = false;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.tutor_or_stage = false;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.blackboard = true;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.card_active = false;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+}
+
+TEST(CoachCardHitTest, DrawTextInputRefusedOffTheCard) {
+  DrawTextInputGate gate = OpenCard();
+  gate.pointer_x = 110;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.pointer_y = 19.9;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.pointer_x = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+  gate = OpenCard();
+  gate.card.width = 0;
+  EXPECT_FALSE(DrawTextInputAdmissible(gate));
+}
+
 }  // namespace
 }  // namespace magican::helpers

@@ -79,7 +79,7 @@ with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 | Label | Signed document | Native window |
 |---|---|---|
 | `overlay` | `/hud` | Floating HUD, with an in-place expanded mode |
-| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card or visible depth controls |
+| `draw-overlay` | `/draw-overlay` | Level 102. Passes clicks through except on the Tutor blackboard, coach card, visible depth controls or Test me. Takes keyboard focus only on the blackboard or for a clicked text field on the card |
 | `contextual-assist` | `/contextual-assist` | Floating chip or expanded menu anchored near the cursor |
 | `notify-overlay` | `/notify-overlay` | Level 103, bottom-right, transparent and click-through when hidden |
 | `screen-region-picker` | `/screen-region-picker` | Floating selector over one display |
@@ -171,6 +171,17 @@ expanded menu while the browser stays frontmost and its source window stays
 key. Clicking an editable guidance field gives the non-activating panel
 keyboard focus for text entry. Verify that leaving the field or closing the
 panel returns keyboard focus.
+
+The Draw panel lends keyboard focus the same way for the Test me answer on
+its inline check card. After a trusted click, the signed document sends
+`set_draw_text_input` with `editing`. It is `true` only for an enabled text
+field. The helper admits key only while a Tutor or Stage lease is visible,
+the blackboard is closed, a card rectangle is published and the pointer is
+on that card. A later click elsewhere on the page, the field being removed
+or disabled, the card rectangle clearing, the panel losing key, or hiding
+returns keyboard focus. At the checkpoint, type an answer and press Enter.
+Type a wrong answer and click Check. Then click the desktop and confirm that
+keys go back to the previous app.
 
 The signed Assist document asks the browser for workspace personalities when
 its menu opens. Save to Notes sends a native selection ID. The helper looks up

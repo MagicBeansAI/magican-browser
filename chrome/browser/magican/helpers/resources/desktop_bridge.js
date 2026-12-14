@@ -97,6 +97,40 @@
         configurable: true,
       });
     }
+
+    // The Draw panel is click-through and does not take keys. A trusted click
+    // on an editable field on the card (the Test me answer) borrows keyboard
+    // focus. A finished click anywhere else, or the field going away, returns
+    // it. Tab to Check keeps it, so Enter still answers. There is no focusout
+    // hook: releasing on mousedown would reorder the panel mid-click.
+    const isTextField = target => target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement && target.type === 'text');
+    let editingField = null;
+    const setTextInput = field => {
+      editingField = field;
+      void invoke('set_draw_text_input', {editing: field !== null})
+          .catch(() => {});
+    };
+    document.addEventListener('click', event => {
+      if (event.isTrusted) {
+        const target = event.target;
+        setTextInput(
+            isTextField(target) && !target.disabled && !target.readOnly ?
+                target :
+                null);
+      }
+    }, {capture: true});
+    new MutationObserver(() => {
+      if (editingField &&
+          (!editingField.isConnected || editingField.disabled)) {
+        setTextInput(null);
+      }
+    }).observe(document, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
   }
 
   if (label === 'contextual-assist') {
