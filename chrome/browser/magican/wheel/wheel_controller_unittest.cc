@@ -556,8 +556,13 @@ TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
   registry_.observers().SetStatus(peer);
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kNeedsYou);
 
-  // Taking over needs retiring the peer through its admitted authority;
-  // until that exists the handler refuses and the peer keeps the wheel.
+  // Back to the peer driving: the take-over attempt must still refuse,
+  // because retiring the peer needs its admitted authority.
+  peer.status = LaneRunStatus::kRunning;
+  peer.escalation = std::nullopt;
+  registry_.observers().SetStatus(peer);
+  EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
+  EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
   controller_.TakeWheelOnUserInput(kTab);
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
   EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
