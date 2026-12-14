@@ -784,7 +784,8 @@ void ToolbarView::SetWheelCaptureDisclosure(
   if (wheel_strip_) {
     wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
     wheel_strip_->SetCaptureControlsWithLabel(
-        false, std::move(confirm), std::move(cancel), u"Start listening");
+        false, std::move(confirm), std::move(cancel), u"Start listening",
+        u"Cancel");
   }
 }
 
