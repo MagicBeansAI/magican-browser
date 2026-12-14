@@ -1252,6 +1252,14 @@ void MagicanSidePanelCoordinator::LoadSearch() {
   contents->GetController().LoadURLWithParams(params);
 }
 
+bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+    RetiredPanelSurface surface,
+    bool has_pending_action) {
+  return (surface == RetiredPanelSurface::kEar ||
+          surface == RetiredPanelSurface::kRuns) &&
+         !has_pending_action;
+}
+
 void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     bool user_initiated) {
   content::WebContents* contents = web_contents();
@@ -1260,15 +1268,9 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
   }
   const RetiredPanelSurface surface =
       RetiredPanelSurfaceForUrl(GetUiOrigin(), contents->GetLastCommittedURL());
-  if (surface != RetiredPanelSurface::kEar &&
-      surface != RetiredPanelSurface::kRuns) {
-    return;
-  }
-  // Preserve a restored or programmatically navigated panel, and never close
-  // a panel that still holds an unclaimed Ask or Thread capture. Only an
-  // explicit user gesture in the panel hands its surface to the new home.
-  if (!user_initiated || pending_ask_capture_ || pending_thread_action_ ||
-      omnibox_thread_draft_) {
+  const bool has_pending_action =
+      pending_ask_capture_ || pending_thread_action_ || omnibox_thread_draft_;
+  if (!ShouldSteerRetiredPanelSurface(surface, has_pending_action)) {
     return;
   }
   SidePanelUI* panel = SidePanelUI::From(browser_);
@@ -1278,6 +1280,11 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
   }
   explicit_ear_open_ = false;
   panel->Close();
+  // A restored or programmatically opened Runs/Ear panel gives its width back
+  // without popping a notifier at startup; the toolbar pills stay available.
+  if (!user_initiated) {
+    return;
+  }
   if (surface == RetiredPanelSurface::kEar) {
     ShowEverydayMagicEar();
     return;
