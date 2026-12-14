@@ -1611,8 +1611,12 @@ LiveTabContext* TabRestoreServiceHelper::RestoreTab(
     }
   }
 
-  if (!is_restoring_group_or_window && !tab.group.has_value() &&
-      (!split_companion || !split_companion->group.has_value())) {
+  // A grouped split still needs one decision spanning both halves. A single
+  // grouped tab, or standalone split with neither half grouped, can be scoped.
+  const bool grouped_split =
+      split_companion ? tab.group || split_companion->group
+                      : tab.group && tab.split_id;
+  if (!is_restoring_group_or_window && !grouped_split) {
     auto* candidate =
         disposition == WindowOpenDisposition::kNewWindow ? nullptr : context;
     if (auto* scoped = client_->ResolveScopedTabRestoreContext(
