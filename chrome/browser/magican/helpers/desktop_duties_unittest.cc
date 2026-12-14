@@ -1072,10 +1072,11 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   tasks.AdvanceClock(base::Seconds(1));
   const auto queue = base::MakeRefCounted<DesktopDutyQueue>(
       base::Uuid::GenerateRandomV4().AsLowercaseString(), "");
-  std::vector<bool> values;
+  std::vector<std::pair<bool, bool>> values;
   RegisterDesktopShell({}, {});
-  RegisterNotchCompletionBadge(base::BindLambdaForTesting([&](bool visible) {
-    values.push_back(visible);
+  RegisterNotchCompletionBadge(base::BindLambdaForTesting(
+      [&](bool visible, bool needs_you) {
+    values.emplace_back(visible, needs_you);
     return true;
   }));
   PublishDesktopDutyQueue(queue);
@@ -1124,17 +1125,48 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
   ASSERT_EQ(values.size(), 1u);
-  EXPECT_TRUE(values[0]);
+  EXPECT_TRUE(values[0].first);
+  EXPECT_FALSE(values[0].second);
   DispatchNotchCompletionBadge(base::DictValue()
       .Set("lease", base::Uuid::GenerateRandomV4().AsLowercaseString())
       .Set("visible", false));
   tasks.RunUntilIdle();
   EXPECT_EQ(values.size(), 1u);
 
+  const auto needs_you = next.Clone().Set("needsYou", true);
+  // A completion clear from the previous Runs state must not invalidate an
+  // amber arrival queued while the scope is settling.
+  queue->SetNotchScopeSettled(false);
+  DispatchNotchCompletionBadge(needs_you);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  queue->SetNotchScopeSettled(true);
+  tasks.RunUntilIdle();
+  ASSERT_GE(values.size(), 2u);
+  EXPECT_TRUE(values.back().first);
+  EXPECT_TRUE(values.back().second);
+
+  const size_t needs_you_visible_count = values.size();
+  // A completion clear must not clear an amber menu-bar marker.
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), needs_you_visible_count);
+
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false)
+      .Set("needsYou", true));
+  tasks.RunUntilIdle();
+  ASSERT_EQ(values.size(), needs_you_visible_count + 1);
+  EXPECT_FALSE(values.back().first);
+  EXPECT_TRUE(values.back().second);
+
   PublishDesktopDutyQueue(nullptr);
   tasks.RunUntilIdle();
-  ASSERT_EQ(values.size(), 2u);
-  EXPECT_FALSE(values[1]);
+  EXPECT_EQ(values.size(), needs_you_visible_count + 1);
 }
 
 }  // namespace

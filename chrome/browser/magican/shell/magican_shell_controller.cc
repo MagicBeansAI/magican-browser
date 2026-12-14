@@ -622,7 +622,8 @@ void MagicanShellController::OnProfileWillBeDestroyed(Profile* profile) {
 void MagicanShellController::OnStatusIconClicked() {
 #if BUILDFLAG(IS_MAC)
   magican::helpers::RetireNotchCompletionBadge();
-  SetNotchCompletionBadge(false);
+  SetNotchCompletionBadge(false, false);
+  SetNotchCompletionBadge(false, true);
   const uint64_t generation = app_open_generation_;
   if (!quick_box_ ||
       !quick_box_->Toggle(base::BindOnce(
@@ -1034,6 +1035,7 @@ void MagicanShellController::Stop() {
   // A new profile must wait for its own first count before showing a badge.
   pending_approval_count_ = 0;
   notch_completion_badge_ = false;
+  notch_needs_you_badge_ = false;
 #endif
 #if BUILDFLAG(IS_LINUX)
   // They hold the profile, which goes with this Stop().
@@ -1381,11 +1383,19 @@ void MagicanShellController::OnTrayMenuClosed() {
 }
 
 #if BUILDFLAG(IS_MAC)
-void MagicanShellController::SetNotchCompletionBadge(bool visible) {
+void MagicanShellController::SetNotchCompletionBadge(bool visible,
+                                                     bool needs_you) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   if (visible && (!profile_ || !status_icon_)) return;
-  if (notch_completion_badge_ == visible) return;
-  notch_completion_badge_ = visible;
+  bool& badge = needs_you ? notch_needs_you_badge_ : notch_completion_badge_;
+  if (badge == visible) return;
+  badge = visible;
+  if (visible) {
+    // The menu-bar item presents one notch state at a time. A Needs-you
+    // arrival supersedes a completion pop; a later completion can replace
+    // the amber marker once the wait has been handled.
+    (needs_you ? notch_completion_badge_ : notch_needs_you_badge_) = false;
+  }
   ApplyPendingApprovalCount();
 }
 #endif
@@ -1401,9 +1411,12 @@ void MagicanShellController::ApplyPendingApprovalCount() {
 #else
 #if BUILDFLAG(IS_MAC)
   const auto level = motion::MotionLevelFor(profile_ ? profile_->GetPrefs() : nullptr);
-  const bool show_completion = pending_approval_count_ == 0 && notch_completion_badge_;
+  const bool show_completion = pending_approval_count_ == 0 &&
+                               notch_completion_badge_ &&
+                               !notch_needs_you_badge_;
   status_icon_->SetTitle(PendingApprovalTitle(pending_approval_count_));
-  status_icon_->SetAttentionBadge(pending_approval_count_ > 0,
+  status_icon_->SetAttentionBadge(pending_approval_count_ > 0 ||
+                                      notch_needs_you_badge_,
                                   level != motion::Level::kStill);
   status_icon_->SetCompletionBadge(show_completion,
       level == motion::Level::kStill ? 0.0 : 0.42,
@@ -1413,9 +1426,13 @@ void MagicanShellController::ApplyPendingApprovalCount() {
 #endif
 #endif
 #if BUILDFLAG(IS_MAC)
-  status_icon_->SetToolTip(pending_approval_count_ == 0 && notch_completion_badge_
-                               ? u"Magican: run finished"
-                               : TrayToolTip(pending_approval_count_));
+  const std::u16string tooltip =
+      pending_approval_count_ > 0
+          ? TrayToolTip(pending_approval_count_)
+          : notch_needs_you_badge_ ? u"Magican: needs you"
+          : notch_completion_badge_ ? u"Magican: run finished"
+                                    : TrayToolTip(0);
+  status_icon_->SetToolTip(tooltip);
 #else
   status_icon_->SetToolTip(TrayToolTip(pending_approval_count_));
 #endif
@@ -2219,10 +2236,10 @@ bool SetPendingApprovalCount(uint32_t count) {
 }
 
 #if BUILDFLAG(IS_MAC)
-bool SetNotchCompletionBadge(bool visible) {
+bool SetNotchCompletionBadge(bool visible, bool needs_you) {
   auto* controller = GetShellController();
   if (!controller) return false;
-  controller->SetNotchCompletionBadge(visible);
+  controller->SetNotchCompletionBadge(visible, needs_you);
   return true;
 }
 #endif
