@@ -2539,8 +2539,22 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             if (current_set) {
-              Finish(false, std::move(reply),
-                     base::DictValue().Set("ok", true).Set("set", *set));
+              const std::string* principal =
+                  result.json->FindString("principal");
+              auto response = base::DictValue().Set("ok", true).Set("set", *set);
+              // VerifyOffer checked the exact paired device, browser profile
+              // and scoped sign-in set. Only that proof can label this Mac.
+              if (principal && !principal->empty()) {
+                response.Set(
+                    "currentDevice",
+                    base::DictValue()
+                        .Set("deviceId", binding.access.device_id)
+                        .Set("principal", *principal)
+                        .Set("workspace",
+                             binding.workspace ? binding.workspace->workspace_id
+                                               : std::string("default")));
+              }
+              Finish(false, std::move(reply), std::move(response));
               return;
             }
             --Pending().normal;
@@ -2603,6 +2617,70 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
   }
 }
 
+base::DictValue LocalEngineMac(const startup::Scope& scope) {
+  return base::DictValue()
+      .Set("runsEngine", true)
+      .Set("deviceId", "local")
+      .Set("principal", scope.principal)
+      .Set("workspace", scope.workspace);
+}
+
+void ReadPersonalSyncCurrentSet(content::RenderFrameHost& frame,
+                                BrowserWindowInterface& window,
+                                const startup::Scope& scope,
+                                SettingsReply reply) {
+  if (!sync::GetLocalSyncEndpoint()) {
+    std::move(reply).Run(
+        base::DictValue().Set("ok", true).Set("set", "personal"));
+    return;
+  }
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+    return;
+  }
+  auto owner = startup::MakeCustodyOwner(window.GetProfile()->GetPath());
+  auto ticket = startup::ObserveCustody(owner);
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  ++Pending().normal;
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&startup::ReadWorkspaceRoster, std::move(owner),
+                         std::move(ticket)),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> original_window,
+                 startup::Scope expected, uint64_t endpoint_generation,
+                 SettingsReply reply,
+                 std::optional<startup::WorkspaceRoster> roster) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window = frame ? PersonalSyncWindow(*frame) : nullptr;
+                const auto endpoint = sync::GetLocalSyncEndpoint();
+                if (!window || window != original_window.get() || !roster ||
+                    !startup::IsWorkspaceRosterCurrent(*roster) ||
+                    base::Time::Now() >= roster->login_expiry ||
+                    PersonalSyncScope(*window->GetProfile()) != expected ||
+                    roster->login_scope != expected || !endpoint ||
+                    sync::GetLocalSyncEndpointGeneration() !=
+                        endpoint_generation) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError(kPairedTabsUnverified));
+                  return;
+                }
+                auto result =
+                    base::DictValue().Set("ok", true).Set("set", "personal");
+                if (url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(roster->engine)) {
+                  result.Set("currentDevice", LocalEngineMac(expected));
+                }
+                Finish(false, std::move(reply), std::move(result));
+              },
+              frame.GetWeakDocumentPtr(), window.GetWeakPtr(), scope,
+              sync::GetLocalSyncEndpointGeneration(), std::move(task_reply)))) {
+    Finish(false, std::move(refused_reply),
+           SettingsUiError(kPairedTabsUnverified));
+  }
+}
+
 void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
                                 std::string_view command,
                                 const base::DictValue& args,
@@ -2617,8 +2695,7 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   }
   auto scope = window ? PersonalSyncScope(*window->GetProfile()) : std::nullopt;
   if (scope && command == "workspaceSyncCurrentSet" && args.empty()) {
-    std::move(reply).Run(
-        base::DictValue().Set("ok", true).Set("set", "personal"));
+    ReadPersonalSyncCurrentSet(frame, *window, *scope, std::move(reply));
     return;
   }
   const bool read = command == "workspaceSyncStatus";
@@ -2675,9 +2752,22 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   }
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
   if (command == "workspaceSyncCurrentSet" && session && args.empty()) {
-    std::move(reply).Run(
-        base::DictValue().Set("ok", true).Set(
-            "set", session->workspace().sign_in_set));
+    if (!session->current() ||
+        !startup::IsWorkspaceRosterCurrent(session->roster())) {
+      std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
+      return;
+    }
+    auto result = base::DictValue()
+                      .Set("ok", true)
+                      .Set("set", session->workspace().sign_in_set);
+    const auto endpoint = sync::GetLocalSyncEndpoint();
+    if (endpoint && url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(session->roster().engine)) {
+      result.Set("currentDevice",
+                 LocalEngineMac({session->roster().login_scope.principal,
+                                 session->workspace().id}));
+    }
+    std::move(reply).Run(std::move(result));
     return;
   }
   const auto* set = args.FindString("set");
