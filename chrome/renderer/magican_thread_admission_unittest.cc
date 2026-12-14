@@ -15,15 +15,25 @@
 namespace magican {
 namespace {
 
-TEST(MagicanThreadAdmissionTest, AdmitsThePackagedThreadWithTheFloorOff) {
+TEST(MagicanThreadAdmissionTest, PackagedThreadBelongsToTheFloor) {
   base::test::ScopedFeatureList features;
   features.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   [[maybe_unused]] ScopedChromeUntrustedAuthorityForTest
       chrome_untrusted_authority;
+  // AU2.composer.77: the packaged app floor-owns chat unconditionally, so
+  // even with the Composer bar switched off its Thread document is refused.
+  // Platforms with no bar keep admitting it for the remaining legacy host.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/side-panel/thread")));
+  EXPECT_FALSE(IsAdmittedThreadDocument(
+      GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
+#else
   EXPECT_TRUE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread")));
   EXPECT_TRUE(IsAdmittedThreadDocument(
       GURL("chrome-untrusted://magican-app/side-panel/thread?session=1")));
+#endif
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

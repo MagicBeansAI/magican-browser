@@ -30,11 +30,12 @@ inline bool IsPackagedMagicanUiUrl(const GURL& url) {
 }
 
 // Packaged chat belongs to the Composer floor, leaving the side panel
-// available for tools.
+// available for tools. The packaged app ships the Composer bar, so the floor
+// owns chat unconditionally on the platforms the bar reaches; there is no
+// bar-off packaged fallback (AU2.composer.77).
 inline bool PackagedMagicanFloorOwnsChat(const GURL& origin) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  return IsPackagedMagicanUiUrl(origin) &&
-         base::FeatureList::IsEnabled(features::kMagicanComposerBar);
+  return IsPackagedMagicanUiUrl(origin);
 #else
   return false;
 #endif
@@ -52,13 +53,16 @@ inline bool IsMagicanDevUiUrl(const GURL& url) {
          !url.has_password();
 }
 
-// Chat belongs to the Composer floor on every host the bar reaches: the
-// packaged app and the development origin. Where the bar is switched off
-// (or the platform has no bar), the legacy panel chat remains.
+// Chat belongs to the Composer floor on every host the bar reaches. The
+// packaged app floor-owns chat unconditionally; the development origin joins
+// it while the Composer bar is enabled. Where neither holds (the bar
+// switched off on a development origin, or a platform with no bar), the
+// legacy panel chat remains.
 inline bool MagicanFloorOwnsChat(const GURL& url) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  return base::FeatureList::IsEnabled(features::kMagicanComposerBar) &&
-         (IsPackagedMagicanUiUrl(url) || IsMagicanDevUiUrl(url));
+  return PackagedMagicanFloorOwnsChat(url) ||
+         (base::FeatureList::IsEnabled(features::kMagicanComposerBar) &&
+          IsMagicanDevUiUrl(url));
 #else
   return false;
 #endif

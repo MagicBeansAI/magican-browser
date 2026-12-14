@@ -460,8 +460,9 @@ TEST(MagicanSidePanelCoordinatorTest, ThreadTicketPathRequiresPhase3) {
 
 TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteSurvivesWithTheBarOff) {
   // With the Composer bar switched off the development origin is a legacy
-  // host again: it keeps the Thread document and its bind-ticket route, the
-  // same fallback the packaged origin uses.
+  // host again: it keeps the Thread document and its bind-ticket route. The
+  // packaged origin no longer has that fallback; it floor-owns chat
+  // unconditionally (PackagedThreadFloorSurvivesWithTheBarOff).
   base::test::ScopedFeatureList bar_off;
   bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   const GURL origin("http://localhost:5173");
@@ -474,6 +475,33 @@ TEST(MagicanSidePanelCoordinatorTest, DevThreadRouteSurvivesWithTheBarOff) {
                 origin, thread, std::nullopt, "tab=42&gen=9"));
   EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       origin, origin.Resolve("/thread?session=existing"),
+      /*allow_offline_ui=*/true));
+}
+
+TEST(MagicanSidePanelCoordinatorTest,
+     PackagedThreadFloorSurvivesWithTheBarOff) {
+  // AU2.composer.77: the packaged app floor-owns chat unconditionally, so
+  // with the Composer bar switched off the packaged panel still refuses the
+  // Thread document and chat routes; only the development origin keeps the
+  // bar-off legacy fallback (DevThreadRouteSurvivesWithTheBarOff).
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList bar_off;
+  bar_off.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel/thread?session=existing"),
+      /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/thread?session=existing"),
+      /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/t/example/chat"),
+      /*allow_offline_ui=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/search?query=notes"),
+      /*allow_offline_ui=*/true));
+  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+      origin, origin.Resolve("/side-panel"),
       /*allow_offline_ui=*/true));
 }
 
@@ -520,9 +548,11 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 development, development.Resolve("/side-panel")));
 
+  // AU2.composer.77: the packaged app floor-owns chat unconditionally, so
+  // the surface retirement holds with the Composer bar switched off too.
   base::test::ScopedFeatureList disabled;
   disabled.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
-  EXPECT_EQ(Surface::kNone,
+  EXPECT_EQ(Surface::kRuns,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 origin, origin.Resolve("/side-panel")));
 }
