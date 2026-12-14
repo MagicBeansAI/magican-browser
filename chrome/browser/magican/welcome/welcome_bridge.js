@@ -36,6 +36,7 @@ function getSnapshot(options) {
 const setup = Object.freeze({
   getSnapshot,
   plan: request => invoke('plan', request),
+  planSecondaryProvider: true,
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
   cancelAccountApproval: request => invoke('cancelAccountApproval', request),

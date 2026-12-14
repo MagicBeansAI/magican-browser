@@ -265,12 +265,19 @@ bool IsPlan(const base::Value* value) {
   const auto* harnesses = choices.FindList("harnesses");
   const auto* infra = choices.Find("infra");
   const auto* reach = choices.Find("reach");
-  if (choices.size() != 5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) ||
+  const auto* source = choices.Find("source");
+  const auto* secondary = choices.Find("secondary_provider");
+  if (choices.size() !=
+          5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) +
+              (secondary ? 1u : 0u) ||
       (infra && !IsOneOf(infra, {"magican", "own"})) ||
       (reach && !IsOneOf(reach, {"magican", "plus", "own", "off"})) ||
       !models || models->size() > 3 || !harnesses || harnesses->size() > 32 ||
-      !IsOneOf(choices.Find("source"),
-               {"credits", "local", "byok", "linked"}) ||
+      !IsOneOf(source, {"credits", "local", "byok", "linked"}) ||
+      (secondary && !secondary->is_none() &&
+       (source->GetString() != "byok" ||
+        !IsOneOf(secondary, {"openai", "anthropic", "google", "openrouter",
+                             "xai", "deepseek"}))) ||
       !choices.FindBool("remote_embeddings").has_value() ||
       !choices.FindBool("decision_optimization").has_value()) {
     return false;
