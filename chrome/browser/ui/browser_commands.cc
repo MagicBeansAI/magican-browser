@@ -3091,22 +3091,41 @@ bool IsWebAppOrCustomTab(const BrowserWindowInterface* browser) {
 
 BrowserWindowInterface* OpenInChrome(
     BrowserWindowInterface* hosted_app_browser) {
+  auto* active = hosted_app_browser->GetTabStripModel()->GetActiveWebContents();
+  if (!active) {
+    return nullptr;
+  }
+  const auto source = hosted_app_browser->GetWeakPtr();
+  const auto contents = active->GetWeakPtr();
   // Find a non-incognito browser.
   BrowserWindowInterface* target_browser =
       ProfileBrowserCollection::GetForProfile(hosted_app_browser->GetProfile())
           ->FindTabbedBrowser();
 
-  if (!target_browser) {
+  const bool created_browser = !target_browser;
+  if (created_browser) {
+    if (!BrowserInitState::CanTransferMagicanAppTab(hosted_app_browser, nullptr,
+                                                    *active)) {
+      return nullptr;
+    }
     target_browser = CreateNewBrowser(hosted_app_browser, true);
   }
+  if (!target_browser || target_browser->IsDeleteScheduled()) {
+    return nullptr;
+  }
 
-  base::WeakPtr<BrowserWindowInterface> target_browser_weak =
-      target_browser->GetWeakPtr();
-  web_app::ReparentWebContentsIntoBrowserImpl(
-      hosted_app_browser,
-      hosted_app_browser->GetTabStripModel()->GetActiveWebContents(),
-      target_browser);
-  return target_browser_weak.get();
+  const auto target = target_browser->GetWeakPtr();
+  if (!source || source->IsDeleteScheduled() || !contents ||
+      source->GetTabStripModel()->GetIndexOfWebContents(contents.get()) ==
+          TabStripModel::kNoTab ||
+      !web_app::ReparentWebContentsIntoBrowserImpl(source.get(), contents.get(),
+                                                   target_browser)) {
+    if (created_browser) {
+      target_browser->GetWindow()->Close();
+    }
+    return nullptr;
+  }
+  return target.get();
 }
 
 bool CanViewSource(BrowserWindowInterface* browser) {
