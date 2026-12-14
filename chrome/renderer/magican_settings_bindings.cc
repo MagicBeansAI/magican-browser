@@ -78,6 +78,7 @@ constexpr char kCreateBridge[] = R"js(
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),

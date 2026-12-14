@@ -885,10 +885,70 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     }
     snapshot.Set(list.key, std::move(*rows));
   }
+  constexpr char kHandoffs[] = "/api/magician/v2/work/circle-handoffs";
+  auto handoffs =
+      session ? session->Request("GET", kHandoffs, {})
+              : Send(*login, "GET", roster.engine.Resolve(kHandoffs), {});
+  if (auto body =
+          handoffs && handoffs->status == 200
+              ? base::JSONReader::ReadDict(handoffs->body, base::JSON_PARSE_RFC)
+              : std::nullopt) {
+    if (auto* rows = body->FindList("handoffs")) {
+      snapshot.Set("handoffs", std::move(*rows));
+    }
+  }
   if (!IsWorkspaceRosterCurrent(roster) || (session && !session->current())) {
     return std::nullopt;
   }
   return snapshot;
+}
+
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body) {
+  constexpr char kLaunch[] = "/api/magician/v2/work/circle-handoffs/launch";
+  constexpr char kViewer[] = "/api/magician/v2/auth/browser-signin/view";
+  if (!IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request("POST", kLaunch, std::move(body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto custody = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+    if (!custody ||
+        VerifyCustodySession(*custody, *transport) != roster.login_scope) {
+      return std::nullopt;
+    }
+    reply =
+        Send(*custody, "POST", roster.engine.Resolve(kLaunch), std::move(body));
+  }
+  if (!reply || reply->status != 200 || !IsWorkspaceRosterCurrent(roster)) {
+    return std::nullopt;
+  }
+  auto result = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  std::ranges::fill(reply->body, '\0');
+  auto* ticket = result ? result->FindString("ticket") : nullptr;
+  const auto* viewer_path =
+      result ? result->FindString("viewer_path") : nullptr;
+  if (!ticket || !viewer_path || *viewer_path != kViewer ||
+      ticket->size() != 68 || !ticket->starts_with("bsi_") ||
+      !std::ranges::all_of(std::string_view(*ticket).substr(4), [](char c) {
+        return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
+      })) {
+    return std::nullopt;
+  }
+  GURL::Replacements parts;
+  parts.SetRefStr(*ticket);
+  auto viewer = roster.engine.Resolve(kViewer).ReplaceComponents(parts);
+  std::ranges::fill(*ticket, '\0');
+  return viewer;
 }
 
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
