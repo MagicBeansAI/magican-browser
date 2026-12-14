@@ -3145,6 +3145,48 @@ bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
          });
 }
 
+// A bound transcript can enqueue text in the exact conversation displayed by
+// its packaged document. No channel, workspace override or tool arguments
+// can be supplied through this native path.
+bool IsWorkspaceChatSend(content::RenderFrameHost& frame,
+                         std::string_view path,
+                         std::string_view body) {
+  const GURL& document = frame.GetLastCommittedURL();
+  const auto document_path = document.path();
+  if (document_path != "/chat" && document_path != "/chat/" &&
+      !(document_path.starts_with("/t/") &&
+        (document_path.ends_with("/chat") || document_path.ends_with("/chat/")))) {
+    return false;
+  }
+  std::optional<std::string> session;
+  bool has_drop = false;
+  for (net::QueryIterator it(document); !it.IsAtEnd(); it.Advance()) {
+    if (it.GetKey() == "session" && !session) {
+      session = it.GetUnescapedValue();
+    } else if (it.GetKey() == "drop" && !has_drop) {
+      has_drop = true;
+    } else {
+      return false;
+    }
+  }
+  if (!session || session->empty() || session->size() > 256 || session->front() == '.' ||
+      !std::ranges::all_of(*session, [](char ch) {
+        return base::IsAsciiAlphaNumeric(ch) || ch == '-' || ch == '_' ||
+               ch == '.';
+      }) ||
+      path != base::StrCat(
+                  {"/api/magician/v2/chat/sessions/", *session, "/bound-queue"}) ||
+      body.size() > 24576) {
+    return false;
+  }
+  const auto payload = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* text = payload ? payload->FindString("text") : nullptr;
+  const auto* turn = payload ? payload->FindString("chat_turn_id") : nullptr;
+  return payload && payload->size() == 2 && text && !text->empty() &&
+         text->size() <= 4096 && turn &&
+         base::Uuid::ParseLowercase(*turn).is_valid();
+}
+
 void ConfirmWorkspaceSpend(
     content::RenderFrameHost& frame,
     scoped_refptr<startup::WorkspaceWindowSession> session,
@@ -3267,9 +3309,18 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
   const bool metadata_edit =
       *method == "PATCH" && body &&
       IsWorkspaceMetadataEdit(frame, session->workspace(), *path, *body);
-  if ((!read && !metadata_edit) || Pending().normal >= kMaxPendingOperations) {
+  const bool chat_send =
+      *method == "POST" && body && IsWorkspaceChatSend(frame, *path, *body);
+  if ((!read && !metadata_edit && !chat_send) ||
+      Pending().normal >= kMaxPendingOperations ||
+      (chat_send && (!window->GetWindow() || !window->GetWindow()->IsActive() ||
+                     !frame.ConsumeTransientUserActivation()))) {
     std::move(reply).Run(WorkspaceRequestUnavailable());
     return;
+  }
+  scoped_refptr<startup::CustodyLiveness> live;
+  if (chat_send) {
+    live = PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
   }
   ++Pending().normal;
   auto replies = base::SplitOnceCallback(std::move(reply));
@@ -3277,9 +3328,18 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&startup::WorkspaceWindowSession::Request, session,
-                         std::string(*method), std::string(*path),
-                         body ? std::string(*body) : std::string()),
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 scoped_refptr<startup::CustodyLiveness> live,
+                 std::string method, std::string path, std::string body)
+                  -> std::optional<credential::InboundHttp> {
+                if (live && !live->data.load()) {
+                  return std::nullopt;
+                }
+                return session->Request(method, path, std::move(body));
+              },
+              session, std::move(live), std::string(*method), std::string(*path),
+              body ? std::string(*body) : std::string()),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  base::WeakPtr<BrowserWindowInterface> owner,
