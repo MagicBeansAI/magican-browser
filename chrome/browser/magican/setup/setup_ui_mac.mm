@@ -9,6 +9,7 @@
 #import <Foundation/Foundation.h>
 
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -31,6 +32,7 @@
 #endif
 #include "chrome/browser/magican/os/input.h"
 #include "chrome/browser/magican/os/permission_request.h"
+#include "chrome/browser/magican/os/permission_request_mac.h"
 #include "chrome/browser/magican/os/url_handler_mac.h"
 #include "chrome/browser/magican/runtime/lifecycle_commands.h"
 #include "chrome/browser/magican/runtime/lifecycle_message_handler.h"
@@ -47,6 +49,7 @@
 #include "components/prefs/pref_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
 #include "content/public/browser/web_ui_data_source.h"
@@ -70,13 +73,16 @@ struct Row {
   NSString* __unsafe_unretained pane;
   Probe probe = Probe::kNone;
   bool relaunch = false;
+  std::optional<os::PermissionKind> request_kind = std::nullopt;
 };
 
 const Row kRows[] = {
-    {"browser_accessibility", @"Privacy_Accessibility"},
-    {"browser_screen_recording", @"Privacy_ScreenCapture", Probe::kNone, true},
+    {"browser_accessibility", @"Privacy_Accessibility", Probe::kNone, false,
+     os::PermissionKind::kAccessibility},
+    {"browser_screen_recording", @"Privacy_ScreenCapture", Probe::kNone, true,
+     os::PermissionKind::kScreenRecording},
     {"browser_input_monitoring", @"Privacy_ListenEvent",
-     Probe::kInputMonitoring, true},
+     Probe::kInputMonitoring, true, os::PermissionKind::kInputMonitoring},
     {"browser_full_disk_access", @"Privacy_AllFiles", Probe::kNone, true},
     {"browser_automation_messages", @"Privacy_Automation", Probe::kMessages},
     {"browser_automation_reminders", @"Privacy_Automation"},
@@ -129,18 +135,26 @@ class SetupInput final : public os::Input {
   }
 };
 
+// Setup's macOS request entry. The browser process's own TCC prompts
+// (microphone, accessibility, screen recording, input monitoring) route
+// through the os factory, the same seam the Linux setup constructs
+// (setup_ui_linux.cc RegisterLinuxSetupOs); the factory forwards the kinds
+// it does not own to the base (kUnsupported). Only the Messages probe stays
+// here, beside its pane row.
 class SetupPermissionRequest final : public os::PermissionRequest {
  public:
+  SetupPermissionRequest() : mac_(os::CreateMacPermissionRequest()) {}
+
   os::OsAvailability Availability() const override {
     return os::OsAvailability::kSupported;
   }
 
   void Request(os::PermissionKind kind, Reply reply) override {
-    if (kind != os::PermissionKind::kMessagesAutomation) {
-      PermissionRequest::Request(kind, std::move(reply));
+    if (kind == os::PermissionKind::kMessagesAutomation) {
+      std::move(reply).Run(ProbeMessages());
       return;
     }
-    std::move(reply).Run(ProbeMessages());
+    mac_->Request(kind, std::move(reply));
   }
 
  private:
@@ -164,6 +178,8 @@ class SetupPermissionRequest final : public os::PermissionRequest {
     }
     return Grant::kUnknown;
   }
+
+  std::unique_ptr<os::PermissionRequest> mac_;
 };
 
 #if defined(MAGICAN_SETUP_WITH_BAND3)
@@ -262,6 +278,7 @@ SetupUI::SetupUI(content::WebUI* web_ui) : content::WebUIController(web_ui) {
            std::pair{"status", Action::kStatus},
            std::pair{"openSettings", Action::kOpenSettings},
            std::pair{"probe", Action::kProbe},
+           std::pair{"requestPermission", Action::kRequestPermission},
            std::pair{"relaunch", Action::kRelaunch},
            std::pair{"skip", Action::kSkip},
        }) {
@@ -362,6 +379,35 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
         ReadStatus();
       }
       break;
+    case Action::kRequestPermission: {
+      if (!row->request_kind ||
+          !os::MacPermissionRequestHandles(*row->request_kind)) {
+        ReadStatus();
+        break;
+      }
+      busy_ = true;
+      SetupPermissionRequest().Request(
+          *row->request_kind,
+          base::BindOnce(
+              [](base::WeakPtr<SetupUI> handler,
+                 content::WeakDocumentPtr document, os::OsResult<Grant> grant) {
+                if (!handler) {
+                  return;
+                }
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (!frame || frame != SetupFrame(handler->web_ui())) {
+                  handler->busy_ = false;
+                  return;
+                }
+                if (grant.value_or(Grant::kUnknown) != Grant::kGranted) {
+                  handler->message_ =
+                      "Access is not confirmed. Check System Settings if needed.";
+                }
+                handler->ReadStatus();
+              },
+              weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
+      break;
+    }
     case Action::kRelaunch:
       if (row->relaunch) {
         busy_ = true;
@@ -454,10 +500,15 @@ void SetupUI::Reply(base::DictValue status) {
     }
   }
   base::ListValue skipped;
+  base::ListValue requestable_permissions;
   const auto& saved = prefs->GetDict(kSkippedPref);
   for (const auto& candidate : kRows) {
     if (saved.FindBool(candidate.id).value_or(false)) {
       skipped.Append(candidate.id);
+    }
+    if (candidate.request_kind &&
+        os::MacPermissionRequestHandles(*candidate.request_kind)) {
+      requestable_permissions.Append(candidate.id);
     }
   }
   web_ui()->CallJavascriptFunctionUnsafe(
@@ -467,6 +518,8 @@ void SetupUI::Reply(base::DictValue status) {
                                 .Set("import_browser_name", import_browser)
                                 .Set("error", message_)
                                 .Set("resumed", std::move(resumed))
+                                .Set("requestable_permissions",
+                                     std::move(requestable_permissions))
                                 .Set("skipped", std::move(skipped)));
 }
 
