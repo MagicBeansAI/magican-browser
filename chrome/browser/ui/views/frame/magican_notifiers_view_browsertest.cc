@@ -196,6 +196,35 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
+                       WorkspaceRunsAttentionRequiresSnapshot) {
+  auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
+  std::vector<bool> attention;
+  auto& overlay = *browser_view->AddChildView(
+      std::make_unique<magican::MagicanNotifiersView>(
+          browser()->GetProfile(), /*profile_publishers_allowed=*/false));
+  overlay.SetPageArea(gfx::Rect(0, 70, 640, 480), 650,
+                      /*presentation=*/false);
+  overlay.Load();
+  auto* contents = overlay.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  overlay.SetRunsAttentionCallback(base::BindLambdaForTesting(
+      [&attention](bool active) { attention.push_back(active); }));
+  const auto revision = overlay.revision();
+
+  EXPECT_EQ(true,
+            content::EvalJs(contents,
+                            content::JsReplace(R"js(
+    (async () => {
+      magican.notifiers.setRunsAttention($1, true);
+      return await magican.notifiers.readWorkspaceRuns($1) === null;
+    })()
+  )js",
+                                               static_cast<double>(revision))));
+  EXPECT_TRUE(attention.empty());
+  overlay.SetRunsAttentionCallback({});
+}
+
+IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                        ReportsRegionsFromPackagedFrame) {
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   auto& overlay = *browser_view->AddChildView(
