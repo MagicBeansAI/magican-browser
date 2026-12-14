@@ -2961,6 +2961,9 @@ bool IsPackagedWorkspaceIdentityFrame(content::RenderFrameHost& frame) {
 
 base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
   auto* window = PackagedAppTabWindow(frame);
+  if (!window) {
+    window = composer::HostedConversationWindow(frame);
+  }
   if (!window || window->IsDeleteScheduled() ||
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       content::WebContents::FromRenderFrameHost(&frame)
