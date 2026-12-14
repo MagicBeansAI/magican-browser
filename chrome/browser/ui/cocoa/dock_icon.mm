@@ -153,6 +153,10 @@ NSImage* DockLayerImage(int resource_id) {
 // the resting icon is drawn.
 @property(nonatomic) NSTimeInterval bounceStart;
 
+// The attention request is still pending, but reduced motion requires the
+// approved static tile instead of the inner orb and line cycle.
+@property(nonatomic) BOOL attentionStillPose;
+
 @end
 
 @implementation DockTileView
@@ -290,8 +294,9 @@ NSImage* DockLayerImage(int resource_id) {
 
 
 - (BOOL)drawMovingMark {
-  if (_bounceStart == 0 ||
-      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  const BOOL reduce_motion =
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (_bounceStart == 0 && !_attentionStillPose) {
     return NO;
   }
   static NSImage* star;
@@ -358,7 +363,9 @@ NSImage* DockLayerImage(int resource_id) {
         NSImageInterpolationHigh;
 
     const NSTimeInterval elapsed =
-        NSDate.timeIntervalSinceReferenceDate - _bounceStart;
+        reduce_motion || _bounceStart == 0
+            ? 0
+            : NSDate.timeIntervalSinceReferenceDate - _bounceStart;
     auto place = [&](NSImage* image, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
                      CGFloat scale, CGFloat tx, CGFloat ty, CGFloat opacity) {
       const CGFloat base_w = w * kGroupScale;
@@ -517,8 +524,15 @@ NSImage* DockLayerImage(int resource_id) {
   const NSTimeInterval elapsed =
       NSDate.timeIntervalSinceReferenceDate - view.bounceStart;
   if (!view || view.bounceStart == 0 || NSApp.active || NSApp.hidden ||
-      elapsed > kDockBounceCapSeconds ||
-      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+      elapsed > kDockBounceCapSeconds) {
+    if (view) {
+      view.attentionStillPose = NO;
+    }
+    [self stopBounce];
+    return;
+  }
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    view.attentionStillPose = YES;
     [self stopBounce];
     return;
   }
@@ -526,12 +540,25 @@ NSImage* DockLayerImage(int resource_id) {
 }
 
 - (void)bounceShouldStop:(NSNotification*)note {
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  const BOOL redraw = view.attentionStillPose;
+  view.attentionStillPose = NO;
   [self stopBounce];
+  if (redraw) {
+    [NSApp.dockTile display];
+  }
 }
 
 - (void)bounceMotionChanged:(NSNotification*)note {
-  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  view.attentionStillPose =
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  if (view.bounceStart != 0) {
     [self stopBounce];
+  } else {
+    [NSApp.dockTile display];
   }
 }
 
@@ -540,8 +567,7 @@ NSImage* DockLayerImage(int resource_id) {
   // have activated since. Reduced motion keeps the resting icon: the
   // system bounce is outside the app's control, only the inner motion
   // stops.
-  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden ||
-      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+  if (!NSThread.isMainThread || NSApp.active || NSApp.hidden) {
     return;
   }
   DockTileView* view =
@@ -562,6 +588,12 @@ NSImage* DockLayerImage(int resource_id) {
                name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
              object:nil];
   }
+  if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    view.attentionStillPose = YES;
+    [NSApp.dockTile display];
+    return;
+  }
+  view.attentionStillPose = NO;
   // A retrigger while the cycle runs restarts its window.
   view.bounceStart = NSDate.timeIntervalSinceReferenceDate;
   if (!_bounceTimer) {
@@ -576,7 +608,11 @@ NSImage* DockLayerImage(int resource_id) {
 }
 
 - (void)cancelAttentionBounce {
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  view.attentionStillPose = NO;
   [self stopBounce];
+  [NSApp.dockTile display];
 }
 
 @end
