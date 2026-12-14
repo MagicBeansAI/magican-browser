@@ -59,39 +59,41 @@ TEST(SyncSettingsStateTest, HistoryNeedsBothEncryptedTypesAndUnlock) {
                   .enabled);
 }
 
-TEST(SyncSettingsStateTest, OpenTabsRequiresTheSelectedSetAndLiveGeneration) {
+TEST(SyncSettingsStateTest, OpenTabsMatchTheSignInSetNotWorkspaceGeneration) {
   const auto binding = base::DictValue()
                            .Set("sign_in_set", "personal")
                            .Set("workspace_generation", "current");
   auto status = base::DictValue().Set("binding_target", binding.Clone());
   auto profile = base::DictValue().Set("sign_in_binding", binding.Clone());
-  EXPECT_TRUE(
-      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+  EXPECT_TRUE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
 
   profile.FindDict("sign_in_binding")->Set("sign_in_set", "shared");
-  EXPECT_FALSE(
-      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+  EXPECT_FALSE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
 
   profile.Set("sign_in_binding", binding.Clone());
   status.FindDict("binding_target")->Set("workspace_generation", "replacement");
-  EXPECT_FALSE(
-      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+  EXPECT_TRUE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
 
-  // The exact set with a stale workspace generation — the row a previous
-  // generation left behind — is not a live binding either.
   status.Set("binding_target", binding.Clone());
   profile.FindDict("sign_in_binding")
       ->Set("workspace_generation", "previous");
-  EXPECT_FALSE(
-      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+  EXPECT_TRUE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
+
+  // Schema-2 set-only bindings omit workspace_generation altogether.
+  status.FindDict("binding_target")->Remove("workspace_generation");
+  profile.FindDict("sign_in_binding")->Remove("workspace_generation");
+  EXPECT_TRUE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
+
+  EXPECT_FALSE(HasWorkspaceSyncTabsBinding(status, profile, ""));
+  EXPECT_FALSE(HasWorkspaceSyncTabsBinding(status, profile, "shared"));
 
   status.Set("binding_target", binding.Clone());
   profile.Remove("sign_in_binding");
-  EXPECT_FALSE(
-      HasWorkspaceSyncTabsBinding(status, profile, "personal", "current"));
+  EXPECT_FALSE(HasWorkspaceSyncTabsBinding(status, profile, "personal"));
 }
 
-TEST(SyncSettingsStateTest, PairedTabsRequireExactScopeAndJoinedProfile) {
+TEST(SyncSettingsStateTest,
+     PairedTabsMatchPrincipalAndSetNotWorkspaceGeneration) {
   base::DictValue binding;
   binding.Set("sign_in_set", "personal");
   binding.Set("workspace_generation", "current");
@@ -105,21 +107,29 @@ TEST(SyncSettingsStateTest, PairedTabsRequireExactScopeAndJoinedProfile) {
   offer.Set("binding", std::move(binding));
   offer.Set("profile", std::move(profile));
 
-  EXPECT_TRUE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
-                                            "current", "profile"));
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "other", "work", "personal",
-                                             "current", "profile"));
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "home", "personal",
-                                             "current", "profile"));
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "shared",
-                                             "current", "profile"));
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
-                                             "replaced", "profile"));
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
-                                             "current", "profile-2"));
+  EXPECT_TRUE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
+  // A workspace that shares Personal's set uses the same hub profile, even
+  // when the offer's workspace generation was rotated or removed.
+  offer.FindDict("binding")->Set("workspace_generation", "older");
+  EXPECT_TRUE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
+  offer.FindDict("binding")->Remove("workspace_generation");
+  EXPECT_TRUE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
+  EXPECT_FALSE(
+      HasPairedWorkspaceTabsBinding(offer, "other", "personal", "profile"));
+  EXPECT_FALSE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "shared", "profile"));
+  EXPECT_FALSE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile-2"));
+  offer.FindDict("profile")->Set("confirmed", false);
+  EXPECT_FALSE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
+  offer.FindDict("profile")->Set("confirmed", true);
   offer.FindDict("profile")->Remove("joined");
-  EXPECT_FALSE(HasPairedWorkspaceTabsBinding(offer, "owner", "work", "personal",
-                                             "current", "profile"));
+  EXPECT_FALSE(
+      HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
 }
 
 TEST(SyncSettingsStateTest, ResolvesMappedSetDirectorySafely) {

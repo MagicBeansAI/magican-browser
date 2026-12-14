@@ -2052,18 +2052,16 @@ std::optional<LocalWorkspaceSyncProfile> ParseLocalSyncProfile(
   }
   const auto& row = selected->GetDict();
   return LocalWorkspaceSyncProfile{
-      row.Clone(),
-      HasWorkspaceSyncTabsBinding(*result, row, sign_in_set, generation)};
+      row.Clone(), HasWorkspaceSyncTabsBinding(*result, row, sign_in_set)};
 }
 
 std::optional<LocalWorkspaceSyncProfile> ReadLocalSyncProfile(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     std::string sign_in_set,
-    std::string generation,
     const std::string& profile_id) {
   return ParseLocalSyncProfile(
       session->Request("GET", "/api/magician/v2/settings/browser-sync", {}),
-      sign_in_set, generation, profile_id);
+      sign_in_set, profile_id);
 }
 
 bool VerifyLocalSyncMembership(
@@ -2071,7 +2069,7 @@ bool VerifyLocalSyncMembership(
     const std::string& profile_id) {
   const auto& workspace = session->workspace();
   return ReadLocalSyncProfile(std::move(session), workspace.sign_in_set,
-                              workspace.generation, profile_id)
+                              profile_id)
              .has_value();
 }
 
@@ -2473,8 +2471,8 @@ struct PairedTabsWindow {
     }
     if (workspace) {
       if (HasPairedWorkspaceTabsBinding(
-              offer, workspace->principal, workspace->workspace_id,
-              workspace->sign_in_set_id, workspace->generation, profile_id)) {
+              offer, workspace->principal, workspace->sign_in_set_id,
+              profile_id)) {
         return workspace->sign_in_set_id;
       }
       return std::nullopt;
@@ -2482,12 +2480,9 @@ struct PairedTabsWindow {
     // The untagged owner uses only the remote default Personal workspace.
     // This tuple comes from the live paired offer, not a local roster.
     const auto* principal = offer.FindString("principal");
-    const auto* binding = offer.FindDict("binding");
-    const auto* generation =
-        binding ? binding->FindString("workspace_generation") : nullptr;
-    if (target->personal && principal && generation &&
-        HasPairedWorkspaceTabsBinding(offer, *principal, "default", "personal",
-                                      *generation, profile_id)) {
+    if (target->personal && principal &&
+        HasPairedWorkspaceTabsBinding(offer, *principal, "personal",
+                                      profile_id)) {
       return std::string("personal");
     }
     return std::nullopt;
@@ -2766,7 +2761,7 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
     }
     return;
   }
-  if (show_code && target_profile != window->GetProfile()) {
+  if (show_code && *set != session->workspace().sign_in_set) {
     auto error = SettingsUiError(
         "Open this sign-in set's window to show or reset its sync code.");
     error.Set("open_set_window", true);
@@ -2805,8 +2800,24 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
-          base::BindOnce(&ReadLocalSyncProfile, session, row->sign_in_set,
-                         row->generation, *id),
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> window_session,
+                 std::string workspace_id, std::string sign_in_set,
+                 std::string id) {
+                // Route reads and consent writes under the selected set's own
+                // enrolled window session, never the initiating set's bearer.
+                auto target_session = window_session;
+                if (workspace_id != window_session->workspace().id) {
+                  target_session = startup::MintWorkspaceWindowSession(
+                      window_session->roster(), workspace_id);
+                }
+                if (!target_session) {
+                  return std::optional<LocalWorkspaceSyncProfile>();
+                }
+                return ReadLocalSyncProfile(std::move(target_session),
+                                            std::move(sign_in_set), id);
+              },
+              session, row->id, row->sign_in_set, *id),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
@@ -2890,8 +2901,25 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   if (!base::ThreadPool::PostTaskAndReplyWithResult(
                           FROM_HERE,
                           {base::MayBlock(), base::WithBaseSyncPrimitives()},
-                          base::BindOnce(&SetWorkspaceHistoryMemory, session,
-                                         id, binding->Clone(), *memory_choice),
+                          base::BindOnce(
+                              [](scoped_refptr<startup::WorkspaceWindowSession>
+                                     window_session,
+                                 std::string workspace_id, std::string id,
+                                 base::DictValue binding, bool choice) {
+                                auto target_session = window_session;
+                                if (workspace_id != window_session->workspace().id) {
+                                  target_session =
+                                      startup::MintWorkspaceWindowSession(
+                                          window_session->roster(),
+                                          workspace_id);
+                                }
+                                return target_session &&
+                                       SetWorkspaceHistoryMemory(
+                                           std::move(target_session), id,
+                                           std::move(binding), choice);
+                              },
+                              session, row->id, id, binding->Clone(),
+                              *memory_choice),
                           base::BindOnce(&FinishWorkspaceHistoryMemory,
                                          document, session,
                                          target_profile->GetPath(), id,
