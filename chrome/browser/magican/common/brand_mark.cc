@@ -12,6 +12,13 @@
 
 namespace magican {
 
+ui::ImageModel MakeStaticFrameBrandMark16() {
+  const gfx::ImageSkia& mark =
+      *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
+          IDR_MAGICAN_FRAME_MARK_16);
+  return ui::ImageModel::FromImageSkia(mark);
+}
+
 ui::ImageModel MakeFrameBrandMark() {
   const gfx::ImageSkia& mark =
       *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
