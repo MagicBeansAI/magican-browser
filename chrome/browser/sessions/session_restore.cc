@@ -820,6 +820,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     // After the for loop this contains the last TYPE_NORMAL browser, or nullptr
     // if no TYPE_NORMAL browser exists.
     BrowserWindowInterface* last_normal_browser = nullptr;
+    base::WeakPtr<BrowserWindowInterface> last_personal_browser;
     bool has_normal_browser = false;
 
     // After the for loop this contains the last TYPE_APP browser, or nullptr
@@ -917,6 +918,10 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       if (is_normal_window) {
         has_normal_browser = true;
         last_normal_browser = browser;
+        const auto* init = BrowserInitState::From(browser);
+        if (!init->RequiresMagicanWorkspaceSession()) {
+          last_personal_browser = browser->GetWeakPtr();
+        }
         WindowMetadataController::From(browser)->SetWindowUserTitle(
             window->user_title);
       }
@@ -1006,7 +1011,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     }
 
     if (last_normal_browser && !startup_tabs_.empty()) {
-      browser_to_activate = OpenStartupUrls(last_normal_browser, startup_tabs_);
+      browser_to_activate = OpenStartupUrls(
+          last_normal_browser, last_personal_browser.get(), startup_tabs_);
     }
 
 #if BUILDFLAG(IS_CHROMEOS)
@@ -1475,11 +1481,13 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     }
   }
 
-  // Normally opens |startup_tabs| in |last_normal_browser|, but if there are
-  // urls set from LAST_AND_URLS startup pref, those are opened in a new
-  // browser. Returns the browser to activate.
+  // Startup URLs carry no Workspace identity. Use the last normal browser
+  // when it is Personal, or open them in a Personal window. LAST_AND_URLS
+  // preferences still get their own new window. Returns the browser to
+  // activate.
   BrowserWindowInterface* OpenStartupUrls(
       BrowserWindowInterface* last_normal_browser,
+      BrowserWindowInterface* last_personal_browser,
       const StartupTabs& startup_tabs) {
     BrowserWindowInterface* browser_to_activate = last_normal_browser;
     StartupTabs normal_startup_tabs, startup_tabs_from_last_and_urls_pref;
@@ -1490,8 +1498,37 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
         normal_startup_tabs.push_back(startup_tab);
       }
     }
-    if (last_normal_browser && !normal_startup_tabs.empty()) {
-      AppendURLsToBrowser(last_normal_browser, normal_startup_tabs);
+    if (!normal_startup_tabs.empty()) {
+      const auto is_live_personal = [](BrowserWindowInterface* browser) {
+        return browser && !browser->IsDeleteScheduled() &&
+               !BrowserInitState::From(browser)
+                    ->RequiresMagicanWorkspaceSession();
+      };
+      BrowserWindowInterface* startup_browser = last_normal_browser;
+      if (!is_live_personal(startup_browser)) {
+        startup_browser = is_live_personal(last_personal_browser)
+                              ? last_personal_browser
+                              : nullptr;
+      }
+      const bool needs_personal_window = !startup_browser;
+      if (needs_personal_window) {
+        BrowserWindowCreateParams params(profile_, /*from_user_gesture=*/false);
+        params.creation_source =
+            BrowserWindowCreateParams::CreationSource::kStartupCreator;
+        params.should_trigger_session_restore = false;
+        startup_browser = CreateBrowserWindow(std::move(params));
+      }
+      AppendURLsToBrowser(startup_browser, normal_startup_tabs);
+      if (needs_personal_window) {
+        // An asynchronous What's New fetch can leave the window empty.
+        if (startup_browser->GetTabStripModel()->empty()) {
+          AppendURLsToBrowser(
+              startup_browser,
+              StartupTabs{StartupTab(chrome::ChromeUINewTabURLAsGURL())});
+        }
+        startup_browser->GetWindow()->Show();
+      }
+      browser_to_activate = startup_browser;
     }
     if (!startup_tabs_from_last_and_urls_pref.empty()) {
       BrowserWindowCreateParams params(profile_, /*from_user_gesture=*/false);

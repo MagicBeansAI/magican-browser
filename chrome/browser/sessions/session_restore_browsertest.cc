@@ -74,6 +74,7 @@
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
@@ -1840,6 +1841,57 @@ IN_PROC_BROWSER_TEST_F(SessionRestoreTest, SplitVisualDataRestored) {
             split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kStacked,
                                            0.3));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(SessionRestoreTest,
+                       StartupUrlDoesNotEnterRestoredWorkspace) {
+  auto* profile = browser()->GetProfile();
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::SESSION_RESTORE,
+                             KeepAliveRestartOption::DISABLED);
+  ScopedProfileKeepAlive profile_keep_alive(
+      profile, ProfileKeepAliveOrigin::kBrowserWindow);
+  BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* workspace = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(workspace);
+  ASSERT_TRUE(
+      BrowserInitState::From(workspace)->RequiresMagicanWorkspaceSession());
+  ui_test_utils::NavigateToURLWithDisposition(
+      workspace, GetUrl1(), WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
+  // Keep the Workspace as the only window in the saved session.
+  CloseBrowserSynchronously(browser());
+  SessionServiceFactory::ShutdownForProfile(profile);
+  CloseBrowserSynchronously(workspace);
+
+  ASSERT_TRUE(SessionServiceFactory::GetForProfileForSessionRestore(profile));
+  auto* restored = SessionRestore::RestoreSession(
+      profile, nullptr,
+      SessionRestore::SYNCHRONOUS | SessionRestore::RESTORE_BROWSER,
+      StartupTabs{StartupTab(GetUrl2())});
+  ASSERT_TRUE(restored);
+  ASSERT_EQ(2u, GlobalBrowserCollection::GetInstance()->GetSize());
+  ASSERT_TRUE(
+      BrowserInitState::From(restored)->RequiresMagicanWorkspaceSession());
+  ASSERT_EQ(1, restored->GetTabStripModel()->count());
+  WaitForTabsToLoad(restored);
+  EXPECT_EQ(GetUrl1(),
+            restored->GetTabStripModel()->GetActiveWebContents()->GetURL());
+
+  auto personal_windows =
+      ui_test_utils::FindMatchingBrowsers([](BrowserWindowInterface* window) {
+        return !BrowserInitState::From(window)
+                    ->RequiresMagicanWorkspaceSession();
+      });
+  ASSERT_EQ(1u, personal_windows.size());
+  auto* personal = personal_windows.front();
+  ASSERT_EQ(1, personal->GetTabStripModel()->count());
+  WaitForTabsToLoad(personal);
+  EXPECT_EQ(GetUrl2(),
+            personal->GetTabStripModel()->GetActiveWebContents()->GetURL());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(SessionRestoreTest, StartupPagesWithOnlyNtp) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
