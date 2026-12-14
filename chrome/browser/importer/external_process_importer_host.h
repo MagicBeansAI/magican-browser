@@ -16,6 +16,7 @@
 #include "base/scoped_observation.h"
 #include "chrome/browser/importer/importer_progress_observer.h"
 #include "chrome/browser/importer/profile_writer.h"
+#include "chrome/common/importer/profile_import.mojom-forward.h"
 #include "components/bookmarks/browser/base_bookmark_model_observer.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/user_data_importer/common/importer_data_types.h"
@@ -154,9 +155,10 @@ class ExternalProcessImporterHost
   void DropPasswordsUnlessSessionBound();
 
   void OnSnapshotDirCreated(std::unique_ptr<ChromiumImportSnapshotDir> dir);
-  void StageWorkspaceBookmarks(
+  void ReadWorkspaceBookmarks(
       scoped_refptr<os_crypt_async::Encryptor> encryptor);
-  void OnWorkspaceBookmarksStaged(bool complete);
+  void OnWorkspaceBookmarksRead(
+      chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_bookmarks);
 
   // True if UI is not to be shown.
   bool headless_;
@@ -199,6 +201,7 @@ class ExternalProcessImporterHost
   uint16_t items_;
 
   bool require_complete_chromium_copy_ = false;
+  chrome::mojom::VerifiedWorkspaceBookmarksPtr verified_workspace_bookmarks_;
 
   // Chromium-family sources: the consented password session, if any.
   base::WeakPtr<ChromiumPasswordImportSession> chromium_password_session_;
