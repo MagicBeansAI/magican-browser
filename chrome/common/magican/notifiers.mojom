@@ -42,6 +42,7 @@ enum NotifiersCommand {
   kOpenUrgent,
   kDismiss,
   kOpenRunsItem,
+  kOpenEar,
 };
 
 // Optional point in the Notifiers document's viewport DIP space. It is valid

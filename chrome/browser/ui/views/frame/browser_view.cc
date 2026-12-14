@@ -3634,6 +3634,22 @@ void BrowserView::OpenEverydayMagicEar() {
   }
 }
 
+bool BrowserView::OpenEarNotifier() {
+  // The Ear drop-down is mounted only while Ear listens or is paused on the
+  // active tab; otherwise the caller opens the full-page Ear fallback.
+  return HasNotifiersOverlay() && notifiers_->GetGeometry() &&
+         (notifiers_->GetGeometry()->ear_listening ||
+          notifiers_->GetGeometry()->capture_state ==
+              magican::mojom::NotifiersCaptureState::kPaused) &&
+         notifiers_->SendCommand(magican::mojom::NotifiersCommand::kOpenEar);
+}
+
+bool BrowserView::OpenRunsNotifier() {
+  return CanOpenRunsNotifier() &&
+         notifiers_->SendCommand(
+             magican::mojom::NotifiersCommand::kOpenUrgent);
+}
+
 void BrowserView::OnComposerDocumentReady(bool ready) {
   composer_ready_ = ready;
 #if BUILDFLAG(IS_MAC)

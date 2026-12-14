@@ -287,6 +287,16 @@ IN_PROC_BROWSER_TEST_F(MagicanNotifiersPackagedBrowserTest,
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 
   using Command = magican::mojom::NotifiersCommand;
+  ASSERT_TRUE(content::ExecJs(contents, R"js(
+    window.notifiersCommand = new Promise(resolve => {
+      window.resolveNotifiersCommand = resolve;
+    });
+  )js", content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+  ASSERT_TRUE(overlay.SendCommand(Command::kOpenEar, 480));
+  EXPECT_EQ("openEar:480",
+            content::EvalJs(contents, "window.notifiersCommand",
+                            content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+
   EXPECT_FALSE(overlay.SendCommand(Command::kOpenRunsItem, 0, "invalid/id"));
   ASSERT_TRUE(content::ExecJs(contents, R"js(
     window.notifiersCommand = new Promise(resolve => {

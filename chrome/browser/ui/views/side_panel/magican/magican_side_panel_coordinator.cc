@@ -91,6 +91,7 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/common/webui_url_constants.h"
 #endif
 
 namespace {
@@ -377,6 +378,41 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
   }
   return allow_offline_ui && url.is_valid() && url.SchemeIs("chrome") &&
          url.host() == kOfflineUiHost;
+}
+
+// static
+MagicanSidePanelCoordinator::RetiredPanelSurface
+MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+    const GURL& ui_origin,
+    const GURL& url) {
+  if (!chrome::PackagedMagicanFloorOwnsChat(ui_origin) ||
+      !IsAllowedNavigationUrl(ui_origin, url)) {
+    return RetiredPanelSurface::kNone;
+  }
+  if (url.path() == "/loom") {
+    return RetiredPanelSurface::kLoom;
+  }
+  if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
+      !url.has_query()) {
+    return RetiredPanelSurface::kEar;
+  }
+  if (url.path() == kSidePanelPath || url.path() == "/side-panel/") {
+    return RetiredPanelSurface::kRuns;
+  }
+  return RetiredPanelSurface::kNone;
+}
+
+// static
+GURL MagicanSidePanelCoordinator::EarSettingsUrlForOrigin(
+    const GURL& ui_origin) {
+#if BUILDFLAG(IS_MAC)
+  return GURL(base::StrCat({chrome::kChromeUIMagicanSettingsURL, "#browser"}));
+#else
+  if (!IsAllowedNavigationUrl(ui_origin, ui_origin)) {
+    return GURL();
+  }
+  return ui_origin.Resolve("/everyday-magic");
+#endif
 }
 
 // static
@@ -859,6 +895,12 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
   // callback.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE,
+      base::BindOnce(&MagicanSidePanelCoordinator::SteerRetiredPanelSurface,
+                     weak_factory_.GetWeakPtr(),
+                     navigation_handle->HasUserGesture() ||
+                         navigation_handle->IsRendererInitiated()));
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
       base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
                      weak_factory_.GetWeakPtr()));
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
@@ -1141,10 +1183,28 @@ void MagicanSidePanelCoordinator::PublishPackagedPanelState() {
 }
 
 void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel || !IsSupported(browser_->GetProfile()) ||
+  if (!IsSupported(browser_->GetProfile()) ||
       !chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) ||
       !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
+    return;
+  }
+  if (UsesFloorChat()) {
+    // On the packaged floor, Ear lives in the floating Ear notifier. Never
+    // allocate right-panel width for it; when Ear is idle or the overlay is
+    // unavailable, open the full-page Ear fallback in a tab instead.
+    if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+        view && view->OpenEarNotifier()) {
+      return;
+    }
+    const GURL settings = EarSettingsUrlForOrigin(GetUiOrigin());
+    if (settings.is_valid()) {
+      chrome::AddSelectedTabWithURL(browser_, settings,
+                                    ui::PAGE_TRANSITION_LINK);
+    }
+    return;
+  }
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel) {
     return;
   }
   explicit_ear_open_ = true;
@@ -1201,6 +1261,45 @@ void MagicanSidePanelCoordinator::LoadSearch() {
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   params.force_no_https_upgrade = true;
   contents->GetController().LoadURLWithParams(params);
+}
+
+void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
+    bool user_initiated) {
+  content::WebContents* contents = web_contents();
+  if (!UsesFloorChat() || !contents) {
+    return;
+  }
+  const RetiredPanelSurface surface =
+      RetiredPanelSurfaceForUrl(GetUiOrigin(), contents->GetLastCommittedURL());
+  if (surface != RetiredPanelSurface::kEar &&
+      surface != RetiredPanelSurface::kRuns) {
+    return;
+  }
+  SidePanelUI* panel = SidePanelUI::From(browser_);
+  if (!panel || !panel->IsSidePanelEntryShowing(
+                    SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return;
+  }
+  explicit_ear_open_ = false;
+  panel->Close();
+  // A restored legacy panel closes without opening a tab. An explicit panel
+  // gesture hands off to the floating notifier or the full-page tab home.
+  if (!user_initiated) {
+    return;
+  }
+  if (surface == RetiredPanelSurface::kEar) {
+    ShowEverydayMagicEar();
+    return;
+  }
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && view->OpenRunsNotifier()) {
+    return;
+  }
+  const GURL live_work = GetUiOrigin().Resolve("/live-work");
+  if (IsAllowedNavigationUrl(GetUiOrigin(), live_work)) {
+    chrome::AddSelectedTabWithURL(browser_, live_work,
+                                  ui::PAGE_TRANSITION_LINK);
+  }
 }
 
 void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
