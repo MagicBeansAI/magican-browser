@@ -2596,7 +2596,8 @@ std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
   if (motion == Motion::kCalm) {
     return base::Milliseconds(peek ? 100 : 160);
   }
-  return base::Milliseconds(peek ? 180 : 350);
+  // Panels slide on the 320 ms settle token; peeks use the 180 ms quick token.
+  return peek ? magican::motion::kDurQuick : magican::motion::kDurBase;
 }
 
 BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
