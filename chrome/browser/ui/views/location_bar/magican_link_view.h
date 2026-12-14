@@ -218,6 +218,9 @@ inline LinkViewRow PlanLinkViewRow(int space_x,
 // The capsule's paint (tabs-two-kinds.html `.lcap`, build rule 7), always in
 // the window theme's accent: a 1px edge of the accent at 32% over the line
 // colour, a 4px halo at 6%, and a `0 6px 20px -10px` glow at 30%.
+// Host typography shared by the Link view capsule and the flying address
+// copy that travels between the top row and the Composer dock.
+inline constexpr int kLinkViewHostFontSize = 13;
 inline constexpr float kLinkViewEdgeAccent = 0.32f;
 inline constexpr int kLinkViewHaloWidth = 4;
 inline constexpr int kLinkViewHaloAlpha = 15;  // 6% of 255.
