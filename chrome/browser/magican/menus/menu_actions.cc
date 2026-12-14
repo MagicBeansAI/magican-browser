@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/logging.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -23,6 +24,16 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+
+#if BUILDFLAG(IS_MAC)
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/task/thread_pool.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
+#endif
 
 namespace magican::menus {
 
@@ -182,9 +193,97 @@ bool RouteAskToFloor(const MenuClick& click,
   return true;
 }
 
+void SaveSelectionOverControlConnection(content::RenderFrameHost& frame,
+                                        const std::string& capture_id,
+                                        base::DictValue payload) {
+  AutomationLink* link = GetAutomationLink();
+  const auto* text = payload.FindString("text");
+  if (link && text && link->HasVerifiedControlConnection() &&
+      TrackSelectionSaveReceipt(frame, capture_id, *text)) {
+    payload.Set("receipt_requested", true);
+  }
+  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, payload)) {
+    LOG(WARNING) << "magican menus: no Magician control connection took the "
+                    "event, so the selection was not saved to Notes";
+  }
+}
+
+#if BUILDFLAG(IS_MAC)
+tabs::TabInterface* SelectionTab(content::RenderFrameHost& frame) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  return contents ? tabs::TabInterface::MaybeGetFromContents(contents)
+                  : nullptr;
+}
+
+void SaveSelectionInWindow(
+    base::WeakPtr<BrowserWindowInterface> window,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    content::RenderFrameHost& frame,
+    const std::string& capture_id,
+    base::DictValue payload) {
+  auto* tab = SelectionTab(frame);
+  if (!window || window->IsDeleteScheduled() || !tab ||
+      tab->GetBrowserWindowInterface() != window.get() ||
+      startup::WorkspaceSessionForWindow(*window) != session) {
+    return;
+  }
+  if (!session) {
+    if (!startup::RequiresWorkspaceWindowSession(*window)) {
+      SaveSelectionOverControlConnection(frame, capture_id, std::move(payload));
+    }
+    return;
+  }
+  if (!window->IsActive() || window->GetActiveTabInterface() != tab ||
+      tab->GetContents()->GetController().GetPendingEntry()) {
+    return;
+  }
+  auto body = base::WriteJson(payload);
+  if (!body) {
+    return;
+  }
+  const auto* text = payload.FindString("text");
+  if (text) {
+    TrackSelectionSaveReceipt(frame, capture_id, *text);
+  }
+  auto write = base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+         std::string body, const std::string& capture_id) {
+        const auto response =
+            session->Request("POST", "/api/magician/v2/notes/capture-selection",
+                             std::move(body));
+        const auto receipt = response && response->status == 200
+                                 ? base::JSONReader::ReadDict(
+                                       response->body, base::JSON_PARSE_RFC)
+                                 : std::nullopt;
+        const auto* id = receipt ? receipt->FindString("capture_id") : nullptr;
+        const auto* drop = receipt ? receipt->FindString("drop_id") : nullptr;
+        return id && *id == capture_id && drop &&
+               *drop == "excerpt:" + capture_id;
+      },
+      session, std::move(*body), capture_id);
+  auto finish = base::BindOnce(
+      [](base::WeakPtr<BrowserWindowInterface> window,
+         scoped_refptr<startup::WorkspaceWindowSession> session,
+         const std::string& capture_id, bool saved) {
+        if (saved && window && !window->IsDeleteScheduled() &&
+            startup::WorkspaceSessionForWindow(*window) == session) {
+          CompleteSelectionSaveReceipt(capture_id);
+        }
+      },
+      std::move(window), std::move(session), capture_id);
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+      std::move(write), std::move(finish));
+}
+#endif
+
+using SelectionSaver = base::OnceCallback<
+    void(content::RenderFrameHost&, const std::string&, base::DictValue)>;
+
 void OnSaveContext(MenuClick click,
                    content::GlobalRenderFrameHostId frame_id,
                    int64_t navigation_id,
+                   SelectionSaver save,
                    std::optional<base::DictValue> context) {
   auto* frame = click.document.AsRenderFrameHostIfValid();
   if (!frame || !Admitted(click, frame, frame_id, navigation_id, context)) {
@@ -194,19 +293,8 @@ void OnSaveContext(MenuClick click,
   }
   const std::string capture_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
-  std::optional<base::DictValue> payload = BuildNotesPayload(click, capture_id);
-  if (!payload) {
-    return;
-  }
-  AutomationLink* link = GetAutomationLink();
-  const auto* text = payload->FindString("text");
-  if (link && text && link->HasVerifiedControlConnection() &&
-      TrackSelectionSaveReceipt(*frame, capture_id, *text)) {
-    payload->Set("receipt_requested", true);
-  }
-  if (!link || !link->SendControlEvent(kSaveSelectionToNotesEvent, *payload)) {
-    LOG(WARNING) << "magican menus: no Magician control connection took the "
-                    "event, so the selection was not saved to Notes";
+  if (auto payload = BuildNotesPayload(click, capture_id)) {
+    std::move(save).Run(*frame, capture_id, std::move(*payload));
   }
 }
 
@@ -284,9 +372,25 @@ void RunSaveSelectionToNotes(MenuClick click) {
   }
   const content::GlobalRenderFrameHostId frame_id = host->GetGlobalId();
   const int64_t navigation_id = host->GetNavigationId();
+#if BUILDFLAG(IS_MAC)
+  auto* tab = SelectionTab(*host);
+  auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!window || window->IsDeleteScheduled()) {
+    return;
+  }
+  auto session = startup::WorkspaceSessionForWindow(*window);
+  if (!session && startup::RequiresWorkspaceWindowSession(*window)) {
+    return;
+  }
+  SelectionSaver save = base::BindOnce(
+      &SaveSelectionInWindow, window->GetWeakPtr(), std::move(session));
+#else
+  SelectionSaver save = base::BindOnce(&SaveSelectionOverControlConnection);
+#endif
   RunAssistScriptInFrame(
       host, AssistScript::kContext, kAskContextTimeout,
-      base::BindOnce(&OnSaveContext, std::move(click), frame_id, navigation_id));
+      base::BindOnce(&OnSaveContext, std::move(click), frame_id, navigation_id,
+                     std::move(save)));
 }
 
 }  // namespace magican::menus
