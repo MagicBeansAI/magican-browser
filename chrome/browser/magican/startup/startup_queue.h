@@ -20,6 +20,9 @@ namespace magican::startup {
 struct StartupQueueRow {
   std::string id;
   std::string kind;
+  std::string dev_project_id;
+  // The active Composer admitted this Dev intent before a Feed could claim it.
+  bool from_floor = false;
   std::string text;
   std::string authority;
   std::optional<Scope> scope;
@@ -28,6 +31,9 @@ struct StartupQueueRow {
   std::optional<int64_t> navigation_id;
   int64_t created_navigation = 0;
   std::string lease;
+  // A receipt may be checked by a later Feed without changing the original
+  // Dev source allowed to submit the request.
+  std::optional<int64_t> dev_lease_navigation_id;
   std::string source;
   std::string page_json;
   // Engine approvalProof for this row. A retry sends this same token,
@@ -38,7 +44,13 @@ struct StartupQueueRow {
 // `kReady` is a checking lease. `kPost` still has to be sent. `kNone`
 // is a null claim. A navigation change before send is `kNone` and does
 // not record `retiredNavigationId`.
-enum class QueueClaimSend { kNone, kPost, kReady };
+enum class QueueClaimSend {
+  kNone,
+  kPost,
+  kReady,
+  // Dev dispatch uses the scoped VibeDev receipt and Build routes.
+  kDirectDev,
+};
 
 struct QueueClaimDecision {
   QueueClaimSend send = QueueClaimSend::kNone;

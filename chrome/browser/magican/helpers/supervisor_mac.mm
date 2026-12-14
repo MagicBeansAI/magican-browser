@@ -2057,6 +2057,27 @@ void Supervisor::SetComposerShortcutObserver(
   }
 }
 
+namespace {
+
+base::FilePath PackagedHelperBundle() {
+  return base::apple::OuterBundlePath()
+      .Append("Contents")
+      .Append("Helpers")
+      .Append(kHelperBundleName);
+}
+
+}  // namespace
+
+base::FilePath Supervisor::PackagedWakeModelDirectory() {
+  if (!base::apple::AmIBundled()) {
+    return {};
+  }
+  return PackagedHelperBundle()
+      .Append("Contents")
+      .Append("Resources")
+      .Append("vosk-model");
+}
+
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   const auto& command_line = *base::CommandLine::ForCurrentProcess();
   if (!base::apple::AmIBundled()) {
@@ -2067,10 +2088,7 @@ std::unique_ptr<Supervisor> Supervisor::MaybeStart() {
   if (SkipDesktopSingletonWhenHeadless("helpers supervisor")) {
     return nullptr;
   }
-  const base::FilePath bundle_path = base::apple::OuterBundlePath()
-                                         .Append("Contents")
-                                         .Append("Helpers")
-                                         .Append(kHelperBundleName);
+  const base::FilePath bundle_path = PackagedHelperBundle();
   if (!command_line.HasSwitch(kEnableHelperSwitch)) {
     if (command_line.HasSwitch(switches::kTestType)) {
       return nullptr;

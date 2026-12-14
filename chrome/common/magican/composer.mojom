@@ -143,6 +143,8 @@ struct ComposerTabState {
   // The scoped project proven for a direct, committed localhost document.
   string? verified_preview_project;
   bool runs_attention = false;
+  // The current floor has a verified native scope for a queued Dev draft.
+  bool startup_dev_queue_available = false;
 };
 
 struct ComposerThreadBinding {
@@ -156,12 +158,22 @@ struct ComposerContextTab {
   string title;
 };
 
+struct ComposerPickedElement {
+  string frame_url;
+  string tag;
+  string selector;
+  string text;
+};
+
 struct ComposerPageContext {
   string revision;
   chrome.mojom.ThreadBindingSnapshot page;
   string canonical_url;
   string og_url;
   array<ComposerContextTab> other_tabs;
+  // Only a picked element was admitted. The page only names the pick's
+  // origin and owning tab and conveys no full-page context authority.
+  ComposerPickedElement? picked_element;
 };
 
 // The front tab's visible surface, for the "+ Context" capture chip. JPEG,
@@ -240,6 +252,9 @@ interface ComposerClient {
   OnStudioDraft(string request_id, string text, string studio_url,
                 string tab_revision, string principal, string workspace,
                 int64 expires_at_ms, string context_json);
+  // A gesture in the active verified Studio chose an element. Read it
+  // through ReadPageContext, which checks the frame again.
+  OnPreviewElementPicked(string tab_revision);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -254,6 +269,13 @@ interface ComposerHost {
   // recovery reply conveys session, page, or queue authority.
   ReadRecovery() => (string recovery_json);
   RetryRecovery(string ticket) => (bool accepted);
+
+  // Queue an explicit Work Dev draft for the current project and scope.
+  QueueStartupDev(string tab_revision,
+                  string principal,
+                  string workspace,
+                  string project_id,
+                  string text) => (bool accepted);
   Navigate(string text);
   NewTab();
   Back();
@@ -363,6 +385,11 @@ interface ComposerHost {
 
   // Reserves the offer while Studio retains its source draft.
   PrepareStudioDraft(string request_id) => (bool reserved);
+
+  // Lands in the CLI Agent drawer for the verified Studio project and run.
+  // Studio checks the requested thread against that project.
+  OpenDevStudioTerminal(string project, string task, string thread)
+      => (bool opened);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
@@ -371,6 +398,7 @@ interface StudioReplyHost {
   Focus() => (bool accepted);
   // Context contains only the displayed seed and staged upload references.
   TransferDraft(string text, string context_json) => (bool accepted);
+  PickPreviewElement(double x, double y) => (bool accepted);
 };
 
 // Browser-owned relay for the current isolated app document. The renderer

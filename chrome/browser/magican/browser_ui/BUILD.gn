@@ -62,7 +62,26 @@ source_set("browser_ui") {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }
   # browser_ui.h exposes ui::UntrustedWebUIController.
-  public_deps = [ "//ui/webui" ]
+  public_deps = [
+    ":vibedev_preview_frame",
+    "//ui/webui",
+  ]
+}
+
+source_set("vibedev_preview_frame") {
+  sources = [
+    "vibedev_preview_frame.cc",
+    "vibedev_preview_frame.h",
+  ]
+  public_deps = [ "//content/public/browser" ]
+  deps = [
+    "//base",
+    "//chrome/common",
+    "//chrome/common:magican_ui_origin",
+    "//content/public/common",
+    "//net",
+    "//url",
+  ]
 }
 
 source_set("unit_tests") {

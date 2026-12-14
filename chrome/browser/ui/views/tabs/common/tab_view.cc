@@ -4,9 +4,13 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
+#include <stdint.h>
+
+#include <algorithm>
 #include <optional>
 #include <string>
 
+#include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
@@ -61,6 +65,7 @@
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/common/buildflags.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_tasks/public/features.h"
@@ -598,10 +603,21 @@ SkPath TabView::GetPath() const {
 void TabView::Layout(PassKey) {
   LayoutSuperclass<views::View>(this);
   alert_indicator_->UpdateAlertIndicatorAnimation();
+  uint8_t title_alpha = 255;
   if (orientation_ == TabStripOrientation::kHorizontal) {
     icon_->ResizeDiscardIndicatorRadiusForWidth(
         width() - 2 * tab_styling()->tab_style()->GetBottomExtensionWidth());
+  } else if (base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom) &&
+             !tab_styling()->UsesTerminalLook()) {
+    // Use the laid-out label width throughout the rail animation. The close
+    // button can keep the label narrow even when the row itself is wide.
+    constexpr int kFadeStartWidth = 10;
+    constexpr int kFadeWidth = 24;
+    const int reveal =
+        std::clamp(title_->width() - kFadeStartWidth, 0, kFadeWidth);
+    title_alpha = static_cast<uint8_t>(255 * reveal / kFadeWidth);
   }
+  title_->SetVerticalRailTextAlpha(title_alpha);
 }
 
 bool TabView::OnKeyPressed(const ui::KeyEvent& event) {

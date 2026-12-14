@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -17,7 +19,10 @@
 #include "base/containers/span.h"
 #include "base/environment.h"
 #include "base/feature_list.h"
+#include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
@@ -32,6 +37,7 @@
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/apps_owner/android_authority_control.h"
+#include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
 #include "chrome/browser/magican/apps_owner/android_bootstrap_state.h"
 #include "chrome/browser/magican/apps_owner/android_enrollment_control.h"
 #include "chrome/browser/magican/apps_owner/android_owner_status.h"
@@ -1780,8 +1786,28 @@ class VibeDevDocumentRequests
 
 DOCUMENT_USER_DATA_KEY_IMPL(VibeDevDocumentRequests);
 
+bool IsCurrentPreviewDocument(
+    content::WeakDocumentPtr document,
+    base::WeakPtr<BrowserWindowInterface> owner,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& project,
+    const GURL& source_url) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+  auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame)
+                         : nullptr;
+  return window && contents && session && window == owner.get() &&
+         window->GetWindow() &&
+         window->GetWindow()->IsActive() &&
+         frame->GetLastCommittedURL() == source_url &&
+         window->GetTabStripModel()->GetActiveWebContents() == contents &&
+         startup::WorkspaceSessionForWindow(*window) == session &&
+         startup::IsVerifiedVibeDevTab(*contents, *session, project);
+}
+
 void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
                                 const base::DictValue& args,
+                                bool for_frame,
                                 SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
@@ -1818,40 +1844,58 @@ void ReadVerifiedVibeDevPreview(content::RenderFrameHost& frame,
               [](content::WeakDocumentPtr document,
                  base::WeakPtr<BrowserWindowInterface> original_window,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
-                 std::string project, GURL source_url,
-                 SettingsReply reply, GURL preview) {
+                 std::string project, GURL source_url, bool for_frame,
+                 SettingsReply reply,
+                 std::optional<VerifiedVibeDevPreview> preview) {
                 auto* frame = document.AsRenderFrameHostIfValid();
-                auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame)
-                                     : nullptr;
-                auto* contents =
-                    frame ? content::WebContents::FromRenderFrameHost(frame)
-                          : nullptr;
                 auto* requests =
                     frame ? VibeDevDocumentRequests::GetForCurrentDocument(frame)
                           : nullptr;
                 if (requests) {
                   requests->preview_in_flight = false;
                 }
-                if (!preview.is_valid() || !window || !contents ||
-                    window != original_window.get() || !window->GetWindow() ||
-                    !window->GetWindow()->IsActive() ||
-                    frame->GetLastCommittedURL() != source_url ||
-                    window->GetTabStripModel()->GetActiveWebContents() !=
-                        contents ||
-                    startup::WorkspaceSessionForWindow(*window) != session ||
-                    !startup::IsVerifiedVibeDevTab(*contents, *session,
-                                                      project)) {
+                if (!preview || !IsCurrentPreviewDocument(
+                                    document, original_window, session,
+                                    project, source_url)) {
                   Finish(false, std::move(reply),
                          SettingsUiError("A live preview is unavailable here"));
                   return;
                 }
-                Finish(false, std::move(reply),
-                       base::DictValue()
-                           .Set("ok", true)
-                           .Set("url", preview.spec()));
+                GURL target = preview->url;
+                if (for_frame) {
+                  auto scope_current = base::BindRepeating(
+                      &IsCurrentPreviewDocument, document, original_window,
+                      session, project, source_url);
+                  auto listener_current = base::BindRepeating(
+                      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                         const std::string& project,
+                         const VerifiedVibeDevPreview& expected) {
+                        const auto current =
+                            ReadVibeDevLocalPreview(*session, project);
+                        return current && *current == expected;
+                      },
+                      session, project, *preview);
+                  target = browser_ui::IssueVibeDevPreviewFrame(
+                      *frame, preview->url,
+                      base::StrCat({project, "/",
+                                    preview->generation.AsLowercaseString(),
+                                    "/", base::NumberToString(preview->engine_pid)}),
+                      std::move(scope_current), std::move(listener_current));
+                }
+                if (!target.is_valid()) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("A live preview is unavailable here"));
+                  return;
+                }
+                auto result =
+                    base::DictValue().Set("ok", true).Set("url", target.spec());
+                if (for_frame) {
+                  result.Set("openUrl", preview->url.spec());
+                }
+                Finish(false, std::move(reply), std::move(result));
               },
               frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
-              *project, source_url, std::move(reply_on_ui)))) {
+              *project, source_url, for_frame, std::move(reply_on_ui)))) {
     requests->preview_in_flight = false;
     Finish(false, std::move(unavailable),
            SettingsUiError("Preview status could not be checked"));
@@ -2440,6 +2484,105 @@ bool IsServerSettingsUrl(const GURL& url) {
          (url.path() == "/settings" || url.path() == "/settings/");
 }
 
+bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame) {
+  const GURL& url = frame.GetLastCommittedURL();
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         chrome::IsPackagedMagicanUiUrl(url) &&
+         frame.GetLastCommittedOrigin().IsSameOriginWith(url) &&
+         (url.path() == "/settings/voice" || url.path() == "/settings/voice/");
+}
+
+namespace {
+
+base::DictValue ReadWakeModelInventory() {
+  const base::FilePath model = helpers::Supervisor::PackagedWakeModelDirectory();
+  if (model.empty()) {
+    return SettingsUiError("Wake model inventory unavailable");
+  }
+  // The directory and its browser-owned ancestors are from the packaged
+  // helper path. Refuse linked assets instead of counting another directory.
+  for (base::FilePath parent = model; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+  }
+  if (!base::PathExists(model)) {
+    return base::DictValue().Set("ok", true).Set("installed", false);
+  }
+
+  const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
+  const base::FilePath model_config = model.Append("conf").Append("model.conf");
+  bool has_acoustic_model = false;
+  bool has_model_config = false;
+  constexpr size_t kMaxEntries = 2048;
+  constexpr int64_t kMaxBytes = 1024 * 1024 * 1024;
+  base::FileEnumerator entries(
+      model, true,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES |
+          base::FileEnumerator::SHOW_SYM_LINKS,
+      base::FilePath::StringType(), base::FileEnumerator::FolderSearchPolicy::ALL,
+      base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+  size_t count = 0;
+  int64_t bytes = 0;
+  for (base::FilePath item = entries.Next(); !item.empty();
+       item = entries.Next()) {
+    const auto info = entries.GetInfo();
+    if (++count > kMaxEntries || S_ISLNK(info.stat().st_mode)) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+    if (info.IsDirectory()) {
+      continue;
+    }
+    const int64_t size = info.GetSize();
+    if (!S_ISREG(info.stat().st_mode) || size < 0 || size > kMaxBytes - bytes) {
+      return SettingsUiError("Wake model inventory unavailable");
+    }
+    bytes += size;
+    has_acoustic_model |= item == acoustic_model && size > 0;
+    has_model_config |= item == model_config && size > 0;
+  }
+  if (entries.GetError() != base::File::FILE_OK) {
+    return SettingsUiError("Wake model inventory unavailable");
+  }
+  if (!has_acoustic_model || !has_model_config) {
+    return base::DictValue().Set("ok", true).Set("installed", false);
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", true)
+      .Set("bytes", static_cast<double>(bytes));
+}
+
+void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
+                                base::DictValue args,
+                                SettingsReply reply) {
+  if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&ReadWakeModelInventory),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document, SettingsReply reply,
+                 base::DictValue result) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (!frame || !IsPackagedVoiceSettingsFrame(*frame)) {
+                  result = SettingsUiError(kUnavailable);
+                }
+                Finish(false, std::move(reply), std::move(result));
+              },
+              frame.GetWeakDocumentPtr(), std::move(replies.first)))) {
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
+}
+
+}  // namespace
+
 void CheckServerSettingsOrigin(content::RenderFrameHost& frame,
                                base::OnceCallback<void(bool)> reply) {
   if (composer::IsLoomConversationHost(frame) ||
@@ -2525,6 +2668,9 @@ std::optional<SettingsSurface> GetSettingsSurface(
   if (PackagedWorkspaceWindow(frame)) {
     return SettingsSurface::kWorkspace;
   }
+  if (IsPackagedVoiceSettingsFrame(frame)) {
+    return SettingsSurface::kVoiceSettings;
+  }
   if (startup::IsVibeDevTerminalDocument(frame)) {
     return SettingsSurface::kVibeDevTerminal;
   }
@@ -2593,6 +2739,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "getWakeModelInventory") {
+    ReadVoiceSettingsInventory(frame, std::move(args), std::move(reply));
+    return;
+  }
   if (name == "workspaceMetadataChanged") {
     const auto& url = frame.GetLastCommittedURL();
     const auto* workspace = args.FindString("workspace");
@@ -2630,7 +2780,7 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     return;
   }
   const auto surface = GetSettingsSurface(frame);
-  if (!surface) {
+  if (!surface || *surface == SettingsSurface::kVoiceSettings) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
@@ -2654,8 +2804,9 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     std::move(reply).Run(base::DictValue().Set("ok", true));
     return;
   }
-  if (name == "readVibeDevLocalPreview") {
-    ReadVerifiedVibeDevPreview(frame, args, std::move(reply));
+  if (name == "readVibeDevLocalPreview" || name == "readVibeDevPreviewFrame") {
+    ReadVerifiedVibeDevPreview(frame, args, name == "readVibeDevPreviewFrame",
+                               std::move(reply));
     return;
   }
   if (name == "vibeTerminalFocus") {

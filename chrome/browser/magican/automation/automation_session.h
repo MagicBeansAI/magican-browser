@@ -118,6 +118,8 @@ class AutomationHost {
   virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
+  virtual bool IsUserDrivingLane(const std::string& lane,
+                                 std::string_view execution_id) const;
   // "<product>/<version>" for the hello reply.
   virtual std::string BrowserProduct() = 0;
   // Every tab the restricted client may attach to (url_policy applied).
@@ -525,6 +527,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
+  void ReadWheelDriver(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);
   // Contract v1 §4.8.

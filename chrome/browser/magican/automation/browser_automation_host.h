@@ -170,6 +170,8 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
 
   bool KeepWheelHeldTab(TabKey tab) const override;
+  bool IsUserDrivingLane(const std::string& lane,
+                         std::string_view execution_id) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
                                      TabChannelClient* client) override;
   void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;

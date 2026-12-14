@@ -193,6 +193,35 @@ class NotifiersNavigationThrottle : public content::NavigationThrottle {
 };
 
 #if BUILDFLAG(IS_MAC)
+std::string ReadWorkspaceEarHistory(
+    scoped_refptr<startup::WorkspaceWindowSession> session) {
+  constexpr size_t kMaxEarResponseBytes = 32 * 1024;
+  const auto read = [&session](std::string_view path)
+      -> std::optional<base::DictValue> {
+    auto response = session->Request("GET", path, {});
+    if (!response || response->status != 200 ||
+        response->body.size() > kMaxEarResponseBytes) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  };
+
+  const auto heard = read("/api/magician/v2/media/voice/saved-tasks");
+  // The owner-gated ideas read checks that Everyday Magic is still on.
+  // Run it last, and never return the receipts alone if it refuses.
+  const auto offered = read("/api/magician/v2/magic/ear/ideas");
+  const auto* ideas = offered ? offered->FindList("ideas") : nullptr;
+  if (!ideas) {
+    return std::string();
+  }
+  base::DictValue history;
+  history.Set("ideas", ideas->Clone());
+  if (const auto* receipts = heard ? heard->FindList("receipts") : nullptr) {
+    history.Set("receipts", receipts->Clone());
+  }
+  return base::WriteJson(history).value_or(std::string());
+}
+
 std::string ReadWorkspacePageMemoryForAddress(
     scoped_refptr<startup::WorkspaceWindowSession> session,
     PageContextLease::Address page) {
@@ -528,7 +557,52 @@ class NotifiersDocument
 #endif
   }
 
+  void ReadWorkspaceEar(uint32_t revision,
+                        ReadWorkspaceEarCallback reply) override {
 #if BUILDFLAG(IS_MAC)
+    auto session = CurrentWorkspacePageSession(revision);
+    auto* source = session ? view_->PageContextSource() : nullptr;
+    if (!source || workspace_ear_pending_ ||
+        !render_frame_host().ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    workspace_ear_pending_ = true;
+    auto [posted, rejected] = base::SplitOnceCallback(std::move(reply));
+    if (base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&ReadWorkspaceEarHistory, session),
+            base::BindOnce(&NotifiersDocument::FinishWorkspaceEar,
+                           weak_factory_.GetWeakPtr(), revision,
+                           source->GetWeakPtr(), session,
+                           base::TimeTicks::Now() + base::Seconds(8),
+                           std::move(posted)))) {
+      return;
+    }
+    workspace_ear_pending_ = false;
+    std::move(rejected).Run(std::string());
+#else
+    std::move(reply).Run(std::string());
+#endif
+  }
+
+#if BUILDFLAG(IS_MAC)
+  void FinishWorkspaceEar(
+      uint32_t revision,
+      base::WeakPtr<content::WebContents> source,
+      scoped_refptr<startup::WorkspaceWindowSession> session,
+      base::TimeTicks deadline,
+      ReadWorkspaceEarCallback reply,
+      std::string json) {
+    workspace_ear_pending_ = false;
+    if (!source || base::TimeTicks::Now() >= deadline ||
+        CurrentWorkspacePageSession(revision) != session ||
+        view_->PageContextSource() != source.get()) {
+      json.clear();
+    }
+    std::move(reply).Run(std::move(json));
+  }
+
   scoped_refptr<startup::WorkspaceWindowSession> CurrentWorkspacePageSession(
       uint32_t revision) {
     if (!IsCurrent() || view_->profile_publishers_allowed() ||
@@ -724,7 +798,13 @@ class NotifiersDocument
 
   void NotifyGeometry() {
     if (client_.is_bound() && IsCurrent()) {
-      client_->OnGeometry(view_->GetGeometry());
+      auto geometry = view_->GetGeometry();
+#if BUILDFLAG(IS_MAC)
+      geometry->workspace_ear_available =
+          !geometry->profile_publishers_allowed &&
+          CurrentRunsSession(geometry->revision) != nullptr;
+#endif
+      client_->OnGeometry(std::move(geometry));
     }
   }
 
@@ -767,6 +847,7 @@ class NotifiersDocument
   bool runs_read_pending_ = false;
   bool runs_question_read_pending_ = false;
   bool workspace_page_memory_pending_ = false;
+  bool workspace_ear_pending_ = false;
   base::TimeTicks next_runs_read_;
   base::TimeTicks next_runs_question_read_;
   std::set<std::string> workspace_runs_pending_items_;
@@ -1019,7 +1100,8 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
                                        max_dropdown_height_, presentation_,
                                        ear_listening_, ear_loudness_,
                                        profile_publishers_allowed(),
-                                       capture_state_, startup_peer_expected_);
+                                       capture_state_, startup_peer_expected_,
+                                       /*workspace_ear_available=*/false);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

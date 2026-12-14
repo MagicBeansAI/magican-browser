@@ -7,6 +7,7 @@ module chrome.mojom;
 // Browser admission is document-scoped. Each invocation is validated again
 // against the current primary Settings page and the closed command list.
 interface MagicanSettings {
-  Probe() => (bool admitted);
+  // A wake inventory grant cannot authorize general Settings commands.
+  Probe() => (bool settings_admitted, bool wake_inventory_admitted);
   Invoke(string command, string arguments_json) => (string reply_json);
 };
