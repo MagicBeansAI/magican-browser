@@ -379,11 +379,14 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRejectsChatInToolPanel) {
   base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
   const GURL origin(chrome::kPackagedMagicanUiOrigin);
   for (const auto* path :
-       {"/chat?session=one", "/chat/", "/t/example/chat", "/t/example/chat/"}) {
+       {"/chat?session=one", "/chat/", "/%63hat", "/t/example/chat",
+        "/t/example/chat/", "/%74/example/ch%61t", "/%74hread",
+        "/side-panel/thre%61d"}) {
     EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
         origin, origin.Resolve(path), /*allow_offline_ui=*/true));
   }
-  for (const auto* path : {"/side-panel", "/chat/files", "/t/example/tasks"}) {
+  for (const auto* path : {"/side-panel", "/chat/files", "/t/example/tasks",
+                           "/t/example%2Fchat"}) {
     EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
         origin, origin.Resolve(path), /*allow_offline_ui=*/true));
   }

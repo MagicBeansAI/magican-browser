@@ -19,6 +19,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -120,11 +121,16 @@ bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
 }
 
-bool IsPanelChatRoute(std::string_view path) {
+bool IsPanelChatRoute(std::string_view escaped_path) {
+  // Match encoded route names as the packaged router does, while keeping
+  // escaped separators inside their original path segment.
+  const std::string decoded =
+      base::UnescapeURLComponent(escaped_path, base::UnescapeRule::NORMAL);
+  std::string_view path = decoded;
   if (path.ends_with('/')) {
     path.remove_suffix(1);
   }
-  if (path == "/chat" || path == kThreadPath) {
+  if (path == "/chat" || path == "/thread" || path == kThreadPath) {
     return true;
   }
   if (!path.starts_with("/t/")) {
