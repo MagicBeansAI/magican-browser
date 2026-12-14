@@ -51,6 +51,7 @@
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -2267,8 +2268,37 @@ void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
     return;
   }
   const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  const auto source = from->GetWeakPtr();
+  const auto can_move_group = [&source, group](BrowserWindowInterface* target) {
+    if (!source || source->IsDeleteScheduled()) {
+      return false;
+    }
+    auto* strip = source->GetTabStripModel();
+    if (!strip->group_model() ||
+        !strip->group_model()->ContainsTabGroup(group)) {
+      return false;
+    }
+    // A user can add their own tab to the group. Check every document, not
+    // just the lane tab whose rendering probe requested the move.
+    const auto tabs = strip->group_model()->GetTabGroup(group)->ListTabs();
+    for (size_t index = tabs.start(); index < tabs.end(); ++index) {
+      if (!BrowserInitState::CanTransferMagicanAppTab(
+              source.get(), target, *strip->GetWebContentsAt(index))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!can_move_group(nullptr)) {
+    return;
+  }
   BrowserWindowInterface* to = CreateOwnWindow(profile);
   if (!to) {
+    return;
+  }
+  // Window creation can synchronously restore a Workspace fence.
+  if (!can_move_group(to)) {
+    to->GetWindow()->Close();
     return;
   }
   // The whole group moves, its name and colour with it, as
@@ -2277,7 +2307,7 @@ void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
   {
     base::AutoReset<bool> moving(&moving_lane_surface_, true);
     to->GetTabStripModel()->InsertDetachedTabGroupAt(
-        from->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
+        source->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
   }
   to->GetWindow()->ShowInactive();
   surfaces_[lane] = {to->GetSessionID(), group, /*in_owner_window=*/false};
