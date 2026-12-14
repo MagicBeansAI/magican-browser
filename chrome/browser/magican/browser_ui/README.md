@@ -1,5 +1,10 @@
 # Packaged unified-ui
 
+Welcome's code check stays local. The verified result for each selected
+sign-in set is reused only for the same confirmed profile and principal in
+the same live pairing. A new pairing clears the staged codes. Joining
+without a matching verified code still enrolls for Magican-only access.
+
 Run `npm run build:browser` in Magician's `ui/unified-ui/` directory. Set the
 fork GN argument to its staged output before generating the browser build.
 
