@@ -90,6 +90,7 @@
 #include "cc/paint/paint_flags.h"
 #include "chrome/browser/magican/os/linux/notifications_linux.h"
 #include "chrome/browser/magican/os/linux/tray_linux.h"
+#include "chrome/browser/magican/shell/linux_portal_shortcut.h"
 #include "chrome/browser/magican/theme/magican_driver_colors.h"
 #include "components/keep_alive_registry/keep_alive_types.h"
 #include "components/keep_alive_registry/scoped_keep_alive.h"
@@ -230,10 +231,14 @@ class PortalShortcutStateStore : public ui::GlobalAcceleratorListener::StateStor
 #endif
 
 ui::Accelerator HotkeyFromCommandLine() {
-  const std::string value =
-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
-          kQuickHotkeySwitch);
+  const auto& command_line = *base::CommandLine::ForCurrentProcess();
+  const std::string value = command_line.GetSwitchValueASCII(kQuickHotkeySwitch);
   if (value.empty()) {
+#if BUILDFLAG(IS_LINUX)
+    if (command_line.HasSwitch(kQuickHotkeySwitch)) {
+      return ui::Accelerator();
+    }
+#endif
     if (chrome::features::IsMagicanComposerPanelEnabled()) {
       return ui::Accelerator(ui::VKEY_SPACE, ui::EF_ALT_DOWN);
     }
@@ -327,15 +332,23 @@ class MagicanShellController::HotkeyRegistrar
       : kind_(kind), controller_(controller) {
     ui::GlobalAcceleratorListener* listener =
         ui::GlobalAcceleratorListener::GetInstance();
-    if (!listener || hotkey.IsEmpty()) {
+    if (!listener) {
       return;
     }
 #if BUILDFLAG(IS_LINUX)
+    const auto shortcut = ChooseLinuxPortalShortcut(
+        base::CommandLine::ForCurrentProcess()->HasSwitch(kQuickHotkeySwitch),
+        !hotkey.IsEmpty());
     if (kind_ == Kind::kComposer &&
-        listener->IsRegistrationHandledExternally()) {
+        listener->IsRegistrationHandledExternally() &&
+        shortcut != LinuxPortalShortcut::kUnavailable) {
       listener->SetStateStore(std::make_unique<PortalShortcutStateStore>());
       ui::Command command(kPortalShortcutCommand, u"Open Magican", true);
-      command.set_accelerator(hotkey);
+      // Without an override, publish a command without a preferred trigger.
+      // The desktop chooses the chord and owns permission for the shortcut.
+      if (shortcut == LinuxPortalShortcut::kExplicitTrigger) {
+        command.set_accelerator(hotkey);
+      }
       ui::CommandMap commands;
       commands.emplace(kPortalShortcutCommand, command);
       listener->OnCommandsChanged(
@@ -347,6 +360,9 @@ class MagicanShellController::HotkeyRegistrar
       return;
     }
 #endif
+    if (hotkey.IsEmpty()) {
+      return;
+    }
     registered_ = listener->RegisterAccelerator(hotkey, this);
     if (!registered_) {
       LOG(WARNING) << "Magican quick box hotkey is taken or unavailable";
@@ -825,7 +841,7 @@ void MagicanShellController::Start(Profile* profile) {
   }
 #endif
   hotkey_ = HotkeyFromCommandLine();
-  if (!hotkey_.IsEmpty()) {
+  if (!hotkey_.IsEmpty() || BUILDFLAG(IS_LINUX)) {
     hotkey_registrar_ = std::make_unique<HotkeyRegistrar>(this, hotkey_);
   }
 #if BUILDFLAG(IS_MAC)
