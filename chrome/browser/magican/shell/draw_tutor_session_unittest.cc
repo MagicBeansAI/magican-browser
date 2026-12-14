@@ -548,5 +548,99 @@ TEST(DrawTutorSessionTest, DecliningEngineDoesNotInventAnId) {
   EXPECT_EQ(4u, stopped);
 }
 
+LessonStepTarget SampleStep() {
+  LessonStepTarget step;
+  step.lesson_id = "run-1";
+  step.tab_revision = "rev-7";
+  step.step_id = "core";
+  step.step_index = 2;
+  step.step_count = 5;
+  step.title = "Pull statements";
+  step.instruction = "Open Billing and choose Invoices.";
+  step.element_rect = DrawRect{100, 80, 200, 40};
+  step.cursor_x = 150;
+  step.cursor_y = 100;
+  return step;
+}
+
+TEST(DrawTutorSessionTest, LessonStepDrawsGhostCursorAndCoachCardForExactTab) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  ASSERT_TRUE(session.active_lesson_step().has_value());
+  const auto shapes = session.TakeDrawShapes();
+  ASSERT_EQ(3u, shapes.size());
+  EXPECT_EQ("element_highlight", *shapes[0].FindString("type"));
+  EXPECT_EQ("ghost_cursor", *shapes[1].FindString("type"));
+  EXPECT_EQ("coach_card", *shapes[2].FindString("type"));
+  for (const auto& shape : shapes) {
+    EXPECT_EQ("overlay", *shape.FindString("coordinate_space"));
+    EXPECT_EQ("run-1", *shape.FindString("lesson_id"));
+    EXPECT_EQ("rev-7", *shape.FindString("tab_revision"));
+  }
+  EXPECT_EQ(150.0, *shapes[1].FindDouble("x"));
+  EXPECT_EQ(100.0, *shapes[1].FindDouble("y"));
+  EXPECT_EQ("step 2 of 5", *shapes[2].FindString("progress"));
+
+  // Re-applying the identical step is idempotent.
+  EXPECT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  EXPECT_EQ(0u, session.pending_shapes());
+}
+
+TEST(DrawTutorSessionTest, LessonStepRejectsBadTargetsWithoutMutatingState) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  auto bad_index = SampleStep();
+  bad_index.step_index = 6;
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(bad_index));
+
+  auto no_tab = SampleStep();
+  no_tab.tab_revision = " ";
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(no_tab));
+
+  auto off_target = SampleStep();
+  off_target.cursor_x = 400;
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(off_target));
+
+  auto empty_rect = SampleStep();
+  empty_rect.element_rect.width = 0;
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowLessonStep(empty_rect));
+
+  EXPECT_FALSE(session.active_lesson_step().has_value());
+  EXPECT_EQ(0u, session.pending_shapes());
+}
+
+TEST(DrawTutorSessionTest, LessonStepClearsOnlyForMatchingTabAndOnIdle) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  session.TakeDrawShapes();
+
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.ClearLessonStep("run-1", "rev-old"));
+  EXPECT_TRUE(session.active_lesson_step().has_value());
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
+  EXPECT_FALSE(session.active_lesson_step().has_value());
+  const auto cleared = session.TakeDrawShapes();
+  ASSERT_EQ(1u, cleared.size());
+  EXPECT_EQ("clear_lesson_overlay", *cleared[0].FindString("type"));
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  session.TakeDrawShapes();
+  TutorStatus idle;
+  idle.status = "idle";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(idle));
+  EXPECT_FALSE(session.active_lesson_step().has_value());
+  const auto idle_shapes = session.TakeDrawShapes();
+  ASSERT_EQ(1u, idle_shapes.size());
+  EXPECT_EQ("clear_lesson_overlay", *idle_shapes[0].FindString("type"));
+}
+
 }  // namespace
 }  // namespace magican::shell
