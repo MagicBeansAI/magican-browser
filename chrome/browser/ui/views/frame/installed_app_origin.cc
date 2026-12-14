@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
@@ -35,6 +36,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican/composer.mojom.h"
+#include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/document_service.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
@@ -57,6 +59,7 @@
 #include "ui/webui/untrusted_web_ui_controller.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/url_constants.h"
 
 namespace magican {
 namespace {
@@ -261,6 +264,14 @@ class AppTab final : public content::WebContentsObserver,
   const InstallationLaunch& launch() const { return launch_; }
   scoped_refptr<WorkspaceWindowSession> session() const { return session_; }
 
+  BrowserWindowInterface* ActiveOwner() const {
+    return Current(launch_.url) && owner_->IsActive() &&
+                   owner_->GetTabStripModel()->GetActiveWebContents() ==
+                       web_contents()
+               ? owner_.get()
+               : nullptr;
+  }
+
   // The live launch no longer matches this tab (the grant revision rolled or
   // the installation was quarantined): retire the tab so nothing further is
   // served to it, and close it.
@@ -417,6 +428,8 @@ void ConfirmRevokeOnDrift(content::WeakDocumentPtr document,
 
 constexpr std::string_view kScriptedPath = "/custom-surface-v1";
 constexpr size_t kMaxBridgeBody = 256 * 1024;
+constexpr size_t kMaxLinkLength = 8192;
+constexpr size_t kMaxAssistantDraftChars = 4000;
 
 struct ScriptedPlan {
   GURL entry;
@@ -424,6 +437,8 @@ struct ScriptedPlan {
   std::string nonce;
   int surface_revision;
   int grant_revision;
+  bool open_any_public_host;
+  std::set<std::string, std::less<>> open_link_hosts;
   base::ScopedClosureRunner end_session;
 };
 
@@ -523,8 +538,27 @@ std::optional<ScriptedPlan> ReadScriptedPlan(
                  /*scripted=*/true) != launch) {
     return std::nullopt;
   }
-  return ScriptedPlan{asset,    *session_ref, *nonce,
-                      *surface, *grant,       std::move(end_session)};
+  bool open_any_public_host = false;
+  std::set<std::string, std::less<>> open_link_hosts;
+  if (const auto* open_links = plan->FindDict("open_links")) {
+    open_any_public_host =
+        open_links->FindBool("any_public_host").value_or(false);
+    if (const auto* hosts = open_links->FindList("hosts")) {
+      for (const auto& host : *hosts) {
+        if (host.is_string()) {
+          open_link_hosts.insert(host.GetString());
+        }
+      }
+    }
+  }
+  return ScriptedPlan{asset,
+                      *session_ref,
+                      *nonce,
+                      *surface,
+                      *grant,
+                      open_any_public_host,
+                      std::move(open_link_hosts),
+                      std::move(end_session)};
 }
 
 bool AllowedBridgeMethod(std::string_view method) {
@@ -632,6 +666,73 @@ class ScriptedHost final
     }
   }
 
+  void Link(const std::string& address,
+            bool confirm,
+            LinkCallback reply) override {
+    auto& frame = render_frame_host();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    const GURL url(address.size() <= kMaxLinkLength ? address : std::string());
+    const std::string_view host = url.host_piece();
+    if (!plan_ || !Current() || !tab || !tab->ActiveOwner() ||
+        !url.SchemeIs(url::kHttpsScheme) || !url.is_valid() ||
+        url.has_username() || url.has_password() || url.has_port() ||
+        url.HostIsIPAddress() || host.size() > 253 ||
+        host.find('.') == std::string_view::npos || host.ends_with('.') ||
+        net::IsHostnameNonUnique(host) ||
+        (!plan_->open_any_public_host &&
+         !plan_->open_link_hosts.contains(host))) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    if (!confirm) {
+      std::move(reply).Run(url.spec());
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+
+    OpenAfterGrantCheck(url, url.spec(), std::move(reply));
+  }
+
+  void AssistantDraft(const std::string& text,
+                      bool confirm,
+                      AssistantDraftCallback reply) override {
+    auto& frame = render_frame_host();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    if (!plan_ || !Current() || !tab || !tab->ActiveOwner() ||
+        text.size() > 4 * kMaxAssistantDraftChars ||
+        text.find('\0') != std::string::npos || !base::IsStringUTF8(text)) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    const auto decoded = base::UTF8ToUTF16(text);
+    const auto trimmed = base::TrimWhitespace(decoded, base::TRIM_ALL);
+    if (trimmed.empty() || trimmed.size() > kMaxAssistantDraftChars) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    std::string draft = base::UTF16ToUTF8(trimmed);
+    if (!confirm) {
+      std::move(reply).Run(std::move(draft));
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+
+    // The packaged chat route knows this is an editable draft. In
+    // particular, it receives no auto-send query parameter.
+    const GURL chat = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/chat");
+    const GURL destination = net::AppendQueryParameter(
+        net::AppendQueryParameter(chat, "new", "1"), "draft", draft);
+    OpenAfterGrantCheck(destination, "opened", std::move(reply));
+  }
+
   void NoteReload(NoteReloadCallback reply) override {
     if (!plan_ || !Current()) {
       std::move(reply).Run(false);
@@ -664,6 +765,27 @@ class ScriptedHost final
 
  private:
   ~ScriptedHost() override { Close(); }
+
+  void OpenAfterGrantCheck(const GURL& url,
+                           std::string accepted_value,
+                           LinkCallback reply) {
+    // Both prompts retain the exact live package, surface and grant.
+    auto callbacks = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, Traits(),
+            base::BindOnce(
+                [](scoped_refptr<WorkspaceWindowSession> session,
+                   InstallationLaunch launch) {
+                  return ReadLaunch(*session, launch.installation_id,
+                                    launch.app_route, /*scripted=*/true);
+                },
+                session_, launch_),
+            base::BindOnce(&ScriptedHost::OnOpenDestination, weak_.GetWeakPtr(),
+                           url, std::move(accepted_value),
+                           std::move(callbacks.first)))) {
+      std::move(callbacks.second).Run(std::nullopt);
+    }
+  }
 
   static base::TaskTraits Traits() {
     return {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -712,6 +834,32 @@ class ScriptedHost final
     }
     std::move(reply).Run(plan_ ? std::make_optional(plan_->entry.spec())
                                : std::nullopt);
+  }
+
+  void OnOpenDestination(const GURL& url,
+                         std::string accepted_value,
+                         LinkCallback reply,
+                         std::optional<InstallationLaunch> launch) {
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    auto* tab = contents ? AppTab::FromWebContents(contents) : nullptr;
+    auto* owner = tab ? tab->ActiveOwner() : nullptr;
+    if (!owner || !Current() || !plan_ || launch != launch_) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    auto destination = content::WebContents::Create(
+        content::WebContents::CreateParams(owner->GetProfile()));
+    auto weak_destination = destination->GetWeakPtr();
+    owner->GetTabStripModel()->AppendWebContents(std::move(destination),
+                                                 /*foreground=*/true);
+    if (!weak_destination) {
+      std::move(reply).Run(std::nullopt);
+      return;
+    }
+    weak_destination->GetController().LoadURL(
+        url, content::Referrer(), ui::PAGE_TRANSITION_LINK, std::string());
+    std::move(reply).Run(std::move(accepted_value));
   }
 
   void OnRelay(RelayCallback reply,
