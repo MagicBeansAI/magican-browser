@@ -18,6 +18,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
+#include "third_party/blink/public/common/input/web_keyboard_event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
 #include "url/gurl.h"
 
 namespace magican::shell {
@@ -28,6 +30,27 @@ auto& CoachMarks() {
       content::WebContents*, const TutorCoachMark*)>>
       marks;
   return *marks;
+}
+
+bool IsScrollKey(const blink::WebInputEvent& event) {
+  if (event.GetType() != blink::WebInputEvent::Type::kRawKeyDown &&
+      event.GetType() != blink::WebInputEvent::Type::kKeyDown) {
+    return false;
+  }
+  switch (static_cast<const blink::WebKeyboardEvent&>(event).windows_key_code) {
+    case ui::VKEY_PRIOR:  // Page Up
+    case ui::VKEY_NEXT:   // Page Down
+    case ui::VKEY_UP:
+    case ui::VKEY_DOWN:
+    case ui::VKEY_LEFT:
+    case ui::VKEY_RIGHT:
+    case ui::VKEY_HOME:
+    case ui::VKEY_END:
+    case ui::VKEY_SPACE:
+      return true;
+    default:
+      return false;
+  }
 }
 
 }  // namespace
@@ -96,7 +119,13 @@ bool TutorCoachOverlay::Acquire(const DrawPresentation& presentation) {
   }
   if (contents != web_contents()) {
     Release();
+    auto* widget = frame->GetRenderWidgetHost();
+    if (!widget) {
+      return false;
+    }
     Observe(contents);
+    wheel_observation_.Observe(widget);
+    widget_observation_.Observe(widget);
     zoom_level_ = content::HostZoomMap::GetZoomLevel(contents);
     zoom_changed_ =
         content::HostZoomMap::GetForWebContents(contents)
@@ -129,6 +158,8 @@ void TutorCoachOverlay::Update(const DrawPresentation& presentation) {
 }
 
 void TutorCoachOverlay::Release() {
+  wheel_observation_.Reset();
+  widget_observation_.Reset();
   zoom_changed_ = {};
   tab_detaching_ = {};
   tab_deactivating_ = {};
@@ -148,9 +179,26 @@ void TutorCoachOverlay::DidStartNavigation(
 void TutorCoachOverlay::DidGetUserInteraction(
     const blink::WebInputEvent& event) {
   if (event.GetType() == blink::WebInputEvent::Type::kGestureScrollBegin ||
-      event.GetType() == blink::WebInputEvent::Type::kMouseWheel) {
+      IsScrollKey(event)) {
     Release();
   }
+}
+
+void TutorCoachOverlay::OnInputEvent(const content::RenderWidgetHost& host,
+                                     const blink::WebInputEvent& event,
+                                     InputEventSource source) {
+  // WebContents' interaction hook filters wheel events. Observe the
+  // producing widget so either a discrete wheel tick or a trackpad scroll
+  // retires the viewport coordinates before another paint.
+  if (event.GetType() == blink::WebInputEvent::Type::kMouseWheel ||
+      event.GetType() == blink::WebInputEvent::Type::kGestureScrollUpdate) {
+    Release();
+  }
+}
+
+void TutorCoachOverlay::RenderWidgetHostDestroyed(
+    content::RenderWidgetHost* host) {
+  Release();
 }
 
 void TutorCoachOverlay::PrimaryMainFrameWasResized(bool width_changed) {

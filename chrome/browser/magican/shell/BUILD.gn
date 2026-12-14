@@ -130,6 +130,7 @@ source_set("tutor_coach_overlay") {
     "//chrome/browser/ui:browser_init_state",
     "//components/tabs:public",
     "//third_party/blink/public/common:headers",
+    "//ui/events:events_base",
     "//url",
   ]
 }

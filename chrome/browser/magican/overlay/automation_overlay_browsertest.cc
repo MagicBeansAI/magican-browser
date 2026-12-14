@@ -23,8 +23,17 @@
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "base/run_loop.h"
+#include "base/test/scoped_run_loop_timeout.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 #include "content/public/browser/render_frame_host.h"
+#include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/dom/dom_key.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/vector2d.h"
 #endif
 
 namespace magican {
@@ -80,10 +89,15 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
   auto* contents = tab->GetContents();
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(
+      content::ExecJs(contents, "document.body.style.minHeight = '400vh'"));
+  contents->Focus();
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
   const auto source = contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
   shell::TutorCoachOverlay overlay(
       base::BindLambdaForTesting([&] { return source; }));
   std::vector<bool> marks;
+  base::RunLoop* wait_for_clear = nullptr;
   auto observation = shell::ObserveTutorCoachMarks(base::BindLambdaForTesting(
       [&](content::WebContents* marked, const shell::TutorCoachMark* mark) {
         EXPECT_EQ(contents, marked);
@@ -92,6 +106,9 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
                     mark->document.AsRenderFrameHostIfValid());
         }
         marks.push_back(mark != nullptr);
+        if (!mark && wait_for_clear) {
+          wait_for_clear->Quit();
+        }
       }));
   shell::DrawPresentation presentation;
   presentation.visible = true;
@@ -111,10 +128,40 @@ IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
   };
   EXPECT_TRUE(overlay.Acquire(presentation));
   EXPECT_TRUE(overlay.Acquire(presentation));
+  content::SimulateKeyPressWithoutChar(contents, ui::DomKey::PAGE_DOWN,
+                                       ui::DomCode::PAGE_DOWN, ui::VKEY_NEXT,
+                                       false, false, false, false);
+  EXPECT_TRUE(content::EvalJs(contents, R"(
+    new Promise(resolve => {
+      if (scrollY > 0) { resolve(true); return; }
+      addEventListener('scroll', () => resolve(scrollY > 0), {once: true});
+      setTimeout(() => resolve(false), 3000);
+    })
+  )")
+                  .ExtractBool());
+  EXPECT_NE(nullptr, source.AsRenderFrameHostIfValid());
+  EXPECT_FALSE(overlay.Acquire(presentation));
+  EXPECT_EQ((std::vector<bool>{true, false}), marks);
+
+  presentation.lesson_step->step_id = "after-key-scroll";
+  ASSERT_TRUE(overlay.Acquire(presentation));
+  base::test::ScopedRunLoopTimeout timeout(FROM_HERE, base::Seconds(5));
+  base::RunLoop wheel_clear;
+  wait_for_clear = &wheel_clear;
+  content::SimulateMouseWheelEvent(contents, gfx::Point(30, 30),
+                                   gfx::Vector2d(0, -120),
+                                   blink::WebMouseWheelEvent::kPhaseBegan);
+  wheel_clear.Run();
+  wait_for_clear = nullptr;
+  EXPECT_FALSE(overlay.Acquire(presentation));
+  EXPECT_EQ((std::vector<bool>{true, false, true, false}), marks);
+
+  presentation.lesson_step->step_id = "after-wheel-scroll";
+  ASSERT_TRUE(overlay.Acquire(presentation));
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title2.html")));
   EXPECT_FALSE(overlay.Acquire(presentation));
-  EXPECT_EQ((std::vector<bool>{true, false}), marks);
+  EXPECT_EQ((std::vector<bool>{true, false, true, false, true, false}), marks);
 }
 #endif
 

@@ -9,7 +9,10 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
+#include "base/scoped_observation.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
+#include "content/public/browser/render_widget_host.h"
+#include "content/public/browser/render_widget_host_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
 
@@ -29,8 +32,11 @@ base::CallbackListSubscription ObserveTutorCoachMarks(
     base::RepeatingCallback<void(content::WebContents*, const TutorCoachMark*)>
         observer);
 
-class TutorCoachOverlay final : public DrawOverlayAcquisition,
-                                public content::WebContentsObserver {
+class TutorCoachOverlay final
+    : public DrawOverlayAcquisition,
+      public content::WebContentsObserver,
+      public content::RenderWidgetHost::InputEventObserver,
+      public content::RenderWidgetHostObserver {
  public:
   using ProducerDocument = base::RepeatingCallback<content::WeakDocumentPtr()>;
 
@@ -49,8 +55,18 @@ class TutorCoachOverlay final : public DrawOverlayAcquisition,
       base::TerminationStatus status) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
   void WebContentsDestroyed() override;
+  void OnInputEvent(const content::RenderWidgetHost& host,
+                    const blink::WebInputEvent& event,
+                    InputEventSource source) override;
+  void RenderWidgetHostDestroyed(content::RenderWidgetHost* host) override;
 
   const ProducerDocument producer_document_;
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHost::InputEventObserver>
+      wheel_observation_{this};
+  base::ScopedObservation<content::RenderWidgetHost,
+                          content::RenderWidgetHostObserver>
+      widget_observation_{this};
   std::optional<TutorCoachMark> last_mark_;
   double zoom_level_ = 0;
   base::CallbackListSubscription zoom_changed_;
