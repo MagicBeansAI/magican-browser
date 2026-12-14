@@ -248,6 +248,7 @@
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/site_instance.h"
 #endif
@@ -2195,6 +2196,14 @@ bool BrowserView::IsAcceleratorRegistered(const ui::Accelerator& accelerator) {
 WebContents* BrowserView::GetActiveWebContents() {
   return browser_->GetTabStripModel()->GetActiveWebContents();
 }
+
+#if BUILDFLAG(IS_MAC)
+std::u16string BrowserView::GetInstalledAppAddressForDisplay() const {
+  auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
+  return contents ? magican::InstalledAppAddressForDisplay(*contents)
+                  : std::u16string();
+}
+#endif
 
 bool BrowserView::GetSupportsTabStrip() const {
   return WindowFeatureController::From(browser_)->CanSupportWindowFeature(

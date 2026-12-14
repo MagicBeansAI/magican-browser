@@ -1088,6 +1088,18 @@ bool EnsureOrigin(const GURL& url) {
 
 }  // namespace
 
+std::u16string InstalledAppAddressForDisplay(content::WebContents& contents) {
+  const auto* tab = AppTab::FromWebContents(&contents);
+  if (!tab || !tab->Current(contents.GetLastCommittedURL())) {
+    return {};
+  }
+  const auto& launch = tab->launch();
+  const std::string_view route = launch.app_route;
+  const std::string_view path = route == "/" ? std::string_view() : route;
+  return base::ASCIIToUTF16(
+      base::StrCat({"magican://apps/", launch.installation_id, path}));
+}
+
 void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               content::WeakDocumentPtr source,
                               std::string installation_id,
