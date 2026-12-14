@@ -80,9 +80,12 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 // syncable theme and Look prefs), and History only when opted in and the
 // active Nigori policy encrypts both history types. Passwords only when the
 // Magican Passwords opt-in is on (design profile.html §5: website logins
-// don't come over unless Passwords sync is on — a join stages nothing
-// outside this set). The opt-in is the dark PR35 pref, default off, and it
-// never admits passkeys.
+// don't come over unless Passwords sync is on). This set is the Magican
+// allowlist: the passphrase glue stages exactly these types and nothing the
+// stock selection carries (a stock Sync Everything selection would otherwise
+// expand the join to every registered group, Autofill included). The opt-ins
+// are the dark PR35 pref (Passwords, default off, never passkeys) and
+// kMagicanSyncHistory plus the Nigori policy (History).
 syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
     const PrefService& prefs,
     bool history_encrypted);

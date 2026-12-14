@@ -73,8 +73,34 @@ TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
                    .Has(syncer::UserSelectableType::kPasswords));
 
   prefs.SetBoolean(syncer::prefs::kMagicanSyncPasswords, true);
-  EXPECT_TRUE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
-                  .Has(syncer::UserSelectableType::kPasswords));
+  // The gate adds only Passwords: the staged set is the allowlist plus
+  // Passwords, nothing the stock selection carries.
+  EXPECT_EQ(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true),
+            syncer::UserSelectableTypeSet(
+                {syncer::UserSelectableType::kBookmarks,
+                 syncer::UserSelectableType::kTabs,
+                 syncer::UserSelectableType::kPreferences,
+                 syncer::UserSelectableType::kPasswords}));
+}
+
+TEST(MagicanSyncPrefsTest, DefaultStagedSelectionIsExactlyTheAllowlist) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // A fresh stock selection defaults to Sync Everything (sync's
+  // kSyncKeepEverythingSynced registers true), which expands to every
+  // registered selectable group, Autofill included. The glue stages exactly
+  // SelectedMagicanSyncTypes instead of composing the stock selection in, so
+  // the default staged join admits the allowlist only — Autofill, History,
+  // and Passwords all stay out.
+  const auto staged =
+      SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_EQ(staged, syncer::UserSelectableTypeSet(
+                        {syncer::UserSelectableType::kBookmarks,
+                         syncer::UserSelectableType::kTabs,
+                         syncer::UserSelectableType::kPreferences}));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kAutofill));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kHistory));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kPasswords));
 }
 
 TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
