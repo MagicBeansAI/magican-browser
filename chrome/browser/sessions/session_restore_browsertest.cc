@@ -74,6 +74,7 @@
 #include "chrome/browser/tab_group_sync/tab_group_sync_service_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
@@ -5766,6 +5767,84 @@ class SavedTabGroupSessionRestoreTest : public SessionRestoreTest {
     run_loop.Run();
   }
 };
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(SavedTabGroupSessionRestoreTest,
+                       RestoredWorkspaceGroupsStayLocal) {
+  auto* profile = browser()->GetProfile();
+  auto* sync = tab_groups::TabGroupSyncServiceFactory::GetForProfile(profile);
+  ASSERT_TRUE(sync);
+  sync->SetIsInitializedForTesting(true);
+
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/title1.html")));
+  const auto personal_group = browser()->tab_strip_model()->AddToNewGroup({0});
+  WaitForPostedTasks();
+  const auto saved = sync->GetGroup(personal_group);
+  ASSERT_TRUE(saved);
+  ASSERT_EQ(1u, sync->GetAllGroups().size());
+
+  ScopedKeepAlive keep_alive(KeepAliveOrigin::SESSION_RESTORE,
+                             KeepAliveRestartOption::DISABLED);
+  ScopedProfileKeepAlive profile_keep_alive(
+      profile, ProfileKeepAliveOrigin::kBrowserWindow);
+  BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.magican_workspace_restore_hint = "review";
+  auto* workspace = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(workspace);
+  for (const auto& url : {GetUrl2(), GetUrl3()}) {
+    ui_test_utils::NavigateToURLWithDisposition(
+        workspace, url, WindowOpenDisposition::kNewForegroundTab,
+        ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
+  }
+  CloseBrowserSynchronously(browser());
+  auto* tabs = workspace->GetTabStripModel();
+  ASSERT_EQ(2, tabs->count());
+  const auto linked_group = tab_groups::TabGroupId::GenerateNew();
+  tabs->AddToGroupForRestore({0}, linked_group);
+  tabs->AddToGroupForRestore({1}, tab_groups::TabGroupId::GenerateNew());
+  const tab_groups::TabGroupVisualData local_visuals(
+      u"Workspace", tab_groups::TabGroupColorId::kBlue, false);
+  tabs->ChangeTabGroupVisuals(linked_group, local_visuals);
+  auto* session = SessionServiceFactory::GetForProfile(profile);
+  ASSERT_TRUE(session);
+  // Simulate a legacy Workspace session that stored a profile-wide group ID.
+  session->SetTabGroupMetadata(workspace->GetSessionID(), linked_group,
+                               &local_visuals,
+                               saved->saved_guid().AsLowercaseString());
+  SessionServiceFactory::ShutdownForProfile(profile);
+  CloseBrowserSynchronously(workspace);
+
+  ASSERT_TRUE(SessionServiceFactory::GetForProfileForSessionRestore(profile));
+  auto* restored = SessionRestore::RestoreSession(
+      profile, nullptr,
+      SessionRestore::SYNCHRONOUS | SessionRestore::RESTORE_BROWSER, {});
+  ASSERT_TRUE(restored);
+  ASSERT_TRUE(
+      BrowserInitState::From(restored)->RequiresMagicanWorkspaceSession());
+  auto* restored_tabs = restored->GetTabStripModel();
+  ASSERT_EQ(2, restored_tabs->count());
+  WaitForTabsToLoad(restored);
+  WaitForPostedTasks();
+  const auto first_group = restored_tabs->GetTabGroupForTab(0);
+  const auto second_group = restored_tabs->GetTabGroupForTab(1);
+  ASSERT_TRUE(first_group);
+  ASSERT_TRUE(second_group);
+  EXPECT_NE(first_group, second_group);
+  const auto* restored_group =
+      restored_tabs->group_model()->GetTabGroup(*first_group);
+  ASSERT_TRUE(restored_group);
+  EXPECT_EQ(local_visuals.title(), restored_group->visual_data()->title());
+  EXPECT_EQ(local_visuals.color(), restored_group->visual_data()->color());
+  EXPECT_EQ(GetUrl2(), restored_tabs->GetWebContentsAt(0)->GetURL());
+  EXPECT_EQ(GetUrl3(), restored_tabs->GetWebContentsAt(1)->GetURL());
+  EXPECT_FALSE(sync->GetGroup(*first_group));
+  EXPECT_FALSE(sync->GetGroup(*second_group));
+  EXPECT_EQ(1u, sync->GetAllGroups().size());
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 // This test simulates migrating from V1 of SavedTabGroups to V2. A user may
 // have unsaved groups at the time they update the browser. We must ensure all
