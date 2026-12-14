@@ -31,7 +31,6 @@
 #endif
 #include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/window_motion_lease.h"
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"

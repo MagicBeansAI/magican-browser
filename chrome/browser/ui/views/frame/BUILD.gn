@@ -3392,7 +3392,6 @@ source_set("contents_container_view_impl") {
     "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/magican/theme:motion",
     "//chrome/browser/magican/theme:window_motion_lease",
-    "//chrome/browser/ui/browser_window/public:browser_window_interface",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui:browser_element_identifiers",
