@@ -379,7 +379,7 @@ void HorizontalTabStripRegionViewOld::Layout(PassKey) {
   if (deck_height) {
     auto strip_bounds = tab_strip_->bounds();
     strip_bounds.set_y(0);
-    strip_bounds.set_height(height());
+    strip_bounds.set_height(height() + MagicanOverflowDeckHeight());
     tab_strip_->SetBoundsRect(strip_bounds);
   }
   tab_strip_->SetMagicanUpperDeckHeight(deck_height);
@@ -965,7 +965,7 @@ void HorizontalTabStripRegionViewNew::Layout(PassKey) {
     if (deck_height) {
       auto strip_bounds = tab_strip_view()->bounds();
       strip_bounds.set_y(0);
-      strip_bounds.set_height(height());
+      strip_bounds.set_height(height() + MagicanOverflowDeckHeight());
       tab_strip_view()->SetBoundsRect(strip_bounds);
     }
     tab_strip_view()->SetMagicanUpperDeckHeight(deck_height);
