@@ -603,15 +603,20 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
     : browser_(browser),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
   auto* registry = SidePanelRegistry::From(browser);
-  registry->Register(std::make_unique<SidePanelEntry>(
-      SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
-      base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
-                          base::Unretained(this)),
-      /*default_content_width_callback=*/base::NullCallback()));
+  const bool register_entry = ShouldRegisterPanelEntry(UsesFloorChat());
+  if (register_entry) {
+    registry->Register(std::make_unique<SidePanelEntry>(
+        SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
+        base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
+                            base::Unretained(this)),
+        /*default_content_width_callback=*/base::NullCallback()));
+  }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (ThreadBindingEnabled()) {
-    entry_observation_.Observe(registry->GetEntryForKey(
-        SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
+    if (register_entry) {
+      entry_observation_.Observe(registry->GetEntryForKey(
+          SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
+    }
     thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
         *browser_,
         base::BindRepeating(

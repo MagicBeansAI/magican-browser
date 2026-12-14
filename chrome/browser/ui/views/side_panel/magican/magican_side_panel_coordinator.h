@@ -109,6 +109,13 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // and the development origin.
   static bool UsesFloorChat();
 
+  // On a floor host no Magican surface opens in the right panel, so the entry
+  // is not registered and a restored session never allocates panel width.
+  // Bar-off and non-floor hosts keep the tools entry.
+  static constexpr bool ShouldRegisterPanelEntry(bool floor_chat) {
+    return !floor_chat;
+  }
+
   // The retired host column drops only when floor chat is on and the visible
   // entry is the Magican host. Bookmarks and the other tools keep a column.
   static constexpr bool RetiredHostDropsColumn(bool floor_chat,

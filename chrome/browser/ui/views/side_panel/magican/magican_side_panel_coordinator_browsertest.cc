@@ -24,6 +24,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
+#include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_features.h"
@@ -56,10 +57,11 @@ constexpr char kSetChildUrl[] = "document.getElementById('child').src = $1";
 class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
  public:
   MagicanEarPanelBrowserTest() {
-    features_.InitWithFeatures({chrome::features::kMagicanNativeAutomation,
-                               chrome::features::kMagicanEverydayMagic,
-                               chrome::features::kMagicanEverydayMagicFrames},
-                              {});
+    features_.InitWithFeatures(
+        {chrome::features::kMagicanNativeAutomation,
+         chrome::features::kMagicanEverydayMagic,
+         chrome::features::kMagicanEverydayMagicFrames},
+        {chrome::features::kMagicanComposerBar});
   }
 
  protected:
@@ -372,6 +374,42 @@ IN_PROC_BROWSER_TEST_F(MagicanThreadPanelBrowserTest,
   ASSERT_TRUE(capture && capture->snapshot() &&
               capture->snapshot()->context_text);
   EXPECT_EQ("one turn only", *capture->snapshot()->context_text);
+}
+
+class MagicanFloorPanelBrowserTest : public InProcessBrowserTest {
+ public:
+  MagicanFloorPanelBrowserTest() {
+    feature_list_.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    // Set before the default browser constructs its coordinator so the test
+    // exercises the development floor rather than the packaged origin.
+    command_line->AppendSwitchASCII("magican-ui-origin", "http://127.0.0.1:9");
+  }
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+IN_PROC_BROWSER_TEST_F(MagicanFloorPanelBrowserTest,
+                       FloorHostLeavesMagicanPanelEntryUnregistered) {
+  ASSERT_TRUE(MagicanSidePanelCoordinator::UsesFloorChat());
+  auto* registry = SidePanelRegistry::From(browser());
+  ASSERT_TRUE(registry);
+  EXPECT_EQ(nullptr, registry->GetEntryForKey(
+                         SidePanelEntryKey(SidePanelEntryId::kMagican)));
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  SidePanelUI* panel = SidePanelUI::From(browser());
+  ASSERT_TRUE(panel);
+  panel->Show(SidePanelEntryKey(SidePanelEntryId::kMagican));
+  EXPECT_FALSE(panel->IsSidePanelShowing());
+  EXPECT_FALSE(coordinator->web_contents());
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican),
+                SidePanelOpenTrigger::kToolbarButton);
+  EXPECT_FALSE(panel->IsSidePanelShowing());
+  EXPECT_FALSE(coordinator->web_contents());
 }
 
 }  // namespace
