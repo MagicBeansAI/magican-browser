@@ -97,6 +97,16 @@ TEST_F(WheelStateTest, PhaseGateHidesProvider) {
 namespace magican::wheel {
 namespace {
 
+TEST(WheelHandoffWipeWidthTest, ClampsAndKeepsDisjointExtents) {
+  EXPECT_EQ(WheelHandoffWipeWidth(100, -1.0), 0);
+  EXPECT_EQ(WheelHandoffWipeWidth(100, 0.0), 0);
+  EXPECT_EQ(WheelHandoffWipeWidth(100, 0.25), 25);
+  EXPECT_EQ(WheelHandoffWipeWidth(100, 0.75), 75);
+  EXPECT_EQ(WheelHandoffWipeWidth(100, 1.0), 100);
+  EXPECT_EQ(WheelHandoffWipeWidth(100, 2.0), 100);
+  EXPECT_EQ(WheelHandoffWipeWidth(-10, 0.5), 0);
+}
+
 TEST(WheelShownHandoverHueTest, CapturesEachSideOfRawHalfway) {
   // An interruption before the raw halfway leaves the pre-handoff hue
   // showing, so the retarget starts from it.

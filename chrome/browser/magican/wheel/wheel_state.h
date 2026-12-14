@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
 #define CHROME_BROWSER_MAGICAN_WHEEL_WHEEL_STATE_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -25,6 +26,12 @@ enum class WheelDriver { kYou, kMagican, kNeedsYou };
 inline WheelDriver ShownHandoverHue(double raw_progress, WheelDriver incoming,
                                     WheelDriver pre_handoff) {
   return raw_progress >= 0.5 ? incoming : pre_handoff;
+}
+
+// Shared disjoint-color wipe extent for the chip and strip. `progress` is
+// already eased with the common 350 ms handoff curve. Endpoints snap cleanly.
+inline int WheelHandoffWipeWidth(int width, double progress) {
+  return static_cast<int>(std::max(0, width) * std::clamp(progress, 0.0, 1.0));
 }
 
 // The purpose a Magican tab row names instead of its driver
