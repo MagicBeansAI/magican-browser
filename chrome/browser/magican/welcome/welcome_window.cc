@@ -133,6 +133,7 @@ class WelcomeWindow : public base::SupportsUserData::Data,
       if (dev_url.has_value() != IsPreview()) {
         return false;
       }
+      if (resume_import) brand_update_admitted_ = false;
       if (resume_import &&
           contents_->GetLastCommittedURL() != GURL(kWelcomeImportResumeUrl)) {
         LoadWindowUrl(GURL(kWelcomeImportResumeUrl));
@@ -186,6 +187,7 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     widget_->Init(std::move(params));
     widget_observation_.Observe(widget_.get());
 
+    brand_update_admitted_ = !dev_url && brand_update && !resume_import;
     LoadWindowUrl(dev_url.value_or(
         GURL(resume_import ? kWelcomeImportResumeUrl :
              brand_update ? kWelcomeBrandUpdateUrl : kWelcomeUrl)));
@@ -194,10 +196,16 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     return widget_->IsVisible();
   }
 
+  bool IsAdmittedBrandUpdate() const {
+    return brand_update_admitted_ && profile_ && IsPackaged() && contents_ &&
+        widget_->IsVisible() && !contents_->GetController().GetPendingEntry() &&
+        contents_->GetLastCommittedURL() == GURL(kWelcomeBrandUpdateUrl) &&
+        HasPendingBrandUpdate(*profile_->GetPrefs());
+  }
+
   void FinishBrandUpdate() {
-    if (!profile_ || !IsPackaged() || !contents_ ||
-        contents_->GetLastCommittedURL() != GURL(kWelcomeBrandUpdateUrl) ||
-        !HasPendingBrandUpdate(*profile_->GetPrefs())) return;
+    if (!IsAdmittedBrandUpdate()) return;
+    brand_update_admitted_ = false;
     CompleteBrandUpdate(*profile_->GetPrefs());
     PostClose();
   }
@@ -213,6 +221,8 @@ class WelcomeWindow : public base::SupportsUserData::Data,
       return false;
     }
     const auto& target = handle.GetURL();
+    if (is_start && target != GURL(kWelcomeBrandUpdateUrl))
+      brand_update_admitted_ = false;
     if (IsAllowedWindowUrl(target)) {
       return true;
     }
@@ -394,6 +404,7 @@ class WelcomeWindow : public base::SupportsUserData::Data,
   }
 
   void ResetWindow() {
+    brand_update_admitted_ = false;
     weak_factory_.InvalidateWeakPtrs();
     widget_observation_.Reset();
     if (web_view_) {
@@ -414,6 +425,7 @@ class WelcomeWindow : public base::SupportsUserData::Data,
     dev_origin_.reset();
   }
 
+  bool brand_update_admitted_ = false;
   raw_ptr<Profile> profile_;
   raw_ptr<Profile> preview_profile_ = nullptr;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
@@ -502,6 +514,11 @@ bool ResumePackagedWelcomeWindow(Profile& profile) {
   }
   first_run_policy.MarkShown(*profile.GetPrefs(), command_line);
   return true;
+}
+
+bool IsAdmittedBrandUpdateWindow(content::WebContents& contents) {
+  auto* window = WelcomeWindow::FromContents(contents);
+  return window && window->IsAdmittedBrandUpdate();
 }
 
 void CompleteBrandUpdateWindow(content::WebContents& contents) {

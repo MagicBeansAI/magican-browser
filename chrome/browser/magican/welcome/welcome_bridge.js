@@ -180,6 +180,7 @@ const firstDrop = Object.freeze({
 Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
+    brandUpdateAdmitted: () => sendWithPromise('magicanBrandUpdateCheck'),
     join: Object.freeze({
       findEngine: () => invoke('findJoinEngine'),
       checkApproval: () => invoke('checkJoinApproval'),

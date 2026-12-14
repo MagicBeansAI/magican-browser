@@ -768,6 +768,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void RegisterMessages() override {
     web_ui()->RegisterMessageCallback(
+        "magicanBrandUpdateCheck",
+        base::BindRepeating(&WelcomeMessageHandler::BrandUpdateCheck,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "magicanBrandUpdateDone",
         base::BindRepeating(&WelcomeMessageHandler::BrandUpdateDone,
                             base::Unretained(this)));
@@ -778,6 +782,16 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   }
 
  private:
+  void BrandUpdateCheck(const base::Value::List& args) {
+    if (args.size() != 1 || !IsShortString(&args[0])) return;
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
+        !frame->IsActive()) return;
+    AllowJavascript();
+    ResolveJavascriptCallback(args[0], base::Value(IsAdmittedBrandUpdateWindow(*contents)));
+  }
+
   void BrandUpdateDone(const base::Value::List& args) {
     if (!args.empty() || !web_ui() || !web_ui()->GetWebContents()) return;
     CompleteBrandUpdateWindow(*web_ui()->GetWebContents());
