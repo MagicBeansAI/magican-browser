@@ -1510,6 +1510,15 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
                             weak_ptr_factory_.GetWeakPtr()),
         base::BindRepeating(&BrowserView::UpdateComposerTopRow,
                             weak_ptr_factory_.GetWeakPtr())));
+#if BUILDFLAG(IS_MAC)
+    composer_bar_->SetDisplayedRunPublisher(base::BindRepeating(
+        [](base::WeakPtr<BrowserView> view, const std::string& id) {
+          if (view && view->notifiers_) {
+            view->notifiers_->SetDisplayedRunId(id);
+          }
+        },
+        weak_ptr_factory_.GetWeakPtr()));
+#endif
     composer_split_switch_ = AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&BrowserView::SwitchComposerSplitSide,
                             weak_ptr_factory_.GetWeakPtr()),

@@ -345,6 +345,9 @@ void NotifiersBindings::OnGeometry(mojom::NotifiersGeometryPtr geometry) {
   state.Set("profilePublishersAllowed", geometry->profile_publishers_allowed);
   state.Set("startupPeerExpected", geometry->startup_peer_expected);
   state.Set("workspaceEarAvailable", geometry->workspace_ear_available);
+  if (geometry->current_run_id) {
+    state.Set("currentRunId", *geometry->current_run_id);
+  }
   switch (geometry->capture_state) {
     case mojom::NotifiersCaptureState::kStopped:
       state.Set("earCapture", "stopped");

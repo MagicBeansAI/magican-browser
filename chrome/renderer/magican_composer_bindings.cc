@@ -156,6 +156,12 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('readTapeExecution', String(tabRevision), resolve));
         },
+        reportDisplayedRun(tabRevision, runId) {
+          if (typeof tabRevision === 'string' && tabRevision.length <= 64 &&
+              typeof runId === 'string' && runId.length <= 128) {
+            invoke('reportDisplayedRun', tabRevision, runId);
+          }
+        },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
         },
@@ -643,6 +649,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                                        weak_factory_.GetWeakPtr(),
                                        v8::Global<v8::Function>(isolate, callback)),
                         std::string()));
+    }
+  } else if (method == "reportDisplayedRun") {
+    std::string revision;
+    std::string id;
+    if (args->GetNext(&revision) && args->GetNext(&id)) {
+      host_->ReportDisplayedRun(revision, id);
     }
   } else if (method == "reportDropMicMounted") {
     std::string revision;
