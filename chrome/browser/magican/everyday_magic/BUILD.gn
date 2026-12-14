@@ -77,6 +77,7 @@ source_set("everyday_magic") {
     "//components/tabs:public",
     "//crypto",
     "//media",
+    "//media/mojo/common:common",
     "//media/mojo/mojom",
     "//net",
     "//services/network/public/cpp",

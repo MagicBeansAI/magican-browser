@@ -381,6 +381,7 @@ void EmTabHelper::Recheck() {
     // tab id so a settings re-read does not mint a new document. A missing
     // service has nothing left to pin. A settings read in flight, and a
     // stream that is still connecting, are not definite off: dwell stays.
+    StopTabAudioCaptureForLifecycle();
     Disarm();
     if (!service_) {
       ClearIdentity();
@@ -395,6 +396,7 @@ void EmTabHelper::Recheck() {
       FactsFor(web_contents(), profile_, network_public),
       service_->CurrentDenylist());
   if (exclusion != Exclusion::kNone) {
+    StopTabAudioCaptureForLifecycle();
     if (has_identity_) {
       Revoke("excluded");
     } else {
@@ -740,7 +742,10 @@ bool EmTabHelper::StartTabAudioCapture() {
   auto* owner = capture_service();
   if (!contents || !owner || IsTabAudioCapturing() ||
       !base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) ||
-      !everyday_magic::IsEnabled(profile_)) {
+      !everyday_magic::IsEnabled(profile_) || !service_ ||
+      !service_->CaptureEnabled() ||
+      ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                  service_->CurrentDenylist()) != Exclusion::kNone) {
     return false;
   }
   auto session = std::make_unique<TabAudioCaptureSession>();
@@ -757,6 +762,8 @@ bool EmTabHelper::StartTabAudioCapture() {
               weak_self))) {
     return false;
   }
+  paused_document_ = {};
+  stopped_document_ = {};
   tab_audio_ = std::move(session);
   listening_observers_.Notify();
   return true;
@@ -783,6 +790,11 @@ bool EmTabHelper::IsTabAudioCapturing() const {
   return tab_audio_ && tab_audio_->IsActive();
 }
 
+bool EmTabHelper::IsRecording() const {
+  return AcceptingReports() ||
+         (tab_audio_ && tab_audio_->IsActive() && !tab_audio_->IsPaused());
+}
+
 void EmTabHelper::PauseListening() {
   if (!IsListening()) {
     return;
@@ -803,7 +815,14 @@ void EmTabHelper::ResumeListening() {
     return;
   }
   if (tab_audio_ && tab_audio_->IsPaused()) {
-    tab_audio_->Resume();
+    if (!service_ || !service_->CaptureEnabled() ||
+        ExcludePage(FactsFor(web_contents(), profile_,
+                             NetworkEvidenceCurrent()),
+                    service_->CurrentDenylist()) != Exclusion::kNone) {
+      StopTabAudioCapture();
+    } else {
+      tab_audio_->Resume();
+    }
   }
   if (service_ && service_->CaptureEnabled()) {
     paused_document_ = {};

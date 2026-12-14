@@ -16,6 +16,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/everyday_magic/tab_audio_pcm.h"
 #include "media/audio/audio_input_device.h"
 #include "media/base/audio_capturer_source.h"
@@ -70,6 +71,7 @@ class TabAudioCaptureSession final
 
  private:
   void OnPcmChunk(uint64_t generation, std::vector<uint8_t> chunk);
+  void OnAudioError();
   void FlushChunks();
   void StartMeetingSession();
   void OnMeetingStarted(uint64_t generation,
@@ -83,6 +85,9 @@ class TabAudioCaptureSession final
   void EraseLoader(network::SimpleURLLoader* loader);
 
   SEQUENCE_CHECKER(sequence_checker_);
+  scoped_refptr<base::SequencedTaskRunner> ui_runner_;
+  base::WeakPtr<TabAudioCaptureSession> ui_weak_self_;
+  std::atomic<uint64_t> audio_generation_{0};
   std::atomic<bool> capturing_{false};
   // Audio-thread only; joined synchronously by device_->Stop() on Pause/Stop.
   std::vector<uint8_t> audio_thread_pcm_;

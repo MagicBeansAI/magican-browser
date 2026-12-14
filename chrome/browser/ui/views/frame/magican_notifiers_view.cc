@@ -1247,6 +1247,13 @@ void MagicanNotifiersView::ListenToTab(content::RenderFrameHost& frame,
   }
 }
 
+void MagicanNotifiersView::SetEarAvailable(bool available) {
+  if (ear_available_ != available) {
+    ear_available_ = available;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   std::optional<std::string> current_run_id;
   if (profile_publishers_allowed() && !presentation_ &&
@@ -1257,7 +1264,7 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
       revision_, width(), height(), max_dropdown_height_, presentation_,
       ear_listening_, ear_loudness_, profile_publishers_allowed(),
       capture_state_, startup_peer_expected_, /*workspace_ear_available=*/false,
-      std::move(current_run_id));
+      std::move(current_run_id), ear_available_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

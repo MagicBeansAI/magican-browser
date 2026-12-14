@@ -4032,8 +4032,9 @@ void BrowserView::UpdateNotifiersCapture() {
     return;
   }
   auto* helper = ActiveNotifiersEar();
-  auto* service =
-      helper && helper->IsListening() ? helper->capture_service() : nullptr;
+  auto* owner = helper ? helper->capture_service() : nullptr;
+  notifiers_->SetEarAvailable(owner && owner->CaptureEnabled());
+  auto* service = helper && helper->IsListening() ? owner : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
   // The helper is the active tab's, so a listening Ear is on the tab the person
   // is looking at. A bound workspace needs its own live capture grant.

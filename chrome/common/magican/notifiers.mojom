@@ -35,6 +35,9 @@ struct NotifiersGeometry {
   bool workspace_ear_available = false;
   // The exact run displayed by the current same-window Composer, if known.
   string? current_run_id;
+  // The active tab is an eligible HTTP(S) tab with a live Everyday Magic
+  // scope, so the overlay may offer the explicit Listen to this tab entry.
+  bool ear_available = false;
 };
 
 enum NotifiersCommand {

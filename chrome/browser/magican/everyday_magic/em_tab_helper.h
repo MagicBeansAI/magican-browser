@@ -77,6 +77,9 @@ class EmTabHelper : public content::WebContentsObserver,
   bool StartTabAudioCapture();
   void StopTabAudioCapture();
   bool IsTabAudioCapturing() const;
+  // True while audio or page-activity capture is actively recording (not
+  // paused), for the tab strip's REC indicator.
+  bool IsRecording() const;
 
  private:
   void StopTabAudioCaptureForLifecycle();

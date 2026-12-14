@@ -12,7 +12,6 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/tab_audio_input_ipc.h"
@@ -62,9 +61,51 @@ std::unique_ptr<network::ResourceRequest> ScopedRequest(const Caller& caller,
 }
 
 int ResponseCode(network::SimpleURLLoader* loader) {
-  return loader->response_info() && loader->response_info()->headers
-             ? loader->response_info()->headers->response_code()
+  return loader->ResponseInfo() && loader->ResponseInfo()->headers
+             ? loader->ResponseInfo()->headers->response_code()
              : 0;
+}
+
+// Owns its loader independently of the tab/session so Stop or tab close
+// never cancels engine teardown. Self-deletes on completion or factory loss.
+class DetachedControlRequest
+    : public base::RefCounted<DetachedControlRequest> {
+ public:
+  DetachedControlRequest(scoped_refptr<network::SharedURLLoaderFactory> factory,
+                         std::unique_ptr<network::SimpleURLLoader> loader)
+      : loader_(std::move(loader)) {
+    scoped_refptr<DetachedControlRequest> keep_alive = this;
+    auto* raw = loader_.get();
+    raw->DownloadToString(
+        factory.get(),
+        base::BindOnce([](scoped_refptr<DetachedControlRequest>,
+                          std::optional<std::string>) {},
+                       std::move(keep_alive)),
+        kMaxChunkResponseBytes);
+  }
+
+ private:
+  friend class base::RefCounted<DetachedControlRequest>;
+  ~DetachedControlRequest() = default;
+
+  std::unique_ptr<network::SimpleURLLoader> loader_;
+};
+
+void SendControlRequest(scoped_refptr<network::SharedURLLoaderFactory> factory,
+                        const Caller& caller,
+                        const std::string& session_id,
+                        const std::string& action) {
+  auto loader = network::SimpleURLLoader::Create(
+      ScopedRequest(caller, caller.origin.Resolve(
+                                "/api/magician/v2/meetings/" + session_id +
+                                "/" + action)),
+      kTraffic);
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(base::Seconds(5));
+  loader->AttachStringForUpload("", "application/json");
+  // Bounded to one request per Stop; the request outlives the tab/session.
+  base::MakeRefCounted<DetachedControlRequest>(std::move(factory),
+                                               std::move(loader));
 }
 
 }  // namespace
@@ -92,6 +133,8 @@ bool TabAudioCaptureSession::Start(
     return false;
   }
 
+  ui_runner_ = base::SequencedTaskRunner::GetCurrentDefault();
+  ui_weak_self_ = weak_factory_.GetWeakPtr();
   mojo::PendingRemote<media::mojom::AudioStreamFactory> factory_remote;
   content::GetAudioService().BindStreamFactory(
       factory_remote.InitWithNewPipeAndPassReceiver());
@@ -112,6 +155,7 @@ bool TabAudioCaptureSession::Start(
   page_url_ = url;
   title_ = base::UTF16ToUTF8(contents->GetTitle());
   state_ = State::kStarting;
+  audio_generation_.store(generation_, std::memory_order_release);
   capturing_.store(true, std::memory_order_release);
   device_ = std::move(device);
   device_->Start();
@@ -126,9 +170,11 @@ void TabAudioCaptureSession::Pause() {
     return;
   }
   capturing_.store(false, std::memory_order_release);
+  audio_generation_.fetch_add(1, std::memory_order_acq_rel);
   if (device_) {
     device_->Stop();
   }
+  queued_chunks_.clear();
   state_ = State::kPaused;
   if (!session_id_.empty()) {
     PostControl("pause");
@@ -142,6 +188,7 @@ void TabAudioCaptureSession::Resume() {
     return;
   }
   state_ = State::kRecording;
+  audio_generation_.store(generation_, std::memory_order_release);
   capturing_.store(true, std::memory_order_release);
   device_->Start();
   if (!session_id_.empty()) {
@@ -157,6 +204,7 @@ void TabAudioCaptureSession::Stop() {
   }
   capturing_.store(false, std::memory_order_release);
   ++generation_;
+  audio_generation_.store(generation_, std::memory_order_release);
   if (device_) {
     device_->Stop();
     device_.reset();
@@ -168,7 +216,8 @@ void TabAudioCaptureSession::Stop() {
   upload_in_flight_ = false;
   queued_chunks_.clear();
   audio_thread_pcm_.clear();
-  loaders_.clear();
+  // In-flight loaders stay alive until their callbacks run (and self-erase).
+  // If /listen is still in flight, OnMeetingStarted stops the late session.
   if (on_state_) {
     on_state_.Run(state_);
   }
@@ -182,32 +231,41 @@ void TabAudioCaptureSession::Capture(
   if (!audio_source || !capturing_.load(std::memory_order_acquire)) {
     return;
   }
+  const uint64_t generation = audio_generation_.load(std::memory_order_acquire);
   AppendAudioBusPcm16(*audio_source, &audio_thread_pcm_);
   std::vector<uint8_t> chunk = DrainChunk(&audio_thread_pcm_);
-  if (chunk.empty()) {
+  if (chunk.empty() || !ui_runner_) {
     return;
   }
-  const uint64_t generation = generation_;
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+  ui_runner_->PostTask(
       FROM_HERE, base::BindOnce(&TabAudioCaptureSession::OnPcmChunk,
-                                weak_factory_.GetWeakPtr(), generation,
-                                std::move(chunk)));
+                                ui_weak_self_, generation, std::move(chunk)));
 }
 
 void TabAudioCaptureSession::OnCaptureError(
     media::AudioCapturerSource::ErrorCode code,
     const std::string& message) {
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&TabAudioCaptureSession::Fail,
-                                weak_factory_.GetWeakPtr()));
+  if (!capturing_.load(std::memory_order_acquire) || !ui_runner_) {
+    return;
+  }
+  ui_runner_->PostTask(FROM_HERE,
+                       base::BindOnce(&TabAudioCaptureSession::OnAudioError,
+                                      ui_weak_self_));
 }
 
 void TabAudioCaptureSession::OnCaptureMuted(bool is_muted) {}
 
+void TabAudioCaptureSession::OnAudioError() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (IsActive()) {
+    Fail();
+  }
+}
+
 void TabAudioCaptureSession::OnPcmChunk(uint64_t generation,
                                         std::vector<uint8_t> chunk) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (generation != generation_ || !IsActive()) {
+  if (generation != generation_ || state_ != State::kRecording) {
     return;
   }
   if (queued_chunks_.size() >= kTabAudioMaxQueuedChunks) {
@@ -219,7 +277,8 @@ void TabAudioCaptureSession::OnPcmChunk(uint64_t generation,
 
 void TabAudioCaptureSession::FlushChunks() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (upload_in_flight_ || session_id_.empty() || queued_chunks_.empty()) {
+  if (state_ != State::kRecording || upload_in_flight_ || session_id_.empty() ||
+      queued_chunks_.empty()) {
     return;
   }
   auto caller = service_ ? service_->CaptureCaller() : std::nullopt;
@@ -235,8 +294,7 @@ void TabAudioCaptureSession::FlushChunks() {
                            base::NumberToString(seq_++);
   auto request = ScopedRequest(*caller, caller->origin.Resolve(path));
   request->headers.SetHeader("X-Upload-Token", upload_token_);
-  auto loader = network::SimpleURLLoader::Create(std::move(request),
-                                                 kTraffic);
+  auto loader = network::SimpleURLLoader::Create(std::move(request), kTraffic);
   loader->SetAllowHttpErrorResults(true);
   loader->SetTimeoutDuration(base::Seconds(15));
   loader->AttachStringForUpload(
@@ -266,8 +324,7 @@ void TabAudioCaptureSession::StartMeetingSession() {
   body.Set("title", title_);
   body.Set("mic", false);
   auto loader = network::SimpleURLLoader::Create(
-      ScopedRequest(*caller, caller->origin.Resolve(kListenPath)),
-      kTraffic);
+      ScopedRequest(*caller, caller->origin.Resolve(kListenPath)), kTraffic);
   loader->SetAllowHttpErrorResults(true);
   loader->SetTimeoutDuration(base::Seconds(10));
   loader->AttachStringForUpload(base::WriteJson(body).value_or("{}"),
@@ -288,17 +345,30 @@ void TabAudioCaptureSession::OnMeetingStarted(
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const int code = ResponseCode(loader);
   EraseLoader(loader);
-  if (generation != generation_ || state_ != State::kStarting) {
-    return;
-  }
   std::optional<base::DictValue> parsed =
-      body ? base::JSONReader::ReadDict(*body) : std::nullopt;
+      body ? base::JSONReader::ReadDict(*body, base::JSON_PARSE_RFC)
+           : std::nullopt;
   const std::string* session_id =
       parsed ? parsed->FindString("session_id") : nullptr;
   const std::string* upload_token =
       parsed ? parsed->FindString("upload_token") : nullptr;
+  const bool reused = parsed && parsed->FindBool("reused").value_or(false);
+  if (generation != generation_ || state_ == State::kStopped) {
+    // Stop won the race with /listen: end the newly created engine session
+    // rather than leaking a listener nobody owns.
+    if (code == 200 && !reused && session_id && !session_id->empty()) {
+      if (auto caller = service_ ? service_->CaptureCaller() : std::nullopt) {
+        if (auto factory = service_->CaptureFactory()) {
+          SendControlRequest(factory, *caller, *session_id, "stop");
+        }
+      }
+    }
+    return;
+  }
   if (code != 200 || !session_id || session_id->empty() || !upload_token ||
-      upload_token->empty()) {
+      upload_token->empty() || reused) {
+    // `reused` belongs to another tab/source on the same meeting thread; do
+    // not attach this tab's tap to it or stop the other owner's session.
     Fail();
     return;
   }
@@ -338,27 +408,7 @@ void TabAudioCaptureSession::PostControl(const char* suffix) {
   if (!caller || !factory || session_id_.empty()) {
     return;
   }
-  const std::string path = "/api/magician/v2/meetings/" + session_id_ + "/" +
-                           suffix;
-  auto loader = network::SimpleURLLoader::Create(
-      ScopedRequest(*caller, caller->origin.Resolve(path)),
-      kTraffic);
-  loader->SetAllowHttpErrorResults(true);
-  loader->SetTimeoutDuration(base::Seconds(5));
-  loader->AttachStringForUpload("", "application/json");
-  network::SimpleURLLoader* raw = loader.get();
-  loaders_.push_back(std::move(loader));
-  raw->DownloadToString(
-      factory.get(),
-      base::BindOnce(
-          [](base::WeakPtr<TabAudioCaptureSession> self,
-             network::SimpleURLLoader* finished, std::optional<std::string>) {
-            if (self) {
-              self->EraseLoader(finished);
-            }
-          },
-          weak_factory_.GetWeakPtr(), raw),
-      kMaxChunkResponseBytes);
+  SendControlRequest(factory, *caller, session_id_, suffix);
 }
 
 void TabAudioCaptureSession::Fail() {
