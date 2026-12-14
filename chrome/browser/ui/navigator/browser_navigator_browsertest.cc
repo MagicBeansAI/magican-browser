@@ -11,6 +11,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -575,13 +576,23 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
 
     ASSERT_TRUE(params.browser);
     EXPECT_NE(params.browser, source);
-    const auto* state = BrowserInitState::From(params.browser);
+    auto* state = BrowserInitState::From(params.browser);
     ASSERT_TRUE(state);
     EXPECT_EQ(params.browser->GetProfile(), profile);
     EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
     EXPECT_TRUE(state->RequiresMagicanWorkspaceSession());
+    EXPECT_FALSE(state->magican_workspace());
     EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
     EXPECT_FALSE(state->create_params().should_trigger_session_restore);
+    if (disposition == WindowOpenDisposition::kNewPopup) {
+      BrowserWindowCreateParams::MagicanWorkspaceBinding binding{
+          .principal = reference->principal,
+          .workspace_id = reference->workspace_id,
+          .sign_in_set_id = reference->sign_in_set_id,
+          .generation = reference->generation};
+      EXPECT_FALSE(state->AdoptRestoredMagicanWorkspace(
+          std::move(binding), base::UnguessableToken::Create()));
+    }
   }
 }
 #endif
