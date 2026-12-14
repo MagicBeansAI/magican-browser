@@ -85,7 +85,8 @@ Registration& GetRegistration() {
   return *registration;
 }
 
-uint64_t& BadgeIntentRevision(Registration& registration, bool needs_you) {
+uint64_t& BadgeIntentRevision(Registration& registration, bool needs_you)
+    EXCLUSIVE_LOCKS_REQUIRED(registration.lock) {
   return needs_you ? registration.needs_you_badge_intent_revision
                    : registration.completion_badge_intent_revision;
 }
