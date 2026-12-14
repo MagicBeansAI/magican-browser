@@ -51,6 +51,9 @@ TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
                                  /*tab_audio_capturing=*/true),
             u"another tab");
+  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/false), u"another tab");
+  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/true),
+            u"another tab (paused)");
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kStopped,
                                  /*tab_audio_capturing=*/false),
             u"");

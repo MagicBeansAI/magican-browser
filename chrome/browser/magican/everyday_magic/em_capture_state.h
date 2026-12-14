@@ -36,6 +36,13 @@ constexpr TabCaptureState DeriveTabCaptureState(bool listening,
   return active_tab ? TabCaptureState::kOwnTab : TabCaptureState::kRecording;
 }
 
+// Scope copy when the strip shows a capture running on another tab in the
+// same window.
+inline constexpr std::u16string_view BackgroundTabCaptureScopeLabel(
+    bool paused) {
+  return paused ? u"another tab (paused)" : u"another tab";
+}
+
 // The scope copy shown on the capture strip for `state`. Without an active
 // tab-audio session, the Ear helper observes page activity on the document
 // (select, linger, finish); that must never be labelled audio or microphone
@@ -48,7 +55,7 @@ inline constexpr std::u16string_view TabCaptureScopeLabel(
     case TabCaptureState::kStopped:
       return u"";
     case TabCaptureState::kRecording:
-      return u"another tab";
+      return BackgroundTabCaptureScopeLabel(/*paused=*/false);
     case TabCaptureState::kOwnTab:
       return tab_audio_capturing ? u"this tab's audio only"
                                  : u"page activity on this tab";
