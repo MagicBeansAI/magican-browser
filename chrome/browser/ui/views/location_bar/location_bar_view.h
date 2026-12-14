@@ -370,6 +370,7 @@ class LocationBarView
   OmniboxPopupUI* GetOmniboxPopupUI();
 
  private:
+  std::u16string ComposerAddressForDisplay() const;
   FRIEND_TEST_ALL_PREFIXES(SecurityIndicatorTest, CheckIndicatorText);
   FRIEND_TEST_ALL_PREFIXES(TouchLocationBarViewBrowserTest,
                            OmniboxViewViewsSize);
