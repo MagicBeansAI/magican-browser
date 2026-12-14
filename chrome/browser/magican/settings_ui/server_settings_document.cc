@@ -377,12 +377,20 @@ class ServerSettingsDocument final
     const auto source = GetDocumentSurface(render_frame_host());
     if (command == "workspaceIdentity" && args->empty()) {
       auto& frame = render_frame_host();
-      if (IsOverviewPresentationFrame(frame)) {
+      const char* native_view = nullptr;
+      if (source == SettingsSurface::kWorkspaceMenu) {
+        native_view = "workspace-menu";
+      } else if (IsOverviewPresentationFrame(frame)) {
+        native_view = "tab-overview";
+      }
+      if (native_view) {
+        // These native views render without either window credentials or
+        // shared Personal credentials.
         std::move(finish).Run(base::DictValue()
                                   .Set("ok", true)
                                   .Set("required", true)
                                   .Set("bound", false)
-                                  .Set("nativeView", "tab-overview"));
+                                  .Set("nativeView", native_view));
       } else {
         std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
       }
