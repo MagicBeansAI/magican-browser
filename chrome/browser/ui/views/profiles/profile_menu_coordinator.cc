@@ -72,7 +72,10 @@ void ProfileMenuCoordinator::Show(
   }
 
 #if BUILDFLAG(IS_MAC)
-  if (!from_avatar_promo && magican::WorkspaceSwitcherEnabled(*GetBrowser())) {
+  const bool show_workspace_menu =
+      from_avatar_promo ? magican::WorkspaceOwnsAvatarPromo(*GetBrowser())
+                        : magican::WorkspaceSwitcherEnabled(*GetBrowser());
+  if (show_workspace_menu) {
     if (workspace_menu_loading_) {
       return;
     }
@@ -249,6 +252,15 @@ void ProfileMenuCoordinator::ShowWithPromoResults(
     signin::ProfileMenuAvatarButtonPromoInfo promo_info
 #endif
 ) {
+#if BUILDFLAG(IS_MAC)
+  // A Workspace can take over the avatar while the promo lookup is pending.
+  // Show rechecks the anchor and open menu before starting the Workspace read.
+  if (from_avatar_promo && magican::WorkspaceOwnsAvatarPromo(*GetBrowser())) {
+    Show(is_source_accelerator, from_avatar_promo,
+         std::move(keep_anchor_visible), std::move(anchor_provider));
+    return;
+  }
+#endif  // BUILDFLAG(IS_MAC)
   // Results are asynchronous, which can cause the menu to be already shown
   // before receiving them. If this happens, ignore the second request as the
   // menu is already shown.

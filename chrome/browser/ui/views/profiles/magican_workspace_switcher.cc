@@ -1003,6 +1003,14 @@ bool WorkspaceSwitcherEnabled(BrowserWindowInterface& browser) {
          IsEligibleProfile(browser.GetProfile());
 }
 
+bool WorkspaceOwnsAvatarPromo(BrowserWindowInterface& browser) {
+  return WorkspaceSwitcherEnabled(browser) &&
+         (startup::RequiresWorkspaceWindowSession(browser) ||
+          startup::GetStartupSession()
+              .VerifiedScope(reinterpret_cast<uintptr_t>(browser.GetProfile()))
+              .has_value());
+}
+
 void OpenDetachedWorkspaceWindow(
     Profile& profile,
     scoped_refptr<startup::WorkspaceWindowSession> session,

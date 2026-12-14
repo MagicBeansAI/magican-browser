@@ -169,6 +169,11 @@
 #include "chrome/test/base/scoped_channel_override.h"
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/common/magican_features.h"
+#endif
+
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
 #include "chrome/browser/ui/webui/signin/signout_confirmation/signout_confirmation_ui.h"
 #include "chrome/browser/ui/webui/signin/signout_confirmation/test_signout_confirmation_handler_waiter.h"
@@ -396,6 +401,68 @@ class ProfileMenuViewBrowserTest : public ProfileMenuViewTestBase,
   }
 
 };
+
+#if BUILDFLAG(IS_MAC)
+class WorkspaceProfilePromoBrowserTest : public ProfileMenuViewBrowserTest {
+ public:
+  WorkspaceProfilePromoBrowserTest() {
+    features_.InitAndEnableFeature(chrome::features::kMagicanWorkspaces);
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
+                       StaleStockPromoOpensWorkspaceMenu) {
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(init->RestoreImportedMagicanWorkspace(
+      {.principal = "owner",
+       .workspace_id = "review",
+       .sign_in_set_id = "personal",
+       .generation = "current"}));
+
+  auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
+  ASSERT_TRUE(widget);
+  widget->Activate();
+  views::test::WaitForWidgetActive(widget, /*active=*/true);
+
+  auto* menu = ProfileMenuCoordinator::From(browser());
+  ASSERT_TRUE(menu);
+  menu->Show(/*is_source_accelerator=*/false, /*from_avatar_promo=*/true);
+  ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
+  EXPECT_EQ(nullptr, menu->GetProfileMenuViewBaseForTesting());
+}
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
+                       PendingStockPromoOpensWorkspaceMenuAfterRestore) {
+  auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
+  ASSERT_TRUE(widget);
+  widget->Activate();
+  views::test::WaitForWidgetActive(widget, /*active=*/true);
+
+  auto* menu = ProfileMenuCoordinator::From(browser());
+  ASSERT_TRUE(menu);
+  batch_upload_test_helper().SetReturnDescriptionOnRequest(true);
+  menu->Show(/*is_source_accelerator=*/false, /*from_avatar_promo=*/true);
+  ASSERT_FALSE(menu->IsShowing());
+
+  auto* init = BrowserInitState::From(browser());
+  ASSERT_TRUE(init);
+  ASSERT_TRUE(
+      init->RestoreImportedMagicanWorkspace({.principal = "owner",
+                                             .workspace_id = "review",
+                                             .sign_in_set_id = "personal",
+                                             .generation = "current"}));
+
+  batch_upload_test_helper().FireReturnDescriptionRequest();
+  ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
+  EXPECT_EQ(nullptr, menu->GetProfileMenuViewBaseForTesting());
+}
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+#endif  // BUILDFLAG(IS_MAC)
 
 IN_PROC_BROWSER_TEST_F(ProfileMenuViewBrowserTest,
                        ProfileMenuDoesNotOutliveBrowser) {
