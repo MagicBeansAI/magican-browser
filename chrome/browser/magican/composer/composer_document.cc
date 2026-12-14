@@ -202,6 +202,13 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                uint64_t,
                                base::OnceCallback<void(bool)>)>
       offer_captured_ask;
+  // AU3.first-days.8: a finished Drop Lite dictation asks the floor for the
+  // same draft custody as a typed hand-off. The native capture is the user
+  // gesture, so this entry does not consume renderer activation.
+  base::RepeatingCallback<void(content::RenderFrameHost&,
+                               FeedStarter,
+                               base::OnceCallback<void(bool)>)>
+      offer_dictated_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -814,6 +821,19 @@ class ComposerDocument final
                               std::optional<FeedStarter> starter,
                               bool blank_starter,
                               base::OnceCallback<void(bool)> reply);
+  // AU3.first-days.8: the same custody as BeginFloorConversation for a
+  // drafted starter, but the native Drop Lite capture is the user gesture,
+  // so no renderer transient activation is consumed.
+  void BeginDictatedFloorDraft(content::RenderFrameHost& source,
+                               FeedStarter starter,
+                               base::OnceCallback<void(bool)> reply);
+  void BeginFloorConversationInternal(content::RenderFrameHost& source,
+                                      const std::string& loom_kind,
+                                      const std::string& id,
+                                      std::optional<FeedStarter> starter,
+                                      bool blank_starter,
+                                      bool consume_activation,
+                                      base::OnceCallback<void(bool)> reply);
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1299,6 +1319,8 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
+    session->offer_dictated_draft = base::BindRepeating(
+        &ComposerDocument::BeginDictatedFloorDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->focus_hosted_start = base::BindRepeating(
@@ -2937,6 +2959,31 @@ void ComposerDocument::BeginFloorConversation(
     std::optional<FeedStarter> starter,
     bool blank_starter,
     base::OnceCallback<void(bool)> reply) {
+  BeginFloorConversationInternal(source, loom_kind, id, std::move(starter),
+                                 blank_starter, /*consume_activation=*/true,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginDictatedFloorDraft(
+    content::RenderFrameHost& source,
+    FeedStarter starter,
+    base::OnceCallback<void(bool)> reply) {
+  // A dictated ask is always a draft (never a blank quick start) and never
+  // names a Loom conversation.
+  BeginFloorConversationInternal(source, std::string(), std::string(),
+                                 std::move(starter), /*blank_starter=*/false,
+                                 /*consume_activation=*/false,
+                                 std::move(reply));
+}
+
+void ComposerDocument::BeginFloorConversationInternal(
+    content::RenderFrameHost& source,
+    const std::string& loom_kind,
+    const std::string& id,
+    std::optional<FeedStarter> starter,
+    bool blank_starter,
+    bool consume_activation,
+    base::OnceCallback<void(bool)> reply) {
   const bool loom = !loom_kind.empty();
   auto* session = CurrentSession();
   auto* window = loom ? ForegroundConversationWindow(source)
@@ -2959,7 +3006,8 @@ void ComposerDocument::BeginFloorConversation(
     }
   }
   auto authority = LiveFeedAuthority(*window);
-  if (!authority || !source.ConsumeTransientUserActivation()) {
+  if (!authority ||
+      (consume_activation && !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
     return;
   }
@@ -4912,6 +4960,38 @@ void OpenFeedDraft(content::RenderFrameHost& source,
   RequestFeedStarter(source, {*starter, text}, /*blank=*/false,
                      std::move(reply));
 }
+
+void OpenDictatedFeedDraft(content::RenderFrameHost& source,
+                           const std::string& text,
+                           base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL).empty()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto* window = ForegroundFeedWindow(source);
+  const auto owner = window ? FloorOwners().find(window->GetSessionID().id())
+                            : FloorOwners().end();
+  if (owner == FloorOwners().end() || !owner->second->offer_dictated_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_dictated_draft.Run(
+      source, FeedStarter{mojom::ComposerMode::kDo, text}, std::move(reply));
+}
+
+#if BUILDFLAG(IS_MAC)
+// AU3.first-days.8: Drop Lite cannot depend on the composer (the composer
+// depends on Drop Lite for the panel mic), so the dictated-draft offer is
+// registered here next to the floor-focus resolver.
+[[maybe_unused]] const bool kDictatedDraftOfferForDropLite = [] {
+  drop_lite::SetDictatedDraftOffer(
+      base::BindRepeating(&OpenDictatedFeedDraft));
+  return true;
+}();
+#endif
 
 void RegisterComposerContents(
     content::WebContents& contents,

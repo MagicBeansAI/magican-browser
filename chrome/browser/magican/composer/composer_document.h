@@ -163,6 +163,16 @@ void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
                    const std::string& mode,
                    base::OnceCallback<void(bool)> reply);
+// AU3.first-days.8: hand a finished dictated ask from the active Drop Lite
+// capture to the window's floor composer as a Do draft. This shares the
+// OpenFeedDraft custody — the floor applies the draft and acknowledges
+// under the same lease, and a false reply means the caller keeps the
+// transcript. The native hold-to-talk gesture is the user action, so no
+// renderer transient activation is consumed; the caller owns the fallback
+// landing and never drops the transcript on refusal.
+void OpenDictatedFeedDraft(content::RenderFrameHost& source,
+                           const std::string& text,
+                           base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
 #if BUILDFLAG(IS_MAC)

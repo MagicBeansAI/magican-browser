@@ -91,6 +91,12 @@ class DropLiteDocument final
   void CancelCapture();
   base::DictValue CapturePayload() const;
   void FinishCapture(uint64_t generation, std::string transcript);
+  // Offers a finished dictated ask to the floor bar first (AU3.first-days.8).
+  // Stores the release and returns true when the bar's offer is registered;
+  // ResolveFloorRelease then emits the held talk.release with (refusal) or
+  // without (acceptance) the transcript.
+  bool OfferFloorDraft(base::DictValue payload, std::string transcript);
+  void ResolveFloorRelease(uint64_t generation, bool accepted);
 #endif
   // kDropped means playback started and the opening listen event was not queued.
   enum class SpeakOutcome { kRefused, kAccepted, kDropped };
@@ -118,6 +124,17 @@ class DropLiteDocument final
     std::string workspace;
   };
 
+#if BUILDFLAG(IS_MAC)
+  // One dictated ask held while the floor bar decides custody. The payload
+  // is the snapshotted talk.release; the transcript rides it only on a
+  // refusal, and the generation retires a late reply.
+  struct PendingFloorRelease {
+    uint64_t generation;
+    base::DictValue payload;
+    std::string transcript;
+  };
+#endif
+
   bool active_ = false;
   std::deque<base::DictValue> events_;
   Reply pending_;
@@ -131,6 +148,7 @@ class DropLiteDocument final
   uint64_t capture_generation_ = 0;
   std::string last_capture_id_;
   std::optional<SpokenClaim> capture_claim_;
+  std::optional<PendingFloorRelease> pending_floor_release_;
 #endif
   std::string speech_call_id_;
   std::deque<std::string> lost_listen_calls_;
@@ -140,6 +158,20 @@ class DropLiteDocument final
   base::WeakPtrFactory<DropLiteDocument> weak_factory_{this};
   DOCUMENT_USER_DATA_KEY_DECL();
 };
+
+#if BUILDFLAG(IS_MAC)
+// The floor bar's offer for a finished dictated ask (AU3.first-days.8). The
+// composer owner registers this because it owns the floor custody plumbing
+// and Drop Lite cannot depend on the composer (the composer depends on Drop
+// Lite for the panel mic). The offer runs the same claim and custody checks
+// as a typed draft hand-off and replies true only when the bar accepted the
+// draft; a false reply keeps the transcript with the caller.
+using DictatedDraftOffer = base::RepeatingCallback<void(
+    content::RenderFrameHost& source,
+    const std::string& text,
+    base::OnceCallback<void(bool)> reply)>;
+void SetDictatedDraftOffer(DictatedDraftOffer offer);
+#endif
 
 }  // namespace magican::drop_lite
 

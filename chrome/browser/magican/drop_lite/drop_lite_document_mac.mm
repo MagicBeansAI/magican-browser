@@ -218,6 +218,12 @@ void DropLiteDocument::StartCapture() {
   if (!Foreground() || capture_) {
     return;
   }
+  if (pending_floor_release_) {
+    // The previous dictated ask is still with the floor bar. A new hold
+    // would strand its release (the page retires a stale capture id), so
+    // the press waits for that decision instead of competing with it.
+    return;
+  }
   StopSpeaking();
   released_ = false;
   last_capture_id_ = base::NumberToString(++capture_generation_);
@@ -290,8 +296,20 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   capture_claim_.reset();
   transcript =
       std::string(base::TrimWhitespaceASCII(transcript, base::TRIM_ALL));
-  if (released && !transcript.empty() && transcript.size() <= kMaxText &&
-      base::IsStringUTF8(transcript)) {
+  const bool speakable = released && !transcript.empty() &&
+                         transcript.size() <= kMaxText &&
+                         base::IsStringUTF8(transcript);
+  // A dictated ask first goes to the window's floor bar, exactly like a
+  // typed draft hand-off (AU3.first-days.8): the bar applies it as a Do
+  // draft under the same lease and custody and acknowledges before the
+  // release fires. Only a refusal, an absent bar, or an unregistered offer
+  // falls through to the Lite intake below, so the transcript is never
+  // dropped.
+  if (speakable && OfferFloorDraft(payload.Clone(), transcript)) {
+    Notify();
+    return;
+  }
+  if (speakable) {
     payload.Set("transcript", std::move(transcript));
   }
   Emit("talk.release", std::move(payload));
