@@ -858,6 +858,7 @@ source_set("browser_view") {
   if (is_mac) {
     deps = [
       "//chrome/browser/magican/startup",
+      "//chrome/browser/magican/theme",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   } else {

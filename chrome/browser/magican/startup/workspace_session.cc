@@ -684,6 +684,49 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
+std::optional<PrincipalThemePreference> RequestPrincipalTheme(
+    CustodyOwner owner,
+    CustodyTicket ticket,
+    uint64_t route_revision,
+    std::optional<std::string> theme) {
+  auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (!route || route->revision != route_revision || !ticket.current() ||
+      !url::Origin::Create(route->url)
+           .IsSameOriginWith(GURL(chrome::kMagicanEngineOrigin))) {
+    return std::nullopt;
+  }
+  const auto current = [&] {
+    return ticket.current() &&
+           settings::EngineRouteRevision() == route_revision;
+  };
+  auto login = ReadCustody(owner, route->url);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+  if (!login || !transport || !VerifyCustodySession(*login, *transport) ||
+      !current()) {
+    return std::nullopt;
+  }
+  constexpr char kPath[] = "/api/magician/v2/you/preferences";
+  auto body = theme ? base::WriteJson(base::DictValue().Set("theme", *theme))
+                    : std::optional<std::string>(std::in_place);
+  if (!body) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, theme ? "PUT" : "GET", route->url.Resolve(kPath),
+                    std::move(*body));
+  if (!current() || !reply || reply->status != 200 ||
+      reply->body.size() > 4096) {
+    return std::nullopt;
+  }
+  auto result = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const std::string* id = result ? result->FindString("theme") : nullptr;
+  auto saved = result ? result->FindBool("saved") : std::nullopt;
+  if (!id || id->empty() || id->size() > 64 || !saved) {
+    return std::nullopt;
+  }
+  return PrincipalThemePreference{*id, *saved};
+}
+
 std::optional<int> ReadGlancePageNoteCount(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session,

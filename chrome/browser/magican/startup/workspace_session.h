@@ -288,6 +288,19 @@ class WorkspaceWindowSession
   CustodySession session_;
 };
 
+struct PrincipalThemePreference {
+  std::string theme;
+  bool saved;
+};
+
+// Blocking, on the profile's native custody sequence. Only the verified
+// owner at the configured local engine can read or update this record.
+std::optional<PrincipalThemePreference> RequestPrincipalTheme(
+    CustodyOwner owner,
+    CustodyTicket ticket,
+    uint64_t route_revision,
+    std::optional<std::string> theme);
+
 // Fixed count-only Notes read. Untagged windows pass the authenticated
 // default roster. Workspace windows use only their own bound session.
 std::optional<int> ReadGlancePageNoteCount(
