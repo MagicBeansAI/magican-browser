@@ -223,6 +223,7 @@ source_set("side_panel") {
   if (is_mac) {
     deps += [
       "//chrome/browser/magican/composer",
+      "//chrome/browser/magican/startup",
       "//chrome/browser/magican/theme:preview",
     ]
   }
