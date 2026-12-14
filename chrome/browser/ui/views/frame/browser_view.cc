@@ -3756,25 +3756,36 @@ bool BrowserView::StartListeningToActiveTab() {
   // First use on this site in this window session: disclose in the native
   // capture strip bound to this exact WebContents and document. The generic
   // notifier entry never starts a first capture by itself.
+  ++pending_tab_audio_generation_;
   pending_tab_audio_origin_ = origin;
   pending_tab_audio_contents_ = contents;
   pending_tab_audio_document_ =
       contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
   pending_tab_audio_navigation_id_ =
       contents->GetPrimaryMainFrame()->GetNavigationId();
-  if (toolbar_) {
-    toolbar_->SetWheelCaptureDisclosure(
-        u"Listen to this tab?",
-        u"This tab's audio only. Notes go to the conversation, then to Notes",
-        base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
-                            weak_ptr_factory_.GetWeakPtr()),
-        base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
-                            weak_ptr_factory_.GetWeakPtr()));
-  }
+  ShowPendingTabAudioDisclosure();
   return true;
 }
 
-void BrowserView::ConfirmPendingTabAudioDisclosure() {
+void BrowserView::ShowPendingTabAudioDisclosure() {
+  if (!toolbar_) {
+    return;
+  }
+  toolbar_->SetWheelCaptureDisclosure(
+      u"Listen to this tab?",
+      u"This tab's audio only. Notes go to the conversation, then to Notes",
+      base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
+                          weak_ptr_factory_.GetWeakPtr(),
+                          pending_tab_audio_generation_),
+      base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
+                          weak_ptr_factory_.GetWeakPtr(),
+                          pending_tab_audio_generation_));
+}
+
+void BrowserView::ConfirmPendingTabAudioDisclosure(uint64_t generation) {
+  if (generation != pending_tab_audio_generation_) {
+    return;
+  }
   auto* helper = ActiveNotifiersEar();
   auto* contents = GetActiveWebContents();
   const bool matches =
@@ -3787,7 +3798,7 @@ void BrowserView::ConfirmPendingTabAudioDisclosure() {
           pending_tab_audio_navigation_id_ &&
       helper->CanStartTabAudioCapture();
   if (!matches) {
-    CancelPendingTabAudioDisclosure();
+    CancelPendingTabAudioDisclosure(generation);
     return;
   }
   const std::string confirmed = *pending_tab_audio_origin_;
@@ -3797,12 +3808,16 @@ void BrowserView::ConfirmPendingTabAudioDisclosure() {
   UpdateNotifiersCapture();
 }
 
-void BrowserView::CancelPendingTabAudioDisclosure() {
+void BrowserView::CancelPendingTabAudioDisclosure(uint64_t generation) {
+  if (generation != pending_tab_audio_generation_) {
+    return;
+  }
   ClearPendingTabAudioDisclosure();
   UpdateNotifiersCapture();
 }
 
 void BrowserView::ClearPendingTabAudioDisclosure() {
+  ++pending_tab_audio_generation_;
   pending_tab_audio_origin_.reset();
   pending_tab_audio_contents_ = nullptr;
   pending_tab_audio_document_ = {};
@@ -4263,14 +4278,7 @@ void BrowserView::UpdateNotifiersCapture() {
             pending_tab_audio_navigation_id_) {
       ClearPendingTabAudioDisclosure();
     } else if (toolbar_) {
-      toolbar_->SetWheelCaptureDisclosure(
-          u"Listen to this tab?",
-          u"This tab's audio only. Notes go to the conversation, then to "
-          u"Notes",
-          base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
-                              weak_ptr_factory_.GetWeakPtr()),
-          base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
-                              weak_ptr_factory_.GetWeakPtr()));
+      ShowPendingTabAudioDisclosure();
       return;
     }
   }
