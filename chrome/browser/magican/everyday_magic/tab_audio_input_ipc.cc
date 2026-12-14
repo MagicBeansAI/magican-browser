@@ -84,6 +84,9 @@ void TabAudioInputIPC::SetOutputDeviceForAec(
 
 void TabAudioInputIPC::CloseStream() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // The factory connection survives Pause. An outstanding create reply must
+  // not deliver its pipe to the delegate installed by the next Resume.
+  weak_factory_.InvalidateWeakPtrs();
   delegate_ = nullptr;
   client_receiver_.reset();
   observer_receiver_.reset();

@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -746,7 +747,8 @@ EmProfileService* EmTabHelper::capture_service() const {
 bool EmTabHelper::CanStartTabAudioCapture() const {
   content::WebContents* contents = web_contents();
   auto* owner = capture_service();
-  return contents && owner && !IsTabAudioCapturing() &&
+  return contents && !contents->GetController().GetPendingEntry() && owner &&
+         !IsTabAudioCapturing() &&
          base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) &&
          everyday_magic::IsEnabled(profile_) && service_ &&
          service_->CaptureEnabled() &&

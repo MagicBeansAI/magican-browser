@@ -19,9 +19,12 @@
 #include "content/public/browser/web_contents.h"
 #include "media/base/audio_bus.h"
 #include "net/base/load_flags.h"
+#include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 
 namespace magican::em {
 namespace {
@@ -237,7 +240,7 @@ void TabAudioCaptureSession::Capture(
   if (!audio_source || !capturing_.load(std::memory_order_acquire)) {
     return;
   }
-  const uint64_t generation = audio_interval_.load(std::memory_order_acquire);
+  const uint64_t interval = audio_interval_.load(std::memory_order_acquire);
   AppendAudioBusPcm16(*audio_source, &audio_thread_pcm_);
   std::vector<uint8_t> chunk = DrainChunk(&audio_thread_pcm_);
   if (chunk.empty() || !ui_runner_) {
@@ -245,7 +248,7 @@ void TabAudioCaptureSession::Capture(
   }
   ui_runner_->PostTask(
       FROM_HERE, base::BindOnce(&TabAudioCaptureSession::OnPcmChunk,
-                                ui_weak_self_, generation, std::move(chunk)));
+                                ui_weak_self_, interval, std::move(chunk)));
 }
 
 void TabAudioCaptureSession::OnCaptureError(
@@ -270,10 +273,11 @@ void TabAudioCaptureSession::OnAudioError(uint64_t generation) {
   }
 }
 
-void TabAudioCaptureSession::OnPcmChunk(uint64_t generation,
+void TabAudioCaptureSession::OnPcmChunk(uint64_t interval,
                                         std::vector<uint8_t> chunk) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (generation != generation_ || state_ != State::kRecording) {
+  if (interval != audio_interval_.load(std::memory_order_acquire) ||
+      (state_ != State::kStarting && state_ != State::kRecording)) {
     return;
   }
   if (queued_chunks_.size() >= kTabAudioMaxQueuedChunks) {
@@ -388,9 +392,11 @@ void TabAudioCaptureSession::OnMeetingStarted(
   if (state_ == State::kStarting) {
     state_ = State::kRecording;
     on_state_.Run(state_);
-    FlushChunks();
-  } else if (state_ == State::kPaused) {
+  }
+  if (state_ == State::kPaused) {
     PostControl("pause");
+  } else {
+    FlushChunks();
   }
 }
 

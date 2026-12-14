@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
@@ -72,7 +73,10 @@ class TabAudioCaptureSession final
   void OnCaptureMuted(bool is_muted) override;
 
  private:
-  void OnPcmChunk(uint64_t generation, std::vector<uint8_t> chunk);
+  FRIEND_TEST_ALL_PREFIXES(TabAudioCaptureSessionTest,
+                           OnlyQueuesPcmForTheCurrentAudioInterval);
+
+  void OnPcmChunk(uint64_t interval, std::vector<uint8_t> chunk);
   void OnAudioError(uint64_t generation);
   void FlushChunks();
   void StartMeetingSession();

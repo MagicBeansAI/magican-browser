@@ -3643,7 +3643,7 @@ void BrowserView::OpenEverydayMagicEar() {
 }
 
 bool BrowserView::StartListeningToActiveTab() {
-  if (GetWidget() && !GetWidget()->IsActive()) {
+  if (!GetWidget() || !GetWidget()->IsActive()) {
     return false;
   }
   auto* helper = ActiveNotifiersEar();
@@ -3682,7 +3682,8 @@ void BrowserView::ConfirmPendingTabAudioDisclosure() {
   auto* helper = ActiveNotifiersEar();
   auto* contents = GetActiveWebContents();
   const bool matches =
-      pending_tab_audio_origin_ && contents && helper &&
+      GetWidget() && GetWidget()->IsActive() && pending_tab_audio_origin_ &&
+      contents && helper &&
       contents == pending_tab_audio_contents_ &&
       pending_tab_audio_document_.AsRenderFrameHostIfValid() ==
           contents->GetPrimaryMainFrame() &&
@@ -3708,7 +3709,7 @@ void BrowserView::CancelPendingTabAudioDisclosure() {
 void BrowserView::ClearPendingTabAudioDisclosure() {
   pending_tab_audio_origin_.reset();
   pending_tab_audio_contents_ = nullptr;
-  pending_tab_audio_document_.reset();
+  pending_tab_audio_document_ = {};
   pending_tab_audio_navigation_id_ = 0;
   if (toolbar_) {
     toolbar_->SetWheelCaptureControls(false, {}, {});
@@ -4191,7 +4192,8 @@ void BrowserView::UpdateNotifiersCapture() {
         auto* source = document.AsRenderFrameHostIfValid();
         auto* current_helper = view->ActiveNotifiersEar();
         if (!contents || !source || contents->GetPrimaryMainFrame() != source ||
-            contents->GetController().GetPendingEntry() || !current_helper ||
+            (!stopping && contents->GetController().GetPendingEntry()) ||
+            !current_helper ||
             current_helper->CaptureState(/*active_tab=*/true) != expected) {
           return;
         }
