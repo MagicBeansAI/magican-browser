@@ -85,6 +85,7 @@
 #include "ui/gfx/image/image_skia.h"
 
 #if BUILDFLAG(IS_MAC)
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #endif
 
@@ -2205,6 +2206,15 @@ void AvatarToolbarButtonStateManager::InitializeStates() {
     }
   }
   ComputeButtonActiveState();
+#if BUILDFLAG(IS_MAC)
+  if (auto* init = BrowserInitState::From(browser_);
+      init && magican::WorkspaceSwitcherEnabled(*browser_)) {
+    workspace_fence_subscription_ =
+        init->ObserveMagicanWorkspaceFence(base::BindRepeating(
+            &AvatarToolbarButtonStateManager::RefreshWorkspaceState,
+            weak_ptr_factory_.GetWeakPtr()));
+  }
+#endif
 }
 
 StateProvider* AvatarToolbarButtonStateManager::GetActiveStateProvider() const {

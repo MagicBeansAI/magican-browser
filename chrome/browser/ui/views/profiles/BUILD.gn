@@ -367,6 +367,7 @@ if (toolkit_views) {
         "//cc/paint",
         "//chrome/browser:magican_url",
         "//chrome/browser/magican/startup",
+        "//chrome/browser/ui:browser_init_state",
         "//chrome/browser/ui/navigator",
         "//chrome/browser/ui/tabs:tab_strip",
         "//chrome/common:magican_features",

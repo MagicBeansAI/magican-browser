@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/auto_reset.h"
+#include "base/callback_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
@@ -391,6 +392,10 @@ class AvatarToolbarButtonStateManager
   GaiaId gaia_id_for_signin_choice_remembered_;
 
   std::vector<raw_ref<Observer>> state_manager_observers_;
+
+#if BUILDFLAG(IS_MAC)
+  base::CallbackListSubscription workspace_fence_subscription_;
+#endif
 
   base::WeakPtrFactory<AvatarToolbarButtonStateManager> weak_ptr_factory_{this};
 };

@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 
+#include "base/callback_list.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -143,6 +144,8 @@ class BrowserInitState {
   magican_workspace_restore_identity() const;
   // Startup may supply a stored native mapping before verifying its session.
   bool RestoreImportedMagicanWorkspace(MagicanWorkspaceRestoreIdentity identity);
+  base::CallbackListSubscription ObserveMagicanWorkspaceFence(
+      base::RepeatingClosure callback);
   const base::UnguessableToken& magican_workspace_session_key() const {
     return restored_workspace_ ? restored_workspace_session_key_
                                : browser_window_create_params_
@@ -167,6 +170,7 @@ class BrowserInitState {
   base::UnguessableToken restored_workspace_session_key_;
   std::string imported_workspace_hint_;
   std::string imported_workspace_reference_;
+  base::RepeatingClosureList workspace_fence_changed_;
 
   // Whether this Browser should be omitted from being saved/restored by session
   // restore.

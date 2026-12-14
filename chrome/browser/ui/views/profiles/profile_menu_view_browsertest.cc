@@ -456,13 +456,14 @@ IN_PROC_BROWSER_TEST_F(WorkspaceProfilePromoBrowserTest,
                                              .sign_in_set_id = "personal",
                                              .generation = "current"}));
 
+  ASSERT_TRUE(avatar.WaitForState(AvatarToolbarButtonState::kNormal));
+
   auto* widget = BrowserView::GetBrowserViewForBrowser(browser())->GetWidget();
   ASSERT_TRUE(widget);
   widget->Activate();
   views::test::WaitForWidgetActive(widget, /*active=*/true);
   avatar.Click();
 
-  EXPECT_TRUE(avatar.WaitForState(AvatarToolbarButtonState::kNormal));
   auto* menu = ProfileMenuCoordinator::From(browser());
   ASSERT_TRUE(menu);
   ASSERT_TRUE(base::test::RunUntil([&] { return menu->IsShowing(); }));
