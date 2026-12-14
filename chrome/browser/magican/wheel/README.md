@@ -9,6 +9,11 @@ During an agent-to-You handoff the last agent arrow wipes away for the handoff i
 
 ### Peer pointers
 
+An admitted peer pointer and its name reveal on the same Wheel handoff beat,
+using the current driver colour without painting a previous driver at the
+peer's location. Still shows the final mark immediately. Document, Wheel
+revision and peer identity checks remain in force throughout the reveal.
+
 The verified owner control session can read a peer target pin with
 `Magican.peerPointer` and `lane`, `executionId`, `targetId` and `peer`.
 The browser returns string-valued `navigationId` and `wheelRevision` for

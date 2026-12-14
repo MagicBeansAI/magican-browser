@@ -261,13 +261,6 @@ class MagicanPageMarksView : public views::View,
     const gfx::PointF point(fraction.x() * width(), fraction.y() * height());
     const SkColor color = colors.GetColor(
         magican::wheel::DriverHueColorId(magican::wheel::WheelDriver::kPeer));
-    cc::PaintFlags paint;
-    paint.setAntiAlias(true);
-    paint.setColor(color);
-    paint.setStyle(cc::PaintFlags::kStroke_Style);
-    paint.setStrokeWidth(3.f);
-    canvas->DrawCircle(point, 11.f, paint);
-
     const std::u16string label = base::UTF8ToUTF16(snapshot.peer_name);
     const gfx::FontList font;
     const gfx::Point badge_origin = gfx::ToRoundedPoint(point);
@@ -275,6 +268,26 @@ class MagicanPageMarksView : public views::View,
                     gfx::Canvas::GetStringWidth(label, font) + 12,
                     font.GetHeight() + 6);
     badge.AdjustToFit(GetLocalBounds());
+    // A peer point is painted only after the exact document and Wheel checks
+    // above. Reveal that real point on the shared handoff beat, without
+    // pretending that the previous driver occupied the peer's position.
+    const float progress = handoff_.is_animating() && outgoing_driver_
+        ? static_cast<float>(magican::motion::EaseSettle(handoff_.GetCurrentValue()))
+        : 1.f;
+    const float left = std::min(point.x() - 13.f, static_cast<float>(badge.x()));
+    const float top = std::min(point.y() - 13.f, static_cast<float>(badge.y()));
+    const float right = std::max(point.x() + 13.f, static_cast<float>(badge.right()));
+    const float bottom = std::max(point.y() + 13.f, static_cast<float>(badge.bottom()));
+    const float span = (right - left) * progress;
+    gfx::ScopedCanvas clip(canvas);
+    canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? right - span : left,
+                                top, span, bottom - top));
+    cc::PaintFlags paint;
+    paint.setAntiAlias(true);
+    paint.setColor(color);
+    paint.setStyle(cc::PaintFlags::kStroke_Style);
+    paint.setStrokeWidth(3.f);
+    canvas->DrawCircle(point, 11.f, paint);
     paint.setStyle(cc::PaintFlags::kFill_Style);
     canvas->DrawRoundRect(badge, 6, paint);
     badge.Inset(gfx::Insets::VH(0, 6));
