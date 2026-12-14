@@ -1134,23 +1134,39 @@ TEST(DesktopDutiesTest, NotchCompletionBadgeRequiresCurrentScopeAndClearsOnTeard
   EXPECT_EQ(values.size(), 1u);
 
   const auto needs_you = next.Clone().Set("needsYou", true);
+  // A completion clear from the previous Runs state must not invalidate an
+  // amber arrival queued while the scope is settling.
+  queue->SetNotchScopeSettled(false);
   DispatchNotchCompletionBadge(needs_you);
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  queue->SetNotchScopeSettled(true);
   tasks.RunUntilIdle();
-  ASSERT_EQ(values.size(), 2u);
-  EXPECT_TRUE(values[1].first);
-  EXPECT_TRUE(values[1].second);
+  ASSERT_GE(values.size(), 2u);
+  EXPECT_TRUE(values.back().first);
+  EXPECT_TRUE(values.back().second);
+
+  const size_t needs_you_visible_count = values.size();
+  // A completion clear must not clear an amber menu-bar marker.
+  DispatchNotchCompletionBadge(base::DictValue()
+      .Set("lease", queue->ShellLease(/*notify=*/false))
+      .Set("visible", false));
+  tasks.RunUntilIdle();
+  EXPECT_EQ(values.size(), needs_you_visible_count);
+
   DispatchNotchCompletionBadge(base::DictValue()
       .Set("lease", queue->ShellLease(/*notify=*/false))
       .Set("visible", false)
       .Set("needsYou", true));
   tasks.RunUntilIdle();
-  ASSERT_EQ(values.size(), 3u);
-  EXPECT_FALSE(values[2].first);
-  EXPECT_TRUE(values[2].second);
+  ASSERT_EQ(values.size(), needs_you_visible_count + 1);
+  EXPECT_FALSE(values.back().first);
+  EXPECT_TRUE(values.back().second);
 
   PublishDesktopDutyQueue(nullptr);
   tasks.RunUntilIdle();
-  EXPECT_EQ(values.size(), 3u);
+  EXPECT_EQ(values.size(), needs_you_visible_count + 1);
 }
 
 }  // namespace

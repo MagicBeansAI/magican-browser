@@ -69,7 +69,8 @@ struct Registration {
   scoped_refptr<DesktopDutyQueue> badge_owner GUARDED_BY(lock);
   bool badge_needs_you GUARDED_BY(lock) = false;
   uint64_t badge_revision GUARDED_BY(lock) = 0;
-  uint64_t badge_intent_revision GUARDED_BY(lock) = 0;
+  uint64_t completion_badge_intent_revision GUARDED_BY(lock) = 0;
+  uint64_t needs_you_badge_intent_revision GUARDED_BY(lock) = 0;
   base::TimeTicks badge_retired_at GUARDED_BY(lock);
   OpenDesktopPath open_live_work GUARDED_BY(lock);
   OpenDesktopOrbTool open_orb_tool GUARDED_BY(lock);
@@ -82,6 +83,11 @@ struct Registration {
 Registration& GetRegistration() {
   static base::NoDestructor<Registration> registration;
   return *registration;
+}
+
+uint64_t& BadgeIntentRevision(Registration& registration, bool needs_you) {
+  return needs_you ? registration.needs_you_badge_intent_revision
+                   : registration.completion_badge_intent_revision;
 }
 
 DesktopRouteReply Unavailable() {
@@ -580,6 +586,7 @@ void PublishSurfaceDutyQueue(scoped_refptr<DesktopDutyQueue> queue,
       registration.badge_owner = nullptr;
       registration.badge_needs_you = false;
       clear_revision = ++registration.badge_revision;
+      ++BadgeIntentRevision(registration, clear_needs_you);
     }
     if (!queue && current && !current->ShellLease(/*notify=*/true).empty()) {
       ui = registration.ui;
@@ -963,7 +970,8 @@ void RegisterNotchCompletionBadge(PublishNotchCompletionBadge publish) {
     registration.badge_needs_you = false;
     registration.badge_retired_at = base::TimeTicks();
     ++registration.badge_revision;
-    ++registration.badge_intent_revision;
+    ++registration.completion_badge_intent_revision;
+    ++registration.needs_you_badge_intent_revision;
   }
 }
 
@@ -974,7 +982,8 @@ void RetireNotchCompletionBadge() {
   registration.badge_needs_you = false;
   registration.badge_retired_at = base::TimeTicks::Now();
   ++registration.badge_revision;
-  ++registration.badge_intent_revision;
+  ++registration.completion_badge_intent_revision;
+  ++registration.needs_you_badge_intent_revision;
 }
 
 void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
@@ -990,7 +999,7 @@ void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
     if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
-        registration.badge_intent_revision != intent ||
+        BadgeIntentRevision(registration, needs_you) != intent ||
         (visible && started <= registration.badge_retired_at)) return;
   }
   if (base::TimeTicks::Now() >= expires || queue->NotchRevoked() || !authority.Run()) return;
@@ -1006,10 +1015,15 @@ void ApplyNotchCompletionBadge(scoped_refptr<DesktopDutyQueue> queue,
     auto& registration = GetRegistration();
     base::AutoLock lock(registration.lock);
     if (FindShellLease(registration, lease, /*notify=*/false) != queue ||
-        registration.badge_intent_revision != intent ||
+        BadgeIntentRevision(registration, needs_you) != intent ||
         (visible && started <= registration.badge_retired_at)) return;
     if (!visible && (registration.badge_owner != queue ||
                      registration.badge_needs_you != needs_you)) return;
+    // Needs-you attention takes precedence over a queued completion pop. A
+    // completion that arrives during an unresolved wait is stale once the
+    // amber marker owns the menu-bar item.
+    if (visible && !needs_you && registration.badge_owner == queue &&
+        registration.badge_needs_you) return;
     registration.badge_owner = visible ? queue : nullptr;
     registration.badge_needs_you = visible && needs_you;
     ++registration.badge_revision;
@@ -1048,7 +1062,7 @@ void DispatchNotchCompletionBadge(const base::DictValue& request) {
     ui = registration.ui;
     badge = registration.completion_badge;
     if (queue && ui && badge && (!*visible || started > registration.badge_retired_at))
-      intent = ++registration.badge_intent_revision;
+      intent = ++BadgeIntentRevision(registration, needs_you);
   }
   if (!queue || !ui || !badge || !intent) return;
   auto authority = queue->PinNotchBadgeDelivery();

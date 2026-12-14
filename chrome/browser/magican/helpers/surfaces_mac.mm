@@ -805,7 +805,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)showNotchNeedsYou:(NSDictionary*)run;
 - (void)publishNotchNeedsYouBadge:(BOOL)visible;
 - (void)closeNotchNeedsYou;
-- (void)retireNotchNeedsYouForAction;
+- (void)retireNotchNeedsYouForRunsOpen;
 - (BOOL)notchNeedsYouUsesStill;
 - (void)resetNotchRuns;
 - (void)updateNotchInbox:(NSArray*)items count:(NSNumber*)count;
@@ -1821,7 +1821,7 @@ void NoteAssistMenuOpen(bool open);
   _notchNeedsYouStarted = base::TimeTicks();
 }
 
-- (void)retireNotchNeedsYouForAction {
+- (void)retireNotchNeedsYouForRunsOpen {
   if (!_notchActedNeedsYouRuns) {
     _notchActedNeedsYouRuns = [[NSMutableSet alloc] init];
   }
@@ -3463,7 +3463,8 @@ void NoteAssistMenuOpen(bool open);
             !magican::helpers::QueueNotchAnswer(args)) {
           return nil;
         }
-        [self retireNotchNeedsYouForAction];
+        // Queue acceptance is not the answer result. Keep Needs-you visible
+        // until the run's settled status snapshot confirms the wait ended.
         return NSNull.null;
       }
       if ([command isEqualToString:@"notch_set_run_label"]) {
@@ -3473,9 +3474,6 @@ void NoteAssistMenuOpen(bool open);
         }
         _runLabelOpen = open.boolValue && !_inboxOpen && !_runsOpen &&
                         !_orbActionsOpen && _notchRuns.count != 0;
-        if (_runLabelOpen) {
-          [self retireNotchNeedsYouForAction];
-        }
         [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
         return NSNull.null;
       }
@@ -3558,7 +3556,7 @@ void NoteAssistMenuOpen(bool open);
         if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
           _inboxOpen = NO;
-          [self retireNotchNeedsYouForAction];
+          [self retireNotchNeedsYouForRunsOpen];
         } else {
           NSNumber* open = ReadBoolean(args[@"open"]);
           if (!open) {
