@@ -25,5 +25,36 @@ TEST(EmCaptureStateTest, PauseWinsAndIsNotStopped) {
   EXPECT_EQ(DeriveTabCaptureState(true, true, false), TabCaptureState::kPaused);
 }
 
+TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
+  const auto own_tab_page_observation =
+      DeriveTabCaptureState(/*listening=*/true, /*paused=*/false,
+                            /*active_tab=*/true);
+  ASSERT_EQ(own_tab_page_observation, TabCaptureState::kOwnTab);
+  EXPECT_EQ(TabCaptureScopeLabel(own_tab_page_observation,
+                                 /*tab_audio_capturing=*/true),
+            u"this tab's audio only");
+  EXPECT_EQ(TabCaptureScopeLabel(own_tab_page_observation,
+                                 /*tab_audio_capturing=*/false),
+            u"page activity on this tab");
+
+  const auto paused_page_observation =
+      DeriveTabCaptureState(/*listening=*/false, /*paused=*/true,
+                            /*active_tab=*/true);
+  ASSERT_EQ(paused_page_observation, TabCaptureState::kPaused);
+  EXPECT_EQ(TabCaptureScopeLabel(paused_page_observation,
+                                 /*tab_audio_capturing=*/true),
+            u"this tab's audio paused");
+  EXPECT_EQ(TabCaptureScopeLabel(paused_page_observation,
+                                 /*tab_audio_capturing=*/false),
+            u"page activity paused");
+
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
+                                 /*tab_audio_capturing=*/true),
+            u"another tab");
+  EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kStopped,
+                                 /*tab_audio_capturing=*/false),
+            u"");
+}
+
 }  // namespace
 }  // namespace magican::em

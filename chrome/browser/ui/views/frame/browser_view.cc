@@ -4161,6 +4161,8 @@ void BrowserView::UpdateNotifiersCapture() {
     case magican::em::TabCaptureState::kRecording:
       notifiers_->SetEarCaptureState(Capture::kRecording);
       capture_status = u"Listening";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
     case magican::em::TabCaptureState::kOwnTab: {
       notifiers_->SetEarCaptureState(Capture::kOwnTab);
@@ -4174,13 +4176,15 @@ void BrowserView::UpdateNotifiersCapture() {
           capture_status += u" · " + title;
         }
       }
-      capture_scope = u"this tab's audio only";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
     }
     case magican::em::TabCaptureState::kPaused:
       notifiers_->SetEarCaptureState(Capture::kPaused);
       capture_status = u"Listening paused";
-      capture_scope = u"This tab";
+      capture_scope = magican::em::TabCaptureScopeLabel(
+          capture, helper && helper->IsTabAudioCapturing());
       break;
   }
   if (toolbar_) {
