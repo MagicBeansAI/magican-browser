@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
@@ -20,6 +22,8 @@
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-shared.h"
 #include "third_party/blink/public/platform/web_string.h"
+#include "third_party/blink/public/web/web_ax_context.h"
+#include "third_party/blink/public/web/web_ax_object.h"
 #include "third_party/blink/public/web/web_document.h"
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_form_control_element.h"
@@ -29,6 +33,8 @@
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_node.h"
 #include "third_party/re2/src/re2/re2.h"
+#include "ui/accessibility/ax_enums.mojom-shared.h"
+#include "ui/accessibility/ax_mode.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -154,6 +160,37 @@ bool IsAllowedControl(blink::WebLocalFrame& frame,
          element.ContainsViaFlatTree(&hit);
 }
 
+std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
+  // Accept only a name derived from this button's own aria-label or one
+  // text node. Referenced labels can include a form's current field values.
+  const auto aria_label = element.GetAttribute("aria-label");
+  const auto child = element.FirstChild();
+  const bool only_text =
+      !child.IsNull() && child.IsTextNode() && child.NextSibling().IsNull();
+  if ((aria_label.IsEmpty() && !only_text) ||
+      element.HasAttribute("aria-labelledby")) {
+    return std::nullopt;
+  }
+  blink::WebAXContext context(element.GetDocument(),
+                              ui::kAXModeWebContentsOnly);
+  context.UpdateAXForAllDocuments();
+  auto object = blink::WebAXObject::FromWebNode(element);
+  if (object.IsDetached() || object.Role() != ax::mojom::Role::kButton) {
+    return std::nullopt;
+  }
+  ax::mojom::NameFrom source = ax::mojom::NameFrom::kNone;
+  std::vector<blink::WebAXObject> related;
+  const auto name = object.GetName(source, related);
+  if (!related.empty() || name.IsEmpty() || name.length() > 160 ||
+      !((source == ax::mojom::NameFrom::kAttribute && !aria_label.IsEmpty() &&
+         name == aria_label) ||
+        (source == ax::mojom::NameFrom::kContents && only_text &&
+         name == child.NodeValue()))) {
+    return std::nullopt;
+  }
+  return name.Utf8();
+}
+
 class NativeControlAgent final : public content::RenderFrameObserver,
                                  public mojom::NativeControlAgent {
  public:
@@ -196,19 +233,20 @@ class NativeControlAgent final : public content::RenderFrameObserver,
                 const std::string& text,
                 base::TimeTicks deadline,
                 int32_t bottom_inset_dips,
+                bool describe_for_tape,
                 DispatchCallback callback) override {
     auto* frame = render_frame()->GetWebFrame();
     auto doc = frame ? frame->GetDocument() : blink::WebDocument();
     if (doc.IsNull() || doc.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
     if (!IsAllowedControl(*frame, element, action) ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
 
@@ -225,18 +263,31 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         if (visible.IsEmpty() || visible.bottom() > safe_bottom ||
             !IsAllowedControl(*frame, element, action) ||
             base::TimeTicks::Now() >= deadline) {
-          std::move(callback).Run(NativeControlDispatch::kRejected);
+          std::move(callback).Run(NativeControlDispatch::kRejected,
+                                  std::nullopt);
           return;
         }
       }
     }
 
     switch (action) {
-      case NativeControlAction::kActivate:
-        std::move(callback).Run(element.SimulateAccessibilityClick()
-                                    ? NativeControlDispatch::kDispatched
-                                    : NativeControlDispatch::kRejected);
+      case NativeControlAction::kActivate: {
+        auto name = describe_for_tape ? TapeButtonName(element) : std::nullopt;
+        if (describe_for_tape && (!IsAllowedControl(*frame, element, action) ||
+                                  base::TimeTicks::Now() >= deadline)) {
+          std::move(callback).Run(NativeControlDispatch::kRejected,
+                                  std::nullopt);
+          return;
+        }
+        if (!element.SimulateAccessibilityClick()) {
+          std::move(callback).Run(NativeControlDispatch::kRejected,
+                                  std::nullopt);
+          return;
+        }
+        std::move(callback).Run(NativeControlDispatch::kDispatched,
+                                std::move(name));
         return;
+      }
       case NativeControlAction::kFocus:
         element.Focus();
         break;
@@ -245,7 +296,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
             blink::WebString::FromUtf8(text), /*send_events=*/true);
         break;
     }
-    std::move(callback).Run(NativeControlDispatch::kDispatched);
+    std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt);
   }
 
   mojo::AssociatedReceiverSet<mojom::NativeControlAgent> receivers_;

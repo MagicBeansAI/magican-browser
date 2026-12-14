@@ -431,8 +431,8 @@ bool LaneRegistry::BeginTapeWorkAction(const LaneCommand& command,
       binding->second.tape_enabled &&
       binding->second.epoch == command.work_receipt_epoch &&
       !target_id.empty() && target_id.size() <= 128) {
-    binding->second.tape_action =
-        TapeWorkAction{command.command_id, command.tab, target_id};
+    binding->second.tape_action = TapeWorkAction{
+        command.command_id, command.tab, target_id, false, std::nullopt};
     return true;
   }
   return false;
@@ -470,6 +470,39 @@ bool LaneRegistry::IsTapeWorkActionCurrent(const std::string& lane,
   const auto& action = binding->second.tape_action;
   return action && action->completed && action->receipt_id == receipt_id &&
          action->tab == tab && action->target_id == target_id;
+}
+
+void LaneRegistry::NoteTapeButton(
+    const std::string& lane,
+    TabKey tab,
+    int64_t receipt_id,
+    std::optional<std::string> name,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  if (binding == work_action_receipt_sinks_.end()) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed || action->receipt_id != receipt_id ||
+      action->tab != tab || !IsOwned(lane, tab) ||
+      GetControl(tab) != Control::kAgent || !document_current.Run()) {
+    return;
+  }
+  action->button = TapeButton{std::move(name), std::move(document_current)};
+}
+
+const LaneRegistry::TapeButton* LaneRegistry::ReadTapeButton(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return nullptr;
+  }
+  const auto& button = work_action_receipt_sinks_.at(lane).tape_action->button;
+  return button && button->document_current.Run() ? &*button : nullptr;
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {
