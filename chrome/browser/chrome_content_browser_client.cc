@@ -999,9 +999,16 @@ bool HandleMagicanImportSettingsRewrite(GURL* url, content::BrowserContext*) {
 #endif
 
 bool HandleMagicanURLRewrite(GURL* url, content::BrowserContext*) {
+  if (!url->SchemeIs(chrome::kMagicanScheme)) {
+    const GURL retired_thread = chrome::RetiredPackagedThreadDestination(*url);
+    if (!retired_thread.is_valid()) {
+      return false;
+    }
+    *url = retired_thread;
+    return true;
+  }
   // Desktop actions use the native or external protocol route.
-  if (!url->SchemeIs(chrome::kMagicanScheme) ||
-      chrome::IsMagicanDesktopLink(*url)) {
+  if (chrome::IsMagicanDesktopLink(*url)) {
     return false;
   }
 
