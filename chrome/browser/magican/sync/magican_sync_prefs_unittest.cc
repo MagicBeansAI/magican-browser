@@ -4,6 +4,10 @@
 
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
+#include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "components/pref_registry/pref_registry_syncable.h"
+#include "components/sync/base/data_type.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync_preferences/testing_pref_service_syncable.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -41,14 +45,49 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncPreferencesPref));
-  // Passwords and history are "coming". No pref can turn them on.
+  // Passwords and priority preferences are never syncable here.
   EXPECT_FALSE(prefs.FindPreference("magican.sync.passwords"));
-  EXPECT_FALSE(prefs.FindPreference("magican.sync.history"));
   EXPECT_FALSE(prefs.FindPreference("magican.sync.priority_preferences"));
 
   prefs.SetBoolean(kSyncBookmarksPref, false);
   EXPECT_FALSE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
+}
+
+TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  magican::theme::RegisterProfilePrefs(prefs.registry());
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+
+  const auto all = SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kBookmarks));
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kTabs));
+  EXPECT_TRUE(all.Has(syncer::UserSelectableType::kPreferences));
+  EXPECT_FALSE(all.Has(syncer::UserSelectableType::kHistory));
+
+  // Settings carries the syncable theme and Look prefs.
+  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kThemeIdPref));
+  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kAppearancePref));
+  ASSERT_NE(nullptr, prefs.FindPreference(magican::theme::kThemeMotionPref));
+  EXPECT_EQ("standard", prefs.GetDict(magican::theme::kAppearancePref)
+                            .FindString(magican::theme::kAppearanceLookKey)
+                            .value_or(""));
+
+  prefs.SetBoolean(kSyncPreferencesPref, false);
+  const auto no_settings =
+      SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_FALSE(no_settings.Has(syncer::UserSelectableType::kPreferences));
+  EXPECT_TRUE(no_settings.Has(syncer::UserSelectableType::kBookmarks));
+  EXPECT_TRUE(no_settings.Has(syncer::UserSelectableType::kTabs));
+
+  prefs.SetBoolean(kSyncPreferencesPref, true);
+  prefs.SetBoolean(syncer::prefs::kMagicanSyncHistory, true);
+  EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/false)
+                   .Has(syncer::UserSelectableType::kHistory));
+  EXPECT_TRUE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
+                  .Has(syncer::UserSelectableType::kHistory));
 }
 
 TEST(MagicanSyncPrefsTest, ProfileIdShape) {

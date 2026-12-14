@@ -16,6 +16,7 @@ source_set("prefs") {
   deps = [
     "//components/pref_registry",
     "//components/prefs",
+    "//components/sync/base",
   ]
 }
 
@@ -118,6 +119,7 @@ source_set("unit_tests") {
     ":endpoint",
     ":key",
     ":prefs",
+    "//chrome/browser/magican/theme:palette",
     "//base",
     "//components/pref_registry",
     "//components/sync_preferences:test_support",
