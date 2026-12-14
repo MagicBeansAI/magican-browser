@@ -196,6 +196,9 @@ class MagicanPageMarksView : public views::View,
       handoff_.SetDuration(duration);
       magican::wheel::UseWheelHandoffClock(handoff_);
       handoff_.Start();
+      // The outgoing human ring still follows the real pointer during the
+      // reverse handoff, even though the agent is now the driver.
+      RefreshHumanMonitor();
       SchedulePaint();
     }
   }
@@ -320,8 +323,15 @@ class MagicanPageMarksView : public views::View,
 
   void OnEvent(const ui::Event& event) override { SchedulePaint(); }
 
+  bool TracksHumanPointer() const {
+    return wheel_driver_ == magican::wheel::WheelDriver::kYou ||
+           (wheel_driver_ == magican::wheel::WheelDriver::kMagican &&
+            handoff_.is_animating() &&
+            outgoing_driver_ == magican::wheel::WheelDriver::kYou);
+  }
+
   void RefreshHumanMonitor() {
-    const bool human = wheel_driver_ == magican::wheel::WheelDriver::kYou;
+    const bool human = TracksHumanPointer();
     auto* widget = GetWidget();
     auto* contents = page_->web_contents();
     if (!human || !widget || !widget->IsActive() || !IsDrawn() ||
@@ -344,19 +354,22 @@ class MagicanPageMarksView : public views::View,
                                      magican::motion::kDurHandoff).is_zero()) {
       handoff_.Stop();
       outgoing_driver_.reset();
+      RefreshHumanMonitor();
     }
     SchedulePaint();
   }
 
   void AnimationEnded(const gfx::Animation* animation) override {
-    if (animation == &handoff_) outgoing_driver_.reset();
+    if (animation == &handoff_) {
+      outgoing_driver_.reset();
+      RefreshHumanMonitor();
+    }
     SchedulePaint();
   }
 
   void PaintHumanHandoff(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
     auto* contents = page_->web_contents();
-    if (wheel_driver_ != magican::wheel::WheelDriver::kYou ||
-        !IsDrawn() || !contents ||
+    if (!TracksHumanPointer() || !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE ||
         !GetWidget() || !GetWidget()->IsActive() || !display::Screen::Get())
       return;
