@@ -62,6 +62,7 @@ namespace magican::shell {
 class DrawOverlayAcquisition;
 class DrawTutorEngine;
 class DrawTutorSession;
+struct DrawRect;
 struct LessonStepTarget;
 class HudSession;
 class HudWindowAcquisition;
@@ -178,11 +179,21 @@ class MagicanShellController : public ProfileManagerObserver,
 
   // Lesson-step ingress for the engine lesson stream: captures the exact
   // producer tab and live primary document before drawing the step and
-  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  // arming redacted Tape clicks. Fed by the Tutor page-coach publisher;
+  // a missing target with an accessible name is resolved in the producer
+  // before the held card upgrades.
   bool PresentLessonStep(content::WebContents* producer,
                          LessonStepTarget step);
 
  private:
+  // Asks the producing tab to resolve `step.target_name` (accessible name,
+  // #id, or "the <name> <role>" phrase) and upgrades the held
+  // missing-target card when exactly one visible element matches.
+  void ResolveLessonTargetByName(content::WebContents* producer,
+                                 const LessonStepTarget& step);
+  void OnLessonTargetResolved(const LessonStepTarget& requested,
+                              std::optional<DrawRect> rect);
+
   class HotkeyRegistrar;
 #if BUILDFLAG(IS_MAC)
   void ApplySavedComposerShortcut(std::optional<ui::Accelerator> accelerator,

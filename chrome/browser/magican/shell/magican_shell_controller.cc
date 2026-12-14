@@ -2049,12 +2049,56 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
   lesson_producer_tab_ = tab->GetHandle().raw_value();
   lesson_producer_document_ = frame->GetWeakDocumentPtr();
   step.producer_tab = lesson_producer_tab_;
+  if (step.target_missing && !step.target_name.empty()) {
+    // The engine could not place this step's target but sent its
+    // accessible name: try resolving that name in the producing tab and
+    // upgrade the held missing-target card when exactly one visible
+    // element matches (the same resolver the composer cue sampler uses).
+    ResolveLessonTargetByName(producer, step);
+  }
   if (draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk) {
     return true;
   }
   lesson_producer_tab_ = previous_tab;
   lesson_producer_document_ = std::move(previous_document);
   return false;
+}
+
+void MagicanShellController::ResolveLessonTargetByName(
+    content::WebContents* producer,
+    const LessonStepTarget& step) {
+  auto* frame = producer->GetPrimaryMainFrame();
+  if (!frame) {
+    return;
+  }
+  ResolveTutorCoachTarget(
+      *frame, step.target_name,
+      base::BindOnce(&MagicanShellController::OnLessonTargetResolved,
+                     weak_factory_.GetWeakPtr(), step));
+}
+
+void MagicanShellController::OnLessonTargetResolved(
+    const LessonStepTarget& requested,
+    std::optional<DrawRect> rect) {
+  if (!rect || !draw_tutor_) {
+    return;
+  }
+  // Upgrade only the step still held as missing; a newer step, a cleared
+  // lesson or a different target answer leaves the card alone.
+  const auto& active = draw_tutor_->active_lesson_step();
+  if (!active || !active->target_missing ||
+      active->lesson_id != requested.lesson_id ||
+      active->stage_id != requested.stage_id ||
+      active->step_id != requested.step_id ||
+      active->tab_revision != requested.tab_revision) {
+    return;
+  }
+  LessonStepTarget resolved = requested;
+  resolved.element_rect = *rect;
+  resolved.cursor_x = rect->x + rect->width / 2;
+  resolved.cursor_y = rect->y + rect->height / 2;
+  resolved.target_missing = false;
+  draw_tutor_->ShowLessonStep(std::move(resolved));
 }
 
 void MagicanShellController::SyncLessonTapeScope(
