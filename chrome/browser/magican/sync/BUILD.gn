@@ -49,6 +49,8 @@ source_set("sync") {
     "magican_sync_key_store.h",
     "magican_sync_passphrase.cc",
     "magican_sync_passphrase.h",
+    "magican_sync_rotation.cc",
+    "magican_sync_rotation.h",
     "magican_sync_routes.cc",
     "magican_sync_routes.h",
     "magican_sync_service.cc",
@@ -72,6 +74,7 @@ source_set("sync") {
     "//components/history/core/browser",
     "//components/prefs",
     "//components/sync/base",
+    "//components/sync/nigori",
     "//components/sync/service",
     "//content/public/browser",
     "//services/cert_verifier/public/mojom",
@@ -82,6 +85,7 @@ source_set("sync") {
       ":pipe_access",
       "//chrome/browser/magican/credential",
       "//chrome/browser/magican/iroh:supervisor",
+      "//crypto",
     ]
   }
 }

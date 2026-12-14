@@ -183,6 +183,7 @@ constexpr char kCreateBridge[] = R"js(
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
         host.confirmWorkspaceSpend = approval =>
           invoke('confirmWorkspaceSpend', {approval});
