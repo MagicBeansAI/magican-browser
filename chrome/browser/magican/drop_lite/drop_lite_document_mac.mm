@@ -216,7 +216,8 @@ void DropLiteDocument::ToggleMicrophone() {
   }
 }
 
-std::optional<startup::Scope> DropLiteDocument::CurrentCaptureScope() const {
+std::optional<startup::WindowScopeAuthority>
+DropLiteDocument::CurrentCaptureScope() const {
   const auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
   const auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
   return window ? startup::LiveWindowScope(*window) : std::nullopt;
@@ -236,6 +237,7 @@ void DropLiteDocument::StartCapture() {
   released_ = false;
   last_capture_id_ = base::NumberToString(++capture_generation_);
   capture_claim_ = spoken_claim_;
+  capture_card_id_ = card_id_;
   capture_scope_ = CurrentCaptureScope();
   capture_ = helpers::BeginDropSpeech(base::BindOnce(
       &DropLiteDocument::FinishCapture, GetWeakPtr(), capture_generation_));
@@ -277,6 +279,7 @@ void DropLiteDocument::CancelCapture() {
     capture_claim_.reset();
   }
   capture_scope_.reset();
+  capture_card_id_.clear();
 }
 
 base::DictValue DropLiteDocument::CapturePayload() const {
@@ -306,8 +309,10 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   // A card- or request-bound hold keeps its existing scoped release: the
   // Lite page routes it to the card reply or the frozen spoken-yes
   // decision, which re-checks the frozen claim against the live scope.
+  // Binding is decided from the card snapshotted at StartCapture, so a card
+  // change mid-hold cannot turn a card-bound hold into a floor draft.
   // Only an unbound, standalone dictated ask goes to the floor bar.
-  const bool standalone = card_id_.empty() && !capture_claim_;
+  const bool standalone = capture_card_id_.empty() && !capture_claim_;
   capture_claim_.reset();
   transcript =
       std::string(base::TrimWhitespaceASCII(transcript, base::TRIM_ALL));
@@ -323,10 +328,12 @@ void DropLiteDocument::FinishCapture(uint64_t generation,
   if (speakable && standalone &&
       OfferFloorDraft(payload.Clone(), transcript, capture_scope_)) {
     capture_scope_.reset();
+    capture_card_id_.clear();
     Notify();
     return;
   }
   capture_scope_.reset();
+  capture_card_id_.clear();
   if (speakable) {
     payload.Set("transcript", std::move(transcript));
   }

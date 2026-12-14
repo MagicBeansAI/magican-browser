@@ -572,7 +572,7 @@ bool DropLiteDocument::SetSpokenClaim(const base::DictValue& args) {
 bool DropLiteDocument::OfferFloorDraft(
     base::DictValue payload,
     std::string transcript,
-    const std::optional<startup::Scope>& capture_scope) {
+    const std::optional<startup::WindowScopeAuthority>& capture_scope) {
   auto& offer = DictatedOffer();
   if (offer.is_null() || pending_floor_release_) {
     return false;

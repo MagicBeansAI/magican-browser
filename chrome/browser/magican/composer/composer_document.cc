@@ -4964,7 +4964,7 @@ void OpenFeedDraft(content::RenderFrameHost& source,
 
 void OpenDictatedFeedDraft(
     content::RenderFrameHost& source,
-    const std::optional<startup::Scope>& capture_scope,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
     const std::string& text,
     base::OnceCallback<void(bool)> reply) {
   constexpr size_t kMaxDraftBytes = 8 * 1024;
@@ -4981,13 +4981,17 @@ void OpenDictatedFeedDraft(
     std::move(reply).Run(false);
     return;
   }
-  // The capture froze the window's scope authority when the hold began. An
-  // account or workspace change during the hold retires the offer: the
-  // draft may only enter the custody it was spoken under. A refused offer
-  // keeps the transcript with the caller's existing release path.
+  // The capture froze the window's scope authority — the scope and the
+  // credential behind it — when the hold began. An account, credential, or
+  // workspace-session change during the hold retires the offer: the draft
+  // may only enter the custody it was spoken under. A refused offer keeps
+  // the transcript with the caller's existing release path.
   const auto live = LiveFeedAuthority(*window);
-  if (!live || !capture_scope || capture_scope->principal != live->principal ||
-      capture_scope->workspace != live->workspace) {
+  if (!live || !capture_scope ||
+      capture_scope->scope.principal != live->principal ||
+      capture_scope->scope.workspace != live->workspace ||
+      capture_scope->grant != live->grant ||
+      capture_scope->workspace_session != live->workspace_session) {
     std::move(reply).Run(false);
     return;
   }

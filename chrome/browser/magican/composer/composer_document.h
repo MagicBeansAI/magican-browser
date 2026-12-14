@@ -7,11 +7,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "base/functional/callback.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -171,6 +173,8 @@ void OpenFeedDraft(content::RenderFrameHost& source,
 // renderer transient activation is consumed; the caller owns the fallback
 // landing and never drops the transcript on refusal.
 void OpenDictatedFeedDraft(content::RenderFrameHost& source,
+                           const std::optional<startup::WindowScopeAuthority>&
+                               capture_scope,
                            const std::string& text,
                            base::OnceCallback<void(bool)> reply);
 void MaybeAddComposerNavigationThrottle(

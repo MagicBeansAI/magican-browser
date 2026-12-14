@@ -972,17 +972,28 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
   return init && init->RequiresMagicanWorkspaceSession();
 }
 
-std::optional<Scope> LiveWindowScope(const BrowserWindowInterface& browser) {
+std::optional<WindowScopeAuthority> LiveWindowScope(
+    const BrowserWindowInterface& browser) {
   if (RequiresWorkspaceWindowSession(browser)) {
     auto session = WorkspaceSessionForWindow(browser);
     if (!session) {
       return std::nullopt;
     }
-    return Scope{session->roster().login_scope.principal,
-                 session->workspace().id};
+    return WindowScopeAuthority{
+        .scope = Scope{session->roster().login_scope.principal,
+                       session->workspace().id},
+        .grant = {},
+        .workspace_session = std::move(session)};
   }
   const auto key = reinterpret_cast<uintptr_t>(browser.GetProfile());
-  return GetStartupSession().VerifiedScope(key);
+  auto grant = GetStartupSession().SessionAuthority(key);
+  auto scope = GetStartupSession().VerifiedScope(key);
+  if (!grant || !scope) {
+    return std::nullopt;
+  }
+  return WindowScopeAuthority{.scope = std::move(*scope),
+                              .grant = std::move(*grant),
+                              .workspace_session = nullptr};
 }
 
 base::expected<WorkspaceRoster, WorkspaceRestoreReadError>

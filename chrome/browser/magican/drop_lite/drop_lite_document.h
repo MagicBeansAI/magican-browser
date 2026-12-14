@@ -19,6 +19,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/startup/startup_types.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -93,18 +94,20 @@ class DropLiteDocument final
   base::DictValue CapturePayload() const;
   // The window's native scope authority right now. Frozen into the capture
   // at StartCapture and re-required by the floor offer.
-  std::optional<startup::Scope> CurrentCaptureScope() const;
+  std::optional<startup::WindowScopeAuthority> CurrentCaptureScope() const;
   void FinishCapture(uint64_t generation, std::string transcript);
   // Offers a finished, unbound dictated ask to the floor bar first
   // (AU3.first-days.8). Stores the release and returns true when the bar's
   // offer is registered; ResolveFloorRelease then emits the held talk.release
   // with (refusal) or without (acceptance) the transcript. capture_scope is
-  // the native scope authority frozen at capture start; the offer requires
-  // the same authority, so a hold that outlived an account or workspace
-  // change cannot draft into the new owner's custody.
+  // the native scope authority — scope and its credential identity — frozen
+  // at capture start; the offer requires the same authority, so a hold that
+  // outlived an account, credential, or session change cannot draft into the
+  // new owner's custody.
   bool OfferFloorDraft(base::DictValue payload,
                        std::string transcript,
-                       const std::optional<startup::Scope>& capture_scope);
+                       const std::optional<startup::WindowScopeAuthority>&
+                           capture_scope);
   void ResolveFloorRelease(uint64_t generation, bool accepted);
 #endif
   // kDropped means playback started and the opening listen event was not queued.
@@ -157,10 +160,14 @@ class DropLiteDocument final
   uint64_t capture_generation_ = 0;
   std::string last_capture_id_;
   std::optional<SpokenClaim> capture_claim_;
+  // The card this hold began on, snapshotted at StartCapture so a card change
+  // mid-hold cannot turn a card-bound hold into a floor draft.
+  std::string capture_card_id_;
   // The native scope authority frozen at capture start, re-required by the
-  // floor offer so a hold that outlived an account or workspace change falls
-  // back to the release instead of drafting into the new owner's custody.
-  std::optional<startup::Scope> capture_scope_;
+  // floor offer so a hold that outlived an account, credential, or session
+  // change falls back to the release instead of drafting into the new
+  // owner's custody.
+  std::optional<startup::WindowScopeAuthority> capture_scope_;
   std::optional<PendingFloorRelease> pending_floor_release_;
 #endif
   std::string speech_call_id_;
@@ -178,12 +185,13 @@ class DropLiteDocument final
 // floor custody plumbing and Drop Lite cannot depend on the composer (the
 // composer depends on Drop Lite for the panel mic). The offer runs the same
 // claim and custody checks as a typed draft hand-off — including requiring
-// capture_scope, the scope authority frozen at capture start, to still be the
-// window's live authority — and replies true only when the bar accepted the
-// draft; a false reply keeps the transcript with the caller.
+// capture_scope, the scope authority and its credential identity frozen at
+// capture start, to still be the window's live authority — and replies true
+// only when the bar accepted the draft; a false reply keeps the transcript
+// with the caller.
 using DictatedDraftOffer = base::RepeatingCallback<void(
     content::RenderFrameHost& source,
-    const std::optional<startup::Scope>& capture_scope,
+    const std::optional<startup::WindowScopeAuthority>& capture_scope,
     const std::string& text,
     base::OnceCallback<void(bool)> reply)>;
 void SetDictatedDraftOffer(DictatedDraftOffer offer);
