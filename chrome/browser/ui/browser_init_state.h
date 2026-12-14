@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/callback_list.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "ui/base/mojom/window_show_state.mojom.h"
@@ -157,6 +158,18 @@ class BrowserInitState {
       BrowserWindowCreateParams::MagicanWorkspaceBinding binding,
       base::UnguessableToken session_key);
 
+  // Number shortcuts read the Workspace roster asynchronously. Keep the
+  // latest outstanding shortcut in the source window.
+  base::UnguessableToken BeginWorkspaceShortcut() {
+    workspace_shortcut_ = base::UnguessableToken::Create();
+    return workspace_shortcut_;
+  }
+  bool IsCurrentWorkspaceShortcut(
+      const base::UnguessableToken& shortcut) const {
+    return workspace_shortcut_ == shortcut;
+  }
+  void ClearWorkspaceShortcut() { workspace_shortcut_ = {}; }
+
   bool omit_from_session_restore() const { return omit_from_session_restore_; }
   bool should_trigger_session_restore() const {
     return should_trigger_session_restore_;
@@ -171,6 +184,7 @@ class BrowserInitState {
   std::string imported_workspace_hint_;
   std::string imported_workspace_reference_;
   base::RepeatingClosureList workspace_fence_changed_;
+  base::UnguessableToken workspace_shortcut_;
 
   // Whether this Browser should be omitted from being saved/restored by session
   // restore.

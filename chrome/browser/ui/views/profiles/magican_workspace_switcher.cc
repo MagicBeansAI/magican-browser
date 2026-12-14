@@ -1712,8 +1712,13 @@ void ActivateWorkspace(BrowserWindowInterface& source,
   }
   const auto row =
       std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
-  if (row == roster.rows.end() ||
-      FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
+  if (row == roster.rows.end()) {
+    return;
+  }
+  if (auto* init = BrowserInitState::From(&source)) {
+    init->ClearWorkspaceShortcut();
+  }
+  if (FocusOpenWorkspace(roster, *row, /*allow_profile_window=*/true)) {
     return;
   }
   const TargetKey key{roster.login_scope.principal, workspace_id};
@@ -1922,19 +1927,29 @@ bool HandleWorkspaceAccelerator(BrowserWindowInterface& browser,
       key > ui::VKEY_9 || !WorkspaceSwitcherEnabled(browser)) {
     return false;
   }
+  auto* init = BrowserInitState::From(&browser);
+  if (!init) {
+    return false;
+  }
   if (!accelerator.IsRepeat()) {
     ReadWorkspaceMenu(
         browser,
         base::BindOnce(
-            [](base::WeakPtr<BrowserWindowInterface> window, size_t index,
+            [](base::WeakPtr<BrowserWindowInterface> window,
+               base::UnguessableToken shortcut, size_t index,
                std::optional<WorkspaceRoster> roster) {
-              if (!window || !roster || index >= roster->rows.size()) {
+              const auto* current_init =
+                  window ? BrowserInitState::From(window.get()) : nullptr;
+              if (!current_init ||
+                  !current_init->IsCurrentWorkspaceShortcut(shortcut) ||
+                  !roster || index >= roster->rows.size()) {
                 return;
               }
               std::string id = roster->rows[index].id;
               ActivateWorkspace(*window, std::move(*roster), std::move(id));
             },
-            browser.GetWeakPtr(), static_cast<size_t>(key - ui::VKEY_1)));
+            browser.GetWeakPtr(), init->BeginWorkspaceShortcut(),
+            static_cast<size_t>(key - ui::VKEY_1)));
   }
   return true;
 }
