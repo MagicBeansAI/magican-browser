@@ -2332,37 +2332,57 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The sync key could not be installed.");
       return;
     }
-    if (!restart && target &&
-        target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) ==
-            expected) {
-      const auto has_bookmarks = ProfileHasBookmarks(*target);
-      if (!has_bookmarks) {
-        // The host cannot tell whether the set holds local bookmarks, so it
-        // cannot choose between settling here and deferring to the bookmark
-        // choice: keep the enrollment retryable instead of reporting a
-        // settlement that may never run.
-        ReplyError(callback_id, "bookmark_sets_unavailable",
-                   "This Mac's bookmarks could not be checked.");
-        return;
-      }
-      if (!*has_bookmarks) {
-        // Report the set enabled only once the staged join this handler
-        // started has settled. With no local bookmarks the keep settlement
-        // cannot lose anything; a set with local bookmarks was settled by the
-        // bookmark choice machinery instead.
-        SettleJoinFinish(document, std::move(callback_id), std::move(target),
-                         std::move(expected), sync_id);
-        return;
-      }
-    }
-    ResolveJavascriptCallback(
-        callback_id,
-        base::DictValue()
-            .Set("ok", true)
-            .Set("value", restart ? "restart_required" : "applied"));
     if (restart) {
+      // The relaunch applies the enrolled route; the resume pref reopens
+      // Welcome and the installed key settles the join after the restart.
+      ResolveJavascriptCallback(
+          callback_id,
+          base::DictValue().Set("ok", true).Set("value", "restart_required"));
       chrome::AttemptRestart();
+      return;
     }
+    // Below here the reply must prove the exact staged join settled. A lost
+    // target profile, a pending record that no longer matches what this
+    // handler staged, or local bookmarks still held by the target all mean
+    // the enrollment did not finish: each gets a typed retryable refusal,
+    // never "applied".
+    if (!target) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set could not be opened.");
+      return;
+    }
+    if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) !=
+        expected) {
+      // The staged record drifted while the key installed; the settlement
+      // guard would refuse it, so the enrollment stays retryable instead.
+      ReplyError(
+          callback_id, "wrong_sign_in_set",
+          "The staged join changed. Check the sync offer and try again.");
+      return;
+    }
+    const auto has_bookmarks = ProfileHasBookmarks(*target);
+    if (!has_bookmarks) {
+      // The host cannot tell whether the set holds local bookmarks, so it
+      // cannot choose between settling here and deferring to the bookmark
+      // choice: keep the enrollment retryable instead of reporting a
+      // settlement that may never run.
+      ReplyError(callback_id, "bookmark_sets_unavailable",
+                 "This Mac's bookmarks could not be checked.");
+      return;
+    }
+    if (*has_bookmarks) {
+      // Local bookmarks are still present, so the bookmark choice machinery
+      // owns the settlement and the finish cannot claim applied here.
+      ReplyError(callback_id, "bookmark_choice_required",
+                 "This Mac already has bookmarks in this sign-in set. Choose "
+                 "keep or replace before finishing the join.");
+      return;
+    }
+    // Report the set enabled only once the staged join this handler started
+    // has settled. With no local bookmarks the keep settlement cannot lose
+    // anything.
+    SettleJoinFinish(document, std::move(callback_id), std::move(target),
+                     std::move(expected), sync_id);
   }
 
   // Arms the pending join's settlement through the existing staged-merge

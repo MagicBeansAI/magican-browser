@@ -123,7 +123,12 @@ fresh (the workspace switcher's creation path); with a verified code it
 installs the verified key before any restart and settles the staged join
 before reporting applied, and without one it admits membership against the
 exact confirmed binding (`join-verified`), so the passphrase glue keeps
-bookmarks, tabs and passwords off until a code joins later. Workspace listing
+bookmarks, tabs and passwords off until a code joins later. `finish` never
+reports `applied` without that settlement: a lost target profile replies
+`sync_unavailable`, a pending record that drifted from the staged join replies
+`wrong_sign_in_set`, an unreadable bookmark model replies
+`bookmark_sets_unavailable`, and a target still holding local bookmarks
+replies `bookmark_choice_required` — each retryable, none completion. Workspace listing
 (`loadWorkspaces`) asks the engine for the principal's workspace rows
 (`GET /api/magician/v2/browser-sync/join-workspaces`) and fails closed until
 the engine serves them.
