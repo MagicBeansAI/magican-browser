@@ -174,6 +174,10 @@ window's Composer document. Each sample verifies the same live Workspace
 grant, tab and document. The cue remains a visual Stage lesson and has no
 route to the global HUD, Wheel grant or Tape.
 
+A Wheel peer's name and driver color follow the admitted tab snapshot.
+A handoff involving a peer never paints the local cursor with the peer's
+color. Peer pointer positions require their own verified document source.
+
 A fresh Workspace sign-in set uses its authenticated roster's sync profile ID
 only after the new window grant verifies the current Workspace generation,
 sign-in set and this Mac's membership. Older engines that omit the roster ID
