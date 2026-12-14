@@ -21,6 +21,7 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
 #include "chrome/browser/ui/browser_window.h"
@@ -93,6 +94,11 @@ bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
          !url.has_password() &&
          frame.GetLastCommittedOrigin().IsSameOriginWith(url);
 }
+
+bool IsOverviewPresentationFrame(content::RenderFrameHost& frame) {
+  return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
+         purposes::IsOwnedOverviewDocument(frame);
+}
 #endif
 
 std::optional<SettingsSurface> GetDocumentSurface(
@@ -108,6 +114,9 @@ std::optional<SettingsSurface> GetDocumentSurface(
     return startup::GetWorkspaceMenu(frame)
                ? std::make_optional(SettingsSurface::kWorkspaceMenu)
                : std::nullopt;
+  }
+  if (IsOverviewPresentationFrame(frame)) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
   }
   if (composer::IsLoomConversationHost(frame)) {
     return SettingsSurface::kLoomConversation;
@@ -367,7 +376,16 @@ class ServerSettingsDocument final
     }
     const auto source = GetDocumentSurface(render_frame_host());
     if (command == "workspaceIdentity" && args->empty()) {
-      std::move(finish).Run(ReadPackagedWorkspaceIdentity(render_frame_host()));
+      auto& frame = render_frame_host();
+      if (IsOverviewPresentationFrame(frame)) {
+        std::move(finish).Run(base::DictValue()
+                                  .Set("ok", true)
+                                  .Set("required", true)
+                                  .Set("bound", false)
+                                  .Set("nativeView", "tab-overview"));
+      } else {
+        std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
+      }
       return;
     }
     if (source == SettingsSurface::kWorkspaceIdentityOnly) {
