@@ -69,7 +69,8 @@ class WheelStripView::WheelRow : public views::View {
     // The hue changes once, halfway (design-language.html, "Wheel who ·
     // control · premium"): the whole row flips with the knob's own halfway
     // flip instead of a wipe sweeping the strip.
-    const WheelDriver shown = progress_ >= 0.5 ? incoming_ : outgoing_;
+    const WheelDriver shown =
+        ShownHandoverHue(progress_, incoming_, outgoing_);
     canvas->FillRect(GetMirroredRect(gfx::Rect(0, 0, width(), height())),
                      colors->GetColor(DriverBackgroundColorId(shown)));
   }
@@ -470,10 +471,12 @@ void WheelStripView::SetDecision(const WheelStripDecision& decision) {
     return;
   }
   if (previous != current) {
+    // Capture the exact hue the row is showing now, at the raw halfway the
+    // paint itself uses.
     const WheelDriver visible_driver =
-        outgoing_driver_ &&
-                motion::EaseSettle(handover_.GetCurrentValue()) < 0.5
-            ? *outgoing_driver_
+        outgoing_driver_
+            ? ShownHandoverHue(handover_.GetCurrentValue(), previous,
+                               *outgoing_driver_)
             : previous;
     handover_.Stop();
     if (visible_driver == current) {

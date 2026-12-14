@@ -17,6 +17,16 @@ namespace magican::wheel {
 
 enum class WheelDriver { kYou, kMagican, kNeedsYou };
 
+// The hue a surface shows during a handoff (design-language.html, "Wheel
+// who · control · premium"): the running handover's incoming driver once
+// its raw progress passes halfway, else the hue the surface showed before
+// it. Raw progress on purpose — an eased threshold would flip a surface at
+// a different instant than the knob.
+inline WheelDriver ShownHandoverHue(double raw_progress, WheelDriver incoming,
+                                    WheelDriver pre_handoff) {
+  return raw_progress >= 0.5 ? incoming : pre_handoff;
+}
+
 // The purpose a Magican tab row names instead of its driver
 // (tabs-two-kinds.html, "Which tab is whose"): a Teach stage tab or a
 // Thread's reference tab. Do and Loose tabs have none.
