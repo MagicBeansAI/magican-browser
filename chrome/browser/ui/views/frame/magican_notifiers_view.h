@@ -37,6 +37,10 @@ class RenderFrameHost;
 class WebContents;
 }  // namespace content
 
+namespace magican::startup {
+class WorkspaceWindowSession;
+}  // namespace magican::startup
+
 namespace magican {
 
 void MaybeAddNotifiersNavigationThrottle(
@@ -87,13 +91,15 @@ class MagicanNotifiersView : public views::WebView,
                    uint32_t revision,
                    std::string_view path);
   bool CanBind(const content::RenderFrameHost& frame) const;
-  void SetRunsAttentionCallback(base::RepeatingCallback<void(bool)> callback);
-  enum class RunsAttentionSource { kProfile, kVerifiedWorkspace };
+  using RunsAttentionCallback =
+      base::RepeatingCallback<void(bool,
+                                   const startup::WorkspaceWindowSession*)>;
+  void SetRunsAttentionCallback(RunsAttentionCallback callback);
   bool SetRunsAttention(
       const content::RenderFrameHost& frame,
       uint32_t revision,
       bool active,
-      RunsAttentionSource source = RunsAttentionSource::kProfile);
+      const startup::WorkspaceWindowSession* workspace_session = nullptr);
   bool profile_publishers_allowed() const {
     return profile_publishers_allowed_ && !startup_publishers_suspended_;
   }
@@ -160,7 +166,7 @@ class MagicanNotifiersView : public views::WebView,
   base::RepeatingCallback<bool()> open_page_info_;
   base::RepeatingCallback<content::WebContents*()> page_context_source_;
   base::RepeatingCallback<bool(const GURL&)> open_app_path_;
-  base::RepeatingCallback<void(bool)> runs_attention_;
+  RunsAttentionCallback runs_attention_;
   base::RepeatingClosureList geometry_observers_;
   base::RepeatingCallbackList<void(mojom::NotifiersCommand, int, uint32_t,
                                    const std::string&)>

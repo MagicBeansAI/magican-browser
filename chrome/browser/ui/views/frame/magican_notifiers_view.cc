@@ -369,10 +369,9 @@ class NotifiersDocument
       return;
     }
 #if BUILDFLAG(IS_MAC)
-    if (CurrentWorkspaceRunsSnapshot(revision)) {
-      view_->SetRunsAttention(
-          render_frame_host(), revision, active,
-          MagicanNotifiersView::RunsAttentionSource::kVerifiedWorkspace);
+    if (auto session = CurrentWorkspaceRunsSnapshot(revision)) {
+      view_->SetRunsAttention(render_frame_host(), revision, active,
+                              session.get());
     }
 #endif
   }
@@ -847,14 +846,13 @@ class NotifiersDocument
 
   void ClearWorkspaceRunsAttention() {
     workspace_runs_pending_items_.clear();
-    workspace_runs_attention_session_.reset();
+    auto session = std::move(workspace_runs_attention_session_);
     workspace_runs_attention_timer_.Stop();
     const auto revision =
         std::exchange(workspace_runs_attention_revision_, std::nullopt);
-    if (view_ && revision) {
-      view_->SetRunsAttention(
-          render_frame_host(), *revision, false,
-          MagicanNotifiersView::RunsAttentionSource::kVerifiedWorkspace);
+    if (view_ && revision && session) {
+      view_->SetRunsAttention(render_frame_host(), *revision, false,
+                              session.get());
     }
   }
 #endif
@@ -1332,7 +1330,7 @@ bool MagicanNotifiersView::CanBind(
 }
 
 void MagicanNotifiersView::SetRunsAttentionCallback(
-    base::RepeatingCallback<void(bool)> callback) {
+    RunsAttentionCallback callback) {
   runs_attention_ = std::move(callback);
 }
 
@@ -1340,14 +1338,14 @@ bool MagicanNotifiersView::SetRunsAttention(
     const content::RenderFrameHost& frame,
     uint32_t revision,
     bool active,
-    RunsAttentionSource source) {
-  const bool profile_source = source == RunsAttentionSource::kProfile;
+    const startup::WorkspaceWindowSession* workspace_session) {
+  const bool profile_source = !workspace_session;
   if (!runs_attention_ || revision != revision_ || !CanBind(frame) ||
       profile_source != profile_publishers_allowed() || presentation_ ||
       bounds().IsEmpty()) {
     return false;
   }
-  runs_attention_.Run(active);
+  runs_attention_.Run(active, workspace_session);
   return true;
 }
 
@@ -1449,7 +1447,7 @@ void MagicanNotifiersView::ResetHitRegions() {
   sheet_backdrop_ = false;
   SetVisible(false);
   if (runs_attention_) {
-    runs_attention_.Run(false);
+    runs_attention_.Run(false, nullptr);
   }
   geometry_observers_.Notify();
 }

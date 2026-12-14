@@ -116,9 +116,11 @@ bool ComposerBarView::SendFocus(mojom::ComposerFocusReason reason) {
   return true;
 }
 
-void ComposerBarView::SetRunsAttention(bool active) {
+void ComposerBarView::SetRunsAttention(
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session) {
   if (auto* contents = web_contents()) {
-    composer::SetFloorRunsAttention(*contents, active);
+    composer::SetFloorRunsAttention(*contents, active, workspace_session);
   }
 }
 

@@ -1334,9 +1334,10 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
             GetProfile(), profile_publishers_allowed));
 #if BUILDFLAG(IS_MAC)
     notifiers_->SetRunsAttentionCallback(base::BindRepeating(
-        [](base::WeakPtr<BrowserView> view, bool active) {
+        [](base::WeakPtr<BrowserView> view, bool active,
+           const magican::startup::WorkspaceWindowSession* workspace_session) {
           if (view && view->composer_bar_ && view->composer_ready_) {
-            view->composer_bar_->SetRunsAttention(active);
+            view->composer_bar_->SetRunsAttention(active, workspace_session);
           }
         },
         weak_ptr_factory_.GetWeakPtr()));
