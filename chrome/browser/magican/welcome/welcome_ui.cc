@@ -115,7 +115,9 @@ std::optional<base::DictValue> FetchJoinApproval(
     if (!IsJoinApprovalId(request_id)) {
       return std::nullopt;
     }
-    outbound.method = "GET";
+    // The POST redeems an exact, committed Allow before Welcome proceeds.
+    // A pending or denied request does not change the pairing.
+    outbound.method = "POST";
     outbound.url =
         origin.Resolve(std::string(kJoinApprovalPath) + "/" + request_id)
             .spec();
