@@ -7,20 +7,28 @@
 #include <optional>
 #include <utility>
 
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/bind_post_task.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/common/automation_link.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/everyday_magic/em_page.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
 #include "chrome/browser/magican/everyday_magic/em_url.h"
+#include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
+#include "chrome/browser/magican/everyday_magic/tab_audio_capture_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
@@ -36,6 +44,12 @@
 
 namespace magican::em {
 namespace {
+
+bool PersonalCaptureWindow(const BrowserWindowInterface* window) {
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  // A bound or restoring workspace must not use the Personal broker.
+  return init && !init->RequiresMagicanWorkspaceSession();
+}
 
 std::string DocumentKey(const content::RenderFrameHost* frame) {
   if (!frame) {
@@ -208,19 +222,14 @@ EmTabHelper::EmTabHelper(tabs::TabInterface& tab)
       &EmTabHelper::OnDidInsert, base::Unretained(this)));
   no_ai_subscription_ = ObserveNoAiTabChanges(base::BindRepeating(
       &EmTabHelper::OnNoAiTabChanged, base::Unretained(this)));
-  if (profile_) {
-    service_ = EmProfileService::Get(profile_);
-  }
-  if (service_) {
-    capture_subscription_ = service_->AddListener(base::BindRepeating(
-        &EmTabHelper::Recheck, base::Unretained(this)));
-  }
   BindWindow();
   tick_.Start(FROM_HERE, base::Seconds(1), this, &EmTabHelper::OnTick);
   Recheck();
 }
 
 EmTabHelper::~EmTabHelper() {
+  StopTabAudioCapture();
+  capture_subscription_ = {};
   Unwatch();
   Revoke("tab_closed");
 }
@@ -230,6 +239,7 @@ void EmTabHelper::WillDiscardContents(tabs::TabInterface* tab,
                                       content::WebContents* new_contents) {
   (void)tab;
   (void)old_contents;
+  StopTabAudioCaptureForLifecycle();
   // The replacement document's commit was not observed here.
   ClearNetworkEvidence();
   Revoke("discarded");
@@ -259,6 +269,7 @@ void EmTabHelper::OnWillDetach(tabs::TabInterface* tab,
                                tabs::TabInterface::DetachReason reason) {
   (void)tab;
   (void)reason;
+  StopTabAudioCaptureForLifecycle();
   RetireForeground();
   window_active_subscription_ = {};
   window_inactive_subscription_ = {};
@@ -309,9 +320,66 @@ void EmTabHelper::RetireForeground() {
   ResetDetectors();
 }
 
+bool EmTabHelper::UpdateCaptureService() {
+  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  if (window && service_ && service_->OwnsWindow(*window)) {
+    return false;
+  }
+
+  scoped_refptr<EmProfileService> workspace_service;
+  EmProfileService* next = nullptr;
+  if (PersonalCaptureWindow(window)) {
+    next = EmProfileService::Get(profile_);
+#if BUILDFLAG(IS_MAC)
+  } else if (window) {
+    workspace_service = EmProfileService::GetForWorkspace(profile_, *window);
+    next = workspace_service.get();
+#endif
+  }
+  if (next == service_.get()) {
+    return false;
+  }
+
+  // Retire queued and rendered state with the old broker before dropping the
+  // last reference to it. The new broker starts without a page identity.
+  capture_subscription_ = {};
+  RetireForeground();
+  if (has_identity_) {
+    Revoke("scope_change");
+  }
+  service_ = next;
+  workspace_service_ = std::move(workspace_service);
+  if (service_) {
+    auto update = base::BindRepeating(
+        [](base::WeakPtr<EmTabHelper> helper) {
+          if (helper) {
+            helper->Recheck();
+          }
+          if (helper) {
+            helper->listening_observers_.Notify();
+          }
+        },
+        weak_factory_.GetWeakPtr());
+    // A settings update can withdraw a workspace grant. Release its broker
+    // after the notification returns, so the publisher remains alive.
+    if (workspace_service_) {
+      update = base::BindPostTaskToCurrentDefault(std::move(update));
+    }
+    capture_subscription_ = service_->AddListener(std::move(update));
+  }
+  return true;
+}
+
 void EmTabHelper::Recheck() {
   WatchFrame();
+  UpdateCaptureService();
   if (IsListeningPaused() || IsListeningStopped()) {
+    if (!service_ || !service_->CaptureEnabled() ||
+        ExcludePage(FactsFor(web_contents(), profile_,
+                             NetworkEvidenceCurrent()),
+                    service_->CurrentDenylist()) != Exclusion::kNone) {
+      StopTabAudioCaptureForLifecycle();
+    }
     Disarm();
     return;
   }
@@ -320,6 +388,7 @@ void EmTabHelper::Recheck() {
     // tab id so a settings re-read does not mint a new document. A missing
     // service has nothing left to pin. A settings read in flight, and a
     // stream that is still connecting, are not definite off: dwell stays.
+    StopTabAudioCaptureForLifecycle();
     Disarm();
     if (!service_) {
       ClearIdentity();
@@ -334,6 +403,7 @@ void EmTabHelper::Recheck() {
       FactsFor(web_contents(), profile_, network_public),
       service_->CurrentDenylist());
   if (exclusion != Exclusion::kNone) {
+    StopTabAudioCaptureForLifecycle();
     if (has_identity_) {
       Revoke("excluded");
     } else {
@@ -381,6 +451,10 @@ void EmTabHelper::Recheck() {
 }
 
 void EmTabHelper::OnTick() {
+  // Restored windows can acquire their grant after the tab is attached.
+  if (UpdateCaptureService()) {
+    Recheck();
+  }
   const base::TimeTicks now = base::TimeTicks::Now();
   const bool recent_input =
       !last_input_.is_null() && now - last_input_ <= kRecentInput;
@@ -660,33 +734,167 @@ void EmTabHelper::Revoke(const char* reason) {
 }
 
 bool EmTabHelper::IsListening() const {
-  return AcceptingReports();
+  return AcceptingReports() || (tab_audio_ && tab_audio_->IsActive());
+}
+
+EmProfileService* EmTabHelper::capture_service() const {
+  const auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  return window && service_ && service_->OwnsWindow(*window)
+             ? service_.get()
+             : nullptr;
+}
+
+bool EmTabHelper::CanStartTabAudioCapture() const {
+  content::WebContents* contents = web_contents();
+  auto* owner = capture_service();
+  return contents && !contents->GetController().GetPendingEntry() && owner &&
+         !IsTabAudioCapturing() &&
+         base::FeatureList::IsEnabled(chrome::features::kMagicanEverydayMagic) &&
+         everyday_magic::IsEnabled(profile_) && service_ &&
+         service_->CaptureEnabled() &&
+         ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                     service_->CurrentDenylist()) == Exclusion::kNone;
+}
+
+bool EmTabHelper::StartTabAudioCapture() {
+  if (!CanStartTabAudioCapture()) {
+    return false;
+  }
+  content::WebContents* contents = web_contents();
+  auto* owner = capture_service();
+  auto session = TabAudioCaptureSession::Create();
+  base::WeakPtr<EmTabHelper> weak_self = weak_factory_.GetWeakPtr();
+  if (!session->Start(
+          contents, owner,
+          base::BindRepeating(
+              [](base::WeakPtr<EmTabHelper> self,
+                 TabAudioCaptureSession::State) {
+                if (self) {
+                  self->listening_observers_.Notify();
+                }
+              },
+              weak_self))) {
+    return false;
+  }
+  paused_document_ = {};
+  stopped_document_ = {};
+  tab_audio_ = std::move(session);
+  listening_observers_.Notify();
+  return true;
+}
+
+void EmTabHelper::StopTabAudioCapture() {
+  if (!tab_audio_) {
+    return;
+  }
+  tab_audio_->Stop();
+  tab_audio_.reset();
+  listening_observers_.Notify();
+}
+
+void EmTabHelper::StopTabAudioCaptureForLifecycle() {
+  if (!tab_audio_) {
+    return;
+  }
+  tab_audio_->Stop();
+  tab_audio_.reset();
+}
+
+bool EmTabHelper::IsTabAudioCapturing() const {
+  return tab_audio_ && tab_audio_->IsActive();
+}
+
+bool EmTabHelper::CanControlBackgroundTabAudio() const {
+  auto* contents = web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  return IsControllableBackgroundCapture(
+      IsTabAudioCapturing(),
+      frame != nullptr);
+}
+
+bool EmTabHelper::IsRecording() const {
+  return AcceptingReports() ||
+         (tab_audio_ && tab_audio_->IsActive() && !tab_audio_->IsPaused());
+}
+
+bool EmTabHelper::ControlBackgroundTabAudio(
+    bool stop,
+    const content::WeakDocumentPtr& expected_document) {
+  auto* contents = web_contents();
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!tab_audio_ || !frame ||
+      expected_document.AsRenderFrameHostIfValid() != frame) {
+    return false;
+  }
+  if (stop) {
+    StopTabAudioCapture();
+    stopped_document_ = frame->GetWeakDocumentPtr();
+    paused_document_ = {};
+    RetireForeground();
+    Revoke("excluded");
+    listening_observers_.Notify();
+    return true;
+  }
+  if (!IsListeningPaused() || !tab_audio_->IsPaused()) {
+    return false;
+  }
+  if (!service_ || !service_->CaptureEnabled() ||
+      ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
+                  service_->CurrentDenylist()) != Exclusion::kNone) {
+    StopTabAudioCapture();
+  } else {
+    tab_audio_->Resume();
+  }
+  paused_document_ = {};
+  listening_observers_.Notify();
+  return true;
 }
 
 void EmTabHelper::PauseListening() {
   if (!IsListening()) {
     return;
   }
-  paused_document_ =
-      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  if (tab_audio_) {
+    tab_audio_->Pause();
+  }
+  if (auto* frame = web_contents() ? web_contents()->GetPrimaryMainFrame()
+                                   : nullptr) {
+    paused_document_ = frame->GetWeakDocumentPtr();
+  }
   RetireForeground();
+  listening_observers_.Notify();
 }
 
 void EmTabHelper::ResumeListening() {
-  if (InActivePane() && IsListeningPaused() && service_ &&
-      service_->CaptureEnabled()) {
+  if (!InActivePane() || !IsListeningPaused()) {
+    return;
+  }
+  if (tab_audio_ && tab_audio_->IsPaused()) {
+    if (!service_ || !service_->CaptureEnabled() ||
+        ExcludePage(FactsFor(web_contents(), profile_,
+                             NetworkEvidenceCurrent()),
+                    service_->CurrentDenylist()) != Exclusion::kNone) {
+      StopTabAudioCapture();
+    } else {
+      tab_audio_->Resume();
+    }
+  }
+  if (service_ && service_->CaptureEnabled()) {
     paused_document_ = {};
     Recheck();
-    listening_observers_.Notify();
   }
+  listening_observers_.Notify();
 }
 
 void EmTabHelper::StopListening() {
   if (!InActivePane() || (!IsListening() && !IsListeningPaused())) {
     return;
   }
-  stopped_document_ =
-      web_contents()->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  StopTabAudioCapture();
+  if (auto* frame = web_contents() ? web_contents()->GetPrimaryMainFrame()
+                                   : nullptr) {
+    stopped_document_ = frame->GetWeakDocumentPtr();
+  }
   paused_document_ = {};
   RetireForeground();
   // The user excluded this document. Reject delayed results and drop work
@@ -696,13 +904,18 @@ void EmTabHelper::StopListening() {
 }
 
 TabCaptureState EmTabHelper::CaptureState(bool active_tab) const {
+  if (!capture_service()) {
+    return TabCaptureState::kStopped;
+  }
   return DeriveTabCaptureState(IsListening(), IsListeningPaused(), active_tab);
 }
 
 bool EmTabHelper::IsListeningPaused() const {
   auto* paused = paused_document_.AsRenderFrameHostIfValid();
-  return paused && web_contents() &&
-         paused == web_contents()->GetPrimaryMainFrame();
+  const bool document_paused =
+      paused && web_contents() &&
+      paused == web_contents()->GetPrimaryMainFrame();
+  return document_paused || (tab_audio_ && tab_audio_->IsPaused());
 }
 
 bool EmTabHelper::IsListeningStopped() const {
@@ -838,6 +1051,7 @@ void EmTabHelper::DidFinishNavigation(
     // A proxy peer, a missing chain, an error page, and a back-forward
     // cache restore do not arm. The flag and the document identity are set
     // together.
+    StopTabAudioCaptureForLifecycle();
     ClearNetworkEvidence();
     content::RenderFrameHost* committed =
         navigation_handle->GetRenderFrameHost();
@@ -863,6 +1077,7 @@ void EmTabHelper::RenderFrameHostStateChanged(
   (void)old_state;
   if (new_state == content::RenderFrameHost::LifecycleState::kInBackForwardCache &&
       host->IsInPrimaryMainFrame()) {
+    StopTabAudioCaptureForLifecycle();
     ClearNetworkEvidence();
     Revoke("discarded");
   }
@@ -871,11 +1086,13 @@ void EmTabHelper::RenderFrameHostStateChanged(
 void EmTabHelper::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
   (void)status;
+  StopTabAudioCaptureForLifecycle();
   ClearNetworkEvidence();
   Revoke("discarded");
 }
 
 void EmTabHelper::WebContentsDestroyed() {
+  StopTabAudioCaptureForLifecycle();
   Revoke("tab_closed");
 }
 
@@ -1061,7 +1278,8 @@ bool EmTabHelper::InActivePane() const {
     return false;
   }
   const BrowserWindowInterface* window = tab_->GetBrowserWindowInterface();
-  return window && window->IsActive();
+  return window && window->IsActive() && service_ &&
+         service_->OwnsWindow(*window);
 }
 
 bool EmTabHelper::PageStillEligible(int generation,

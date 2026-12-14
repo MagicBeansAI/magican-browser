@@ -4,9 +4,13 @@
 
 #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 
+#include <stdint.h>
+
+#include <algorithm>
 #include <optional>
 #include <string>
 
+#include "base/feature_list.h"
 #include "base/functional/callback_helpers.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
@@ -61,6 +65,7 @@
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
 #include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "chrome/common/buildflags.h"
+#include "chrome/common/magican_features.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/grit/theme_resources.h"
 #include "components/contextual_tasks/public/features.h"
@@ -392,6 +397,9 @@ TabView::TabView(TabCollectionNode* collection_node)
       AddChildView(std::make_unique<magican::wheel::WheelChipView>());
   // The halo pauses while this tab's window is occluded.
   wheel_chip_->SetTab(tab);
+  // A tab that arrives Done (attach, restore) paints it settled.
+  wheel_chip_->SetFinished(tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                           /*animate=*/false);
 
   if (orientation_ == TabStripOrientation::kVertical) {
     foreign_automation_label_ = AddChildView(std::make_unique<views::Label>(
@@ -455,12 +463,21 @@ TabView::TabView(TabCollectionNode* collection_node)
           &TabView::OnTabStateChanged, base::Unretained(this)));
   magican_tab_changed_ =
       tab->RegisterMagicanOwnershipChanged(base::BindRepeating(
-          [](TabView* view) {
+          [](TabView* view, tabs::TabInterface* tab) {
             view->UpdateAccessibleName();
             view->PreferredSizeChanged();
+            // A finish seen here plays the Run finished draw at the saved
+            // level.
+            PushWheelMotionLevel(view->wheel_chip_,
+                                 tab->GetBrowserWindowInterface());
+            view->wheel_chip_->SetFinished(
+                tab->IsMagicanOwned() && tab->IsMagicanTabFinished(),
+                /*animate=*/true);
             view->SchedulePaint();
           },
-          base::Unretained(this)));
+          // Unretained: the tab runs this callback, and this view owns the
+          // subscription.
+          base::Unretained(this), base::Unretained(tab)));
   tab_data_observer_ = std::make_unique<tabs::TabDataObserver>(tab);
   tab_data_changed_subscription_ =
       tab_data_observer_->RegisterTabDataChangedCallback(base::BindRepeating(
@@ -598,10 +615,21 @@ SkPath TabView::GetPath() const {
 void TabView::Layout(PassKey) {
   LayoutSuperclass<views::View>(this);
   alert_indicator_->UpdateAlertIndicatorAnimation();
+  uint8_t title_alpha = 255;
   if (orientation_ == TabStripOrientation::kHorizontal) {
     icon_->ResizeDiscardIndicatorRadiusForWidth(
         width() - 2 * tab_styling()->tab_style()->GetBottomExtensionWidth());
+  } else if (base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom) &&
+             !tab_styling()->UsesTerminalLook()) {
+    // Use the laid-out label width throughout the rail animation. The close
+    // button can keep the label narrow even when the row itself is wide.
+    constexpr int kFadeStartWidth = 10;
+    constexpr int kFadeWidth = 24;
+    const int reveal =
+        std::clamp(title_->width() - kFadeStartWidth, 0, kFadeWidth);
+    title_alpha = static_cast<uint8_t>(255 * reveal / kFadeWidth);
   }
+  title_->SetVerticalRailTextAlpha(title_alpha);
 }
 
 bool TabView::OnKeyPressed(const ui::KeyEvent& event) {

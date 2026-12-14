@@ -10,12 +10,11 @@
 namespace magican {
 
 inline constexpr std::string_view kMagicanSidePanelPath = "/side-panel";
-inline constexpr std::string_view kMagicanThreadPath = "/thread";
 
-// The panel document is /thread when thread binding is enabled.
-inline constexpr std::string_view MagicanPanelDocumentPath(
-    bool thread_binding_enabled) {
-  return thread_binding_enabled ? kMagicanThreadPath : kMagicanSidePanelPath;
+// The native Thread document host is retired; the panel always loads the
+// tool document, and the Composer floor owns chat.
+inline constexpr std::string_view MagicanPanelDocumentPath() {
+  return kMagicanSidePanelPath;
 }
 
 }  // namespace magican

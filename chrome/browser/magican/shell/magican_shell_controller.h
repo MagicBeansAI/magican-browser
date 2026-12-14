@@ -27,7 +27,12 @@
 #include "chrome/browser/status_icons/status_icon_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
+
+namespace content {
+class WebContents;
+}
 
 class Profile;
 class ProfileManager;
@@ -43,6 +48,10 @@ class LinuxTray;
 #endif
 
 #if BUILDFLAG(IS_MAC)
+namespace magican::helpers {
+enum class DesktopOrbTool;
+}  // namespace magican::helpers
+
 namespace magican::runtime {
 enum class LifecycleCommand;
 }  // namespace magican::runtime
@@ -53,6 +62,7 @@ namespace magican::shell {
 class DrawOverlayAcquisition;
 class DrawTutorEngine;
 class DrawTutorSession;
+struct LessonStepTarget;
 class HudSession;
 class HudWindowAcquisition;
 class MagicanAttentionWindow;
@@ -89,8 +99,12 @@ class MagicanShellController : public ProfileManagerObserver,
   // false when refused or when the shell has no profile. UI thread only.
   bool OpenAppPath(std::string_view path);
   bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+  bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
   bool CanOpenNotchRuns(const Profile* launch_profile) const;
   void AddComposerShortcutMapping(base::DictValue& mapping) const;
+  void AddVoiceChordMapping(base::DictValue& mapping) const;
 
   // A magican:// `link` to /attention or /approvals (its UI path `path`) from
   // Launch Services. Opens it now when the shell has its profile; during
@@ -162,11 +176,20 @@ class MagicanShellController : public ProfileManagerObserver,
   // StatusIconMenuModel::Delegate:
   void ExecuteCommand(int command_id, int event_flags) override;
 
+  // Lesson-step ingress for the engine lesson stream: captures the exact
+  // producer tab and live primary document before drawing the step and
+  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  bool PresentLessonStep(content::WebContents* producer,
+                         LessonStepTarget step);
+
  private:
   class HotkeyRegistrar;
 #if BUILDFLAG(IS_MAC)
   void ApplySavedComposerShortcut(std::optional<ui::Accelerator> accelerator,
                                   bool recording);
+  void ApplySavedVoiceChords(std::optional<ui::Accelerator> voice_note,
+                             std::optional<ui::Accelerator> live_ptt);
+  void OnVoiceNoteChord();
 #endif
 
   // Pins `profile` (the first regular profile, as C2 pins its automation
@@ -276,6 +299,7 @@ class MagicanShellController : public ProfileManagerObserver,
   // Opens `url` in a new foreground tab of the shell's profile,
   // browser-initiated so a magican:// alias resolves to the UI origin.
   void OpenInTab(const GURL& url);
+  void SyncLessonTapeScope(const std::optional<LessonStepTarget>& step);
 
   raw_ptr<Profile> profile_ = nullptr;
   std::unique_ptr<ScopedProfileKeepAlive> profile_keep_alive_;
@@ -288,10 +312,15 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<DrawOverlayAcquisition> draw_window_;
   std::unique_ptr<DrawTutorEngine> draw_engine_;
   std::unique_ptr<DrawTutorSession> draw_tutor_;
+  int lesson_producer_tab_ = 0;
+  content::WeakDocumentPtr lesson_producer_document_;
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;
   std::unique_ptr<MagicanQuickBox> quick_box_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<MagicanQuickBox> orb_quick_automate_box_;
+#endif
   // Created on the first attention request.
   std::unique_ptr<MagicanAttentionWindow> attention_window_;
   std::unique_ptr<MagicanAttentionWindow> live_work_window_;
@@ -368,6 +397,10 @@ class MagicanShellController : public ProfileManagerObserver,
 
   PrefChangeRegistrar profile_pref_registrar_;
   std::unique_ptr<HotkeyRegistrar> hotkey_registrar_;
+  std::unique_ptr<HotkeyRegistrar> voice_note_registrar_;
+  ui::Accelerator voice_note_chord_;
+  bool voice_note_dictating_ = false;
+  bool voice_note_conflict_ = false;
 
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
       profile_manager_observation_{this};
@@ -386,10 +419,14 @@ class MagicanShellController : public ProfileManagerObserver,
 bool OpenAppPath(std::string_view path);
 // Signed Orb requests only. Opens the existing notch drawer in its own window.
 bool OpenLiveWork(std::string_view item_id);
+#if BUILDFLAG(IS_MAC)
+bool OpenOrbTool(helpers::DesktopOrbTool tool);
+#endif
 // The browser menu can address only the running shell's own regular profile.
 bool CanOpenNotchRuns(const Profile* launch_profile);
 bool OpenNotchRuns(const Profile* launch_profile);
 void AddComposerShortcutMapping(base::DictValue& mapping);
+void AddVoiceChordMapping(base::DictValue& mapping);
 
 // MagicanShellController::SetPendingApprovalCount() on the shell, for X2's
 // helper, which forwards the notify overlay's set_pending_approval_count.

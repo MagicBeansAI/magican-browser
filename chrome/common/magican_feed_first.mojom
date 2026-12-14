@@ -90,6 +90,13 @@ interface MagicanFeedFirst {
   // user gesture. The renderer supplies no URL or browser command.
   FocusAddressBar() => (bool focused);
 
+  // AU1.shell.F7: the packaged page's "Start in the bar" request asks this
+  // window's floor Composer bar to take focus. True only when the bar is
+  // drawn and took focus; the page falls back to its own composer on false.
+  // The browser admits the page, not the payload: the page context is a lane
+  // hint only, never a draft or a destination.
+  FocusComposerBar() => (bool focused);
+
   // Keep signed-out browsing on this welcome tab and focus its address
   // field. A spare blank tab, new-tab page, or extra welcome tab may close.
   // A tab that already shows another page stays open, and then nothing
@@ -99,4 +106,13 @@ interface MagicanFeedFirst {
   // Return to the signed-out stage in this same welcome tab. No navigation.
   // The page shows the stage again even when this returns false.
   ReturnToWelcomeStage() => (bool returned);
+
+  // A separate enqueue so an ordinary or pre-sign-in request cannot gain a
+  // Dev project. The browser consumes activation in the current Feed.
+  [Sync]
+  QueueEnqueueDev(string text,
+                  string project_id,
+                  string authority,
+                  string principal,
+                  string workspace) => (bool accepted);
 };

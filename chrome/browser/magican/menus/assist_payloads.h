@@ -78,11 +78,15 @@ enum class ContextMenuRow {
   kMore,
   kSeparator,
   kEverydayMagic,
+  // "Draw": opens the draw overlay. A local loopback open, not an engine
+  // action; like Everyday Magic it does not use the engine rows' admission.
+  kDrawOverlay,
 };
 
 // Top-level Ask, plus the submenu rows for this click. `show_everyday_magic`
 // adds the check last, after a separator when the submenu already has an
-// action. An empty layout is a menu with nothing to show.
+// action. `show_draw_overlay` adds the Draw row before Everyday Magic, the
+// same separator rule. An empty layout is a menu with nothing to show.
 struct ContextMenuLayout {
   bool top_level_ask = false;
   std::vector<ContextMenuRow> submenu;
@@ -90,7 +94,8 @@ struct ContextMenuLayout {
 
 ContextMenuLayout LayoutContextMenu(const content::ContextMenuParams& params,
                                     bool show_everyday_magic,
-                                    bool show_page_drop = false);
+                                    bool show_page_drop = false,
+                                    bool show_draw_overlay = false);
 
 // The body of POST /host/contextual-assist/open for the "Magican" item
 // (contextual_assist_menu.js:120-147). `page_context` is the clicked frame's

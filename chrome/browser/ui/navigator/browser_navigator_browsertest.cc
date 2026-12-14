@@ -11,6 +11,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/test_future.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -544,6 +545,95 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, Disposition_NewPopup) {
   EXPECT_EQ(1, params.browser->GetTabStripModel()->count());
 }
 
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       OpenedWindowsRetainSourceWorkspaceIdentity) {
+  auto* profile = browser()->GetProfile();
+  BrowserWindowCreateParams source_params(*profile, /*from_user_gesture=*/true);
+  source_params.should_trigger_session_restore = false;
+  source_params.magican_workspace_restore_hint = "review";
+  source_params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"generation-1"})";
+  auto* source = CreateBrowserWindow(std::move(source_params));
+  ASSERT_TRUE(source);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  auto* opener = source->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(opener);
+  const auto reference =
+      BrowserInitState::From(source)->magican_workspace_restore_identity();
+  ASSERT_TRUE(reference);
+
+  for (auto disposition :
+       {WindowOpenDisposition::kNewWindow, WindowOpenDisposition::kNewPopup}) {
+    // Exercise an opener supplied as contents without a destination browser.
+    NavigateParams params(profile, GURL("about:blank"),
+                          ui::PAGE_TRANSITION_LINK);
+    params.source_contents = opener;
+    params.disposition = disposition;
+    params.window_features.bounds = gfx::Rect(50, 50, 240, 240);
+    params.should_trigger_session_restore = true;
+    Navigate(&params);
+
+    ASSERT_TRUE(params.browser);
+    EXPECT_NE(params.browser, source);
+    auto* state = BrowserInitState::From(params.browser);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(params.browser->GetProfile(), profile);
+    EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+    EXPECT_TRUE(state->RequiresMagicanWorkspaceSession());
+    EXPECT_FALSE(state->magican_workspace());
+    EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+    EXPECT_FALSE(state->create_params().should_trigger_session_restore);
+    if (disposition == WindowOpenDisposition::kNewPopup) {
+      BrowserWindowCreateParams::MagicanWorkspaceBinding binding{
+          .principal = reference->principal,
+          .workspace_id = reference->workspace_id,
+          .sign_in_set_id = reference->sign_in_set_id,
+          .generation = reference->generation};
+      EXPECT_FALSE(state->AdoptRestoredMagicanWorkspace(
+          std::move(binding), base::UnguessableToken::Create()));
+    }
+  }
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       WorkspacePopupOpensTabsInItsOwnWorkspace) {
+  auto* profile = browser()->GetProfile();
+  const int personal_tab_count = browser()->GetTabStripModel()->count();
+  BrowserWindowCreateParams popup_params(BrowserWindowInterface::TYPE_POPUP,
+                                        *profile, /*from_user_gesture=*/true);
+  popup_params.should_trigger_session_restore = false;
+  popup_params.magican_workspace_restore_hint = "review";
+  popup_params.magican_workspace_restore_reference =
+      R"({"principal":"owner","workspace":"review","sign_in_set":"personal","generation":"current"})";
+  auto* popup = CreateBrowserWindow(std::move(popup_params));
+  ASSERT_TRUE(popup);
+  chrome::AddTabAt(popup, GURL("about:blank"), -1, /*foreground=*/true);
+  const auto reference =
+      BrowserInitState::From(popup)->magican_workspace_restore_identity();
+  ASSERT_TRUE(reference);
+
+  const GURL url("chrome://dino/");
+  auto* destination = NavigateHelper(
+      url, popup, WindowOpenDisposition::kNewForegroundTab, true);
+  ASSERT_TRUE(destination);
+  EXPECT_NE(destination, popup);
+  EXPECT_NE(destination, browser());
+  EXPECT_EQ(destination->GetType(), BrowserWindowInterface::TYPE_NORMAL);
+  const auto* state = BrowserInitState::From(destination);
+  ASSERT_TRUE(state);
+  EXPECT_EQ(state->magican_workspace_restore_identity(), reference);
+  EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
+  EXPECT_FALSE(state->create_params().should_trigger_session_restore);
+  EXPECT_EQ(destination,
+            NavigateHelper(GURL("chrome://version/"), popup,
+                           WindowOpenDisposition::kNewForegroundTab, true));
+  EXPECT_EQ(2, destination->GetTabStripModel()->count());
+  EXPECT_EQ(personal_tab_count, browser()->GetTabStripModel()->count());
+  EXPECT_EQ(1, popup->GetTabStripModel()->count());
+}
+#endif
+
 // This test verifies that navigating with WindowOpenDisposition = NEW_POPUP
 // from a (kind of app) Browser results in a new Browser with TYPE_APP_POPUP.
 IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, Disposition_NewPopup_ExtensionId) {
@@ -949,6 +1039,69 @@ IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest, SwitchToTabCorrectWindow) {
             NavigateHelper(url2, browser1, WindowOpenDisposition::kSwitchToTab,
                            false));
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserNavigatorTest,
+                       SwitchToTabRespectsExactWorkspaceIdentity) {
+  auto* profile = browser()->GetProfile();
+  constexpr char kCurrentReference[] =
+      R"({"principal":"owner","workspace":"work","sign_in_set":"personal","generation":"current"})";
+  constexpr char kOldReference[] =
+      R"({"principal":"owner","workspace":"work","sign_in_set":"personal","generation":"old"})";
+
+  const auto create_window = [&](const char* reference) {
+    BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+    params.should_trigger_session_restore = false;
+    params.magican_workspace_restore_hint = "work";
+    params.magican_workspace_restore_reference = reference;
+    return CreateBrowserWindow(std::move(params));
+  };
+  auto* source = create_window(kCurrentReference);
+  ASSERT_TRUE(source);
+  chrome::AddTabAt(source, GURL("about:blank"), -1, /*foreground=*/true);
+  auto* old = create_window(kOldReference);
+  ASSERT_TRUE(old);
+
+  const GURL url("chrome://dino/");
+  NavigateHelper(url, old, WindowOpenDisposition::kNewForegroundTab, true);
+  NavigateParams from_source(source, url, ui::PAGE_TRANSITION_TYPED);
+  from_source.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(nullptr,
+            GetIndexAndBrowserOfMatchingTab(profile, from_source).first);
+  NavigateParams from_personal(browser(), url, ui::PAGE_TRANSITION_TYPED);
+  from_personal.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(nullptr,
+            GetIndexAndBrowserOfMatchingTab(profile, from_personal).first);
+
+  const GURL fallback_url("chrome://version/");
+  auto* source_contents = source->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(source_contents);
+  NavigateParams from_unmatched_opener(profile, fallback_url,
+                                      ui::PAGE_TRANSITION_TYPED);
+  from_unmatched_opener.source_contents = source_contents;
+  from_unmatched_opener.disposition = WindowOpenDisposition::kSwitchToTab;
+  Navigate(&from_unmatched_opener);
+  ASSERT_EQ(from_unmatched_opener.browser, source);
+  ASSERT_TRUE(content::WaitForLoadStop(source_contents));
+  EXPECT_EQ(source_contents->GetLastCommittedURL(), fallback_url);
+  EXPECT_EQ(
+      old->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
+      url);
+
+  auto* sibling = create_window(kCurrentReference);
+  ASSERT_TRUE(sibling);
+  NavigateHelper(url, sibling, WindowOpenDisposition::kNewForegroundTab, true);
+  NavigateParams from_opener(profile, url, ui::PAGE_TRANSITION_TYPED);
+  from_opener.source_contents =
+      source->GetTabStripModel()->GetActiveWebContents();
+  from_opener.disposition = WindowOpenDisposition::kSwitchToTab;
+  EXPECT_EQ(sibling,
+            GetIndexAndBrowserOfMatchingTab(profile, from_opener).first);
+  EXPECT_EQ(sibling,
+            NavigateHelper(url, source, WindowOpenDisposition::kSwitchToTab,
+                           /*wait_for_navigation=*/false));
+}
+#endif
 
 // TODO(crbug.com/40806044): Reactivate the test.
 // This test verifies that "switch to tab" prefers the latest used browser,

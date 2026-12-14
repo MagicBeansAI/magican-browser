@@ -6,6 +6,7 @@
 
 #include <optional>
 
+#include "base/feature_list.h"
 #include "chrome/browser/glic/browser_ui/tab_underline_view.h"
 #include "chrome/browser/magican/wheel/wheel_presentation.h"
 #include "chrome/browser/ui/layout_constants.h"
@@ -17,6 +18,7 @@
 #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
 #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
 #include "chrome/browser/ui/views/tabs/tab_style_views.h"
+#include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -67,6 +69,9 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
 
   const auto* tab = TabView().GetTabInterface();
   const int collapsed_row_width = TabView::CollapsedWidth();
+  const bool group_peek =
+      TabView().collapsed_ &&
+      base::FeatureList::IsEnabled(chrome::features::kMagicanLeftLoom);
   const bool compact_pair_side =
       tab && tab->IsSplit() && width <= collapsed_row_width &&
       !TabView().tab_styling()->UsesTerminalLook();
@@ -108,12 +113,13 @@ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
   int placed_children = 0;
   for (const auto& original_child : tab_children_configs_) {
     auto child = original_child;
-    if (child.view == TabView().icon_ && tab && !tab->GetGroup() &&
-        !TabView().pinned_ &&
+    if (child.view == TabView().icon_ && tab &&
+        (!tab->GetGroup() || group_peek) && !TabView().pinned_ &&
         !TabView().tab_styling()->UsesTerminalLook() &&
         width >= collapsed_row_width &&
         (is_centered || bounds_remaining.width() > icon_track_reservation)) {
-      // An ordinary tab keeps the same icon axis when the strip folds.
+      // A tab keeps its folded icon axis during a peek, also inside a
+      // group. Expanded groups keep their normal indent.
       child.min_width = icon_track_reservation;
       child.padding = 0;
       fixed_track = true;

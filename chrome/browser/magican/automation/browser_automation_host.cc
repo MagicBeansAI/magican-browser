@@ -51,6 +51,7 @@
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
@@ -415,6 +416,12 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
       owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
+      if (SourceOfInput(event) == InputSource::kUser &&
+          (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+        owner_->wheel_controller_->NotifyLessonUserClick(
+            tab_, base::TimeTicks::Now());
+      }
     }
   }
 
@@ -704,6 +711,8 @@ void BrowserAutomationHost::StartWheel() {
                           base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
                           base::Unretained(this)));
+  wheel_controller_->SetLessonClickCallback(base::BindRepeating(
+      &BrowserAutomationHost::RecordLessonClick, base::Unretained(this)));
   wheel::SetWheelStateProvider(wheel_controller_.get());
 }
 
@@ -972,6 +981,39 @@ bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
 }
 
+bool BrowserAutomationHost::IsUserDrivingLane(
+    const std::string& lane,
+    std::string_view execution_id) const {
+  if (!wheel_controller_ || !HasControlConnection() || IsTablessLane(lane)) {
+    return false;
+  }
+  size_t visible_count = 0;
+  std::optional<TabKey> visible;
+  std::optional<TabKey> foreground;
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    if (!IsTabVisible(key)) {
+      continue;
+    }
+    ++visible_count;
+    visible = key;
+    const auto* tab = tabs::TabHandle(key).Get();
+    const auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+    if (window && window->IsActive() && tab->IsActivated()) {
+      if (foreground) {
+        return false;
+      }
+      foreground = key;
+    }
+  }
+
+  // Hidden siblings do not obscure the visible lane. With several visible
+  // targets, only the active pane in the active window can speak for it.
+  const auto target = visible_count == 1 ? visible : foreground;
+  // A generic paused status, sign-in handoff, or pending Resume is not a hold.
+  return target && wheel_controller_->HasUserHold(*target) &&
+         wheel_controller_->CanRequestResume(*target, lane, execution_id);
+}
+
 bool BrowserAutomationHost::AcceptsLaneStatus(const LaneStatus& status) const {
   return !wheel_controller_ || wheel_controller_->AcceptsStatus(status);
 }
@@ -1010,6 +1052,49 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
       "Magican.executionControlRequested",
       ExecutionControlParams(request_id, lane, execution_id, action,
                              from_wheel));
+}
+
+void BrowserAutomationHost::SetLessonTapeScope(
+    int producer_tab,
+    const content::WeakDocumentPtr& producer_document,
+    const std::string& execution_id,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  if (!wheel_controller_) {
+    return;
+  }
+  const auto lane = wheel_controller_->LaneForExecution(execution_id);
+  auto* contents = producer_tab ? ContentsFor(producer_tab) : nullptr;
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!lane || !contents || magican::NoAiTab(contents) ||
+      !registry_.IsOwned(*lane, producer_tab) || !frame ||
+      producer_document.AsRenderFrameHostIfValid() != frame) {
+    wheel_controller_->SetLessonTapeScope(std::nullopt);
+    return;
+  }
+  wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
+      producer_tab, execution_id, lesson_id, tab_revision});
+}
+
+bool BrowserAutomationHost::RecordLessonClick(
+    const wheel::LessonTapeScope& scope,
+    const std::string& lane,
+    const std::string& request_id) {
+  if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
+      !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
+      lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
+      scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
+      scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
+      scope.tab_revision.size() > 256) {
+    return false;
+  }
+  base::DictValue params;
+  params.Set("requestId", request_id);
+  params.Set("lane", lane);
+  params.Set("executionId", scope.execution_id);
+  params.Set("lessonId", scope.lesson_id);
+  params.Set("tabRevision", scope.tab_revision);
+  return SendControlEvent("Magican.lessonClickRecorded", params);
 }
 
 std::optional<TabKey> BrowserAutomationHost::FindWheelHandoffTab(
@@ -1564,7 +1649,41 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
   } else {
     contents = OpenInNewSurface(lane, profile, GURL(url));
   }
-  return TargetFor(contents);
+  auto target = TargetFor(contents);
+  const auto presentation = presentations_.find(lane);
+  const auto stage_window = surfaces_.find(lane);
+  if (target && presentation != presentations_.end() &&
+      presentation->second.surface == SurfaceKind::kOwnWindow &&
+      presentation->second.teach_stage && stage_window != surfaces_.end()) {
+    const auto& teach_stage = *presentation->second.teach_stage;
+    // Only CreateTab can install this marker. BindTab, adoption, popup
+    // discovery and contents replacement never pick up a lesson purpose.
+    purposes::RegisterTeachStageTab(
+        *contents,
+        {tab_groups::TabGroupPurposeKind::kLesson, teach_stage.lesson_id,
+         teach_stage.storage_scope},
+        base::BindRepeating(
+            [](base::WeakPtr<BrowserAutomationHost> host,
+               base::WeakPtr<content::WebContents> created,
+               const std::string& lane, TabKey key, SessionID window,
+               const TeachStagePurpose& purpose) {
+              if (!host || !created || !host->registry_.RunIsOpen(lane) ||
+                  !host->registry_.IsOwned(lane, key)) {
+                return false;
+              }
+              const auto current = host->presentations_.find(lane);
+              const auto* tab = tabs::TabHandle(key).Get();
+              const auto* browser =
+                  tab ? tab->GetBrowserWindowInterface() : nullptr;
+              return current != host->presentations_.end() &&
+                     current->second.teach_stage == purpose && browser &&
+                     browser->GetSessionID() == window &&
+                     tab->GetContents() == created.get();
+            },
+            weak_factory_.GetWeakPtr(), contents->GetWeakPtr(), lane,
+            target->tab, stage_window->second.window, teach_stage));
+  }
+  return target;
 }
 
 BrowserWindowInterface* BrowserAutomationHost::LiveSurfaceWindow(
@@ -1801,6 +1920,9 @@ void BrowserAutomationHost::SetLanePresentation(
   if (presentation.focus) {
     stored.focus = presentation.focus;
   }
+  if (presentation.teach_stage && !stored.teach_stage) {
+    stored.teach_stage = presentation.teach_stage;
+  }
   // A new label renames the group at once; a new surface or focus applies
   // to the next surface the lane makes (contract v1 §4.1).
   if (relabel) {
@@ -1809,7 +1931,15 @@ void BrowserAutomationHost::SetLanePresentation(
 }
 
 void BrowserAutomationHost::EndLanePresentation(const std::string& lane) {
-  presentations_.erase(lane);
+  auto presentation = presentations_.extract(lane);
+  if (!presentation || !presentation.mapped().teach_stage) {
+    return;
+  }
+  for (TabKey key : registry_.OwnedTabs(lane)) {
+    if (auto* contents = ContentsFor(key)) {
+      purposes::RefreshTeachStagePurpose(*contents);
+    }
+  }
 }
 
 std::string BrowserAutomationHost::LabelOf(const std::string& lane) const {
@@ -2189,8 +2319,37 @@ void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
     return;
   }
   const tab_groups::TabGroupId group = *surfaces_[lane].group;
+  const auto source = from->GetWeakPtr();
+  const auto can_move_group = [&source, group](BrowserWindowInterface* target) {
+    if (!source || source->IsDeleteScheduled()) {
+      return false;
+    }
+    auto* strip = source->GetTabStripModel();
+    if (!strip->group_model() ||
+        !strip->group_model()->ContainsTabGroup(group)) {
+      return false;
+    }
+    // A user can add their own tab to the group. Check every document, not
+    // just the lane tab whose rendering probe requested the move.
+    const auto tabs = strip->group_model()->GetTabGroup(group)->ListTabs();
+    for (size_t index = tabs.start(); index < tabs.end(); ++index) {
+      if (!BrowserInitState::CanTransferMagicanAppTab(
+              source.get(), target, *strip->GetWebContentsAt(index))) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!can_move_group(nullptr)) {
+    return;
+  }
   BrowserWindowInterface* to = CreateOwnWindow(profile);
   if (!to) {
+    return;
+  }
+  // Window creation can synchronously restore a Workspace fence.
+  if (!can_move_group(to)) {
+    to->GetWindow()->Close();
     return;
   }
   // The whole group moves, its name and colour with it, as
@@ -2199,7 +2358,7 @@ void BrowserAutomationHost::MoveLaneToOwnWindow(const std::string& lane) {
   {
     base::AutoReset<bool> moving(&moving_lane_surface_, true);
     to->GetTabStripModel()->InsertDetachedTabGroupAt(
-        from->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
+        source->GetTabStripModel()->DetachTabGroupForInsertion(group), 0);
   }
   to->GetWindow()->ShowInactive();
   surfaces_[lane] = {to->GetSessionID(), group, /*in_owner_window=*/false};

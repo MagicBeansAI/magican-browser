@@ -45,9 +45,9 @@ namespace magican::shell {
 
 class HudSession;
 
-// Quick Automate is a borderless browser-owned window in the regular
-// profile's storage partition. On Mac it hosts the packaged Composer with
-// its document-scoped Mojo binding. The fallback hosts /hud.
+// A borderless browser-owned window in the regular profile's storage
+// partition. The default Mac box hosts the packaged Composer. The Orb's
+// Quick Automate box hosts the packaged HUD.
 //
 // The page asks the box to hide by opening kDismissUrl (see
 // ui/unified-ui/src/lib/shell/hudWindow.ts); it detects the box through the
@@ -64,7 +64,10 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   // The page the box hosts.
   static constexpr char kHudUrl[] = "magican://hud";
 
-  explicit MagicanQuickBox(Profile* profile);
+  enum class Surface { kDefault, kQuickAutomate };
+
+  explicit MagicanQuickBox(Profile* profile,
+                           Surface surface = Surface::kDefault);
   MagicanQuickBox(const MagicanQuickBox&) = delete;
   MagicanQuickBox& operator=(const MagicanQuickBox&) = delete;
   ~MagicanQuickBox() override;
@@ -174,6 +177,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
  private:
   FRIEND_TEST_ALL_PREFIXES(ComposerPanelKeyTest, EscapeRepeatStaysNative);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, AcceptsPackagedHudDocument);
+  FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ChoosesDocumentForSurface);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, PinsPackagedComposerDocument);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, CentersAndClampsComposer);
   FRIEND_TEST_ALL_PREFIXES(MagicanQuickBoxTest, ComposerSheetOpensAboveWhenLow);
@@ -187,6 +191,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   bool ShowBox();
   void EnsureWebContents();
   void EnsureWidget();
+  GURL BoxDocumentUrl() const;
   void LoadBoxDocument();
   void PresentComposerIfReady();
   void OnComposerConnected(bool ready);
@@ -251,6 +256,7 @@ class MagicanQuickBox : public content::WebContentsDelegate,
   gfx::Rect ComputeBounds() const;
 
   const raw_ptr<Profile> profile_;
+  const Surface surface_;
   const bool composer_enabled_;
 
   // Declared before `widget_` so the widget goes first.

@@ -19,6 +19,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/notreached.h"
 #include "base/numerics/safe_conversions.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
@@ -223,6 +224,13 @@ void BookmarkStorage::ScheduleSave() {
   metrics::RecordTimeSinceLastScheduledSave(schedule_delta);
   last_scheduled_save_ = base::TimeTicks::Now();
   was_scheduled_save_ever_called_ = true;
+}
+
+void BookmarkStorage::CommitCurrentModel(base::OnceCallback<void(bool)> done) {
+  ScheduleSave();
+  writer_.RegisterOnNextWriteCallbacks(
+      {}, base::BindPostTaskToCurrentDefault(std::move(done)));
+  writer_.DoScheduledWrite();
 }
 
 base::ImportantFileWriter::BackgroundDataProducerCallback

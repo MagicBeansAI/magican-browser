@@ -95,6 +95,30 @@ bool TabModel::IsMagicanTabHandOffShowing() const {
   return magican_handoff_timer_.IsRunning();
 }
 
+bool TabModel::SkipsArrivalRise() const {
+  return skips_arrival_rise_;
+}
+
+void TabModel::SetSkipsArrivalRise(bool skip, base::PassKey<TabStripModel>) {
+  skips_arrival_rise_ = skip;
+}
+
+bool TabModel::AdmitsArrivalRise() const {
+  return admits_arrival_rise_;
+}
+
+void TabModel::SetAdmitsArrivalRise(bool admit, base::PassKey<TabStripModel>) {
+  admits_arrival_rise_ = admit;
+}
+
+bool TabModel::HasEnteredStrip() const {
+  return entered_strip_;
+}
+
+void TabModel::MarkEnteredStrip(base::PassKey<TabStripModel>) {
+  entered_strip_ = true;
+}
+
 void TabModel::MarkMagicanTabFinished(bool finished) {
   if (magican_owned_ && magican_finished_ != finished) {
     magican_finished_ = finished;
@@ -448,6 +472,11 @@ base::CallbackListSubscription TabModel::RegisterGroupChanged(
   return group_changed_callback_list_.Add(std::move(callback));
 }
 
+base::CallbackListSubscription TabModel::RegisterSplitChanged(
+    base::RepeatingClosure callback) {
+  return split_changed_callback_list_.Add(std::move(callback));
+}
+
 base::CallbackListSubscription TabModel::RegisterBlockedStateChanged(
     TabInterface::BlockedStateChangedCallback callback) {
   return blocked_state_changed_callback_list_.Add(std::move(callback));
@@ -503,6 +532,13 @@ bool TabModel::IsSplit() const {
 
 std::optional<split_tabs::SplitTabId> TabModel::GetSplit() const {
   return split_;
+}
+
+void TabModel::SetSplit(std::optional<split_tabs::SplitTabId> split) {
+  if (split_ != split) {
+    split_ = split;
+    split_changed_callback_list_.Notify();
+  }
 }
 
 std::optional<tab_groups::TabGroupId> TabModel::GetGroup() const {
@@ -574,7 +610,7 @@ void TabModel::UpdateProperties() {
   }
   SetPinned(pinned);
   SetGroup(group);
-  set_split(split);
+  SetSplit(split);
 }
 
 TabModel::ScopedTabModalUIImpl::ScopedTabModalUIImpl(TabModel* tab)

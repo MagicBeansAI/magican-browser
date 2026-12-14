@@ -53,6 +53,8 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/views/frame/browser_frame_view.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -327,15 +329,31 @@ bool AvatarToolbarButton::ShowWorkspaceIdentity() const {
   return (state == AvatarToolbarButtonState::kNormal ||
           state == AvatarToolbarButtonState::kShowIdentityName) &&
          MagicanSignInLabel().empty() && !workspace_name_.empty() &&
-         workspace_color_ && workspace_current_ &&
-         workspace_current_.Run();
+         GetCurrentWorkspaceColor().has_value();
+}
+
+std::optional<SkColor> AvatarToolbarButton::GetCurrentWorkspaceColor() const {
+  if (!workspace_current_ || !workspace_current_.Run()) {
+    return std::nullopt;
+  }
+  return workspace_color_;
+}
+
+void AvatarToolbarButton::InvalidateWorkspaceFrame() {
+  auto *view = BrowserView::GetBrowserViewForBrowser(state_manager_.browser());
+  if (view && view->browser_widget()) {
+    if (auto *frame = view->browser_widget()->GetFrameView()) {
+      frame->InvalidateLayout();
+    }
+  }
 }
 
 void AvatarToolbarButton::ClearWorkspaceIdentity() {
   workspace_name_.clear();
   workspace_color_.reset();
   workspace_current_.Reset();
-  UpdateText();
+  state_manager_.RefreshWorkspaceState();
+  InvalidateWorkspaceFrame();
 }
 
 void AvatarToolbarButton::ArmGrantClock() {
@@ -382,7 +400,7 @@ void AvatarToolbarButton::OnWorkspaceAuthorityChanged(uintptr_t profile_key,
     return;
   }
   if (own_profile) {
-    UpdateText();
+    state_manager_.RefreshWorkspaceState();
     if (workspace_name_.empty()) {
       RefreshWorkspaceIdentity();
     }
@@ -490,7 +508,8 @@ void AvatarToolbarButton::RefreshWorkspaceIdentity() {
                       *owner);
                 },
                 window->GetWeakPtr(), roster->ticket, std::move(session));
-            button->UpdateText();
+            button->state_manager_.RefreshWorkspaceState();
+            button->InvalidateWorkspaceFrame();
           },
           weak_ptr_factory_.GetWeakPtr(), ++workspace_refresh_generation_));
 }

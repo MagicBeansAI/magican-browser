@@ -9,6 +9,7 @@
 #include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/collaboration/messaging/messaging_backend_service_factory.h"
@@ -52,7 +53,7 @@ bool EarIsListening(tabs::TabInterface& tab) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   auto* features = tab.GetTabFeatures();
   auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  return helper && helper->IsListening();
+  return helper && helper->IsRecording();
 #else
   return false;
 #endif
@@ -101,9 +102,10 @@ TabData TabData::FromTabInterface(tabs::TabInterface* tab_interface) {
   tab_data.is_tab_discarded = tab_ui_helper->IsDiscarded();
   tab_data.last_committed_url = tab_ui_helper->GetLastCommittedURL();
   tab_data.alert_state = tab_alert_controller->GetAlertToShow();
-  tab_data.wheel_driver =
-      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value())
-          .driver;
+  const auto wheel_state =
+      magican::wheel::ReadWheelState(tab_interface->GetHandle().raw_value());
+  tab_data.wheel_driver = wheel_state.driver;
+  tab_data.wheel_peer_name = base::UTF8ToUTF16(wheel_state.peer_name);
   if (magican::wheel::IsWheelUiEnabled()) {
     using magican::wheel::ForeignDevToolsState;
     auto* state =
@@ -159,6 +161,7 @@ bool TabData::operator==(const TabData& other) const {
          last_committed_url == other.last_committed_url &&
          alert_state == other.alert_state &&
          wheel_driver == other.wheel_driver &&
+         wheel_peer_name == other.wheel_peer_name &&
          purpose_label == other.purpose_label &&
          has_foreign_devtools == other.has_foreign_devtools &&
          live_media_capture == other.live_media_capture &&
@@ -192,6 +195,9 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   tab_detached_subscription_ =
       tab_interface_->RegisterWillDetach(base::BindRepeating(
           &TabDataObserver::OnTabDetached, base::Unretained(this)));
+  tab_inserted_subscription_ =
+      tab_interface_->RegisterDidInsert(base::BindRepeating(
+          &TabDataObserver::OnTabInserted, base::Unretained(this)));
   TabResourceUsageTabHelper* const tab_resource_usage_tab_helper =
       TabResourceUsageTabHelper::From(tab_interface_);
   tab_resource_usage_subscription_ =
@@ -217,9 +223,23 @@ TabDataObserver::TabDataObserver(TabInterface* tab_interface)
   group_changed_subscription_ =
       tab_interface_->RegisterGroupChanged(base::BindRepeating(
           &TabDataObserver::OnGroupChanged, base::Unretained(this)));
+  split_changed_subscription_ =
+      tab_interface_->RegisterSplitChanged(base::BindRepeating(
+          &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
   ownership_changed_subscription_ =
       tab_interface_->RegisterMagicanOwnershipChanged(base::BindRepeating(
           &TabDataObserver::UpdatePurposeLabelSoon, base::Unretained(this)));
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  teach_stage_purpose_subscription_ =
+      magican::purposes::ObserveTeachStagePurpose(base::BindRepeating(
+          [](TabDataObserver* self, content::WebContents& changed) {
+            if (self->tab_interface_ &&
+                self->tab_interface_->GetContents() == &changed) {
+              self->UpdatePurposeLabel();
+            }
+          },
+          base::Unretained(this)));
+#endif
   // Initialize the tab data.
   OnTabUIChange();
 }
@@ -262,8 +282,17 @@ void TabDataObserver::OnAlertsChanged(std::optional<TabAlert> alert_to_show) {
 }
 
 void TabDataObserver::OnWheelChanged(magican::wheel::WheelSnapshot snapshot) {
-  if (tab_data_.wheel_driver != snapshot.driver) {
+  // A presenter publishes its lesson purpose when the native lane takes
+  // custody. The same update also removes the label on lane retirement.
+  const auto purpose_label =
+      tab_interface_ ? PurposeLabelFor(*tab_interface_) : std::nullopt;
+  const std::u16string peer_name = base::UTF8ToUTF16(snapshot.peer_name);
+  if (tab_data_.wheel_driver != snapshot.driver ||
+      tab_data_.wheel_peer_name != peer_name ||
+      tab_data_.purpose_label != purpose_label) {
     tab_data_.wheel_driver = snapshot.driver;
+    tab_data_.wheel_peer_name = peer_name;
+    tab_data_.purpose_label = purpose_label;
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -307,8 +336,8 @@ void TabDataObserver::OnGroupChanged(
 }
 
 void TabDataObserver::UpdatePurposeLabelSoon() {
-  // The group-change callback runs inside the tab strip model's update, and
-  // AssignPurposeToTab stores the purpose after grouping the tab.
+  // Tab-strip events can run before the collection or contents is replaced.
+  // AssignPurposeToTab also stores the purpose after grouping the tab.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&TabDataObserver::UpdatePurposeLabel,
                                 weak_factory_.GetWeakPtr()));
@@ -329,6 +358,7 @@ void TabDataObserver::OnPinnedStateChanged(tabs::TabInterface* tab_interface,
                                            bool new_pinned_state) {
   if (tab_data_.pinned != new_pinned_state) {
     tab_data_.pinned = new_pinned_state;
+    UpdatePurposeLabelSoon();
     NotifyTabDataChanged(TabChangeType::kAll);
   }
 }
@@ -344,6 +374,7 @@ void TabDataObserver::OnBlockedStateChanged(tabs::TabInterface* tab_interface,
 void TabDataObserver::OnTabDiscarded(tabs::TabInterface* tab_interface,
                                      content::WebContents* old_web_contents,
                                      content::WebContents* new_web_contents) {
+  UpdatePurposeLabelSoon();
   const bool had_foreign_devtools = tab_data_.has_foreign_devtools;
   if (magican::wheel::IsWheelUiEnabled()) {
     ObserveForeignDevTools(new_web_contents);
@@ -372,16 +403,25 @@ void TabDataObserver::OnTabDetached(tabs::TabInterface* tab_interface,
     pinned_state_change_subscription_ = base::CallbackListSubscription();
     blocked_state_change_subscription_ = base::CallbackListSubscription();
     tab_detached_subscription_ = base::CallbackListSubscription();
+    tab_inserted_subscription_ = {};
     tab_resource_usage_subscription_ = base::CallbackListSubscription();
     wheel_observation_.reset();
     foreign_devtools_subscription_ = {};
     live_media_capture_subscription_ = {};
     ear_listening_subscription_ = {};
     group_changed_subscription_ = {};
+    split_changed_subscription_ = {};
     ownership_changed_subscription_ = {};
+    teach_stage_purpose_subscription_ = {};
     weak_factory_.InvalidateWeakPtrs();
     tab_interface_ = nullptr;
+  } else {
+    UpdatePurposeLabelSoon();
   }
+}
+
+void TabDataObserver::OnTabInserted(tabs::TabInterface* tab_interface) {
+  UpdatePurposeLabelSoon();
 }
 
 void TabDataObserver::OnResourceUsageChanged(

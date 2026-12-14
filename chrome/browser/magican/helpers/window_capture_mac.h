@@ -7,6 +7,7 @@
 
 #include <CoreGraphics/CoreGraphics.h>
 
+#include "base/functional/callback.h"
 #include "chrome/browser/magican/os/capture.h"
 
 namespace magican::helpers {
@@ -22,7 +23,8 @@ void CaptureHelperDisplay(CGDirectDisplayID display,
                           CGRect display_bounds,
                           CGRect source,
                           double scale,
-                          os::Capture::WindowReply reply);
+                          os::Capture::WindowReply reply,
+                          base::RepeatingCallback<bool()> may_capture = {});
 
 }  // namespace magican::helpers
 

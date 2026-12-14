@@ -8,9 +8,11 @@
 #include <memory>
 #include <string>
 
+#include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "build/build_config.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/views/view_tracker.h"
@@ -99,6 +101,9 @@ class DoorsHost : public views::WidgetDelegate,
   views::ViewTracker focus_;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       browser_widget_observation_{this};
+#if BUILDFLAG(IS_MAC)
+  base::CallbackListSubscription workspace_fence_subscription_;
+#endif
   GURL document_url_;
   std::string last_fragment_;
   bool closing_ = false;

@@ -335,6 +335,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> focus_address_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusAddressBar, weak));
+  v8::Local<v8::Function> focus_composer_bar = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::FocusComposerBar, weak));
   v8::Local<v8::Function> browse_welcome_tab = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::BrowseWelcomeTab, weak));
@@ -375,7 +378,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
-      focus_address_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
+      focus_address_bar.IsEmpty() || focus_composer_bar.IsEmpty() ||
+      browse_welcome_tab.IsEmpty() ||
       return_to_welcome_stage.IsEmpty() ||
       retry.IsEmpty() || sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
       retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
@@ -396,6 +400,12 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   }
   *auth_retirement = auth;
   v8::Local<v8::Object> host_object = v8::Object::New(isolate);
+  // AU1.shell.F7: every packaged page may ask its window's floor bar to take
+  // focus ("Start in the bar"). The Mac /vibe studio binding below replaces
+  // this on that one page with its draft-aware studio focus.
+  if (!SetProperty(context, host_object, "focusBar", focus_composer_bar)) {
+    return false;
+  }
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
   if (chrome::IsPackagedMagicanUiUrl(url) && url.path() == "/vibe") {
@@ -405,9 +415,13 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
     auto transfer = NativeFunction(
         isolate, context,
         base::BindRepeating(&FeedFirstBindings::TransferStudioDraft, weak));
-    if (focus.IsEmpty() || transfer.IsEmpty() ||
+    auto pick = NativeFunction(
+        isolate, context,
+        base::BindRepeating(&FeedFirstBindings::PickStudioPreviewElement, weak));
+    if (focus.IsEmpty() || transfer.IsEmpty() || pick.IsEmpty() ||
         !SetProperty(context, host_object, "focusBar", focus) ||
-        !SetProperty(context, host_object, "transferStudioDraft", transfer)) {
+        !SetProperty(context, host_object, "transferStudioDraft", transfer) ||
+        !SetProperty(context, host_object, "pickStudioPreviewElement", pick)) {
       return false;
     }
   }
@@ -659,6 +673,30 @@ void FeedFirstBindings::TransferStudioDraft(gin::Arguments* arguments) {
           false));
 }
 
+void FeedFirstBindings::PickStudioPreviewElement(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  double x;
+  double y;
+  if (arguments->Length() != 2 || !arguments->GetNext(&x) ||
+      !arguments->GetNext(&y) || !EnsureStudioReplyRemote()) {
+    (void)resolver->Resolve(context, v8::False(isolate));
+    return;
+  }
+  studio_reply_->PickPreviewElement(
+      x, y,
+      mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+          false));
+}
+
 void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
@@ -672,6 +710,28 @@ void FeedFirstBindings::FocusAddressBar(gin::Arguments* arguments) {
     return;
   }
   remote_->FocusAddressBar(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::FocusComposerBar(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  // The optional page argument is a lane hint only ({lane}); it is never a
+  // draft or a destination, so it is not forwarded. The browser admits the
+  // page, not the payload, and answers false when it refuses.
+  if (!remote_.is_connected()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->FocusComposerBar(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                      weak_factory_.GetWeakPtr(),
                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),
@@ -777,8 +837,17 @@ void FeedFirstBindings::QueueEnqueue(gin::Arguments* arguments) {
           (scope->IsObject() &&
            ReadScopeFields(context, scope.As<v8::Object>(), &principal,
                            &workspace))) {
-        remote_->QueueEnqueue(kind, text, authority, present, principal,
-                              workspace, &accepted);
+        if (kind == "dev") {
+          std::string project;
+          if (present &&
+              ReadString(context, input, "devProjectId", &project, 256)) {
+            remote_->QueueEnqueueDev(text, project, authority, principal,
+                                     workspace, &accepted);
+          }
+        } else {
+          remote_->QueueEnqueue(kind, text, authority, present, principal,
+                                workspace, &accepted);
+        }
       }
     }
   }

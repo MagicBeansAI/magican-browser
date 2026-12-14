@@ -5,6 +5,8 @@
 #ifndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_TITLE_H_
 #define CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_TITLE_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 
@@ -22,13 +24,16 @@ class TabTitle : public views::Label {
   void SetTabText(std::u16string text);
   const std::u16string& tab_text() const { return tab_text_; }
   bool SetTerminalLook(bool terminal, int model_index);
+  void SetVerticalRailTextAlpha(uint8_t alpha);
 
  private:
+  void OnPaint(gfx::Canvas* canvas) override;
   void UpdateDisplayedText();
 
   std::u16string tab_text_;
   std::optional<gfx::FontList> standard_font_;
   int model_index_ = -1;
+  uint8_t vertical_rail_text_alpha_ = 255;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_TITLE_H_

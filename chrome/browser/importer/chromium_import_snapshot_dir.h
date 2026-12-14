@@ -6,9 +6,12 @@
 #define CHROME_BROWSER_IMPORTER_CHROMIUM_IMPORT_SNAPSHOT_DIR_H_
 
 #include <memory>
+#include <string>
 
 #include "base/files/file.h"
 #include "base/files/file_path.h"
+#include "base/functional/function_ref.h"
+#include "chrome/common/importer/profile_import.mojom-forward.h"
 
 // The private directory a Chromium-family import copies source files into
 // (whole History, Web Data and Login Data copies). The browser process owns
@@ -54,6 +57,12 @@ class ChromiumImportSnapshotDir {
 };
 
 namespace importer {
+
+// Returns the established contents of both stores, or null if a store cannot
+// be read, decrypted or reconciled. Never writes decrypted bookmarks to disk.
+chrome::mojom::VerifiedWorkspaceBookmarksPtr ReadVerifiedWorkspaceBookmarks(
+    const base::FilePath& source_dir,
+    base::FunctionRef<bool(const std::string&, std::string*)> decrypt);
 
 // Posts a best-effort sweep of leftover snapshot directories. Called once at
 // browser start.

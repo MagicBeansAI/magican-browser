@@ -90,6 +90,24 @@ bool ValidWorkActionExecutionId(std::string_view execution) {
          });
 }
 
+std::optional<TeachStagePurpose> ReadTeachStagePurpose(
+    std::string_view lane,
+    const base::Value& value) {
+  if (!lane.starts_with("stage-") || lane.size() != 38 ||
+      !base::ContainsOnlyChars(lane.substr(6), "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  const auto* dict = value.GetIfDict();
+  const auto* lesson = dict ? dict->FindString("lessonId") : nullptr;
+  const auto* scope = dict ? dict->FindString("scopeKey") : nullptr;
+  if (!lesson || !ValidWorkActionExecutionId(*lesson) || !scope ||
+      scope->size() != 64 ||
+      !base::ContainsOnlyChars(*scope, "0123456789abcdef")) {
+    return std::nullopt;
+  }
+  return TeachStagePurpose{*lesson, *scope, base::UnguessableToken::Create()};
+}
+
 // Only known commands that do something on this lane. Report the action
 // connotation without retaining the command body's target, data or values.
 std::string_view WorkActionName(std::string_view method,
@@ -302,6 +320,11 @@ bool AutomationHost::ContextualAssistAvailable() {
 void AutomationHost::ProbeContextualAssist(ControlReply reply) {
   std::move(reply).Run(
       base::unexpected(std::string("contextual assist is unavailable")));
+}
+
+bool AutomationHost::IsUserDrivingLane(const std::string& lane,
+                                       std::string_view execution_id) const {
+  return false;
 }
 
 void AutomationHost::CaptureTapeFrame(
@@ -868,6 +891,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
+      case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
@@ -959,6 +983,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
+      return;
+    case BrowserLevelAction::kReadWheelDriver:
+      ReadWheelDriver(id, params);
       return;
     case BrowserLevelAction::kBindTab:
       BindTab(id, params);
@@ -2058,6 +2085,15 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     return;
   }
   const bool wants_isolated = partition != nullptr;
+  std::optional<TeachStagePurpose> teach_stage;
+  if (const auto* value = params.Find("teachStage")) {
+    if (!peer_.verified || edge_control_ || host_->IsHeadless() ||
+        wants_isolated || !surface || surface->GetString() != "own_window" ||
+        !(teach_stage = ReadTeachStagePurpose(*lane, *value))) {
+      SendError(id, kErrorInvalidParams, "invalid Teach stage presentation");
+      return;
+    }
+  }
   if (wants_isolated) {
     tabless::IsolatedGrantRequest request;
     if (surface) {
@@ -2148,6 +2184,7 @@ void AutomationSession::GrantLane(int id, const base::DictValue& params) {
     }
   }
   LanePresentation presentation;
+  presentation.teach_stage = std::move(teach_stage);
   if (label) {
     // Empty after trimming counts as absent.
     presentation.label = NormalizeLaneLabel(label->GetString());
@@ -2324,7 +2361,9 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   if (!pending_item_id) {
     pending_item_id = FindOptional(params, "pending_item_id");
   }
-  if ((pending_item_id && !pending_item_id->is_string()) ||
+  const base::Value* peer = FindOptional(params, "peer");
+  if ((peer && !peer->is_string()) ||
+      (pending_item_id && !pending_item_id->is_string()) ||
       (escalation && !escalation->is_string()) ||
       (input_type && !input_type->is_string()) ||
       (control_request_id && !control_request_id->is_string()) ||
@@ -2364,11 +2403,38 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
     if (pending_item_id && IsPendingItemId(pending_item_id->GetString())) {
       lane_status.pending_item_id = pending_item_id->GetString();
     }
+    // A peer-driven run names who drives, so the chip can show the identity
+    // and not an icon alone. Empty and missing leave the field unset; the
+    // bound keeps the chip a chip and not a second title.
+    if (peer && !peer->GetString().empty() &&
+        peer->GetString().size() <= 32) {
+      lane_status.peer = peer->GetString();
+    }
     if (host_->AcceptsLaneStatus(lane_status)) {
       host_->registry().observers().SetStatus(std::move(lane_status));
     }
   }
   SendResult(id, base::DictValue());
+}
+
+void AutomationSession::ReadWheelDriver(int id, const base::DictValue& params) {
+  if (client_ != kClientMagician || !control_only_ || !peer_.verified ||
+      edge_control_ || observe_only_) {
+    SendError(id, kErrorMethodNotAllowed, "wheel status requires control");
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* execution = params.FindString("executionId");
+  if (params.size() != 2 || !lane || lane->empty() || lane->size() > 128 ||
+      !execution || execution->empty() || execution->size() > 256) {
+    SendError(id, kErrorInvalidParams, "invalid wheel identity");
+    return;
+  }
+  base::DictValue result;
+  if (host_->IsUserDrivingLane(*lane, *execution)) {
+    result.Set("driver", "you");
+  }
+  SendResult(id, std::move(result));
 }
 
 void AutomationSession::BindTab(int id, const base::DictValue& params) {

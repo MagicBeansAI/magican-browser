@@ -15,6 +15,7 @@
 #include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/task/thread_pool.h"
+#include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
@@ -25,6 +26,7 @@
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/views/widget/widget.h"
 
 namespace magican {
@@ -151,10 +153,19 @@ void Activate(MenuOwner owner,
               content::WeakDocumentPtr document,
               std::string id,
               std::string expected_generation,
+              base::UnguessableToken switch_request,
               WorkspaceMenuReply reply,
               std::optional<WorkspaceRoster> roster) {
-  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
-      !CanUseRoster(owner, *roster)) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      !IsCurrentWorkspaceSwitchRequest(switch_request)) {
+    // Only a successfully committed Create or Restore supplies a generation.
+    // Its result stays successful when a newer intent takes foreground focus.
+    std::move(reply).Run(expected_generation.empty()
+                             ? Failed("That workspace is unavailable.")
+                             : Success());
+    return;
+  }
+  if (!roster || !CanUseRoster(owner, *roster)) {
     std::move(reply).Run(Failed("That workspace is unavailable."));
     return;
   }
@@ -166,9 +177,14 @@ void Activate(MenuOwner owner,
     return;
   }
   std::move(reply).Run(Success());
+  if (!IsCurrentWorkspaceSwitchRequest(switch_request)) {
+    return;
+  }
   auto window = owner.window;
-  owner.widget->Close();
-  if (window) {
+  if (auto widget = owner.widget) {
+    widget->Close();
+  }
+  if (window && IsCurrentWorkspaceSwitchRequest(switch_request)) {
     ActivateWorkspace(*window, std::move(*roster), std::move(id));
   }
 }
@@ -176,27 +192,33 @@ void Activate(MenuOwner owner,
 void FinishCreate(MenuOwner owner,
                   content::WeakDocumentPtr document,
                   std::string id,
+                  base::UnguessableToken switch_request,
                   WorkspaceMenuReply reply,
                   startup::WorkspaceMenuCreation created) {
-  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
-      created.status != 201 || created.generation.empty()) {
+  if (created.status != 201 || created.generation.empty()) {
     std::move(reply).Run(Failed(
         created.status == 409
             ? "That workspace name is unavailable."
             : "Workspace creation failed. Check the name and try again."));
     return;
   }
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      !IsCurrentWorkspaceSwitchRequest(switch_request)) {
+    std::move(reply).Run(Success());
+    return;
+  }
   auto window = owner.window;
-  ReadWorkspaceMenu(
-      *window,
-      base::BindOnce(&Activate, std::move(owner), document, std::move(id),
-                     std::move(created.generation), std::move(reply)));
+  ReadWorkspaceMenu(*window,
+                    base::BindOnce(&Activate, std::move(owner), document,
+                                   std::move(id), std::move(created.generation),
+                                   switch_request, std::move(reply)));
 }
 
 void StartCreate(MenuOwner owner,
                  content::WeakDocumentPtr document,
                  std::string id,
                  std::string body,
+                 base::UnguessableToken switch_request,
                  WorkspaceMenuReply reply,
                  std::optional<WorkspaceRoster> roster) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
@@ -212,7 +234,8 @@ void StartCreate(MenuOwner owner,
           base::BindOnce(&startup::CreateWorkspaceFromMenu, std::move(*roster),
                          std::move(body)),
           base::BindOnce(&FinishCreate, std::move(owner), document,
-                         std::move(id), std::move(task_reply)))) {
+                         std::move(id), switch_request,
+                         std::move(task_reply)))) {
     std::move(refused_reply)
         .Run(Failed("Workspace creation could not start. Try creating the "
                     "workspace again."));
@@ -223,27 +246,33 @@ void FinishRestore(MenuOwner owner,
                    content::WeakDocumentPtr document,
                    std::string id,
                    std::string expected_generation,
+                   base::UnguessableToken switch_request,
                    WorkspaceMenuReply reply,
                    startup::WorkspaceMenuRestore restored) {
-  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
-      restored.status != 200 || restored.generation != expected_generation) {
+  if (restored.status != 200 || restored.generation != expected_generation) {
     std::move(reply).Run(Failed(
         restored.status == 409
             ? "That workspace is no longer in the trash."
             : "Workspace restore failed. Refresh the menu and try again."));
     return;
   }
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      !IsCurrentWorkspaceSwitchRequest(switch_request)) {
+    std::move(reply).Run(Success());
+    return;
+  }
   auto window = owner.window;
   ReadWorkspaceMenu(
-      *window,
-      base::BindOnce(&Activate, std::move(owner), document, std::move(id),
-                     std::move(expected_generation), std::move(reply)));
+      *window, base::BindOnce(&Activate, std::move(owner), document,
+                              std::move(id), std::move(expected_generation),
+                              switch_request, std::move(reply)));
 }
 
 void StartRestore(MenuOwner owner,
                   content::WeakDocumentPtr document,
                   std::string id,
                   std::string expected_generation,
+                  base::UnguessableToken switch_request,
                   WorkspaceMenuReply reply,
                   std::optional<WorkspaceRoster> roster) {
   if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
@@ -256,7 +285,7 @@ void StartRestore(MenuOwner owner,
                              std::move(*roster), id, expected_generation);
   auto done = base::BindOnce(&FinishRestore, std::move(owner), document,
                              std::move(id), std::move(expected_generation),
-                             std::move(task_reply));
+                             switch_request, std::move(task_reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -480,6 +509,100 @@ void ReadCircle(MenuOwner owner,
   }
 }
 
+void FinishCircleWheel(MenuOwner owner,
+                       content::WeakDocumentPtr document,
+                       const WorkspaceRoster& roster,
+                       WorkspaceMenuReply reply,
+                       std::optional<GURL> viewer) {
+  if (!viewer || !owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    std::move(reply).Run(Failed("This handoff is no longer available."));
+    return;
+  }
+  owner.window->OpenGURL(*viewer, WindowOpenDisposition::NEW_FOREGROUND_TAB);
+  std::move(reply).Run(Success());
+  if (owner.widget) {
+    owner.widget->Close();
+  }
+}
+
+void TakeCircleWheel(MenuOwner owner,
+                     content::WeakDocumentPtr document,
+                     std::string body,
+                     WorkspaceMenuReply reply,
+                     std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      (owner.session && !owner.session->current()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Circle authorization is unavailable."));
+    return;
+  }
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto task = base::BindOnce(&startup::LaunchCircleWheel, *roster,
+                             owner.session, std::move(body));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(&FinishCircleWheel, std::move(owner), document,
+                         std::move(*roster), std::move(replies.first)))) {
+    std::move(replies.second).Run(Failed("The handoff could not be opened."));
+  }
+}
+
+void FinishShare(MenuOwner owner,
+                 content::WeakDocumentPtr document,
+                 std::optional<WorkspaceRoster> roster,
+                 WorkspaceMenuReply reply,
+                 startup::WorkspaceSignInMigration migration) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
+      migration.status != 200) {
+    std::move(reply).Run(Failed("That sign-in change is no longer current."));
+    return;
+  }
+  MigrateWorkspaceSignIns(
+      *owner.window, std::move(*roster), std::move(migration),
+      base::BindOnce(
+          [](MenuOwner owner, WorkspaceMenuReply reply, bool migrated) {
+            if (migrated && owner.widget) {
+              owner.widget->Close();
+            }
+            std::move(reply).Run(migrated ? Success()
+                                          : Failed("The workspace data could not be moved."));
+          },
+          std::move(owner), std::move(reply)));
+}
+
+void StartShare(MenuOwner owner,
+                content::WeakDocumentPtr document,
+                std::string workspace_id,
+                std::string share_with,
+                std::string body,
+                WorkspaceMenuReply reply,
+                std::optional<WorkspaceRoster> roster) {
+  if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) || !roster ||
+      !CanUseRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Workspace authorization is unavailable."));
+    return;
+  }
+  auto worker_roster = *roster;
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::ShareWorkspaceSignIns, std::move(worker_roster),
+                         std::move(workspace_id), std::move(share_with),
+                         std::move(body)),
+          base::BindOnce(&FinishShare, std::move(owner), document,
+                         std::move(*roster), std::move(task_reply)))) {
+    std::move(refused_reply)
+        .Run(Failed("The sign-in change could not start. Try again."));
+  }
+}
+
 void InvokeMenu(MenuOwner owner,
                 content::RenderFrameHost& frame,
                 std::string_view command,
@@ -564,6 +687,26 @@ void InvokeMenu(MenuOwner owner,
                                      std::move(reply)));
     return;
   }
+  if (command == "workspaceMenuTakeWheel") {
+    const auto* request = args.FindString("request_id");
+    const auto* execution = args.FindString("execution_id");
+    if (args.size() != 2 || !request ||
+        !base::Uuid::ParseLowercase(*request).is_valid() || !execution ||
+        execution->empty() || execution->size() > 160) {
+      std::move(reply).Run(Failed("Choose a current browser handoff."));
+      return;
+    }
+    auto body = base::WriteJson(args);
+    if (!body) {
+      std::move(reply).Run(Failed("Choose a current browser handoff."));
+      return;
+    }
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window, base::BindOnce(&TakeCircleWheel, std::move(owner), document,
+                                std::move(*body), std::move(reply)));
+    return;
+  }
   if (command == "workspaceMenuCreate") {
     const auto* slug = args.FindString("slug");
     const auto* request_id = args.FindString("request_id");
@@ -584,9 +727,11 @@ void InvokeMenu(MenuOwner owner,
       return;
     }
     auto window = owner.window;
+    const auto switch_request = BeginWorkspaceSwitchRequest();
     ReadWorkspaceMenu(
-        *window, base::BindOnce(&StartCreate, std::move(owner), document, *slug,
-                                std::move(*body), std::move(reply)));
+        *window,
+        base::BindOnce(&StartCreate, std::move(owner), document, *slug,
+                       std::move(*body), switch_request, std::move(reply)));
     return;
   }
   const auto* action = args.FindString("action");
@@ -603,10 +748,10 @@ void InvokeMenu(MenuOwner owner,
       return;
     }
     auto window = owner.window;
+    const auto switch_request = BeginWorkspaceSwitchRequest();
     ReadWorkspaceMenu(
-        *window,
-        base::BindOnce(&StartRestore, std::move(owner), document, *id,
-                       *generation, std::move(reply)));
+        *window, base::BindOnce(&StartRestore, std::move(owner), document, *id,
+                                *generation, switch_request, std::move(reply)));
     return;
   }
   if (*action == "detach") {
@@ -657,9 +802,36 @@ void InvokeMenu(MenuOwner owner,
       return;
     }
     auto window = owner.window;
+    const auto switch_request = BeginWorkspaceSwitchRequest();
+    ReadWorkspaceMenu(
+        *window,
+        base::BindOnce(&Activate, std::move(owner), document, *id,
+                       std::string(), switch_request, std::move(reply)));
+    return;
+  }
+  if (*action == "share") {
+    const auto* id = args.FindString("workspace");
+    const auto* share_with = args.FindString("share_with");
+    const auto* source_generation = args.FindString("expected_source_generation");
+    const auto* source_set = args.FindString("expected_source_set");
+    const auto* destination_generation =
+        args.FindString("expected_destination_generation");
+    const auto* destination_set = args.FindString("expected_destination_set");
+    if (!id || !share_with || !source_generation || !source_set ||
+        !destination_generation || !destination_set ||
+        args.FindBool("confirm_retire_own_set") != true || args.size() != 8) {
+      std::move(reply).Run(Failed("Confirm the exact sign-in change first."));
+      return;
+    }
+    auto body = args.Clone();
+    body.Remove("action");
+    body.Remove("workspace");
+    auto window = owner.window;
     ReadWorkspaceMenu(*window,
-                      base::BindOnce(&Activate, std::move(owner), document, *id,
-                                     std::string(), std::move(reply)));
+                      base::BindOnce(&StartShare, std::move(owner), document,
+                                     std::move(*id), std::move(*share_with),
+                                     base::WriteJson(body).value_or(std::string()),
+                                     std::move(reply)));
     return;
   }
   if (args.size() != 1 ||
@@ -719,12 +891,14 @@ void BindPackagedWorkspaceMenu(BrowserWindowInterface& browser,
                                views::Widget& widget,
                                content::WebContents& contents,
                                base::RepeatingCallback<void(bool)> set_sheet) {
+  auto clear_sheet = base::BindRepeating(set_sheet, false);
   startup::RegisterWorkspaceMenu(
       contents,
       base::BindRepeating(
           &InvokeMenu, MenuOwner{browser.GetWeakPtr(), widget.GetWeakPtr(),
                                  startup::WorkspaceSessionForWindow(browser),
-                                 std::move(set_sheet)}));
+                                 std::move(set_sheet)}),
+      std::move(clear_sheet));
 }
 
 }  // namespace magican

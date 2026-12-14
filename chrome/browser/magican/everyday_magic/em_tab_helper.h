@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/process/kill.h"
 #include "base/time/time.h"
@@ -38,6 +40,7 @@ class Profile;
 namespace magican::em {
 
 class EmProfileService;
+class TabAudioCaptureSession;
 
 // One regular tab's select, linger and finish detectors. Created only for a
 // non-incognito, non-guest, non-automation profile. The renderer is armed
@@ -59,6 +62,7 @@ class EmTabHelper : public content::WebContentsObserver,
   ~EmTabHelper() override;
 
   bool IsListening() const;
+  EmProfileService* capture_service() const;
   void PauseListening();
   void ResumeListening();
   void StopListening();
@@ -68,7 +72,27 @@ class EmTabHelper : public content::WebContentsObserver,
   bool IsListeningPaused() const;
   base::CallbackListSubscription ObserveListening(base::RepeatingClosure cb);
 
+  // Explicit "Listen to this tab" consent: starts per-WebContents loopback
+  // audio capture for the current HTTP(S) document. Never called by polling.
+  bool CanStartTabAudioCapture() const;
+  bool StartTabAudioCapture();
+  void StopTabAudioCapture();
+  bool IsTabAudioCapturing() const;
+  // True when a live tab-audio session and its primary document exist, so the
+  // capture strip can drive ControlBackgroundTabAudio() on this tab.
+  bool CanControlBackgroundTabAudio() const;
+  // Document-fenced Stop or Resume for a tab-audio session while this tab is
+  // in the background. Never arms foreground page observation.
+  bool ControlBackgroundTabAudio(
+      bool stop,
+      const content::WeakDocumentPtr& expected_document);
+  base::WeakPtr<EmTabHelper> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
+  // True while audio or page-activity capture is actively recording (not
+  // paused), for the tab strip's REC indicator.
+  bool IsRecording() const;
+
  private:
+  void StopTabAudioCaptureForLifecycle();
   bool IsListeningStopped() const;
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
@@ -82,6 +106,7 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnWindowActive(BrowserWindowInterface* window);
   void OnWindowInactive(BrowserWindowInterface* window);
   void BindWindow();
+  bool UpdateCaptureService();
   void RetireForeground();
   void Recheck();
   void OnTick();
@@ -163,6 +188,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
+  scoped_refptr<EmProfileService> workspace_service_;
   raw_ptr<EmProfileService> service_ = nullptr;
   raw_ptr<content::RenderWidgetHost> watched_ = nullptr;
   base::CallbackListSubscription discard_subscription_;
@@ -215,6 +241,7 @@ class EmTabHelper : public content::WebContentsObserver,
 
   mojo::AssociatedRemote<mojom::EmPageAgent> agent_;
   mojo::AssociatedReceiver<mojom::EmPageHost> receiver_{this};
+  scoped_refptr<TabAudioCaptureSession> tab_audio_;
   base::RepeatingTimer tick_;
   base::OneShotTimer selection_timer_;
   base::WeakPtrFactory<EmTabHelper> weak_factory_{this};

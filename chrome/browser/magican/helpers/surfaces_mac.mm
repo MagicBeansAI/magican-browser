@@ -12,6 +12,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
 #include <dispatch/dispatch.h>
 #include <stdint.h>
@@ -32,7 +33,6 @@
 #include "base/apple/foundation_util.h"
 #include "base/base64.h"
 #include "base/check.h"
-#include "base/time/time.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -44,8 +44,11 @@
 #include "base/strings/string_util.h"
 #include "base/strings/string_view_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/synchronization/lock.h"
+#include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_target_mac.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -57,6 +60,8 @@
 #include "chrome/browser/magican/os/notifications.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "ui/gfx/image/image_skia_util_mac.h"
+#include "ui/gfx/paint_vector_icon.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 extern "C" size_t magican_draw_normalize(const uint8_t*,
@@ -451,6 +456,8 @@ class HelperNotifications final : public os::Notifications {
 };
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
+void UpdateNeedsYouNotification(bool pending);
+void OpenNeedsYouNotificationOverlay();
 bool QueueNotchAnswer(NSDictionary* args);
 void ClearNotchPublisher(bool retire_document = false);
 id GetNotchInbox();
@@ -528,45 +535,78 @@ void EmitScreenCaptureFailure(
                 .Set("error", error)});
 }
 
+using LocalScreenCancellation = base::RefCountedData<base::AtomicFlag>;
+
+void EmitScreenCapture(const std::string& lease,
+                       const std::string& id,
+                       const base::RepeatingCallback<void(Message)>& emit,
+                       os::OsResult<os::WindowCapture> capture) {
+  if (!capture) {
+    EmitScreenCaptureFailure(emit, lease, id,
+                             HasScreenRecordingGrant()
+                                 ? "screen_capture_failed"
+                                 : "screen_recording_unavailable");
+    return;
+  }
+  const auto& encoded = capture->base64;
+  for (size_t offset = 0; offset < encoded.size();
+       offset += kCaptureChunkBytes) {
+    auto part = encoded.substr(offset, kCaptureChunkBytes);
+    auto params = base::DictValue()
+                      .Set("capture_id", id)
+                      .Set("lease", lease)
+                      .Set("offset", static_cast<int>(offset))
+                      .Set("done", offset + part.size() == encoded.size())
+                      .Set("base64", std::move(part));
+    if (offset == 0) {
+      params.Set("metadata", std::move(capture->metadata));
+    }
+    emit.Run(
+        {Message::Kind::kEvent, 0, "screen.capture.chunk", std::move(params)});
+  }
+}
+
 void CaptureScreenForHud(
     NSScreen* screen,
     CGRect source,
     const std::string& lease,
     const std::string& id,
-    const base::RepeatingCallback<void(Message)>& emit) {
+    const base::RepeatingCallback<void(Message)>& emit,
+    scoped_refptr<LocalScreenCancellation> cancellation = nullptr) {
   const auto display = DisplayId(screen);
+  auto may_capture =
+      cancellation
+          ? base::BindRepeating(
+                [](const scoped_refptr<LocalScreenCancellation>& state) {
+                  return !state->data.IsSet();
+                },
+                cancellation)
+          : base::RepeatingCallback<bool()>();
   CaptureHelperDisplay(
       display, CGDisplayBounds(display), source, screen.backingScaleFactor,
       base::BindOnce(
           [](std::string lease, std::string id,
              base::RepeatingCallback<void(Message)> emit,
+             scoped_refptr<LocalScreenCancellation> cancellation,
              os::OsResult<os::WindowCapture> capture) {
-            if (!capture) {
-              EmitScreenCaptureFailure(
-                  emit, lease, id,
-                  HasScreenRecordingGrant() ? "screen_capture_failed"
-                                            : "screen_recording_unavailable");
+            if (!cancellation) {
+              EmitScreenCapture(lease, id, emit, std::move(capture));
               return;
             }
-            const auto& encoded = capture->base64;
-            for (size_t offset = 0; offset < encoded.size();
-                 offset += kCaptureChunkBytes) {
-              auto part = encoded.substr(offset, kCaptureChunkBytes);
-              auto params = base::DictValue()
-                                .Set("capture_id", id)
-                                .Set("lease", lease)
-                                .Set("offset", static_cast<int>(offset))
-                                .Set("done", offset + part.size() == encoded.size())
-                                .Set("base64", std::move(part));
-              if (offset == 0) {
-                params.Set("metadata", std::move(capture->metadata));
+            auto result = base::MakeRefCounted<
+                base::RefCountedData<os::OsResult<os::WindowCapture>>>(
+                std::move(capture));
+            dispatch_async(dispatch_get_main_queue(), ^{
+              if (!cancellation->data.IsSet() &&
+                  PendingScreenPresentation().Take(id, lease)) {
+                EmitScreenCapture(lease, id, emit, std::move(result->data));
               }
-              emit.Run({Message::Kind::kEvent, 0, "screen.capture.chunk",
-                        std::move(params)});
-            }
+            });
           },
-          lease, id, emit));
+          lease, id, emit, cancellation),
+      std::move(may_capture));
 }
+
 }  // namespace
 
 void NoteAssistMenuOpen(bool open);
@@ -668,15 +708,21 @@ void NoteAssistMenuOpen(bool open);
                        lease:(NSString*)lease
                    emitState:
                        (const magican::helpers::SurfaceStateCallback&)emitState;
-- (BOOL)canPresentNotchInbox;
+- (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count;
+- (BOOL)canDeliverNeedsYouNotification;
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
+- (void)updateAmbientVisibility;
 - (void)releaseTutorAudioFocus;
 - (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
 - (void)armPickerCapture:(const std::string&)captureId
-                   lease:(const std::string&)lease;
+                   lease:(const std::string&)lease
+            localPreview:(BOOL)localPreview;
+- (BOOL)settleLocalPicker:(const std::string&)captureId
+                    lease:(const std::string&)lease
+                    allow:(BOOL)allow;
 - (void)stopTakingKeys;
 - (void)failNavigation;
 - (void)dispose;
@@ -764,6 +810,7 @@ void NoteAssistMenuOpen(bool open);
   std::unique_ptr<OrbMachine, OrbMachineDeleter> _orb;
 #endif
   std::optional<bool> _trayVoiceVisible;
+  std::optional<bool> _ambientVisible;
   uint64_t _orbRevision;
   std::optional<double> _orbDock;
   id _orbMouseMonitor;
@@ -773,6 +820,7 @@ void NoteAssistMenuOpen(bool open);
   BOOL _composerEnabled;
   BOOL _inboxOpen;
   BOOL _runsOpen;
+  BOOL _orbActionsOpen;
   BOOL _runLabelOpen;
   CGFloat _inboxHeight;
   NSArray* _notchRuns;
@@ -797,6 +845,11 @@ void NoteAssistMenuOpen(bool open);
   NSDictionary* _pendingScreenCapture;
   std::string _pickerCaptureId;
   std::string _pickerCaptureLease;
+  BOOL _pickerLocalPreview;
+  std::optional<CGRect> _pickerLocalRegion;
+  scoped_refptr<magican::helpers::LocalScreenCancellation>
+      _pickerLocalCancellation;
+  CGRect _pickerLocalDisplayBounds;
   uint64_t _drawGeneration;
   NSURL* _document;
   WKWebView* _view;
@@ -1155,7 +1208,7 @@ void NoteAssistMenuOpen(bool open);
                                      std::min<CGFloat>(580, NSHeight(work))),
                           work);
   }
-  const bool drawer = _inboxOpen || _runsOpen;
+  const bool drawer = _inboxOpen || _runsOpen || _orbActionsOpen;
   if (expanded || drawer) {
     const CGFloat width = expanded ? 604 : kOrbDrawerWidth;
     const CGFloat drawer_height =
@@ -1184,14 +1237,15 @@ void NoteAssistMenuOpen(bool open);
   if (expanded) {
     _orbPressY.reset();
     _orbDragOriginY.reset();
+    _orbActionsOpen = NO;
   }
   const NSRect frame = [self orbFrameForMode:mode];
   bool runs_waiting = false;
   for (NSDictionary* item in _notchRuns) {
     runs_waiting |= NotchRunWaiting(item);
   }
-  if (expanded || _inboxOpen || _runsOpen || _runLabelOpen || runs_waiting ||
-      _notchCount.intValue > 0 ||
+  if (expanded || _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      runs_waiting || _notchCount.intValue > 0 ||
       !NSEqualRects(frame, _panel.frame)) {
     [self closeNotchCompletion];
   }
@@ -1218,6 +1272,7 @@ void NoteAssistMenuOpen(bool open);
                      @"voice_visible" : @(!_attentionOnly),
                      @"inbox_open" : @(_inboxOpen || _runsOpen),
                      @"runs_panel_open" : @(_runsOpen),
+                     @"actions_open" : @(_orbActionsOpen),
                      @"attention_count" : _notchCount ?: @0,
                      @"runs_waiting" : @(runs_waiting),
                      @"runs" : _notchRuns ?: @[]
@@ -1403,8 +1458,8 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)showNotchCompletion:(NSDictionary*)run {
   if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
-      _inboxOpen || _runsOpen || _runLabelOpen || _orbPressY ||
-      _notchCount.intValue > 0) {
+      _inboxOpen || _runsOpen || _orbActionsOpen || _runLabelOpen ||
+      _orbPressY || _notchCount.intValue > 0) {
     return;
   }
   for (NSDictionary* item in _notchRuns) {
@@ -1430,14 +1485,22 @@ void NoteAssistMenuOpen(bool open);
   auto* panel = [MagicanSurfacePanel nonactivatingPanelWithContentRect:frame];
   panel.level = _panel.level;
   panel.collectionBehavior = _panel.collectionBehavior;
-  panel.backgroundColor = NSColor.windowBackgroundColor;
+  [panel configureNotchCompletionShape];
   panel.hasShadow = YES;
   panel.ignoresMouseEvents = YES;
+  NSImage* star_image = NSImageFromImageSkia(
+      gfx::CreateVectorIcon(kMagicanStarIcon, 16, SK_ColorBLACK));
+  [star_image setTemplate:YES];
+  NSImageView* star = [NSImageView imageViewWithImage:star_image];
+  star.frame = NSMakeRect(9, 9, 16, 16);
+  star.imageScaling = NSImageScaleProportionallyUpOrDown;
+  star.contentTintColor = NSColor.labelColor;
+  [panel.contentView addSubview:star];
   NSTextField* label = [NSTextField
       labelWithString:[NSString stringWithFormat:@"Run finished · %@", title]];
   label.maximumNumberOfLines = 1;
   label.lineBreakMode = NSLineBreakByTruncatingTail;
-  label.frame = NSInsetRect(NSMakeRect(0, 0, width, kHeight), 10, 8);
+  label.frame = NSMakeRect(31, 8, width - 39, kHeight - 16);
   label.autoresizingMask = NSViewWidthSizable;
   [panel.contentView addSubview:label];
   _notchCompletionPanel = panel;
@@ -1554,7 +1617,7 @@ void NoteAssistMenuOpen(bool open);
   if (_notchCount.intValue > 0 || _notchRuns.count) {
     [self show];
   } else {
-    _inboxOpen = _runsOpen = _runLabelOpen = NO;
+    _inboxOpen = _runsOpen = _orbActionsOpen = _runLabelOpen = NO;
     [self hide];
   }
 }
@@ -1881,8 +1944,19 @@ void NoteAssistMenuOpen(bool open);
                               !std::ranges::any_of(_tutorDepthRects, contains);
 }
 
-- (BOOL)canPresentNotchInbox {
-  return _browserPresented && _committed && !_disposed;
+- (BOOL)publishNotchInbox:(NSArray*)items count:(NSNumber*)count {
+  if (!_browserPresented || _disposed) {
+    return NO;
+  }
+  // Retain changes while the document is loading so commit can show the
+  // latest inbox without waiting for the next publisher retry.
+  [self updateNotchInbox:items count:count];
+  // WebKit can commit before the Ask drawer subscribes. Keep the fallback
+  // available until this document can receive the inbox and action results.
+  return _committed && _panel.visible &&
+         [_latest[@"orb://presentation"][@"docked"] boolValue] &&
+         [_subscriptions.allValues containsObject:@"notch://inbox"] &&
+         [_subscriptions.allValues containsObject:@"notch://report"];
 }
 
 - (void)show {
@@ -1915,7 +1989,13 @@ void NoteAssistMenuOpen(bool open);
     [_panel orderFrontRegardless];
   }
   [self setSurfaceState:@"visible"];
+  [self updateAmbientVisibility];
   [self updateCoachHit];
+}
+
+- (BOOL)canDeliverNeedsYouNotification {
+  return _spec->kind == Kind::kNotify && _browserPresented && _committed &&
+         !_disposed && [_latest[@"notifications-enabled-changed"] boolValue];
 }
 
 - (void)hide {
@@ -1951,6 +2031,12 @@ void NoteAssistMenuOpen(bool open);
   [self closeNotchCompletion];
   _orbPressY.reset();
   _orbDragOriginY.reset();
+  if (_orbActionsOpen) {
+    _orbActionsOpen = NO;
+    if (!_disposed) {
+      [self presentOrb:@"resting"];
+    }
+  }
   [self releaseTutorAudioFocus];
   if (_spec->kind == Kind::kAssist) {
     [self retireAssistData];
@@ -1974,9 +2060,13 @@ void NoteAssistMenuOpen(bool open);
       pending = {};
     }
   } else if (_spec->kind == Kind::kPicker && !_pickerCaptureId.empty()) {
-    magican::helpers::PendingScreenPresentation().Take(
-        std::exchange(_pickerCaptureId, {}),
-        std::exchange(_pickerCaptureLease, {}));
+    const auto id = std::exchange(_pickerCaptureId, {});
+    const auto lease = std::exchange(_pickerCaptureLease, {});
+    magican::helpers::PendingScreenPresentation().Take(id, lease);
+    if (std::exchange(_pickerLocalPreview, NO) && _emitEvent) {
+      magican::helpers::EmitScreenCaptureFailure(_emitEvent, lease, id,
+                                                 "screen_capture_cancelled");
+    }
   }
   [self setBlackboard:NO];
   if (_spec->kind == Kind::kAssist) {
@@ -1989,6 +2079,26 @@ void NoteAssistMenuOpen(bool open);
     [_panel orderOut:nil];
   }
   [self setSurfaceState:state];
+  [self updateAmbientVisibility];
+}
+
+- (void)updateAmbientVisibility {
+  if (!_committed || _disposed ||
+      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
+    return;
+  }
+  const bool visible = _browserPresented && _wantsVisible && _panel.visible &&
+                       (_panel.occlusionState & NSWindowOcclusionStateVisible);
+  if (_ambientVisible == visible) {
+    return;
+  }
+  _ambientVisible = visible;
+  [_view callAsyncJavaScript:
+             @"window.__magicanDesktopSetAmbientVisibility(visible)"
+                   arguments:@{@"visible" : @(visible)}
+                     inFrame:nil
+              inContentWorld:WKContentWorld.pageWorld
+           completionHandler:nil];
 }
 
 - (void)setSurfaceState:(NSString*)state {
@@ -2013,12 +2123,66 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (void)armPickerCapture:(const std::string&)captureId
-                   lease:(const std::string&)lease {
+                   lease:(const std::string&)lease
+            localPreview:(BOOL)localPreview {
   _pickerCaptureId = captureId;
   _pickerCaptureLease = lease;
+  _pickerLocalPreview = localPreview;
+  _pickerLocalRegion.reset();
+  if (_pickerLocalCancellation) {
+    _pickerLocalCancellation->data.Set();
+    _pickerLocalCancellation.reset();
+  }
+}
+
+- (BOOL)settleLocalPicker:(const std::string&)captureId
+                    lease:(const std::string&)lease
+                    allow:(BOOL)allow {
+  auto& pending = magican::helpers::PendingScreenPresentation();
+  if (_disposed || !pending.Matches(captureId, lease)) {
+    return NO;
+  }
+  if (!allow) {
+    pending.Take(captureId, lease);
+    _pickerLocalRegion.reset();
+    if (_pickerLocalCancellation) {
+      _pickerLocalCancellation->data.Set();
+      _pickerLocalCancellation.reset();
+    }
+    if (_pickerLocalPreview && _pickerCaptureId == captureId) {
+      _pickerCaptureId.clear();
+      _pickerCaptureLease.clear();
+      _pickerLocalPreview = NO;
+      [self hide];
+    }
+    return YES;
+  }
+  const auto region = std::exchange(_pickerLocalRegion, std::nullopt);
+  if (!region) {
+    return NO;
+  }
+  NSScreen* screen = FindScreen(DisplayId(_screen), false);
+  if (!screen ||
+      !CGRectEqualToRect(CGDisplayBounds(DisplayId(screen)),
+                         _pickerLocalDisplayBounds) ||
+      !NSEqualRects(screen.frame, _initialScreenFrame) ||
+      screen.backingScaleFactor != _initialScreenScale ||
+      !HasScreenRecordingGrant()) {
+    pending.Take(captureId, lease);
+    return NO;
+  }
+  _pickerLocalCancellation =
+      base::MakeRefCounted<magican::helpers::LocalScreenCancellation>();
+  magican::helpers::CaptureScreenForHud(screen, *region, lease, captureId,
+                                        _emitEvent, _pickerLocalCancellation);
+  return YES;
 }
 
 - (void)dispose {
+  if (_pickerLocalCancellation) {
+    _pickerLocalCancellation->data.Set();
+    _pickerLocalCancellation.reset();
+  }
   [self closeNotchCompletion];
   if (_notchRunsExpiry) {
     dispatch_source_cancel(_notchRunsExpiry);
@@ -2108,6 +2272,12 @@ void NoteAssistMenuOpen(bool open);
   return NO;
 }
 
+- (void)windowDidChangeOcclusionState:(NSNotification*)notification {
+  if (notification.object == _panel) {
+    [self updateAmbientVisibility];
+  }
+}
+
 - (void)windowDidResignKey:(NSNotification*)notification {
   if (_spec->kind == Kind::kAssist) {
     // An insert resigns key on purpose. Do not treat that as focus loss.
@@ -2116,7 +2286,8 @@ void NoteAssistMenuOpen(bool open);
     }
     _panel.admitsKey = NO;
   }
-  if (_blackboard) {
+  if (_blackboard || (_spec->kind == Kind::kPicker && _pickerLocalPreview &&
+                      !_pickerCaptureId.empty())) {
     [self hide];
   }
   if (_spec->kind == Kind::kHud) {
@@ -2146,6 +2317,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  _ambientVisible.reset();
   if (_spec->kind == Kind::kDraw) {
     [self clearTutorTestMeControl];
   }
@@ -2170,6 +2342,7 @@ void NoteAssistMenuOpen(bool open);
   } else {
     [self hide];
   }
+  [self updateAmbientVisibility];
 }
 
 - (void)failNavigation {
@@ -2281,6 +2454,9 @@ void NoteAssistMenuOpen(bool open);
     }
     _latest[event] = enabled;
     if (!enabled.boolValue) {
+      if (_spec->kind == Kind::kNotify) {
+        magican::helpers::UpdateNeedsYouNotification(false);
+      }
       [self hide];
     }
     [self sendEvent:event payload:enabled];
@@ -2635,6 +2811,7 @@ void NoteAssistMenuOpen(bool open);
   if (_emitEvent && _browserPresented && !_pickerCaptureId.empty()) {
     const auto id = std::exchange(_pickerCaptureId, {});
     const auto lease = std::exchange(_pickerCaptureLease, {});
+    const bool local_preview = std::exchange(_pickerLocalPreview, NO);
     const auto display = DisplayId(screen);
     const auto bounds = CGDisplayBounds(display);
     const CGRect source = CGRectIntersection(
@@ -2643,12 +2820,25 @@ void NoteAssistMenuOpen(bool open);
                    y1 / vh.doubleValue * bounds.size.height,
                    (x2 - x1) / vw.doubleValue * bounds.size.width,
                    (y2 - y1) / vh.doubleValue * bounds.size.height));
+    if (local_preview) {
+      _pickerLocalRegion = source;
+      _pickerLocalDisplayBounds = bounds;
+    }
     __weak MagicanDesktopSurface* weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 140 * NSEC_PER_MSEC),
                    dispatch_get_main_queue(), ^{
       MagicanDesktopSurface* surface = weakSelf;
       if (!surface || surface->_disposed ||
           !magican::helpers::PendingScreenPresentation().Matches(id, lease)) {
+        return;
+      }
+      // A local selection carries no pixels. Only the browser's subsequent
+      // approval authorizes the helper to read this region.
+      if (local_preview) {
+        surface->_emitEvent.Run(
+            {magican::helpers::Message::Kind::kEvent, 0,
+             "screen.capture.selected",
+             base::DictValue().Set("capture_id", id).Set("lease", lease)});
         return;
       }
       if (CGRectEqualToRect(CGDisplayBounds(display), bounds) &&
@@ -2990,7 +3180,7 @@ void NoteAssistMenuOpen(bool open);
           return nil;
         }
         _runLabelOpen = open.boolValue && !_inboxOpen && !_runsOpen &&
-                        _notchRuns.count != 0;
+                        !_orbActionsOpen && _notchRuns.count != 0;
         [self presentOrb:_latest[@"orb://presentation"][@"mode"] ?: @"resting"];
         return NSNull.null;
       }
@@ -3052,9 +3242,24 @@ void NoteAssistMenuOpen(bool open);
                         "desktop.composer.open", std::move(payload)});
         return NSNull.null;
       }
+      if ([command isEqualToString:@"orb_set_actions_open"]) {
+        NSNumber* open = args.count == 1 ? ReadBoolean(args[@"open"]) : nil;
+        if (!open || !_browserPresented || !_committed || _disposed ||
+            !_panel.visible || _attentionOnly ||
+            ![_latest[@"orb://presentation"][@"mode"]
+                isEqualToString:@"resting"]) {
+          return nil;
+        }
+        _orbActionsOpen = open.boolValue;
+        if (_orbActionsOpen) {
+          _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        }
+        [self presentOrb:@"resting"];
+        return NSNull.null;
+      }
       if ([command isEqualToString:@"notch_show_runs"] ||
           [command isEqualToString:@"notch_set_inbox_open"]) {
-        _runLabelOpen = NO;
+        _orbActionsOpen = _runLabelOpen = NO;
         if ([command isEqualToString:@"notch_show_runs"]) {
           _runsOpen = _notchRuns.count > 0;
           _inboxOpen = NO;
@@ -3071,7 +3276,7 @@ void NoteAssistMenuOpen(bool open);
       }
       if ([command isEqualToString:@"orb_spotlight"] ||
           [command isEqualToString:@"orb_collapse"]) {
-        _inboxOpen = _runsOpen = _runLabelOpen = NO;
+        _inboxOpen = _runsOpen = _orbActionsOpen = _runLabelOpen = NO;
         const BOOL spotlight = [command isEqualToString:@"orb_spotlight"];
         // Stay on the ear's display. A panel must not carry the ear to the
         // display under the pointer.
@@ -3228,7 +3433,13 @@ void NoteAssistMenuOpen(bool open);
       _spec->kind == Kind::kOrb && [command isEqualToString:@"notch_open_run"];
   const bool inboxOpen = _spec->kind == Kind::kOrb &&
                          [command isEqualToString:@"notch_open_attention"];
-  const bool open = notchOpen || runsOpen || inboxOpen ||
+  const bool assistTool =
+      _spec->kind == Kind::kOrb && [command isEqualToString:@"orb_open_assist"];
+  const bool quickAutomate =
+      _spec->kind == Kind::kOrb &&
+      [command isEqualToString:@"orb_open_quick_automate"];
+  const bool open = notchOpen || runsOpen || inboxOpen || assistTool ||
+                    quickAutomate ||
                     (_spec->kind == Kind::kOrb &&
                      [command isEqualToString:@"orb_open_app"]) ||
                     (_spec->kind == Kind::kNotify &&
@@ -3249,7 +3460,19 @@ void NoteAssistMenuOpen(bool open);
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"id"]) : nil;
   NSString* notchAttempt =
       notchOpen ? base::apple::ObjCCast<NSString>(args[@"attempt"]) : nil;
-  if (runsOpen) {
+  if (assistTool || quickAutomate) {
+    if (!_browserPresented || !_committed || _disposed || !_panel.visible ||
+        _attentionOnly || args.count != 0 ||
+        !(_orbActionsOpen || (quickAutomate && _runsOpen))) {
+      reply(nil, @"Orb tool refused");
+      return YES;
+    }
+    payload.Set("verb", "open_orb_tool");
+    payload.Set("tool", assistTool ? "assist" : "quick_automate");
+    if (quickAutomate) {
+      YieldToBrowser();
+    }
+  } else if (runsOpen) {
     // An empty selection opens the full list, including the overflow row.
     NSString* item =
         args.count == 0 ? @"" : base::apple::ObjCCast<NSString>(args[@"id"]);
@@ -3759,6 +3982,113 @@ void NoteAssistMenuOpen(bool open);
 }
 @end
 
+// The desktop helper owns its own notification center, separate from the
+// browser's website notifications. The request contains no inbox data.
+@interface MagicanNeedsYouNotification
+    : NSObject <UNUserNotificationCenterDelegate>
+- (void)setPending:(BOOL)pending;
+@end
+
+@implementation MagicanNeedsYouNotification {
+  NSString* _identifier;
+  BOOL _hasPending;
+}
+
+- (void)removeRequest:(NSString*)identifier
+               center:(UNUserNotificationCenter*)center {
+  NSArray* ids = @[ identifier ];
+  [center removePendingNotificationRequestsWithIdentifiers:ids];
+  [center removeDeliveredNotificationsWithIdentifiers:ids];
+}
+
+- (void)deliverRequest:(NSString*)identifier
+                center:(UNUserNotificationCenter*)center {
+  if (![_identifier isEqualToString:identifier]) {
+    return;
+  }
+  UNMutableNotificationContent* content =
+      [[UNMutableNotificationContent alloc] init];
+  content.title = @"Magican needs you";
+  content.body = @"Open Notifications to see what’s waiting.";
+  UNNotificationRequest* request =
+      [UNNotificationRequest requestWithIdentifier:identifier
+                                           content:content
+                                           trigger:nil];
+  void (^afterDelivery)(NSError* _Nullable) = ^(NSError* _Nullable error) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (!error && ![self->_identifier isEqualToString:identifier]) {
+        [self removeRequest:identifier center:center];
+      }
+    });
+  };
+  [center addNotificationRequest:request withCompletionHandler:afterDelivery];
+}
+
+- (void)setPending:(BOOL)pending {
+  if (_hasPending == pending) {
+    return;
+  }
+  _hasPending = pending;
+  UNUserNotificationCenter* center =
+      UNUserNotificationCenter.currentNotificationCenter;
+  if (!pending) {
+    NSString* identifier = _identifier;
+    _identifier = nil;
+    if (identifier) {
+      [self removeRequest:identifier center:center];
+    }
+    return;
+  }
+  if (center.delegate && center.delegate != self) {
+    return;
+  }
+  center.delegate = self;
+  NSString* identifier = NSUUID.UUID.UUIDString;
+  _identifier = identifier;
+  // This path runs only with Magican notifications enabled. macOS still
+  // owns permission, including a user's decision to deny notification alerts.
+  void (^afterAuthorization)(BOOL, NSError* _Nullable) =
+      ^(BOOL granted, NSError* _Nullable error) {
+        if (granted && !error) {
+          dispatch_async(dispatch_get_main_queue(), ^{
+            [self deliverRequest:identifier center:center];
+          });
+        }
+      };
+  [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
+                        completionHandler:afterAuthorization];
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+       willPresentNotification:(UNNotification*)notification
+         withCompletionHandler:
+             (void (^)(UNNotificationPresentationOptions))completionHandler {
+  NSString* identifier = notification.request.identifier;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    completionHandler([self->_identifier isEqualToString:identifier]
+                          ? UNNotificationPresentationOptionBanner |
+                                UNNotificationPresentationOptionList
+                          : 0);
+  });
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter*)center
+    didReceiveNotificationResponse:(UNNotificationResponse*)response
+             withCompletionHandler:(void (^)(void))completionHandler {
+  NSString* identifier = response.notification.request.identifier;
+  NSString* action = response.actionIdentifier;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if ([self->_identifier isEqualToString:identifier] &&
+        [action isEqualToString:UNNotificationDefaultActionIdentifier]) {
+      self->_identifier = nil;
+      [self removeRequest:identifier center:center];
+      magican::helpers::OpenNeedsYouNotificationOverlay();
+    }
+    completionHandler();
+  });
+}
+@end
+
 namespace magican::helpers {
 
 namespace {
@@ -3766,6 +4096,19 @@ namespace {
 NSMutableDictionary<NSString*, MagicanDesktopSurface*>* __strong& Surfaces() {
   static NSMutableDictionary<NSString*, MagicanDesktopSurface*>* surfaces;
   return surfaces;
+}
+
+void UpdateNeedsYouNotification(bool pending) {
+  static MagicanNeedsYouNotification* notification =
+      [[MagicanNeedsYouNotification alloc] init];
+  [notification setPending:pending];
+}
+
+void OpenNeedsYouNotificationOverlay() {
+  MagicanDesktopSurface* surface = Surfaces()[@"notify-overlay"];
+  if ([surface canDeliverNeedsYouNotification]) {
+    [surface show];
+  }
 }
 
 NotchAnswerQueue& NotchAnswers() {
@@ -3793,6 +4136,7 @@ NSString* const kNotchOpenUnconfirmed =
     @"Attention tab.";
 
 void ClearNotchPublisher(bool retire_document) {
+  UpdateNeedsYouNotification(false);
   if (retire_document) {
     for (const auto& open : NotchAnswers().RetireDocument()) {
       ReportNotchAnswer(base::SysUTF8ToNSString(open.item),
@@ -4050,13 +4394,13 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     }
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
-    // Retain the snapshot until an Orb can actually present it. The caller
-    // needs an explicit refusal so its notification fallback does not disappear.
-    if (!orb || ![orb canPresentNotchInbox]) {
-      return false;
-    }
-    [orb updateNotchInbox:JSONValue(NotchAnswers().VisibleInbox()) ?: @[]
-                    count:PublishedNotchCount()];
+    MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+    UpdateNeedsYouNotification(count.intValue > 0 &&
+                               [publisher canDeliverNeedsYouNotification]);
+    // Retain the snapshot even when the notification fallback owns the Ask.
+    NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
+    return orb && [orb publishNotchInbox:visible_inbox
+                                   count:PublishedNotchCount()];
   }
   return true;
 }
@@ -4553,9 +4897,28 @@ Message HandleSurfaceRequest(
     return FinishAssistBrowserReply(request);
   }
 
+  if (request.name == "desktop.screen_picker_settle") {
+    const auto* lease = params.FindString("lease");
+    const auto* id = params.FindString("capture_id");
+    const auto allow = params.FindBool("allow");
+    if (!lease || !id || !allow ||
+        ![Surfaces()[@"screen-region-picker"] settleLocalPicker:*id
+                                                          lease:*lease
+                                                          allow:*allow]) {
+      return Failure(request, "screen_capture_superseded");
+    }
+    return {Message::Kind::kResult, request.id, {}, {}};
+  }
+
   const bool picker = request.name == "desktop.screen_picker_open";
   const bool ask = request.name == "desktop.screen_capture_ask";
   if (picker || ask || request.name == "desktop.screen_capture_present") {
+    const bool local_preview =
+        picker && params.FindBool("local_preview").value_or(false);
+    const auto capture_refusal = [&](const char* code) {
+      return local_preview ? Failure(request, code)
+                           : ScreenCaptureRefusal(request, code);
+    };
     const auto* lease = params.FindString("lease");
     const auto* capture_lease = params.FindString("capture_lease");
     const auto* capture_id = params.FindString("capture_id");
@@ -4573,14 +4936,17 @@ Message HandleSurfaceRequest(
     }
     if (ask || picker) {
       if (PendingScreenPresentation().hud_lease == *capture_lease) {
+        MagicanDesktopSurface* previous = Surfaces()[@"screen-region-picker"];
+        const auto retired = PendingScreenPresentation();
+        [previous settleLocalPicker:retired.id lease:retired.hud_lease allow:NO];
         PendingScreenPresentation() = {};
-        [Surfaces()[@"screen-region-picker"] hide];
+        [previous hide];
       }
       if (!HelperDisplayCaptureSupported()) {
-        return ScreenCaptureRefusal(request, "screen_capture_unsupported");
+        return capture_refusal("screen_capture_unsupported");
       }
       if (!HasScreenRecordingGrant()) {
-        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+        return capture_refusal("screen_recording_unavailable");
       }
     } else if (request_id) {
       if (!PendingScreenPresentation().Take(*request_id, *lease)) {
@@ -4591,14 +4957,14 @@ Message HandleSurfaceRequest(
         return {Message::Kind::kResult, request.id, {}, {}};
       }
       if (!HasScreenRecordingGrant()) {
-        return ScreenCaptureRefusal(request, "screen_recording_unavailable");
+        return capture_refusal("screen_recording_unavailable");
       }
     }
     if (ask) {
       const auto display = CGMainDisplayID();
       NSScreen* screen = FindScreen(display, true);
       if (!screen) {
-        return ScreenCaptureRefusal(request, "display_unavailable");
+        return capture_refusal("display_unavailable");
       }
       PendingScreenPresentation() = {*capture_id, *capture_lease};
       const auto bounds = CGDisplayBounds(display);
@@ -4611,9 +4977,8 @@ Message HandleSurfaceRequest(
     NSString* lease_text = base::SysUTF8ToNSString(*lease);
     MagicanDesktopSurface* surface = Surfaces()[window_label];
     if (surface && ![surface.lease isEqualToString:lease_text]) {
-      return picker || request_id
-                 ? ScreenCaptureRefusal(request, "surface_owned")
-                 : Failure(request, "surface_owned");
+      return picker || request_id ? capture_refusal("surface_owned")
+                                  : Failure(request, "surface_owned");
     }
     if (surface && picker) {
       // Pick on the display beneath the cursor for this invocation.
@@ -4631,7 +4996,7 @@ Message HandleSurfaceRequest(
                     params.FindBool("capture_enabled").value_or(false))},
           emit_state, emit_event);
       if (result.kind != Message::Kind::kResult) {
-        if (picker || request_id) {
+        if (!local_preview && (picker || request_id)) {
           const auto* code = result.payload.FindString("code");
           ShowScreenCaptureFailure(code ? *code : "screen_surface_unavailable");
         }
@@ -4649,12 +5014,14 @@ Message HandleSurfaceRequest(
         (!picker && ![surface acceptBrowserEvent:@"screen-ask-capture"
                                          payload:JSONValue(*capture)])) {
       return picker || request_id
-                 ? ScreenCaptureRefusal(request, "screen_surface_unavailable")
+                 ? capture_refusal("screen_surface_unavailable")
                  : Failure(request, "screen_surface_unavailable");
     }
     if (picker) {
       PendingScreenPresentation() = {*capture_id, *capture_lease};
-      [surface armPickerCapture:*capture_id lease:*capture_lease];
+      [surface armPickerCapture:*capture_id
+                          lease:*capture_lease
+                   localPreview:local_preview];
     } else if (!request_id &&
                PendingScreenPresentation().hud_lease == *lease) {
       PendingScreenPresentation() = {};

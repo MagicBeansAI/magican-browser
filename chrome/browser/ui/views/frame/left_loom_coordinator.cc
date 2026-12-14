@@ -140,6 +140,13 @@ int LeftLoomCoordinator::MaxTabsWidthForPage(
          2 * kCompanionRailGap;
 }
 
+int LeftLoomCoordinator::MaxLoomWidthForPage(
+    int width_after_side_panel,
+    int folded_tabs_width) const {
+  return width_after_side_panel - kPreferredPageWidth -
+         (tabs_enabled_ ? folded_tabs_width + 2 * kCompanionRailGap : 0);
+}
+
 bool LeftLoomCoordinator::CanOpenLoom(int available_width,
                                       int maximum_tabs_width) const {
   return LoomPinWidthShortfall(available_width, maximum_tabs_width) == 0;

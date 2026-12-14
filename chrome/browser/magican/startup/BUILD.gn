@@ -36,6 +36,8 @@ source_set("startup") {
   ]
   if (is_mac) {
     sources += [
+      "doors_document.cc",
+      "doors_document.h",
       "startup_custody.cc",
       "startup_custody.h",
       "startup_packaged_exchange.cc",
@@ -80,7 +82,10 @@ source_set("startup") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "startup_session_unittest.cc" ]
+  sources = [
+    "startup_session_unittest.cc",
+    "workspace_session_unittest.cc",
+  ]
   deps = [
     ":startup",
     "//base",
@@ -112,6 +117,7 @@ if (is_mac) {
       "//chrome/browser/magican/everyday_magic",
       "//chrome/browser/magican/settings:core",
       "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
       "//chrome/common:magican_features",

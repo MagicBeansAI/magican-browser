@@ -1804,6 +1804,221 @@ TEST_F(FeedFirstSessionTest, LateReplyAfterFailedSignOutDoesNotPublish) {
   EXPECT_EQ(cipher.decrypts, 0);
 }
 
+TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {
+  session_->SetOfflineGrantsForTesting(true);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  auto grant = Envelope();
+  const base::Time now = base::Time::Now();
+  grant.expiry = now + base::Hours(2);
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, grant,
+                session_->publish_generation_for_testing(kProfile), now),
+            StartupSession::GrantConsumeResult::kPublished);
+  const Scope scope{"ada", "studio"};
+  const std::string handle = Handle();
+  const StartupDocument home = Doc();
+  EXPECT_FALSE(session_->EnqueueStartupRequest(
+      home, false, "dev", "Build the status card", handle, scope));
+  EXPECT_FALSE(session_->EnqueueStartupRequest(home, false, "dev",
+                                               "Build the status card", handle,
+                                               std::nullopt, "project-1"));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, false, "dev", "Build the status card", handle, scope, "project-1"));
+
+  const auto rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const auto sent = ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+                             home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kDirectDev);
+  EXPECT_TRUE(sent.wire_json.empty());
+  EXPECT_NE(sent.page_json.find("project-1"), std::string::npos);
+  EXPECT_NE(sent.page_json.find("Build the status card"), std::string::npos);
+  EXPECT_FALSE(session_->CancelStartupRequest(home, false, rows[0].id, handle));
+  session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
+
+  auto restored = home;
+  restored.navigation_id += 1;
+  ASSERT_EQ(SeenRows(session_.get(), restored).size(), 1u);
+  EXPECT_FALSE(
+      session_->CancelStartupRequest(restored, false, rows[0].id, handle));
+  const auto checking = ClaimRow(session_.get(), restored, rows[0].id,
+                                 "checking", handle, restored.navigation_id);
+  ASSERT_EQ(checking.send, QueueClaimSend::kDirectDev);
+  EXPECT_NE(checking.page_json.find("project-1"), std::string::npos);
+  EXPECT_EQ(checking.page_json.find("Build the status card"),
+            std::string::npos);
+  const auto json =
+      base::JSONReader::ReadDict(checking.page_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(json);
+  const auto* lease = json->FindString("lease");
+  ASSERT_TRUE(lease);
+  session_->FinishStartupRequest(kProfile, *lease, "queued", "");
+  const auto needs_source = SeenRows(session_.get(), restored);
+  ASSERT_EQ(needs_source.size(), 1u);
+  EXPECT_EQ(needs_source[0].stage, "needs-source");
+  EXPECT_TRUE(
+      session_->CancelStartupRequest(restored, false, rows[0].id, handle));
+  EXPECT_TRUE(SeenRows(session_.get(), restored).empty());
+  EXPECT_EQ(ClaimRow(session_.get(), restored, rows[0].id, "queued", handle,
+                     restored.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+}
+
+TEST_F(FeedFirstSessionTest, FloorDevCanWaitForAnExactScopedFeed) {
+  const auto floor = Doc("/composer");
+  const Scope scope{"ada", "studio"};
+  EXPECT_FALSE(session_->EnqueueStartupFloorDev(floor, scope, "project-1",
+                                                "Build the status card"));
+
+  session_->SetOfflineGrantsForTesting(true);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  auto grant = Envelope();
+  const base::Time now = base::Time::Now();
+  grant.expiry = now + base::Hours(2);
+  ASSERT_EQ(session_->ConsumeAuthenticatedGrant(
+                kProfile, grant,
+                session_->publish_generation_for_testing(kProfile), now),
+            StartupSession::GrantConsumeResult::kPublished);
+  EXPECT_FALSE(session_->EnqueueStartupFloorDev(
+      floor, Scope{"ada", "other"}, "project-1", "Build the status card"));
+  EXPECT_FALSE(session_->EnqueueStartupFloorDev(floor, scope, "../project",
+                                                "Build the status card"));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "project-1",
+                                               "Build the status card"));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "project-2",
+                                               "Build the summary card"));
+  EXPECT_TRUE(SeenRows(session_.get(), floor).empty());
+  const std::string local = session_->ReadStartupFloorDevQueue(kProfile, scope);
+  EXPECT_NE(local.find("queued"), std::string::npos);
+  EXPECT_EQ(local.find("Build the status card"), std::string::npos);
+  EXPECT_EQ(local.find("project-1"), std::string::npos);
+  EXPECT_EQ(session_->ReadStartupFloorDevQueue(kProfile, Scope{"ada", "other"}),
+            "[]");
+
+  auto feed = Doc();
+  ++feed.navigation_id;
+  const auto rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(rows.size(), 2u);
+  const auto handle = Handle();
+  EXPECT_EQ(session_
+                ->BeginQueueClaim(feed, false, rows[0].id, "queued", handle,
+                                  "ada", "other", feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  const auto claimed = ClaimRow(session_.get(), feed, rows[0].id, "queued",
+                                handle, feed.navigation_id);
+  ASSERT_EQ(claimed.send, QueueClaimSend::kDirectDev);
+  EXPECT_NE(claimed.page_json.find("project-1"), std::string::npos);
+  EXPECT_NE(claimed.page_json.find("Build the status card"), std::string::npos);
+
+  session_->RetireQueuedDevSource(kProfile, floor.navigation_id);
+  const auto retained = SeenRows(session_.get(), feed);
+  ASSERT_EQ(retained.size(), 2u);
+  EXPECT_EQ(retained[0].stage, "sending");
+  EXPECT_EQ(retained[1].stage, "needs-source");
+  EXPECT_TRUE(session_->ChangeScope(kProfile, Scope{"ada", "other"}));
+  EXPECT_TRUE(SeenRows(session_.get(), feed).empty());
+}
+
+TEST_F(FeedFirstSessionTest, ReauthDoesNotBlockNewFloorDevWithRetiredRows) {
+  const Scope scope{"ada", "studio"};
+  const auto floor = Doc("/composer");
+  auto feed = Doc();
+  ++feed.navigation_id;
+  auto verify_scope = [&] {
+    session_->NoteBearer(kProfile, std::string("sekret-token"));
+    auto grant = Envelope();
+    const base::Time now = base::Time::Now();
+    grant.expiry = now + base::Hours(2);
+    return session_->ConsumeAuthenticatedGrant(
+        kProfile, grant, session_->publish_generation_for_testing(kProfile),
+        now);
+  };
+  ASSERT_EQ(verify_scope(), StartupSession::GrantConsumeResult::kPublished);
+  const auto retired_handle = Handle();
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "Retired Do request", retired_handle, scope));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "old-project",
+                                               "Retired Dev request"));
+  const auto retired_rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(retired_rows.size(), 2u);
+  ASSERT_EQ(ClaimRow(session_.get(), feed, retired_rows[0].id, "queued",
+                     retired_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kPost);
+
+  ASSERT_TRUE(session_->SignOut(feed, true));
+  const auto retire_post = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(retire_post.started);
+  session_->CompleteRetireFetch(kProfile, retire_post.retire_post_id, 200);
+  ASSERT_EQ(verify_scope(), StartupSession::GrantConsumeResult::kPublished);
+  const auto current_handle = Handle();
+  ASSERT_NE(current_handle, retired_handle);
+  EXPECT_TRUE(session_
+                  ->FinishQueueClaim(kProfile, retired_rows[0].id,
+                                     feed.navigation_id, feed.navigation_id,
+                                     200)
+                  .empty());
+  ++feed.navigation_id;
+  EXPECT_TRUE(SeenRows(session_.get(), feed).empty());
+  EXPECT_EQ(ClaimRow(session_.get(), feed, retired_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "current-project",
+                                               "First current request"));
+  ASSERT_TRUE(session_->EnqueueStartupFloorDev(floor, scope, "next-project",
+                                               "Second current request"));
+  const auto current_rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(current_rows.size(), 2u);
+  EXPECT_EQ(ClaimRow(session_.get(), feed, current_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  const auto claimed = ClaimRow(session_.get(), feed, current_rows[0].id,
+                                "queued", current_handle, feed.navigation_id);
+  ASSERT_EQ(claimed.send, QueueClaimSend::kDirectDev);
+  EXPECT_NE(claimed.page_json.find("First current request"), std::string::npos);
+  EXPECT_EQ(ClaimRow(session_.get(), feed, current_rows[1].id, "queued",
+                     current_handle, feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+}
+
+TEST_F(FeedFirstSessionTest, DevSourceRetiredBeforeClaimPreservesTheIntent) {
+  const Scope scope{"ada", "studio"};
+  ASSERT_TRUE(session_->ChangeScope(kProfile, scope));
+  const std::string handle = Handle();
+  const auto original = Doc();
+  ASSERT_TRUE(session_->EnqueueStartupRequest(original, false, "dev",
+                                              "Build the status card", handle,
+                                              scope, "project-1"));
+  const auto queued = SeenRows(session_.get(), original);
+  ASSERT_EQ(queued.size(), 1u);
+
+  auto replacement = original;
+  replacement.navigation_id += 1;
+  session_->RetireQueuedDevSource(kProfile, original.navigation_id);
+  const auto needs_source = SeenRows(session_.get(), replacement);
+  ASSERT_EQ(needs_source.size(), 1u);
+  EXPECT_EQ(needs_source[0].id, queued[0].id);
+  EXPECT_EQ(needs_source[0].stage, "needs-source");
+  EXPECT_FALSE(session_->RefreshStartupSource(replacement, false, queued[0].id,
+                                              handle, Scope{"ada", "other"}));
+  EXPECT_TRUE(session_->RefreshStartupSource(replacement, false, queued[0].id,
+                                             handle, scope));
+  session_->RetireQueuedDevSource(kProfile, original.navigation_id);
+  const auto renewed = SeenRows(session_.get(), replacement);
+  ASSERT_EQ(renewed.size(), 1u);
+  EXPECT_EQ(renewed[0].id, queued[0].id);
+  EXPECT_EQ(renewed[0].stage, "queued");
+  EXPECT_EQ(
+      session_->InspectStartupRequest(replacement, false, queued[0].id, handle),
+      "Build the status card");
+}
+
 TEST_F(FeedFirstSessionTest, QueueClaimUsesTheRowAndNotARendererVerb) {
   StartupDocument home = Doc();
   home.query = "view=goals";

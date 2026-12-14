@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "base/barrier_callback.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/debug/crash_logging.h"
@@ -1219,6 +1220,29 @@ void BookmarkModel::LoadEmptyForTest() {
       client_->GetLoadManagedNodeCallback(), details.get());
   DoneLoading(std::move(details));
   CHECK(loaded_);
+}
+
+void BookmarkModel::CommitUserBookmarkWrites(
+    base::OnceCallback<void(bool)> done) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!loaded() || !local_or_syncable_store_) {
+    std::move(done).Run(false);
+    return;
+  }
+  if (!account_store_) {
+    local_or_syncable_store_->CommitCurrentModel(std::move(done));
+    return;
+  }
+  auto on_written = base::BarrierCallback<bool>(
+      2,
+      base::BindOnce(
+          [](base::OnceCallback<void(bool)> reply, std::vector<bool> results) {
+            std::move(reply).Run(std::ranges::all_of(
+                results, [](bool success) { return success; }));
+          },
+          std::move(done)));
+  local_or_syncable_store_->CommitCurrentModel(on_written);
+  account_store_->CommitCurrentModel(std::move(on_written));
 }
 
 void BookmarkModel::CommitPendingWriteForTest() {

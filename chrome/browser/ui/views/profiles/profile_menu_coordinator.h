@@ -67,6 +67,7 @@ class ProfileMenuCoordinator {
  private:
   ui::ScopedUnownedUserData<ProfileMenuCoordinator> scoped_unowned_user_data_;
 
+  bool CanShow();
   BrowserWindowInterface* GetBrowser();
   Profile* GetProfile();
 

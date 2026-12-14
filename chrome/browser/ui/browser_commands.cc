@@ -292,24 +292,45 @@ namespace {
 const char kOsOverrideForTabletSite[] = "Linux; Android 9; Chrome tablet";
 const char kChPlatformOverrideForTabletSite[] = "Android";
 
+#if BUILDFLAG(IS_MAC)
+void CopyWorkspaceFenceForNewWindow(const BrowserWindowInterface& source,
+                                    BrowserWindowCreateParams& destination) {
+  const auto* init = BrowserInitState::From(&source);
+  if (!init || init->magican_workspace_restore_hint().empty()) {
+    return;
+  }
+  // Only the destination's restore owner can acquire its independent session.
+  destination.magican_workspace_restore_hint =
+      init->magican_workspace_restore_hint();
+  if (init->magican_workspace_restore_identity()) {
+    destination.magican_workspace_restore_reference =
+        init->magican_workspace_restore_reference();
+  }
+  destination.should_trigger_session_restore = false;
+}
+#endif
+
 // Creates a new tabbed browser window, with the same size, type and profile as
 // |original_browser|'s window, inserts |contents| into it, and shows it.
 void CreateAndShowNewWindowWithContents(
     std::unique_ptr<content::WebContents> contents,
     BrowserWindowInterface* original_browser) {
-  BrowserWindowInterface* new_browser = nullptr;
   CHECK_NE(original_browser->GetType(), BrowserWindowInterface::TYPE_APP_POPUP);
   CHECK_NE(original_browser->GetType(), BrowserWindowInterface::TYPE_DEVTOOLS);
+  auto params = BrowserWindowCreateParams(original_browser->GetType(),
+                                          original_browser->GetProfile(),
+                                          /*from_user_gesture=*/true);
   if (original_browser->GetType() == BrowserWindowInterface::TYPE_APP) {
     const bool is_trusted_source =
         WindowFeatureController::From(original_browser)->IsTrustedSource();
-    new_browser = CreateBrowserWindow(BrowserWindowCreateParams::CreateForApp(
+    params = BrowserWindowCreateParams::CreateForApp(
         BrowserInitState::From(original_browser)->create_params().app_name,
-        is_trusted_source, gfx::Rect(), original_browser->GetProfile(), true));
-  } else {
-    new_browser = CreateBrowserWindow(BrowserWindowCreateParams(
-        original_browser->GetType(), original_browser->GetProfile(), true));
+        is_trusted_source, gfx::Rect(), original_browser->GetProfile(), true);
   }
+#if BUILDFLAG(IS_MAC)
+  CopyWorkspaceFenceForNewWindow(*original_browser, params);
+#endif
+  BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   // Preserve the size of the original window. The new window has already
   // been given an offset by the OS, so we shouldn't copy the old bounds.
   ui::BaseWindow* new_window = new_browser->GetWindow();
@@ -455,10 +476,36 @@ void MaybePreserveFocusedGroupInTarget(
   }
 }
 
+bool CanTransferMagicanTabs(BrowserWindowInterface* source,
+                            const BrowserWindowInterface* target,
+                            const std::vector<int>& indices) {
+  return std::ranges::all_of(indices, [&](int index) {
+    return BrowserInitState::CanTransferMagicanAppTab(
+        source, target, *source->GetTabStripModel()->GetWebContentsAt(index));
+  });
+}
+
+bool CanTransferMagicanGroup(BrowserWindowInterface* source,
+                             const BrowserWindowInterface* target,
+                             tab_groups::TabGroupId group) {
+  auto* model = source->GetTabStripModel();
+  const auto tabs = model->group_model()->GetTabGroup(group)->ListTabs();
+  for (size_t index = tabs.start(); index < tabs.end(); ++index) {
+    if (!BrowserInitState::CanTransferMagicanAppTab(
+            source, target, *model->GetWebContentsAt(index))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void MoveGroupToWindowImpl(BrowserWindowInterface* source,
                            BrowserWindowInterface* target,
                            tab_groups::TabGroupId group) {
   CHECK(source->GetTabStripModel()->group_model()->ContainsTabGroup(group));
+  if (!CanTransferMagicanGroup(source, target, group)) {
+    return;
+  }
 
   const std::optional<tab_groups::TabGroupId> focused_group =
       source->GetTabStripModel()->GetFocusedGroup() == group
@@ -487,7 +534,8 @@ void MoveGroupToWindowImpl(BrowserWindowInterface* source,
 void MoveTabsToWindowImpl(BrowserWindowInterface* source,
                           BrowserWindowInterface* target,
                           const std::vector<int>& tab_indices) {
-  if (tab_indices.empty()) {
+  if (tab_indices.empty() ||
+      !CanTransferMagicanTabs(source, target, tab_indices)) {
     return;
   }
 
@@ -544,18 +592,7 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
   base::TimeTicks now = base::TimeTicks::Now();
   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
 #if BUILDFLAG(IS_MAC)
-  const auto* source_init = BrowserInitState::From(browser);
-  if (source_init && !source_init->magican_workspace_restore_hint().empty()) {
-    // Copy the inert identity, never the source window's live session.
-    // Restore checks the destination profile and mints its own session.
-    params.magican_workspace_restore_hint =
-        source_init->magican_workspace_restore_hint();
-    if (source_init->magican_workspace_restore_identity()) {
-      params.magican_workspace_restore_reference =
-          source_init->magican_workspace_restore_reference();
-    }
-    params.should_trigger_session_restore = false;
-  }
+  CopyWorkspaceFenceForNewWindow(*browser, params);
 #endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
   if (auto* manager = InitialWebUIWindowMetricsManager::From(new_browser)) {
@@ -1717,11 +1754,15 @@ bool CanMoveTabsToNewWindow(BrowserWindowInterface* browser,
     }
   }
   return browser->GetTabStripModel()->count() >
-         static_cast<int>(tab_indices.size());
+             static_cast<int>(tab_indices.size()) &&
+         CanTransferMagicanTabs(browser, nullptr, tab_indices);
 }
 
 void MoveGroupToNewWindow(BrowserWindowInterface* browser,
                           tab_groups::TabGroupId group) {
+  if (!CanTransferMagicanGroup(browser, nullptr, group)) {
+    return;
+  }
   BrowserWindowInterface* new_browser;
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_APP &&
       web_app::AppBrowserController::From(browser)->has_tab_strip()) {
@@ -1740,7 +1781,8 @@ void MoveGroupToNewWindow(BrowserWindowInterface* browser,
 
 void MoveTabsToNewWindow(BrowserWindowInterface* browser,
                          const std::vector<int>& tab_indices) {
-  if (tab_indices.empty()) {
+  if (tab_indices.empty() ||
+      !CanTransferMagicanTabs(browser, nullptr, tab_indices)) {
     return;
   }
 
@@ -2067,26 +2109,44 @@ bool HasKeyboardFocusedTab(const BrowserWindowInterface* browser) {
 
 void ConvertPopupToTabbedBrowser(BrowserWindowInterface* browser) {
   base::RecordAction(UserMetricsAction("ShowAsTab"));
-  TabStripModel* tab_strip = browser->GetTabStripModel();
+  auto* active = browser->GetTabStripModel()->GetActiveWebContents();
+  if (!active ||
+      !BrowserInitState::CanTransferMagicanAppTab(browser, nullptr, *active)) {
+    return;
+  }
+  const auto source = browser->GetWeakPtr();
+  const auto contents = active->GetWeakPtr();
   // If this popup is the last browser object, removing it from the browser-list
   // will trigger OnShutdownStarting for Window close. Create the new browser
   // object first, before removing the existing object from the browser-list in
   // order to avoid incorrectly triggering a shutdown.
   BrowserWindowInterface* new_tabbed_browser =
       CreateNewBrowser(browser, /*user_gesture=*/true);
-  // This method moves a WebContents from a non-normal browser window to a
-  // normal browser window. We cannot move the Tab over directly since TabModel
-  // enforces the requirement that it cannot move between window types.
-  // https://crbug.com/334281979): Non-normal browser windows should not have a
-  // tab to begin with.
-  std::unique_ptr<content::WebContents> contents_move =
-      tab_strip->DetachWebContentsAtForInsertion(tab_strip->active_index());
+  if (!new_tabbed_browser || new_tabbed_browser->IsDeleteScheduled()) {
+    return;
+  }
+  auto* tab_strip = source && !source->IsDeleteScheduled()
+                        ? source->GetTabStripModel()
+                        : nullptr;
+  const int index = tab_strip && contents
+                        ? tab_strip->GetIndexOfWebContents(contents.get())
+                        : TabStripModel::kNoTab;
+  // The destination can acquire a Workspace fence as it opens. Check the
+  // originally selected document and the actual destination before detaching.
+  if (index == TabStripModel::kNoTab ||
+      !BrowserInitState::CanTransferMagicanAppTab(
+          source.get(), new_tabbed_browser, *contents)) {
+    new_tabbed_browser->GetWindow()->Close();
+    return;
+  }
 
   // This method moves a WebContents from a non-normal browser window to a
   // normal browser window. We cannot move the Tab over directly since TabModel
   // enforces the requirement that it cannot move between window types.
   // https://crbug.com/334281979): Non-normal browser windows should not have a
   // tab to begin with.
+  std::unique_ptr<content::WebContents> contents_move =
+      tab_strip->DetachWebContentsAtForInsertion(index);
   new_tabbed_browser->GetTabStripModel()->AppendWebContents(
       std::move(contents_move), true);
   new_tabbed_browser->GetWindow()->Show();
@@ -3041,22 +3101,41 @@ bool IsWebAppOrCustomTab(const BrowserWindowInterface* browser) {
 
 BrowserWindowInterface* OpenInChrome(
     BrowserWindowInterface* hosted_app_browser) {
+  auto* active = hosted_app_browser->GetTabStripModel()->GetActiveWebContents();
+  if (!active) {
+    return nullptr;
+  }
+  const auto source = hosted_app_browser->GetWeakPtr();
+  const auto contents = active->GetWeakPtr();
   // Find a non-incognito browser.
   BrowserWindowInterface* target_browser =
       ProfileBrowserCollection::GetForProfile(hosted_app_browser->GetProfile())
           ->FindTabbedBrowser();
 
-  if (!target_browser) {
+  const bool created_browser = !target_browser;
+  if (created_browser) {
+    if (!BrowserInitState::CanTransferMagicanAppTab(hosted_app_browser, nullptr,
+                                                    *active)) {
+      return nullptr;
+    }
     target_browser = CreateNewBrowser(hosted_app_browser, true);
   }
+  if (!target_browser || target_browser->IsDeleteScheduled()) {
+    return nullptr;
+  }
 
-  base::WeakPtr<BrowserWindowInterface> target_browser_weak =
-      target_browser->GetWeakPtr();
-  web_app::ReparentWebContentsIntoBrowserImpl(
-      hosted_app_browser,
-      hosted_app_browser->GetTabStripModel()->GetActiveWebContents(),
-      target_browser);
-  return target_browser_weak.get();
+  const auto target = target_browser->GetWeakPtr();
+  if (!source || source->IsDeleteScheduled() || !contents ||
+      source->GetTabStripModel()->GetIndexOfWebContents(contents.get()) ==
+          TabStripModel::kNoTab ||
+      !web_app::ReparentWebContentsIntoBrowserImpl(source.get(), contents.get(),
+                                                   target_browser)) {
+    if (created_browser) {
+      target_browser->GetWindow()->Close();
+    }
+    return nullptr;
+  }
+  return target.get();
 }
 
 bool CanViewSource(BrowserWindowInterface* browser) {

@@ -11,17 +11,11 @@
 
 namespace magican {
 
-inline constexpr char kThreadDocumentPath[] = "/thread";
-
-// The JS bridge is for the admitted Thread document only: an HTTP(S) page
-// whose path is exactly /thread, or chrome-untrusted://magican-app/thread.
-// No other chrome-untrusted page qualifies.
-inline bool IsAdmittedThreadDocument(const GURL& url) {
-  if (!url.is_valid() || url.has_username() || url.has_password() ||
-      url.path() != kThreadDocumentPath) {
-    return false;
-  }
-  return url.SchemeIsHTTPOrHTTPS() || chrome::IsPackagedMagicanUiUrl(url);
+// The native Thread panel document host is retired (AU1.shell.R5): no
+// renderer document may install the legacy Thread binding. The Composer
+// floor owns chat and page capture.
+inline bool IsAdmittedThreadDocument(const GURL&) {
+  return false;
 }
 
 // These match the RenderFrameCreated guards. A platform that constructs a

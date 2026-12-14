@@ -116,9 +116,11 @@ bool ComposerBarView::SendFocus(mojom::ComposerFocusReason reason) {
   return true;
 }
 
-void ComposerBarView::SetRunsAttention(bool active) {
+void ComposerBarView::SetRunsAttention(
+    bool active,
+    const startup::WorkspaceWindowSession* workspace_session) {
   if (auto* contents = web_contents()) {
-    composer::SetFloorRunsAttention(*contents, active);
+    composer::SetFloorRunsAttention(*contents, active, workspace_session);
   }
 }
 
@@ -129,6 +131,13 @@ bool ComposerBarView::SendGlance(uint32_t idea) {
   }
   FocusEditor();
   return true;
+}
+
+void ComposerBarView::SetDisplayedRunPublisher(
+    base::RepeatingCallback<void(const std::string&)> publish) {
+  if (auto* contents = web_contents()) {
+    composer::SetComposerDisplayedRunPublisher(*contents, std::move(publish));
+  }
 }
 
 void ComposerBarView::SetToolbarMode(mojom::ComposerMode mode,

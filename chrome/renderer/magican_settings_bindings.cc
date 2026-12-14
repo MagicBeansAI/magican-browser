@@ -38,35 +38,76 @@ constexpr size_t kMaxArguments = 6 * 1024 * 1024;
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch) => {
+    if (globalThis.location.protocol === 'chrome-untrusted:' &&
+        globalThis.location.hostname === 'magican-app' &&
+        globalThis.location.pathname === '/tape-keep-sheet') {
+      return Object.freeze({
+        attachTapeKeepSheet: () => invoke('attachTapeKeepSheet', {})
+          .then(reply => reply.ok ? reply.channel : null),
+      });
+    }
+    const tapeKeepSheet = workspaceCandidate ? Object.freeze({
+      begin: (ticket, task, execution) =>
+        invoke('beginTapeSheet', {ticket, task, execution}).then(reply => reply.ok === true),
+      present: (ticket, task, execution) =>
+        invoke('presentTapeSheet', {ticket, task, execution})
+          .then(reply => reply.ok ? reply.channel : null),
+      waitForClose: (ticket, task, execution) =>
+        invoke('waitForTapeSheetClose', {ticket, task, execution}).then(() => {}),
+      end: (ticket, task, execution) =>
+        invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
+    }) : null;
+    if (workspaceIdentityOnly) {
+      const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
+      return Object.freeze(host);
+    }
+    const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    if (voiceOnly) {
+      return Object.freeze({getWakeModelInventory});
+    }
     if (welcomeResumeOnly) {
-      return Object.freeze({openSetupWindow: () => invoke('openSetupWindow', {})});
+      return Object.freeze({
+        openSetupWindow: () => invoke('openSetupWindow', {}),
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+      });
     }
     if (workspaceMenu) {
       return Object.freeze({
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
       });
     }
-    if (workspaceCandidate && globalThis.location.pathname === '/search') {
+    if (panelSearch) {
       return Object.freeze({
         selectSearchConversation: (kind, id) =>
           invoke('searchSelectConversation', {kind, id}).then(reply => reply.ok === true),
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
       });
     }
     const vibeTerminalFocus = focused => invoke('vibeTerminalFocus', {focused});
     const readVibeDevLocalPreview =
         project => invoke('readVibeDevLocalPreview', {project});
+    const readVibeDevPreviewFrame =
+        project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
-      return Object.freeze({vibeTerminalFocus, readVibeDevLocalPreview});
+      return Object.freeze({
+        vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
+      });
     }
     function withStartup(host) {
+      if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
+      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
+        host.readVibeDevPreviewFrame = readVibeDevPreviewFrame;
       }
       if (authRetirement) host.authRetirement = authRetirement;
       if (feedFirst) host.feedFirst = feedFirst;
@@ -213,10 +254,13 @@ constexpr char kCreateBridge[] = R"js(
 // Feed-first defines window.magicanHost before this reply, ReadOnly, so a
 // second DefineOwnProperty cannot replace it. Copy the settings or drop-lite
 // methods onto that object and freeze it. The feed-first keys are already
-// there; this copy refreshes them from the browser's Admit result.
+// there; this copy refreshes them from the browser's Admit result, except
+// the welcome focusBar, which the frozen host's native binding keeps.
 bool CopyOntoExistingHost(v8::Local<v8::Context> context,
                           v8::Local<v8::Object> from,
-                          v8::Local<v8::Object> to) {
+                          v8::Local<v8::Object> to,
+                          bool preserve_native_focus_bar) {
+  v8::Isolate* isolate = v8::Isolate::GetCurrent();
   v8::Local<v8::Array> names;
   if (!from->GetOwnPropertyNames(context).ToLocal(&names)) {
     return false;
@@ -225,8 +269,24 @@ bool CopyOntoExistingHost(v8::Local<v8::Context> context,
     v8::Local<v8::Value> key;
     v8::Local<v8::Value> value;
     if (!names->Get(context, i).ToLocal(&key) ||
-        !from->Get(context, key).ToLocal(&value) ||
-        !to->Set(context, key, value).FromMaybe(false)) {
+        !from->Get(context, key).ToLocal(&value)) {
+      return false;
+    }
+    if (preserve_native_focus_bar &&
+        key->StrictEquals(gin::StringToV8(isolate, "focusBar"))) {
+      // AU1.shell.F7: the frozen feed-first host already carries the native
+      // focusBar, which admits the whole floor-focus family (feed and chat).
+      // This copy's focusBar re-enters through the Settings document stamp,
+      // which the same-document Feed-to-chat move never restamps, so copying
+      // it would shadow the native binding and the call would be refused
+      // before dispatch. Keep the native one when it is already there.
+      v8::Local<v8::Value> existing;
+      if (to->Get(context, key).ToLocal(&existing) &&
+          existing->IsFunction()) {
+        continue;
+      }
+    }
+    if (!to->Set(context, key, value).FromMaybe(false)) {
       return false;
     }
   }
@@ -262,8 +322,12 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
   const bool terminal_candidate =
       base::FeatureList::IsEnabled(chrome::features::kMagicanVibeDevTerminalKeys) &&
       chrome::IsPackagedMagicanUiUrl(url) && path == "/vibe";
+  const bool voice_inventory_candidate =
+      chrome::IsPackagedMagicanUiUrl(url) &&
+      (path == "/settings/voice" || path == "/settings/voice/");
   if (!server_candidate && !setup_candidate && !workspace_candidate &&
-      !terminal_candidate && !chrome::IsPackagedWelcomeResumeUrl(url) &&
+      !voice_inventory_candidate && !terminal_candidate &&
+      !chrome::IsPackagedWelcomeResumeUrl(url) &&
       !chrome::IsMagicanDropBridgeUrl(url)) {
     return;
   }
@@ -296,7 +360,7 @@ void SettingsBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
-      false));
+      false, false, false, false));
 }
 
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
@@ -313,8 +377,12 @@ void SettingsBindings::OnDestruct() {
   delete this;
 }
 
-void SettingsBindings::Install(bool admitted) {
-  if (!admitted || installed_ || context_.IsEmpty()) {
+void SettingsBindings::Install(bool settings_admitted,
+                               bool wake_inventory_admitted,
+                               bool workspace_identity_only,
+                               bool panel_search) {
+  if ((!settings_admitted && !wake_inventory_admitted) || installed_ ||
+      context_.IsEmpty()) {
     return;
   }
   v8::Isolate* isolate =
@@ -363,6 +431,10 @@ void SettingsBindings::Install(bool admitted) {
       chrome::IsPackagedMagicanUiUrl(url);
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
+  const bool has_voice_inventory =
+      wake_inventory_admitted || workspace_candidate ||
+      (chrome::IsPackagedMagicanUiUrl(url) &&
+       (url.path() == "/settings" || url.path() == "/settings/"));
 #else
   // The Linux Mojo endpoint only admits Drop. Moving through packaged
   // routes must never turn that admission into the Settings API.
@@ -373,8 +445,10 @@ void SettingsBindings::Install(bool admitted) {
   const bool welcome_resume_only = false;
   const bool terminal_host = false;
   const bool terminal_only = false;
+  const bool has_voice_inventory = false;
 #endif
-  std::array<v8::Local<v8::Value>, 10> args = {
+  const bool voice_only = !settings_admitted && wake_inventory_admitted;
+  std::array<v8::Local<v8::Value>, 14> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -384,7 +458,11 @@ void SettingsBindings::Install(bool admitted) {
       v8::Boolean::New(isolate, welcome_candidate),
       v8::Boolean::New(isolate, welcome_resume_only),
       v8::Boolean::New(isolate, terminal_host),
-      v8::Boolean::New(isolate, terminal_only)};
+      v8::Boolean::New(isolate, terminal_only),
+      v8::Boolean::New(isolate, voice_only),
+      v8::Boolean::New(isolate, has_voice_inventory),
+      v8::Boolean::New(isolate, workspace_identity_only),
+      v8::Boolean::New(isolate, panel_search)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())
@@ -397,8 +475,9 @@ void SettingsBindings::Install(bool admitted) {
           ->Get(context, gin::StringToV8(isolate, "magicanHost"))
           .ToLocal(&existing) &&
       existing->IsObject()) {
-    if (!CopyOntoExistingHost(context, bridge.As<v8::Object>(),
-                             existing.As<v8::Object>())) {
+    if (!CopyOntoExistingHost(
+            context, bridge.As<v8::Object>(), existing.As<v8::Object>(),
+            /*preserve_native_focus_bar=*/welcome_candidate)) {
       return;
     }
   } else if (!context->Global()

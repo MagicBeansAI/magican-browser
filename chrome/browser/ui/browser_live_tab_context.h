@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/memory/raw_ref.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "components/sessions/core/live_tab_context.h"
 #include "components/sessions/core/session_id.h"
@@ -126,6 +127,14 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
       const std::string& user_title,
       const std::map<std::string, std::string>& extra_data);
 
+#if BUILDFLAG(IS_MAC)
+  static sessions::LiveTabContext* ResolveWorkspaceTabRestore(
+      Profile* profile,
+      sessions::LiveTabContext* candidate,
+      const sessions::tab_restore::Tab& tab,
+      const sessions::tab_restore::Tab* companion);
+#endif
+
   // see browser::FindBrowserForWebContents
   static sessions::LiveTabContext* FindContextForWebContents(
       const content::WebContents* contents);
@@ -142,6 +151,11 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
       Profile* profile);
 
  private:
+#if BUILDFLAG(IS_MAC)
+  std::optional<tab_groups::TabGroupId> GetLocalRestoredGroup(
+      const sessions::tab_restore::Tab& tab) const;
+#endif
+
   ui::ScopedUnownedUserData<BrowserLiveTabContext> scoped_unowned_user_data_;
 
   const raw_ref<BrowserWindowInterface> browser_;

@@ -69,6 +69,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   bool EnsureStudioReplyRemote();
   void FocusStudioReply(gin::Arguments* arguments);
   void TransferStudioDraft(gin::Arguments* arguments);
+  void PickStudioPreviewElement(gin::Arguments* arguments);
   void AllowsSaved(gin::Arguments* arguments);
   void ClaimLaunch(gin::Arguments* arguments);
   void SignOut(bool logout, gin::Arguments* arguments);
@@ -77,6 +78,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void RetireCredential(gin::Arguments* arguments);
   void Retry(gin::Arguments* arguments);
   void FocusAddressBar(gin::Arguments* arguments);
+  void FocusComposerBar(gin::Arguments* arguments);
   void BrowseWelcomeTab(gin::Arguments* arguments);
   void ReturnToWelcomeStage(gin::Arguments* arguments);
   void ResolveBoolean(v8::Global<v8::Promise::Resolver> resolver, bool accepted);

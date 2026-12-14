@@ -41,6 +41,7 @@
 #include "chrome/browser/ui/views/frame/glass_frame_service.h"
 #include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/top_container_view.h"
+#include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/browser/ui/views/web_apps/frame_toolbar/web_app_frame_toolbar_utils.h"
@@ -547,7 +548,20 @@ void BrowserFrameViewMac::UpdateWorkspaceLine() {
   BrowserView* browser_view = GetBrowserView();
   auto* browser = browser_view->browser();
   const auto* init_state = BrowserInitState::From(browser);
-  if (!init_state || !init_state->magican_workspace()) {
+  std::optional<SkColor> color;
+  if (auto *toolbar = browser_view->toolbar()) {
+    if (auto *avatar = toolbar->avatar_toolbar_button()) {
+      color = avatar->GetCurrentWorkspaceColor();
+    }
+  }
+  if (!color && init_state && init_state->magican_workspace()) {
+    color =
+        SkColorSetA(init_state->magican_workspace()->color_rgb, SK_AlphaOPAQUE);
+  }
+  if (!color) {
+    if (auto *line = workspace_line_.view()) {
+      line->SetVisible(false);
+    }
     return;
   }
 
@@ -568,11 +582,10 @@ void BrowserFrameViewMac::UpdateWorkspaceLine() {
     line->SetProperty(views::kViewIgnoredByLayoutKey, true);
     line->SetCanProcessEventsWithinSubtree(false);
     line->SetPaintToLayer(ui::LAYER_SOLID_COLOR);
-    line->layer()->AsSolidColor()->SetColor(SkColor4f::FromColor(SkColorSetA(
-        init_state->magican_workspace()->color_rgb, SK_AlphaOPAQUE)));
   } else if (line->parent() != line_parent) {
     line_parent->AddChildViewRaw(line);
   }
+  line->layer()->AsSolidColor()->SetColor(SkColor4f::FromColor(*color));
 
   const int y = immersive ? 0 : TopUIFullscreenYOffset();
   constexpr int kWorkspaceLineHeight = 2;

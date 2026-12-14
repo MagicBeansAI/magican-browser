@@ -185,6 +185,9 @@ class FakeHost : public AutomationHost {
     if (presentation.focus) {
       stored.focus = presentation.focus;
     }
+    if (presentation.teach_stage && !stored.teach_stage) {
+      stored.teach_stage = presentation.teach_stage;
+    }
   }
   void EndLanePresentation(const std::string& lane) override {
     presentations.erase(lane);
@@ -303,6 +306,11 @@ class FakeHost : public AutomationHost {
                                      tape_receipt_id, std::move(reply));
   }
   std::vector<std::optional<std::string>> tape_capture_targets;
+
+  bool IsUserDrivingLane(const std::string& lane,
+                         std::string_view execution_id) const override {
+    return lane == "t1" && execution_id == "current-execution";
+  }
 
   void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
@@ -1623,6 +1631,28 @@ TEST_F(MagicanAutomationSessionTest, GrantLaneCarriesThePresentation) {
   EXPECT_FALSE(host_.presentations.contains("thread-1"));
 }
 
+TEST_F(MagicanAutomationSessionTest, TeachPurposeRequiresASeparateStageWindow) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  constexpr std::string_view lane = "stage-00112233445566778899aabbccddeeff";
+  constexpr std::string_view scope =
+      "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+  auto grant = [&](std::string_view surface) {
+    return Call(base::StrCat(
+        {R"({"id":1,"method":"Magican.grantLane","params":{"lane":")", lane,
+         R"(","surface":")", surface,
+         R"(","teachStage":{"lessonId":"pkg-guide","scopeKey":")", scope,
+         R"("}}})"}));
+  };
+  EXPECT_EQ(-32602, ErrorCode(grant("auto")));
+  EXPECT_FALSE(host_.registry().IsGranted(std::string(lane)));
+  ASSERT_TRUE(grant("own_window").FindDict("result"));
+  const auto& purpose = host_.presentations[std::string(lane)].teach_stage;
+  ASSERT_TRUE(purpose);
+  EXPECT_EQ("pkg-guide", purpose->lesson_id);
+  EXPECT_EQ(scope, purpose->storage_scope);
+}
+
 // Contract v1.3: the control hello advertises tab-less lanes only to a
 // verified Magician peer of a browser that serves them.
 TEST_F(MagicanAutomationSessionTest, ControlHelloAdvertisesTabless) {
@@ -1773,6 +1803,31 @@ TEST_F(MagicanAutomationSessionTest, TablessLaneCannotBindATab) {
   Hello("magician", "null");
   EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.bindTab",)"
                                    R"("params":{"lane":"t1","tabId":3}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, ReadWheelDriverRequiresVerifiedControl) {
+  constexpr char kRequest[] =
+      R"({"id":1,"method":"Magican.readWheelDriver",)"
+      R"("params":{"lane":"t1","executionId":"current-execution"}})";
+  Hello("agent-browser", R"("t1")");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32601, ErrorCode(Call(kRequest)));
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto current = Call(kRequest);
+  const auto* driver = current.FindStringByDottedPath("result.driver");
+  ASSERT_TRUE(driver);
+  EXPECT_EQ(*driver, "you");
+
+  auto stale = Call(
+      R"({"id":2,"method":"Magican.readWheelDriver",)"
+      R"("params":{"lane":"t1","executionId":"previous-execution"}})");
+  ASSERT_TRUE(stale.FindDict("result"));
+  EXPECT_FALSE(stale.FindStringByDottedPath("result.driver"));
 }
 
 TEST_F(MagicanAutomationSessionTest, TapeCaptureRequiresVerifiedControl) {

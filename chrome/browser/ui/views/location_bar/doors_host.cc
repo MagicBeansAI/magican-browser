@@ -33,6 +33,11 @@
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/startup/doors_document.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#endif
+
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
@@ -167,6 +172,15 @@ void DoorsHost::Open() {
   }
   widget_->MakeCloseSynchronous(
       base::BindOnce(&DoorsHost::OnClose, base::Unretained(this)));
+#if BUILDFLAG(IS_MAC)
+  if (auto* init = BrowserInitState::From(browser_)) {
+    // The renderer's initial identity belongs to this document. Reopen
+    // with a fresh document if the window acquires a Workspace fence.
+    workspace_fence_subscription_ =
+        init->ObserveMagicanWorkspaceFence(base::BindRepeating(
+            &DoorsHost::CloseFromDocument, weak_factory_.GetWeakPtr()));
+  }
+#endif
   LoadDocument();
   widget_->Show();
   widget_->Activate();
@@ -187,6 +201,9 @@ void DoorsHost::LoadDocument() {
         content::SiteInstance::CreateForURL(profile, document_url_);
     create.main_frame_name = kFrameName;
     auto contents = content::WebContents::Create(create);
+#if BUILDFLAG(IS_MAC)
+    startup::RegisterDoorsDocument(*contents, *browser_);
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     magican::theme::AssociateThemeWindow(*contents, *browser_);
 #endif
@@ -301,6 +318,9 @@ void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
   }
   closing_ = true;
   weak_factory_.InvalidateWeakPtrs();
+#if BUILDFLAG(IS_MAC)
+  workspace_fence_subscription_ = {};
+#endif
   BrowserWindowInterface* browser = browser_;
   DoorsHost* self = this;
   widget_.reset();
