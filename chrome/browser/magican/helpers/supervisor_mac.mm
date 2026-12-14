@@ -1108,6 +1108,22 @@ bool Supervise(Channel& channel,
             break;
           }
         } else if (request->method == "screen.capture.action") {
+          // Strip-issued picker starts pin the capture custody that raised
+          // the control; refuse when it retired while the request queued.
+          // This runs on the blocking worker: the callback owns its thread
+          // contract and must not read UI objects here (the strip's callback
+          // posts the custody check to the UI sequence with a bounded wait;
+          // the global tray path passes no callback).
+          if ((request->authorize_screen_capture &&
+               !request->authorize_screen_capture.Run()) ||
+              base::TimeTicks::Now() >= request->expires) {
+            if (request->reply) {
+              std::move(request->reply)
+                  .Run({503, base::DictValue().Set("error",
+                                                   "screen_action_cancelled")});
+            }
+            continue;
+          }
           if (!dispatch_screen_action(std::move(request->body))) {
             break;
           }

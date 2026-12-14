@@ -692,19 +692,26 @@ scoped_refptr<DesktopDutyQueue> ScreenQueue() {
   return registration.queue;
 }
 
-bool EnqueueScreenAction(DesktopDutyQueue& queue, ScreenAction action) {
+bool EnqueueScreenAction(DesktopDutyQueue& queue,
+                         ScreenAction action,
+                         base::RepeatingCallback<bool()> authorize) {
   return queue.Push({"screen.capture.action",
                      base::DictValue().Set("action", static_cast<int>(action)),
                      base::TimeTicks::Now() + base::Seconds(2),
-                     base::BindOnce([](DesktopRouteReply) {})});
+                     base::BindOnce([](DesktopRouteReply) {}),
+                     /*browser_assist=*/std::nullopt,
+                     /*authorize_data_reply=*/{}, std::move(authorize)});
 }
 
 }  // namespace
 
-bool TriggerDesktopScreenAction(ScreenAction action) {
+bool TriggerDesktopScreenAction(
+    ScreenAction action,
+    base::RepeatingCallback<bool()> authorize_screen_capture) {
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action) &&
-         EnqueueScreenAction(*queue, action);
+         EnqueueScreenAction(*queue, action,
+                             std::move(authorize_screen_capture));
 }
 
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,

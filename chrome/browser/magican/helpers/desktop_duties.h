@@ -104,7 +104,15 @@ ScreenCaptureStager GetScreenCaptureStager();
 
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
 // Native menu and chord entry point. A disconnected duty queue refuses it.
-bool TriggerDesktopScreenAction(ScreenAction action);
+// A caller that pins a capture context (the strip's region control) passes
+// `authorize_screen_capture`; the supervisor re-runs it when the queued
+// request runs, so a context that retires before the helper acts is refused.
+// The callback runs on the supervisor's blocking worker: it must not read UI
+// objects — post the check to the UI sequence and wait for the bool (the
+// region pick in BrowserView does; verify-X2-K2-c76-capture-picker-call-r2).
+bool TriggerDesktopScreenAction(
+    ScreenAction action,
+    base::RepeatingCallback<bool()> authorize_screen_capture = {});
 // A composer-owned, local-only region image. The caller pins its document and
 // posts the reply back to the UI sequence before consuming the preview.
 bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,

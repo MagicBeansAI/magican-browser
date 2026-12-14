@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_CAPTURE_STATE_H_
 #define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_CAPTURE_STATE_H_
 
+#include <cstdint>
 #include <string_view>
 
 #include "base/unguessable_token.h"
@@ -37,6 +38,25 @@ struct TabCaptureSnapshot {
   }
   bool operator==(const TabCaptureSnapshot&) const = default;
 };
+
+// The custody a capture-strip control pins when it raises, and the check the
+// control re-runs before the helper acts on a queued request (for example
+// the region picker the supervisor starts). The pinned document must still
+// be the active tab's primary frame at its pinned navigation, and the Ear
+// capture must be the same instance. The live Workspace authority is an
+// independent check because a page-only capture has no audio session token.
+constexpr bool CaptureCustodyHolds(bool window_active,
+                                   bool same_document,
+                                   int64_t navigation_id,
+                                   int64_t expected_navigation_id,
+                                   bool pending_entry,
+                                   const TabCaptureSnapshot& current,
+                                   const TabCaptureSnapshot& expected,
+                                   bool same_workspace_authority) {
+  return window_active && same_document && same_workspace_authority &&
+         navigation_id == expected_navigation_id && !pending_entry &&
+         current == expected;
+}
 
 enum class TabAudioControl { kPause, kResume, kStop };
 

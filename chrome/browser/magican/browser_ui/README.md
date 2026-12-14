@@ -106,6 +106,11 @@ for the capture. Linux shows the capture controls without the Quick Chat
 action while its browser floor has no matching authority.
 
 
+The macOS capture strip's **Region** action opens the signed screen-region
+picker from the active document in a verified Workspace. While the action is
+queued, the UI rechecks the window authority, navigation and capture
+instance. A changed context or an unavailable UI cancels the queued action.
+
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear
 drop-down's **Listen to this tab** action) checks `EmTabHelper` admission,
 then shows the first-use per-site disclosure in the native capture strip
