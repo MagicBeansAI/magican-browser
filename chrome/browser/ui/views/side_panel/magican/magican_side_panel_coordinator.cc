@@ -126,9 +126,14 @@ bool ThreadBindingEnabled() {
 // the packaged floor (browser_actions.cc) and the packaged switcher showing
 // the legacy Thread link only for data-floor-owns-chat="false". The native
 // Ask entry is not affected: it always captures and routes to the floor.
+// Both call sites are inside the Mac/Linux guard below; this file also
+// compiles for Windows/ChromeOS (side_panel BUILD.gn), where an unguarded
+// file-local function with no caller fails -Werror=unused-function.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 bool AllowsLegacyThreadEntry() {
   return !MagicanSidePanelCoordinator::UsesFloorChat();
 }
+#endif
 
 bool IsPanelSearchRoute(const GURL& url) {
   return url.path() == "/search" || url.path() == "/search/";
