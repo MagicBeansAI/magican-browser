@@ -36,6 +36,13 @@
           </else>
         </if> <!-- _is_chrome_for_testing_branded -->
       </if>
+      <if expr="is_macosx">
+        <include name="IDR_MAGICAN_DOCK_STAR" file="chromium/mac/dock_bounce/star.png" type="BINDATA" />
+        <include name="IDR_MAGICAN_DOCK_ORB" file="chromium/mac/dock_bounce/orb.png" type="BINDATA" />
+        <include name="IDR_MAGICAN_DOCK_LINE_1" file="chromium/mac/dock_bounce/line1.png" type="BINDATA" />
+        <include name="IDR_MAGICAN_DOCK_LINE_2" file="chromium/mac/dock_bounce/line2.png" type="BINDATA" />
+        <include name="IDR_MAGICAN_DOCK_LINE_3" file="chromium/mac/dock_bounce/line3.png" type="BINDATA" />
+      </if>
       <if expr="_google_chrome">
         <then>
           <include name="IDR_PRODUCT_LOGO_SVG" file="${branding_path_component}/chrome_logo.svg" type="BINDATA" />

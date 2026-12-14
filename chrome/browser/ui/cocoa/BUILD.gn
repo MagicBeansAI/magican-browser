@@ -26,6 +26,7 @@ source_set("cocoa") {
     "chrome_command_dispatcher_delegate.h",
     "confirm_quit.h",
     "confirm_quit_panel_controller.h",
+    "dock_attention.h",
     "dock_icon.h",
     "fullscreen/fullscreen_menubar_tracker.h",
     "fullscreen/fullscreen_toolbar_controller.h",
