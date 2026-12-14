@@ -7,6 +7,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/run_loop.h"
@@ -26,7 +27,9 @@
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
+#include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state.h"
@@ -49,6 +52,7 @@
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/omnibox/browser/location_bar_model.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/url_data_source.h"
@@ -234,6 +238,138 @@ IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest,
 
   ASSERT_TRUE(content::NavigateToURL(page, GURL("about:blank")));
   EXPECT_EQ("go,do,teach,dev|go|go|false", content::EvalJs(dock, kReadPolicy));
+}
+
+class RetiredHostLayoutBrowserTest : public InProcessBrowserTest {
+ public:
+  RetiredHostLayoutBrowserTest() {
+    features_.InitWithFeatures(
+        {
+            chrome::features::kMagicanComposerBar,
+            chrome::features::kMagicanLeftLoom,
+        },
+        {});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(RetiredHostLayoutBrowserTest,
+                       RetiredHostRestoresLoomAndComposerPageAxis) {
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  auto* profile = browser()->GetProfile();
+  auto* prefs = profile->GetPrefs();
+  prefs->SetBoolean(prefs::kVerticalTabsEnabled, false);
+  prefs->SetBoolean(prefs::kSidePanelHorizontalAlignment, true);
+  content::URLDataSource::Add(profile,
+                              std::make_unique<DockContractDocument>());
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser());
+  ASSERT_TRUE(view);
+  view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+
+  auto* composer = view->composer_bar_for_testing();
+  ASSERT_TRUE(composer);
+  ASSERT_TRUE(composer->web_contents());
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  ASSERT_TRUE(content::NavigateToURL(composer->web_contents(),
+                                     origin.Resolve("/composer")));
+  ASSERT_EQ(true, content::EvalJs(composer->web_contents(), kConnectComposer));
+  ASSERT_TRUE(content::NavigateToURL(view->GetActiveWebContents(),
+                                     origin.Resolve("/home")));
+
+  auto* loom = view->left_loom_rail_for_testing();
+  ASSERT_TRUE(loom);
+  ASSERT_TRUE(loom->web_contents());
+  ASSERT_TRUE(content::NavigateToURL(loom->web_contents(),
+                                     origin.Resolve("/loom?left-loom=1")));
+  ASSERT_TRUE(content::ExecJs(loom->web_contents(),
+                              "location.replace('#ready/still/work');"));
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return composer->GetVisible() && view->IsLeftLoomRailReserved() &&
+           loom->width() >= LeftLoomCoordinator::kMinOpenWidth;
+  }));
+
+  auto* registry = SidePanelRegistry::From(browser()->GetActiveTabInterface());
+  ASSERT_TRUE(registry);
+  constexpr int kPanelWidth = 360;
+  // Register stand-ins so the test can exercise a retired selection without
+  // relaunching the production host. Both entries have the same saved width.
+  {
+    ScopedDictPrefUpdate widths(prefs, prefs::kSidePanelIdToWidth);
+    for (auto id : {SidePanelEntryId::kBookmarks, SidePanelEntryId::kMagican}) {
+      const SidePanelEntry::Key key(id);
+      if (registry->GetEntryForKey(key)) {
+        ASSERT_TRUE(registry->Deregister(key));
+      }
+      auto entry = std::make_unique<SidePanelEntry>(
+          SidePanelType::kToolbar, key,
+          base::BindRepeating([](SidePanelEntryScope&) {
+            return std::make_unique<views::View>();
+          }),
+          base::NullCallback());
+      entry->set_should_show_header(false);
+      ASSERT_TRUE(registry->Register(std::move(entry)));
+      widths->Set(SidePanelEntryIdToString(id), kPanelWidth);
+    }
+  }
+  {
+    ScopedDictPrefUpdate alignment(prefs, prefs::kSidePanelAlignmentOverrides);
+    alignment->Set(SidePanelEntryIdToString(SidePanelEntryId::kMagican), false);
+  }
+
+  auto* panel = SidePanelUI::From(browser());
+  auto* panel_view = view->side_panel();
+  ASSERT_TRUE(panel);
+  ASSERT_TRUE(panel_view);
+  ASSERT_TRUE(MagicanSidePanelCoordinator::UsesFloorChat());
+  RunScheduledLayouts();
+
+  const auto page_bounds = [&] {
+    return view->GetContentsView()->GetBoundsInScreen();
+  };
+  const auto composer_axis = [&] {
+    return composer->GetBoundsInScreen().CenterPoint().x();
+  };
+  const gfx::Rect full_page = page_bounds();
+  const gfx::Size full_minimum = view->GetWidget()->GetMinimumSize();
+  const int full_loom_width = loom->width();
+  EXPECT_EQ(full_page.CenterPoint().x(), composer_axis());
+
+  panel->Show(SidePanelEntryId::kBookmarks);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return panel->GetCurrentEntryId() == SidePanelEntryId::kBookmarks &&
+           !panel_view->bounds().IsEmpty();
+  }));
+  RunScheduledLayouts();
+  const gfx::Rect booked_page = page_bounds();
+  ASSERT_LT(booked_page.width(), full_page.width());
+  EXPECT_EQ(booked_page.CenterPoint().x(), composer_axis());
+
+  panel->Show(SidePanelEntryId::kMagican);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return panel->GetCurrentEntryId() == SidePanelEntryId::kMagican &&
+           panel_view->bounds().IsEmpty();
+  }));
+  RunScheduledLayouts();
+  EXPECT_TRUE(panel_view->GetVisible());
+  EXPECT_TRUE(panel_view->DropsRetiredMagicanHostColumn());
+  EXPECT_FALSE(panel_view->IsRightAligned());
+  EXPECT_EQ(kPanelWidth, panel_view->GetPreferredSize().width());
+  EXPECT_EQ(full_loom_width, loom->width());
+  EXPECT_EQ(full_page, page_bounds());
+  EXPECT_EQ(full_page.CenterPoint().x(), composer_axis());
+  EXPECT_EQ(full_minimum, view->GetWidget()->GetMinimumSize());
+
+  panel->Show(SidePanelEntryId::kBookmarks);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return panel->GetCurrentEntryId() == SidePanelEntryId::kBookmarks &&
+           !panel_view->bounds().IsEmpty();
+  }));
+  RunScheduledLayouts();
+  EXPECT_EQ(booked_page, page_bounds());
+  EXPECT_EQ(booked_page.CenterPoint().x(), composer_axis());
 }
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {

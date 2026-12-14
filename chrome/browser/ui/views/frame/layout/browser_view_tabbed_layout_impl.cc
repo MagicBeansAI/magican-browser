@@ -590,6 +590,7 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
   // horizontal row as the side panel. In this case, ensure that the minimum
   // width of the content area includes the minimum width of the toolbar.
   if (IsParentedToAndVisible(views().side_panel.get(), views().browser_view) &&
+      views().side_panel->HasVisibleLayoutColumn() &&
       !layout.force_top_container_to_top) {
     layout.min_content_width =
         std::max(layout.min_content_width, toolbar_minimum_width);
@@ -687,7 +688,8 @@ BrowserViewTabbedLayoutImpl::CalculateVerticalTabStripAnimation() {
   // collapsed tabstrip. This must be done before layout is calculated.
 
   const auto* const side_panel = views().side_panel.get();
-  const bool has_side_panel = side_panel && side_panel->GetVisible();
+  const bool has_side_panel =
+      side_panel && side_panel->HasVisibleLayoutColumn();
   const double open_amount =
       has_side_panel ? side_panel->GetAnimationValue() : 0;
   const double side_panel_corner_value =

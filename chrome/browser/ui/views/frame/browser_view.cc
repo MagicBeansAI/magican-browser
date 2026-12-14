@@ -2602,7 +2602,8 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
 
 bool BrowserView::IsMagicanPanelOnLeft() const {
   auto* side_panel_ui = SidePanelUI::From(browser_);
-  return side_panel_ui && side_panel_->GetVisible() &&
+  return side_panel_ui && side_panel_ &&
+         side_panel_->HasVisibleLayoutColumn() &&
          !side_panel_->IsRightAligned() &&
          side_panel_ui->GetCurrentEntryId() == SidePanelEntryId::kMagican;
 }
@@ -2782,7 +2783,7 @@ void BrowserView::OnLeftLoomTabCollapseRequested(bool collapse) {
 }
 
 int BrowserView::LeftLoomPageBudgetWidth() const {
-  if (!side_panel_ || !side_panel_->GetVisible()) {
+  if (!side_panel_ || !side_panel_->HasVisibleLayoutColumn()) {
     return width();
   }
   return width() - side_panel_->GetPreferredSize().width() -
