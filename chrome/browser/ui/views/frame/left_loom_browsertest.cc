@@ -16,6 +16,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/test/base/interactive_test_utils.h"
 #endif
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
 #include "chrome/browser/profiles/profile.h"
@@ -54,6 +55,7 @@
 #include "content/public/test/test_navigation_observer.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/base/ui_base_features.h"
 #include "ui/events/base_event_utils.h"
 #include "ui/events/event.h"
 #include "ui/events/event_constants.h"
@@ -504,8 +506,34 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_EQ(tabs, browser_view()->tab_strip_view()->GetBoundsInScreen());
     EXPECT_EQ(rail.bottom(), browser_view()->GetBoundsInScreen().bottom());
     EXPECT_GE(toolbar.x(), rail.right());
+    const auto* loom_chrome =
+        loom()->background()->AsA<CustomCornersBackground>();
+    ASSERT_TRUE(loom_chrome);
+    EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+              browser_view()->multi_contents_view()->GetBackgroundRadii());
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
+                       PageCardCornersMatchLoomRailInGlassMode) {
+  base::test::ScopedFeatureList glass_features;
+  glass_features.InitAndEnableFeature(features::kGlassFrame);
+  gfx::ScopedAnimationDurationScaleMode disable(
+      gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
+  browser()->GetProfile()->GetPrefs()->SetBoolean(prefs::kVerticalTabsEnabled,
+                                                  true);
+  browser_view()->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  RunScheduledLayouts();
+  const auto* loom_chrome =
+      loom()->background()->AsA<CustomCornersBackground>();
+  ASSERT_TRUE(loom_chrome);
+  EXPECT_EQ(gfx::RoundedCornersF(loom_chrome->default_radius()),
+            browser_view()->multi_contents_view()->GetBackgroundRadii());
+}
+#endif
 
 void LeftLoomBrowserTest::CheckDockToggleFromPeek(bool packaged) {
   gfx::ScopedAnimationDurationScaleMode disable(
