@@ -125,6 +125,7 @@ bool RequestComposerFocus(content::WebContents& contents,
 base::OnceCallback<void(bool)> BeginComposerLivePtt(
     Profile& profile,
     content::WebContents* interactive_panel);
+void CancelComposerLivePtt(content::WebContents& contents);
 #endif
 // Only the companion rail owned by the browser registers this host.
 void RegisterLoomConversationHost(content::WebContents& contents,
