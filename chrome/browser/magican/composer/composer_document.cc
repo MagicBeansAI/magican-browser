@@ -1336,7 +1336,22 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
     session->select_conversation = base::BindRepeating(
-        &ComposerDocument::BeginFloorConversation, weak_factory_.GetWeakPtr());
+        [](base::WeakPtr<ComposerDocument> document,
+           content::RenderFrameHost& source, const std::string& loom_kind,
+           const std::string& id, std::optional<FeedStarter> starter,
+           bool blank_starter, base::OnceCallback<void(bool)> reply) {
+          if (!document) {
+            std::move(reply).Run(false);
+            return;
+          }
+          // Default arguments are unavailable through a bound member pointer,
+          // so the floor draft is spelled out as a typed selection here.
+          document->BeginFloorConversation(source, loom_kind, id,
+                                           std::move(starter), blank_starter,
+                                           std::move(reply),
+                                           /*browser_chrome_draft=*/false);
+        },
+        weak_factory_.GetWeakPtr());
     session->offer_captured_ask = base::BindRepeating(
         &ComposerDocument::BeginCapturedAsk, weak_factory_.GetWeakPtr());
     session->offer_dictated_draft = base::BindRepeating(
