@@ -34,6 +34,20 @@ source_set("startup") {
     "//crypto",
     "//url",
   ]
+  if (is_mac || is_linux) {
+    sources += [
+      "vibedev_terminal_focus.cc",
+      "vibedev_terminal_focus.h",
+    ]
+  }
+  if (is_linux) {
+    deps += [
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:magican_features",
+      "//ui/base",
+      "//ui/events",
+    ]
+  }
   if (is_mac) {
     sources += [
       "doors_document.cc",
@@ -46,8 +60,6 @@ source_set("startup") {
       "vibedev_navigation_transition.mm",
       "vibedev_tab_history.cc",
       "vibedev_tab_history.h",
-      "vibedev_terminal_focus.cc",
-      "vibedev_terminal_focus.h",
       "workspace_menu_document.cc",
       "workspace_menu_document.h",
       "workspace_session.cc",

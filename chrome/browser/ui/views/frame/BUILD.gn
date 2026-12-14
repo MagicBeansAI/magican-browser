@@ -864,6 +864,9 @@ source_set("browser_view") {
   } else {
     deps = []
   }
+  if (is_linux) {
+    deps += [ "//chrome/browser/magican/startup" ]
+  }
   if (is_mac || is_linux) {
     sources += [
       "composer_bar_view.cc",
