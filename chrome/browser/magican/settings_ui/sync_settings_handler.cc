@@ -249,6 +249,8 @@ void DisableSync(PrefService& prefs) {
   prefs.ClearPref(magican::sync::kSyncProfileIdPref);
   prefs.ClearPref(magican::sync::kSyncRoutePref);
   prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
+  // Sync off abandons any owed fresh-set apply; the notice must not survive.
+  prefs.ClearPref(magican::sync::kFreshSetApplyPendingPref);
 }
 
 bool RelaunchPending(Profile& profile) {
@@ -1147,7 +1149,9 @@ void FinishState(base::WeakPtr<Profile> profile,
           .Set("role", role)
           .Set("occupants", std::move(occupants))
           .Set("occupants_unreadable", scan.unreadable)
-          .Set("profile_creation_allowed", ProfileCreationAllowed());
+          .Set("profile_creation_allowed", ProfileCreationAllowed())
+          .Set("fresh_set_apply_pending",
+               prefs.GetBoolean(magican::sync::kFreshSetApplyPendingPref));
   if (magican::sync::ActiveSyncSettings(*profile)) {
     result.Set("devices", Devices(*profile));
   } else {
@@ -1220,6 +1224,12 @@ void HandleSyncSettingsCommand(content::RenderFrameHost& frame,
     SetTypes(*profile, args, std::move(reply));
   } else if (command == "syncDismissNewProfileRelaunch") {
     DismissNewProfileRelaunch(profile->GetPath());
+    std::move(reply).Run(Ok());
+  } else if (command == "syncDismissFreshSetApply") {
+    // "Not now" on the fresh-set recovery notice. Only the notice pref goes;
+    // the staged identity prefs stay so the owed apply still lands on the
+    // relaunch (and the passphrase glue drops the pref once it has run).
+    profile->GetPrefs()->ClearPref(magican::sync::kFreshSetApplyPendingPref);
     std::move(reply).Run(Ok());
   } else if (command == "syncRelaunch") {
     std::move(reply).Run(Ok());

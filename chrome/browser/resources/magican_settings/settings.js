@@ -162,6 +162,8 @@ try {
 }
 
 const syncStatus = document.querySelector('#sync-status');
+const syncFreshSet = document.querySelector('#sync-fresh-set');
+const syncFreshSetDismiss = document.querySelector('#sync-fresh-set-dismiss');
 const syncPending = document.querySelector('#sync-pending');
 const syncRelaunch = document.querySelector('#sync-relaunch');
 const syncRelaunchDismiss = document.querySelector('#sync-relaunch-dismiss');
@@ -329,6 +331,8 @@ async function refreshSync() {
     newProfileRelaunchPending = reply.new_profile_relaunch_pending === true;
   }
   paintRelaunch(reply.pending_relaunch);
+  syncFreshSet.hidden = reply.fresh_set_apply_pending !== true;
+  syncFreshSetDismiss.hidden = reply.fresh_set_apply_pending !== true;
   syncRouteLocal.checked = reply.route === 'local';
   syncRoutePipe.checked = reply.route === 'pipe';
   syncRouteLocal.disabled = reply.on || !reply.local_available;
@@ -604,6 +608,27 @@ syncRelaunchDismiss.addEventListener('click', async () => {
     showSyncError(error.message);
   } finally {
     syncRelaunchDismiss.disabled = false;
+    syncBusy = false;
+  }
+});
+
+syncFreshSetDismiss.addEventListener('click', async () => {
+  if (syncBusy) {
+    return;
+  }
+  syncBusy = true;
+  syncFreshSetDismiss.disabled = true;
+  try {
+    const reply = await magicanHost.syncDismissFreshSetApply();
+    if (!reply.ok) {
+      throw new Error(reply.error);
+    }
+    syncFreshSet.hidden = true;
+    syncFreshSetDismiss.hidden = true;
+  } catch (error) {
+    showSyncError(error.message);
+  } finally {
+    syncFreshSetDismiss.disabled = false;
     syncBusy = false;
   }
 });

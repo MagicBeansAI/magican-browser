@@ -114,6 +114,13 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         passphrase_type == syncer::PassphraseType::kCustomPassphrase &&
         !settings->IsPassphraseRequired();
     const auto& prefs = *profile_->GetPrefs();
+    if (decrypted && prefs.GetBoolean(kFreshSetApplyPendingPref)) {
+      // The owed fresh-set apply (kFreshSetApplyPendingPref) has landed: the
+      // key on this Mac decrypts the hub's Nigori and the selected types are
+      // applying. Drop the notice pref here so the scoped Settings surface
+      // stops offering recovery, and a later relaunch does not re-show it.
+      profile_->GetPrefs()->ClearPref(kFreshSetApplyPendingPref);
+    }
     syncer::UserSelectableTypeSet types;
     if (decrypted) {
       const auto& pending = prefs.GetDict(kPairedBookmarkJoinPref);
