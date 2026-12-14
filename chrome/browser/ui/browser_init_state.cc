@@ -89,14 +89,24 @@ std::string WriteWorkspaceRestoreReference(const WorkspaceBinding& binding) {
 
 BrowserWindowCreateParams ValidateMagicanWorkspace(
     BrowserWindowCreateParams params) {
-  if (params.type != BrowserWindowInterface::TYPE_NORMAL ||
-      !params.profile->IsRegularProfile() || params.profile->IsOffTheRecord()) {
+  const bool normal = params.type == BrowserWindowInterface::TYPE_NORMAL;
+  const bool popup = params.type == BrowserWindowInterface::TYPE_POPUP ||
+                     params.type == BrowserWindowInterface::TYPE_APP_POPUP ||
+                     params.type == BrowserWindowInterface::TYPE_FLOATING;
+  const bool regular =
+      params.profile->IsRegularProfile() && !params.profile->IsOffTheRecord();
+  if (!normal || !regular) {
     params.magican_workspace.reset();
+    params.magican_workspace_session_key = {};
+  }
+  if ((!normal && !popup) || !regular) {
     params.magican_workspace_restore_hint.clear();
     params.magican_workspace_restore_reference.clear();
     return params;
   }
 
+  // Popups keep the opener's inert fence. Only normal windows can use a
+  // verified reference to acquire a Workspace session.
   auto& hint = params.magican_workspace_restore_hint;
   if (!IsMagicanScopeId(hint)) {
     hint.clear();
@@ -187,7 +197,9 @@ bool BrowserInitState::RestoreImportedMagicanWorkspace(
 bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     WorkspaceBinding binding,
     base::UnguessableToken session_key) {
-  if (magican_workspace() || session_key.is_empty() ||
+  if (browser_window_create_params_.type !=
+          BrowserWindowInterface::TYPE_NORMAL ||
+      magican_workspace() || session_key.is_empty() ||
       binding.color_rgb > 0xffffff ||
       magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {
     return false;
