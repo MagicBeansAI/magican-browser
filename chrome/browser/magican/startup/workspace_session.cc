@@ -747,48 +747,78 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
   return PrincipalThemePreference{*id, *saved};
 }
 
-std::optional<int> ReadGlancePageNoteCount(
+base::DictValue ReadPageMemoryForAddress(
     const WorkspaceRoster& roster,
-    scoped_refptr<WorkspaceWindowSession> session,
-    std::string_view url,
-    std::string_view canonical_url,
-    std::string_view og_url) {
-  constexpr char kPath[] = "/api/magician/v2/notes/page";
-  auto body = base::WriteJson(base::DictValue()
-                                  .Set("url", url)
-                                  .Set("canonicalUrl", canonical_url)
-                                  .Set("ogUrl", og_url)
-                                  .Set("countOnly", true));
-  if (!body || !IsWorkspaceRosterCurrent(roster)) {
-    return std::nullopt;
+    const WorkspaceWindowSession* session,
+    base::DictValue address,
+    base::TimeTicks expiry,
+    const CustodyLiveness& liveness,
+    bool include_note_count) {
+  const auto current = [&] {
+    return liveness.data.load() && base::TimeTicks::Now() < expiry &&
+           (!session || session->current()) && IsWorkspaceRosterCurrent(roster);
+  };
+  if (!current()) {
+    return {};
   }
-  std::optional<credential::InboundHttp> reply;
-  if (session) {
-    reply = session->Request("POST", kPath, std::move(*body));
-  } else {
+
+  std::optional<CustodySession> personal_login;
+  if (!session) {
     if (roster.login_scope.workspace != "default") {
-      return std::nullopt;
+      return {};
     }
     auto login = ReadCustody(roster.login_owner, roster.engine);
     auto transport =
         credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
-    if (!login.has_value() ||
+    if (!login || !transport ||
         VerifyCustodySession(*login, *transport) != roster.login_scope ||
-        !IsWorkspaceRosterCurrent(roster)) {
+        !current()) {
+      return {};
+    }
+    personal_login.emplace(std::move(*login));
+  }
+
+  const auto request = [&](std::string_view path, const base::DictValue& body,
+                           size_t byte_limit)
+      -> std::optional<base::DictValue> {
+    auto encoded = base::WriteJson(body);
+    if (!encoded || !current()) {
       return std::nullopt;
     }
-    reply =
-        Send(*login, "POST", roster.engine.Resolve(kPath), std::move(*body));
+    auto reply = session
+                     ? session->Request("POST", path, std::move(*encoded))
+                     : Send(*personal_login, "POST", roster.engine.Resolve(path),
+                            std::move(*encoded));
+    if (!current() || !reply || reply->status != 200 ||
+        reply->body.size() > byte_limit) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  };
+
+  constexpr char kNotesPath[] = "/api/magician/v2/notes/page";
+  constexpr size_t kMaxResponseBytes = 512 * 1024;
+  base::DictValue projection;
+  if (auto notes = request(kNotesPath, address, kMaxResponseBytes)) {
+    projection.Set("notes", std::move(*notes));
   }
-  if (!reply || reply->status != 200 || reply->body.size() > 128 ||
-      !IsWorkspaceRosterCurrent(roster)) {
-    return std::nullopt;
+  if (include_note_count) {
+    auto count = request(kNotesPath, address.Clone().Set("countOnly", true), 128);
+    if (count && count->size() == 1) {
+      const auto value = count->FindInt("noteCount");
+      if (value && *value >= 0) {
+        projection.Set("noteCount", *value);
+      }
+    }
   }
-  auto response = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  const auto count = response && response->size() == 1
-                         ? response->FindInt("noteCount")
-                         : std::nullopt;
-  return count && *count >= 0 ? count : std::nullopt;
+  if (auto threads = request("/api/magician/v2/chat/page-thread",
+                             base::DictValue()
+                                 .Set("address", std::move(address))
+                                 .Set("start", false),
+                             kMaxResponseBytes)) {
+    projection.Set("threads", std::move(*threads));
+  }
+  return current() ? std::move(projection) : base::DictValue();
 }
 
 std::optional<credential::InboundHttp> ReadPersonalWorkspaceSyncStatus(
