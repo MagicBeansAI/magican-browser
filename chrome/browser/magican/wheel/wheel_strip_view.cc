@@ -411,6 +411,8 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
                               const std::u16string& capture_status,
                               const std::u16string& capture_scope,
                               bool live_capture) {
+  const bool was_wheel_visible = wheel_row_->GetVisible();
+  const bool was_needs_you = StripDriver(decision_) == WheelDriver::kNeedsYou;
   live_capture_ = live_capture;
   SetDecision(decision);
   capture_->SetText(capture_status);
@@ -419,15 +421,23 @@ void WheelStripView::SetBands(const WheelStripDecision& decision,
   capture_row_->SetVisible(!capture_status.empty());
   const int rows = static_cast<int>(wheel_row_->GetVisible()) +
                    static_cast<int>(capture_row_->GetVisible());
-  if (rows == row_count_) {
+  // A running lane can already have a Wheel row when it reaches a stop.
+  // That transition still has the needs-you strip's arrival, even though
+  // adding the message does not increase the number of rows.
+  const bool entered_needs_you =
+      was_wheel_visible && wheel_row_->GetVisible() && !was_needs_you &&
+      StripDriver(decision_) == WheelDriver::kNeedsYou;
+  if (rows == row_count_ && !entered_needs_you) {
     return;
   }
   const bool showing_more = rows > row_count_;
-  row_count_ = rows;
-  SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+  if (rows != row_count_) {
+    row_count_ = rows;
+    SetPreferredSize(gfx::Size(0, rows * kWheelStripRowHeight));
+  }
   settle_.Stop();
   const base::TimeDelta duration = HandoffDuration();
-  if (showing_more && !duration.is_zero()) {
+  if ((showing_more || entered_needs_you) && !duration.is_zero()) {
     SetSettleOffset(-8.f);
     settle_.SetDuration(duration);
     settle_.Start();
