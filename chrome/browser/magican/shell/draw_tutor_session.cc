@@ -158,6 +158,29 @@ ResumeRoute RouteFor(const ResumeRequest& request) {
   return ResumeRoute::kContinue;
 }
 
+WheelLoanScope LoanScopeFor(const ResumeRequest& request) {
+  if (!request.answer.has_value() ||
+      AnswerType(*request.answer) != "confirmation") {
+    return WheelLoanScope::kNone;
+  }
+  const std::optional<bool> confirmed = request.answer->FindBool("confirmed");
+  if (!confirmed.has_value() || !confirmed.value()) {
+    return WheelLoanScope::kNone;
+  }
+  const std::string* scope = request.answer->FindString("scope");
+  if (!scope) {
+    return WheelLoanScope::kNone;
+  }
+  const std::string normalized = base::ToLowerASCII(Trimmed(*scope));
+  if (normalized == "one_step") {
+    return WheelLoanScope::kOneStep;
+  }
+  if (normalized == "rest_of_lesson") {
+    return WheelLoanScope::kRestOfLesson;
+  }
+  return WheelLoanScope::kNone;
+}
+
 bool NormalizeStatus(const TutorStatus& input, TutorStatus* out) {
   const std::string status = base::ToLowerASCII(Trimmed(input.status));
   if (status.empty() || status == "idle") {
@@ -233,6 +256,7 @@ DrawTutorSession::DrawTutorSession(DrawOverlayAcquisition* acquisition,
 }
 
 DrawTutorSession::~DrawTutorSession() {
+  SetWheelLoan(std::nullopt);
   // Release only a window this session holds. A decline is not one.
   if (!window_acquired_) {
     return;
@@ -244,6 +268,32 @@ DrawTutorSession::~DrawTutorSession() {
 
 void DrawTutorSession::SetHudSession(HudSession* session) {
   hud_session_ = session;
+}
+
+void DrawTutorSession::SetWheelLoanCallback(WheelLoanCallback callback) {
+  wheel_loan_callback_ = std::move(callback);
+}
+
+void DrawTutorSession::SetWheelLoan(std::optional<WheelLoan> loan) {
+  if (loan == wheel_loan_) {
+    return;
+  }
+  wheel_loan_ = std::move(loan);
+  if (wheel_loan_callback_) {
+    wheel_loan_callback_.Run(wheel_loan_);
+  }
+}
+
+bool DrawTutorSession::WheelLoanCoversStep(
+    std::string_view lesson_id,
+    std::string_view tab_revision,
+    size_t step_index) const {
+  if (!wheel_loan_ || wheel_loan_->lesson_id != Trimmed(lesson_id) ||
+      wheel_loan_->tab_revision != Trimmed(tab_revision)) {
+    return false;
+  }
+  return wheel_loan_->scope == WheelLoanScope::kRestOfLesson ||
+         wheel_loan_->granted_at_step == step_index;
 }
 
 DrawPresentation DrawTutorSession::Presentation() const {
@@ -336,6 +386,7 @@ DrawTutorResult DrawTutorSession::ShowTutorStatus(TutorStatus input) {
       PushClearLessonShape(&pending_, *lesson_step_);
       lesson_step_.reset();
     }
+    SetWheelLoan(std::nullopt);
     if (window_acquired_) {
       acquisition_->Update(Presentation());
     }
@@ -360,6 +411,13 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
       return DrawTutorResult::kOk;
     }
     PushClearLessonShape(&pending_, *lesson_step_);
+  }
+  if (wheel_loan_ &&
+      (wheel_loan_->lesson_id != step.lesson_id ||
+       wheel_loan_->tab_revision != step.tab_revision ||
+       (wheel_loan_->scope == WheelLoanScope::kOneStep &&
+        wheel_loan_->granted_at_step != step.step_index))) {
+    SetWheelLoan(std::nullopt);
   }
   if (pending_.size() + 3 <= kMaxPendingShapes) {
     const std::string progress = "step " + std::to_string(step.step_index) +
@@ -408,6 +466,7 @@ DrawTutorResult DrawTutorSession::ClearLessonStep(
   }
   PushClearLessonShape(&pending_, *lesson_step_);
   lesson_step_.reset();
+  SetWheelLoan(std::nullopt);
   if (window_acquired_) {
     acquisition_->Update(Presentation());
   }
@@ -474,11 +533,21 @@ DrawTutorResult DrawTutorSession::StartAutomation(std::string prompt,
 DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   request.execution_id = Trimmed(request.execution_id);
   request.input_type = Trimmed(request.input_type);
+  request.tab_revision = Trimmed(request.tab_revision);
   if (request.execution_id.empty() || request.input_type.empty()) {
     return DrawTutorResult::kRefused;
   }
   ClassifiedResume resume;
   resume.route = RouteFor(request);
+  resume.loan_scope = LoanScopeFor(request);
+  if (resume.loan_scope != WheelLoanScope::kNone) {
+    if (!lesson_step_ || request.tab_revision.empty() ||
+        request.tab_revision != lesson_step_->tab_revision ||
+        (!Trimmed(request.step_id).empty() &&
+         Trimmed(request.step_id) != lesson_step_->step_id)) {
+      return DrawTutorResult::kRefused;
+    }
+  }
   resume.execution_id = std::move(request.execution_id);
   resume.input_type = std::move(request.input_type);
   resume.pause_kind = Trimmed(request.pause_kind);
@@ -488,9 +557,20 @@ DrawTutorResult DrawTutorSession::SubmitResume(ResumeRequest request) {
   resume.agent_id = Trimmed(request.agent_id);
   resume.goal_id = Trimmed(request.goal_id);
   resume.cycle_id = Trimmed(request.cycle_id);
+  resume.tab_revision = std::move(request.tab_revision);
   resume.answer = std::move(request.answer);
   if (!engine_->Submit(resume)) {
     return DrawTutorResult::kUnavailable;
+  }
+  if (resume.route == ResumeRoute::kCancel) {
+    if (wheel_loan_ && wheel_loan_->execution_id == resume.execution_id) {
+      SetWheelLoan(std::nullopt);
+    }
+  } else if (resume.loan_scope != WheelLoanScope::kNone) {
+    SetWheelLoan(WheelLoan{lesson_step_->lesson_id,
+                           lesson_step_->tab_revision, resume.execution_id,
+                           lesson_step_->step_id, resume.loan_scope,
+                           lesson_step_->step_index});
   }
   return DrawTutorResult::kOk;
 }

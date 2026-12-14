@@ -18,6 +18,8 @@ class FakeEngine : public DrawTutorEngine {
   std::string next_id = "exec-1";
   std::string last_prompt;
   ResumeRoute last_route = ResumeRoute::kResume;
+  WheelLoanScope last_loan_scope = WheelLoanScope::kNone;
+  std::string last_tab_revision;
   std::string last_execution_id;
   std::string last_input_type;
   std::string last_pause_kind;
@@ -41,6 +43,8 @@ class FakeEngine : public DrawTutorEngine {
   bool Submit(const ClassifiedResume& resume) override {
     ++submits;
     last_route = resume.route;
+    last_loan_scope = resume.loan_scope;
+    last_tab_revision = resume.tab_revision;
     last_execution_id = resume.execution_id;
     last_input_type = resume.input_type;
     last_pause_kind = resume.pause_kind;
@@ -653,6 +657,157 @@ TEST(DrawTutorSessionTest, LessonStepClearsOnlyForMatchingTabAndOnIdle) {
   const auto idle_shapes = session.TakeDrawShapes();
   ASSERT_EQ(1u, idle_shapes.size());
   EXPECT_EQ("clear_lesson_overlay", *idle_shapes[0].FindString("type"));
+}
+
+base::DictValue LoanAnswer(const char* scope) {
+  base::DictValue answer = Answer("confirmation");
+  answer.Set("confirmed", true);
+  answer.Set("scope", scope);
+  return answer;
+}
+
+ResumeRequest LoanAsk(const char* scope, const char* tab_revision) {
+  ResumeRequest request = Ask("manual", LoanAnswer(scope));
+  request.tab_revision = tab_revision;
+  return request;
+}
+
+TEST(DrawTutorSessionTest, ShowMeGrantsOneStepWheelLoanUntilStepAdvances) {
+  StubDrawOverlayAcquisition window;
+  FakeEngine engine;
+  DrawTutorSession session(&window, &engine);
+  std::vector<std::optional<WheelLoan>> events;
+  session.SetWheelLoanCallback(base::BindRepeating(
+      [](std::vector<std::optional<WheelLoan>>* log,
+         const std::optional<WheelLoan>& loan) { log->push_back(loan); },
+      &events));
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  ASSERT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(LoanAsk("one_step", " rev-7 ")));
+  EXPECT_EQ(WheelLoanScope::kOneStep, engine.last_loan_scope);
+  EXPECT_EQ("rev-7", engine.last_tab_revision);
+  ASSERT_TRUE(session.active_wheel_loan().has_value());
+  EXPECT_EQ(WheelLoanScope::kOneStep, session.active_wheel_loan()->scope);
+  EXPECT_EQ("exec-1", session.active_wheel_loan()->execution_id);
+  EXPECT_EQ("core", session.active_wheel_loan()->step_id);
+  EXPECT_EQ(2u, session.active_wheel_loan()->granted_at_step);
+  EXPECT_TRUE(session.WheelLoanCoversStep("run-1", "rev-7", 2));
+  EXPECT_FALSE(session.WheelLoanCoversStep("run-1", "rev-7", 3));
+  ASSERT_EQ(1u, events.size());
+  ASSERT_TRUE(events[0].has_value());
+
+  // Redrawing the same step at a new target keeps the one-step loan.
+  auto moved = SampleStep();
+  moved.cursor_x = 160;
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(moved));
+  EXPECT_EQ(1u, events.size());
+
+  auto next = SampleStep();
+  next.step_index = 3;
+  next.step_id = "submit";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(next));
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+  ASSERT_EQ(2u, events.size());
+  EXPECT_FALSE(events[1].has_value());
+}
+
+TEST(DrawTutorSessionTest, CopilotLessonLoanSurvivesStepsAndEndsWithLesson) {
+  StubDrawOverlayAcquisition window;
+  FakeEngine engine;
+  std::vector<std::optional<WheelLoan>> events;
+  {
+    DrawTutorSession session(&window, &engine);
+    session.SetWheelLoanCallback(base::BindRepeating(
+        [](std::vector<std::optional<WheelLoan>>* log,
+           const std::optional<WheelLoan>& loan) { log->push_back(loan); },
+        &events));
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    ASSERT_EQ(DrawTutorResult::kOk,
+              session.SubmitResume(LoanAsk("rest_of_lesson", "rev-7")));
+    EXPECT_EQ(WheelLoanScope::kRestOfLesson, engine.last_loan_scope);
+
+    auto next = SampleStep();
+    next.step_index = 3;
+    next.step_id = "submit";
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(next));
+    ASSERT_TRUE(session.active_wheel_loan().has_value());
+    EXPECT_TRUE(session.WheelLoanCoversStep("run-1", "rev-7", 3));
+    EXPECT_FALSE(session.WheelLoanCoversStep("run-1", "rev-old", 3));
+    EXPECT_EQ(1u, events.size());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
+    EXPECT_FALSE(session.active_wheel_loan().has_value());
+    ASSERT_EQ(2u, events.size());
+    EXPECT_FALSE(events[1].has_value());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    ASSERT_EQ(DrawTutorResult::kOk,
+              session.SubmitResume(LoanAsk("rest_of_lesson", "rev-7")));
+    TutorStatus idle;
+    idle.status = "idle";
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowTutorStatus(idle));
+    EXPECT_FALSE(session.active_wheel_loan().has_value());
+    ASSERT_EQ(4u, events.size());
+    EXPECT_FALSE(events[3].has_value());
+
+    ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+    ASSERT_EQ(DrawTutorResult::kOk,
+              session.SubmitResume(LoanAsk("rest_of_lesson", "rev-7")));
+  }
+  // Destroying the session revokes the loan before the callback goes away.
+  ASSERT_EQ(6u, events.size());
+  EXPECT_TRUE(events[4].has_value());
+  EXPECT_FALSE(events[5].has_value());
+}
+
+TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
+  StubDrawOverlayAcquisition window;
+  FakeEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  // No lesson step on screen: the engine is never asked.
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(LoanAsk("one_step", "rev-7")));
+  EXPECT_EQ(0, engine.submits);
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(LoanAsk("rest_of_lesson", "rev-old")));
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.SubmitResume(LoanAsk("one_step", " ")));
+  auto wrong_step = LoanAsk("one_step", "rev-7");
+  wrong_step.step_id = "other-step";
+  EXPECT_EQ(DrawTutorResult::kRefused, session.SubmitResume(wrong_step));
+  EXPECT_EQ(0, engine.submits);
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+
+  // A declined confirmation is a cancel, never a loan.
+  base::DictValue denied = Answer("confirmation");
+  denied.Set("confirmed", false);
+  denied.Set("scope", "rest_of_lesson");
+  ResumeRequest denied_ask = Ask("manual", std::move(denied));
+  denied_ask.tab_revision = "rev-7";
+  ASSERT_EQ(DrawTutorResult::kOk, session.SubmitResume(std::move(denied_ask)));
+  EXPECT_EQ(ResumeRoute::kCancel, engine.last_route);
+  EXPECT_EQ(WheelLoanScope::kNone, engine.last_loan_scope);
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+
+  // An engine decline does not leave the wheel lent.
+  engine.allow = false;
+  EXPECT_EQ(DrawTutorResult::kUnavailable,
+            session.SubmitResume(LoanAsk("one_step", "rev-7")));
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+
+  // Cancelling the execution that holds the loan returns the wheel.
+  engine.allow = true;
+  ASSERT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(LoanAsk("one_step", "rev-7")));
+  ASSERT_TRUE(session.active_wheel_loan().has_value());
+  ASSERT_EQ(DrawTutorResult::kOk,
+            session.SubmitResume(Ask("manual", Answer("aborted"))));
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
 }
 
 }  // namespace
