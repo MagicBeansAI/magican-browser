@@ -1726,10 +1726,10 @@ class SignInImportObserver : public importer::ImporterProgressObserver {
     }
     auto* profile = SignInProfileManager()->GetProfileByPath(target_path_);
     // The usual launch path mints and verifies the target session.
-    OnProfileReady(window.GetWeakPtr(), std::move(roster_),
+    OnProfileReady(TrackLaunchSource(window), std::move(roster_),
                    migration_.workspace, target_path_,
-                   base::ScopedClosureRunner(),
-                   /*new_sign_in_set=*/false, profile);
+                   base::ScopedClosureRunner(), /*new_sign_in_set=*/false,
+                   /*should_activate=*/{}, profile);
   }
 
   const std::string key_;
