@@ -4324,8 +4324,7 @@ void BrowserView::UpdateNotifiersCapture() {
           act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
           frame->GetNavigationId(), capture, TabAudioControl::kStop);
     }
-#if BUILDFLAG(IS_MAC)
-    // Linux does not yet have the scoped floor authority for this action.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (frame && !background_capture && !capture_status.empty() && helper &&
         chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
       if (auto meeting = helper->ActiveTabAudioMeeting()) {

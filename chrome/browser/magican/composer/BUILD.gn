@@ -60,6 +60,9 @@ source_set("composer") {
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]
   }
+  if (is_linux) {
+    deps += [ "//chrome/browser/ui:browser_init_state" ]
+  }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
   }

@@ -58,6 +58,9 @@
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/ssl/chrome_security_state_util.h"
 #include "chrome/browser/ui/browser_commands.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/browser_init_state.h"
+#endif
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -541,7 +544,8 @@ struct FeedAuthority {
 };
 
 std::optional<FeedAuthority> LiveFeedAuthority(
-    [[maybe_unused]] BrowserWindowInterface& window) {
+    [[maybe_unused]] BrowserWindowInterface& window,
+    [[maybe_unused]] bool native_meeting = false) {
 #if BUILDFLAG(IS_MAC)
   if (startup::RequiresWorkspaceWindowSession(window)) {
     auto session = startup::WorkspaceSessionForWindow(window);
@@ -553,17 +557,45 @@ std::optional<FeedAuthority> LiveFeedAuthority(
                          .workspace = session->workspace().id,
                          .workspace_session = std::move(session)};
   }
+#elif BUILDFLAG(IS_LINUX)
+  // Tab audio on Linux already has the verified profile grant. Its native
+  // Meeting notes entry can use that grant, but it cannot stand in for a
+  // workspace window's own session or enable other floor admission paths.
+  const auto* init = BrowserInitState::From(&window);
+  if (!native_meeting || !window.GetProfile()->IsRegularProfile() || !init ||
+      init->RequiresMagicanWorkspaceSession()) {
+    return std::nullopt;
+  }
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
   auto grant = startup::GetStartupSession().SessionAuthority(key);
   auto scope = startup::GetStartupSession().VerifiedScope(key);
   if (grant && scope) {
-    return FeedAuthority{.grant = std::move(*grant),
-                         .principal = std::move(scope->principal),
-                         .workspace = std::move(scope->workspace),
-                         .workspace_session = nullptr};
+    return FeedAuthority{
+        .grant = std::move(*grant),
+        .principal = std::move(scope->principal),
+        .workspace = std::move(scope->workspace),
+#if BUILDFLAG(IS_MAC)
+        .workspace_session = nullptr,
+#endif
+    };
   }
 #endif
   return std::nullopt;
+}
+
+bool MatchesDraftCaptureScope(
+    [[maybe_unused]] const startup::WindowScopeAuthority& capture,
+    [[maybe_unused]] const FeedAuthority& live) {
+#if BUILDFLAG(IS_MAC)
+  return capture.scope.principal == live.principal &&
+         capture.scope.workspace == live.workspace &&
+         capture.grant == live.grant &&
+         capture.workspace_session == live.workspace_session;
+#else
+  return false;
+#endif
 }
 
 #if BUILDFLAG(IS_MAC)
@@ -3290,17 +3322,13 @@ void ComposerDocument::BeginFloorConversationInternal(
       return;
     }
   }
-  auto authority = LiveFeedAuthority(*window);
+  auto authority = LiveFeedAuthority(*window, from_browser_chrome);
   if (!authority ||
       // A dictated starter is admitted only under the scope authority the
       // capture froze: a credential-grant or workspace-session change
       // between the offer and this admission retires the draft. The typed
       // and omnibox starters pass no capture scope and skip the comparison.
-      (capture_scope &&
-       (capture_scope->scope.principal != authority->principal ||
-        capture_scope->scope.workspace != authority->workspace ||
-        capture_scope->grant != authority->grant ||
-        capture_scope->workspace_session != authority->workspace_session)) ||
+      (capture_scope && !MatchesDraftCaptureScope(*capture_scope, *authority)) ||
       (consume_activation && !browser_chrome_draft &&
        !source.ConsumeTransientUserActivation())) {
     std::move(reply).Run(false);
@@ -3562,7 +3590,9 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                        session->browser.get() == window &&
                        pending_feed_->tab_revision == tab_revision_ &&
                        base::Time::Now() < pending_feed_->deadline &&
-                       LiveFeedAuthority(*window) == pending_feed_->authority &&
+                       LiveFeedAuthority(
+                           *window, !pending_feed_->capture_current.is_null()) ==
+                           pending_feed_->authority &&
                        (!pending_feed_->capture_current ||
                         pending_feed_->capture_current.Run()) &&
                        (!pending_feed_->blank_starter ||
@@ -5396,11 +5426,7 @@ void OpenDictatedFeedDraft(
   // may only enter the custody it was spoken under. A refused offer keeps
   // the transcript with the caller's existing release path.
   const auto live = LiveFeedAuthority(*window);
-  if (!live || !capture_scope ||
-      capture_scope->scope.principal != live->principal ||
-      capture_scope->scope.workspace != live->workspace ||
-      capture_scope->grant != live->grant ||
-      capture_scope->workspace_session != live->workspace_session) {
+  if (!live || !capture_scope || !MatchesDraftCaptureScope(*capture_scope, *live)) {
     std::move(reply).Run(false);
     return;
   }
