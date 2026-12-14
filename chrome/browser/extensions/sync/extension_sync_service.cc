@@ -28,6 +28,7 @@
 #include "chrome/common/extensions/extension_constants.h"
 #include "chrome/common/extensions/sync_helper.h"
 #include "components/sync/model/sync_change.h"
+#include "components/sync/model/sync_data.h"
 #include "components/sync/protocol/entity_data.h"
 #include "extensions/browser/app_sorting.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
@@ -45,6 +46,8 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_features.h"
 #include "extensions/common/extension_set.h"
+#include "extensions/common/extension_urls.h"
+#include "extensions/common/manifest_handlers/manifest_url_handlers.h"
 #include "extensions/common/permissions/permission_message_provider.h"
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/permissions/permissions_data.h"
@@ -818,6 +821,31 @@ void ExtensionSyncService::OnExtensionInstalled(
         ->SetAccountExtensionTypeOnExtensionInstalled(*extension);
   }
 
+  if (magican_list_only_sync_) {
+    // Only a new, local Web Store install publishes a catalog entry. In
+    // particular, local changes to the enabled state or permissions never
+    // reach this producer.
+    if (!is_update && extension_sync_bundle_.IsSyncing() &&
+        extension->is_extension() && extension->from_webstore() &&
+        extension->location() ==
+            extensions::mojom::ManifestLocation::kInternal &&
+        extensions::ManifestURL::UpdatesFromGallery(extension) &&
+        ShouldReceiveSyncData(*extension) &&
+        !extension_sync_bundle_.HasSyncedExtension(extension->id())) {
+      sync_pb::EntitySpecifics specifics;
+      auto* entry = specifics.mutable_extension();
+      entry->set_id(extension->id());
+      entry->set_update_url(extension_urls::GetWebstoreUpdateUrl().spec());
+      // The receiver requires a valid version. This fixed value and the
+      // enabled bit are wire defaults, independent of the local install.
+      entry->set_version("0");
+      entry->set_enabled(true);
+      const auto data = syncer::SyncData::CreateLocalData(
+          extension->id(), extension->id(), specifics);
+      extension_sync_bundle_.PushSyncAddOrUpdate(extension->id(), data);
+    }
+    return;
+  }
   SyncExtensionChangeIfNeeded(*extension);
 }
 

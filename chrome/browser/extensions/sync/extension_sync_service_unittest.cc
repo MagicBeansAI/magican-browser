@@ -1281,6 +1281,51 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncLeavesLocalExtensionUnchanged) {
   EXPECT_TRUE(changes->changes().empty());
 }
 
+TEST_F(ExtensionSyncServiceTest, MagicanListSyncPublishesOnlyNewStoreItems) {
+  InitializeEmptyExtensionService();
+  service()->Init();
+  auto* sync_service = extension_sync_service();
+  sync_service->EnableMagicanListOnlySync();
+  auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
+  auto* changes = processor.get();
+  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {},
+                                        std::move(processor));
+
+  const auto sideloaded =
+      extensions::ExtensionBuilder("sideloaded")
+          .SetManifestKey("update_url", extension_urls::kChromeWebstoreUpdateURL)
+          .SetLocation(ManifestLocation::kInternal)
+          .Build();
+  registrar()->OnExtensionInstalled(sideloaded.get(), syncer::StringOrdinal());
+  EXPECT_TRUE(changes->changes().empty());
+
+  const auto store_extension =
+      extensions::ExtensionBuilder("store extension")
+          .SetManifestKey("update_url", extension_urls::kChromeWebstoreUpdateURL)
+          .SetManifestKey("version", "5.4")
+          .SetLocation(ManifestLocation::kInternal)
+          .AddFlags(Extension::FROM_WEBSTORE)
+          .Build();
+  registrar()->OnExtensionInstalled(store_extension.get(), syncer::StringOrdinal());
+  ASSERT_EQ(1u, changes->changes().size());
+  const auto& change = changes->changes().front();
+  EXPECT_EQ(SyncChange::ACTION_ADD, change.change_type());
+  const auto& entry = change.sync_data().GetSpecifics().extension();
+  EXPECT_EQ(store_extension->id(), entry.id());
+  EXPECT_EQ(extension_urls::GetWebstoreUpdateUrl().spec(), entry.update_url());
+  EXPECT_EQ("0", entry.version());
+  EXPECT_TRUE(entry.enabled());
+  EXPECT_FALSE(entry.has_name());
+  EXPECT_FALSE(entry.has_incognito_enabled());
+  EXPECT_FALSE(entry.has_disable_reasons());
+  EXPECT_FALSE(entry.has_withhold_permissions());
+  EXPECT_FALSE(entry.has_remote_install());
+
+  registrar()->DisableExtension(
+      store_extension->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
+  EXPECT_EQ(1u, changes->changes().size());
+}
+
 TEST_F(ExtensionSyncServiceTest, ProcessSyncDataSettings) {
   InitializeEmptyExtensionService();
   extension_sync_service()->MergeDataAndStartSyncing(
