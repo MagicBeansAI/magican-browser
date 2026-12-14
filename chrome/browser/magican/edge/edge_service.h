@@ -95,6 +95,8 @@ struct EdgeSyncPipeAccess {
 
   scoped_refptr<iroh::VerifiedPipeLease> lease;
   GURL engine_origin;
+  // Filled by the browser owner when this access is shared across profiles.
+  base::FilePath owner_profile_path;
   std::string device_id;
   std::string bearer;
 };
