@@ -4206,26 +4206,30 @@ void BrowserView::UpdateNotifiersCapture() {
   auto* service = helper && helper->IsListening() ? owner : nullptr;
   using Dial = magican::mojom::NotifiersEarLoudness;
   using Capture = magican::mojom::NotifiersCaptureState;
-  auto capture = helper ? helper->CaptureState(/*active_tab=*/true)
-                        : magican::em::TabCaptureState::kStopped;
+  using TabCaptureSnapshot = magican::em::TabCaptureSnapshot;
+  using TabCaptureState = magican::em::TabCaptureState;
+  using TabAudioControl = magican::em::TabAudioControl;
+  auto capture = helper ? helper->CaptureSnapshot(/*active_tab=*/true)
+                        : TabCaptureSnapshot{};
   bool background_capture = false;
-  if (capture == magican::em::TabCaptureState::kStopped) {
+  // Passive foreground observation must not hide a live background recorder.
+  if (!capture.has_audio()) {
     if (auto* background = BackgroundNotifiersEar()) {
       helper = background;
-      capture = helper->CaptureState(/*active_tab=*/false);
-      background_capture = capture != magican::em::TabCaptureState::kStopped;
+      capture = helper->CaptureSnapshot(/*active_tab=*/false);
+      background_capture = true;
     }
   }
   std::u16string capture_status;
   std::u16string capture_scope;
-  switch (capture) {
-    case magican::em::TabCaptureState::kStopped:
+  switch (capture.state) {
+    case TabCaptureState::kStopped:
       notifiers_->SetEarCaptureState(Capture::kStopped);
       break;
-    case magican::em::TabCaptureState::kRecording:
-    case magican::em::TabCaptureState::kOwnTab:
-    case magican::em::TabCaptureState::kPaused: {
-      const bool paused = capture == magican::em::TabCaptureState::kPaused;
+    case TabCaptureState::kRecording:
+    case TabCaptureState::kOwnTab:
+    case TabCaptureState::kPaused: {
+      const bool paused = capture.state == TabCaptureState::kPaused;
       notifiers_->SetEarCaptureState(
           paused ? Capture::kPaused
                  : (background_capture ? Capture::kRecording
@@ -4243,8 +4247,10 @@ void BrowserView::UpdateNotifiersCapture() {
       capture_scope = background_capture
                           ? magican::em::BackgroundTabCaptureScopeLabel(paused)
                           : magican::em::TabCaptureScopeLabel(
-                                capture,
-                                helper && helper->IsTabAudioCapturing());
+                                capture.state, capture.has_audio());
+      if (capture.has_audio()) {
+        capture_scope += u" · notes go to the conversation, then to Notes";
+      }
       break;
     }
   }
@@ -4254,11 +4260,11 @@ void BrowserView::UpdateNotifiersCapture() {
     base::RepeatingClosure open_notes;
     auto* contents = helper ? helper->web_contents() : nullptr;
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-    const bool paused = capture == magican::em::TabCaptureState::kPaused;
+    const bool paused = capture.state == TabCaptureState::kPaused;
     if (frame && !capture_status.empty()) {
       auto act = [](base::WeakPtr<BrowserView> view,
-                    content::WeakDocumentPtr document,
-                    magican::em::TabCaptureState expected, bool stopping) {
+                    content::WeakDocumentPtr document, int64_t navigation_id,
+                    TabCaptureSnapshot expected, TabAudioControl action) {
         if (!view || !view->GetWidget() || !view->GetWidget()->IsActive()) {
           return;
         }
@@ -4268,39 +4274,52 @@ void BrowserView::UpdateNotifiersCapture() {
                    : nullptr;
         if (!source_contents ||
             source_contents->GetPrimaryMainFrame() != source ||
-            (!stopping && source_contents->GetController().GetPendingEntry())) {
+            source->GetNavigationId() != navigation_id ||
+            (action != TabAudioControl::kStop &&
+             source_contents->GetController().GetPendingEntry())) {
           return;
         }
         auto* tab = tabs::TabInterface::MaybeGetFromContents(source_contents);
-        auto* features = tab ? tab->GetTabFeatures() : nullptr;
+        if (!tab || tab->GetBrowserWindowInterface() != view->browser_) {
+          return;
+        }
+        auto* features = tab->GetTabFeatures();
         auto* current_helper =
             features ? features->magican_em_tab_helper() : nullptr;
         const bool is_active =
             tab == view->browser_->GetTabStripModel()->GetActiveTab();
         if (!current_helper ||
-            current_helper->CaptureState(is_active) != expected) {
+            current_helper->CaptureSnapshot(is_active) != expected) {
           return;
         }
-        if (stopping) {
-          if (is_active) {
-            current_helper->StopListening();
-          } else {
-            current_helper->ControlBackgroundTabAudio(/*stop=*/true, document);
-          }
-        } else if (expected == magican::em::TabCaptureState::kPaused) {
-          if (is_active) {
+        if (expected.has_audio()) {
+          current_helper->ControlTabAudio(action, document,
+                                          expected.audio_session);
+          return;
+        }
+
+        if (!is_active) {
+          return;
+        }
+        switch (action) {
+          case TabAudioControl::kPause:
+            current_helper->PauseListening();
+            break;
+          case TabAudioControl::kResume:
             current_helper->ResumeListening();
-          } else {
-            current_helper->ControlBackgroundTabAudio(/*stop=*/false, document);
-          }
-        } else {
-          current_helper->PauseListening();
+            break;
+          case TabAudioControl::kStop:
+            current_helper->StopListening();
+            break;
         }
       };
-      toggle = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
-                                   frame->GetWeakDocumentPtr(), capture, false);
-      stop = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
-                                 frame->GetWeakDocumentPtr(), capture, true);
+      toggle = base::BindRepeating(
+          act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), capture,
+          paused ? TabAudioControl::kResume : TabAudioControl::kPause);
+      stop = base::BindRepeating(
+          act, weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
+          frame->GetNavigationId(), capture, TabAudioControl::kStop);
     }
 #if BUILDFLAG(IS_MAC)
     // Linux does not yet have the scoped floor authority for this action.
@@ -4349,8 +4368,9 @@ void BrowserView::UpdateNotifiersCapture() {
 #endif
     toolbar_->SetWheelCaptureControls(paused, std::move(toggle),
                                       std::move(stop), std::move(open_notes));
-    toolbar_->SetWheelCaptureStatus(std::move(capture_status),
-                                    std::move(capture_scope));
+    toolbar_->SetWheelCaptureStatus(
+        std::move(capture_status), std::move(capture_scope),
+        capture.has_audio(), capture.audio_recording());
   }
   if (!service) {
     notifiers_->SetEarListening(false);

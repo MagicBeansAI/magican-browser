@@ -52,6 +52,16 @@ TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
   EXPECT_TRUE(decision.detail.empty());
 }
 
+TEST(WheelStripModelTest, EarAudioAndConsentKeepTheirControlsWhileSharing) {
+  using Ear = WheelEarCapture;
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kRecordingAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kPausedAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(true, true, Ear::kDisclosure));
+  EXPECT_TRUE(ShowsBrowserSharing(true, true, Ear::kPageActivity));
+  EXPECT_TRUE(ShowsBrowserSharing(true, false, Ear::kRecordingAudio));
+  EXPECT_FALSE(ShowsBrowserSharing(false, true, Ear::kPageActivity));
+}
+
 TEST(WheelStripModelTest, ExistingNeedsYouRowSettlesOnlyOnEntry) {
   EXPECT_TRUE(ExistingWheelRowEntersNeedsYou(true, true, false, true));
   EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, true, true));

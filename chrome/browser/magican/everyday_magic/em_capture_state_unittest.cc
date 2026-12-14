@@ -50,13 +50,30 @@ TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
 
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
                                  /*tab_audio_capturing=*/true),
-            u"another tab");
-  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/false), u"another tab");
+            u"audio from another tab only");
+  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/false),
+            u"audio from another tab only");
   EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/true),
-            u"another tab (paused)");
+            u"audio from another tab paused");
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kStopped,
                                  /*tab_audio_capturing=*/false),
             u"");
+}
+
+TEST(EmCaptureStateTest, RecordingIndicatorAndControlsUseTheAudioSession) {
+  const auto audio_id = base::UnguessableToken::Create();
+  const TabCaptureSnapshot page{TabCaptureState::kOwnTab, {}};
+  const TabCaptureSnapshot recording{TabCaptureState::kOwnTab, audio_id};
+  const TabCaptureSnapshot paused{TabCaptureState::kPaused, audio_id};
+  const TabCaptureSnapshot replacement{TabCaptureState::kOwnTab,
+                                       base::UnguessableToken::Create()};
+
+  EXPECT_FALSE(page.audio_recording());
+  EXPECT_TRUE(recording.audio_recording());
+  EXPECT_TRUE(paused.has_audio());
+  EXPECT_FALSE(paused.audio_recording());
+  EXPECT_NE(recording, replacement);
+  EXPECT_NE(paused, recording);
 }
 
 TEST(EmCaptureStateTest, BackgroundAdmissionRequiresLiveSessionAndFrame) {

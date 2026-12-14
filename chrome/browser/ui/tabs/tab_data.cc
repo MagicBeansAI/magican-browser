@@ -47,13 +47,12 @@ std::optional<magican::wheel::TabPurposeLabel> PurposeLabelFor(
 #endif
 }
 
-// Whether the Ear is listening on this tab. A tab with no helper, on a profile
-// the Ear does not serve, is never listening.
+// Whether the Ear is recording tab audio. Page observation does not show REC.
 bool EarIsListening(tabs::TabInterface& tab) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   auto* features = tab.GetTabFeatures();
   auto* helper = features ? features->magican_em_tab_helper() : nullptr;
-  return helper && helper->IsRecording();
+  return helper && helper->IsTabAudioRecording();
 #else
   return false;
 #endif
