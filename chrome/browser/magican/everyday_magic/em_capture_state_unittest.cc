@@ -51,9 +51,23 @@ TEST(EmCaptureStateTest, ScopeLabelDistinguishesTabAudioFromPageObservation) {
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kRecording,
                                  /*tab_audio_capturing=*/true),
             u"another tab");
+  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/false), u"another tab");
+  EXPECT_EQ(BackgroundTabCaptureScopeLabel(/*paused=*/true),
+            u"another tab (paused)");
   EXPECT_EQ(TabCaptureScopeLabel(TabCaptureState::kStopped,
                                  /*tab_audio_capturing=*/false),
             u"");
+}
+
+TEST(EmCaptureStateTest, BackgroundAdmissionRequiresLiveSessionAndFrame) {
+  EXPECT_TRUE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/true, /*has_primary_frame=*/true));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/false, /*has_primary_frame=*/true));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/true, /*has_primary_frame=*/false));
+  EXPECT_FALSE(IsControllableBackgroundCapture(
+      /*tab_audio_active=*/false, /*has_primary_frame=*/false));
 }
 
 }  // namespace
