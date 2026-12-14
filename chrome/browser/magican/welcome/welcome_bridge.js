@@ -40,6 +40,7 @@ const setup = Object.freeze({
   continueStep: request => invoke('continueStep', request),
   cancelAccountApproval: request => invoke('cancelAccountApproval', request),
   enableReach: request => invoke('enableReach', request),
+  setOwnReachOff: request => invoke('setOwnReachOff', request),
   readRegistrarZone: request => invoke('readRegistrarZone', request),
   verifySecondaryProviderKey: request => invoke('verifySecondaryProviderKey', request),
   watch(setupId, after, onSnapshot, onReset) {

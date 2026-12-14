@@ -414,6 +414,10 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "enableReach") {
     return IsReachRequest(args);
   }
+  if (operation == "setOwnReachOff") {
+    return args.size() == 4 && IsSetupWrite(args) &&
+           IsSetupIdentifier(args.Find("setup_id"));
+  }
   if (operation == "readRegistrarZone") {
     const auto* token = args.FindString("token");
     const auto* domain = args.FindString("zone_name");
@@ -702,6 +706,8 @@ base::DictValue FetchSetup(std::string operation,
   const bool write = operation != "getSnapshot";
   if (operation == "enableReach") {
     path += "/remote-access";
+  } else if (operation == "setOwnReachOff") {
+    path += "/plans/reach/off";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
   } else if (operation == "verifySecondaryProviderKey") {
@@ -1351,7 +1357,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if ((operation == "requestPermission" || operation == "continueStep" ||
          operation == "command" || operation == "cancelAccountApproval" ||
-         operation == "enableReach" ||
+         operation == "enableReach" || operation == "setOwnReachOff" ||
          operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",

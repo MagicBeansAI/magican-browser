@@ -100,6 +100,13 @@ the selected loopback engine's administrator-only Cloudflare token preflight.
 It sends only the zone and the candidate read token, holds neither in the
 browser broker, and uses the same document and engine-route fence as setup.
 
+The own-Reach recovery action in the Welcome progress sheet uses a dedicated
+native `setOwnReachOff` call. It forwards the current engine, setup, revision
+and idempotency key through the browser's administrator session to
+`POST /server/setup/plans/reach/off`. The handler requires the same live
+Welcome document, current loopback engine and user activation as other
+setup commands.
+
 ## Join your Magican
 
 `window.magicanWelcome.join` carries the ten-method JoinHost contract from
