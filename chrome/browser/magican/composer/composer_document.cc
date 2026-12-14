@@ -28,6 +28,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
@@ -47,7 +48,9 @@
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/page_text_route.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
+#include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 #include "chrome/browser/magican/startup/startup_document.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 #include "chrome/browser/magican/thread_binding/binding_capture.h"
 #include "chrome/browser/magican_url.h"
@@ -104,6 +107,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "net/base/ip_endpoint.h"
 #include "net/base/proxy_chain.h"
@@ -131,7 +135,6 @@
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
-#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
@@ -689,6 +692,16 @@ class ComposerDocument final
 #endif
   void ReportDisplayedRun(const std::string& tab_revision,
                           const std::string& run_id) override;
+  void SetTutorPageCoach(const std::string& tab_revision,
+                         const std::string& cue_json) override;
+  void ReadTutorPageDigest(const std::string& tab_revision,
+                           ReadTutorPageDigestCallback reply) override;
+  content::WebContents* TutorPageCoachSource();
+  void SampleTutorPageCoach();
+  void OnTutorPageCoachSample(uint64_t generation,
+                              std::optional<shell::DrawRect> rect);
+  void ClearTutorPageCoachMark();
+  void StopTutorPageCoach();
   void ReportDropMicMounted(const std::string& tab_revision,
                             bool mounted) override;
   void ToggleDropMic(const std::string& tab_revision,
@@ -1116,6 +1129,15 @@ class ComposerDocument final
   uint64_t displayed_run_scope_listener_ = 0;
 #endif
   std::optional<FeedAuthority> runs_attention_authority_;
+  std::optional<shell::TutorPageCoach> tutor_page_coach_;
+  content::WeakDocumentPtr tutor_page_coach_document_;
+  std::optional<std::string> tutor_page_coach_grant_;
+  std::optional<startup::Scope> tutor_page_coach_scope_;
+  base::OneShotTimer tutor_page_coach_expiry_;
+  base::RepeatingTimer tutor_page_coach_sampler_;
+  uint64_t tutor_page_coach_generation_ = 0;
+  bool tutor_page_coach_pending_ = false;
+  bool tutor_page_coach_painted_ = false;
   base::WeakPtrFactory<ComposerDocument> weak_factory_{this};
 };
 
@@ -1126,6 +1148,7 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
+  StopTutorPageCoach();
 #if BUILDFLAG(IS_MAC)
   if (!startup_dev_sources_.empty()) {
     const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
@@ -1965,6 +1988,153 @@ void ComposerDocument::ReportDisplayedRun(const std::string& tab_revision,
 #endif
 }
 
+void ComposerDocument::ReadTutorPageDigest(const std::string& tab_revision,
+                                           ReadTutorPageDigestCallback reply) {
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (!session || session->IsPanel() || !session->IsInteractive() ||
+      mode_ != mojom::ComposerMode::kTeach ||
+      tab_revision != tab_revision_.ToString() ||
+      !shell::HasTutorPageCoachPublisher() || !source ||
+      !shell::IsTutorCoachProducer(*source)) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  auto& startup_session = startup::GetStartupSession();
+  const GURL page = source->GetLastCommittedURL().GetWithoutRef();
+  if (!startup_session.SessionAuthority(key) ||
+      !startup_session.VerifiedScope(key) || page.has_username() ||
+      page.has_password() || page.spec().size() > 4096) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  std::move(reply).Run(base::HexEncodeLower(crypto::hash::Sha256(page.spec())));
+}
+
+void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
+                                         const std::string& cue_json) {
+  if (tab_revision != tab_revision_.ToString()) {
+    return;
+  }
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  auto cue = cue_json.empty()
+                 ? std::nullopt
+                 : shell::ReadTutorPageCoach(cue_json, tab_revision);
+  if (!cue || !session || session->IsPanel() || !session->browser ||
+      !session->IsInteractive() || mode_ != mojom::ComposerMode::kTeach ||
+      !source || !shell::TutorCoachMatchesPage(*source, *cue)) {
+    StopTutorPageCoach();
+    return;
+  }
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  auto& startup_session = startup::GetStartupSession();
+  auto grant = startup_session.SessionAuthority(key);
+  auto scope = startup_session.VerifiedScope(key);
+  if (!grant || !scope) {
+    StopTutorPageCoach();
+    return;
+  }
+  if (tutor_page_coach_ != cue || TutorPageCoachSource() != source) {
+    StopTutorPageCoach();
+    tutor_page_coach_ = std::move(cue);
+    tutor_page_coach_grant_ = std::move(grant);
+    tutor_page_coach_scope_ = std::move(scope);
+    tutor_page_coach_document_ =
+        source->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+    tutor_page_coach_sampler_.Start(FROM_HERE, base::Milliseconds(750), this,
+                                    &ComposerDocument::SampleTutorPageCoach);
+    SampleTutorPageCoach();
+  }
+  // The scoped store normally refreshes within five seconds. Lost status
+  // delivery or a suspended host never leaves a coach painted indefinitely.
+  tutor_page_coach_expiry_.Start(FROM_HERE, base::Seconds(8), this,
+                                 &ComposerDocument::StopTutorPageCoach);
+}
+
+content::WebContents* ComposerDocument::TutorPageCoachSource() {
+  auto* session = CurrentSession();
+  auto* source = ActiveTab();
+  if (!tutor_page_coach_ || !session || session->IsPanel() ||
+      !session->browser || !session->IsInteractive() ||
+      mode_ != mojom::ComposerMode::kTeach ||
+      tutor_page_coach_->step.tab_revision != tab_revision_.ToString() ||
+      !source || !shell::TutorCoachMatchesPage(*source, *tutor_page_coach_) ||
+      source->GetPrimaryMainFrame() !=
+          tutor_page_coach_document_.AsRenderFrameHostIfValid()) {
+    return nullptr;
+  }
+  const auto key = reinterpret_cast<uintptr_t>(GetProfile());
+  auto& startup_session = startup::GetStartupSession();
+  return startup_session.SessionAuthority(key) == tutor_page_coach_grant_ &&
+                 startup_session.VerifiedScope(key) == tutor_page_coach_scope_
+             ? source
+             : nullptr;
+}
+
+void ComposerDocument::SampleTutorPageCoach() {
+  auto* source = TutorPageCoachSource();
+  if (!source) {
+    StopTutorPageCoach();
+    return;
+  }
+  if (tutor_page_coach_pending_) {
+    return;
+  }
+  tutor_page_coach_pending_ = true;
+  shell::ResolveTutorCoachTarget(
+      *source->GetPrimaryMainFrame(), tutor_page_coach_->target,
+      base::BindOnce(&ComposerDocument::OnTutorPageCoachSample,
+                     weak_factory_.GetWeakPtr(), tutor_page_coach_generation_));
+}
+
+void ComposerDocument::OnTutorPageCoachSample(
+    uint64_t generation,
+    std::optional<shell::DrawRect> rect) {
+  if (generation != tutor_page_coach_generation_) {
+    return;
+  }
+  tutor_page_coach_pending_ = false;
+  auto* source = TutorPageCoachSource();
+  if (!source) {
+    StopTutorPageCoach();
+    return;
+  }
+  if (!rect) {
+    ClearTutorPageCoachMark();
+    return;
+  }
+  auto step = tutor_page_coach_->step;
+  step.element_rect = *rect;
+  step.cursor_x = rect->x + rect->width / 2;
+  step.cursor_y = rect->y + rect->height / 2;
+  if (shell::PublishTutorPageCoach(*source, std::move(step))) {
+    tutor_page_coach_painted_ = true;
+  } else {
+    ClearTutorPageCoachMark();
+  }
+}
+
+void ComposerDocument::ClearTutorPageCoachMark() {
+  if (tutor_page_coach_painted_) {
+    shell::RetireTutorPageCoach(tutor_page_coach_->step);
+    tutor_page_coach_painted_ = false;
+  }
+}
+
+void ComposerDocument::StopTutorPageCoach() {
+  ++tutor_page_coach_generation_;
+  tutor_page_coach_expiry_.Stop();
+  tutor_page_coach_sampler_.Stop();
+  ClearTutorPageCoachMark();
+  tutor_page_coach_.reset();
+  tutor_page_coach_document_ = {};
+  tutor_page_coach_grant_.reset();
+  tutor_page_coach_scope_.reset();
+  tutor_page_coach_pending_ = false;
+}
+
 void ComposerDocument::ReportDropMicMounted(const std::string& tab_revision,
                                             bool mounted) {
 #if BUILDFLAG(IS_MAC)
@@ -2705,6 +2875,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
 }
 
 void ComposerDocument::InvalidateContext() {
+  StopTutorPageCoach();
   ResolveFeedConversation(false);
   ReleaseCapturedAsk();
   ReportDisplayedRun(tab_revision_.ToString(), {});
@@ -3960,6 +4131,7 @@ void ComposerDocument::SetMode(
   }
   const bool changed_mode = mode_ != mode;
   if (changed_mode) {
+    StopTutorPageCoach();
     ReportDisplayedRun(tab_revision_.ToString(), {});
     EndGoEdit();
     mode_ = mode;

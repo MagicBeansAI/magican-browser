@@ -25,6 +25,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/run_loop.h"
 #include "base/test/scoped_run_loop_timeout.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/shell/tutor_coach_overlay.h"
 #include "content/public/browser/render_frame_host.h"
@@ -81,6 +82,37 @@ class AutomationOverlayBrowserTest : public InProcessBrowserTest {
 namespace {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
+                       TutorCoachResolvesOneVisibleOriginalPageTarget) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* contents = GetTabListInterface()->GetActiveTab()->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  content::SimulateEndOfPaintHoldingOnPrimaryMainFrame(contents);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = '<button style="position:fixed;left:15px;top:25px;width:70px;height:40px">Share</button>';
+  )"));
+  base::test::TestFuture<std::optional<shell::DrawRect>> located;
+  shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
+                                 "the Share button", located.GetCallback());
+  const auto rect = located.Take();
+  ASSERT_TRUE(rect);
+  EXPECT_DOUBLE_EQ(15, rect->x);
+  EXPECT_DOUBLE_EQ(25, rect->y);
+  EXPECT_DOUBLE_EQ(70, rect->width);
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const duplicate = document.querySelector('button').cloneNode(true);
+    duplicate.style.left = '220px';
+    document.body.append(duplicate);
+  )"));
+  base::test::TestFuture<std::optional<shell::DrawRect>> ambiguous;
+  shell::ResolveTutorCoachTarget(*contents->GetPrimaryMainFrame(),
+                                 "the Share button", ambiguous.GetCallback());
+  EXPECT_FALSE(ambiguous.Take());
+}
+
 IN_PROC_BROWSER_TEST_F(AutomationOverlayBrowserTest,
                        TutorCoachStaysWithTheProducingDocument) {
   embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
