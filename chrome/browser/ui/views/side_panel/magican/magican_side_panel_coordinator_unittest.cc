@@ -543,6 +543,24 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
                 origin, origin.Resolve("/side-panel")));
 }
 
+TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending) {
+  using Surface = MagicanSidePanelCoordinator::RetiredPanelSurface;
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kRuns, /*has_pending_action=*/false));
+  EXPECT_TRUE(
+      MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+          Surface::kEar, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kRuns, /*has_pending_action=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kEar, /*has_pending_action=*/true));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kLoom, /*has_pending_action=*/false));
+  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
+      Surface::kNone, /*has_pending_action=*/false));
+}
+
 TEST(MagicanSidePanelCoordinatorTest, EarSettingsFallbackUsesAdmittedSurface) {
 #if BUILDFLAG(IS_MAC)
   EXPECT_EQ(GURL("chrome://magican-settings/#browser"),

@@ -41,8 +41,8 @@ void RunMenuWritingAction(MenuClick click,
                           bool page);
 
 // "Save selection to Magican Notes". The same secure-field admission as Ask
-// runs first. The event is the bearerless saveSelectionToNotes capture.
-// No session is attached.
+// runs first. A bound window uses its verified Workspace Notes route. The
+// legacy saveSelectionToNotes event is used for unbound windows.
 void RunSaveSelectionToNotes(MenuClick click);
 
 // True only when the page script affirmatively says the field is not

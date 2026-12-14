@@ -27,6 +27,8 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/global_features.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/host/app_open_bridge.h"
 #include "chrome/browser/magican/shell/draw_tutor_session.h"
@@ -37,6 +39,7 @@
 #include "chrome/browser/magican/shell/magican_quick_box.h"
 #include "chrome/browser/magican/shell/magican_shell_features.h"
 #include "chrome/browser/magican/shell/orb_session.h"
+#include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/magican_url.h"
 #include "chrome/browser/prefs/incognito_mode_prefs.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -109,13 +112,14 @@ constexpr char16_t kThisMacLabel[] = u"This Mac…";
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://feed";
 
-// A template image: macOS tints it for the menu bar. Placeholder glyph until
-// lane A supplies the Magican menu-bar icon.
+// Menu-bar template. macOS tints the black image. The glyph is the orbital
+// cutout at 18 DIP (magican_star.icon, canvas 18). Painting at that size
+// yields the 18 px representation at 1x and the 36 px representation at 2x.
 #if BUILDFLAG(IS_LINUX)
-// A StatusNotifierItem is drawn at the panel's size (usually 22 to 24 px),
-// and no host tints it, so the glyph is a mid grey that reads on both light
-// and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
-constexpr int kIconDipSize = 22;
+// The panel is usually 22 to 24 px and does not tint the image, so the glyph
+// stays a mid grey that reads on light and dark panels. The mark is the same
+// 18 DIP template. The packaging symbolic icon (P7-linux L15) replaces it.
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
 
 class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
@@ -147,7 +151,7 @@ class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
   const std::u16string label_;
 };
 #else
-constexpr int kIconDipSize = 16;
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
 
@@ -726,6 +730,9 @@ void MagicanShellController::Start(Profile* profile) {
   auto* draw_engine = draw_engine_.get();
   draw_tutor_ = std::make_unique<DrawTutorSession>(draw_window, draw_engine);
   draw_tutor_->SetHudSession(hud_session_.get());
+  draw_tutor_->SetLessonStepCallback(base::BindRepeating(
+      &MagicanShellController::SyncLessonTapeScope,
+      weak_factory_.GetWeakPtr()));
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -2002,6 +2009,38 @@ void MagicanShellController::OpenInTab(const GURL& url) {
           : WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
   ::Navigate(&params);
+}
+
+bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
+                                               LessonStepTarget step) {
+  if (!producer || !draw_tutor_) {
+    return false;
+  }
+  auto* frame = producer->GetPrimaryMainFrame();
+  auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
+  if (!frame || !tab) {
+    return false;
+  }
+  lesson_producer_tab_ = tab->GetHandle().raw_value();
+  lesson_producer_document_ = frame->GetWeakDocumentPtr();
+  step.producer_tab = lesson_producer_tab_;
+  return draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk;
+}
+
+void MagicanShellController::SyncLessonTapeScope(
+    const std::optional<LessonStepTarget>& step) {
+  auto* host = automation::GetBrowserAutomationHost();
+  if (!host || !host->wheel_controller()) {
+    return;
+  }
+  if (!step) {
+    lesson_producer_document_ = content::WeakDocumentPtr();
+    host->SetLessonTapeScope(0, content::WeakDocumentPtr(), "", "", "");
+    return;
+  }
+  host->SetLessonTapeScope(step->producer_tab, lesson_producer_document_,
+                           step->execution_id, step->lesson_id,
+                           step->tab_revision);
 }
 
 void AddComposerShortcutMapping(base::DictValue& mapping) {

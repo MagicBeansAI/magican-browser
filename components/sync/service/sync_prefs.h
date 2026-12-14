@@ -194,6 +194,8 @@ class SyncPrefs {
   // Gets the local sync backend enabled state.
   bool IsLocalSyncEnabled() const;
   bool IsMagicanHistoryEnabled() const;
+  // Dark PR35 opt-in: Passwords (never passkeys) on a Magican sync profile.
+  bool IsMagicanPasswordsEnabled() const;
 
   // The user's passphrase type, determined the first time the engine is
   // successfully initialized.

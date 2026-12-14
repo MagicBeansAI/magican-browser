@@ -19,6 +19,39 @@ WheelStripInput Driving() {
   return input;
 }
 
+TEST(WheelStripModelTest, PeerHoldsTheWheelWithTakeOverUnavailable) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "A peer has the wheel");
+  EXPECT_EQ(decision.detail, "Another device or person drives this tab.");
+  // Take over is shown but cannot complete: retiring the peer through its
+  // admitted authority does not exist yet.
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(decision.action_enabled);
+  EXPECT_EQ(decision.disabled_reason, "The peer still holds the wheel");
+}
+
+TEST(WheelStripModelTest, PeerNameReplacesTheAnonymousDetail) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  input.peer_name = "Asha's MacBook";
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "A peer has the wheel");
+  EXPECT_EQ(decision.detail, "Asha's MacBook");
+  EXPECT_EQ(decision.action, WheelStripAction::kTakeOver);
+  EXPECT_FALSE(decision.action_enabled);
+  EXPECT_EQ(decision.disabled_reason, "The peer still holds the wheel");
+}
+
+TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
+  WheelStripInput input = Driving();
+  input.peer_name = "Asha's MacBook";
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Magican has the wheel");
+  EXPECT_TRUE(decision.detail.empty());
+}
+
 TEST(WheelStripModelTest, ExistingNeedsYouRowSettlesOnlyOnEntry) {
   EXPECT_TRUE(ExistingWheelRowEntersNeedsYou(true, true, false, true));
   EXPECT_FALSE(ExistingWheelRowEntersNeedsYou(true, true, true, true));

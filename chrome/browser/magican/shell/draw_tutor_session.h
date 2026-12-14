@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/values.h"
 #include "chrome/browser/magican/shell/hud_session.h"
@@ -52,7 +53,10 @@ struct DrawControls {
 // navigation or lesson change must clear it before a stale target is shown.
 struct LessonStepTarget {
   std::string lesson_id;
+  std::string execution_id;
   std::string tab_revision;
+  // Raw automation::TabKey of the source tab that produced this step.
+  int producer_tab = 0;
   std::string step_id;
   size_t step_index = 0;  // 1-based N in "step N of M".
   size_t step_count = 0;  // M in "step N of M".
@@ -65,6 +69,28 @@ struct LessonStepTarget {
   double cursor_y = 0;
 
   bool operator==(const LessonStepTarget&) const = default;
+};
+
+// How long a lesson resume may hold the tab's wheel for the agent.
+enum class WheelLoanScope {
+  kNone,
+  kOneStep,
+  kRestOfLesson,
+};
+
+// A wheel loan granted by "Show me" or "Copilot: do it" for one exact
+// lesson, tab revision, and execution. A one-step loan expires when the
+// lesson advances past granted_at_step. A lesson-scoped loan lasts until
+// the lesson ends, the tab revision changes, or the run stops.
+struct WheelLoan {
+  std::string lesson_id;
+  std::string tab_revision;
+  std::string execution_id;
+  std::string step_id;
+  WheelLoanScope scope = WheelLoanScope::kNone;
+  size_t granted_at_step = 0;  // 1-based LessonStepTarget::step_index.
+
+  bool operator==(const WheelLoan&) const = default;
 };
 
 // Tutor status after normalization. Empty strings are absent fields.
@@ -145,11 +171,13 @@ struct ResumeRequest {
   std::string agent_id;
   std::string goal_id;
   std::string cycle_id;
+  std::string tab_revision;
   std::optional<base::DictValue> answer;
 };
 
 // The same answer with the route the executions API would use.
-// `answer` is that payload, unchanged.
+// `answer` is that payload, unchanged. `loan_scope` is the wheel loan
+// requested by a confirmed lesson step, once bound to an active step.
 struct ClassifiedResume {
   ResumeRoute route = ResumeRoute::kResume;
   std::string execution_id;
@@ -161,6 +189,8 @@ struct ClassifiedResume {
   std::string agent_id;
   std::string goal_id;
   std::string cycle_id;
+  std::string tab_revision;
+  WheelLoanScope loan_scope = WheelLoanScope::kNone;
   std::optional<base::DictValue> answer;
 };
 
@@ -235,6 +265,26 @@ class DrawTutorSession {
   // May be null. The HUD selection is updated only while it is visible.
   void SetHudSession(HudSession* session);
 
+  // Observes wheel loans granted or revoked by this session. The host
+  // wires this to the wheel controller, which keeps the final say on
+  // whether the named tab and execution can take the wheel.
+  using WheelLoanCallback =
+      base::RepeatingCallback<void(const std::optional<WheelLoan>&)>;
+  void SetWheelLoanCallback(WheelLoanCallback callback);
+  // Observes the active lesson step so the host can enable or disable
+  // redacted owner-click capture for the run's Tape.
+  using LessonStepCallback =
+      base::RepeatingCallback<void(const std::optional<LessonStepTarget>&)>;
+  void SetLessonStepCallback(LessonStepCallback callback);
+  const std::optional<WheelLoan>& active_wheel_loan() const {
+    return wheel_loan_;
+  }
+  bool WheelLoanCoversStep(std::string_view execution_id,
+                           std::string_view lesson_id,
+                           std::string_view tab_revision,
+                           std::string_view step_id,
+                           size_t step_index) const;
+
   // Queues one shape for TakeDrawShapes. A coordinate space other than
   // "model" or "overlay", when the field is present, is refused. The
   // 513th pending shape is dropped and still returns ok. Nothing is
@@ -270,8 +320,15 @@ class DrawTutorSession {
   // On success, writes the trimmed engine id and tracks that prompt.
   DrawTutorResult StartAutomation(std::string prompt,
                                   std::string* execution_id);
+  // Submits a pause answer. A confirmed answer carrying a `scope` of
+  // "one_step" or "rest_of_lesson" is refused unless an active lesson
+  // step matches `execution_id`, `tab_revision`, and `step_id`. The
+  // loan is recorded only after the engine accepts the resume. A cancel
+  // revokes the matching loan immediately, even if the engine declines.
   DrawTutorResult SubmitResume(ResumeRequest request);
   DrawTutorResult TutorActive(std::vector<TutorRun>* runs);
+  // Stops Tutor and revokes any active wheel loan immediately, even if
+  // the engine is unavailable.
   DrawTutorResult StopTutor(size_t* stopped);
 
   bool window_wanted() const { return window_wanted_; }
@@ -287,6 +344,8 @@ class DrawTutorSession {
   void Present();
   DrawPresentation Presentation() const;
   bool IsTracked(std::string_view execution_id) const;
+  void SetWheelLoan(std::optional<WheelLoan> loan);
+  void NotifyLessonStep();
 
   const raw_ptr<DrawOverlayAcquisition> acquisition_;
   const raw_ptr<DrawTutorEngine> engine_;
@@ -297,6 +356,9 @@ class DrawTutorSession {
   TutorStatus status_;
   DrawControls controls_;
   std::optional<LessonStepTarget> lesson_step_;
+  std::optional<WheelLoan> wheel_loan_;
+  WheelLoanCallback wheel_loan_callback_;
+  LessonStepCallback lesson_step_callback_;
   std::vector<base::DictValue> pending_;
   std::vector<TrackedExecution> tracked_;
   std::string selected_execution_id_;

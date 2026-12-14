@@ -48,6 +48,7 @@
 #include "base/synchronization/lock.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/magican/helpers/assist_bridge.h"
 #include "chrome/browser/magican/helpers/assist_target_mac.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
@@ -59,6 +60,8 @@
 #include "chrome/browser/magican/os/notifications.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "ui/gfx/image/image_skia_util_mac.h"
+#include "ui/gfx/paint_vector_icon.h"
 
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 extern "C" size_t magican_draw_normalize(const uint8_t*,
@@ -710,6 +713,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)show;
 - (void)hide;
 - (void)hideWithState:(NSString*)state;
+- (void)updateAmbientVisibility;
 - (void)releaseTutorAudioFocus;
 - (void)setSurfaceState:(NSString*)state;
 - (void)restartPicker;
@@ -806,6 +810,7 @@ void NoteAssistMenuOpen(bool open);
   std::unique_ptr<OrbMachine, OrbMachineDeleter> _orb;
 #endif
   std::optional<bool> _trayVoiceVisible;
+  std::optional<bool> _ambientVisible;
   uint64_t _orbRevision;
   std::optional<double> _orbDock;
   id _orbMouseMonitor;
@@ -1483,11 +1488,19 @@ void NoteAssistMenuOpen(bool open);
   [panel configureNotchCompletionShape];
   panel.hasShadow = YES;
   panel.ignoresMouseEvents = YES;
+  NSImage* star_image = NSImageFromImageSkia(
+      gfx::CreateVectorIcon(kMagicanStarIcon, 16, SK_ColorBLACK));
+  [star_image setTemplate:YES];
+  NSImageView* star = [NSImageView imageViewWithImage:star_image];
+  star.frame = NSMakeRect(9, 9, 16, 16);
+  star.imageScaling = NSImageScaleProportionallyUpOrDown;
+  star.contentTintColor = NSColor.labelColor;
+  [panel.contentView addSubview:star];
   NSTextField* label = [NSTextField
       labelWithString:[NSString stringWithFormat:@"Run finished · %@", title]];
   label.maximumNumberOfLines = 1;
   label.lineBreakMode = NSLineBreakByTruncatingTail;
-  label.frame = NSInsetRect(NSMakeRect(0, 0, width, kHeight), 10, 8);
+  label.frame = NSMakeRect(31, 8, width - 39, kHeight - 16);
   label.autoresizingMask = NSViewWidthSizable;
   [panel.contentView addSubview:label];
   _notchCompletionPanel = panel;
@@ -1976,6 +1989,7 @@ void NoteAssistMenuOpen(bool open);
     [_panel orderFrontRegardless];
   }
   [self setSurfaceState:@"visible"];
+  [self updateAmbientVisibility];
   [self updateCoachHit];
 }
 
@@ -2065,6 +2079,26 @@ void NoteAssistMenuOpen(bool open);
     [_panel orderOut:nil];
   }
   [self setSurfaceState:state];
+  [self updateAmbientVisibility];
+}
+
+- (void)updateAmbientVisibility {
+  if (!_committed || _disposed ||
+      !magican::helpers::IsSurfaceDocument(_view.URL, _document)) {
+    return;
+  }
+  const bool visible = _browserPresented && _wantsVisible && _panel.visible &&
+                       (_panel.occlusionState & NSWindowOcclusionStateVisible);
+  if (_ambientVisible == visible) {
+    return;
+  }
+  _ambientVisible = visible;
+  [_view callAsyncJavaScript:
+             @"window.__magicanDesktopSetAmbientVisibility(visible)"
+                   arguments:@{@"visible" : @(visible)}
+                     inFrame:nil
+              inContentWorld:WKContentWorld.pageWorld
+           completionHandler:nil];
 }
 
 - (void)setSurfaceState:(NSString*)state {
@@ -2238,6 +2272,12 @@ void NoteAssistMenuOpen(bool open);
   return NO;
 }
 
+- (void)windowDidChangeOcclusionState:(NSNotification*)notification {
+  if (notification.object == _panel) {
+    [self updateAmbientVisibility];
+  }
+}
+
 - (void)windowDidResignKey:(NSNotification*)notification {
   if (_spec->kind == Kind::kAssist) {
     // An insert resigns key on purpose. Do not treat that as focus loss.
@@ -2277,6 +2317,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)webView:(WKWebView*)view
     didStartProvisionalNavigation:(WKNavigation*)navigation {
   _committed = NO;
+  _ambientVisible.reset();
   if (_spec->kind == Kind::kDraw) {
     [self clearTutorTestMeControl];
   }
@@ -2301,6 +2342,7 @@ void NoteAssistMenuOpen(bool open);
   } else {
     [self hide];
   }
+  [self updateAmbientVisibility];
 }
 
 - (void)failNavigation {

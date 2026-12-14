@@ -30,6 +30,11 @@ std::vector<LinkViewControl> DesignRow() {
 // Six icons and six gaps.
 constexpr int kAdornments = 6 * kIcon + 6 * kLinkViewGap;
 
+TEST(MagicanLinkView, HostFontMatchesTheTravelCopy) {
+  static_assert(kLinkViewHostFontSize == 13);
+  EXPECT_EQ(kLinkViewHostFontSize, 13);
+}
+
 TEST(MagicanLinkView, SplitsHostFromPath) {
   const auto plain = SplitLinkViewAddress(u"fares.example/kyoto?d=1#top");
   EXPECT_EQ(plain.host, u"fares.example");

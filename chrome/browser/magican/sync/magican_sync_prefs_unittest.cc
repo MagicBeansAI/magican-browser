@@ -49,13 +49,67 @@ TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone)
   EXPECT_TRUE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncPreferencesPref));
-  // Passwords and priority preferences are never syncable here.
+  // Passwords and priority preferences are never registered by Magican's own
+  // registry; the Passwords opt-in is sync's dark PR35 pref (registered by
+  // SyncPrefs::RegisterProfilePrefs, by hand in the fixtures below), and it
+  // stays unregistered here.
   EXPECT_FALSE(prefs.FindPreference("magican.sync.passwords"));
   EXPECT_FALSE(prefs.FindPreference("magican.sync.priority_preferences"));
 
   prefs.SetBoolean(kSyncBookmarksPref, false);
   EXPECT_FALSE(prefs.GetBoolean(kSyncBookmarksPref));
   EXPECT_TRUE(prefs.GetBoolean(kSyncTabsPref));
+}
+
+TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // Registered by SyncPrefs::RegisterProfilePrefs in the browser; registered
+  // here by hand like kMagicanSyncHistory below.
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
+  // Default off: a join stages no website logins (design profile.html §5).
+  EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
+                   .Has(syncer::UserSelectableType::kPasswords));
+
+  prefs.SetBoolean(syncer::prefs::kMagicanSyncPasswords, true);
+  // The gate adds only Passwords: the staged set is the allowlist plus
+  // Passwords, nothing the stock selection carries.
+  EXPECT_EQ(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true),
+            syncer::UserSelectableTypeSet(
+                {syncer::UserSelectableType::kBookmarks,
+                 syncer::UserSelectableType::kTabs,
+                 syncer::UserSelectableType::kPreferences,
+                 syncer::UserSelectableType::kPasswords}));
+}
+
+TEST(MagicanSyncPrefsTest, DefaultStagedSelectionIsExactlyTheAllowlist) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  // SelectedMagicanSyncTypes reads both dark-gate opt-ins; register them with
+  // their real defaults (off) like the fixtures above, so the default staged
+  // join is measured against registered prefs.
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
+  // A fresh stock selection defaults to Sync Everything (sync's
+  // kSyncKeepEverythingSynced registers true), which expands to every
+  // registered selectable group, Autofill included. The glue stages exactly
+  // SelectedMagicanSyncTypes instead of composing the stock selection in, so
+  // the default staged join admits the allowlist only — Autofill, History,
+  // and Passwords all stay out.
+  const auto staged =
+      SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true);
+  EXPECT_EQ(staged, syncer::UserSelectableTypeSet(
+                        {syncer::UserSelectableType::kBookmarks,
+                         syncer::UserSelectableType::kTabs,
+                         syncer::UserSelectableType::kPreferences}));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kAutofill));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kHistory));
+  EXPECT_FALSE(staged.Has(syncer::UserSelectableType::kPasswords));
 }
 
 TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
@@ -69,6 +123,8 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   RegisterProfilePrefs(prefs.registry());
   magican::theme::RegisterProfilePrefs(prefs.registry());
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
                                         false);
   prefs.registry()->SetSyncableRegistrationCallback({});
 

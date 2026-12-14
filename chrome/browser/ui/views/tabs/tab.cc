@@ -1689,6 +1689,7 @@ void Tab::OnTabDataChanged(TabChangeType tab_change_type,
   PushWheelMotionLevel(wheel_chip_, controller_->GetBrowserWindowInterface());
   wheel_chip_->SetRecording(data_.ShowsRec());
   wheel_chip_->SetDriver(data_.wheel_driver);
+  wheel_chip_->SetPeerName(data_.wheel_peer_name);
   icon_->SetData(data_);
   icon_->SetCanPaintToLayer(controller_->CanPaintThrobberToLayer());
   UpdateTabIconAttention();

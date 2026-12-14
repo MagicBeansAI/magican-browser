@@ -232,6 +232,7 @@
 #include "chrome/browser/ui/views/location_bar/composer_go_chrome.h"
 #endif
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
+#include "chrome/browser/ui/views/location_bar/magican_link_view.h"
 #include "chrome/browser/ui/views/new_tab_footer/footer_web_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_closer.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_view_browser_view.h"
@@ -3855,7 +3856,8 @@ void BrowserView::StartComposerAddressTravel() {
     composer_address_copy_->SetEnabledColor(kColorOmniboxText);
     const gfx::FontList font = composer_address_copy_->font_list();
     composer_address_copy_->SetFontList(font.Derive(
-        14 - font.GetFontSize(), gfx::Font::NORMAL, gfx::Font::Weight::BOLD));
+        magican::kLinkViewHostFontSize - font.GetFontSize(), gfx::Font::NORMAL,
+        gfx::Font::Weight::BOLD));
   }
   const auto host = toolbar_->location_bar_view()->ComposerTopRowHost();
   if (host.empty()) {

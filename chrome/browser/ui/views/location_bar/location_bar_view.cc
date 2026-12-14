@@ -1088,7 +1088,8 @@ class LocationBarView::ComposerIdentityButton : public views::Button {
     label->SetEnabledColor(color);
     const gfx::FontList font = label->font_list();
     label->SetFontList(
-        font.Derive(13 - font.GetFontSize(), gfx::Font::NORMAL, weight));
+        font.Derive(magican::kLinkViewHostFontSize - font.GetFontSize(),
+                    gfx::Font::NORMAL, weight));
     label->GetViewAccessibility().SetIsIgnored(true);
     return label;
   }
