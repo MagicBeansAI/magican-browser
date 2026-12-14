@@ -9,6 +9,30 @@
   const callbacks = new Map();
   const listeners = new Map();
   let nextId = 0;
+  let ambientVisible = false;
+  const pauseStyle = document.createElement("style");
+  pauseStyle.textContent = `
+    :root[data-magican-ambient="paused"] *,
+    :root[data-magican-ambient="paused"] *::before,
+    :root[data-magican-ambient="paused"] *::after {
+      animation-play-state: paused !important;
+    }
+  `;
+
+  function applyAmbientVisibility() {
+    const root = document.documentElement;
+    if (!root) return false;
+    root.dataset.magicanAmbient = ambientVisible ? "running" : "paused";
+    // These isolated helper documents do not all load the main app stylesheet.
+    if (!pauseStyle.isConnected) (document.head ?? root).appendChild(pauseStyle);
+    return true;
+  }
+  if (!applyAmbientVisibility()) {
+    const rootObserver = new MutationObserver(() => {
+      if (applyAmbientVisibility()) rootObserver.disconnect();
+    });
+    rootObserver.observe(document, {childList: true});
+  }
 
   const invoke = async (cmd, args = {}) => {
     if (label === "draw-overlay" && cmd === "set_draw_overlay_control_regions") {
@@ -97,6 +121,12 @@
   }
 
   Object.defineProperties(window, {
+    __magicanDesktopSetAmbientVisibility: {
+      value(visible) {
+        ambientVisible = visible === true;
+        applyAmbientVisibility();
+      },
+    },
     isTauri: {value: true},
     __TAURI_INTERNALS__: {
       value: Object.freeze({
