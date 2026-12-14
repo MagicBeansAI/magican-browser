@@ -502,7 +502,11 @@ class ServerSettingsDocument final
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
-    const bool wake_inventory = command == "getWakeModelInventory";
+    // The wake-inventory admission class also covers the managed install and
+    // uninstall verbs: one voice-only document gate for the whole wake model.
+    const bool wake_inventory =
+        command == "getWakeModelInventory" || command == "installWakeModel" ||
+        command == "uninstallWakeModel";
     const bool admitted = settings_admitted_ ||
                           (wake_inventory && wake_inventory_admitted_);
     bool can_invoke =

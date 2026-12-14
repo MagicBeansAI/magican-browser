@@ -24,6 +24,22 @@ class Supervisor {
   static Supervisor* Get();
   // Fixed bundled wake-model location, independent of whether wake is armed.
   static base::FilePath PackagedWakeModelDirectory();
+  // Managed device-local wake-model copy, outside the signed helper bundle.
+  // Empty for an unpackaged run. The bundled copy stays the install source;
+  // Keep/Uninstall acts on the managed copy and never edits the bundle.
+  static base::FilePath DeviceWakeModelDirectory();
+  // True only for a complete, plain (link-free inside and on every
+  // ancestor) wake model directory. Shared by inventory, runtime and
+  // removal so a partial or linked tree is never armed or deleted.
+  static bool IsUsableWakeModelDirectory(const base::FilePath& model);
+  // The directory the wake detector runs: the managed copy while a complete
+  // one is installed, else the packaged bundle directory.
+  static base::FilePath EffectiveWakeModelDirectory();
+  // Copies the packaged model to the managed directory, refusing a partial
+  // or linked result. False leaves no managed copy behind.
+  static bool InstallDeviceWakeModel();
+  // Removes the managed copy only. The packaged bundle copy is never touched.
+  static bool UninstallDeviceWakeModel();
   // macOS only. An empty accelerator clears the binding, while nullopt
   // reports a malformed saved chord. Recording suspends every composer chord.
   using ComposerShortcutObserver =

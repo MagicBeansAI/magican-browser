@@ -7,12 +7,15 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/logging.h"
 #include "base/power_monitor/power_monitor.h"
 #include "base/strings/string_util.h"
+#include "base/threading/scoped_blocking_call.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 
 namespace magican::helpers {
@@ -357,9 +360,19 @@ bool VoiceCheckpoint::ArmWake(const Request& request) {
       (!AllowsBattery() && OnBatteryPower())) {
     return true;
   }
-  auto result = request.Run(
-      "voice.wake.arm",
-      base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_));
+  base::DictValue params =
+      base::DictValue().Set("lease", lease_).Set("phrase", wake_phrase_);
+  // The managed device-local copy, once installed, is the directory the
+  // detector runs; without it the helper keeps its bundled fallback.
+  const base::FilePath managed = Supervisor::DeviceWakeModelDirectory();
+  if (!managed.empty()) {
+    base::ScopedBlockingCall blocking(FROM_HERE,
+                                      base::BlockingType::MAY_BLOCK);
+    if (Supervisor::IsUsableWakeModelDirectory(managed)) {
+      params.Set("model_dir", managed.AsUTF8Unsafe());
+    }
+  }
+  auto result = request.Run("voice.wake.arm", std::move(params));
   if (Accepted(result)) {
     wake_armed_ = true;
   }
