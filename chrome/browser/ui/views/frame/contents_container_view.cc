@@ -320,11 +320,7 @@ class MagicanPageMarksView : public views::View,
   }
 
   void OnVisibilityChanged(content::Visibility visibility) override {
-    if (visibility != content::Visibility::VISIBLE) {
-      human_monitor_.reset();
-      StopHandoff();
-      SchedulePaint();
-    }
+    if (visibility != content::Visibility::VISIBLE) human_monitor_.reset();
     else RefreshHumanMonitor();
     SchedulePaint();
   }
@@ -355,9 +351,11 @@ class MagicanPageMarksView : public views::View,
   }
 
   void AnimationProgressed(const gfx::Animation* animation) override {
+    auto* contents = page_->web_contents();
     if (animation == &handoff_ &&
-        magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
-                                     magican::motion::kDurHandoff).is_zero()) {
+        (!contents || contents->GetVisibility() != content::Visibility::VISIBLE ||
+         magican::motion::DurationFor(magican::motion::MotionLevelFor(prefs_),
+                                      magican::motion::kDurHandoff).is_zero())) {
       StopHandoff();
     }
     SchedulePaint();
