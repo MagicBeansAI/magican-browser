@@ -71,29 +71,71 @@ constexpr char kResolveTutorTarget[] = R"JS(
     image: 'img,[role="img"]',
     tab: '[role="tab"]'
   };
+  const excluded = 'input, textarea, select, [contenteditable], [inert], [aria-hidden="true"]';
+  let labelBudget = 6000;
+  // Common controls wrap the visible label in spans. Read bounded, rendered
+  // text for role-qualified targets, excluding hidden or editable subtrees.
+  const visibleLabel = root => {
+    let text = '';
+    let nodes = 0;
+    let node = root.firstChild;
+    while (node) {
+      if (++nodes > 64 || --labelBudget < 0) return null;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (node.length > 256 - text.length) return null;
+        text += node.data;
+      } else if (node.nodeType === Node.ELEMENT_NODE &&
+                 !node.matches(excluded) &&
+                 !node.matches('script, style, template, noscript, svg')) {
+        const style = window.getComputedStyle(node);
+        if (node.firstChild && style.display !== 'none' &&
+            style.visibility === 'visible' && Number(style.opacity) !== 0 &&
+            style.contentVisibility !== 'hidden') {
+          node = node.firstChild;
+          continue;
+        }
+      }
+      while (node !== root && !node.nextSibling) node = node.parentNode;
+      node = node === root ? null : node.nextSibling;
+    }
+    return text;
+  };
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
   let match = null;
   let count = 0;
   for (let el; (el = walker.nextNode());) {
     if (++count > 6000) return null;
-    if (el.closest('input, textarea, select, [contenteditable], [inert], [aria-hidden="true"]'))
-      continue;
-    const explicit = el.getAttribute('aria-label') || el.getAttribute('alt');
-    if (explicit && explicit.length > 256) continue;
-    let label = '';
-    if (!explicit && el.childNodes.length <= 8) {
-      for (const child of el.childNodes) {
-        if (child.nodeType === Node.TEXT_NODE) label += child.textContent.slice(0, 257);
-        if (label.length > 256) break;
+    if (el.closest(excluded)) continue;
+    const matchesId = el.id && '#' + el.id === expected;
+    let uncertainLabel = false;
+    if (!matchesId) {
+      const qualifies = named && el.matches(roles[named[2].toLowerCase()]);
+      if (expected.startsWith('#') || (named && !qualifies)) continue;
+      const explicit = el.getAttribute('aria-label') || el.getAttribute('alt');
+      if (explicit && explicit.length > 256 && !qualifies) continue;
+      let label = '';
+      if (explicit && explicit.length > 256) {
+        uncertainLabel = true;
+      } else if (!explicit && qualifies) {
+        label = visibleLabel(el);
+        if (labelBudget < 0) return null;
+        uncertainLabel = label === null;
+      } else if (!explicit && el.childNodes.length <= 8) {
+        for (const child of el.childNodes) {
+          if (child.nodeType === Node.TEXT_NODE) label += child.textContent.slice(0, 257);
+          if (label.length > 256) break;
+        }
+      }
+      if (!uncertainLabel) {
+        if (label.length > 256) continue;
+        const name = normalize(explicit || label);
+        if (named ? name.toLowerCase() !== named[1].toLowerCase() :
+                    name !== expected) continue;
       }
     }
-    const name = normalize(explicit || label);
-    const exactRoleName = named && name.toLowerCase() === named[1].toLowerCase() &&
-        el.matches(roles[named[2].toLowerCase()]);
-    if ((!el.id || '#' + el.id !== expected) && name !== expected &&
-        !exactRoleName) continue;
-    if (!el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}))
+    if (!el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) {
       continue;
+    }
     const rect = el.getBoundingClientRect();
     const x = Math.max(0, rect.left);
     const y = Math.max(0, rect.top);
@@ -102,7 +144,7 @@ constexpr char kResolveTutorTarget[] = R"JS(
     if (right <= x || bottom <= y) continue;
     const hit = document.elementFromPoint((x + right) / 2, (y + bottom) / 2);
     if (!hit || !el.contains(hit)) continue;
-    if (match) return null;
+    if (uncertainLabel || match) return null;
     match = {x, y, width: right - x, height: bottom - y};
   }
   return match;
