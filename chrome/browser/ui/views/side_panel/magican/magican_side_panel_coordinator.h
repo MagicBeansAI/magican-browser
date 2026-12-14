@@ -280,7 +280,7 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // /search. Posted from that document; never called inside its navigation.
   void ShowConversationSearch();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  void ShowEverydayMagicEar();
+  bool ShowEverydayMagicEar();
 #endif
 
   GURL CommittedPanelUrlForTesting() const;

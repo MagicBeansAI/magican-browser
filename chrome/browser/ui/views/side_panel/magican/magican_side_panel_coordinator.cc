@@ -1171,11 +1171,11 @@ void MagicanSidePanelCoordinator::PublishPackagedPanelState() {
       {}, ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
-void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
+bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
   if (!IsSupported(browser_->GetProfile()) ||
       !chrome::IsPackagedMagicanUiUrl(GetUiOrigin()) ||
       !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
-    return;
+    return false;
   }
   if (UsesFloorChat()) {
     // On the packaged floor, Ear lives in the floating Ear notifier. Never
@@ -1183,18 +1183,16 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
     // unavailable, open the full-page Ear fallback in a tab instead.
     if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
         view && view->OpenEarNotifier()) {
-      return;
+      return true;
     }
     const GURL settings = EarSettingsUrlForOrigin(GetUiOrigin());
-    if (settings.is_valid()) {
-      chrome::AddSelectedTabWithURL(browser_, settings,
-                                    ui::PAGE_TRANSITION_LINK);
-    }
-    return;
+    return settings.is_valid() &&
+           chrome::AddSelectedTabWithURL(browser_, settings,
+                                         ui::PAGE_TRANSITION_LINK);
   }
   SidePanelUI* panel = SidePanelUI::From(browser_);
   if (!panel) {
-    return;
+    return false;
   }
   explicit_ear_open_ = true;
   focus_loom_ = false;
@@ -1203,7 +1201,7 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
   panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   // A newly created view already loads the Ear as its initial document.
   if (!existing || existing != web_contents()) {
-    return;
+    return web_contents() != nullptr;
   }
   if (magican::browser_ui::IsEverydayMagicEarDocument(*existing)) {
     explicit_ear_open_ = false;
@@ -1211,12 +1209,13 @@ void MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
             magican::em::EmProfileService::Get(browser_->GetProfile())) {
       service->NoteEarOpened();
     }
-    return;
+    return true;
   }
   content::NavigationController::LoadURLParams params(
       GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath));
   params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
   existing->GetController().LoadURLWithParams(params);
+  return true;
 }
 #endif
 
@@ -1286,8 +1285,8 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
     return;
   }
   if (surface == RetiredPanelSurface::kEar) {
-    panel->Close();
-    ShowEverydayMagicEar();
+    // As with Runs, do not discard the old view unless its replacement opens.
+    if (ShowEverydayMagicEar()) panel->Close();
     return;
   }
   // Keep the existing Runs view until its replacement is actually open.
