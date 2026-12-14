@@ -8,6 +8,8 @@
 #include <map>
 #include <utility>
 
+#include "base/base64.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
@@ -15,18 +17,23 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "chrome/browser/magican/apps_owner/android_bootstrap_channel.h"
+#include "chrome/browser/magican/apps_owner/spend_confirmation_key_mac.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/render_frame_host.h"
@@ -763,6 +770,127 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
   auto reply = Send(session_, method, target, std::move(body));
   return current() && IsWorkspaceRosterCurrent(roster_) ? std::move(reply)
                                                         : std::nullopt;
+}
+
+MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
+    std::string_view approval_id,
+    base::FunctionRef<bool()> document_current) const {
+  constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
+  const auto origin = url::Origin::Create(roster_.engine);
+  if (!base::Uuid::ParseLowercase(approval_id).is_valid() || origin.opaque() ||
+      !chrome::IsDevLoopbackMagicanUrl(roster_.engine)) {
+    return refused;
+  }
+  const auto still_current = [&] {
+    return document_current() && current() && IsWorkspaceRosterCurrent(roster_);
+  };
+  const auto exchange = [&](base::DictValue operation,
+                            std::optional<std::string_view> launch) {
+    return runtime::ExchangeMacSpendFrame(
+        origin.Serialize(), session_.bearer(), std::move(operation), launch,
+        apps_owner::VerifySignedMagicianSocketPeer, still_current);
+  };
+
+  auto review_reply = exchange(base::DictValue()
+                                   .Set("operation", "review")
+                                   .Set("approval_id", approval_id),
+                               std::nullopt);
+  const auto* value =
+      review_reply ? review_reply->body.FindDict("value") : nullptr;
+  const auto* review = value ? value->FindDict("review") : nullptr;
+  const auto* amount = review ? review->FindString("amount_minor") : nullptr;
+  const auto* currency = review ? review->FindString("currency") : nullptr;
+  const auto* plan_hash = review ? review->FindString("plan_hash") : nullptr;
+  const auto* step_id = review ? review->FindString("step_id") : nullptr;
+  const auto* execution_id =
+      review ? review->FindString("execution_id") : nullptr;
+  const auto* capture = review ? review->FindString("capture_id") : nullptr;
+  uint64_t amount_minor = 0;
+  if (!amount || !base::StringToUint64(*amount, &amount_minor) ||
+      amount_minor == 0 || !currency || !plan_hash || !step_id ||
+      !execution_id || !still_current()) {
+    return refused;
+  }
+  const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac();
+  if (!key.has_value()) {
+    return refused;
+  }
+  auto prepared = exchange(base::DictValue()
+                               .Set("operation", "prepare")
+                               .Set("approval_id", approval_id)
+                               .Set("key_id", key->id)
+                               .Set("public_key_spki", key->public_key_spki),
+                           review_reply->launch);
+  const auto* issued = prepared ? prepared->body.FindDict("value") : nullptr;
+  const auto* device = issued ? issued->FindString("device_id") : nullptr;
+  const auto* key_id = issued ? issued->FindString("key_id") : nullptr;
+  const auto* challenge = issued ? issued->FindDict("challenge") : nullptr;
+  const auto* challenge_id =
+      challenge ? challenge->FindString("challenge_id") : nullptr;
+  const auto* encoded =
+      challenge ? challenge->FindString("canonical_bytes_b64") : nullptr;
+  const auto expiry =
+      challenge ? challenge->FindDouble("expires_at_ms") : std::nullopt;
+  const double now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  std::string bytes;
+  if (!challenge_id || !base::Uuid::ParseLowercase(*challenge_id).is_valid() ||
+      !device || *device != base::StrCat({"local-mac:", key->id}) || !key_id ||
+      *key_id != key->id || !expiry || *expiry <= now_ms ||
+      *expiry > now_ms + base::Minutes(2).InMilliseconds() || !encoded ||
+      !base::Base64Decode(*encoded, &bytes) || !still_current()) {
+    return refused;
+  }
+  const apps_owner::SpendConfirmationBinding binding{
+      .principal = roster_.login_scope.principal,
+      .workspace = workspace_.id,
+      .device_id = *device,
+      .enrolled_key_id = key->id,
+      .approval_id = approval_id,
+      .plan_hash = *plan_hash,
+      .step_id = *step_id,
+      .execution_id = std::string_view(*execution_id),
+      .capture_id =
+          capture ? std::optional<std::string_view>(*capture) : std::nullopt,
+      .reviewed_amount_minor = amount_minor,
+      .reviewed_currency = *currency,
+      .expires_at = base::Time::FromMillisecondsSinceUnixEpoch(*expiry),
+  };
+  const auto signature = apps_owner::SignSpendConfirmationForThisMac(
+      base::as_byte_span(bytes), binding);
+  if (!signature.has_value() || !still_current()) {
+    return refused;
+  }
+  const auto confirm = [&] {
+    return exchange(base::DictValue()
+                        .Set("operation", "confirm")
+                        .Set("approval_id", approval_id)
+                        .Set("key_id", key->id)
+                        .Set("challenge_id", *challenge_id)
+                        .Set("signature_b64", base::Base64Encode(*signature)),
+                    review_reply->launch);
+  };
+  auto result = confirm();
+  if (!result && still_current()) {
+    // A lost reply may have committed. Retry the same signed assertion
+    // against the same launch to recover its receipt, never a new challenge.
+    result = confirm();
+  }
+  if (!result) {
+    return MacSpendOutcome::kUnconfirmed;
+  }
+  const auto* settled = result->body.FindDict("value");
+  const auto* receipt = settled ? settled->FindDict("receipt") : nullptr;
+  if (receipt) {
+    const auto* receipt_approval = receipt->FindString("approval_id");
+    const auto* receipt_challenge = receipt->FindString("challenge_id");
+    const auto* receipt_key = receipt->FindString("key_id");
+    if (receipt_approval && *receipt_approval == approval_id &&
+        receipt_challenge && *receipt_challenge == *challenge_id &&
+        receipt_key && *receipt_key == key->id) {
+      return MacSpendOutcome::kCommitted;
+    }
+  }
+  return MacSpendOutcome::kUnconfirmed;
 }
 
 std::optional<PrincipalThemePreference> RequestPrincipalTheme(
