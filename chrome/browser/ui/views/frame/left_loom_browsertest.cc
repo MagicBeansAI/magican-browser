@@ -18,6 +18,7 @@
 #include "chrome/browser/magican/startup/startup_session.h"
 #endif
 #include "chrome/browser/magican/theme/magican_frame_palette.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -379,6 +380,19 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     EXPECT_FALSE(controller->GetPreferredCollapsed());
     widget->CloseNow();
   }
+}
+
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LoomPanelSlideUsesSettleToken) {
+  if (magican::motion::SystemRequestsStill()) {
+    GTEST_SKIP() << "System requests Still motion.";
+  }
+  ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
+  ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
+                              "location.replace('#fold/full');"));
+  EXPECT_EQ(browser_view()->LeftRailAnimationDuration(/*peek=*/false),
+            magican::motion::kDurBase);
+  EXPECT_EQ(browser_view()->LeftRailAnimationDuration(/*peek=*/true),
+            magican::motion::kDurQuick);
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
