@@ -104,6 +104,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
@@ -128,9 +129,17 @@
 #include "content/public/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "ui/base/base_window.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
+
+#include "extensions/buildflags/buildflags.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "chrome/browser/extensions/sync/extension_sync_service.h"
+#include "components/crx_file/id_util.h"
+#include "extensions/common/extension_urls.h"
+#endif
 
 namespace magican::settings_ui {
 namespace {
@@ -2829,10 +2838,126 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   }
 }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+void FinishWorkspaceCatalogCommand(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    std::optional<std::string> selected,
+    SettingsReply reply,
+    std::optional<LocalWorkspaceSyncProfile> verified) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  if (!window || !verified || !verified->tabs_binding_matches ||
+      startup::WorkspaceSessionForWindow(*window) != session ||
+      sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
+      ActiveLocalSyncProfile(*window->GetProfile(), session->roster().engine) !=
+          profile_id) {
+    Finish(
+        false, std::move(reply),
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+
+  auto& profile = *window->GetProfile();
+  auto* service = ExtensionSyncService::Get(&profile);
+  const auto items =
+      service && WorkspaceSyncUnlocked(
+                     profile, SyncServiceFactory::GetForProfile(&profile))
+          ? service->ReadMagicanCatalog()
+          : std::nullopt;
+  if (!items) {
+    Finish(
+        false, std::move(reply),
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+  if (selected) {
+    if (!std::ranges::contains(
+            *items, *selected,
+            &ExtensionSyncService::MagicanCatalogEntry::id)) {
+      Finish(
+          false, std::move(reply),
+          SettingsUiError("This extension is no longer in the synced list."));
+      return;
+    }
+    const GURL store_url(extension_urls::GetWebstoreItemDetailURLPrefix() +
+                         *selected);
+    // Open the store's normal prompt path by ID. There is no native install.
+    const bool opened = store_url.is_valid() &&
+                        chrome::AddSelectedTabWithURL(window, store_url,
+                                                      ui::PAGE_TRANSITION_LINK);
+    Finish(false, std::move(reply), base::DictValue().Set("ok", opened));
+    return;
+  }
+
+  base::ListValue list;
+  for (const auto& item : *items) {
+    if (crx_file::id_util::IdIsValid(item.id)) {
+      list.Append(base::DictValue()
+                      .Set("id", item.id)
+                      .Set("here", item.installed_here));
+    }
+  }
+  Finish(false, std::move(reply),
+         base::DictValue().Set("ok", true).Set("items", std::move(list)));
+}
+
+void RunWorkspaceCatalogCommand(content::RenderFrameHost& frame,
+                                bool open_store,
+                                const base::DictValue& args,
+                                SettingsReply reply) {
+  auto* window = WorkspaceSyncWindow(frame);
+  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  const auto* set = args.FindString("set");
+  const auto* selected = args.FindString("id");
+  if (!session || !set || *set != session->workspace().sign_in_set ||
+      args.size() != (open_store ? 2u : 1u) ||
+      (open_store && (!selected || !crx_file::id_util::IdIsValid(*selected))) ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+  const auto id =
+      ActiveLocalSyncProfile(*window->GetProfile(), session->roster().engine);
+  if (!id || session->workspace().sync_profile_id != id ||
+      (open_store && !frame.ConsumeTransientUserActivation())) {
+    std::move(reply).Run(
+        SettingsUiError("Open Settings in this sign-in set's workspace."));
+    return;
+  }
+
+  ++Pending().normal;
+  auto [completed, refused] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&ReadLocalSyncProfile, session, *id),
+          base::BindOnce(
+              &FinishWorkspaceCatalogCommand, frame.GetWeakDocumentPtr(),
+              session, *id, sync::GetLocalSyncEndpointGeneration(),
+              selected ? std::make_optional(*selected) : std::nullopt,
+              std::move(completed)))) {
+    Finish(
+        false, std::move(refused),
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+  }
+}
+#endif
+
 void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                              std::string_view command,
                              base::DictValue args,
                              SettingsReply reply) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (command == "workspaceSyncExtensions" ||
+      command == "workspaceSyncOpenStoreItem") {
+    RunWorkspaceCatalogCommand(frame, command == "workspaceSyncOpenStoreItem",
+                               args, std::move(reply));
+    return;
+  }
+#endif
   auto* window = WorkspaceSyncWindow(frame);
   if (window) {
     if (auto routes = ActivePairedTabsRoutes(*window->GetProfile())) {

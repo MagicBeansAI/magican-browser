@@ -1213,6 +1213,7 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncReceivesCatalogWithoutInstall) {
   InitializeEmptyExtensionService();
   auto* sync_service = extension_sync_service();
   sync_service->EnableMagicanListOnlySync();
+  EXPECT_FALSE(sync_service->ReadMagicanCatalog());
 
   sync_pb::EntitySpecifics specifics;
   auto* entry = specifics.mutable_extension();
@@ -1243,11 +1244,18 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncReceivesCatalogWithoutInstall) {
   EXPECT_TRUE(stored.enabled());
   EXPECT_FALSE(stored.incognito_enabled());
   EXPECT_FALSE(stored.has_withhold_permissions());
+  const auto visible = sync_service->ReadMagicanCatalog();
+  ASSERT_TRUE(visible);
+  ASSERT_EQ(1u, visible->size());
+  EXPECT_EQ(kGoodCrx, visible->front().id);
+  EXPECT_FALSE(visible->front().installed_here);
   EXPECT_FALSE(registry()->GetInstalledExtension(kGoodCrx));
   EXPECT_FALSE(sync_service->IsPendingSyncInstall(kGoodCrx));
   EXPECT_FALSE(extensions::PendingExtensionManager::Get(profile())->IsIdPending(
       kGoodCrx));
   EXPECT_TRUE(changes->changes().empty());
+  sync_service->StopSyncing(syncer::EXTENSIONS);
+  EXPECT_FALSE(sync_service->ReadMagicanCatalog());
 }
 
 TEST_F(ExtensionSyncServiceTest, MagicanListSyncLeavesLocalExtensionUnchanged) {
