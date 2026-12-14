@@ -6,8 +6,12 @@
 #define CHROME_BROWSER_MAGICAN_STARTUP_LINUX_WORKSPACE_WINDOW_SESSION_H_
 
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "base/functional/callback_forward.h"
+#include "base/unguessable_token.h"
+#include "chrome/browser/magican/credential/credential_request.h"
 
 class BrowserWindowInterface;
 
@@ -21,6 +25,15 @@ class LinuxWorkspaceWindowSession {
   static std::unique_ptr<LinuxWorkspaceWindowSession> Restore(
       BrowserWindowInterface& window,
       base::RepeatingClosure on_binding_changed);
+
+  // Only the browser can resolve the live child for this exact window. The
+  // native key is a reply fence and is never returned to the renderer.
+  static std::optional<base::UnguessableToken> CurrentKey(
+      const BrowserWindowInterface& window);
+  static bool StartRead(
+      const BrowserWindowInterface& window,
+      std::string path,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
   ~LinuxWorkspaceWindowSession();
   LinuxWorkspaceWindowSession(const LinuxWorkspaceWindowSession&) = delete;
