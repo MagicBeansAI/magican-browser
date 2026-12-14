@@ -71,10 +71,21 @@ lifetime. Notification presentation stays in the existing AppKit panel.
 
 ## Desktop window checkpoint
 
-Tauri still owns the desktop duties and the gateway continues forwarding to
-Tauri. Launch alone leaves the helper without windows. For a signed checkpoint,
-close the corresponding Tauri window and explicitly select the helper window
-with `--magican-desktop-helper --magican-desktop-helper-window=<label>`.
+On an ordinary bundled browser launch, the supervisor starts the signed helper
+without the checkpoint switches. Production desktop duties activate when the
+saved host-gateway setting permits them and the retirement owner markers name
+the browser. The notch orb additionally requires a serving browser-owned host
+gateway; when that narrower condition holds before full production ownership,
+the helper may show the notch alone. Its saved orb setting can select an
+attention-only presentation. Without the ownership and settings gates, the
+helper does not claim the production desktop duties; without a serving,
+browser-owned gateway it does not show the production notch (`supervisor_mac.mm`,
+`ReadPreferenceActivation` and `Supervise`).
+
+The checkpoint switches remain a developer override, independent of those
+owner markers. For a signed checkpoint, close any competing desktop window and
+explicitly select the helper window with
+`--magican-desktop-helper --magican-desktop-helper-window=<label>`.
 
 | Label | Signed document | Native window |
 |---|---|---|
