@@ -60,14 +60,21 @@ constexpr char kCreateBridge[] = R"js(
         invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
     }) : null;
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    const installWakeModel = () => invoke('installWakeModel', {});
+    const uninstallWakeModel = () => invoke('uninstallWakeModel', {});
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
-      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (hasVoiceInventory) {
+        host.getWakeModelInventory = getWakeModelInventory;
+        host.installWakeModel = installWakeModel;
+        host.uninstallWakeModel = uninstallWakeModel;
+      }
       return Object.freeze(host);
     }
     if (voiceOnly) {
-      return Object.freeze({getWakeModelInventory});
+      return Object.freeze(
+          {getWakeModelInventory, installWakeModel, uninstallWakeModel});
     }
     if (welcomeResumeOnly) {
       return Object.freeze({
@@ -106,7 +113,11 @@ constexpr char kCreateBridge[] = R"js(
     }
     function withStartup(host) {
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
-      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (hasVoiceInventory) {
+        host.getWakeModelInventory = getWakeModelInventory;
+        host.installWakeModel = installWakeModel;
+        host.uninstallWakeModel = uninstallWakeModel;
+      }
       if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;

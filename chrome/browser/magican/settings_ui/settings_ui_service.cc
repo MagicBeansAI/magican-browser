@@ -3089,12 +3089,19 @@ bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame) {
 namespace {
 
 base::DictValue ReadWakeModelInventory() {
-  const base::FilePath model = helpers::Supervisor::PackagedWakeModelDirectory();
+  const base::FilePath managed =
+      helpers::Supervisor::DeviceWakeModelDirectory();
+  // The managed device-local copy is the install the user keeps or removes;
+  // the packaged bundle directory is the source and the fallback. The
+  // effective pick matches the directory the wake detector runs.
+  const base::FilePath model =
+      helpers::Supervisor::EffectiveWakeModelDirectory();
+  const bool managed_source = model == managed && !managed.empty();
   if (model.empty()) {
     return SettingsUiError("Wake model inventory unavailable");
   }
-  // The directory and its browser-owned ancestors are from the packaged
-  // helper path. Refuse linked assets instead of counting another directory.
+  // The directory and its browser-owned ancestors come from a fixed browser
+  // path. Refuse linked assets instead of counting another directory.
   for (base::FilePath parent = model; parent != parent.DirName();
        parent = parent.DirName()) {
     if (base::IsLink(parent)) {
@@ -3102,7 +3109,10 @@ base::DictValue ReadWakeModelInventory() {
     }
   }
   if (!base::PathExists(model)) {
-    return base::DictValue().Set("ok", true).Set("installed", false);
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("installed", false)
+        .Set("source", managed_source ? "managed" : "bundled");
   }
 
   const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
@@ -3140,17 +3150,42 @@ base::DictValue ReadWakeModelInventory() {
     return SettingsUiError("Wake model inventory unavailable");
   }
   if (!has_acoustic_model || !has_model_config) {
-    return base::DictValue().Set("ok", true).Set("installed", false);
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("installed", false)
+        .Set("source", managed_source ? "managed" : "bundled");
   }
   return base::DictValue()
       .Set("ok", true)
       .Set("installed", true)
-      .Set("bytes", static_cast<double>(bytes));
+      .Set("bytes", static_cast<double>(bytes))
+      .Set("source", managed_source ? "managed" : "bundled");
 }
 
-void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
-                                base::DictValue args,
-                                SettingsReply reply) {
+base::DictValue InstallWakeModel() {
+  if (!helpers::Supervisor::InstallDeviceWakeModel()) {
+    return SettingsUiError("Wake model install failed");
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", true)
+      .Set("source", "managed");
+}
+
+base::DictValue UninstallWakeModel() {
+  if (!helpers::Supervisor::UninstallDeviceWakeModel()) {
+    return SettingsUiError("Wake model uninstall failed");
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", false)
+      .Set("source", "bundled");
+}
+
+void RunVoiceSettingsVerb(content::RenderFrameHost& frame,
+                          base::DictValue args,
+                          base::OnceCallback<base::DictValue()> verb,
+                          SettingsReply reply) {
   if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
@@ -3160,7 +3195,7 @@ void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&ReadWakeModelInventory),
+          std::move(verb),
           base::BindOnce(
               [](content::WeakDocumentPtr document, SettingsReply reply,
                  base::DictValue result) {
@@ -3334,7 +3369,21 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           base::DictValue args,
                           SettingsReply reply) {
   if (name == "getWakeModelInventory") {
-    ReadVoiceSettingsInventory(frame, std::move(args), std::move(reply));
+    RunVoiceSettingsVerb(frame, std::move(args),
+                         base::BindOnce(&ReadWakeModelInventory),
+                         std::move(reply));
+    return;
+  }
+  if (name == "installWakeModel") {
+    RunVoiceSettingsVerb(frame, std::move(args),
+                         base::BindOnce(&InstallWakeModel),
+                         std::move(reply));
+    return;
+  }
+  if (name == "uninstallWakeModel") {
+    RunVoiceSettingsVerb(frame, std::move(args),
+                         base::BindOnce(&UninstallWakeModel),
+                         std::move(reply));
     return;
   }
   if (name == "workspaceMetadataChanged") {

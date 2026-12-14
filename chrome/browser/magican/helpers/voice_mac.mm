@@ -58,6 +58,25 @@ Message Result(const Message& request, base::DictValue result = {}) {
 #if defined(MAGICAN_HELPER_HAS_VOICE)
 enum class Duty { kWake, kPtt, kPlayback, kSpeech, kNote };
 
+// The browser-side manager owns install/uninstall of the device-local wake
+// model and passes its directory on arm. Accept only a complete, plain
+// directory — absolute, no parent reference, not a link, with the acoustic
+// model and config present — and keep the bundled model for anything else,
+// so an arbitrary path can never aim the detector's file reads.
+bool UsableManagedWakeModel(std::string_view directory) {
+  if (directory.empty() || directory.size() > 1024 ||
+      directory.find('\0') != std::string_view::npos) {
+    return false;
+  }
+  const base::FilePath model(std::string(directory));
+  if (!model.IsAbsolute() || model.ReferencesParent() || base::IsLink(model) ||
+      !base::DirectoryExists(model)) {
+    return false;
+  }
+  return base::PathExists(model.Append("am").Append("final.mdl")) &&
+         base::PathExists(model.Append("conf").Append("model.conf"));
+}
+
 bool ValidLease(std::string_view lease) {
   return !lease.empty() && lease.size() <= 64 &&
          base::ContainsOnlyChars(lease, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL"
@@ -586,8 +605,8 @@ Message VoiceSessionMac::Handle(const Message& request) {
     } else if (*gesture == "cancel") {
       command.Set("method", "cancel");
     }
-  } else if (name == "voice.wake.arm" && params.size() == 2 &&
-             *duty_ == Duty::kWake) {
+  } else if (name == "voice.wake.arm" && params.size() >= 2 &&
+             params.size() <= 3 && *duty_ == Duty::kWake) {
     const std::string* phrase = params.FindString("phrase");
     if (!phrase || phrase->empty() || phrase->size() > 128) {
       return Error(request, "invalid_wake_phrase");
@@ -595,12 +614,21 @@ Message VoiceSessionMac::Handle(const Message& request) {
     if (!HasMicrophoneGrant()) {
       return Error(request, "microphone_not_granted");
     }
-    NSURL* model = [NSBundle.mainBundle.resourceURL
-        URLByAppendingPathComponent:@"vosk-model"
-                        isDirectory:YES];
+    std::string model_dir;
+    if (const std::string* managed = params.FindString("model_dir")) {
+      if (UsableManagedWakeModel(*managed)) {
+        model_dir = *managed;
+      }
+    }
+    if (model_dir.empty()) {
+      NSURL* model = [NSBundle.mainBundle.resourceURL
+          URLByAppendingPathComponent:@"vosk-model"
+                          isDirectory:YES];
+      model_dir = base::SysNSStringToUTF8(model.path);
+    }
     command.Set("method", "arm_wake");
     command.Set("phrase", *phrase);
-    command.Set("model_dir", base::SysNSStringToUTF8(model.path));
+    command.Set("model_dir", model_dir);
   } else if (name == "voice.wake.disarm" && params.size() == 1 &&
              *duty_ == Duty::kWake) {
     command.Set("method", "disarm_wake");
