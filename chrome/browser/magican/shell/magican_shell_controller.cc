@@ -112,13 +112,14 @@ constexpr char16_t kThisMacLabel[] = u"This Mac…";
 // Open App lands on Home, as Desktop's open_app (tray.rs:1053) does.
 constexpr char kHomeUrl[] = "magican://feed";
 
-// A template image: macOS tints it for the menu bar. Placeholder glyph until
-// lane A supplies the Magican menu-bar icon.
+// Menu-bar template. macOS tints the black image. The glyph is the orbital
+// cutout at 18 DIP (magican_star.icon, canvas 18). Painting at that size
+// yields the 18 px representation at 1x and the 36 px representation at 2x.
 #if BUILDFLAG(IS_LINUX)
-// A StatusNotifierItem is drawn at the panel's size (usually 22 to 24 px),
-// and no host tints it, so the glyph is a mid grey that reads on both light
-// and dark panels. The packaging's symbolic icon (P7-linux L15) replaces it.
-constexpr int kIconDipSize = 22;
+// The panel is usually 22 to 24 px and does not tint the image, so the glyph
+// stays a mid grey that reads on light and dark panels. The mark is the same
+// 18 DIP template. The packaging symbolic icon (P7-linux L15) replaces it.
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SkColorSetRGB(0x88, 0x88, 0x88);
 
 class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
@@ -150,7 +151,7 @@ class LinuxTrayBadgeImage final : public gfx::CanvasImageSource {
   const std::u16string label_;
 };
 #else
-constexpr int kIconDipSize = 16;
+constexpr int kIconDipSize = 18;
 constexpr SkColor kIconColor = SK_ColorBLACK;
 #endif
 

@@ -317,6 +317,13 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
 
+// Ask the current engine to exchange a pending Circle request for its fixed
+// viewer.
+std::optional<GURL> LaunchCircleWheel(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string body);
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
@@ -331,6 +338,24 @@ void ForgetWorkspaceWindowSession(const base::UnguessableToken& key);
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
     const BrowserWindowInterface& browser);
 bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
+
+// The native authority a long-lived native hold binds to: the bound
+// workspace window session's roster scope plus the exact credential behind
+// it (the session object, or the profile startup session's authority grant).
+// This is the identity the composer's LiveFeedAuthority resolves, exposed so
+// a capture can freeze it at hold start and require the same authority —
+// scope and credential, not just the scope labels — when the hold's draft is
+// later offered.
+struct WindowScopeAuthority {
+  Scope scope;
+  std::string grant;
+  scoped_refptr<WorkspaceWindowSession> workspace_session;
+
+  bool operator==(const WindowScopeAuthority&) const = default;
+};
+
+std::optional<WindowScopeAuthority> LiveWindowScope(
+    const BrowserWindowInterface& browser);
 
 }  // namespace magican::startup
 

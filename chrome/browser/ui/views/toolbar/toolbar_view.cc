@@ -777,6 +777,12 @@ void ToolbarView::SetWheelCaptureControls(bool paused,
   }
 }
 
+void ToolbarView::SetWheelCaptureNotesResult(bool opened) {
+  if (wheel_strip_) {
+    wheel_strip_->SetCaptureNotesResult(opened);
+  }
+}
+
 void ToolbarView::SetWheelCaptureDisclosure(
     std::u16string status,
     std::u16string scope,
@@ -785,7 +791,8 @@ void ToolbarView::SetWheelCaptureDisclosure(
   if (wheel_strip_) {
     wheel_strip_->SetCaptureStatus(std::move(status), std::move(scope));
     wheel_strip_->SetCaptureControls(false, std::move(confirm),
-                                     std::move(cancel), {}, u"Start listening");
+                                     std::move(cancel), {}, u"Start listening",
+                                     u"Cancel");
   }
 }
 

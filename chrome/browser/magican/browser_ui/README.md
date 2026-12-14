@@ -90,12 +90,15 @@ can play without providing playback signals.
 
 ### Consented per-tab audio capture
 
-The active tab's native capture strip shows **Meeting notes** once the
-engine accepts the capture and returns its meeting thread. The action opens
-that thread in the window's Quick Chat. The offer pins the engine capture ID,
-tab document, navigation and current window authority. The browser withdraws
-a pending offer if the capture or tab changes. Background captures retain the
-existing Pause, Resume and Stop controls.
+On macOS, the active tab's native capture strip shows **Meeting notes** once
+the engine accepts the capture and returns its meeting thread. The action
+offers that thread to the packaged window's Quick Chat. The offer pins the
+engine capture ID, tab document, navigation and current window authority.
+The browser withdraws a pending offer if the capture or tab changes. If the
+conversation is still warming up or cannot be opened, the same capture's
+button offers **Retry meeting notes**. Pause, Resume and Stop still work
+for the capture. Linux shows the capture controls without the Quick Chat
+action while its browser floor has no matching authority.
 
 
 `BrowserView::StartListeningToActiveTab()` (from the This page or Ear

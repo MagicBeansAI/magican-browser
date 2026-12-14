@@ -585,7 +585,8 @@ void WheelStripView::OnAction() {
 void WheelStripView::SetCaptureControls(bool paused,
                                        base::RepeatingClosure toggle,
                                        base::RepeatingClosure stop) {
-  SetCaptureControlsWithLabel(paused, std::move(toggle), std::move(stop), {});
+  SetCaptureControlsWithLabel(paused, std::move(toggle), std::move(stop), {},
+                              {});
 }
 
 void WheelStripView::SetCaptureControlsWithLabel(
@@ -593,15 +594,20 @@ void WheelStripView::SetCaptureControlsWithLabel(
     base::RepeatingClosure toggle,
     base::RepeatingClosure stop,
     std::u16string_view toggle_label,
-    base::RepeatingClosure open_notes) {
+    std::u16string_view stop_label,
+    base::RepeatingClosure open_notes,
+    bool retry_notes) {
   open_capture_notes_ = std::move(open_notes);
   capture_open_notes_->SetVisible(!open_capture_notes_.is_null());
+  capture_open_notes_->SetText(retry_notes ? u"Retry meeting notes"
+                                           : u"Meeting notes");
   toggle_capture_ = std::move(toggle);
   stop_capture_ = std::move(stop);
   capture_toggle_->SetText(toggle_label.empty()
                                ? (paused ? u"Resume" : u"Pause")
                                : std::u16string(toggle_label));
-  capture_stop_->SetText(toggle_label.empty() ? u"Stop" : u"Cancel");
+  capture_stop_->SetText(stop_label.empty() ? u"Stop"
+                                            : std::u16string(stop_label));
   capture_toggle_->SetVisible(!toggle_capture_.is_null());
   capture_stop_->SetVisible(!stop_capture_.is_null());
 }
@@ -617,6 +623,13 @@ void WheelStripView::OnCaptureStop() {
   auto callback = stop_capture_;
   if (callback) {
     callback.Run();
+  }
+}
+
+void WheelStripView::AnnounceCaptureNotesUnavailable() {
+  if (capture_row_->GetVisible() && capture_open_notes_->GetVisible()) {
+    GetViewAccessibility().AnnounceText(
+        u"Could not open meeting notes. Try again.");
   }
 }
 

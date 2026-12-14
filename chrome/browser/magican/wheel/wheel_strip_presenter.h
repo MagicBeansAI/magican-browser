@@ -51,7 +51,9 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
                           base::RepeatingClosure toggle,
                           base::RepeatingClosure stop,
                           base::RepeatingClosure open_notes = {},
-                          std::u16string_view toggle_label = {});
+                          std::u16string_view toggle_label = {},
+                          std::u16string_view stop_label = {});
+  void SetCaptureNotesResult(bool opened);
   views::View* strip_view() { return strip_.view(); }
 
   // automation::LaneStatusObserver:
@@ -79,7 +81,9 @@ class WheelStripPresenter : public automation::LaneStatusObserver {
   base::RepeatingClosure capture_toggle_;
   base::RepeatingClosure capture_stop_;
   base::RepeatingClosure capture_open_notes_;
+  bool capture_notes_retry_ = false;
   std::u16string capture_toggle_label_;
+  std::u16string capture_stop_label_;
   base::CallbackListSubscription live_media_capture_;
   std::optional<automation::TabKey> tab_key_;
   std::optional<WheelStripTarget> target_;

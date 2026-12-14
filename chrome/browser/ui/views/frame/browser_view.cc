@@ -4292,7 +4292,10 @@ void BrowserView::UpdateNotifiersCapture() {
       stop = base::BindRepeating(act, weak_ptr_factory_.GetWeakPtr(),
                                  frame->GetWeakDocumentPtr(), capture, true);
     }
-    if (frame && !background_capture && !capture_status.empty() && helper) {
+#if BUILDFLAG(IS_MAC)
+    // Linux does not yet have the scoped floor authority for this action.
+    if (frame && !background_capture && !capture_status.empty() && helper &&
+        chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin())) {
       if (auto meeting = helper->ActiveTabAudioMeeting()) {
         auto current = base::BindRepeating(
             [](base::WeakPtr<BrowserView> view,
@@ -4317,13 +4320,23 @@ void BrowserView::UpdateNotifiersCapture() {
               auto* source = document.AsRenderFrameHostIfValid();
               if (view && source && current.Run()) {
                 magican::composer::OpenNativeMeetingQuickChat(
-                    *view->browser_, *source, thread, current);
+                    *view->browser_, *source, thread, current,
+                    base::BindOnce(
+                        [](base::WeakPtr<BrowserView> view,
+                           base::RepeatingCallback<bool()> current,
+                           bool opened) {
+                          if (view && view->toolbar_ && current.Run()) {
+                            view->toolbar_->SetWheelCaptureNotesResult(opened);
+                          }
+                        },
+                        view, current));
               }
             },
             weak_ptr_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr(),
             meeting->second, std::move(current));
       }
     }
+#endif
     toolbar_->SetWheelCaptureControls(paused, std::move(toggle),
                                       std::move(stop), std::move(open_notes));
     toolbar_->SetWheelCaptureStatus(std::move(capture_status),
