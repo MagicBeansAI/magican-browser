@@ -307,6 +307,11 @@ std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
     const WorkspaceRoster& roster,
     const GURL& endpoint);
 
+// Project the selected workspace's own Macs for the Circle sheet.
+std::optional<base::ListValue> ProjectCircleInstallRows(
+    const base::DictValue& roster,
+    const Scope& scope);
+
 // Fixed read-only Circle endpoints for this workspace menu.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,

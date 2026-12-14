@@ -769,6 +769,46 @@ std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
   return IsWorkspaceRosterCurrent(roster) ? std::move(reply) : std::nullopt;
 }
 
+std::optional<base::ListValue> ProjectCircleInstallRows(
+    const base::DictValue& roster,
+    const Scope& scope) {
+  const auto* principal = roster.FindString("principal");
+  const auto* workspace = roster.FindString("workspace");
+  const auto* devices = roster.FindList("devices");
+  if (!principal || *principal != scope.principal || !workspace ||
+      *workspace != scope.workspace || !devices) {
+    return std::nullopt;
+  }
+
+  base::ListValue installs;
+  for (const auto& row : *devices) {
+    const auto* device = row.GetIfDict();
+    if (!device) {
+      continue;
+    }
+    const auto* owner = device->FindString("principal");
+    const auto* owner_workspace = device->FindString("workspace");
+    const auto* kind = device->FindString("client_kind");
+    const auto* id = device->FindString("device_id");
+    const auto* label = device->FindString("label");
+    if (!owner || *owner != scope.principal || !owner_workspace ||
+        *owner_workspace != scope.workspace || !kind || *kind != "desktop" ||
+        !id || id->empty() || !label || label->empty()) {
+      continue;
+    }
+    auto install = base::DictValue()
+                       .Set("client_kind", *kind)
+                       .Set("device_id", *id)
+                       .Set("label", *label);
+    if (const auto* seen = device->Find("last_seen_ms");
+        seen && seen->GetIfDouble().value_or(0) > 0) {
+      install.Set("last_seen_ms", seen->Clone());
+    }
+    installs.Append(std::move(install));
+  }
+  return installs;
+}
+
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session) {
@@ -801,19 +841,35 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
       {"/api/magician/v2/remote-machines", "machines"},
       {"/api/magician/v2/devices", "devices"},
   };
+  constexpr std::string_view kDevices = "devices";
+  const Scope scope{
+      session ? session->roster().login_scope.principal
+              : roster.login_scope.principal,
+      session ? session->workspace().id : roster.login_scope.workspace};
   base::DictValue snapshot;
   for (const auto& list : kLists) {
     if (!IsWorkspaceRosterCurrent(roster)) {
       return std::nullopt;
     }
-    auto reply = session ? session->Request("GET", list.path, {})
-                         : Send(*login, "GET", roster.engine.Resolve(list.path),
-                                {});
-    auto body = reply && reply->status == 200
-                    ? base::JSONReader::ReadDict(reply->body,
-                                                 base::JSON_PARSE_RFC)
-                    : std::nullopt;
-    auto* rows = body ? body->FindList(list.key) : nullptr;
+    auto reply =
+        session ? session->Request("GET", list.path, {})
+                : Send(*login, "GET", roster.engine.Resolve(list.path), {});
+    auto body =
+        reply && reply->status == 200
+            ? base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC)
+            : std::nullopt;
+    if (!body) {
+      return std::nullopt;
+    }
+    if (kDevices == list.key) {
+      auto installs = ProjectCircleInstallRows(*body, scope);
+      if (!installs) {
+        return std::nullopt;
+      }
+      snapshot.Set(list.key, std::move(*installs));
+      continue;
+    }
+    auto* rows = body->FindList(list.key);
     if (!rows) {
       return std::nullopt;
     }
