@@ -446,12 +446,15 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
         tab ? tab->GetBrowserWindowInterface() : nullptr;
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
-      owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
-      if (SourceOfInput(event) == InputSource::kUser &&
+      const bool click_follows =
+          SourceOfInput(event) == InputSource::kUser &&
           (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
-           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart);
+      const bool user_input_took_wheel =
+          owner_->wheel_controller_->TakeWheelOnUserInput(tab_, click_follows);
+      if (click_follows) {
         owner_->wheel_controller_->NotifyLessonUserClick(
-            tab_, base::TimeTicks::Now());
+            tab_, base::TimeTicks::Now(), user_input_took_wheel);
       }
     }
   }
@@ -1202,16 +1205,37 @@ void BrowserAutomationHost::SetLessonTapeScope(
       producer_tab, execution_id, lesson_id, tab_revision});
 }
 
+base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
+    content::RenderFrameHost& original,
+    const OriginalLessonExecution& execution,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&original);
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!wheel_controller_ || !tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != &original || !original.IsActive() ||
+      IsTabPrivate(*tab)) {
+    return {};
+  }
+  return wheel_controller_->BindOriginalLessonExecution(
+      wheel::LessonTapeScope{*tab, execution.execution_id, lesson_id,
+                             tab_revision},
+      execution.lane);
+}
+
 bool BrowserAutomationHost::RecordLessonClick(
     const wheel::LessonTapeScope& scope,
     const std::string& lane,
-    const std::string& request_id) {
+    const std::string& request_id,
+    bool user_input_took_wheel) {
   if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
       !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
       lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
       scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
       scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
-      scope.tab_revision.size() > 256) {
+      scope.tab_revision.size() > 256 || !wheel_controller_ ||
+      !wheel_controller_->CanRecordLessonClick(
+          scope, lane, base::TimeTicks::Now(), user_input_took_wheel)) {
     return false;
   }
   base::DictValue params;

@@ -16,6 +16,7 @@
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -270,6 +271,11 @@ class BrowserAutomationHost : public AutomationHost,
                             const PeerGrant& grant);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
+  base::ScopedClosureRunner BindOriginalLessonExecution(
+      content::RenderFrameHost& original,
+      const OriginalLessonExecution& execution,
+      const std::string& lesson_id,
+      const std::string& tab_revision);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }
@@ -317,7 +323,8 @@ class BrowserAutomationHost : public AutomationHost,
                             std::string_view request_id);
   bool RecordLessonClick(const wheel::LessonTapeScope& scope,
                          const std::string& lane,
-                         const std::string& request_id);
+                         const std::string& request_id,
+                         bool user_input_took_wheel);
   std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,
