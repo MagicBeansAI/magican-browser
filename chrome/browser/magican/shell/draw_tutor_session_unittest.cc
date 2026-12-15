@@ -790,6 +790,24 @@ TEST(DrawTutorSessionTest, CopilotLessonLoanSurvivesStepsAndEndsWithLesson) {
   EXPECT_FALSE(events[5].has_value());
 }
 
+TEST(DrawTutorSessionTest, ShowMePulsesWithoutWheelLoanAndDismissClearsStep) {
+  StubDrawOverlayAcquisition window;
+  FakeEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  EXPECT_EQ(DrawTutorResult::kRefused, session.ShowMe());
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(SampleStep()));
+  const uint64_t before = session.active_lesson_step()->show_me_pulse;
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowMe());
+  EXPECT_EQ(before + 1, session.active_lesson_step()->show_me_pulse);
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+  EXPECT_EQ(0, engine.submits);
+
+  ASSERT_EQ(DrawTutorResult::kOk, session.DismissOverlayLesson());
+  EXPECT_FALSE(session.active_lesson_step().has_value());
+  EXPECT_FALSE(session.active_wheel_loan().has_value());
+}
+
 TEST(DrawTutorSessionTest, WheelLoanRefusedWithoutMatchingStepOrConfirmation) {
   StubDrawOverlayAcquisition window;
   FakeEngine engine;
