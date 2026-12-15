@@ -444,6 +444,11 @@ void URLRequestHttpJob::Start() {
       request_->isolation_info().IsMainFrameRequest();
   request_info_.initiator = request_->initiator();
   request_info_.load_flags = request_->load_flags();
+  request_info_.exact_navigation_dispatch =
+      request_->exact_navigation_dispatch();
+  if (request_info_.exact_navigation_dispatch) {
+    request_info_.load_flags |= LOAD_DISABLE_CACHE;
+  }
   request_info_.priority_incremental = request_->priority_incremental();
   request_info_.secure_dns_policy = request_->secure_dns_policy();
   request_info_.traffic_annotation =
@@ -1547,6 +1552,9 @@ bool URLRequestHttpJob::CopyFragmentOnRedirect(const GURL& location) const {
 }
 
 bool URLRequestHttpJob::IsSafeRedirect(const GURL& location) {
+  if (request_->exact_navigation_dispatch()) {
+    return false;
+  }
   // When the caller has indicated all redirects should be treated as safe,
   // skip the scheme check. The caller is responsible for filtering unsafe
   // redirects (e.g., returning an opaque-redirect response instead of
