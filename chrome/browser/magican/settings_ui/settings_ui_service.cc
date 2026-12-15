@@ -32,6 +32,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -49,10 +50,10 @@
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
-#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -114,6 +115,7 @@
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/qr_code_generator/qr_code_generator.h"
 #include "components/sync/base/passphrase_enums.h"
@@ -3194,7 +3196,8 @@ bool IsWorkspaceChatSend(content::RenderFrameHost& frame,
 // Keep the consent tied to the source tab even when a tab move or app-router
 // navigation preserves the RenderFrameHost. The system prompt may move window
 // focus, so this lease follows the selected tab rather than the key window.
-class SpendSourceTab : public content::WebContentsObserver {
+class SpendSourceTab : public content::WebContentsObserver,
+                       public ProfileAttributesStorage::Observer {
  public:
   SpendSourceTab(content::WebContents& contents, tabs::TabInterface& tab)
       : content::WebContentsObserver(&contents),
@@ -3209,6 +3212,17 @@ class SpendSourceTab : public content::WebContentsObserver {
             base::Unretained(this)))) {}
 
   ~SpendSourceTab() override { Retire(); }
+
+  void WatchPersonalProfile(Profile& profile) {
+    personal_path_ = profile.GetPath();
+    prefs_.Init(g_browser_process->local_state());
+    const auto retire =
+        base::BindRepeating(&SpendSourceTab::Retire, base::Unretained(this));
+    prefs_.Add(prefs::kMagicanWorkspaceProfiles, retire);
+    prefs_.Add(prefs::kMagicanLegacyWorkspaceImports, retire);
+    attributes_.Observe(
+        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
+  }
 
   const scoped_refptr<startup::CustodyLiveness> live =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -3228,31 +3242,96 @@ class SpendSourceTab : public content::WebContentsObserver {
     }
   }
 
-  void WebContentsDestroyed() override { Retire(); }
+  void WebContentsDestroyed() override {
+    Retire();
+    attributes_.Reset();
+    prefs_.Reset();
+  }
+
+  void OnProfileWillBeRemoved(const base::FilePath& path) override {
+    if (path == personal_path_) {
+      Retire();
+    }
+  }
+
+  void OnProfileSigninRequiredChanged(const base::FilePath& path) override {
+    OnProfileWillBeRemoved(path);
+  }
+
+  void OnProfileIsOmittedChanged(const base::FilePath& path) override {
+    OnProfileWillBeRemoved(path);
+  }
 
   base::CallbackListSubscription deactivation_;
   base::CallbackListSubscription detachment_;
+  base::FilePath personal_path_;
+  PrefChangeRegistrar prefs_;
+  base::ScopedObservation<ProfileAttributesStorage,
+                          ProfileAttributesStorage::Observer>
+      attributes_{this};
 };
 
-void ConfirmWorkspaceSpend(
-    content::RenderFrameHost& frame,
-    scoped_refptr<startup::WorkspaceWindowSession> session,
-    const base::DictValue& args,
-    SettingsReply reply) {
-  auto* window = ReadyPackagedWorkspaceWindow(frame);
+struct PersonalSpendGrant {
+  startup::CustodyOwner owner;
+  startup::CustodyTicket ticket;
+  startup::Scope scope;
+  startup::BearerTag tag;
+  uint64_t route_revision;
+};
+
+std::optional<PersonalSpendGrant> ReadPersonalSpendGrant(Profile& profile) {
+  auto scope = PersonalSyncScope(profile);
+  const auto tag = startup::GetStartupSession().VerifiedSessionBearerTag(
+      reinterpret_cast<uintptr_t>(&profile));
+  if (!scope || !tag) {
+    return std::nullopt;
+  }
+  const auto* attributes = g_browser_process->profile_manager()
+                               ->GetProfileAttributesStorage()
+                               .GetProfileAttributesWithPath(profile.GetPath());
+  if (!attributes || attributes->IsOmitted()) {
+    return std::nullopt;
+  }
+  auto owner = startup::MakeCustodyOwner(profile.GetPath());
+  auto ticket = startup::ObserveCustody(owner);
+  return PersonalSpendGrant{std::move(owner), std::move(ticket),
+                            std::move(*scope), *tag,
+                            settings::EngineRouteRevision()};
+}
+
+void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
+                           const base::DictValue& args,
+                           SettingsReply reply) {
+  auto* window = PackagedAppTabWindow(frame);
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   auto* tab =
       contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   const auto* approval = args.FindString("approval");
   const auto path = frame.GetLastCommittedURL().path();
-  if (!window || !session || !window->IsActive() || !tab ||
+  if (!window || window->IsDeleteScheduled() || !window->IsActive() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !BrowserInitState::From(window) || !window->GetTabStripModel() || !tab ||
+      window->GetProfile()->IsEnterpriseIsolatedModeProfile() ||
+      window->GetProfile()->ShutdownStarted() ||
+      contents->GetController().GetPendingEntry() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
       window->GetTabStripModel()->GetActiveWebContents() != contents ||
       magican::NoAiTab(contents) ||
       (path != "/attention" && path != "/work" &&
        !chrome::IsMagicanFeedPath(frame.GetLastCommittedURL())) ||
       args.size() != 1 || !approval ||
       !base::Uuid::ParseLowercase(*approval).is_valid() ||
-      Pending().authorization || !frame.ConsumeTransientUserActivation()) {
+      Pending().authorization) {
+    std::move(reply).Run(
+        SettingsUiError("Select a spending approval to continue."));
+    return;
+  }
+
+  const bool tagged = startup::RequiresWorkspaceWindowSession(*window);
+  auto session = tagged ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto personal =
+      tagged ? std::nullopt : ReadPersonalSpendGrant(*window->GetProfile());
+  if ((!session && !personal) || !frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(
         SettingsUiError("Select a spending approval to continue."));
     return;
@@ -3261,6 +3340,9 @@ void ConfirmWorkspaceSpend(
   auto live =
       PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
   auto source = std::make_unique<SpendSourceTab>(*contents, *tab);
+  if (personal) {
+    source->WatchPersonalProfile(*window->GetProfile());
+  }
   auto tab_live = source->live;
   auto no_ai = magican::GetNoAiCancellation(contents);
   auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
@@ -3271,17 +3353,27 @@ void ConfirmWorkspaceSpend(
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(
               [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::optional<PersonalSpendGrant> personal,
                  scoped_refptr<startup::CustodyLiveness> live,
                  scoped_refptr<startup::CustodyLiveness> tab_live,
                  scoped_refptr<magican::NoAiCancellation> no_ai,
                  const std::string& approval) {
-                return session->ConfirmSpendWithTouchId(approval, [&] {
+                const auto current = [&] {
                   return live->data.load() && tab_live->data.load() && no_ai &&
                          !no_ai->data.IsSet();
-                });
+                };
+                if (session) {
+                  return session->ConfirmSpendWithTouchId(approval, current);
+                }
+                return personal
+                           ? startup::ConfirmPersonalSpendWithTouchId(
+                                 personal->owner, personal->ticket,
+                                 personal->scope, personal->tag,
+                                 personal->route_revision, approval, current)
+                           : startup::MacSpendOutcome::kRefused;
               },
-              std::move(session), std::move(live), std::move(tab_live),
-              std::move(no_ai), *approval),
+              std::move(session), std::move(personal), std::move(live),
+              std::move(tab_live), std::move(no_ai), *approval),
           base::BindOnce(
               [](std::unique_ptr<SpendSourceTab> source, SettingsReply reply,
                  startup::MacSpendOutcome outcome) {
@@ -3316,10 +3408,6 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
-  if (command == "confirmWorkspaceSpend") {
-    ConfirmWorkspaceSpend(frame, std::move(session), args, std::move(reply));
-    return;
-  }
   if (command == "vibeOpenProject") {
     const auto* project = args.FindString("project");
     const auto* task = args.FindString("task");
@@ -3799,6 +3887,10 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "confirmWorkspaceSpend") {
+    ConfirmWorkspaceSpend(frame, args, std::move(reply));
+    return;
+  }
   if (name == "getWakeModelInventory") {
     RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/false,
                          base::BindOnce(&ReadWakeModelInventory),

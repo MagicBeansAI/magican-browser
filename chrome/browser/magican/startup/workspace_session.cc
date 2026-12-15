@@ -39,6 +39,8 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crypto/hash.h"
+#include "crypto/secure_util.h"
 #include "url/origin.h"
 
 namespace magican::startup {
@@ -772,22 +774,23 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
                                                         : std::nullopt;
 }
 
-MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
-    std::string_view approval_id,
-    base::FunctionRef<bool()> document_current) const {
+namespace {
+
+MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
+                                const Scope& scope,
+                                std::string_view approval_id,
+                                bool checkout_only,
+                                base::FunctionRef<bool()> still_current) {
   constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
-  const auto origin = url::Origin::Create(roster_.engine);
+  const auto origin = url::Origin::Create(session.engine());
   if (!base::Uuid::ParseLowercase(approval_id).is_valid() || origin.opaque() ||
-      !chrome::IsDevLoopbackMagicanUrl(roster_.engine)) {
+      !chrome::IsDevLoopbackMagicanUrl(session.engine())) {
     return refused;
   }
-  const auto still_current = [&] {
-    return document_current() && current() && IsWorkspaceRosterCurrent(roster_);
-  };
   const auto exchange = [&](base::DictValue operation,
                             std::optional<std::string_view> launch) {
     return runtime::ExchangeMacSpendFrame(
-        origin.Serialize(), session_.bearer(), std::move(operation), launch,
+        origin.Serialize(), session.bearer(), std::move(operation), launch,
         apps_owner::VerifySignedMagicianSocketPeer, still_current);
   };
 
@@ -806,9 +809,11 @@ MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
       review ? review->FindString("execution_id") : nullptr;
   const auto* capture = review ? review->FindString("capture_id") : nullptr;
   uint64_t amount_minor = 0;
-  if (!amount || !base::StringToUint64(*amount, &amount_minor) ||
+  if (!review || !amount || !base::StringToUint64(*amount, &amount_minor) ||
       amount_minor == 0 || !currency || !plan_hash || !step_id ||
-      !execution_id || !still_current()) {
+      !execution_id ||
+      (checkout_only && !review->FindBool("live_checkout").value_or(false)) ||
+      !still_current()) {
     return refused;
   }
   const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac();
@@ -841,8 +846,8 @@ MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
     return refused;
   }
   const apps_owner::SpendConfirmationBinding binding{
-      .principal = roster_.login_scope.principal,
-      .workspace = workspace_.id,
+      .principal = scope.principal,
+      .workspace = scope.workspace,
       .device_id = *device,
       .enrolled_key_id = key->id,
       .approval_id = approval_id,
@@ -891,6 +896,56 @@ MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
     }
   }
   return MacSpendOutcome::kUnconfirmed;
+}
+
+}  // namespace
+
+MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
+    std::string_view approval_id,
+    base::FunctionRef<bool()> document_current) const {
+  return ConfirmMacSpend(session_,
+                         {roster_.login_scope.principal, workspace_.id},
+                         approval_id, /*checkout_only=*/false, [&] {
+                           return document_current() && current() &&
+                                  IsWorkspaceRosterCurrent(roster_);
+                         });
+}
+
+MacSpendOutcome ConfirmPersonalSpendWithTouchId(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    std::string_view approval_id,
+    base::FunctionRef<bool()> document_current) {
+  constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
+  const auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (scope.workspace != "default" || !route ||
+      route->revision != route_revision ||
+      !chrome::IsDevLoopbackMagicanUrl(route->url) || !ticket.current() ||
+      !document_current()) {
+    return refused;
+  }
+  const auto login = ReadCustody(owner, route->url);
+  if (!login) {
+    return refused;
+  }
+  const auto actual_tag = crypto::hash::Sha256(login->bearer());
+  if (!crypto::SecureMemEqual(base::as_byte_span(actual_tag),
+                              base::as_byte_span(tag))) {
+    return refused;
+  }
+  // The signed engine verifies the saved native grant on the enrollment
+  // socket. Do not send a second copy of its bearer to a loopback HTTP peer.
+  return ConfirmMacSpend(
+      *login, scope, approval_id, /*checkout_only=*/true, [&] {
+        const auto selected = edge::ReadSelectedSettingsEngineRoute();
+        return ticket.current() && document_current() &&
+               login->expiry() > base::Time::Now() && selected &&
+               selected->revision == route_revision &&
+               selected->url == route->url;
+      });
 }
 
 std::optional<PrincipalThemePreference> RequestPrincipalTheme(

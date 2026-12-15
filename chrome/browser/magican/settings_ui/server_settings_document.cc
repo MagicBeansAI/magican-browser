@@ -352,6 +352,25 @@ bool CanInvokeSettingsCommand(content::RenderFrameHost& frame,
 }
 
 #if BUILDFLAG(IS_MAC)
+bool CanUsePackagedSpendDocument(content::RenderFrameHost& frame) {
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  if (!document || !IsPackagedWorkspaceIdentityFrame(frame)) {
+    return false;
+  }
+  const auto current = GetDocumentSurface(frame);
+  if (document->surface() == SettingsSurface::kWorkspace ||
+      current == SettingsSurface::kWorkspace) {
+    return CanUseServerSettings(frame);
+  }
+  // Personal uses one app document as it moves between Feed, Work and
+  // Attention. The dispatcher rechecks the live route and verified profile.
+  return document->surface() == SettingsSurface::kWorkspaceIdentityOnly ||
+         document->surface() == SettingsSurface::kDropLite ||
+         document->surface() == SettingsSurface::kServerSettings ||
+         document->surface() == SettingsSurface::kLocalLogin;
+}
+
 bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
@@ -607,6 +626,10 @@ class ServerSettingsDocument final
     bool can_invoke =
         CanInvokeSettingsCommand(render_frame_host(), wake_inventory);
 #if BUILDFLAG(IS_MAC)
+    const bool confirm_spend = command == "confirmWorkspaceSpend";
+    if (confirm_spend) {
+      can_invoke = CanUsePackagedSpendDocument(render_frame_host());
+    }
     // The same document can release its exact existing claim after a
     // same-document route change. This never admits a new claim.
     can_invoke |= tape_sheet_.has_value() && command == "endTapeSheet";
@@ -630,7 +653,7 @@ class ServerSettingsDocument final
                                  weak_factory_.GetWeakPtr(), wake_inventory,
                                  std::move(reply));
 #if BUILDFLAG(IS_MAC)
-    if (wake_inventory) {
+    if (wake_inventory || confirm_spend) {
       RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
                            std::move(finish));
       return;
