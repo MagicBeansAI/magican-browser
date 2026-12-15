@@ -156,9 +156,15 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
         JsonUnsigned(signed_payment, @"amount_scale") != payment.amount_scale) {
       return base::unexpected(SpendConfirmationKeyError::kChallengeMismatch);
     }
-    return "Confirm payment of " +
-           FormatSpendPaymentAmount(*amount, currency, payment.amount_scale) +
-           " to " + payment.display_name;
+    std::string reason =
+        "Confirm payment of " +
+        FormatSpendPaymentAmount(*amount, currency, payment.amount_scale) +
+        " to " + payment.display_name;
+    if (payment.read_from_page) {
+      reason +=
+          ". Read from this page. No payment provider verified these terms.";
+    }
+    return reason;
   }
   if (terms[@"payment"]) {
     return base::unexpected(SpendConfirmationKeyError::kChallengeMismatch);

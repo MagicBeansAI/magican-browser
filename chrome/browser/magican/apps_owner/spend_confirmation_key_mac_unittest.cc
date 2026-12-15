@@ -116,7 +116,9 @@ TEST(SpendConfirmationKeyMacTest, RefusesChangedTermsWithoutTouchId) {
   const auto page_read_reason = internal::SpendConfirmationReason(
       base::as_byte_span(page_read_json), page_read_binding, now);
   ASSERT_TRUE(page_read_reason.has_value());
-  EXPECT_EQ(*page_read_reason, *pay_reason);
+  EXPECT_EQ(*page_read_reason,
+            "Confirm payment of USD 25.00 to Studio Supply. Read from this "
+            "page. No payment provider verified these terms.");
   rejects_changed_payment(page_read_terms);
   EXPECT_FALSE(internal::SpendConfirmationReason(base::as_byte_span(paid_json),
                                                  page_read_binding, now)

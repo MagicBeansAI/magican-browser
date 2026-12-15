@@ -3735,7 +3735,8 @@ void ShowMacPaymentReview(
       .AddParagraph(
           ui::DialogModelLabel(u"Payee  " + base::UTF8ToUTF16(payee)));
   if (read_from_page) {
-    builder.AddParagraph(ui::DialogModelLabel(u"Read from this page"));
+    builder.AddParagraph(ui::DialogModelLabel(
+        u"Read from this page. No payment provider verified these terms."));
   }
   auto dialog =
       builder
