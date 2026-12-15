@@ -35,6 +35,16 @@ class LinuxWorkspaceWindowSession {
       std::string path,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
+  // The caller pins the activating Personal Settings document. The browser
+  // checks the selected row against the parent engine before profiling it.
+  static void OpenDedicatedWindow(
+      BrowserWindowInterface& source,
+      std::string workspace,
+      std::string sign_in_set,
+      std::string generation,
+      base::RepeatingCallback<bool()> source_current,
+      base::OnceCallback<void(bool)> reply);
+
   ~LinuxWorkspaceWindowSession();
   LinuxWorkspaceWindowSession(const LinuxWorkspaceWindowSession&) = delete;
   LinuxWorkspaceWindowSession& operator=(const LinuxWorkspaceWindowSession&) =
