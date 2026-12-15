@@ -275,6 +275,17 @@ void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
 
 enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
 
+// Uses the exact verified Personal profile grant for a live checkout only.
+// Blocking; the engine peer is authenticated before receiving the bearer.
+MacSpendOutcome ConfirmPersonalSpendWithTouchId(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    std::string_view approval_id,
+    base::FunctionRef<bool()> document_current);
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:

@@ -352,6 +352,25 @@ bool CanInvokeSettingsCommand(content::RenderFrameHost& frame,
 }
 
 #if BUILDFLAG(IS_MAC)
+bool CanUsePackagedSpendDocument(content::RenderFrameHost& frame) {
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  if (!document || !IsPackagedWorkspaceIdentityFrame(frame)) {
+    return false;
+  }
+  const auto current = GetDocumentSurface(frame);
+  if (document->surface() == SettingsSurface::kWorkspace ||
+      current == SettingsSurface::kWorkspace) {
+    return CanUseServerSettings(frame);
+  }
+  // Personal uses one app document as it moves between Feed, Work and
+  // Attention. The dispatcher rechecks the live route and verified profile.
+  return document->surface() == SettingsSurface::kWorkspaceIdentityOnly ||
+         document->surface() == SettingsSurface::kDropLite ||
+         document->surface() == SettingsSurface::kServerSettings ||
+         document->surface() == SettingsSurface::kLocalLogin;
+}
+
 bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
@@ -607,6 +626,10 @@ class ServerSettingsDocument final
     bool can_invoke =
         CanInvokeSettingsCommand(render_frame_host(), wake_inventory);
 #if BUILDFLAG(IS_MAC)
+    const bool confirm_spend = command == "confirmWorkspaceSpend";
+    if (confirm_spend) {
+      can_invoke = CanUsePackagedSpendDocument(render_frame_host());
+    }
     // The same document can release its exact existing claim after a
     // same-document route change. This never admits a new claim.
     can_invoke |= tape_sheet_.has_value() && command == "endTapeSheet";
@@ -626,6 +649,15 @@ class ServerSettingsDocument final
       std::move(reply).Run(kBadArguments);
       return;
     }
+#if BUILDFLAG(IS_MAC)
+    if (confirm_spend) {
+      RunSettingsUiCommand(
+          render_frame_host(), command, std::move(*args),
+          base::BindOnce(&ServerSettingsDocument::ReplyToSpend,
+                         weak_factory_.GetWeakPtr(), std::move(reply)));
+      return;
+    }
+#endif
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), wake_inventory,
                                  std::move(reply));
@@ -953,6 +985,16 @@ class ServerSettingsDocument final
     }
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
+
+#if BUILDFLAG(IS_MAC)
+  void ReplyToSpend(InvokeCallback reply, base::DictValue result) {
+    if (!CanUsePackagedSpendDocument(render_frame_host())) {
+      result = SettingsUiError(
+          "The tab changed. Check the original run for the outcome.");
+    }
+    std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
+  }
+#endif
 
   bool settings_admitted_ = false;
   bool wake_inventory_admitted_ = false;

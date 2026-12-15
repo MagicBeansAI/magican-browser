@@ -70,8 +70,11 @@ constexpr char kCreateBridge[] = R"js(
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
     const installWakeModel = () => invoke('installWakeModel', {});
     const uninstallWakeModel = () => invoke('uninstallWakeModel', {});
+    const confirmWorkspaceSpend = approval =>
+      invoke('confirmWorkspaceSpend', {approval});
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (workspaceCandidate) host.confirmWorkspaceSpend = confirmWorkspaceSpend;
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
       if (hasVoiceInventory) {
         host.getWakeModelInventory = getWakeModelInventory;
@@ -208,8 +211,7 @@ constexpr char kCreateBridge[] = R"js(
           showCode: set => invoke('workspaceSyncShowCode', {set}),
           resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
-        host.confirmWorkspaceSpend = approval =>
-          invoke('confirmWorkspaceSpend', {approval});
+        host.confirmWorkspaceSpend = confirmWorkspaceSpend;
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
