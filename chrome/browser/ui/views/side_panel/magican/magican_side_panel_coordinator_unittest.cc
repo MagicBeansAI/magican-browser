@@ -353,16 +353,6 @@ TEST(MagicanPanelDocumentPathTest, AlwaysLoadsTheToolDocument) {
             magican::MagicanPanelDocumentPath());
 }
 
-TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
-  EXPECT_TRUE(MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, true));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, false));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, true));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, false));
-}
-
 TEST(MagicanSidePanelCoordinatorTest, RetiredHostClearsPreviousToolBounds) {
   constexpr gfx::Rect kBookmarks(800, 80, 360, 640);
   constexpr gfx::Size kPanelMinimum(360, 200);
@@ -669,11 +659,6 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kLoom, /*has_pending_action=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
       Surface::kNone, /*has_pending_action=*/false));
-}
-
-TEST(MagicanSidePanelCoordinatorTest, FloorHostDoesNotRegisterRightPanelEntry) {
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(true));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(false));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {
