@@ -14,6 +14,7 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "chrome/common/magican/native_control.mojom.h"
 #include "content/public/renderer/render_frame.h"
@@ -191,7 +192,7 @@ std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
   return name.Utf8();
 }
 
-bool IsRenderedPaymentTerm(const blink::WebElement& element) {
+bool IsRenderedPaymentTerm(blink::WebElement element) {
   if (element.IsNull()) {
     return false;
   }
@@ -204,30 +205,52 @@ bool IsRenderedPaymentTerm(const blink::WebElement& element) {
            .IsNull()) {
     return false;
   }
-  const gfx::Rect bounds = element.VisibleBoundsInWidget();
-  auto* widget = element.GetDocument().GetFrame()->FrameWidget();
-  if (!widget || bounds.IsEmpty()) {
+  const gfx::Rect visible_bounds = element.VisibleBoundsInWidget();
+  const auto client_rects = element.ClientRectsInWidget();
+  if (visible_bounds.IsEmpty() || client_rects.empty()) {
     return false;
   }
-  gfx::Rect visible = bounds;
-  visible.Intersect(gfx::Rect(widget->VisibleViewportSize()));
-  if (visible.IsEmpty()) {
+  // VisibleBoundsInWidget clips to ancestor and viewport clips. Every client
+  // rect must be wholly contained; an intersecting sliver is not sufficient
+  // evidence for a price or payee the user cannot read in full.
+  for (const gfx::Rect& rect : client_rects) {
+    if (rect.IsEmpty() || !visible_bounds.Contains(rect)) {
+      return false;
+    }
+  }
+  auto is_painted_color = [](const std::string& color) {
+    return color != "transparent" &&
+           !RE2::PartialMatch(
+               color, R"(rgba?\([^)]*,\s*0(?:\.0+)?\s*\))") &&
+           !RE2::PartialMatch(
+               color, R"(rgb\([^)]*/\s*0(?:\.0+)?\s*\))");
+  };
+  if (!is_painted_color(element.GetComputedValue("color").Utf8()) ||
+      !is_painted_color(
+          element.GetComputedValue("-webkit-text-fill-color").Utf8())) {
     return false;
   }
   for (blink::WebNode node = element; !node.IsNull();
        node = node.ParentOrShadowHostNode()) {
     const auto ancestor = node.DynamicTo<blink::WebElement>();
-    if (!ancestor.IsNull() &&
-        (ancestor.HasAttribute("hidden") || ancestor.HasAttribute("inert") ||
-         ancestor.HasAttribute("data-private") ||
-         ancestor.HasAttribute("data-sensitive") ||
-         ancestor.HasAttribute("data-secret") ||
-         base::EqualsCaseInsensitiveASCII(
-             ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
-         ancestor.GetComputedValue("display") == "none" ||
-         ancestor.GetComputedValue("visibility") != "visible" ||
-         ancestor.GetComputedValue("opacity") == "0")) {
-      return false;
+    if (!ancestor.IsNull()) {
+      double opacity = 0;
+      if (!base::StringToDouble(ancestor.GetComputedValue("opacity").Utf8(),
+                                &opacity) ||
+          opacity <= 0 || ancestor.HasAttribute("hidden") ||
+          ancestor.HasAttribute("inert") ||
+          ancestor.HasAttribute("data-private") ||
+          ancestor.HasAttribute("data-sensitive") ||
+          ancestor.HasAttribute("data-secret") ||
+          base::EqualsCaseInsensitiveASCII(
+              ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
+          ancestor.GetComputedValue("display") == "none" ||
+          ancestor.GetComputedValue("visibility") != "visible" ||
+          ancestor.GetComputedValue("overflow") != "visible" ||
+          ancestor.GetComputedValue("clip-path") != "none" ||
+          ancestor.GetComputedValue("mask-image") != "none") {
+        return false;
+      }
     }
   }
   return true;
