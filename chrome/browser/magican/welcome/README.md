@@ -126,6 +126,34 @@ and idempotency key through the browser's administrator session to
 Welcome document, current loopback engine and user activation as other
 setup commands.
 
+The plan's Change and Reset controls (`AU3.onboard.11`) use three setup
+methods. The page feature-detects them and hides the controls without them.
+`welcome_plan_bridge.cc` checks each payload against the engine's input shape
+and rejects extra fields. All three need a current `setup_id` and forward
+through the same administrator session, loopback origin and route fence as
+`plan`.
+
+- `updatePlanPiece` edits one displayed piece. It takes the four `SetupWrite`
+  fields plus `piece` (`ai`, `memory`, `local`, `reach`), `state` (`on`,
+  `off`, `plus`) and an optional `source` (`credits`, `local`, `byok`,
+  `linked`, `magican`, `plus`, `own`, `off`), and posts them to
+  `POST /server/setup/plans/pieces`. Like `plan`, it does not consume a user
+  activation. The engine decides whether the combination is editable and
+  re-validates the revised plan. A `200` snapshot passes the usual snapshot
+  check.
+- A whole-plan reset is destructive, so it stays the engine's two-step
+  contract and the bridge has no one-step reset. `requestPlanReset` sends only
+  `engine_id`, `setup_id` and `expected_revision` to
+  `POST /server/setup/plans/reset/request`. The engine stages a one-use token
+  bound to that revision and changes nothing. Only
+  `{reset_confirmation: {token, setup_id, revision, expires_at}}` for the
+  requested setup and revision reaches the page. `confirmPlanReset` takes the
+  four `SetupWrite` fields plus that `token`, consumes a user activation like
+  other setup commands, and posts to `POST /server/setup/plans/reset/confirm`.
+  The engine redeems the token and resets the plan in one transaction. A
+  missing, expired, used or stale token is `409 stale_revision`, and the
+  accepted plan stays as it was.
+
 The progress sheet's **Empty Magican's download cache** action, shown also
 while the private-memory download is paused on a full disk
 (`AU3.onboard.104`), uses `setup.reclaimCache`. It accepts only the four

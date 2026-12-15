@@ -49,6 +49,7 @@
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_first_drop.h"
+#include "chrome/browser/magican/welcome/welcome_plan_bridge.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_tab_offers.h"
@@ -420,6 +421,9 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (first_drop::IsOperation(operation)) {
     return first_drop::IsValidRequest(operation, args);
   }
+  if (plan_bridge::IsOperation(operation)) {
+    return plan_bridge::IsValidRequest(operation, args);
+  }
   if (operation == "enableReach") {
     return IsReachRequest(args);
   }
@@ -727,6 +731,8 @@ base::DictValue FetchSetup(std::string operation,
     path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
     path += "/plans";
+  } else if (plan_bridge::IsOperation(operation)) {
+    path += plan_bridge::Path(operation);
   } else if (operation == "command") {
     path += "/" + *args.FindString("setup_id") + "/commands";
   } else if (operation == "cancelAccountApproval") {
@@ -807,6 +813,15 @@ base::DictValue FetchSetup(std::string operation,
     }
     return SetupError("provider_unreachable",
                       "Couldn’t verify the secondary provider key.");
+  }
+  if (operation == plan_bridge::kRequestPlanReset && status == 200) {
+    // A staged reset changes nothing; only its confirmation reaches the page.
+    auto staged = plan_bridge::AdmitResetConfirmation(
+        payload ? &*payload : nullptr, args);
+    return staged ? base::DictValue().Set("ok", true).Set("value",
+                                                          std::move(*staged))
+                  : SetupError("setup_outcome_unknown",
+                               "Couldn’t confirm setup on the current engine.");
   }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
@@ -1385,6 +1400,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
          operation == "command" || operation == "cancelAccountApproval" ||
          operation == "reclaimCache" || operation == "enableReach" ||
          operation == "setOwnReachOff" ||
+         operation == plan_bridge::kConfirmPlanReset ||
          operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",

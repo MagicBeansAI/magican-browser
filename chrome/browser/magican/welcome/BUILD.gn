@@ -40,6 +40,15 @@ source_set("first_drop") {
   ]
 }
 
+# Pure checks for the packaged Welcome plan-piece and plan-reset ports.
+source_set("plan_bridge") {
+  sources = [
+    "welcome_plan_bridge.cc",
+    "welcome_plan_bridge.h",
+  ]
+  public_deps = [ "//base" ]
+}
+
 action("welcome_resources") {
   script = "generate_resources.py"
   inputs = [ "welcome_bridge.js" ]
@@ -82,6 +91,7 @@ source_set("welcome") {
   ]
   deps = [
     ":first_drop",
+    ":plan_bridge",
     ":policy",
     ":welcome_resources",
     "//base",
@@ -145,10 +155,12 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "welcome_first_drop_unittest.cc",
+    "welcome_plan_bridge_unittest.cc",
     "welcome_policy_unittest.cc",
   ]
   deps = [
     ":first_drop",
+    ":plan_bridge",
     ":policy",
     "//base",
     "//base/test:test_support",
