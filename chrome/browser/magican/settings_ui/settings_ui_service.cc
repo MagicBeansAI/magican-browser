@@ -144,7 +144,15 @@
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/sync/extension_sync_service.h"
 #include "components/crx_file/id_util.h"
+#include "content/public/browser/storage_partition.h"
+#include "extensions/browser/cws_item_service.pb.h"
 #include "extensions/common/extension_urls.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #endif
 
 namespace magican::settings_ui {
@@ -2207,7 +2215,8 @@ void SetWorkspaceExtensions(Profile& profile,
   std::move(reply).Run(base::DictValue().Set("ok", true));
 }
 
-void RunVerifiedWorkspaceCatalog(BrowserWindowInterface& window,
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
                                  std::optional<std::string> selected,
                                  SettingsReply reply);
 #endif
@@ -2490,7 +2499,7 @@ void ApplyVerifiedWorkspaceSyncAction(content::RenderFrameHost& frame,
       unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
 #if BUILDFLAG(ENABLE_EXTENSIONS)
   if (type == "catalog") {
-    RunVerifiedWorkspaceCatalog(window, std::move(catalog_item),
+    RunVerifiedWorkspaceCatalog(frame, window, std::move(catalog_item),
                                  std::move(reply));
     return;
   }
@@ -2987,10 +2996,129 @@ void FinishWorkspaceCatalogCommand(
   }
 
   --Pending().normal;
-  RunVerifiedWorkspaceCatalog(*window, std::move(selected), std::move(reply));
+  RunVerifiedWorkspaceCatalog(*frame, *window, std::move(selected), std::move(reply));
 }
 
-void RunVerifiedWorkspaceCatalog(BrowserWindowInterface& window,
+constexpr net::NetworkTrafficAnnotationTag kCatalogStoreAvailability =
+    net::DefineNetworkTrafficAnnotation("magican_extension_store_availability", R"(
+      semantics {
+        sender: "Magican Devices and sync"
+        description: "Checks whether a synced extension is still listed in the Chrome Web Store."
+        trigger: "The user clicks Open in store for one extension in the encrypted synced list."
+        data: "The selected public Chrome Web Store extension ID."
+        destination: GOOGLE_OWNED_SERVICE
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Extensions sync is off by default. This request requires an explicit click."
+        policy_exception_justification: "Not implemented."
+      })");
+
+void CheckExtensionStoreListing(content::RenderFrameHost& frame,
+                                BrowserWindowInterface& window,
+                                const std::string& selected,
+                                SettingsReply reply) {
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError("Wait for the current store check."));
+    return;
+  }
+
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = extension_urls::GetWebstoreItemSnippetURL(selected);
+  request->method = "POST";
+  request->headers.SetHeader("X-HTTP-Method-Override", "GET");
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  auto loader = network::SimpleURLLoader::Create(std::move(request),
+                                                kCatalogStoreAvailability);
+  extensions::FetchItemSnippetRequest body;
+  body.set_name(selected);
+  loader->AttachStringForUpload(body.SerializeAsString(), "application/x-protobuf");
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(base::Seconds(4));
+  auto factory =
+      frame.GetStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  auto* request_loader = loader.get();
+  auto routes = ActivePairedTabsRoutes(*window.GetProfile());
+  const uint64_t sync_revision = routes ? routes->route_revision() : 0;
+  ++Pending().normal;
+  request_loader->DownloadHeadersOnly(
+      factory.get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader>,
+             content::WeakDocumentPtr document,
+             base::WeakPtr<BrowserWindowInterface> expected,
+             scoped_refptr<startup::WorkspaceWindowSession> session,
+             scoped_refptr<sync::MagicanSyncRoutes> routes,
+             uint64_t sync_revision,
+             uint64_t engine_revision,
+             uint64_t endpoint_generation,
+             std::string id,
+             SettingsReply reply,
+             scoped_refptr<net::HttpResponseHeaders> headers) {
+            --Pending().normal;
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+            if (!window && frame) {
+              window = PersonalSyncWindow(*frame);
+            }
+            if (!window || window != expected.get() ||
+                engine_revision != settings::EngineRouteRevision() ||
+                endpoint_generation != sync::GetLocalSyncEndpointGeneration() ||
+                startup::WorkspaceSessionForWindow(*window) != session ||
+                ActivePairedTabsRoutes(*window->GetProfile()) != routes) {
+              std::move(reply).Run(SettingsUiError("The sign-in set changed."));
+              return;
+            }
+            if (routes) {
+              routes->Refresh();
+              if (routes->route_revision() != sync_revision) {
+                std::move(reply).Run(
+                    SettingsUiError("The sign-in set changed."));
+                return;
+              }
+            }
+            Profile& profile = *window->GetProfile();
+            auto* service = ExtensionSyncService::Get(&profile);
+            const auto catalog =
+                service && profile.GetPrefs()->GetBoolean(
+                               syncer::prefs::kMagicanSyncExtensions) &&
+                    WorkspaceSyncUnlocked(
+                        profile, SyncServiceFactory::GetForProfile(&profile))
+                    ? service->ReadMagicanCatalog()
+                    : std::nullopt;
+            if (!catalog || !std::ranges::contains(
+                                *catalog, id,
+                                &ExtensionSyncService::MagicanCatalogEntry::id)) {
+              std::move(reply).Run(
+                  SettingsUiError("This extension left the synced list."));
+              return;
+            }
+            if (headers &&
+                (headers->response_code() == net::HTTP_NOT_FOUND ||
+                 headers->response_code() == net::HTTP_GONE)) {
+              std::move(reply).Run(
+                  base::DictValue().Set("ok", false).Set("unavailable", true));
+              return;
+            }
+            // A failed metadata lookup is not evidence of retirement. Let the
+            // store's normal listing and permission flow handle it.
+            const GURL store_url(
+                extension_urls::GetWebstoreItemDetailURLPrefix() + id);
+            const bool opened = store_url.is_valid() &&
+                                chrome::AddSelectedTabWithURL(
+                                    window, store_url, ui::PAGE_TRANSITION_LINK);
+            std::move(reply).Run(base::DictValue().Set("ok", opened));
+          },
+          std::move(loader), frame.GetWeakDocumentPtr(), window.GetWeakPtr(),
+          startup::WorkspaceSessionForWindow(window),
+          std::move(routes), sync_revision,
+          settings::EngineRouteRevision(), sync::GetLocalSyncEndpointGeneration(),
+          selected, std::move(reply)));
+}
+
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
                                  std::optional<std::string> selected,
                                  SettingsReply reply) {
   auto& profile = *window.GetProfile();
@@ -3015,13 +3143,7 @@ void RunVerifiedWorkspaceCatalog(BrowserWindowInterface& window,
           SettingsUiError("This extension is no longer in the synced list."));
       return;
     }
-    const GURL store_url(extension_urls::GetWebstoreItemDetailURLPrefix() +
-                         *selected);
-    // Open the store's normal prompt path by ID. There is no native install.
-    const bool opened = store_url.is_valid() &&
-                        chrome::AddSelectedTabWithURL(&window, store_url,
-                                                      ui::PAGE_TRANSITION_LINK);
-    std::move(reply).Run(base::DictValue().Set("ok", opened));
+    CheckExtensionStoreListing(frame, window, *selected, std::move(reply));
     return;
   }
 

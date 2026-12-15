@@ -183,6 +183,7 @@ source_set("settings_ui") {
     deps += [
       "//chrome/browser/extensions",
       "//components/crx_file",
+      "//extensions/browser:cws_item_service_proto",
       "//extensions/common",
     ]
   }
