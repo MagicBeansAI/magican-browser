@@ -19,7 +19,6 @@
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
@@ -33,10 +32,6 @@
 #include "ui/views/focus/focus_manager.h"
 
 namespace {
-
-bool IsPanelDocument(const GURL& url) {
-  return url.path() == "/thread" || url.path() == "/side-panel";
-}
 
 class DoorsButtonBrowserTest : public InProcessBrowserTest {
  public:
@@ -82,8 +77,6 @@ IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
 class DoorsHostBrowserTest : public InProcessBrowserTest {
  public:
   DoorsHostBrowserTest() {
-    // These tests exercise the legacy Magican panel host; on the floor the
-    // kMagican side-panel entry is retired.
     feature_list_.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
   }
 
@@ -91,29 +84,23 @@ class DoorsHostBrowserTest : public InProcessBrowserTest {
   void ShowPanel() {
     SidePanelUI* panel = SidePanelUI::From(browser());
     ASSERT_TRUE(panel);
-    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-    coordinator_ = MagicanSidePanelCoordinator::From(browser());
-    ASSERT_TRUE(coordinator_);
-    ASSERT_TRUE(base::test::RunUntil([this] {
-      return IsPanelDocument(coordinator_->CommittedPanelUrlForTesting());
+    panel->Show(SidePanelEntryId::kBookmarks);
+    ASSERT_TRUE(base::test::RunUntil([&] {
+      return panel->GetCurrentEntryId() == SidePanelEntryId::kBookmarks;
     }));
   }
-
-  raw_ptr<MagicanSidePanelCoordinator> coordinator_ = nullptr;
 
  private:
   base::test::ScopedFeatureList feature_list_;
 };
 
-// From an ordinary http tab. Cold: the packaged document commits and the
-// open panel keeps its Thread or /side-panel URL. Close returns focus.
+// The packaged Doors document leaves an open Chromium panel in place and
+// returns focus on close.
 IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL page = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
   ShowPanel();
-  const GURL panel_before = coordinator_->CommittedPanelUrlForTesting();
-  ASSERT_TRUE(IsPanelDocument(panel_before));
 
   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
   ASSERT_TRUE(browser_view);
@@ -135,7 +122,8 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   EXPECT_EQ(doors->GetLastCommittedURL().path(), "/home");
   EXPECT_EQ(doors->GetLastCommittedURL().ref().find("focus-loom"),
             std::string::npos);
-  EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
+  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
+            SidePanelEntryId::kBookmarks);
   EXPECT_EQ(browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
             page);
 
@@ -145,7 +133,8 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   if (focused) {
     EXPECT_EQ(focus->GetFocusedView(), tracker.view());
   }
-  EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
+  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
+            SidePanelEntryId::kBookmarks);
 }
 
 // A Home route stays in its native host; the active browser tab and side panel
@@ -155,7 +144,6 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeRouteKeepsActiveBrowserTab) {
   const GURL page = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
   ShowPanel();
-  const GURL panel_before = coordinator_->CommittedPanelUrlForTesting();
 
   magican::DoorsHost::Show(browser());
   magican::DoorsHost* host = magican::DoorsHost::GetForTesting(browser());
@@ -170,7 +158,8 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeRouteKeepsActiveBrowserTab) {
     return host->web_contents_for_testing()->GetVisibleURL().path() == "/work";
   }));
   EXPECT_EQ(browser()->GetTabStripModel()->count(), tabs_before);
-  EXPECT_EQ(coordinator_->CommittedPanelUrlForTesting(), panel_before);
+  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
+            SidePanelEntryId::kBookmarks);
   EXPECT_EQ(
       browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
       page);

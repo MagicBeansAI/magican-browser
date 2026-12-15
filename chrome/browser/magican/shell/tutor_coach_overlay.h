@@ -36,6 +36,8 @@ struct TutorPageCoach {
   GURL page;
   std::string target;
   std::optional<TutorControlToReveal> authored_action;
+  double presentation_generation = 0;
+  double lesson_revision = 0;
 
   bool operator==(const TutorPageCoach&) const = default;
 };

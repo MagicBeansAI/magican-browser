@@ -84,9 +84,13 @@ constexpr char kInstall[] = R"js(
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
       },
-      finishFloorLinkDraft(requestId, ready) {
+      prepareFloorLinkDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
-        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!ready, resolve));
+        return new Promise(resolve => invoke('prepareFloorLinkDraft', requestId, resolve));
+      },
+      finishFloorLinkDraft(requestId, delivered) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!delivered, resolve));
       },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
@@ -189,6 +193,14 @@ constexpr char kInstall[] = R"js(
           }
           return new Promise(resolve =>
             invoke('revealTutorControl', tabRevision, stageId, stepId, resolve));
+        },
+        mintOriginalLessonGrant(approval) {
+          const request = JSON.stringify(approval);
+          if (typeof request !== 'string' || request.length > 4096) {
+            return Promise.resolve('');
+          }
+          return new Promise(resolve =>
+            invoke('mintOriginalLessonGrant', request, resolve));
         },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
@@ -596,14 +608,25 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
     }
+  } else if (method == "prepareFloorLinkDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      host_->PrepareFloorLinkDraft(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveAccept,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  false));
+    }
   } else if (method == "finishFloorLinkDraft") {
     std::string id;
-    bool ready;
+    bool delivered;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&ready) &&
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&delivered) &&
         args->GetNext(&callback)) {
       host_->FinishFloorLinkDraft(
-          id, ready,
+          id, delivered,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveAccept,
                              weak_factory_.GetWeakPtr(),
@@ -741,6 +764,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
               false));
+    }
+  } else if (method == "mintOriginalLessonGrant") {
+    std::string approval;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&approval) && args->GetNext(&callback)) {
+      host_->MintOriginalLessonGrant(
+          approval,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
     }
   } else if (method == "reportDropMicMounted") {
     std::string revision;

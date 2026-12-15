@@ -178,9 +178,16 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
   explicit PrincipalThemeSync(Profile& profile)
       : profile_(profile),
         owner_(startup::MakeCustodyOwner(profile.GetPath())),
+        look_(ReadLook(*profile.GetPrefs())),
         listener_(startup::GetStartupSession().AddListener(
             base::BindRepeating(&PrincipalThemeSync::OnSessionChanged,
-                                base::Unretained(this)))) {}
+                                base::Unretained(this)))) {
+    pref_changes_.Init(profile.GetPrefs());
+    pref_changes_.Add(
+        kAppearancePref,
+        base::BindRepeating(&PrincipalThemeSync::OnAppearanceChanged,
+                            base::Unretained(this)));
+  }
 
   ~PrincipalThemeSync() override {
     startup::GetStartupSession().RemoveListener(listener_);
@@ -220,7 +227,7 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
     in_flight_ = startup::CustodyTaskRunner(owner_)->PostTaskAndReplyWithResult(
         FROM_HERE, std::move(request),
         base::BindOnce(&PrincipalThemeSync::OnReply, weak_factory_.GetWeakPtr(),
-                       std::move(authority), revision_, local,
+                       std::move(authority), revision_, look_revision_, local,
                        std::move(write)));
   }
 
@@ -262,8 +269,17 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
     Refresh();
   }
 
+  void OnAppearanceChanged() {
+    const auto current = ReadLook(*profile_->GetPrefs());
+    if (look_ != current) {
+      look_ = current;
+      ++look_revision_;
+    }
+  }
+
   void OnReply(Authority authority,
                uint64_t revision,
+               uint64_t look_revision,
                Appearance local,
                std::optional<std::string> write,
                std::optional<startup::PrincipalThemePreference> reply) {
@@ -273,7 +289,14 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
       Refresh();
       return;
     }
-    if (!reply || !reply->saved) {
+    if (!reply) {
+      return;
+    }
+    if (reply->look && look_revision == look_revision_ &&
+        *reply->look != look_) {
+      SaveLook(*profile_->GetPrefs(), *reply->look);
+    }
+    if (!reply->saved) {
       return;
     }
     if (write) {
@@ -309,7 +332,10 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
 
   const raw_ref<Profile> profile_;
   const startup::CustodyOwner owner_;
+  std::string look_;
+  uint64_t look_revision_ = 0;
   const uint64_t listener_;
+  PrefChangeRegistrar pref_changes_;
   std::optional<Authority> last_authority_;
   std::optional<PendingChoice> pending_;
   uint64_t revision_ = 0;
