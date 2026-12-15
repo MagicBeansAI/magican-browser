@@ -122,6 +122,21 @@ class MagicanEarPanelBrowserTest : public InProcessBrowserTest {
   base::test::ScopedFeatureList features_;
 };
 
+IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
+                       NonFloorEarOpensOffersWithoutShowingPanel) {
+  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
+  ASSERT_TRUE(coordinator);
+  ui_test_utils::TabAddedWaiter waiter(browser());
+  ASSERT_TRUE(coordinator->ShowEverydayMagicEar());
+  auto* opened = waiter.Wait();
+  ASSERT_TRUE(opened);
+  ASSERT_TRUE(content::WaitForLoadStop(opened));
+  EXPECT_EQ(GURL("chrome-untrusted://magican-app/everyday-magic"),
+            opened->GetLastCommittedURL());
+  EXPECT_FALSE(SidePanelUI::From(browser())->IsSidePanelEntryShowing(
+      SidePanelEntryKey(SidePanelEntryId::kMagican)));
+}
+
 // A profile may own several windows. A refused packaged Chat navigation must
 // use the initiating window rather than whichever profile window is active.
 IN_PROC_BROWSER_TEST_F(MagicanEarPanelBrowserTest,
