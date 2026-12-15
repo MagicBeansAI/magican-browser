@@ -20,6 +20,7 @@
 #include "base/time/time.h"
 #include "net/base/ip_address.h"
 #include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -627,6 +628,36 @@ TEST(EmPageTest, BrowserExclusionsWin) {
   PageFacts devtools = PublicPage("https://example.com/");
   devtools.devtools = true;
   EXPECT_EQ(ExcludePage(devtools, list), Exclusion::kDevTools);
+}
+
+TEST(EmPageTest, ExcerptRequiresAnExplicitStaticPublicArticleResponse) {
+  const GURL article("https://www.rfc-editor.org/rfc/rfc9110.html");
+  auto headers = [](std::string_view cache_policy, std::string_view csp,
+                    std::string_view vary) {
+    return net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+        .AddHeader("Content-Type", "text/html; charset=utf-8")
+        .AddHeader("Cache-Control", cache_policy)
+        .AddHeader("Content-Security-Policy", csp)
+        .AddHeader("Vary", vary)
+        .Build();
+  };
+  constexpr std::string_view kPublic = "public, s-maxage=3600";
+  constexpr std::string_view kStatic = "default-src 'none'";
+  EXPECT_TRUE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, kStatic, "Accept-Encoding")));
+  for (const auto* policy : {"private, public, s-maxage=3600", "public",
+                             "public, s-maxage=0", "public, s-maxage=5, s-maxage=10"}) {
+    EXPECT_FALSE(IsPublicStaticArticleResponse(
+        article, *headers(policy, kStatic, "Accept-Encoding")));
+  }
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, kStatic, "Cookie")));
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, "default-src 'none'; script-src-elem 'self'",
+                        "Accept-Encoding")));
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      GURL("https://www.rfc-editor.org/rfc/rfc9110.html?view=preview"),
+      *headers(kPublic, kStatic, "Accept-Encoding")));
 }
 
 TEST(EmTextTest, RefusesInvalidUtf8) {

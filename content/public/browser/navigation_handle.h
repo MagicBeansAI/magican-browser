@@ -556,6 +556,10 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
   // IsValid() and is_direct() as well.
   virtual net::ProxyChain GetProxyChain();
 
+  // Transport evidence set by the Network Service for a live anonymous
+  // main-resource response. This does not classify the document as public.
+  virtual bool HasAnonymousDirectNetworkResponse() const { return false; }
+
   // Returns the headers used for this request.
   virtual const net::HttpRequestHeaders& GetRequestHeaders() = 0;
 

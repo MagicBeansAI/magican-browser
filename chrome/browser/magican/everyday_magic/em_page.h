@@ -10,6 +10,10 @@
 
 class GURL;
 
+namespace net {
+class HttpResponseHeaders;
+}
+
 namespace magican::em {
 
 // Facts the browser knows before it asks the renderer for any text.
@@ -52,6 +56,11 @@ enum class Exclusion {
 Exclusion ExcludePage(const PageFacts& facts,
                       const Denylist& denylist,
                       bool allow_correspondence_selection = false);
+
+// Response-level corroboration for the small set of supported public article
+// routes. The caller must also prove an anonymous direct committed navigation.
+bool IsPublicStaticArticleResponse(const GURL& url,
+                                   const net::HttpResponseHeaders& headers);
 
 }  // namespace magican::em
 

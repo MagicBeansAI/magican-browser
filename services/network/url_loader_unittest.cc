@@ -1495,6 +1495,26 @@ TEST_F(URLLoaderTest, BasicSSL) {
       ssl_info()->cert.get()));
 }
 
+TEST_F(URLLoaderTest, AnonymousDocumentProofUsesTheActualWireHeaders) {
+  net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
+  https_server.ServeFilesFromSourceDirectory(
+      base::FilePath(FILE_PATH_LITERAL("services/test/data")));
+  ASSERT_TRUE(https_server.Start());
+
+  auto request = CreateResourceRequest("GET", https_server.GetURL("/empty.html"));
+  request.mode = mojom::RequestMode::kNavigate;
+  request.destination = mojom::RequestDestination::kDocument;
+  request.load_flags = net::LOAD_DISABLE_CACHE;
+  ASSERT_EQ(net::OK, LoadRequest(request));
+  ASSERT_TRUE(client()->response_head());
+  EXPECT_TRUE(client()->response_head()->anonymous_direct_document_response);
+
+  request.headers.SetHeader("x-session-selector", "fixture");
+  ASSERT_EQ(net::OK, LoadRequest(request));
+  ASSERT_TRUE(client()->response_head());
+  EXPECT_FALSE(client()->response_head()->anonymous_direct_document_response);
+}
+
 TEST_F(URLLoaderTest, SSLSentOnlyWhenRequested) {
   net::EmbeddedTestServer https_server(net::EmbeddedTestServer::TYPE_HTTPS);
   https_server.ServeFilesFromSourceDirectory(
