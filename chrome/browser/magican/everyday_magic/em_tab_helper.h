@@ -166,6 +166,7 @@ class EmTabHelper : public content::WebContentsObserver,
     uint64_t flight;
     content::WeakDocumentPtr document;
     MomentDraft draft;
+    base::RepeatingCallback<bool()> native_coverage;
   };
 
   // content::WebContentsObserver:

@@ -45,6 +45,7 @@
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/geometry/insets_f.h"
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/geometry/transform.h"
 
@@ -235,6 +236,14 @@ const MappedItem* VisibleTextPaint(const std::vector<MappedItem>& paint,
 std::string ExtractExcerpt(LocalFrame& frame,
                            const PaintArtifact& artifact,
                            const gfx::RectF& viewport) {
+  if (viewport.width() < 320 || viewport.height() < 320) {
+    return {};
+  }
+  // The native host audits a larger region and can discard this sample if
+  // browser chrome covers it. Keep rendered glyphs away from pane edges.
+  gfx::RectF text_area = viewport;
+  text_area.Inset(
+      gfx::InsetsF::VH(viewport.height() / 4.f, viewport.width() / 4.f));
   auto mapped = MapPaint(
       artifact, viewport, frame.View()->LayoutViewport()->GetScrollElementId(),
       frame.GetPage()->GetVisualViewport().GetScrollElementId());
@@ -275,7 +284,7 @@ std::string ExtractExcerpt(LocalFrame& frame,
             DisplayItem::PaintPhaseToDrawingType(PaintPhase::kForeground),
             item->FragmentId());
         if (const auto* draw =
-                VisibleTextPaint(*mapped, id.AsHashKey(), viewport)) {
+                VisibleTextPaint(*mapped, id.AsHashKey(), text_area)) {
           const auto hit = frame.GetEventHandler().HitTestResultAtLocation(
               HitTestLocation(draw->bounds.CenterPoint()),
               HitTestRequest::kReadOnly |

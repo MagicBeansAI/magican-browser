@@ -1074,7 +1074,15 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
     FinishAmbient(std::move(draft), flight);
     return;
   }
-  excerpt_flight_.emplace(flight, committed_document_, std::move(draft));
+  auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  auto coverage = window ? window->BeginVisiblePageCoverageCheck(*contents)
+                         : base::RepeatingCallback<bool()>();
+  if (!coverage) {
+    FinishAmbient(std::move(draft), flight);
+    return;
+  }
+  excerpt_flight_.emplace(flight, committed_document_, std::move(draft),
+                          std::move(coverage));
   const uint64_t epoch = ++excerpt_epoch_;
   excerpt_deadline_.Start(
       FROM_HERE, kVisibleExcerptDeadline,
@@ -1108,7 +1116,7 @@ void EmTabHelper::OnVisibleExcerpt(uint64_t epoch, std::string excerpt) {
     }
     return;
   }
-  if (IsValidVisibleExcerpt(excerpt)) {
+  if (IsValidVisibleExcerpt(excerpt) && pending->native_coverage.Run()) {
     pending->draft.excerpt = std::move(excerpt);
   } else {
     Wipe(&excerpt);

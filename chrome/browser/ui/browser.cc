@@ -532,6 +532,14 @@ const ui::BaseWindow* Browser::GetWindow() const {
   return window_.get();
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+base::RepeatingCallback<bool()> Browser::BeginVisiblePageCoverageCheck(
+    content::WebContents& contents) {
+  return window_ ? window_->BeginVisiblePageCoverageCheck(contents)
+                 : base::RepeatingCallback<bool()>();
+}
+#endif
+
 DesktopBrowserWindowCapabilities* Browser::capabilities() {
   return DesktopBrowserWindowCapabilities::From(this);
 }

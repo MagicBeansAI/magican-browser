@@ -7,6 +7,7 @@
 
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "build/build_config.h"
 #include "content/public/browser/page_navigator.h"
@@ -46,6 +47,10 @@ namespace base {
 class CallbackListSubscription;
 }  // namespace base
 
+namespace content {
+class WebContents;
+}  // namespace content
+
 namespace ui {
 class BaseWindow;
 class UnownedUserDataHost;
@@ -79,6 +84,16 @@ class BrowserWindowInterface : public content::PageNavigator {
   // state, etc.
   virtual ui::BaseWindow* GetWindow() = 0;
   virtual const ui::BaseWindow* GetWindow() const = 0;
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  // Begin a native coverage proof for one visible page sample. Unsupported
+  // hosts return an empty callback. A returned callback can only attest while
+  // the same pane and its browser compositor remain clear and unchanged.
+  virtual base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
+      content::WebContents& contents) {
+    return {};
+  }
+#endif
 
   // Returns the profile that semantically owns this browser window.
   // On most desktop platforms, there is only one profile per browser window.

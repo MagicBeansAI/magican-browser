@@ -155,6 +155,18 @@ class MagicanPageMarksView : public views::View,
 
   ~MagicanPageMarksView() override = default;
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  bool MayDrawOverPage() const {
+    if (target_ || retiring_agent_ || coach_) {
+      return true;
+    }
+    auto* screen = display::Screen::Get();
+    return TracksHumanPointer() &&
+           (!screen ||
+            GetBoundsInScreen().Contains(screen->GetCursorScreenPoint()));
+  }
+#endif
+
  private:
   void BindWheel() {
     wheel_watch_.reset();
@@ -934,6 +946,21 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
 
   view_bounds_observer_.Observe(contents_view_);
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+std::vector<const views::View*>
+ContentsContainerView::EmptyPageOverlaysForExcerpt() const {
+  std::vector<const views::View*> ignored;
+  if (automation_marks_ && !automation_marks_->MayDrawOverPage()) {
+    ignored.push_back(automation_marks_);
+  }
+  if (data_protection_overlay_view_ &&
+      !data_protection_overlay_view_->HasVisibleWatermark()) {
+    ignored.push_back(data_protection_overlay_view_);
+  }
+  return ignored;
+}
+#endif
 
 ContentsContainerView::~ContentsContainerView() {
   if (automation_marks_) {

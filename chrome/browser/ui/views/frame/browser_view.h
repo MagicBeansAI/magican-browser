@@ -213,6 +213,10 @@ class BrowserView : public BrowserWindow,
   static void SetDisableRevealerDelayForTesting(bool disable);
 
   bool IsLoadingAnimationRunning() const;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
+      content::WebContents& contents) override;
+#endif
 
   // Returns a BrowserWindowInterface instance of this view.
   BrowserWindowInterface* browser() { return browser_; }
@@ -928,6 +932,13 @@ class BrowserView : public BrowserWindow,
  private:
   // Do not friend BrowserViewLayout. Use the BrowserViewLayoutDelegate
   // interface to keep these two classes decoupled and testable.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  bool HasClearVisiblePageArea(content::WebContents& contents);
+#endif
+#if BUILDFLAG(IS_MAC)
+  bool HasClearNativePageArea(const gfx::Rect& page_bounds) const;
+#endif
+
   friend class BrowserViewLayoutDelegateImpl;
   friend class BrowserViewLayoutDelegateImplOld;
   friend class BrowserViewLayoutDelegateImplBrowsertest;

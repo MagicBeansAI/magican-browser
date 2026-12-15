@@ -4,8 +4,11 @@
 
 #import "chrome/browser/ui/views/frame/browser_native_widget_mac.h"
 
+#import <CoreGraphics/CoreGraphics.h>
+
 #include <array>
 
+#import "base/apple/bridging.h"
 #import "base/apple/foundation_util.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
@@ -216,6 +219,43 @@ API_AVAILABLE(macos(26.0))
 }
 
 @end
+
+bool BrowserView::HasClearNativePageArea(const gfx::Rect& page_bounds) const {
+  NSWindow* window = GetNativeWindow().GetNativeNSWindow();
+  if (!window || !window.isVisible || window.windowNumber <= 0) {
+    return false;
+  }
+  const auto window_id = static_cast<CGWindowID>(window.windowNumber);
+  NSArray<NSDictionary*>* stacking_order = base::apple::CFToNSOwnershipCast(
+      CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenAboveWindow |
+                                     kCGWindowListOptionIncludingWindow |
+                                     kCGWindowListExcludeDesktopElements,
+                                 window_id));
+  const CGRect page = CGRectMake(page_bounds.x(), page_bounds.y(),
+                                 page_bounds.width(), page_bounds.height());
+  // CGWindowList is in front-to-back screen order. Include the target so an
+  // unavailable window list cannot be mistaken for an unobstructed window.
+  for (NSDictionary* item in stacking_order) {
+    NSNumber* number = base::apple::ObjCCast<NSNumber>(
+        item[(__bridge NSString*)kCGWindowNumber]);
+    if (!number) {
+      return false;
+    }
+    if (number.unsignedIntValue == window_id) {
+      return true;
+    }
+    NSDictionary* bounds = base::apple::ObjCCast<NSDictionary>(
+        item[(__bridge NSString*)kCGWindowBounds]);
+    CGRect rect;
+    if (!bounds ||
+        !CGRectMakeWithDictionaryRepresentation(
+            (__bridge CFDictionaryRef)bounds, &rect) ||
+        CGRectIntersectsRect(page, rect)) {
+      return false;
+    }
+  }
+  return false;
+}
 
 BrowserNativeWidgetMac::BrowserNativeWidgetMac(BrowserWidget* browser_widget,
                                                BrowserView* browser_view)

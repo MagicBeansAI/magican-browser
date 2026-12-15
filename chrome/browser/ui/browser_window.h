@@ -131,6 +131,13 @@ class BrowserWindow : public ui::BaseWindow {
 
   // Returns the browser window currently hosting `web_contents`. If no browser
   // window exists this returns null.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  virtual base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
+      content::WebContents& contents) {
+    return {};
+  }
+#endif
+
   static BrowserWindow* FindBrowserWindowWithWebContents(
       content::WebContents* web_contents);
 

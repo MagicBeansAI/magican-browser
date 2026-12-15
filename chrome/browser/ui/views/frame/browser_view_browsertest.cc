@@ -482,6 +482,30 @@ class TestTabModalConfirmDialogDelegate : public TabModalConfirmDialogDelegate {
 // Verifies don't crash when CloseNow() is invoked with two tabs in a browser.
 // Additionally when one of the tabs is destroyed NotifyNavigationStateChanged()
 // is invoked on the other.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       BrowserOwnedScrimRefusesExcerptOnVisibleTab) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  auto* container = active_contents_container_view();
+  auto* scrim = active_contents_scrim_view();
+  ASSERT_FALSE(scrim->GetVisible());
+
+  auto clear = browser_view()->BeginVisiblePageCoverageCheck(*contents);
+  ASSERT_TRUE(clear);
+  EXPECT_TRUE(clear.Run());
+
+  // Unlike renderer occlusion, this scrim leaves the tab marked visible
+  // and deliberately does not intercept page hit testing.
+  scrim->SetBoundsRect(container->GetContentsViewBounds());
+  scrim->SetVisible(true);
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  EXPECT_FALSE(browser_view()->BeginVisiblePageCoverageCheck(*contents));
+  EXPECT_FALSE(clear.Run());
+}
+#endif
+
 IN_PROC_BROWSER_TEST_F(BrowserViewTest, CloseWithTabs) {
   BrowserWindowInterface* browser2 = CreateBrowserWindow(
       BrowserWindowCreateParams(browser()->GetProfile(),
