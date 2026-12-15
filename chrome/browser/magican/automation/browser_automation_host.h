@@ -267,6 +267,19 @@ class BrowserAutomationHost : public AutomationHost,
                                std::optional<TabKey> source_tab = std::nullopt);
   bool SendPeerGrantRelease(std::string_view request_id,
                             const PeerGrant& grant);
+  // The Composer installs the UI-sequence lookup of the exact, active
+  // original document. The socket and Wheel gates remain here.
+  using OriginalLessonFrameLookup =
+      base::RepeatingCallback<content::RenderFrameHost*(std::string_view,
+                                                        std::string_view,
+                                                        std::string_view,
+                                                        std::string_view)>;
+  void SetOriginalLessonFrameLookup(OriginalLessonFrameLookup lookup);
+  std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key) override;
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
   base::ScopedClosureRunner BindOriginalLessonExecution(
@@ -506,6 +519,7 @@ class BrowserAutomationHost : public AutomationHost,
   base::RepeatingTimer recheck_timer_;
   // Magician control connections that said hello, in order.
   std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  OriginalLessonFrameLookup original_lesson_frame_lookup_;
   // Scoped connections that said hello with a lane. The observer is not
   // here: observeLane never sets the connection's lane, and cutting it
   // would drop traceEnd.

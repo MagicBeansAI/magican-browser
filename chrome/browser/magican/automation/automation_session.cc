@@ -366,6 +366,14 @@ void AutomationHost::CaptureContextualAssistTab(
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
+std::optional<OriginalLessonExecution>
+AutomationHost::ReadOriginalLessonExecution(std::string_view stage_id,
+                                            std::string_view lesson_id,
+                                            std::string_view tab_revision,
+                                            std::string_view scope_key) {
+  return std::nullopt;
+}
+
 bool AutomationHost::SetWhatsAppRing(std::string_view phase,
                                      std::string_view call_id,
                                      std::string_view reason) {
@@ -929,6 +937,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
+      case BrowserLevelAction::kReadOriginalLessonExecution:
       case BrowserLevelAction::kRunOriginalLessonStep:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
@@ -1061,6 +1070,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCaptureContextualAssistTab:
       HandleCaptureContextualAssistTab(id, params);
+      return;
+    case BrowserLevelAction::kReadOriginalLessonExecution:
+      ReadOriginalLessonExecution(id, params);
       return;
     case BrowserLevelAction::kRunOriginalLessonStep:
       RunOriginalLessonStep(id, params);
@@ -3395,6 +3407,39 @@ std::string AutomationSession::MintOriginalLessonGrant(
                           base::TimeTicks::Now() + kOriginalLessonGrantLifetime,
                           std::move(dispatch)});
   return grant;
+}
+
+void AutomationSession::ReadOriginalLessonExecution(
+    int id,
+    const base::DictValue& params) {
+  if (!control_only_ || peer_.supervisor_channel ||
+      !CanRunOriginalLessonStep()) {
+    SendError(id, kErrorMethodNotAllowed,
+              "original lesson execution unavailable");
+    return;
+  }
+  const auto* stage = params.FindString("stageId");
+  const auto* lesson = params.FindString("lessonId");
+  const auto* revision = params.FindString("tabRevision");
+  const auto* scope = params.FindString("scopeKey");
+  const auto valid_id = [](const std::string* value) {
+    return value && !value->empty() && value->size() <= 256;
+  };
+  if (params.size() != 4 || !valid_id(stage) || !valid_id(lesson) ||
+      !valid_id(revision) || !scope || scope->size() != 64 ||
+      !base::ContainsOnlyChars(*scope, "0123456789abcdef")) {
+    SendError(id, kErrorInvalidParams, "invalid original lesson selector");
+    return;
+  }
+  const auto execution =
+      host_->ReadOriginalLessonExecution(*stage, *lesson, *revision, *scope);
+  if (!execution) {
+    SendResult(id, base::DictValue());
+    return;
+  }
+  SendResult(id, base::DictValue()
+                     .Set("executionId", execution->execution_id)
+                     .Set("lane", execution->lane));
 }
 
 void AutomationSession::RunOriginalLessonStep(int id,

@@ -256,6 +256,12 @@ class AutomationHost {
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply);
 
+  virtual std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key);
+
   // Magican.setWhatsAppRing on Magician's control connection (contract
   // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,
   // for the browser's call `call_id`, with a refusal's `reason` (each empty
@@ -512,6 +518,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  void ReadOriginalLessonExecution(int id, const base::DictValue& params);
   void RunOriginalLessonStep(int id, const base::DictValue& params);
   // Gap 5: on a control connection, whether `action` with `params` may run.
   // Magician's control connection never manages an Edge lane; the Edge

@@ -26,6 +26,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/group_color.h"
 #include "chrome/browser/magican/automation/lane_partition.h"
@@ -1141,6 +1142,43 @@ void BrowserAutomationHost::SetLessonTapeScope(
   }
   wheel_controller_->SetLessonTapeScope(wheel::LessonTapeScope{
       producer_tab, execution_id, lesson_id, tab_revision});
+}
+
+void BrowserAutomationHost::SetOriginalLessonFrameLookup(
+    OriginalLessonFrameLookup lookup) {
+  if (!original_lesson_frame_lookup_) {
+    original_lesson_frame_lookup_ = std::move(lookup);
+  }
+}
+
+std::optional<OriginalLessonExecution>
+BrowserAutomationHost::ReadOriginalLessonExecution(
+    std::string_view stage_id,
+    std::string_view lesson_id,
+    std::string_view tab_revision,
+    std::string_view scope_key) {
+  if (!wheel_controller_ || !original_lesson_frame_lookup_) {
+    return std::nullopt;
+  }
+  auto* original = original_lesson_frame_lookup_.Run(stage_id, lesson_id,
+                                                     tab_revision, scope_key);
+  auto* contents =
+      original ? content::WebContents::FromRenderFrameHost(original) : nullptr;
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != original || !original->IsActive() ||
+      IsTabPrivate(*tab)) {
+    return std::nullopt;
+  }
+  const auto lane = registry_.LaneOf(*tab);
+  if (!lane || IsEdgeLane(*lane) || lane->starts_with("stage-")) {
+    return std::nullopt;
+  }
+  auto execution = wheel_controller_->ReadOriginalLessonExecution(*tab, *lane);
+  if (!execution) {
+    return std::nullopt;
+  }
+  return OriginalLessonExecution{std::move(*execution), *lane};
 }
 
 base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
