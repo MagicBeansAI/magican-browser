@@ -424,6 +424,7 @@ FramePalette GetNativeFramePalette(const FramePalette& palette) {
   native.control = ReserveDriverHue(palette.control);
   native.tab = ReserveDriverHue(palette.tab);
   native.accent = ReserveDriverHue(palette.accent);
+  native.secondary = ReserveDriverHue(palette.secondary);
   native.accent_ink = ReserveDriverHue(palette.accent_ink);
   native.border = ReserveDriverHue(palette.border);
   return native;

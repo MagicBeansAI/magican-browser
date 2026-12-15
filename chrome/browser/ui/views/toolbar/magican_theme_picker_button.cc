@@ -427,12 +427,14 @@ gfx::Size ThemePickerButton::CalculatePreferredSize(
 }
 
 std::array<SkColor, 3> ThemePickerButton::CommittedSwatches() const {
-  const auto& palette = CommittedPalette(*browser_->GetProfile());
+  const FramePalette palette =
+      GetNativeFramePalette(CommittedPalette(*browser_->GetProfile()));
   return {palette.accent, palette.secondary, palette.surface};
 }
 
 SkColor ThemePickerButton::CommittedInk() const {
-  return CommittedPalette(*browser_->GetProfile()).text;
+  return GetNativeFramePalette(CommittedPalette(*browser_->GetProfile()))
+      .text;
 }
 
 void ThemePickerButton::OnThemeChanged() {
