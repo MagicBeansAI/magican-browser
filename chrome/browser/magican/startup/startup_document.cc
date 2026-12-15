@@ -207,6 +207,12 @@ bool IsWorkspaceQueueFeed(const StartupDocument& document, const GURL& url) {
   return IsFeedFirstDocument(queue_feed, /*allow_dev=*/false);
 }
 
+bool IsWorkspaceQueueChild(const StartupDocument& document, const GURL& url) {
+  return document.off_the_record && document.workspace_window_key &&
+         document.workspace_scope && document.primary_main_frame &&
+         chrome::IsPackagedMagicanUiUrl(url);
+}
+
 // Blank, the new-tab page, or another welcome feed. Any other page stays.
 bool IsSpareWelcomeTab(const content::WebContents& contents) {
   const GURL& url = contents.GetLastCommittedURL();
@@ -1075,12 +1081,15 @@ void BindFeedFirst(
     return;
   }
   const StartupDocument document = Describe(*frame);
+  const bool workspace_queue_child =
+      IsWorkspaceQueueChild(document, frame->GetLastCommittedURL());
   const bool workspace_queue_feed =
       IsWorkspaceQueueFeed(document, frame->GetLastCommittedURL());
-  if (!workspace_queue_feed && !IsStartupSurface(document, AllowDevOrigin())) {
+  if (!workspace_queue_child && !workspace_queue_feed &&
+      !IsStartupSurface(document, AllowDevOrigin())) {
     return;
   }
-  if (workspace_queue_feed) {
+  if (workspace_queue_child || workspace_queue_feed) {
     base::MakeSelfDeleting<FeedFirstDocument>(*frame, std::move(receiver));
     return;
   }
