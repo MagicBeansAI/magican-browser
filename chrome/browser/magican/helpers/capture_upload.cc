@@ -49,9 +49,15 @@ DesktopRouteReply RegionPreviewUnavailable() {
 
 void CompleteRegionPreview(scoped_refptr<DesktopDutyQueue> queue,
                            std::string encoded,
+                           base::RepeatingCallback<bool()> authorize,
+                           base::TimeTicks deadline,
                            DesktopRouteCallback reply) {
+  const auto is_current = [&] {
+    return queue->connected() && base::TimeTicks::Now() < deadline &&
+           authorize && authorize.Run() && base::TimeTicks::Now() < deadline;
+  };
   std::string bytes;
-  if (!queue->connected() || !base::Base64Decode(encoded, &bytes) ||
+  if (!is_current() || !base::Base64Decode(encoded, &bytes) ||
       bytes.size() < 24 || bytes.size() > kCaptureMaxBytes ||
       bytes.compare(0, 8, "\x89PNG\r\n\x1a\n", 8) != 0 ||
       bytes.compare(12, 4, "IHDR") != 0) {
@@ -74,7 +80,7 @@ void CompleteRegionPreview(scoped_refptr<DesktopDutyQueue> queue,
   }
   const auto jpeg = gfx::JPEGCodec::Encode(bitmap, 75);
   if (!jpeg || jpeg->empty() || jpeg->size() > menus::kVisibleTabJpegMaxBytes ||
-      !queue->connected()) {
+      !is_current()) {
     std::move(reply).Run(RegionPreviewUnavailable());
     return;
   }
@@ -160,8 +166,10 @@ void CaptureUpload::RefuseRegionPreview() {
 void CaptureUpload::ArmScreenCapture(
     std::string id, DesktopRouteCallback region_preview,
     base::RepeatingCallback<bool()> authorize_region,
-    std::optional<ScreenCaptureScope> scope) {
+    std::optional<ScreenCaptureScope> scope,
+    bool needs_region_selection) {
   RefuseRegionPreview();
+  needs_region_selection_ = needs_region_selection;
   region_preview_ = std::move(region_preview);
   authorize_region_ = std::move(authorize_region);
   region_scope_ = std::move(scope);
@@ -194,6 +202,7 @@ CaptureUpload::NextRegionDecision() {
   }
   if (!authorize_region_ || base::TimeTicks::Now() >= screen_deadline_ ||
       !authorize_region_.Run() || base::TimeTicks::Now() >= screen_deadline_) {
+    const bool notify_picker = needs_region_selection_;
     RegionDecision decision{std::exchange(screen_id_, {}), false};
     if (presenting_) {
       id_.clear();
@@ -201,9 +210,12 @@ CaptureUpload::NextRegionDecision() {
       metadata_.clear();
     }
     RefuseRegionPreview();
-    return decision;
+    if (notify_picker) {
+      return decision;
+    }
+    return std::nullopt;
   }
-  if (region_selected_ && !region_admitted_) {
+  if (needs_region_selection_ && region_selected_ && !region_admitted_) {
     region_admitted_ = true;
     return RegionDecision{screen_id_, true};
   }
@@ -274,7 +286,8 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
   if (present &&
       (*id != screen_id_ || screen_settled_ || now >= screen_deadline_ ||
        ((region_preview_ || region_scope_) &&
-        (!region_admitted_ || !authorize_region_ || !authorize_region_.Run() ||
+        ((needs_region_selection_ && !region_admitted_) ||
+         !authorize_region_ || !authorize_region_.Run() ||
          base::TimeTicks::Now() >= screen_deadline_)))) {
     return;
   }
@@ -317,11 +330,13 @@ void CaptureUpload::OnChunk(const base::DictValue& payload, bool present) {
     id_.clear();
     metadata_.clear();
     auto [render, refuse] = base::SplitOnceCallback(std::move(region_preview_));
+    auto authorize = std::move(authorize_region_);
     RefuseRegionPreview();
     if (!staging_runner_->PostTask(
             FROM_HERE,
             base::BindOnce(&CompleteRegionPreview, queue_,
-                           std::exchange(base64_, {}), std::move(render)))) {
+                           std::exchange(base64_, {}), std::move(authorize),
+                           screen_deadline_, std::move(render)))) {
       std::move(refuse).Run(RegionPreviewUnavailable());
     }
     return;

@@ -2835,8 +2835,8 @@ void ComposerDocument::CaptureTabView(const std::string& tab_revision,
           return !request->data.IsSet();
         },
         tab_view_cancellation_);
-    if (!helpers::RequestDesktopRegionPreview(
-            std::move(is_current),
+    if (!helpers::RequestDesktopScreenPreview(
+            helpers::ScreenPreview::kRegion, std::move(is_current),
             base::BindPostTaskToCurrentDefault(std::move(on_preview)))) {
       tab_view_cancellation_->data.Set();
       std::move(refused_reply).Run(nullptr);

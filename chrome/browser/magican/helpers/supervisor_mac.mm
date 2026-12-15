@@ -845,11 +845,11 @@ bool Supervise(Channel& channel,
                                               authorize_region = {},
                                           std::optional<ScreenCaptureScope>
                                               region_scope = std::nullopt) {
-    const auto choice =
-        preview ? std::make_optional(static_cast<int>(ScreenAction::kRegion))
-                : body.FindInt("action");
+    const auto choice = body.FindInt("action");
     if (!screen_action || !choice || *choice < 0 ||
-        *choice > static_cast<int>(ScreenAction::kWatch)) {
+        *choice > static_cast<int>(ScreenAction::kWatch) ||
+        (preview && *choice != static_cast<int>(ScreenAction::kRegion) &&
+         *choice != static_cast<int>(ScreenAction::kAsk))) {
       if (preview) {
         std::move(preview).Run(
             {503,
@@ -868,10 +868,11 @@ bool Supervise(Channel& channel,
         return true;
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-      const bool await_browser_selection = preview || region_scope;
+      const bool local_capture = preview || region_scope;
       capture.ArmScreenCapture(capture_id, std::move(preview),
                                std::move(authorize_region),
-                               std::move(region_scope));
+                               std::move(region_scope),
+                               action == ScreenAction::kRegion);
       const auto reply = request_voice.Run(
           action == ScreenAction::kRegion ? "desktop.screen_picker_open"
                                           : "desktop.screen_capture_ask",
@@ -881,7 +882,7 @@ bool Supervise(Channel& channel,
                                 : capture_lease)
               .Set("capture_lease", capture_lease)
               .Set("capture_id", capture_id)
-              .Set("local_preview", await_browser_selection));
+              .Set("local_preview", local_capture));
       if (reply && reply->kind == Message::Kind::kError) {
         capture.TakeScreenCaptureResult(capture_id);
         const auto* code = reply->payload.FindString("code");
