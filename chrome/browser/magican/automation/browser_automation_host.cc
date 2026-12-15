@@ -1564,6 +1564,25 @@ Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }
 
+std::string BrowserAutomationHost::MintOriginalLessonGrant(
+    base::DictValue expected,
+    OriginalLessonDispatch dispatch) {
+  AutomationSession* connection = nullptr;
+  for (AutomationSession* session : control_sessions_) {
+    if (!session->CanRunOriginalLessonStep()) {
+      continue;
+    }
+    // A grant must have one unambiguous recipient.
+    if (connection) {
+      return {};
+    }
+    connection = session;
+  }
+  return connection ? connection->MintOriginalLessonGrant(std::move(expected),
+                                                          std::move(dispatch))
+                    : std::string();
+}
+
 bool BrowserAutomationHost::HasVerifiedControlConnection() const {
   return std::ranges::any_of(control_sessions_, [](const auto& session) {
     return session->has_verified_peer();

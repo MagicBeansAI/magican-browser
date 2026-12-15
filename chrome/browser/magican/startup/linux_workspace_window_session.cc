@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -16,6 +17,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -23,6 +25,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -46,15 +49,21 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "crypto/hash.h"
 #include "crypto/secure_util.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 
@@ -284,7 +293,7 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
 }
 
 std::optional<credential::InboundHttp> SendRead(
-    CustodySession child,
+    const CustodySession& child,
     const GURL& target,
     uint64_t route_revision,
     scoped_refptr<CustodyLiveness> live) {
@@ -326,6 +335,245 @@ std::optional<GURL> WorkspaceReadUrl(std::string_view path) {
     return std::nullopt;
   }
   return target;
+}
+
+struct DedicatedLaunch {
+  Identity identity;
+  base::WeakPtr<Profile> parent;
+  Admission admission;
+  base::RepeatingCallback<bool()> source_current;
+
+  std::string Key() const {
+    return base::StrCat({identity.principal, "/", identity.sign_in_set_id});
+  }
+
+  std::string PersonalKey() const {
+    return base::StrCat({identity.principal, "/personal"});
+  }
+
+  bool Current() const {
+    if (!source_current.Run() || !EligibleProfile(parent.get()) ||
+        settings::EngineRouteRevision() != admission.route_revision) {
+      return false;
+    }
+    auto& startup = GetStartupSession();
+    const auto key = reinterpret_cast<uintptr_t>(parent.get());
+    return startup.VerifiedScope(key) == Scope{identity.principal, "default"} &&
+           startup.SessionAuthority(key) == admission.authority &&
+           startup.MatchesSessionBearerTag(key, admission.tag);
+  }
+};
+
+bool CanAssignProfilePath(const base::DictValue& mappings,
+                          std::string_view key,
+                          const base::FilePath& path) {
+  const auto directory = path.BaseName().AsUTF8Unsafe();
+  return std::ranges::none_of(mappings, [&](const auto& entry) {
+    return entry.first != key && entry.second.is_string() &&
+           entry.second.GetString() == directory;
+  });
+}
+
+void ShowDedicatedWindow(DedicatedLaunch launch,
+                         base::FilePath profile_path,
+                         base::Time proof_expires,
+                         base::ScopedClosureRunner release,
+                         base::OnceCallback<void(bool)> reply) {
+  auto* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local_state || !launch.Current() ||
+      proof_expires <= base::Time::Now()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto& mappings = local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+  auto* profile = manager->GetProfileByPath(profile_path);
+  const auto* entry =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+          profile_path);
+  if (!EligibleProfile(profile) || !entry || !entry->IsMagicanSignInSet() ||
+      entry->IsSigninRequired() ||
+      MappedSignInProfile(mappings, launch.Key(), manager->user_data_dir()) !=
+          profile_path ||
+      MappedSignInProfile(mappings, launch.PersonalKey(),
+                          manager->user_data_dir()) !=
+          launch.parent->GetPath()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto& row = launch.identity;
+  auto reference = base::WriteJson(base::DictValue()
+                                       .Set("principal", row.principal)
+                                       .Set("workspace", row.workspace_id)
+                                       .Set("sign_in_set", row.sign_in_set_id)
+                                       .Set("generation", row.generation));
+  if (!reference || reference->size() > 512) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BrowserWindowCreateParams params(*profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  // The window starts fenced. Its own startup State verifies these hints
+  // against the engine and issues the session it will keep.
+  params.magican_workspace_restore_hint = row.workspace_id;
+  params.magican_workspace_restore_reference = std::move(*reference);
+  CreateBrowserWindow(
+      std::move(params),
+      base::BindOnce(
+          [](DedicatedLaunch launch, base::Time expires,
+             base::ScopedClosureRunner release,
+             base::OnceCallback<void(bool)> reply,
+             BrowserWindowInterface* browser) {
+            if (!browser || !browser->GetWindow() ||
+                browser->IsDeleteScheduled()) {
+              std::move(reply).Run(false);
+              return;
+            }
+            if (!launch.Current() || expires <= base::Time::Now()) {
+              browser->GetWindow()->Close();
+              std::move(reply).Run(false);
+              return;
+            }
+            auto owner = browser->GetWeakPtr();
+            auto* tab = chrome::AddSelectedTabWithURL(
+                browser,
+                GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/feed"),
+                ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+            if (!owner || owner->IsDeleteScheduled() || !owner->GetWindow()) {
+              std::move(reply).Run(false);
+              return;
+            }
+            if (!tab) {
+              owner->GetWindow()->Close();
+              std::move(reply).Run(false);
+              return;
+            }
+            owner->GetWindow()->Show();
+            std::move(reply).Run(true);
+          },
+          std::move(launch), proof_expires, std::move(release),
+          std::move(reply)));
+}
+
+void FinishDedicatedProfile(DedicatedLaunch launch,
+                            base::FilePath path,
+                            bool created,
+                            base::Time proof_expires,
+                            base::ScopedClosureRunner release,
+                            base::OnceCallback<void(bool)> reply,
+                            Profile* profile) {
+  auto* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!manager || !local_state || !EligibleProfile(profile) ||
+      profile->GetPath() != path ||
+      path.DirName() != manager->user_data_dir()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto& storage = manager->GetProfileAttributesStorage();
+  auto* entry = storage.GetProfileAttributesWithPath(path);
+  if (!entry || entry->IsSigninRequired()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  if (created) {
+    // A newly allocated sign-in-set profile remains out of ordinary profile
+    // pickers even if the launching Settings document has since left.
+    entry->SetIsMagicanSignInSet();
+  }
+  if (!entry->IsMagicanSignInSet() || !launch.Current() ||
+      proof_expires <= base::Time::Now()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto parent_path = launch.parent->GetPath();
+  const auto* parent_entry = storage.GetProfileAttributesWithPath(parent_path);
+  const auto& mappings = local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const auto corresponds = [&](std::string_view key,
+                               const base::FilePath& expected) {
+    return mappings.contains(key)
+               ? MappedSignInProfile(mappings, key, manager->user_data_dir()) ==
+                     expected
+               : CanAssignProfilePath(mappings, key, expected);
+  };
+  if (parent_path == path ||
+      parent_path.DirName() != manager->user_data_dir() || !parent_entry ||
+      parent_entry->IsMagicanSignInSet() || parent_entry->IsSigninRequired() ||
+      !corresponds(launch.PersonalKey(), parent_path) ||
+      !corresponds(launch.Key(), path)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  {
+    ScopedDictPrefUpdate update(local_state, prefs::kMagicanWorkspaceProfiles);
+    update->Set(launch.PersonalKey(), parent_path.BaseName().AsUTF8Unsafe());
+    update->Set(launch.Key(), path.BaseName().AsUTF8Unsafe());
+  }
+  local_state->CommitPendingWrite(
+      base::BindOnce(&ShowDedicatedWindow, std::move(launch), std::move(path),
+                     proof_expires, std::move(release), std::move(reply)));
+}
+
+void PrepareDedicatedProfile(DedicatedLaunch launch,
+                             base::ScopedClosureRunner release,
+                             base::OnceCallback<void(bool)> reply,
+                             std::optional<IssuedSession> proof) {
+  auto* manager =
+      g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  auto* local_state =
+      g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!proof || !manager || !local_state || !launch.Current() ||
+      proof->child->custody().expiry() <= base::Time::Now()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto& mappings = local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const auto parent_path = launch.parent->GetPath();
+  const auto personal = launch.PersonalKey();
+  const auto* parent_entry =
+      manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+          parent_path);
+  if (parent_path.DirName() != manager->user_data_dir() || !parent_entry ||
+      parent_entry->IsMagicanSignInSet() || parent_entry->IsSigninRequired() ||
+      !CanAssignProfilePath(mappings, personal, parent_path) ||
+      (mappings.contains(personal) &&
+       MappedSignInProfile(mappings, personal, manager->user_data_dir()) !=
+           parent_path)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto key = launch.Key();
+  const bool creating = !mappings.contains(key);
+  const auto path =
+      creating ? std::optional(manager->GenerateNextProfileDirectoryPath())
+               : MappedSignInProfile(mappings, key, manager->user_data_dir());
+  if (!path || path->empty() ||
+      (creating && !profiles::IsProfileCreationAllowed())) {
+    std::move(reply).Run(false);
+    return;
+  }
+  if (!creating) {
+    const auto* existing =
+        manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(
+            *path);
+    if (!existing || !existing->IsMagicanSignInSet() ||
+        existing->IsSigninRequired()) {
+      std::move(reply).Run(false);
+      return;
+    }
+  }
+  auto complete = base::BindOnce(
+      &FinishDedicatedProfile, std::move(launch), *path, creating,
+      proof->child->custody().expiry(), std::move(release), std::move(reply));
+  if (creating) {
+    manager->CreateProfileAsync(*path, std::move(complete));
+  } else {
+    manager->LoadProfileByPath(*path, /*incognito=*/false, std::move(complete));
+  }
 }
 
 }  // namespace
@@ -395,6 +643,23 @@ class LinuxWorkspaceWindowSession::State
   }
 
   const base::UnguessableToken& key() const { return binding_key_; }
+
+  StudioPreviewReader BindStudioPreviewReader(GURL target) {
+    // Keep the copied bearer inside native custody for the lifetime of the
+    // frame proof. Retiring this window invalidates all its reader copies.
+    const auto& child = child_->custody();
+    using ReadCustody = base::RefCountedData<CustodySession>;
+    auto reader = base::MakeRefCounted<ReadCustody>(
+        std::in_place, child.engine(), child.record(), child.expiry(),
+        std::string(child.bearer()));
+    return base::BindRepeating(
+        [](scoped_refptr<ReadCustody> reader, const GURL& target,
+           uint64_t route_revision, scoped_refptr<CustodyLiveness> liveness) {
+          return SendRead(reader->data, target, route_revision, liveness);
+        },
+        std::move(reader), std::move(target), last_attempt_->route_revision,
+        attempt_);
+  }
 
   bool StartRead(
       std::string path,
@@ -681,6 +946,26 @@ LinuxWorkspaceWindowSession::LinuxWorkspaceWindowSession(
 
 LinuxWorkspaceWindowSession::~LinuxWorkspaceWindowSession() = default;
 
+LinuxWorkspaceWindowSession::StudioPreviewReader
+LinuxWorkspaceWindowSession::BindStudioPreviewReader(
+    const BrowserWindowInterface& window,
+    std::string_view project) {
+  if (project.empty() || project.size() > 128 ||
+      !base::ContainsOnlyChars(
+          project,
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")) {
+    return {};
+  }
+  auto* state = State::Find(window);
+  if (!state) {
+    return {};
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  return state->BindStudioPreviewReader(
+      engine.Resolve(base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                   project, "/preview?verify_listener=true"})));
+}
+
 std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
     const BrowserWindowInterface& window) {
   const auto* state = State::Find(window);
@@ -693,6 +978,71 @@ bool LinuxWorkspaceWindowSession::StartRead(
     base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
   auto* state = State::Find(window);
   return state && state->StartRead(std::move(path), std::move(reply));
+}
+
+void LinuxWorkspaceWindowSession::OpenDedicatedWindow(
+    BrowserWindowInterface& source,
+    std::string workspace,
+    std::string sign_in_set,
+    std::string generation,
+    base::RepeatingCallback<bool()> source_current,
+    base::OnceCallback<void(bool)> reply) {
+  const auto* init = BrowserInitState::From(&source);
+  auto* profile = source.GetProfile();
+  const auto key = reinterpret_cast<uintptr_t>(profile);
+  auto& startup = GetStartupSession();
+  const auto scope = startup.VerifiedScope(key);
+  auto tag = startup.VerifiedSessionBearerTag(key);
+  auto authority = startup.SessionAuthority(key);
+  const auto route_revision = settings::EngineRouteRevision();
+  const auto is_slug = [](std::string_view id) {
+    return !id.empty() && id.size() <= 32 &&
+           base::ContainsOnlyChars(id,
+                                   "abcdefghijklmnopqrstuvwxyz0123456789_-");
+  };
+  if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+      !init || init->RequiresMagicanWorkspaceSession() ||
+      !EligibleProfile(profile) || !scope || scope->workspace != "default" ||
+      !is_slug(scope->principal) || !tag || !authority || !is_slug(workspace) ||
+      sign_in_set.empty() || sign_in_set == "personal" ||
+      sign_in_set.size() > 128 ||
+      !base::ContainsOnlyChars(
+          sign_in_set,
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") ||
+      generation.empty() || generation.size() > 64 ||
+      !std::ranges::all_of(generation,
+                           [](char c) { return base::IsAsciiPrintable(c); }) ||
+      !source_current || !source_current.Run()) {
+    std::move(reply).Run(false);
+    return;
+  }
+
+  DedicatedLaunch launch{{scope->principal, std::move(workspace),
+                          std::move(sign_in_set), std::move(generation)},
+                         profile->GetWeakPtr(),
+                         {*tag, std::move(*authority), route_revision},
+                         std::move(source_current)};
+  static base::NoDestructor<std::set<std::string>> pending_sets;
+  const auto set_key = launch.Key();
+  if (!pending_sets->insert(set_key).second) {
+    std::move(reply).Run(false);
+    return;
+  }
+  base::ScopedClosureRunner release(base::BindOnce(
+      [](std::string key) { pending_sets->erase(key); }, set_key));
+  auto verify = base::BindOnce(
+      &Mint, launch.identity, launch.admission,
+      base::MakeRefCounted<CustodyLiveness>(std::in_place, true));
+  auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(verify),
+          base::BindOnce(&PrepareDedicatedProfile, std::move(launch),
+                         std::move(release), std::move(ready)))) {
+    std::move(unavailable).Run(false);
+  }
 }
 
 }  // namespace magican::startup

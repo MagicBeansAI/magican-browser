@@ -268,6 +268,8 @@ class BrowserAutomationHost : public AutomationHost,
                                std::optional<TabKey> source_tab = std::nullopt);
   bool SendPeerGrantRelease(std::string_view request_id,
                             const PeerGrant& grant);
+  std::string MintOriginalLessonGrant(base::DictValue expected,
+                                      OriginalLessonDispatch dispatch);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }

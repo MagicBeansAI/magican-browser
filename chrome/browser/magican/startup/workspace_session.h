@@ -324,6 +324,7 @@ class WorkspaceWindowSession
 struct PrincipalThemePreference {
   std::string theme;
   bool saved;
+  std::optional<std::string> look;
 };
 
 // Blocking, on the profile's native custody sequence. Only the verified

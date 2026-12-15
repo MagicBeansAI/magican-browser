@@ -1242,6 +1242,33 @@ TEST_F(MagicanAutomationSessionTest, ControlConnectionSeesNoTabs) {
   EXPECT_TRUE(host_.channels.empty());
 }
 
+TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  constexpr char kMethod[] =
+      R"({"id":1,"method":"Magican.runOriginalLessonStep",)";
+  int runs = 0;
+  const std::string grant = session_->MintOriginalLessonGrant(
+      base::DictValue().Set("stageId", "stage"),
+      base::BindOnce(
+          [](int* runs, base::OnceCallback<void(bool)> performed) {
+            ++*runs;
+            std::move(performed).Run(true);
+          },
+          &runs));
+  ASSERT_FALSE(grant.empty());
+  const auto run = [&](std::string_view stage) {
+    return Call(base::StrCat({kMethod, R"("params":{"stageId":")", stage,
+                              R"(","documentGrant":")", grant, R"("}})"}))
+        .FindBoolByDottedPath("result.performed");
+  };
+  EXPECT_EQ(false, run("different-stage"));
+  EXPECT_EQ(0, runs);
+  EXPECT_EQ(true, run("stage"));
+  EXPECT_EQ(false, run("stage"));
+  EXPECT_EQ(1, runs);
+}
+
 // P1-menus: contextual assist on the control connection.
 TEST_F(MagicanAutomationSessionTest, ContextualAssistNeedsAHostThatOffersIt) {
   Hello("magician", "null");

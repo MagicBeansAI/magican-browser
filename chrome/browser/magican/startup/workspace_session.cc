@@ -988,7 +988,12 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
   if (!id || id->empty() || id->size() > 64 || !saved) {
     return std::nullopt;
   }
-  return PrincipalThemePreference{*id, *saved};
+  const std::string* look = result->FindString("look");
+  return PrincipalThemePreference{
+      *id, *saved,
+      look && (*look == "standard" || *look == "terminal")
+          ? std::make_optional(*look)
+          : std::nullopt};
 }
 
 base::DictValue ReadPageMemoryForAddress(

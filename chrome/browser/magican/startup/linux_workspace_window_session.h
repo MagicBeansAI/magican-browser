@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/unguessable_token.h"
@@ -26,6 +27,14 @@ class LinuxWorkspaceWindowSession {
       BrowserWindowInterface& window,
       base::RepeatingClosure on_binding_changed);
 
+  // Captures only the exact project preview proof endpoint. Each worker
+  // call still checks the live child and the route before and after IO.
+  using StudioPreviewReader =
+      base::RepeatingCallback<std::optional<credential::InboundHttp>()>;
+  static StudioPreviewReader BindStudioPreviewReader(
+      const BrowserWindowInterface& window,
+      std::string_view project);
+
   // Only the browser can resolve the live child for this exact window. The
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(
@@ -34,6 +43,16 @@ class LinuxWorkspaceWindowSession {
       const BrowserWindowInterface& window,
       std::string path,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
+
+  // The caller pins the activating Personal Settings document. The browser
+  // checks the selected row against the parent engine before profiling it.
+  static void OpenDedicatedWindow(
+      BrowserWindowInterface& source,
+      std::string workspace,
+      std::string sign_in_set,
+      std::string generation,
+      base::RepeatingCallback<bool()> source_current,
+      base::OnceCallback<void(bool)> reply);
 
   ~LinuxWorkspaceWindowSession();
   LinuxWorkspaceWindowSession(const LinuxWorkspaceWindowSession&) = delete;

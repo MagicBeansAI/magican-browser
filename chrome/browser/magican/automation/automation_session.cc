@@ -36,6 +36,7 @@ namespace {
 
 constexpr int kNativeAssistantVersion = 1;
 constexpr auto kNativeInputRefLifetime = base::Seconds(10);
+constexpr auto kOriginalLessonGrantLifetime = base::Seconds(10);
 constexpr size_t kMaxNativeSelectorBytes = 512;
 constexpr size_t kMaxNativeEditBytes = 4096;
 
@@ -934,6 +935,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
+      case BrowserLevelAction::kRunOriginalLessonStep:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
       case BrowserLevelAction::kSwitchTab:
@@ -1079,6 +1081,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCaptureContextualAssistTab:
       HandleCaptureContextualAssistTab(id, params);
+      return;
+    case BrowserLevelAction::kRunOriginalLessonStep:
+      RunOriginalLessonStep(id, params);
       return;
     case BrowserLevelAction::kSetWhatsAppRing:
       HandleSetWhatsAppRing(id, params);
@@ -3383,6 +3388,63 @@ void AutomationSession::HandleSetSyncEndpoint(int id,
   SendResult(id, base::DictValue());
 }
 
+bool AutomationSession::CanRunOriginalLessonStep() const {
+  return control_registered_ && client_ == kClientMagician && peer_.verified &&
+         !edge_control_ && !observe_only_ && !observed_lane_ && !client_gone_ &&
+         !closing_ && !destroying_ && !transport_refused_;
+}
+
+std::string AutomationSession::MintOriginalLessonGrant(
+    base::DictValue expected,
+    OriginalLessonDispatch dispatch) {
+  if (!CanRunOriginalLessonStep() || !dispatch) {
+    return {};
+  }
+  std::string grant = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  expected.Set("documentGrant", grant);
+  original_lesson_grant_.emplace(
+      OriginalLessonGrant{std::move(expected),
+                          base::TimeTicks::Now() + kOriginalLessonGrantLifetime,
+                          std::move(dispatch)});
+  return grant;
+}
+
+void AutomationSession::RunOriginalLessonStep(int id,
+                                              const base::DictValue& params) {
+  if (!CanRunOriginalLessonStep()) {
+    SendError(id, kErrorMethodNotAllowed, "original lesson step unavailable");
+    return;
+  }
+  if (pending_control_replies_.contains(id)) {
+    SendError(id, kErrorInvalidRequest,
+              "a control request already uses that id");
+    return;
+  }
+  if (!original_lesson_grant_ ||
+      base::TimeTicks::Now() >= original_lesson_grant_->expires ||
+      original_lesson_grant_->expected != params) {
+    SendResult(id, base::DictValue().Set("performed", false));
+    return;
+  }
+
+  // Consume before entering the document callback or acknowledging the wire.
+  auto dispatch = std::move(original_lesson_grant_->dispatch);
+  original_lesson_grant_.reset();
+  pending_control_replies_.insert(id);
+  std::move(dispatch).Run(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(
+          [](base::WeakPtr<AutomationSession> session, int request,
+             bool performed) {
+            if (session) {
+              base::DictValue result;
+              result.Set("performed", performed);
+              session->ReplyControl(request, std::move(result));
+            }
+          },
+          weak_factory_.GetWeakPtr(), id),
+      false));
+}
+
 void AutomationSession::ReplyPrivacySensitiveControl(
     int id,
     scoped_refptr<TabOutputCancellation> cancellation,
@@ -4284,6 +4346,7 @@ void AutomationSession::RequestClose() {
 }
 
 void AutomationSession::LeaveControlSessions() {
+  original_lesson_grant_.reset();
   if (control_registered_) {
     control_registered_ = false;
     host_->OnControlSessionClosed(this);

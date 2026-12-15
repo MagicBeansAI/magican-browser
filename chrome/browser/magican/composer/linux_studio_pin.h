@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
@@ -45,6 +46,12 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         std::string_view project,
                         std::string_view task,
                         bool show_preview);
+
+// A Workspace pin is window-local and uses the exact verified child key.
+bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
+                                 const base::UnguessableToken& workspace_key,
+                                 std::string_view project,
+                                 bool show_preview);
 
 // Dispatch only from the native Studio settings document. A current pinned
 // project is required before the worker can issue a revalidated frame.
