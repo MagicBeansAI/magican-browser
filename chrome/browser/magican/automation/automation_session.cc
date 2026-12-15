@@ -2565,6 +2565,14 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
   }
   base::DictValue result;
   result.Set("targetId", bound->target_id);
+  // Only a verified Magician process on the public Device Pipe can opt the
+  // engine into peer-wheel tracking. Agents, the supervisor channel and
+  // browser-internal endpoints must keep the peer takeover rollout hidden.
+  if (client_ == kClientMagician && peer_.verified &&
+      !peer_.supervisor_channel && peer_.internal_role == InternalRole::kNone &&
+      !edge_control_ && !observe_only_) {
+    result.Set("peerWheelTakeover", 1);
+  }
   SendResult(id, std::move(result));
 }
 
