@@ -1502,7 +1502,7 @@ void BrowserAutomationHost::OnControlSessionOpened(
 
 #if BUILDFLAG(IS_MAC)
 namespace {
-BASE_FEATURE(kMagicanAppTapePlayback, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kMagicanAppTapePlayback, base::FEATURE_ENABLED_BY_DEFAULT);
 }  // namespace
 
 void BrowserAutomationHost::HandleAppTapePlayback(AutomationSession* session,
