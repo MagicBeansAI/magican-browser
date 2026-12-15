@@ -2778,7 +2778,7 @@ void NoteAssistMenuOpen(bool open);
   }
   _lastCoachSequence = static_cast<int64_t>(*sequence);
   if (step.FindBool("dismiss").value_or(false)) {
-    _visibleCoachStep.Clear();
+    _visibleCoachStep.clear();
     [_latest removeObjectForKey:@"overlay-coach-step"];
     [self sendEvent:@"overlay-coach-step" payload:NSNull.null];
     return YES;
@@ -3544,6 +3544,12 @@ void NoteAssistMenuOpen(bool open);
             return @{@"ok" : @NO, @"error" : @"Coach step is required."};
           }
           fields.Set("step_id", base::SysNSStringToUTF8(step_id));
+        } else {
+          NSString* stage_id = base::apple::ObjCCast<NSString>(request[@"stageId"]);
+          if (!stage_id.length || stage_id.length > 128) {
+            return @{@"ok" : @NO, @"error" : @"Coach stage is required."};
+          }
+          fields.Set("stage_id", base::SysNSStringToUTF8(stage_id));
         }
         if (!_coachCardActive || _visibleCoachStep.empty() ||
             !magican::helpers::CoachActionAdmitsCurrentStep(_visibleCoachStep,

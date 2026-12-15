@@ -46,13 +46,17 @@ inline bool CoachActionAdmitsCurrentStep(const base::DictValue& current_step,
   const std::string* action_lesson = action.FindString("lesson_id");
   const std::string* action_revision = action.FindString("tab_revision");
   const std::string* action_step = action.FindString("step_id");
+  const std::string* action_stage = action.FindString("stage_id");
   const std::optional<double> action_generation =
       action.FindDouble("presentation_generation");
   return lesson && tab_revision && generation && action_lesson &&
          action_revision && action_generation &&
          *lesson == *action_lesson && *tab_revision == *action_revision &&
          *generation == *action_generation &&
-         (!action_step || (step && *step == *action_step));
+         (!action_step || (step && *step == *action_step)) &&
+         (!action_stage || (current_step.FindString("stageId") &&
+                            *current_step.FindString("stageId") ==
+                                *action_stage));
 }
 
 }  // namespace magican::helpers

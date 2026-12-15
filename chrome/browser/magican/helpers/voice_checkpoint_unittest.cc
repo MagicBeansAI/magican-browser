@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
+#include "chrome/browser/magican/helpers/tutor_coach_action.h"
 
 #include <algorithm>
 #include <optional>
@@ -40,6 +41,15 @@ TEST(TutorCoachActionTest, AdmitsOnlyTheVisibleCurrentStep) {
       visible, stop.Clone().Set("tab_revision", "rev-8")));
   EXPECT_FALSE(CoachActionAdmitsCurrentStep(
       visible, stop.Clone().Set("lesson_id", "lesson-2")));
+  visible.Set("stageId", "stage-1");
+  EXPECT_TRUE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("stage_id", "stage-1")));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("stage_id", "stage-2")));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(visible, stop));
+  visible.Remove("stageId");
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("stage_id", "stage-1")));
   EXPECT_FALSE(CoachActionAdmitsCurrentStep(base::DictValue(), stop));
 }
 

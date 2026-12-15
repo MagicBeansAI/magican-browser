@@ -100,6 +100,11 @@ source_set("assist_target") {
   deps = [ "//base" ]
 }
 
+source_set("tutor_coach_action") {
+  sources = [ "tutor_coach_action.h" ]
+  deps = [ "//base" ]
+}
+
 source_set("supervisor") {
   sources = [
     "assist_generate.cc",
@@ -121,7 +126,6 @@ source_set("supervisor") {
     "shortcut_suspension.h",
     "supervisor.h",
     "supervisor_mac.mm",
-    "tutor_coach_action.h",
     "voice_broker.cc",
     "voice_broker.h",
     "voice_checkpoint.cc",
@@ -136,6 +140,7 @@ source_set("supervisor") {
     ":assist_target",
     ":drop_speech",
     ":ipc",
+    ":tutor_coach_action",
     "//chrome/browser/magican/common",
     "//chrome/browser/magican/common:contextual_assist_target",
     "//chrome/browser/magican/common:private_run_dir",
@@ -211,6 +216,7 @@ mac_app_bundle("helper_app") {
     ":assist_target",
     ":ipc",
     ":recording_test_gate",
+    ":tutor_coach_action",
     "//chrome/app/vector_icons:vector_icons",
     "//chrome/browser/magican/host:route_process",
     "//chrome/browser/magican/os",
@@ -295,6 +301,7 @@ source_set("unit_tests") {
     ":ipc",
     ":recording_test_gate",
     ":supervisor",
+    ":tutor_coach_action",
     "//base/test:test_support",
     "//chrome/browser/magican/host:token_files",
     "//chrome/common:magican_ui_origin",
