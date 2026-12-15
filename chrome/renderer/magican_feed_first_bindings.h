@@ -85,6 +85,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void BrowseWelcomeTab(gin::Arguments* arguments);
   void ReturnToWelcomeStage(gin::Arguments* arguments);
   void ResolveBoolean(v8::Global<v8::Promise::Resolver> resolver, bool accepted);
+  void ReadWelcomeCompletion(gin::Arguments* arguments);
   void QueueRead(gin::Arguments* arguments);
   void QueueEnqueue(gin::Arguments* arguments);
   void QueueInspect(gin::Arguments* arguments);
@@ -92,8 +93,8 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void QueueBind(gin::Arguments* arguments);
   void QueueRefreshSource(gin::Arguments* arguments);
   void QueueClaim(gin::Arguments* arguments);
-  void QueueClaimDone(v8::Global<v8::Promise::Resolver> resolver,
-                      const std::string& claim_json);
+  void ResolveJson(v8::Global<v8::Promise::Resolver> resolver,
+                   const std::string& json);
   void QueueFinish(gin::Arguments* arguments);
 
   void ContextChanged() override;

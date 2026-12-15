@@ -10,10 +10,13 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/time/time.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 
 namespace magican::startup {
 
@@ -41,6 +44,19 @@ std::optional<int> PostPackagedClaim(const CustodyOwner& owner,
                                      CustodyTicket ticket,
                                      std::string body,
                                      bool feed_first_header);
+
+inline constexpr std::string_view kWelcomeProfileCompletionPath =
+    "/api/magician/v2/startup/welcome-completion";
+
+// Blocking, direct loopback only. The supplied proof must match the profile's
+// current custody credential. The caller also rechecks the live grant before
+// publishing the result in its document.
+std::optional<credential::InboundHttp> FetchWelcomeProfile(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const StartupSession::WelcomeProfileProof& proof,
+    std::string_view path,
+    std::optional<std::string> body);
 
 }  // namespace magican::startup
 

@@ -135,4 +135,8 @@ interface MagicanFeedFirst {
 
   // Draft only, using the current packaged chat document's committed URL.
   OpenFloorLinkDraft() => (bool accepted);
+
+  // Only the current native profile may read its Welcome completion anchor.
+  // No scope, URL, credentials or profile identity crosses this interface.
+  ReadWelcomeCompletion() => (string completion_json);
 };

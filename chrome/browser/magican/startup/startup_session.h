@@ -173,6 +173,20 @@ class StartupSession {
   // grant's bearer tag or accepting the tag of an unfinished exchange.
   bool MatchesSessionBearerTag(uintptr_t profile_key,
                                const std::array<uint8_t, 32>& tag) const;
+  // Native-only peer identity for Welcome Finish, reconciliation and the
+  // returning profile's completion anchor.
+  struct WelcomeProfileProof {
+    std::string profile_nonce;
+    std::string process_nonce;
+    uint64_t browser_epoch;
+    uint64_t route_revision;
+    base::Time expiry;
+    std::array<uint8_t, 32> bearer_tag;
+    bool operator==(const WelcomeProfileProof&) const = default;
+  };
+  std::optional<WelcomeProfileProof> GetWelcomeProfileProof(
+      uintptr_t profile_key) const;
+
   bool ConfirmRevocation(uintptr_t profile_key);
   bool ReplaceServer(uintptr_t profile_key);
 
