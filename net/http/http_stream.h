@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include "base/byte_size.h"
+#include "base/memory/scoped_refptr.h"
 #include "net/base/completion_once_callback.h"
 #include "net/base/connection_migration_information.h"
 #include "net/base/idempotency.h"
@@ -33,6 +34,7 @@
 namespace net {
 
 struct AlternativeService;
+class ExactNavigationDispatchPermit;
 class HttpNetworkSession;
 class HttpRequestHeaders;
 struct HttpRequestInfo;
@@ -61,6 +63,13 @@ class NET_EXPORT_PRIVATE HttpStream {
   // value till final response headers are received; after that point, the
   // HttpStream will not access |*request_info| and it may be deleted.
   virtual void RegisterRequest(const HttpRequestInfo* request_info) = 0;
+
+  // Only HTTP/1.1 supports guarding the actual first socket write. Other
+  // streams must refuse this request before initializing or sending it.
+  virtual bool SetExactNavigationDispatchPermit(
+      const scoped_refptr<ExactNavigationDispatchPermit>& permit) {
+    return false;
+  }
 
   // Initializes the stream.  Must be called before calling SendRequest().
   // If |can_send_early| is true, this stream may send data early without

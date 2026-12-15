@@ -27,6 +27,7 @@
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "mojo/public/cpp/bindings/shared_remote.h"
 #include "mojo/public/cpp/system/data_pipe.h"
 #include "mojo/public/cpp/system/simple_watcher.h"
 #include "net/base/load_states.h"
@@ -61,6 +62,7 @@
 #include "services/network/public/mojom/trust_token_access_observer.mojom.h"
 #include "services/network/public/mojom/trust_tokens.mojom-shared.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
+#include "services/network/public/mojom/url_request.mojom-forward.h"
 #include "services/network/public/mojom/url_response_head.mojom-forward.h"
 #include "services/network/resource_scheduler/resource_scheduler.h"
 #include "services/network/resource_scheduler/resource_scheduler_client.h"
@@ -351,6 +353,12 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
       net::CompletionOnceCallback callback,
       net::Error pna_result);
 
+  int RequestExactNavigationPermit(const net::TransportInfo& info,
+                                   net::CompletionOnceCallback callback);
+  void OnExactNavigationPermit(const net::TransportInfo& info,
+                               net::CompletionOnceCallback callback,
+                               int64_t deadline_ms);
+
   // A continuation of `OnConnected` to handle an ACCEPT_CH frame, if present.
   int ProcessAcceptCHFrameOnConnected(const net::TransportInfo& info,
                                       net::CompletionOnceCallback callback);
@@ -505,6 +513,9 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   // to the value from the URLLoaderFactory.
   const mojom::ClientSecurityStatePtr client_security_state_;
   const bool do_not_prompt_for_login_;
+  mojo::SharedRemote<mojom::ExactNavigationDispatchObserver>
+      exact_navigation_observer_;
+  bool exact_navigation_permit_requested_ = false;
   std::unique_ptr<net::URLRequest> url_request_;
   mojo::Receiver<mojom::URLLoader> receiver_;
   mojo::Receiver<mojom::AuthChallengeResponder>

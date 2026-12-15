@@ -70,6 +70,14 @@ bool StructTraits<network::mojom::TrustedUrlRequestParamsDataView,
   if (!data.ReadEnabledClientHints(&out->enabled_client_hints)) {
     return false;
   }
+  out->requires_exact_navigation_dispatch =
+      data.requires_exact_navigation_dispatch();
+  out->exact_navigation_dispatch = data.TakeExactNavigationDispatch<
+      mojo::PendingRemote<network::mojom::ExactNavigationDispatchObserver>>();
+  // Retain the required flag even if a serialization or cloning step lost
+  // the capability. The URLLoader must then refuse the request.
+  out->requires_exact_navigation_dispatch |=
+      static_cast<bool>(out->exact_navigation_dispatch);
   out->cookie_observer = data.TakeCookieObserver<
       mojo::PendingRemote<network::mojom::CookieAccessObserver>>();
   out->trust_token_observer = data.TakeTrustTokenObserver<

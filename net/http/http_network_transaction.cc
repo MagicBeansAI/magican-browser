@@ -437,9 +437,10 @@ int HttpNetworkTransaction::Start(const HttpRequestInfo* request_info,
   request_reporting_upload_depth_ = request_->reporting_upload_depth;
 #endif  // BUILDFLAG(ENABLE_REPORTING)
 
-  if (request_->idempotency == IDEMPOTENT ||
-      (request_->idempotency == DEFAULT_IDEMPOTENCY &&
-       HttpUtil::IsMethodSafe(request_info->method))) {
+  if (!request_->exact_navigation_dispatch &&
+      (request_->idempotency == IDEMPOTENT ||
+       (request_->idempotency == DEFAULT_IDEMPOTENCY &&
+        HttpUtil::IsMethodSafe(request_info->method)))) {
     can_send_early_data_ = true;
   }
 
@@ -1305,6 +1306,15 @@ int HttpNetworkTransaction::DoConnectedCallbackComplete(int result) {
 
     // Stop the state machine here if the call failed.
     return result;
+  }
+
+  if (auto permit = request_->exact_navigation_dispatch) {
+    if (!proxy_info_.is_direct() || !request_->is_main_frame_navigation ||
+        request_->method != "GET" || request_->upload_data_stream ||
+        !stream_->SetExactNavigationDispatchPermit(permit)) {
+      permit->Retire();
+      return ERR_BLOCKED_BY_CLIENT;
+    }
   }
 
   next_state_ = STATE_INIT_STREAM;

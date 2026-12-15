@@ -70,6 +70,7 @@
 #include "net/filter/filter_source_stream.h"
 #include "net/http/http_connection_info.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_request_info.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_util.h"
 #include "net/http/structured_headers.h"
@@ -119,6 +120,7 @@
 #include "services/network/public/mojom/network_context_client.mojom.h"
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "services/network/public/mojom/url_loader_network_service_observer.mojom-data-view.h"
+#include "services/network/public/mojom/url_request.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "services/network/resource_scheduler/resource_scheduler_client.h"
 #include "services/network/sec_header_helpers.h"
@@ -469,6 +471,48 @@ URLLoader::URLLoader(
           net::handles::kInvalidNetworkHandle),
       /*is_for_websockets=*/false, request.net_log_create_info);
 
+  if (request.trusted_params &&
+      (request.trusted_params->requires_exact_navigation_dispatch ||
+       request.trusted_params->exact_navigation_dispatch)) {
+    auto& observer =
+        const_cast<ResourceRequest::TrustedParams&>(*request.trusted_params)
+            .exact_navigation_dispatch;
+    if (observer && request.url.SchemeIs("https") &&
+        request.mode == mojom::RequestMode::kNavigate &&
+        request.trusted_params->isolation_info.IsMainFrameRequest()) {
+      exact_navigation_observer_ =
+          mojo::SharedRemote<mojom::ExactNavigationDispatchObserver>(
+              std::move(observer));
+      exact_navigation_observer_.set_disconnect_handler(
+          base::BindOnce(&URLLoader::OnMojoDisconnect,
+                         weak_ptr_factory_.GetWeakPtr()),
+          base::SequencedTaskRunner::GetCurrentDefault());
+    }
+    // Carry the guard even when the peer could not be installed. In that
+    // case OnConnected refuses HTTPS, and no native permit can arm.
+    if (request.url.SchemeIs("https")) {
+      auto settlement = base::BindOnce(
+          [](mojo::SharedRemote<mojom::ExactNavigationDispatchObserver>
+                 observer,
+             bool dispatched) {
+            if (observer) {
+              observer->Settled(dispatched);
+            }
+          },
+          exact_navigation_observer_);
+      url_request_->SetExactNavigationDispatchPermit(
+          base::MakeRefCounted<net::ExactNavigationDispatchPermit>(
+              request.url, std::move(settlement)));
+    } else {
+      // Do not start a different scheme under the trusted navigation gate.
+      TaskRunner(request.priority)
+          ->PostTask(FROM_HERE, base::BindOnce(&URLLoader::NotifyCompleted,
+                                               weak_ptr_factory_.GetWeakPtr(),
+                                               net::ERR_BLOCKED_BY_CLIENT));
+      return;
+    }
+  }
+
   // If the request is to a URL that we can determine is an LNA request from
   // just the URL, then trigger the LNA prompt. We only trigger this for request
   // where GetAddressSpaceFromUrl() returns a value as those would also trigger
@@ -476,7 +520,7 @@ URLLoader::URLLoader(
   // connection.
   const mojom::ClientSecurityState* client_security_state =
       GetClientSecurityState();
-  if (client_security_state &&
+  if (!url_request_->exact_navigation_dispatch() && client_security_state &&
       client_security_state->local_network_access_request_policy ==
           mojom::LocalNetworkAccessRequestPolicy::kPermissionBlock &&
       url_loader_network_observer_) {
@@ -857,6 +901,17 @@ int URLLoader::OnConnected(net::URLRequest* url_request,
                            const net::TransportInfo& info,
                            net::CompletionOnceCallback callback) {
   DCHECK_EQ(url_request, url_request_.get());
+  if (const auto& permit = url_request_->exact_navigation_dispatch()) {
+    if (info.type != net::TransportType::kDirect ||
+        !info.endpoint.address().IsIPv4() ||
+        !info.endpoint.address().IsPubliclyRoutable() ||
+        info.endpoint.port() != url_request_->url().EffectiveIntPort() ||
+        (info.negotiated_protocol != net::NextProto::kProtoUnknown &&
+         info.negotiated_protocol != net::NextProto::kProtoHTTP11)) {
+      permit->Retire();
+      return net::ERR_BLOCKED_BY_CLIENT;
+    }
+  }
 
   // Delegate the LNA check to the interceptor.
   net::Error net_error = local_network_access_interceptor_.OnConnected(
@@ -895,7 +950,7 @@ int URLLoader::OnConnected(net::URLRequest* url_request,
   }
 
   // LNA passed synchronously. Proceed to Accept-CH handling.
-  return ProcessAcceptCHFrameOnConnected(info, std::move(callback));
+  return RequestExactNavigationPermit(info, std::move(callback));
 }
 
 void URLLoader::ProcessLocalNetworkAccessPermissionResultOnConnected(
@@ -911,9 +966,47 @@ void URLLoader::ProcessLocalNetworkAccessPermissionResultOnConnected(
 
   std::pair<net::CompletionOnceCallback, net::CompletionOnceCallback> split =
       base::SplitOnceCallback(std::move(callback));
-  int result = ProcessAcceptCHFrameOnConnected(info, std::move(split.first));
+  int result = RequestExactNavigationPermit(info, std::move(split.first));
   if (result != net::ERR_IO_PENDING) {
     std::move(split.second).Run(result);
+  }
+}
+
+int URLLoader::RequestExactNavigationPermit(
+    const net::TransportInfo& info,
+    net::CompletionOnceCallback callback) {
+  const auto& permit = url_request_->exact_navigation_dispatch();
+  if (!permit) {
+    return ProcessAcceptCHFrameOnConnected(info, std::move(callback));
+  }
+  if (!exact_navigation_observer_ || exact_navigation_permit_requested_) {
+    permit->Retire();
+    return net::ERR_BLOCKED_BY_CLIENT;
+  }
+  exact_navigation_permit_requested_ = true;
+  exact_navigation_observer_->RequestPermit(
+      url_request_->url(), info.endpoint,
+      base::BindOnce(&URLLoader::OnExactNavigationPermit,
+                     weak_ptr_factory_.GetWeakPtr(), info,
+                     std::move(callback)));
+  return net::ERR_IO_PENDING;
+}
+
+void URLLoader::OnExactNavigationPermit(const net::TransportInfo& info,
+                                        net::CompletionOnceCallback callback,
+                                        int64_t deadline_ms) {
+  const auto& permit = url_request_->exact_navigation_dispatch();
+  if (deadline_ms <= 0 ||
+      !permit->Arm(info.endpoint,
+                   base::Time::FromMillisecondsSinceUnixEpoch(deadline_ms))) {
+    permit->Retire();
+    std::move(callback).Run(net::ERR_BLOCKED_BY_CLIENT);
+    return;
+  }
+  auto [resume, immediate] = base::SplitOnceCallback(std::move(callback));
+  const int result = ProcessAcceptCHFrameOnConnected(info, std::move(resume));
+  if (result != net::ERR_IO_PENDING) {
+    std::move(immediate).Run(result);
   }
 }
 

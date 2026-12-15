@@ -8,9 +8,14 @@
 #include <optional>
 #include <string>
 
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/lock.h"
+#include "base/thread_annotations.h"
+#include "base/time/time.h"
 #include "net/base/idempotency.h"
+#include "net/base/ip_endpoint.h"
 #include "net/base/net_export.h"
 #include "net/base/network_anonymization_key.h"
 #include "net/base/network_handle.h"
@@ -30,6 +35,33 @@
 namespace net {
 
 class UploadDataStream;
+
+// One browser-owned HTTPS navigation. The connection may be staged while the
+// browser obtains authority. Arm binds the permit to the already selected
+// peer. Only the first HTTP/1.1 header write can consume it.
+class NET_EXPORT ExactNavigationDispatchPermit
+    : public base::RefCountedThreadSafe<ExactNavigationDispatchPermit> {
+ public:
+  // The caller binds settlement to its owning sequence. Its invocation must
+  // not synchronously call into the URLRequest or stream.
+  ExactNavigationDispatchPermit(GURL url,
+                                base::OnceCallback<void(bool)> settlement);
+
+  bool Arm(const IPEndPoint& destination, base::Time deadline);
+  base::OnceClosure Claim(const GURL& url, const IPEndPoint& peer);
+  void Retire();
+
+ private:
+  friend class base::RefCountedThreadSafe<ExactNavigationDispatchPermit>;
+  ~ExactNavigationDispatchPermit();
+
+  const GURL url_;
+  base::Lock lock_;
+  base::OnceCallback<void(bool)> settlement_ GUARDED_BY(lock_);
+  std::optional<IPEndPoint> destination_ GUARDED_BY(lock_);
+  base::Time deadline_ GUARDED_BY(lock_);
+  base::TimeTicks monotonic_deadline_ GUARDED_BY(lock_);
+};
 
 struct NET_EXPORT HttpRequestInfo {
   HttpRequestInfo();
@@ -123,6 +155,9 @@ struct NET_EXPORT HttpRequestInfo {
   // happen multiple times. It is only safe to enable the 0-RTT if it is known
   // that the request is idempotent.
   Idempotency idempotency = DEFAULT_IDEMPOTENCY;
+
+  // Only trusted native callers can supply a pre-header-write permit.
+  scoped_refptr<ExactNavigationDispatchPermit> exact_navigation_dispatch;
 
   // Used to get a shared dictionary for the request. This may be null if the
   // request does not use a shared dictionary.
