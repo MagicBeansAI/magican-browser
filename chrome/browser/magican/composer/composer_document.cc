@@ -2313,6 +2313,12 @@ void ComposerDocument::MintOriginalLessonGrant(
                              .Set("kind", "reveal_control")
                              .Set("role", action.role)
                              .Set("name", action.name));
+  if (coach.execution) {
+    expected.Set("lessonExecution",
+                 base::DictValue()
+                     .Set("executionId", coach.execution->execution_id)
+                     .Set("lane", coach.execution->lane));
+  }
   auto approval =
       base::JSONReader::ReadDict(approval_json, base::JSON_PARSE_RFC);
   if (!approval || *approval != expected ||
@@ -2325,6 +2331,7 @@ void ComposerDocument::MintOriginalLessonGrant(
       std::move(expected),
       base::BindOnce(
           [](base::WeakPtr<ComposerDocument> document, uint64_t generation,
+             std::optional<automation::OriginalLessonExecution> execution,
              base::OnceCallback<void(bool)> performed) {
             if (!document ||
                 document->tutor_page_coach_generation_ != generation) {
@@ -2338,9 +2345,39 @@ void ComposerDocument::MintOriginalLessonGrant(
               return;
             }
             const auto& coach = *document->tutor_page_coach_;
-            shell::RevealTutorCoachControl(*current->GetPrimaryMainFrame(),
-                                           *coach.authored_action, coach.page,
-                                           std::move(performed));
+            base::ScopedClosureRunner lease;
+            if (execution) {
+              auto* host = automation::GetBrowserAutomationHost();
+              if (host) {
+                lease = host->BindOriginalLessonExecution(
+                    *current->GetPrimaryMainFrame(), *execution,
+                    coach.step.lesson_id, coach.step.tab_revision);
+              }
+              if (!lease || !document ||
+                  document->tutor_page_coach_generation_ != generation) {
+                std::move(performed).Run(false);
+                return;
+              }
+              // Publishing Wheel can notify UI observers. Re-read the exact
+              // document instead of keeping the earlier WebContents pointer.
+              current = document->TutorPageCoachSource(
+                  /*require_window_authority=*/true);
+              if (!current) {
+                std::move(performed).Run(false);
+                return;
+              }
+            }
+            const auto& admitted = *document->tutor_page_coach_;
+            shell::RevealTutorCoachControl(
+                *current->GetPrimaryMainFrame(), *admitted.authored_action,
+                admitted.page,
+                base::BindOnce(
+                    [](base::ScopedClosureRunner lease,
+                       base::OnceCallback<void(bool)> done, bool success) {
+                      lease.RunAndReset();
+                      std::move(done).Run(success);
+                    },
+                    std::move(lease), std::move(performed)));
           },
           weak_factory_.GetWeakPtr(), tutor_page_coach_generation_));
   std::move(reply).Run(std::move(grant));

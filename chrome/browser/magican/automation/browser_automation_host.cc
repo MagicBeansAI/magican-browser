@@ -1202,6 +1202,24 @@ void BrowserAutomationHost::SetLessonTapeScope(
       producer_tab, execution_id, lesson_id, tab_revision});
 }
 
+base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
+    content::RenderFrameHost& original,
+    const OriginalLessonExecution& execution,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&original);
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!wheel_controller_ || !tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != &original || !original.IsActive() ||
+      IsTabPrivate(*tab)) {
+    return {};
+  }
+  return wheel_controller_->BindOriginalLessonExecution(
+      wheel::LessonTapeScope{*tab, execution.execution_id, lesson_id,
+                             tab_revision},
+      execution.lane);
+}
+
 bool BrowserAutomationHost::RecordLessonClick(
     const wheel::LessonTapeScope& scope,
     const std::string& lane,

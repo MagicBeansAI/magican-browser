@@ -16,6 +16,7 @@
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -270,6 +271,11 @@ class BrowserAutomationHost : public AutomationHost,
                             const PeerGrant& grant);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
+  base::ScopedClosureRunner BindOriginalLessonExecution(
+      content::RenderFrameHost& original,
+      const OriginalLessonExecution& execution,
+      const std::string& lesson_id,
+      const std::string& tab_revision);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }

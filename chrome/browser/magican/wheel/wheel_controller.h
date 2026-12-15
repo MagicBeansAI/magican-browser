@@ -14,11 +14,13 @@
 #include <string_view>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ref.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -113,6 +115,11 @@ class WheelController final : public WheelStateProvider,
       const std::string& lane,
       const std::string& request_id)>;
   void SetLessonTapeScope(std::optional<LessonTapeScope> scope);
+  // A typed original-page step only borrows Wheel/Tape after this exact
+  // execution has an exclusive bound tab. The caller owns the short lease.
+  base::ScopedClosureRunner BindOriginalLessonExecution(
+      LessonTapeScope scope,
+      const std::string& lane);
   std::optional<std::string> LaneForExecution(
       std::string_view execution_id) const;
   void SetLessonClickCallback(LessonClickCallback callback);
@@ -200,6 +207,9 @@ class WheelController final : public WheelStateProvider,
   void RefreshLane(const std::string& lane, bool invalidate_revision = false);
   void RefreshTab(automation::TabKey tab, bool invalidate_revision = false);
   void NotifyUpdates();
+  void UpdateLessonTapeScope(std::optional<LessonTapeScope> scope);
+  void ClearLessonTapeScope();
+  void EndOriginalLessonExecution(base::UnguessableToken token);
 
   const raw_ref<automation::LaneRegistry> registry_;
   const SendControl send_control_;
@@ -212,6 +222,9 @@ class WheelController final : public WheelStateProvider,
   uint64_t run_epoch_ = 0;
   uint64_t revision_ = 0;
   std::optional<LessonTapeScope> lesson_scope_;
+  base::UnguessableToken original_lesson_token_;
+  std::string original_lesson_lane_;
+  base::OneShotTimer original_lesson_timeout_;
   LessonClickCallback lesson_click_callback_;
   base::TimeTicks last_lesson_click_at_;
   base::WeakPtrFactory<WheelController> weak_factory_{this};

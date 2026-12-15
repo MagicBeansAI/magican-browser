@@ -24,6 +24,7 @@ using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
 constexpr auto kLessonClickInterval = base::Milliseconds(250);
+constexpr auto kOriginalLessonTimeout = base::Seconds(2);
 constexpr uint8_t kMaxPeerTakeoverRetries = 3;
 
 bool IsActiveExecution(LaneRunStatus status) {
@@ -105,7 +106,7 @@ void WheelController::TabDocumentChanged(TabKey tab, bool replaced_contents) {
     ++it->second->document_generation;
   }
   if (lesson_scope_ && lesson_scope_->tab == tab) {
-    lesson_scope_.reset();
+    ClearLessonTapeScope();
   }
   if (replaced_contents) {
     ClearHandoffForTab(tab);
@@ -120,7 +121,7 @@ void WheelController::TabClosed(TabKey tab) {
     return;
   }
   if (lesson_scope_ && lesson_scope_->tab == tab) {
-    lesson_scope_.reset();
+    ClearLessonTapeScope();
   }
   it->second->available = false;
   InvalidateResumeForTab(tab);
@@ -131,7 +132,7 @@ void WheelController::TabClosed(TabKey tab) {
 }
 
 void WheelController::ClearTabs() {
-  lesson_scope_.reset();
+  ClearLessonTapeScope();
   for (auto& [lane, run] : runs_) {
     run.RetireExecution();
     run.terminal = true;
@@ -376,6 +377,11 @@ bool WheelController::OnPeerGrantReleaseAcknowledged(
 
 void WheelController::OnControlConnectionChanged(bool connected) {
   if (!connected) {
+    if (!original_lesson_token_.is_empty()) {
+      const auto tab = lesson_scope_->tab;
+      ClearLessonTapeScope();
+      RefreshTab(tab);
+    }
     for (auto& [lane, run] : runs_) {
       if (run.resume) {
         InvalidateResume(run);
@@ -442,6 +448,63 @@ bool WheelController::HasUserHold(TabKey tab) const {
 
 void WheelController::SetLessonTapeScope(
     std::optional<LessonTapeScope> scope) {
+  if (original_lesson_token_.is_empty()) {
+    UpdateLessonTapeScope(std::move(scope));
+  }
+}
+
+base::ScopedClosureRunner WheelController::BindOriginalLessonExecution(
+    LessonTapeScope scope,
+    const std::string& lane) {
+  const auto current = [&] {
+    const auto run = runs_.find(lane);
+    return registry_->RunIsOpen(lane) &&
+           registry_->BoundTab(lane) == scope.tab &&
+           registry_->OwnedTabs(lane).size() == 1 && run != runs_.end() &&
+           run->second.execution_id == scope.execution_id &&
+           TapeCaptureRevision(scope.tab, scope.execution_id).has_value();
+  };
+  if (lesson_scope_ || scope.lesson_id.empty() || scope.tab_revision.empty() ||
+      !current()) {
+    return {};
+  }
+  const auto token = base::UnguessableToken::Create();
+  const auto weak = weak_factory_.GetWeakPtr();
+  const auto finish = [&] {
+    return base::BindOnce(&WheelController::EndOriginalLessonExecution, weak,
+                          token);
+  };
+  original_lesson_token_ = token;
+  original_lesson_lane_ = lane;
+  original_lesson_timeout_.Start(FROM_HERE, kOriginalLessonTimeout, finish());
+  UpdateLessonTapeScope(scope);
+  if (!weak || original_lesson_token_ != token || !current()) {
+    finish().Run();
+    return {};
+  }
+  return base::ScopedClosureRunner(finish());
+}
+
+void WheelController::EndOriginalLessonExecution(base::UnguessableToken token) {
+  if (original_lesson_token_ != token) {
+    return;
+  }
+  const auto tab = lesson_scope_->tab;
+  ClearLessonTapeScope();
+  RefreshTab(tab);
+  NotifyUpdates();
+}
+
+void WheelController::ClearLessonTapeScope() {
+  lesson_scope_.reset();
+  original_lesson_token_ = {};
+  original_lesson_lane_.clear();
+  original_lesson_timeout_.Stop();
+  last_lesson_click_at_ = base::TimeTicks();
+}
+
+void WheelController::UpdateLessonTapeScope(
+    std::optional<LessonTapeScope> scope) {
   if (scope) {
     const auto it = tabs_.find(scope->tab);
     if (scope->tab == 0 || it == tabs_.end()) {
@@ -491,7 +554,10 @@ void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
   }
   const auto lane = registry_->LaneOf(tab);
   if (!lane || !registry_->RunIsOpen(*lane) ||
-      !registry_->IsOwned(*lane, tab)) {
+      !registry_->IsOwned(*lane, tab) ||
+      (!original_lesson_token_.is_empty() &&
+       (*lane != original_lesson_lane_ || registry_->BoundTab(*lane) != tab ||
+        registry_->OwnedTabs(*lane).size() != 1))) {
     return;
   }
   const auto run = runs_.find(*lane);
@@ -616,6 +682,10 @@ void WheelController::OnLaneStatusChanged(
   }
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
+  if (run.terminal && original_lesson_lane_ == status.lane &&
+      !original_lesson_token_.is_empty()) {
+    ClearLessonTapeScope();
+  }
   if (status.peer_grant && run.released_peer_grant &&
       *status.peer_grant != *run.released_peer_grant) {
     run.released_peer_grant.reset();
@@ -669,6 +739,9 @@ void WheelController::OnLaneRevoked(const std::string& lane) {
 }
 
 void WheelController::OnLaneRunOpened(const std::string& lane) {
+  if (original_lesson_lane_ == lane && !original_lesson_token_.is_empty()) {
+    ClearLessonTapeScope();
+  }
   Run& run = runs_[lane];
   run.RetireExecution();
   // Regrant opens a new browser run. The daemon may reuse its execution ID.
@@ -681,8 +754,9 @@ void WheelController::OnLaneRunEnded(const std::string& lane) {
   if (auto it = runs_.find(lane); it != runs_.end()) {
     it->second.RetireExecution();
   }
-  if (lesson_scope_ && registry_->LaneOf(lesson_scope_->tab) == lane) {
-    lesson_scope_.reset();
+  if (lesson_scope_ && (original_lesson_lane_ == lane ||
+                        registry_->LaneOf(lesson_scope_->tab) == lane)) {
+    ClearLessonTapeScope();
   }
   RefreshLane(lane);
 }
@@ -700,6 +774,13 @@ void WheelController::OnTabControlChanged(TabKey tab) {
 
 void WheelController::OnTabLaneChanged(TabKey tab,
                                        const std::optional<std::string>& lane) {
+  if (!original_lesson_token_.is_empty() &&
+      ((lesson_scope_->tab == tab && lane != original_lesson_lane_) ||
+       (lesson_scope_->tab != tab && lane == original_lesson_lane_))) {
+    const auto lesson_tab = lesson_scope_->tab;
+    ClearLessonTapeScope();
+    RefreshTab(lesson_tab);
+  }
   if (!lane) {
     InvalidateResumeForTab(tab);
     ClearHandoffForTab(tab);

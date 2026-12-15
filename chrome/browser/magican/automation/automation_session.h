@@ -43,8 +43,13 @@ namespace magican::automation {
 class AutomationSession;
 enum class BrowserLevelAction;
 using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
+struct OriginalLessonExecution {
+  std::string execution_id;
+  std::string lane;
+};
 using OriginalLessonDispatch =
-    base::OnceCallback<void(base::OnceCallback<void(bool)>)>;
+    base::OnceCallback<void(std::optional<OriginalLessonExecution>,
+                            base::OnceCallback<void(bool)>)>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {

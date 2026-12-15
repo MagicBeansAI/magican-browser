@@ -695,6 +695,33 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
   EXPECT_EQ(4u, clicks.size());
 }
 
+TEST_F(WheelControllerTest, OriginalLessonStopsIfTheBoundDocumentRetires) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  controller_.TabAvailable(kOtherTab);
+  ASSERT_TRUE(registry_.Bind(kLane, kTab));
+  Push("execution", LaneRunStatus::kRunning);
+  EXPECT_FALSE(controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "foreign", "lesson", "rev-1"}, kLane));
+  auto first = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-1"}, kLane);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(Read(kTab).tutor);
+  controller_.SetLessonTapeScope(std::nullopt);
+  EXPECT_TRUE(Read(kTab).tutor);
+  controller_.TabDocumentChanged(kTab);
+  EXPECT_FALSE(Read(kTab).tutor);
+  auto next = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-2"}, kLane);
+  ASSERT_TRUE(next);
+  first.RunAndReset();
+  EXPECT_TRUE(Read(kTab).tutor);
+  ASSERT_TRUE(registry_.Own(kLane, kOtherTab));
+  EXPECT_FALSE(Read(kTab).tutor);
+  EXPECT_FALSE(controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-2"}, kLane));
+}
+
 TEST_F(WheelControllerTest, NamesOnlyTheAdmittedLessonDriverTutor) {
   OpenLane();
   EXPECT_FALSE(Read(kTab).tutor);

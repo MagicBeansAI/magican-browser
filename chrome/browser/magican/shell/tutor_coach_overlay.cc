@@ -330,6 +330,17 @@ std::optional<TutorPageCoach> ReadTutorPageCoach(std::string_view json,
       cue.authored_action = TutorControlToReveal{*role, *name};
     }
   }
+  if (const auto* supplied = value->Find("lesson_execution")) {
+    const auto* execution = supplied->GetIfDict();
+    const auto* id = execution ? execution->FindString("executionId") : nullptr;
+    const auto* lane = execution ? execution->FindString("lane") : nullptr;
+    if (!execution || execution->size() != 2 || !id || id->empty() ||
+        id->size() > 256 || !lane || lane->empty() || lane->size() > 128 ||
+        !cue.lesson_revision || !cue.presentation_generation) {
+      return std::nullopt;
+    }
+    cue.execution.emplace(*id, *lane);
+  }
   const int index = value->FindInt("step_index").value_or(0);
   const int count = value->FindInt("step_count").value_or(0);
   if (!cue.page.is_valid() || !cue.page.SchemeIsHTTPOrHTTPS() ||
