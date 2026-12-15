@@ -266,19 +266,18 @@ std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
       context.QuerySelectorAll("[itemprop='priceCurrency']");
   const auto payees = context.QuerySelectorAll("[itemprop='seller']");
   const auto payable_ids = context.QuerySelectorAll("[itemprop='orderNumber']");
+  const auto belongs_to_order = [&context](const blink::WebElement& element) {
+    const auto order = FindPaymentOrderContext(element);
+    return !order.IsNull() &&
+           order.GetDomNodeId() == context.GetDomNodeId();
+  };
   if (prices.size() != 1 || currencies.size() != 1 || payees.size() != 1 ||
       payable_ids.size() != 1 || !IsRenderedPaymentTerm(prices[0]) ||
       !IsRenderedPaymentTerm(currencies[0]) ||
       !IsRenderedPaymentTerm(payees[0]) ||
       !IsRenderedPaymentTerm(payable_ids[0]) ||
-      FindPaymentOrderContext(prices[0]).GetDomNodeId() !=
-          context.GetDomNodeId() ||
-      FindPaymentOrderContext(currencies[0]).GetDomNodeId() !=
-          context.GetDomNodeId() ||
-      FindPaymentOrderContext(payees[0]).GetDomNodeId() !=
-          context.GetDomNodeId() ||
-      FindPaymentOrderContext(payable_ids[0]).GetDomNodeId() !=
-          context.GetDomNodeId()) {
+      !belongs_to_order(prices[0]) || !belongs_to_order(currencies[0]) ||
+      !belongs_to_order(payees[0]) || !belongs_to_order(payable_ids[0])) {
     return std::nullopt;
   }
 

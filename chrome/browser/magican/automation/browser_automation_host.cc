@@ -888,7 +888,7 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
   }
   if (const auto blocked = page_payment_blocked_tabs_.find(*bound);
       blocked != page_payment_blocked_tabs_.end()) {
-    if (base::TimeTicks::Now() < blocked->second) {
+    if (base::TimeTicks::Now() < blocked->second.expiry) {
       std::move(reply).Run(base::unexpected(Error::kUnavailable));
       return;
     }
@@ -911,12 +911,14 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
     return;
   }
-  page_payment_blocked_tabs_[*bound] =
-      base::TimeTicks::Now() + base::Minutes(5);
+  page_payment_blocked_tabs_[*bound] = PagePaymentBlock{
+      .payment_ref = payment_ref,
+      .expiry = base::TimeTicks::Now() + base::Minutes(5),
+  };
   auto& remote =
       NativeControlDocument::GetOrCreateForCurrentDocument(frame)->remote();
   if (!remote.is_connected()) {
-    page_payment_blocked_tabs_.erase(*bound);
+    ClearPagePaymentBlockIfOwned(*bound, payment_ref);
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
     return;
   }
@@ -942,7 +944,14 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                     frame ? content::WebContents::FromRenderFrameHost(frame)
                           : nullptr;
                 const GURL ui_origin = chrome::GetMagicanUiOrigin();
-                if (!host || !frame || !contents || !target || !terms ||
+                if (!host) {
+                  std::move(reply).Run(base::unexpected(Error::kTargetChanged));
+                  return;
+                }
+                const auto block = host->page_payment_blocked_tabs_.find(tab);
+                if (block == host->page_payment_blocked_tabs_.end() ||
+                    block->second.payment_ref != payment_ref || !frame ||
+                    !contents || !target || !terms ||
                     !status || status->status != LaneRunStatus::kRunning ||
                     status->execution_id != execution_id ||
                     host->registry_.BoundTab(lane) != tab ||
@@ -966,7 +975,7 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                     terms->action_name.empty() ||
                     terms->action_name.size() > 160) {
                   if (host) {
-                    host->page_payment_blocked_tabs_.erase(tab);
+                    host->ClearPagePaymentBlockIfOwned(tab, payment_ref);
                   }
                   std::move(reply).Run(base::unexpected(Error::kTargetChanged));
                   return;
@@ -986,7 +995,7 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                       return base::TimeTicks::Now() >= item.second.expiry;
                     });
                 if (host->prepared_page_payments_.size() >= 32) {
-                  host->page_payment_blocked_tabs_.erase(tab);
+                  host->ClearPagePaymentBlockIfOwned(tab, payment_ref);
                   std::move(reply).Run(base::unexpected(Error::kUnavailable));
                   return;
                 }
@@ -1012,7 +1021,10 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                         .terms = std::move(terms),
                     });
                 host->page_payment_blocked_tabs_[tab] =
-                    base::TimeTicks::Now() + base::Minutes(5);
+                    PagePaymentBlock{
+                        .payment_ref = payment_ref,
+                        .expiry = base::TimeTicks::Now() + base::Minutes(5),
+                    };
                 base::DictValue response;
                 response.Set("lane", lane);
                 response.Set("executionId", execution_id);
@@ -1046,6 +1058,12 @@ void BrowserAutomationHost::CommitPagePayment(
   }
   PreparedPagePayment payment = std::move(prepared->second);
   prepared_page_payments_.erase(prepared);
+  const auto block = page_payment_blocked_tabs_.find(payment.tab);
+  if (block == page_payment_blocked_tabs_.end() ||
+      block->second.payment_ref != payment_ref) {
+    std::move(reply).Run(std::string("changed"));
+    return;
+  }
   const auto* status = registry_.observers().GetStatus(lane);
   auto* frame = payment.document.AsRenderFrameHostIfValid();
   auto* contents =
@@ -1071,24 +1089,27 @@ void BrowserAutomationHost::CommitPagePayment(
       magican::NoAiTab(contents) ||
       NativeInputTargetError(lane, payment.tab, frame).has_value() ||
       !PinNativeWheelInput(lane, payment.tab, *frame)) {
-    page_payment_blocked_tabs_.erase(payment.tab);
+    ClearPagePaymentBlockIfOwned(payment.tab, payment_ref);
     std::move(reply).Run(std::string("changed"));
     return;
   }
   const int64_t now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
   if (permit_expires_at_ms <= now_ms || permit_expires_at_ms - now_ms > 2000) {
-    page_payment_blocked_tabs_.erase(payment.tab);
+    ClearPagePaymentBlockIfOwned(payment.tab, payment_ref);
     std::move(reply).Run(std::string("changed"));
     return;
   }
   const base::TimeTicks click_deadline =
       base::TimeTicks::Now() +
       base::Milliseconds(permit_expires_at_ms - now_ms);
-  page_payment_blocked_tabs_[payment.tab] = base::TimeTicks::Max();
+  page_payment_blocked_tabs_[payment.tab] = PagePaymentBlock{
+      .payment_ref = payment_ref,
+      .expiry = base::TimeTicks::Max(),
+  };
   auto& remote =
       NativeControlDocument::GetOrCreateForCurrentDocument(frame)->remote();
   if (!remote.is_connected()) {
-    page_payment_blocked_tabs_.erase(payment.tab);
+    ClearPagePaymentBlockIfOwned(payment.tab, payment_ref);
     std::move(reply).Run(std::string("changed"));
     return;
   }
@@ -1097,6 +1118,7 @@ void BrowserAutomationHost::CommitPagePayment(
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(base::BindOnce(
               [](base::WeakPtr<BrowserAutomationHost> host, TabKey tab,
+                 std::string payment_ref,
                  PagePaymentCommitReply reply,
                  mojom::NativeControlDispatch outcome) {
                 if (!host) {
@@ -1104,7 +1126,7 @@ void BrowserAutomationHost::CommitPagePayment(
                   return;
                 }
                 if (outcome == mojom::NativeControlDispatch::kRejected) {
-                  host->page_payment_blocked_tabs_.erase(tab);
+                  host->ClearPagePaymentBlockIfOwned(tab, payment_ref);
                   std::move(reply).Run(std::string("changed"));
                   return;
                 }
@@ -1112,14 +1134,25 @@ void BrowserAutomationHost::CommitPagePayment(
                 // Treat dispatch and lost acknowledgement as site-check.
                 std::move(reply).Run(std::string("check_site"));
               },
-              weak_factory_.GetWeakPtr(), payment.tab, std::move(reply))),
+              weak_factory_.GetWeakPtr(), payment.tab, payment_ref,
+              std::move(reply))),
           mojom::NativeControlDispatch::kUnconfirmed));
 }
 
 bool BrowserAutomationHost::IsPagePaymentBlocked(TabKey tab) const {
   const auto blocked = page_payment_blocked_tabs_.find(tab);
   return blocked != page_payment_blocked_tabs_.end() &&
-         base::TimeTicks::Now() < blocked->second;
+         base::TimeTicks::Now() < blocked->second.expiry;
+}
+
+void BrowserAutomationHost::ClearPagePaymentBlockIfOwned(
+    TabKey tab,
+    std::string_view payment_ref) {
+  const auto blocked = page_payment_blocked_tabs_.find(tab);
+  if (blocked != page_payment_blocked_tabs_.end() &&
+      blocked->second.payment_ref == payment_ref) {
+    page_payment_blocked_tabs_.erase(blocked);
+  }
 }
 
 void BrowserAutomationHost::RetirePagePayment(const std::string& payment_ref) {
@@ -1130,12 +1163,7 @@ void BrowserAutomationHost::RetirePagePayment(const std::string& payment_ref) {
   }
   const TabKey tab = prepared->second.tab;
   prepared_page_payments_.erase(prepared);
-  const bool another_preparation = std::ranges::any_of(
-      prepared_page_payments_,
-      [tab](const auto& item) { return item.second.tab == tab; });
-  if (!another_preparation) {
-    page_payment_blocked_tabs_.erase(tab);
-  }
+  ClearPagePaymentBlockIfOwned(tab, payment_ref);
 }
 
 void BrowserAutomationHost::PrepareNativeControl(
