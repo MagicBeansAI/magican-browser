@@ -36,6 +36,11 @@ function getSnapshot(options) {
 const setup = Object.freeze({
   getSnapshot,
   plan: request => invoke('plan', request),
+  updatePlanPiece: request => invoke('updatePlanPiece', request),
+  // Reset is the engine's two steps: request stages a token and changes
+  // nothing; confirm with that token resets the plan.
+  requestPlanReset: request => invoke('requestPlanReset', request),
+  confirmPlanReset: request => invoke('confirmPlanReset', request),
   planSecondaryProvider: true,
   command: request => invoke('command', request),
   continueStep: request => invoke('continueStep', request),
