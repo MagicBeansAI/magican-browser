@@ -139,7 +139,8 @@ GURL StudioUrl(std::string_view project,
                std::string_view task,
                bool show_preview,
                std::string_view diff_request = {},
-               std::string_view terminal_thread = {}) {
+               std::string_view terminal_thread = {},
+               std::string_view terminal_session = {}) {
   GURL url = net::AppendQueryParameter(
       GURL(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"})),
       "project", project);
@@ -154,6 +155,10 @@ GURL StudioUrl(std::string_view project,
   }
   if (!terminal_thread.empty()) {
     url = net::AppendQueryParameter(url, "terminal", terminal_thread);
+    if (!terminal_session.empty()) {
+      url =
+          net::AppendQueryParameter(url, "terminal_session", terminal_session);
+    }
   }
   if (show_preview || !diff_request.empty() || !terminal_thread.empty()) {
     url = net::AppendQueryParameter(
@@ -541,7 +546,8 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
                                  std::string_view task,
                                  bool show_preview,
                                  std::string_view diff_request,
-                                 std::string_view terminal_thread) {
+                                 std::string_view terminal_thread,
+                                 std::string_view terminal_session) {
   const auto current = [&] {
     return startup::LinuxWorkspaceWindowSession::CurrentKey(source) ==
            workspace_key;
@@ -554,15 +560,17 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
       (!diff_request.empty() &&
        (task.empty() || show_preview || !terminal_thread.empty() ||
         !IsLinuxStudioDiffSelector(diff_request))) ||
-      (!terminal_thread.empty() && (task.empty() || show_preview ||
-                                    !IsLinuxStudioSelector(terminal_thread)))) {
+      (terminal_thread.empty() != terminal_session.empty()) ||
+      (!terminal_session.empty() &&
+       (task.empty() || show_preview || terminal_thread != "vibedev" ||
+        !IsLinuxStudioSelector(terminal_session)))) {
     return false;
   }
 
   // Reuse only a pin in the invoking window under the same child binding.
   auto* tabs = source.GetTabStripModel();
-  const GURL destination =
-      StudioUrl(project, task, show_preview, diff_request, terminal_thread);
+  const GURL destination = StudioUrl(project, task, show_preview, diff_request,
+                                     terminal_thread, terminal_session);
   base::WeakPtr<content::WebContents> target;
   for (int index = 0; index < tabs->count(); ++index) {
     auto* contents = tabs->GetWebContentsAt(index);

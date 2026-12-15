@@ -247,9 +247,13 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
         },
-        openDevStudioTerminal(project, task, thread) {
+        openDevStudioTerminal(project, task, thread, session) {
+          if (typeof session !== 'string' || session.length === 0) {
+            return Promise.resolve(false);
+          }
           return new Promise(resolve =>
-            invoke('openDevStudioTerminal', project, task ?? '', thread, resolve));
+            invoke('openDevStudioTerminal', project, task ?? '', thread,
+                   session, resolve));
         },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
@@ -1006,11 +1010,13 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     std::string project;
     std::string task;
     std::string selector;
+    std::string terminal_session;
     v8::Local<v8::Function> callback;
     const bool open_diff = method == "openDevStudioDiff";
     const bool open_terminal = method == "openDevStudioTerminal";
     if (args->GetNext(&project) && args->GetNext(&task) &&
         (!(open_diff || open_terminal) || args->GetNext(&selector)) &&
+        (!open_terminal || args->GetNext(&terminal_session)) &&
         args->GetNext(&callback)) {
       auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&ComposerBindings::ResolveAccept,
@@ -1020,7 +1026,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       if (open_diff) {
         host_->OpenDevStudioDiff(project, task, selector, std::move(reply));
       } else if (open_terminal) {
-        host_->OpenDevStudioTerminal(project, task, selector, std::move(reply));
+        host_->OpenDevStudioTerminal(
+            project, task, selector,
+            terminal_session.empty()
+                ? std::nullopt
+                : std::make_optional(std::move(terminal_session)),
+            std::move(reply));
       } else if (method == "openDevStudioPreview") {
         host_->OpenDevStudioPreview(project, task, std::move(reply));
       } else {
