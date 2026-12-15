@@ -33,11 +33,11 @@
 // Indicates the amount of progress made of the download. Ranges from [0..1].
 - (void)setProgress:(float)progress;
 
-// Starts the 1.2 s orb and line cycle for a Dock bounce our own code
+// Starts one 1.2 s orb and line cycle for a Dock bounce our own code
 // requested as an attention moment (a run needs you while Magican is not
 // frontmost). The star and the tile stay still. A retrigger while the
-// cycle runs restarts its window. Stops when the app becomes active, when
-// the app is hidden, after the bounce cap, or when reduced motion turns
+// cycle runs restarts its window. Stops after the cycle, when the app
+// becomes active or hidden, at the safety cap, or when reduced motion turns
 // on; the resting icon then stays.
 - (void)noteAttentionBounce;
 
