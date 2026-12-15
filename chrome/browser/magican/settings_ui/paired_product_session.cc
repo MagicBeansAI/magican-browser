@@ -148,6 +148,44 @@ bool ValidEventSelector(const base::DictValue& selector) {
          IsOpaqueSelector(selector.FindString("execution_id"), 160);
 }
 
+bool ValidChatEvent(const base::DictValue& event) {
+  if (event.size() != 2) {
+    return false;
+  }
+  if (Equals(event, "kind", "chat_token")) {
+    const auto* text = event.FindString("text");
+    return text && !text->empty() && text->size() <= 1024 &&
+           base::IsStringUTF8(*text);
+  }
+  const auto* status = event.FindString("status");
+  return Equals(event, "kind", "chat_state") && status &&
+         (*status == "running" || *status == "completed" ||
+          *status == "stopped" || *status == "failed");
+}
+
+bool ValidRunEvent(const base::DictValue& event) {
+  const auto* status = event.FindString("status");
+  const auto completed = event.FindInt("completed_steps");
+  const auto failed = event.FindInt("failed_steps");
+  return event.size() == 4 && Equals(event, "kind", "run_state") && status &&
+         (*status == "pending" || *status == "running" ||
+          *status == "sleeping" || *status == "waiting_user" ||
+          *status == "waiting_children" || *status == "paused" ||
+          *status == "completed" || *status == "failed" ||
+          *status == "cancelled") &&
+         completed && *completed >= 0 && failed && *failed >= 0;
+}
+
+bool ValidEventPage(const base::ListValue& events, bool chat) {
+  if (events.size() > (chat ? kMaxPageEvents : 1u)) {
+    return false;
+  }
+  return std::ranges::all_of(events, [chat](const base::Value& event) {
+    const auto* dict = event.GetIfDict();
+    return dict && (chat ? ValidChatEvent(*dict) : ValidRunEvent(*dict));
+  });
+}
+
 base::DictValue SessionBody(const base::Uuid& window,
                             const base::Uuid& request) {
   return base::DictValue()
@@ -417,6 +455,7 @@ std::optional<base::DictValue> ReadPairedProductEvents(
       (after && !IsOpaqueSelector(&*after, 1024))) {
     return std::nullopt;
   }
+  const bool chat = Equals(selector, "kind", "chat");
   auto body =
       SessionBody(window, request_id).Set("selector", std::move(selector));
   if (after) {
@@ -427,23 +466,21 @@ std::optional<base::DictValue> ReadPairedProductEvents(
   if (!response) {
     return std::nullopt;
   }
-  if (response->status == 409 &&
+  if (response->status == 409 && response->body.size() == 2 &&
       Equals(response->body, "error", "paired_product_cursor_gap") &&
       response->body.FindBool("restart_from_source").value_or(false)) {
     return base::DictValue().Set("restartFromSource", true);
   }
-  if (response->status != 200 ||
+  if (response->status != 200 || response->body.size() != 6 ||
       !MatchesProductReply(response->body, binding, window, request_id)) {
     return std::nullopt;
   }
   auto next_cursor = response->body.Extract("next_cursor");
   auto* events = response->body.FindList("events");
   const auto* next = next_cursor ? next_cursor->GetIfString() : nullptr;
-  if (!events || events->size() > kMaxPageEvents || !next_cursor ||
+  if (!events || !ValidEventPage(*events, chat) || !next_cursor ||
       (!next_cursor->is_none() && !IsOpaqueSelector(next, 1024)) ||
-      (after && next && *after == *next && !events->empty()) ||
-      !std::ranges::all_of(
-          *events, [](const base::Value& event) { return event.is_dict(); })) {
+      (after && next && *after == *next && !events->empty())) {
     return std::nullopt;
   }
   return base::DictValue()

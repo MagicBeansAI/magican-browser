@@ -2818,7 +2818,11 @@ class PairedProductWindow {
     if (!Current()) {
       Invalidate();
     }
-    if (!CanRead() || !record_.grant->Allows(route) || !input ||
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    if (!contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents) || !CanRead() ||
+        !record_.grant->Allows(route) || !input ||
         args.size() != (events && !after ? 1u : 2u) || data_in_flight_ ||
         Pending().normal >= kMaxPendingOperations) {
       std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
@@ -2857,7 +2861,13 @@ class PairedProductWindow {
                     self->data_in_flight_ = false;
                   }
                   auto* frame = document.AsRenderFrameHostIfValid();
-                  if (!self || !frame || !result || !self->Current() ||
+                  auto* contents =
+                      frame ? content::WebContents::FromRenderFrameHost(frame)
+                            : nullptr;
+                  if (!self || !frame || !result || !contents ||
+                      contents->GetVisibility() !=
+                          content::Visibility::VISIBLE ||
+                      magican::NoAiTab(contents) || !self->Current() ||
                       !self->CanRead() ||
                       self->record_.grant->secret() != sent->secret() ||
                       self->record_.grant->pairing_revision() !=
