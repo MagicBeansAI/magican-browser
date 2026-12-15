@@ -39,6 +39,70 @@ constexpr char kInstall[] = R"js(
       Object.defineProperty(window, 'magican', { value: root });
     }
     if (typeof root !== 'object' || root.notifiers) return false;
+    let requestedSheetOpening = 0;
+    let activeSheetOpening = 0;
+    let activeSheetAnimation = null;
+    let openingObserver = null;
+    let observedOpening = 0;
+    const queuedSheetFrames = new Map();
+    const cancelQueuedSheetFrames = opening => {
+      const frames = queuedSheetFrames.get(opening);
+      if (!frames) return;
+      frames.forEach(frame => cancelAnimationFrame(frame));
+      queuedSheetFrames.delete(opening);
+    };
+    const stopSheetOpeningObserver = opening => {
+      if (observedOpening !== opening) return;
+      openingObserver?.disconnect();
+      openingObserver = null;
+      observedOpening = 0;
+    };
+    const cancelSheetOpening = opening => {
+      cancelQueuedSheetFrames(opening);
+      if (requestedSheetOpening === opening) requestedSheetOpening = 0;
+      if (activeSheetOpening === opening) {
+        activeSheetAnimation?.cancel();
+        activeSheetAnimation = null;
+        activeSheetOpening = 0;
+      }
+      stopSheetOpeningObserver(opening);
+    };
+    const completeSheetOpening = (opening, animation) => {
+      if (requestedSheetOpening !== opening ||
+          activeSheetOpening !== opening || activeSheetAnimation !== animation) {
+        return;
+      }
+      activeSheetAnimation = null;
+      activeSheetOpening = 0;
+      requestedSheetOpening = 0;
+      stopSheetOpeningObserver(opening);
+    };
+    const watchSheetOpening = opening => {
+      stopSheetOpeningObserver(observedOpening);
+      observedOpening = opening;
+      openingObserver = new MutationObserver(() => {
+        const sheet = document.getElementById('notifiers-dropdown');
+        if (requestedSheetOpening === opening &&
+            (!sheet || sheet.dataset.magicanOpening !== String(opening))) {
+          cancelSheetOpening(opening);
+        }
+      });
+      openingObserver.observe(document.documentElement, {
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['data-magican-opening'],
+      });
+    };
+    const scheduleSheetFrame = (opening, callback) => {
+      if (requestedSheetOpening !== opening) return;
+      const frames = queuedSheetFrames.get(opening) ?? new Set();
+      queuedSheetFrames.set(opening, frames);
+      const frame = requestAnimationFrame(() => {
+        frames.delete(frame);
+        if (!frames.size) queuedSheetFrames.delete(opening);
+        if (requestedSheetOpening === opening) callback();
+      });
+      frames.add(frame);
+    };
     Object.defineProperty(root, 'notifiers', { value: Object.freeze({
       subscribe(listener) {
         if (typeof listener === 'function') invoke('subscribe', listener);
@@ -132,6 +196,68 @@ constexpr char kInstall[] = R"js(
             revision <= 0xffffffff && typeof active === 'boolean') {
           invoke('setRunsAttention', revision, active);
         }
+      },
+      animateChipToSheet(revision, rect, opening) {
+        if (!Number.isSafeInteger(revision) || revision < 0 ||
+            revision > 0xffffffff || !rect || typeof rect !== 'object' ||
+            !Number.isSafeInteger(opening) || opening <= 0) return;
+        const coords = [rect.x, rect.y, rect.width, rect.height];
+        if (!coords.every(Number.isSafeInteger) || rect.width <= 0 ||
+            rect.height <= 0) return;
+        const priorOpening = requestedSheetOpening || activeSheetOpening;
+        if (priorOpening) cancelSheetOpening(priorOpening);
+        requestedSheetOpening = opening;
+        watchSheetOpening(opening);
+        invoke('animateChipToSheet', revision, ...coords, duration => {
+          if (!Number.isSafeInteger(duration) || duration <= 0 ||
+              opening !== requestedSheetOpening) {
+            cancelSheetOpening(opening);
+            return;
+          }
+          const animateSheet = (frames = 0) => {
+            if (opening !== requestedSheetOpening) return;
+            const sheet = document.getElementById('notifiers-dropdown');
+            if (!sheet ||
+                sheet.dataset.magicanOpening !== String(opening)) {
+              if (frames < 20) {
+                scheduleSheetFrame(opening,
+                                   () => animateSheet(frames + 1));
+              } else {
+                cancelSheetOpening(opening);
+              }
+              return;
+            }
+            if (typeof sheet.animate !== 'function') {
+              cancelSheetOpening(opening);
+              return;
+            }
+            const target = sheet.getBoundingClientRect();
+            if (target.width <= 0 || target.height <= 0) {
+              cancelSheetOpening(opening);
+              return;
+            }
+            const sx = rect.width / target.width;
+            const sy = rect.height / target.height;
+            const dx = rect.x - target.x;
+            const dy = rect.y - target.y;
+            const animation = sheet.animate([
+              {
+                transformOrigin: '0 0',
+                transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+              },
+              {
+                transformOrigin: '0 0',
+                transform: 'translate(0, 0) scale(1, 1)',
+              },
+            ], { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+            activeSheetAnimation = animation;
+            activeSheetOpening = opening;
+            animation.onfinish = () =>
+                completeSheetOpening(opening, animation);
+          };
+          scheduleSheetFrame(opening,
+              () => scheduleSheetFrame(opening, () => animateSheet()));
+        });
       },
       supportsSheetBackdrop: true,
       supportsSavedExcerptDraft: true,
@@ -386,7 +512,36 @@ void NotifiersBindings::Invoke(gin::Arguments* args) {
         args->GetNext(&sheet_backdrop)) {
       host_->SetHitRegions(revision, coordinates, sheet_backdrop);
     }
+  } else if (method == "animateChipToSheet") {
+    uint32_t revision;
+    int32_t x;
+    int32_t y;
+    int32_t width;
+    int32_t height;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&x) && args->GetNext(&y) &&
+        args->GetNext(&width) && args->GetNext(&height) && width > 0 &&
+        height > 0 && args->GetNext(&callback)) {
+      auto source = mojom::NotifiersSourceRect::New();
+      source->x = x;
+      source->y = y;
+      source->width = width;
+      source->height = height;
+      host_->AnimateChipToSheet(
+          revision, std::move(source),
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&NotifiersBindings::ResolveDuration,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(args->isolate(),
+                                                      callback)),
+              0));
+    }
   }
+}
+
+void NotifiersBindings::ResolveDuration(v8::Global<v8::Function> reply,
+                                        uint32_t duration_ms) {
+  Call(reply, base::Value(static_cast<int>(duration_ms)));
 }
 
 void NotifiersBindings::ResolveJson(v8::Global<v8::Function> reply,
