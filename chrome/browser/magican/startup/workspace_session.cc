@@ -33,6 +33,7 @@
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/tape_branch_target.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -839,6 +840,65 @@ WorkspaceWindowSession::RequestPairedProductApproval(
     return std::nullopt;
   }
   return SendPairedProductApproval(session_, request_id, decision, live);
+}
+
+std::optional<credential::InboundHttp> RequestPersonalTapeBranch(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body) {
+  const auto path = TapeBranchPath(execution, observation);
+  const auto engine = edge::ReadSelectedSettingsEngineRoute();
+  if (path.empty() || body.empty() || body.size() > 8192 || !engine ||
+      !chrome::IsDevLoopbackMagicanUrl(engine->url) ||
+      engine->revision != route_revision || !ticket.current()) {
+    return std::nullopt;
+  }
+  const auto login = ReadCustody(owner, engine->url);
+  if (!login) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  const auto live = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return ticket.current() && route && route->revision == route_revision &&
+           route->url == engine->url;
+  };
+  const auto actual_tag = crypto::hash::Sha256(login->bearer());
+  if (!crypto::SecureMemEqual(base::as_byte_span(actual_tag),
+                              base::as_byte_span(tag)) ||
+      VerifyCustodySession(*login, *transport) != scope || !live()) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, "POST", engine->url.Resolve(path), std::move(body));
+  return live() ? std::move(reply) : std::nullopt;
+}
+
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestTapeBranch(uint64_t route_revision,
+                                          std::string_view execution,
+                                          std::string_view observation,
+                                          std::string body,
+                                          const CustodyLiveness& source) const {
+  const auto path = TapeBranchPath(execution, observation);
+  const auto live = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return source.data.load() && current() &&
+           IsWorkspaceRosterCurrent(roster_) && route &&
+           route->revision == route_revision && route->url == roster_.engine;
+  };
+  if (path.empty() || body.empty() || body.size() > 8192 ||
+      !chrome::IsDevLoopbackMagicanUrl(roster_.engine) || !live()) {
+    return std::nullopt;
+  }
+  auto reply =
+      Send(session_, "POST", roster_.engine.Resolve(path), std::move(body));
+  return live() ? std::move(reply) : std::nullopt;
 }
 
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
