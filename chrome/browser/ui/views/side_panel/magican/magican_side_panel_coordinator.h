@@ -27,7 +27,6 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
-#include "ui/views/view_tracker.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -331,16 +330,15 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   GURL BuildSidePanelUrl(std::string_view fragment) const;
   GURL LoomUrl() const;
   GURL SearchUrl() const;
-  void LoadLoom();
   bool HandleRetiredPanelSearch(content::WebContents* source,
                                 const GURL& target,
                                 bool user_gesture);
   void OpenSearchFromCurrentPanel(content::WeakDocumentPtr document);
   void LoadSearch();
-  // A committed /loom, or a #focus-left-loom request, opens the Left Loom
-  // when that rail is reserved. Posted, never called from inside
-  // DidFinishNavigation.
-  void SteerPanelLoomToLeftRail();
+  bool HandleRetiredPanelLoom(content::WebContents* source,
+                              const GURL& target,
+                              bool user_gesture);
+  void OpenLoomFromCurrentPanel(content::WeakDocumentPtr document);
   // Closes a committed Ear, Runs/Ambient or other full-page document out of
   // the floor right panel and, for an explicit gesture, hands it to its
   // notifier or tab home.
@@ -454,10 +452,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   uint64_t thread_revision_ = 0;
 #endif
   bool side_panel_marked_ = false;
-  // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
-  // reads it when the panel is not up yet.
-  bool focus_loom_ = false;
-  views::ViewTracker loom_fallback_focus_;
   // Set by ShowConversationSearch until the panel document is /search.
   bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)

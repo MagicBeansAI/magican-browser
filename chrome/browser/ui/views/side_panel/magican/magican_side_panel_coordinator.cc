@@ -106,8 +106,10 @@ bool IsLeftLoomFocusRef(std::string_view ref) {
   return ref == "focus-left-loom" || ref == "focus-left-loom-again";
 }
 
-bool IsRightPanelLoom(const GURL& url) {
-  return url.path() == "/loom" && url.query() != "left-loom=1";
+bool IsPanelLoomRoute(const GURL& url) {
+  const std::string path =
+      base::UnescapeURLComponent(url.path(), base::UnescapeRule::NORMAL);
+  return path == "/loom" || path == "/loom/";
 }
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
@@ -395,7 +397,8 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
   // the full Chat page in a normal tab owns it (AllowNavigation and
   // HandleOpenURLFromTab fall refused HTTP(S) URLs to OpenInBrowserTab, and
   // hand a refused packaged chat URL to PackagedChatTabDestination).
-  if (IsPanelChatRoute(path) || IsLegacyThreadDocumentPath(path)) {
+  if (IsPanelChatRoute(path) || IsLegacyThreadDocumentPath(path) ||
+      IsPanelLoomRoute(url)) {
     return false;
   }
   // The panel search surface retires with the floor; on hosts the floor
@@ -461,7 +464,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
       !IsAllowedNavigationUrl(ui_origin, url)) {
     return RetiredPanelSurface::kNone;
   }
-  if (url.path() == "/loom") {
+  if (IsPanelLoomRoute(url) || IsLeftLoomFocusRef(url.ref())) {
     return RetiredPanelSurface::kLoom;
   }
   if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
@@ -698,6 +701,12 @@ bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
   if (handle.IsInPrimaryMainFrame() &&
+      HandleRetiredPanelLoom(handle.GetWebContents(), handle.GetURL(),
+                             handle.IsRendererInitiated() &&
+                                 handle.HasUserGesture())) {
+    return false;
+  }
+  if (handle.IsInPrimaryMainFrame() &&
       HandleRetiredPanelSearch(handle.GetWebContents(), handle.GetURL(),
                                handle.IsRendererInitiated() &&
                                    handle.HasUserGesture())) {
@@ -849,6 +858,9 @@ void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
 content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     content::WebContents* source,
     const content::OpenURLParams& params) {
+  if (HandleRetiredPanelLoom(source, params.url, params.user_gesture)) {
+    return nullptr;
+  }
   if (HandleRetiredPanelSearch(source, params.url, params.user_gesture)) {
     return nullptr;
   }
@@ -999,10 +1011,20 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
                        committed_entry ? committed_entry->GetUniqueID() : 0,
                        committed_url, navigation_handle->HasUserGesture()));
   }
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
-                     weak_factory_.GetWeakPtr()));
+  if (navigation_handle->HasCommitted() &&
+      navigation_handle->IsSameDocument() &&
+      IsLeftLoomFocusRef(navigation_handle->GetURL().ref())) {
+    auto* frame = navigation_handle->GetRenderFrameHost();
+    if (frame && (navigation_handle->HasUserGesture() ||
+                  frame->HasTransientUserActivation()) &&
+        IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              &MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel,
+              weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
+    }
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::UpdateTabFragment,
                                 weak_factory_.GetWeakPtr()));
@@ -1021,16 +1043,14 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  GURL initial_url = focus_search_ ? SearchUrl()
-                    : focus_loom_ ? LoomUrl()
-                                  : BuildSidePanelUrl(CurrentTabFragment());
+  GURL initial_url =
+      focus_search_ ? SearchUrl() : BuildSidePanelUrl(CurrentTabFragment());
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (explicit_ear_open_) {
     initial_url = GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath);
   }
 #endif
   focus_search_ = false;
-  focus_loom_ = false;
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -1098,48 +1118,49 @@ GURL MagicanSidePanelCoordinator::LoomUrl() const {
 }
 
 bool MagicanSidePanelCoordinator::FocusLoom() {
-  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (!BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
-      focus_loom_ = false;
-      return true;
-    }
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && !BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
+    return true;
   }
-  // On the packaged floor, a missing left-Loom host must not recreate the
-  // retired duplicate in the right panel. Open the same validated Loom in a
-  // tab instead; leave any existing panel and its unfinished work untouched.
-  if (UsesFloorChat()) {
-    const GURL loom = LoomUrl();
-    if (!IsAllowedNavigationUrl(GetUiOrigin(), loom)) {
-      return false;
-    }
-    return chrome::AddSelectedTabWithURL(browser_, loom,
-                                         ui::PAGE_TRANSITION_LINK) != nullptr;
-  }
-  content::WebContents* contents = web_contents();
-  if (contents) {
-    const GURL& visible = contents->GetVisibleURL();
-    if (visible.is_valid() &&
-        (visible.path() != "/loom" ||
-         !IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
-      return false;
-    }
-  }
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel) {
+  // Keep the tools panel and any pending action in place. A normal tab is
+  // the Loom fallback on every host when the left rail declines the focus.
+  const GURL loom = LoomUrl();
+  return IsAllowedNavigationUrl(GetUiOrigin(), loom) &&
+         chrome::AddSelectedTabWithURL(browser_, loom,
+                                      ui::PAGE_TRANSITION_LINK) != nullptr;
+}
+
+bool MagicanSidePanelCoordinator::HandleRetiredPanelLoom(
+    content::WebContents* source,
+    const GURL& target,
+    bool user_gesture) {
+  if (!IsPanelLoomRoute(target) ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
     return false;
   }
-  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (auto* widget = view->GetWidget()) {
-      if (auto* focus = widget->GetFocusManager()) {
-        loom_fallback_focus_.SetView(focus->GetFocusedView());
-      }
-    }
+  auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+  if (user_gesture && source == web_contents() && frame && frame->IsActive() &&
+      !frame->IsErrorDocument() &&
+      IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel,
+                       weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
   }
-  focus_loom_ = true;
-  focus_search_ = false;
-  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  LoadLoom();
   return true;
+}
+
+void MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel(
+    content::WeakDocumentPtr document) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* panel = SidePanelUI::From(browser_);
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      !web_contents() || web_contents()->GetPrimaryMainFrame() != frame ||
+      !panel || !panel->IsSidePanelEntryShowing(
+                    SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return;
+  }
+  FocusLoom();
 }
 
 bool MagicanSidePanelCoordinator::CloseLoom() {
@@ -1153,24 +1174,17 @@ bool MagicanSidePanelCoordinator::CloseLoom() {
     return false;
   }
   const GURL& visible = contents->GetVisibleURL();
-  if (visible.path() != "/loom" ||
+  if (!IsPanelLoomRoute(visible) ||
       !IsAllowedNavigationUrl(GetUiOrigin(), visible)) {
     return false;
   }
   panel->Close();
-  focus_loom_ = false;
   if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
     if (auto* widget = view->GetWidget()) {
       widget->Activate();
     }
-    views::View* focused = loom_fallback_focus_.view();
-    if (focused && focused->IsDrawn()) {
-      focused->RequestFocus();
-    } else {
-      view->SetFocusToLocationBar(/*is_user_initiated=*/false);
-    }
+    view->SetFocusToLocationBar(/*is_user_initiated=*/false);
   }
-  loom_fallback_focus_.SetView(nullptr);
   return true;
 }
 
@@ -1230,7 +1244,6 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
   }
 #endif
   focus_search_ = true;
-  focus_loom_ = false;
   if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
     panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   }
@@ -1306,7 +1319,6 @@ bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
     return false;
   }
   explicit_ear_open_ = true;
-  focus_loom_ = false;
   focus_search_ = false;
   auto* existing = web_contents();
   panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
@@ -1441,92 +1453,6 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
                                     ui::PAGE_TRANSITION_LINK)) {
     panel->Close();
   }
-}
-
-void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL& url = contents->GetLastCommittedURL();
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), url)) {
-    return;
-  }
-  const bool panel_loom = IsRightPanelLoom(url);
-  const bool focus_request = IsLeftLoomFocusRef(url.ref());
-  if (!panel_loom && !focus_request) {
-    return;
-  }
-  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
-  const bool fallback =
-      !view || BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom());
-  if (!fallback) {
-    if (!panel_loom) {
-      return;
-    }
-    if (UsesFloorChat()) {
-      // Do not retire the duplicate while it still owns an in-flight action.
-      // The Left Loom is already focused; the old panel can close after that
-      // action has been delivered or cancelled.
-      if (pending_ask_capture_ || pending_thread_action_ ||
-          omnibox_thread_draft_) {
-        return;
-      }
-      if (auto* panel = SidePanelUI::From(browser_)) {
-        panel->Close();
-      }
-      return;
-    }
-    const GURL panel = BuildSidePanelUrl(CurrentTabFragment());
-    if (!IsAllowedNavigationUrl(GetUiOrigin(), panel) || panel == url) {
-      return;
-    }
-    content::NavigationController::LoadURLParams params(panel);
-    params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    params.should_replace_current_entry = true;
-    params.force_no_https_upgrade = true;
-    contents->GetController().LoadURLWithParams(params);
-    return;
-  }
-  if (!focus_request || panel_loom) {
-    return;
-  }
-  GURL::Replacements replacements;
-  replacements.SetPathStr("/loom");
-  replacements.ClearRef();
-  const GURL loom = url.ReplaceComponents(replacements);
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), loom) || loom == url) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(loom);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.should_replace_current_entry = true;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
-}
-
-void MagicanSidePanelCoordinator::LoadLoom() {
-  if (!focus_loom_) {
-    return;
-  }
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL loom = LoomUrl();
-  const GURL& committed = contents->GetLastCommittedURL();
-  const GURL& visible = contents->GetVisibleURL();
-  focus_loom_ = false;
-  if ((committed.path() == "/loom" &&
-       IsAllowedNavigationUrl(GetUiOrigin(), committed)) ||
-      (visible.path() == "/loom" &&
-       IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(loom);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
 }
 
 GURL MagicanSidePanelCoordinator::CommittedPanelUrlForTesting() const {
