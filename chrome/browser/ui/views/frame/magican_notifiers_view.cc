@@ -345,13 +345,17 @@ class NotifiersDocument
 
   void AnimateChipToSheet(
       uint32_t revision,
-      mojom::NotifiersSourceRectPtr source) override {
+      mojom::NotifiersSourceRectPtr source,
+      AnimateChipToSheetCallback callback) override {
     if (!IsCurrent() || !source) {
+      std::move(callback).Run(0);
       return;
     }
-    view_->AnimateChipToSheet(
+    const base::TimeDelta duration = view_->AnimateChipToSheet(
         render_frame_host(), revision,
         gfx::RectF(source->x, source->y, source->width, source->height));
+    std::move(callback).Run(
+        static_cast<uint32_t>(duration.InMilliseconds()));
   }
 
   void SetHitRegions(uint32_t revision,
@@ -1073,7 +1077,6 @@ void MagicanNotifiersView::AddedToWidget() {
 }
 
 void MagicanNotifiersView::RemovedFromWidget() {
-  CancelChipToSheetAnimation();
   pointer_monitor_.reset();
   views::WebView::RemovedFromWidget();
 }
@@ -1120,7 +1123,6 @@ void MagicanNotifiersView::SetPageArea(const gfx::Rect& page_area,
       max_dropdown_height_ == dropdown_height) {
     return;
   }
-  CancelChipToSheetAnimation();
   if (presentation && !presentation_) {
     DismissWithoutRestoringFocus();
   }
@@ -1482,69 +1484,25 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
   return true;
 }
 
-bool MagicanNotifiersView::AnimateChipToSheet(
+base::TimeDelta MagicanNotifiersView::AnimateChipToSheet(
     const content::RenderFrameHost& frame,
     uint32_t revision,
     const gfx::RectF& source) {
   const gfx::RectF view_bounds(0, 0, width(), height());
   if (!CanBind(frame) || revision != revision_ || presentation_ || !IsDrawn() ||
-      !layer() || source.IsEmpty() || width() <= 0 || height() <= 0 ||
+      source.IsEmpty() || width() <= 0 || height() <= 0 ||
       !GetWebContents() || !std::isfinite(source.x()) ||
       !std::isfinite(source.y()) || !std::isfinite(source.width()) ||
       !std::isfinite(source.height()) || !view_bounds.Contains(source)) {
-    return false;
+    return base::TimeDelta();
   }
 
-  CancelChipToSheetAnimation();
   Profile* profile =
       Profile::FromBrowserContext(GetWebContents()->GetBrowserContext());
-  const auto level = motion::MotionLevelFor(profile->GetPrefs());
-  chip_to_sheet_duration_ = motion::DurationFor(level, motion::kDurSlow);
-  if (chip_to_sheet_duration_.is_zero()) {
-    layer()->SetTransform(gfx::Transform());
-    return true;
-  }
-
-  chip_to_sheet_source_ = source;
-  chip_to_sheet_started_ = base::TimeTicks::Now();
-  TickChipToSheetAnimation();
-  chip_to_sheet_timer_.Start(FROM_HERE, base::Milliseconds(16), this,
-                             &MagicanNotifiersView::TickChipToSheetAnimation);
-  return true;
-}
-
-void MagicanNotifiersView::TickChipToSheetAnimation() {
-  if (!layer() || !IsDrawn() || !GetWebContents()) {
-    CancelChipToSheetAnimation();
-    return;
-  }
-  const double progress =
-      std::clamp((base::TimeTicks::Now() - chip_to_sheet_started_) /
-                     chip_to_sheet_duration_,
-                 0.0, 1.0);
-  const double settled = motion::EaseSettle(progress);
-  const float scale_x = chip_to_sheet_source_.width() / width();
-  const float scale_y = chip_to_sheet_source_.height() / height();
-  gfx::Transform transform;
-  transform.Translate(chip_to_sheet_source_.x() * (1.0 - settled),
-                      chip_to_sheet_source_.y() * (1.0 - settled));
-  transform.Scale(1.0 + (scale_x - 1.0) * (1.0 - settled),
-                  1.0 + (scale_y - 1.0) * (1.0 - settled));
-  layer()->SetTransform(transform);
-  if (progress >= 1.0) {
-    chip_to_sheet_timer_.Stop();
-    layer()->SetTransform(gfx::Transform());
-  }
-}
-
-void MagicanNotifiersView::CancelChipToSheetAnimation() {
-  chip_to_sheet_timer_.Stop();
-  chip_to_sheet_source_ = gfx::RectF();
-  chip_to_sheet_started_ = base::TimeTicks();
-  chip_to_sheet_duration_ = base::TimeDelta();
-  if (layer()) {
-    layer()->SetTransform(gfx::Transform());
-  }
+  return profile ? motion::DurationFor(
+                       motion::MotionLevelFor(profile->GetPrefs()),
+                       motion::kDurSlow)
+                 : base::TimeDelta();
 }
 
 bool MagicanNotifiersView::GetHitTestMask(SkPath* mask) const {
@@ -1586,7 +1544,6 @@ void MagicanNotifiersView::PrimaryMainFrameRenderProcessGone(
 }
 
 void MagicanNotifiersView::ResetHitRegions() {
-  CancelChipToSheetAnimation();
   ++revision_;
   runs_fallback_revision_.reset();
   focus_on_report_ = false;

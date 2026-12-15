@@ -18,7 +18,6 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/time/time.h"
-#include "base/timer/timer.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "ui/base/metadata/metadata_header_macros.h"
@@ -131,9 +130,9 @@ class MagicanNotifiersView : public views::WebView,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions,
                      bool sheet_backdrop = false);
-  bool AnimateChipToSheet(const content::RenderFrameHost& frame,
-                          uint32_t revision,
-                          const gfx::RectF& source);
+  base::TimeDelta AnimateChipToSheet(const content::RenderFrameHost& frame,
+                                     uint32_t revision,
+                                     const gfx::RectF& source);
 
  private:
   friend class MagicanNotifiersViewTestApi;
@@ -149,8 +148,6 @@ class MagicanNotifiersView : public views::WebView,
   void PrimaryMainFrameRenderProcessGone(
       base::TerminationStatus status) override;
   void ResetHitRegions();
-  void TickChipToSheetAnimation();
-  void CancelChipToSheetAnimation();
   bool CanControlEar(const content::RenderFrameHost& frame,
                      uint32_t revision) const;
   void OpenPageUtility(uint32_t revision,
@@ -174,10 +171,6 @@ class MagicanNotifiersView : public views::WebView,
   std::optional<int64_t> pending_navigation_;
   std::vector<gfx::Rect> hit_regions_;
   bool sheet_backdrop_ = false;
-  gfx::RectF chip_to_sheet_source_;
-  base::TimeTicks chip_to_sheet_started_;
-  base::TimeDelta chip_to_sheet_duration_;
-  base::RepeatingTimer chip_to_sheet_timer_;
   // Revision-bound one-shot /live-work fallback armed only by kOpenRuns.
   std::optional<uint32_t> runs_fallback_revision_;
   views::ViewTracker return_focus_;
