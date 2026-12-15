@@ -42,6 +42,7 @@
 #include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/tape_branch_target.h"
 #include "chrome/browser/magican/startup/workspace_sign_in_path.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
@@ -295,18 +296,24 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
 
 constexpr char kPrincipalLookPath[] = "/api/magician/v2/you/preferences";
 
-std::optional<credential::InboundHttp> SendScopedRead(
+std::optional<credential::InboundHttp> SendScopedRequest(
     std::string_view bearer,
     const GURL& target,
-    base::FunctionRef<bool()> current) {
+    base::FunctionRef<bool()> current,
+    std::string body = {}) {
   if (!current()) {
     return std::nullopt;
   }
   credential::OutboundHttp request;
-  request.method = "GET";
+  request.method = body.empty() ? "GET" : "POST";
   request.url = target.spec();
   request.headers.emplace_back("authorization",
                                base::StrCat({"Bearer ", bearer}));
+  if (!body.empty()) {
+    request.headers.emplace_back("content-type", "application/json");
+    request.body = std::move(body);
+    request.has_body = true;
+  }
   auto transport = credential::CreateDirectLoopbackFetchTransport();
   auto response = transport->Send(request);
   std::ranges::fill(request.headers.front().second, '\0');
@@ -319,7 +326,7 @@ std::optional<credential::InboundHttp> SendRead(
     const GURL& target,
     uint64_t route_revision,
     scoped_refptr<CustodyLiveness> live) {
-  return SendScopedRead(child.bearer(), target, [&] {
+  return SendScopedRequest(child.bearer(), target, [&] {
     return live->data.load() && child.expiry() > base::Time::Now() &&
            NativeRouteMatches(route_revision);
   });
@@ -353,7 +360,7 @@ std::optional<std::string> ReadPersonalLook(BearerTag tag,
   if (!bearer) {
     return std::nullopt;
   }
-  const auto response = SendScopedRead(
+  const auto response = SendScopedRequest(
       *bearer, GURL(chrome::kMagicianEngineOrigin).Resolve(kPrincipalLookPath),
       current);
   std::ranges::fill(*bearer, '\0');
@@ -730,6 +737,36 @@ class LinuxWorkspaceWindowSession::State
         std::move(reply));
   }
 
+  bool Branch(
+      GURL target,
+      std::string body,
+      scoped_refptr<CustodyLiveness> source,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+    const auto& child = child_->custody();
+    CustodySession worker(child.engine(), child.record(), child.expiry(),
+                          std::string(child.bearer()));
+    return base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(
+            [](CustodySession child, GURL url, std::string body,
+               uint64_t route_revision, scoped_refptr<CustodyLiveness> attempt,
+               scoped_refptr<CustodyLiveness> source) {
+              return SendScopedRequest(
+                  child.bearer(), url,
+                  [&] {
+                    return source->data.load() && attempt->data.load() &&
+                           child.expiry() > base::Time::Now() &&
+                           NativeRouteMatches(route_revision);
+                  },
+                  std::move(body));
+            },
+            std::move(worker), std::move(target), std::move(body),
+            last_attempt_->route_revision, attempt_, std::move(source)),
+        std::move(reply));
+  }
+
  private:
   bool OwnsLoginMapping() const {
     return !profile_retired_ && window_ &&
@@ -1049,6 +1086,71 @@ bool LinuxWorkspaceWindowSession::ReadTapePanel(
   return state->Read(
       engine.Resolve(base::StrCat(
           {"/api/magician/v3/executions/", execution, "/execution-panel"})),
+      std::move(reply));
+}
+
+bool LinuxWorkspaceWindowSession::StartTapeBranch(
+    const BrowserWindowInterface& window,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body,
+    scoped_refptr<CustodyLiveness> source,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  const auto path = TapeBranchPath(execution, observation);
+  auto* state = State::Find(window);
+  if (path.empty() || body.empty() || body.size() > 8192 || !source || !state) {
+    return false;
+  }
+  return state->Branch(GURL(chrome::kMagicianEngineOrigin).Resolve(path),
+                       std::move(body), std::move(source), std::move(reply));
+}
+
+bool StartLinuxPersonalTapeBranch(
+    BrowserWindowInterface& window,
+    uint64_t route_revision,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body,
+    scoped_refptr<CustodyLiveness> source,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  const auto path = TapeBranchPath(execution, observation);
+  if (path.empty() || body.empty() || body.size() > 8192 || !source ||
+      !PersonalLookWindow(window) || !EligibleProfile(window.GetProfile()) ||
+      window.IsDeleteScheduled() || !NativeRouteMatches(route_revision)) {
+    return false;
+  }
+  auto& startup = GetStartupSession();
+  const auto key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  const auto scope = startup.VerifiedScope(key);
+  const auto tag = startup.VerifiedSessionBearerTag(key);
+  if (!scope || !tag) {
+    return false;
+  }
+  return base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](BearerTag tag, uint64_t route_revision, GURL target,
+             std::string body, scoped_refptr<CustodyLiveness> source) {
+            const auto live = [&] {
+              return source->data.load() && NativeRouteMatches(route_revision);
+            };
+            if (!live()) {
+              return std::optional<credential::InboundHttp>();
+            }
+            auto bearer = ReadParentBearer(tag);
+            if (!bearer) {
+              return std::optional<credential::InboundHttp>();
+            }
+            auto reply =
+                SendScopedRequest(*bearer, target, live, std::move(body));
+            std::ranges::fill(*bearer, '\0');
+            return reply;
+          },
+          *tag, route_revision,
+          GURL(chrome::kMagicianEngineOrigin).Resolve(path), std::move(body),
+          std::move(source)),
       std::move(reply));
 }
 

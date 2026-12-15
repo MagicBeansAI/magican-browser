@@ -182,6 +182,11 @@ constexpr char kInstall[] = R"js(
             invoke('readTapeExecution', String(tabRevision), resolve));
         },
         ...(linux ? {
+          branchTapeFromWindow(tabRevision, executionId, observationId, bodyJson) {
+            return new Promise(resolve =>
+              invoke('branchTapeFromWindow', String(tabRevision), String(executionId),
+                     String(observationId), String(bodyJson), resolve));
+          },
           readLinuxWorkspaceTape(tabRevision) {
             return new Promise(resolve =>
               invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
@@ -764,6 +769,23 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
       host_->ReadTapeExecution(
           revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "branchTapeFromWindow") {
+    std::string revision;
+    std::string execution;
+    std::string observation;
+    std::string body;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&execution) &&
+        args->GetNext(&observation) && args->GetNext(&body) &&
+        args->GetNext(&callback)) {
+      host_->BranchTapeFromWindow(
+          revision, execution, observation, body,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveString,
                              weak_factory_.GetWeakPtr(),

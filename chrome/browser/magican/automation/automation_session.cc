@@ -37,6 +37,8 @@ namespace {
 constexpr int kNativeAssistantVersion = 1;
 constexpr auto kNativeInputRefLifetime = base::Seconds(10);
 constexpr auto kOriginalLessonGrantLifetime = base::Seconds(10);
+constexpr auto kTapeBranchGrantLifetime = base::Minutes(2);
+constexpr size_t kMaxTapeBranchGrants = 32;
 constexpr size_t kMaxNativeSelectorBytes = 512;
 constexpr size_t kMaxNativeEditBytes = 4096;
 
@@ -364,6 +366,13 @@ void AutomationHost::CaptureContextualAssistTab(
     ControlReply reply) {
   std::move(reply).Run(
       base::unexpected(std::string("contextual assist is unavailable")));
+}
+
+std::optional<TabTarget> AutomationHost::BindTapeBranchSource(
+    const std::string& lane,
+    int window_id,
+    int tab_id) {
+  return std::nullopt;
 }
 
 std::optional<OriginalLessonExecution>
@@ -933,6 +942,8 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
+      case BrowserLevelAction::kCheckTapeBranch:
+      case BrowserLevelAction::kBindTapeBranch:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureTapeFrame:
@@ -1039,6 +1050,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kBindTab:
       BindTab(id, params);
+      return;
+    case BrowserLevelAction::kCheckTapeBranch:
+      CheckOrBindTapeBranch(id, params, /*bind=*/false);
+      return;
+    case BrowserLevelAction::kBindTapeBranch:
+      CheckOrBindTapeBranch(id, params, /*bind=*/true);
       return;
     case BrowserLevelAction::kObserveLane:
       ObserveLane(id, params);
@@ -3386,6 +3403,94 @@ void AutomationSession::HandleSetSyncEndpoint(int id,
     return;
   }
   SendResult(id, base::DictValue());
+}
+
+bool AutomationSession::CanContinueTapeBranch() const {
+  return CanRunOriginalLessonStep() && control_only_ &&
+         !peer_.supervisor_channel &&
+         peer_.internal_role == InternalRole::kNone;
+}
+
+std::string AutomationSession::MintTapeBranchGrant(
+    base::DictValue source,
+    base::RepeatingCallback<bool()> still_current) {
+  if (!CanContinueTapeBranch() || !still_current) {
+    return {};
+  }
+  const auto now = base::TimeTicks::Now();
+  std::erase_if(tape_branch_grants_, [now](const TapeBranchGrant& grant) {
+    return grant.expires <= now;
+  });
+  if (tape_branch_grants_.size() >= kMaxTapeBranchGrants) {
+    return {};
+  }
+  std::string ticket;
+  base::RemoveChars(base::Uuid::GenerateRandomV4().AsLowercaseString(), "-",
+                    &ticket);
+  source.Set("ticket", ticket);
+  tape_branch_grants_.push_back({std::move(source),
+                                 now + kTapeBranchGrantLifetime,
+                                 std::move(still_current)});
+  return ticket;
+}
+
+void AutomationSession::CheckOrBindTapeBranch(int id,
+                                              const base::DictValue& params,
+                                              bool bind) {
+  if (!CanContinueTapeBranch()) {
+    SendError(id, kErrorMethodNotAllowed, "Tape continuation unavailable");
+    return;
+  }
+  base::DictValue source = params.Clone();
+  if (bind) {
+    source.Remove("lane");
+    source.Remove("successorExecutionId");
+  }
+  const auto window_id = source.FindInt("windowId");
+  const auto tab_id = source.FindInt("tabId");
+  if (!window_id || *window_id <= 0 || !tab_id || *tab_id <= 0) {
+    SendError(id, kErrorInvalidParams, "invalid Tape continuation");
+    return;
+  }
+  const auto now = base::TimeTicks::Now();
+  auto grant =
+      std::ranges::find_if(tape_branch_grants_, [&](const auto& entry) {
+        return entry.expires > now && entry.source == source;
+      });
+  if (grant == tape_branch_grants_.end()) {
+    SendResult(id, base::DictValue().Set("admitted", false));
+    return;
+  }
+  if (!grant->still_current.Run()) {
+    tape_branch_grants_.erase(grant);
+    SendResult(id, base::DictValue().Set("admitted", false));
+    return;
+  }
+  if (!bind) {
+    SendResult(id, base::DictValue().Set("admitted", true));
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* successor = params.FindString("successorExecutionId");
+  const auto* prior = source.FindString("sourceExecutionId");
+  auto& registry = host_->registry();
+  if (!lane || lane->empty() || lane->size() > 256 || !successor ||
+      !ValidWorkActionExecutionId(*successor) || !prior ||
+      *prior == *successor || !registry.IsGranted(*lane) ||
+      !registry.WorkActionExecutionMatches(*lane, *successor) ||
+      !registry.OwnedTabs(*lane).empty() || host_->IsTablessLane(*lane) ||
+      host_->IsIsolatedLane(*lane)) {
+    SendError(id, kErrorInvalidParams, "Tape successor lane is unavailable");
+    return;
+  }
+  // Even a lost bind reply must not grant a second browser continuation.
+  tape_branch_grants_.erase(grant);
+  const auto target = host_->BindTapeBranchSource(*lane, *window_id, *tab_id);
+  if (!target) {
+    SendError(id, kErrorInvalidParams, "Tape source window is unavailable");
+    return;
+  }
+  SendResult(id, base::DictValue().Set("targetId", target->target_id));
 }
 
 bool AutomationSession::CanRunOriginalLessonStep() const {

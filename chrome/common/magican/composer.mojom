@@ -443,6 +443,11 @@ interface ComposerHost {
   CommitFloorLinkDraft(string request_id, string delivery_token) => (bool committed);
   // Read-only execution panel for the selected tab of a bound Linux Workspace.
   ReadLinuxWorkspaceTape(string tab_revision) => (string panel_json);
+  // Branch in this floor's exact live browser window. The browser adds its
+  // own grant and never returns it to the document.
+  BranchTapeFromWindow(string tab_revision, string execution_id,
+                       string observation_id, string body_json)
+      => (string reply_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

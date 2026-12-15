@@ -400,6 +400,14 @@ std::string LaneRegistry::WorkActionReceiptEpoch(const std::string& lane) const 
              : binding->second.epoch;
 }
 
+bool LaneRegistry::WorkActionExecutionMatches(
+    const std::string& lane,
+    std::string_view execution_id) const {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  return binding != work_action_receipt_sinks_.end() &&
+         binding->second.execution_id == execution_id;
+}
+
 void LaneRegistry::SendWorkActionReceipt(const LaneCommand& command) {
   const auto binding = work_action_receipt_sinks_.find(command.lane);
   if (binding == work_action_receipt_sinks_.end() ||

@@ -36,19 +36,21 @@ inline constexpr char kHelloMethod[] = "Magican.hello";
 // What the browser-level endpoint does with a message that carries no
 // sessionId (spec §2.4, §2.5).
 enum class BrowserLevelAction {
-  kHello,             // Magican.hello.
-  kCloseLane,         // Magican.closeLane (spec §4.2).
-  kClosedTabs,        // Magican.closedTabs (cutover gap 1).
-  kPinClosedTab,      // Magican.pinClosedTab.
-  kUnpinClosedTab,    // Magican.unpinClosedTab.
-  kGrantLane,         // Magican.grantLane (contract v1 draft).
-  kRevokeLane,        // Magican.revokeLane (contract v1 draft).
-  kGrantFill,         // Magican.grantFill (contract v1 §4.3b).
-  kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
+  kHello,                         // Magican.hello.
+  kCloseLane,                     // Magican.closeLane (spec §4.2).
+  kClosedTabs,                    // Magican.closedTabs (cutover gap 1).
+  kPinClosedTab,                  // Magican.pinClosedTab.
+  kUnpinClosedTab,                // Magican.unpinClosedTab.
+  kGrantLane,                     // Magican.grantLane (contract v1 draft).
+  kRevokeLane,                    // Magican.revokeLane (contract v1 draft).
+  kGrantFill,                     // Magican.grantFill (contract v1 §4.3b).
+  kSetLaneStatus,                 // Magican.setLaneStatus (contract v1 §4.5).
   kPeerGrantReleaseAcknowledged,  // Exact peer-authority release result.
-  kReadWheelDriver,   // Magican.readWheelDriver (read-only, Magician only).
-  kBindTab,           // Magican.bindTab (contract v1 §4.6).
-  kObserveLane,       // Magican.observeLane (contract v1 §4.8).
+  kReadWheelDriver,  // Magican.readWheelDriver (read-only, Magician only).
+  kCheckTapeBranch,
+  kBindTapeBranch,
+  kBindTab,            // Magican.bindTab (contract v1 §4.6).
+  kObserveLane,        // Magican.observeLane (contract v1 §4.8).
   kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
   kReadNative,         // Magican.readNative, registered isolated reads.
   kPrepareNativeScroll,
@@ -56,16 +58,16 @@ enum class BrowserLevelAction {
   kPrepareNativeControl,
   kControlNative,
   // Contract v1 §4.7 (P1-menus): Magician only.
-  kProbeContextualAssist,       // Magican.probeContextualAssist.
-  kCaptureTapeFrame,            // Magican.captureTapeFrame.
-  kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
+  kProbeContextualAssist,        // Magican.probeContextualAssist.
+  kCaptureTapeFrame,             // Magican.captureTapeFrame.
+  kCaptureContextualAssistTab,   // Magican.captureContextualAssistTab.
   kReadOriginalLessonExecution,  // Read-only original document proof.
-  kRunOriginalLessonStep,       // Magican.runOriginalLessonStep.
+  kRunOriginalLessonStep,        // Magican.runOriginalLessonStep.
   // Contract v1.1 §14 (P1-signals): Magician only.
-  kSetWhatsAppRing,             // Magican.setWhatsAppRing.
+  kSetWhatsAppRing,  // Magican.setWhatsAppRing.
   // Profile sync's local hub endpoint: signed Magician control connection
   // only.
-  kSetSyncEndpoint,             // Magican.setSyncEndpoint.
+  kSetSyncEndpoint,  // Magican.setSyncEndpoint.
   // Phase 3 tab management: signed Magician control connection only.
   kListTabs,
   kFindDuplicateTabs,
@@ -79,15 +81,15 @@ enum class BrowserLevelAction {
   // Contract v1.3 (P5-headless (a)): signed Magician control connection only.
   kPromoteTarget,       // Magican.promoteTarget.
   kListTablessTargets,  // Magican.listTablessTargets.
-  kGetVersion,        // T1: static answer.
-  kNoop,              // T2: answered with {}.
-  kGetTargets,        // T3.
-  kCreateTarget,      // T4.
-  kAttachToTarget,    // T5.
-  kDetachFromTarget,  // T6.
-  kCloseTarget,       // T7.
-  kActivateTarget,    // T2 / SD3.
-  kDenied,            // DM1, DM2, T9, T11: -32601.
+  kGetVersion,          // T1: static answer.
+  kNoop,                // T2: answered with {}.
+  kGetTargets,          // T3.
+  kCreateTarget,        // T4.
+  kAttachToTarget,      // T5.
+  kDetachFromTarget,    // T6.
+  kCloseTarget,         // T7.
+  kActivateTarget,      // T2 / SD3.
+  kDenied,              // DM1, DM2, T9, T11: -32601.
 };
 
 BrowserLevelAction ClassifyBrowserLevel(std::string_view method);

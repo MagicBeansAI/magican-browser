@@ -20,6 +20,7 @@ source_set("startup") {
     "startup_store.h",
     "startup_types.cc",
     "startup_types.h",
+    "tape_branch_target.h",
     "workspace_sign_in_path.h",
   ]
   public_deps = [

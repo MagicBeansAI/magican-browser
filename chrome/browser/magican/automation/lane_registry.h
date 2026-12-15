@@ -165,6 +165,8 @@ class LaneRegistry {
       base::RepeatingCallback<void(const base::DictValue&)> send);
   void ClearWorkActionReceipts(const std::string& lane);
   std::string WorkActionReceiptEpoch(const std::string& lane) const;
+  bool WorkActionExecutionMatches(const std::string& lane,
+                                  std::string_view execution_id) const;
   void SendWorkActionReceipt(const LaneCommand& command);
   bool BeginTapeWorkAction(const LaneCommand& command,
                            const std::string& target_id);
