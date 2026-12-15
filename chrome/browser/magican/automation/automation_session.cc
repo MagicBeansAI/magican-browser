@@ -345,11 +345,6 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-std::optional<base::DictValue> AutomationHost::PeerPointer(
-    const base::DictValue& params) {
-  return std::nullopt;
-}
-
 bool AutomationHost::IsUserDrivingLane(const std::string& lane,
                                        std::string_view execution_id) const {
   return false;
@@ -927,7 +922,6 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
-      case BrowserLevelAction::kPeerPointer:
       case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
@@ -1023,20 +1017,6 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
       return;
-    case BrowserLevelAction::kPeerPointer: {
-      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
-          edge_control_ || observe_only_) {
-        SendError(id, kErrorMethodNotAllowed, "peer pointer requires control");
-        return;
-      }
-      auto result = host_->PeerPointer(params);
-      if (!result) {
-        SendError(id, kErrorInvalidParams, "peer pointer is no longer current");
-        return;
-      }
-      SendResult(id, std::move(*result));
-      return;
-    }
     case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       if (!PeerGrantReleaseAcknowledged(params)) {
         SendError(id, kErrorInvalidParams,
