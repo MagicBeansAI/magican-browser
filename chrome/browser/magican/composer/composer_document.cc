@@ -1636,6 +1636,9 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
     document.path = std::string(frame.GetLastCommittedURL().path());
     if (auto* session = CurrentSession(); session && session->browser) {
 #if BUILDFLAG(IS_MAC)
+      if (startup::RequiresWorkspaceWindowSession(*session->browser)) {
+        document.off_the_record = true;
+      }
       auto workspace = startup::WorkspaceSessionForWindow(*session->browser);
       const auto* init = BrowserInitState::From(session->browser.get());
       if (workspace && init) {
@@ -1646,6 +1649,9 @@ void ComposerDocument::QueueStartupDev(const std::string& revision,
       }
 #elif BUILDFLAG(IS_LINUX)
       const auto* init = BrowserInitState::From(session->browser.get());
+      if (init && init->RequiresMagicanWorkspaceSession()) {
+        document.off_the_record = true;
+      }
       auto key =
           startup::LinuxWorkspaceWindowSession::CurrentKey(*session->browser);
       if (init && init->magican_workspace() && key) {
