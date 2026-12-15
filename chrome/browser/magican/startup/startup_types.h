@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 
 namespace magican::startup {
 
@@ -110,8 +111,12 @@ struct StartupDocument {
   std::string origin;
   std::string path;
   std::string query;
+  // Exact native Workspace-window session identity. Never renderer supplied.
+  std::optional<base::UnguessableToken> workspace_window_key;
+  std::optional<Scope> workspace_scope;
   bool native_left_loom = false;
-  // The window's composer replies to this page's asks, so the page hides its own input.
+  // The window's composer replies to this page's asks, so the page hides its
+  // own input.
   bool native_composer = false;
 };
 
@@ -206,16 +211,15 @@ std::string GrantRequestBody(
 // the operation is do, teach, or drop, and both nonces are tokens of
 // 16..=128 characters. `/drops` is a claim surface only. `intent_text`
 // is hashed and not copied onto the wire.
-std::optional<DocumentClaim> MintDocumentClaim(
-    const StartupDocument& document,
-    bool allow_dev,
-    std::string_view principal,
-    std::string_view workspace,
-    std::string_view process_nonce,
-    std::string_view profile_nonce,
-    std::string_view request_id,
-    std::string_view operation,
-    std::string_view intent_text);
+std::optional<DocumentClaim> MintDocumentClaim(const StartupDocument& document,
+                                               bool allow_dev,
+                                               std::string_view principal,
+                                               std::string_view workspace,
+                                               std::string_view process_nonce,
+                                               std::string_view profile_nonce,
+                                               std::string_view request_id,
+                                               std::string_view operation,
+                                               std::string_view intent_text);
 std::string DocumentClaimJson(const DocumentClaim& claim);
 bool DocumentClaimMatches(const DocumentClaim& claim,
                           std::string_view operation,

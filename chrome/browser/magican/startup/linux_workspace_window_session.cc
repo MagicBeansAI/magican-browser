@@ -861,6 +861,7 @@ class LinuxWorkspaceWindowSession::State
     const auto key = std::exchange(binding_key_, base::UnguessableToken());
     if (!key.is_empty()) {
       BoundWindows().erase(key);
+      GetStartupSession().ForgetWorkspaceQueue(key);
     }
     if (!key.is_empty() && window_) {
       if (auto* init = BrowserInitState::From(window_.get())) {

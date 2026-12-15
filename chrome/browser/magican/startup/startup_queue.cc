@@ -2,8 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-#include "chrome/browser/magican/startup/startup_session.h"
-
+#include <algorithm>
 #include <limits>
 #include <utility>
 
@@ -13,6 +12,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "crypto/random.h"
 #include "crypto/secure_util.h"
 
@@ -74,15 +74,28 @@ std::string PageClaimJson(const StartupQueueRow& row, bool with_work) {
   if (!with_work) {
     root.Set("work", base::Value());
   } else {
-    root.Set("work", base::DictValue()
-                         .Set("text", row.text)
-                         .Set("source", row.source));
+    root.Set("work",
+             base::DictValue().Set("text", row.text).Set("source", row.source));
   }
   return base::WriteJson(root).value_or(std::string());
 }
 
 bool SameScope(const std::optional<Scope>& left, const Scope& right) {
   return left && *left == right;
+}
+
+bool WorkspaceQueueDocumentOk(const StartupDocument& document) {
+  if (!document.workspace_window_key ||
+      document.workspace_window_key->is_empty() || !document.workspace_scope ||
+      document.profile_key == 0 || !document.primary_main_frame) {
+    return false;
+  }
+  StartupDocument feed_document = document;
+  feed_document.off_the_record = false;
+  if (document.path == "/composer") {
+    return IsStartupSurface(feed_document, /*allow_dev=*/false);
+  }
+  return IsFeedFirstDocument(feed_document, /*allow_dev=*/false);
 }
 
 }  // namespace
@@ -97,12 +110,12 @@ std::string StartupSession::OpaqueToken(std::string_view prefix) const {
 }
 
 bool StartupSession::QueueDocumentOk(const StartupDocument& document,
-                                    bool allow_dev) const {
+                                     bool allow_dev) const {
   return IsFeedFirstDocument(document, allow_dev);
 }
 
 StartupQueueRow* StartupSession::FindQueueRow(Profile* profile,
-                                             std::string_view id) {
+                                              std::string_view id) {
   if (!profile || id.empty()) {
     return nullptr;
   }
@@ -115,9 +128,32 @@ StartupQueueRow* StartupSession::FindQueueRow(Profile* profile,
 }
 
 std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
-                                            bool allow_dev) {
+                                             bool allow_dev) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   base::ListValue rows;
+  if (document.workspace_window_key) {
+    if (!WorkspaceQueueDocumentOk(document)) {
+      return base::WriteJson(rows).value_or("[]");
+    }
+    const auto found = workspace_queues_.find(*document.workspace_window_key);
+    if (found == workspace_queues_.end() ||
+        found->second.scope != *document.workspace_scope) {
+      return base::WriteJson(rows).value_or("[]");
+    }
+    for (const StartupQueueRow& row : found->second.rows) {
+      const bool draft_here = row.stage == "draft" &&
+                              row.created_navigation == document.navigation_id;
+      const bool bound_here =
+          row.navigation_id && *row.navigation_id == document.navigation_id;
+      const bool awaiting_feed = row.from_floor && row.stage == "queued" &&
+                                 row.navigation_id == row.created_navigation;
+      if (awaiting_feed || draft_here || bound_here ||
+          (row.stage == "checking" && row.kind == "dev")) {
+        rows.Append(QueueSummary(row));
+      }
+    }
+    return base::WriteJson(rows).value_or("[]");
+  }
   Profile* profile = Find(document.profile_key);
   if (!profile || !QueueDocumentOk(document, allow_dev)) {
     return base::WriteJson(rows).value_or("[]");
@@ -131,11 +167,10 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
         continue;
       }
     }
-    const bool draft_here =
-        row.stage == "draft" &&
-        row.created_navigation == document.navigation_id;
-    const bool bound_here = row.navigation_id &&
-                            *row.navigation_id == document.navigation_id;
+    const bool draft_here = row.stage == "draft" &&
+                            row.created_navigation == document.navigation_id;
+    const bool bound_here =
+        row.navigation_id && *row.navigation_id == document.navigation_id;
     const bool needs_source =
         row.stage == "needs-source" &&
         (row.kind != "dev" ||
@@ -173,6 +208,43 @@ std::string StartupSession::ReadStartupFloorDevQueue(uintptr_t profile_key,
   return base::WriteJson(rows).value_or("[]");
 }
 
+std::string StartupSession::ReadWorkspaceStartupFloorDevQueue(
+    const base::UnguessableToken& workspace_key,
+    const Scope& scope) const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  base::ListValue rows;
+  const auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end() || found->second.scope != scope) {
+    return "[]";
+  }
+  for (const StartupQueueRow& row : found->second.rows) {
+    if (row.from_floor && SameScope(row.scope, scope) &&
+        SameBytes(row.authority, found->second.authority)) {
+      rows.Append(QueueSummary(row));
+    }
+  }
+  return base::WriteJson(rows).value_or("[]");
+}
+
+void StartupSession::ForgetWorkspaceQueue(
+    const base::UnguessableToken& workspace_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end()) {
+    return;
+  }
+  for (StartupQueueRow& row : found->second.rows) {
+    std::ranges::fill(row.text, '\0');
+    row.text.clear();
+    row.dev_project_id.clear();
+    row.source.clear();
+    row.lease.clear();
+    row.page_json.clear();
+    row.approval_proof.clear();
+  }
+  workspace_queues_.erase(found);
+}
+
 bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
                                            bool allow_dev,
                                            std::string_view kind,
@@ -183,8 +255,8 @@ bool StartupSession::EnqueueStartupRequest(const StartupDocument& document,
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(document.profile_key);
   if (!profile || !QueueDocumentOk(document, allow_dev) || !KnownKind(kind) ||
-      text.empty() || text.size() > kMaxRequestChars ||
-      authority.empty() || authority.size() > 256 ||
+      text.empty() || text.size() > kMaxRequestChars || authority.empty() ||
+      authority.size() > 256 ||
       !SameBytes(authority, profile->display_handle)) {
     return false;
   }
@@ -236,6 +308,9 @@ bool StartupSession::EnqueueStartupFloorDev(const StartupDocument& document,
                                             std::string_view project_id,
                                             std::string_view text) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (document.workspace_window_key) {
+    return EnqueueWorkspaceStartupFloorDev(document, scope, project_id, text);
+  }
   Profile* profile = Find(document.profile_key);
   if (!profile || !IsStartupSurface(document, /*allow_dev=*/false) ||
       document.path != "/composer" || !document.visible ||
@@ -258,6 +333,43 @@ bool StartupSession::EnqueueStartupFloorDev(const StartupDocument& document,
   row.created_navigation = document.navigation_id;
   row.navigation_id = document.navigation_id;
   profile->queue.push_back(std::move(row));
+  return true;
+}
+
+bool StartupSession::EnqueueWorkspaceStartupFloorDev(
+    const StartupDocument& document,
+    const Scope& scope,
+    std::string_view project_id,
+    std::string_view text) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!WorkspaceQueueDocumentOk(document) ||
+      !SameScope(document.workspace_scope, scope) ||
+      document.path != "/composer" || !document.visible ||
+      document.navigation_id <= 0 || !ValidDevProjectId(project_id) ||
+      text.empty() || text.size() > kMaxRequestChars) {
+    return false;
+  }
+  WorkspaceQueue& queue = workspace_queues_[*document.workspace_window_key];
+  if (queue.authority.empty()) {
+    queue.scope = scope;
+    queue.authority = OpaqueToken("wq1-");
+  }
+  if (queue.scope != scope) {
+    return false;
+  }
+  StartupQueueRow row;
+  row.id = OpaqueToken("q1-");
+  row.kind = "dev";
+  row.dev_project_id = std::string(project_id);
+  row.from_floor = true;
+  row.text = std::string(text);
+  row.authority = queue.authority;
+  row.scope = scope;
+  row.sequence = ++queue.next_sequence;
+  row.stage = "queued";
+  row.created_navigation = document.navigation_id;
+  row.navigation_id = document.navigation_id;
+  queue.rows.push_back(std::move(row));
   return true;
 }
 
@@ -307,10 +419,10 @@ bool StartupSession::CancelStartupRequest(const StartupDocument& document,
 }
 
 bool StartupSession::BindStartupRequest(const StartupDocument& document,
-                                       bool allow_dev,
-                                       std::string_view id,
-                                       std::string_view authority,
-                                       const Scope& scope) {
+                                        bool allow_dev,
+                                        std::string_view id,
+                                        std::string_view authority,
+                                        const Scope& scope) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(document.profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
@@ -330,10 +442,10 @@ bool StartupSession::BindStartupRequest(const StartupDocument& document,
 }
 
 bool StartupSession::RefreshStartupSource(const StartupDocument& document,
-                                         bool allow_dev,
-                                         std::string_view id,
-                                         std::string_view authority,
-                                         const Scope& scope) {
+                                          bool allow_dev,
+                                          std::string_view id,
+                                          std::string_view authority,
+                                          const Scope& scope) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(document.profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
@@ -350,9 +462,9 @@ bool StartupSession::RefreshStartupSource(const StartupDocument& document,
 }
 
 void StartupSession::FinishStartupRequest(uintptr_t profile_key,
-                                         std::string_view lease,
-                                         std::string_view stage,
-                                         std::string_view receipt_id) {
+                                          std::string_view lease,
+                                          std::string_view stage,
+                                          std::string_view receipt_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   if (!profile || lease.empty()) {
@@ -394,6 +506,45 @@ void StartupSession::FinishStartupRequest(uintptr_t profile_key,
   row->stage = "checking";
 }
 
+void StartupSession::FinishWorkspaceStartupRequest(
+    const base::UnguessableToken& workspace_key,
+    std::string_view lease,
+    std::string_view stage,
+    std::string_view receipt_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end() || lease.empty()) {
+    return;
+  }
+  auto row =
+      std::ranges::find(found->second.rows, lease, &StartupQueueRow::lease);
+  if (row == found->second.rows.end()) {
+    return;
+  }
+  row->lease.clear();
+  const auto dev_navigation =
+      std::exchange(row->dev_lease_navigation_id, std::nullopt);
+  if (!row->scope || *row->scope != found->second.scope) {
+    row->stage = "checking";
+    return;
+  }
+  if (stage == "queued" && dev_navigation != row->navigation_id) {
+    row->stage = "needs-source";
+    return;
+  }
+  if (stage == "queued" || stage == "checking" || stage == "needs-source" ||
+      stage == "conflict") {
+    row->stage = std::string(stage);
+    return;
+  }
+  if (stage == "accepted" && !receipt_id.empty() && receipt_id.size() <= 512) {
+    row->stage = "accepted";
+    row->text.clear();
+    return;
+  }
+  row->stage = "checking";
+}
+
 QueueClaimDecision StartupSession::BeginQueueClaim(
     const StartupDocument& document,
     bool allow_dev,
@@ -404,6 +555,10 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
     std::string_view workspace,
     int64_t navigation_at_send) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (document.workspace_window_key) {
+    return BeginWorkspaceQueueClaim(document, id, stage, authority, principal,
+                                    workspace, navigation_at_send);
+  }
   QueueClaimDecision decision;
   Profile* profile = Find(document.profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
@@ -445,8 +600,8 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
     decision.page_json = row->page_json;
     return decision;
   }
-  if (stage != "queued" || row->stage != "queued" ||
-      !row->navigation_id || document.navigation_id <= 0) {
+  if (stage != "queued" || row->stage != "queued" || !row->navigation_id ||
+      document.navigation_id <= 0) {
     return decision;
   }
   // A floor intent is already authorized for this exact project and scope.
@@ -516,12 +671,90 @@ QueueClaimDecision StartupSession::BeginQueueClaim(
   return decision;
 }
 
-std::string StartupSession::FinishQueueClaim(
-    uintptr_t profile_key,
+QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
+    const StartupDocument& document,
     std::string_view id,
-    int64_t minted_navigation,
-    int64_t current_navigation,
-    std::optional<int> status) {
+    std::string_view stage,
+    std::string_view authority,
+    std::string_view principal,
+    std::string_view workspace,
+    int64_t navigation_at_send) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  (void)authority;
+  QueueClaimDecision decision;
+  if (!WorkspaceQueueDocumentOk(document) ||
+      !SameScope(document.workspace_scope,
+                 Scope{std::string(principal), std::string(workspace)}) ||
+      navigation_at_send != document.navigation_id ||
+      document.navigation_id <= 0) {
+    return decision;
+  }
+  auto found = workspace_queues_.find(*document.workspace_window_key);
+  if (found == workspace_queues_.end() ||
+      found->second.scope != *document.workspace_scope) {
+    return decision;
+  }
+  WorkspaceQueue& queue = found->second;
+  auto row_it = std::ranges::find(queue.rows, id, &StartupQueueRow::id);
+  if (row_it == queue.rows.end() || row_it->kind != "dev" || !row_it->scope ||
+      !SameScope(row_it->scope, queue.scope) || row_it->stage == "canceled" ||
+      row_it->stage == "accepted") {
+    return decision;
+  }
+  if (std::ranges::any_of(queue.rows, [](const StartupQueueRow& candidate) {
+        return !candidate.lease.empty();
+      })) {
+    return decision;
+  }
+  if (stage == "checking") {
+    if (row_it->stage != "checking") {
+      return decision;
+    }
+    row_it->stage = "sending";
+    row_it->dev_lease_navigation_id = document.navigation_id;
+    row_it->lease = OpaqueToken("l1-");
+    row_it->page_json = PageClaimJson(*row_it, false);
+    decision.send = QueueClaimSend::kDirectDev;
+    decision.page_json = row_it->page_json;
+    decision.navigation_id = document.navigation_id;
+    return decision;
+  }
+  if (stage != "queued" || row_it->stage != "queued" ||
+      !row_it->navigation_id ||
+      (*row_it->navigation_id != row_it->created_navigation &&
+       *row_it->navigation_id != document.navigation_id)) {
+    return decision;
+  }
+  StartupQueueRow* head = nullptr;
+  for (StartupQueueRow& candidate : queue.rows) {
+    if (candidate.stage != "queued" || candidate.kind != "dev" ||
+        !SameScope(candidate.scope, queue.scope)) {
+      continue;
+    }
+    if (!head || candidate.sequence < head->sequence) {
+      head = &candidate;
+    }
+  }
+  if (head != &*row_it) {
+    return decision;
+  }
+  row_it->navigation_id = document.navigation_id;
+  row_it->source = base::StrCat({document.origin, document.path});
+  row_it->lease = OpaqueToken("l1-");
+  row_it->dev_lease_navigation_id = document.navigation_id;
+  row_it->page_json = PageClaimJson(*row_it, true);
+  row_it->stage = "sending";
+  decision.send = QueueClaimSend::kDirectDev;
+  decision.page_json = row_it->page_json;
+  decision.navigation_id = document.navigation_id;
+  return decision;
+}
+
+std::string StartupSession::FinishQueueClaim(uintptr_t profile_key,
+                                             std::string_view id,
+                                             int64_t minted_navigation,
+                                             int64_t current_navigation,
+                                             std::optional<int> status) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
@@ -546,12 +779,63 @@ std::string StartupSession::FinishQueueClaim(
   return row->page_json;
 }
 
+std::string StartupSession::FinishWorkspaceQueueClaim(
+    const base::UnguessableToken& workspace_key,
+    std::string_view id,
+    int64_t minted_navigation,
+    int64_t current_navigation,
+    std::optional<int> status) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end()) {
+    return {};
+  }
+  auto& rows = found->second.rows;
+  auto row = std::ranges::find(rows, id, &StartupQueueRow::id);
+  if (row == rows.end() || row->stage != "sending" || row->lease.empty() ||
+      !SameBytes(row->authority, found->second.authority)) {
+    return {};
+  }
+  if (current_navigation != minted_navigation) {
+    row->stage = "needs-source";
+    row->lease.clear();
+    row->page_json.clear();
+    return {};
+  }
+  if (!status || *status < 200 || *status >= 300) {
+    row->stage = "queued";
+    row->lease.clear();
+    row->page_json.clear();
+    row->source.clear();
+    return {};
+  }
+  return row->page_json;
+}
+
 void StartupSession::DiscardUnsentQueueClaim(uintptr_t profile_key,
-                                            std::string_view id) {
+                                             std::string_view id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   StartupQueueRow* row = FindQueueRow(profile, id);
   if (!profile || !row || row->stage != "sending") {
+    return;
+  }
+  row->stage = "queued";
+  row->lease.clear();
+  row->page_json.clear();
+  row->source.clear();
+}
+
+void StartupSession::DiscardUnsentWorkspaceQueueClaim(
+    const base::UnguessableToken& workspace_key,
+    std::string_view id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end()) {
+    return;
+  }
+  auto row = std::ranges::find(found->second.rows, id, &StartupQueueRow::id);
+  if (row == found->second.rows.end() || row->stage != "sending") {
     return;
   }
   row->stage = "queued";
@@ -575,8 +859,24 @@ void StartupSession::RetireQueuedDevSource(uintptr_t profile_key,
   }
 }
 
+void StartupSession::RetireWorkspaceQueuedDevSource(
+    const base::UnguessableToken& workspace_key,
+    int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end() || navigation_id <= 0) {
+    return;
+  }
+  for (StartupQueueRow& row : found->second.rows) {
+    if (row.kind == "dev" && row.stage == "queued" && row.lease.empty() &&
+        row.navigation_id == navigation_id) {
+      row.stage = "needs-source";
+    }
+  }
+}
+
 void StartupSession::DemoteSendingQueueClaims(uintptr_t profile_key,
-                                             int64_t navigation_id) {
+                                              int64_t navigation_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   if (!profile || navigation_id <= 0) {
@@ -594,6 +894,25 @@ void StartupSession::DemoteSendingQueueClaims(uintptr_t profile_key,
       row.lease.clear();
       row.page_json.clear();
     } else if (row.stage == "sending" && lease_navigation == navigation_id) {
+      row.stage = "checking";
+      row.lease.clear();
+      row.page_json.clear();
+      row.dev_lease_navigation_id.reset();
+    }
+  }
+}
+
+void StartupSession::DemoteWorkspaceSendingQueueClaims(
+    const base::UnguessableToken& workspace_key,
+    int64_t navigation_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  auto found = workspace_queues_.find(workspace_key);
+  if (found == workspace_queues_.end() || navigation_id <= 0) {
+    return;
+  }
+  for (StartupQueueRow& row : found->second.rows) {
+    if (row.stage == "sending" &&
+        row.dev_lease_navigation_id == navigation_id) {
       row.stage = "checking";
       row.lease.clear();
       row.page_json.clear();

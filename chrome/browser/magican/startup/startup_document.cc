@@ -22,6 +22,7 @@
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
@@ -48,7 +49,7 @@
 #include "chrome/browser/magican/startup/startup_packaged_exchange.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #elif BUILDFLAG(IS_LINUX)
-#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #endif
 
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -154,18 +155,36 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
   document.primary_main_frame = frame.IsInPrimaryMainFrame();
   if (content::WebContents* contents =
           content::WebContents::FromRenderFrameHost(&frame)) {
-    document.visible = contents->GetVisibility() == content::Visibility::VISIBLE;
+    document.visible =
+        contents->GetVisibility() == content::Visibility::VISIBLE;
     const auto* browser =
         GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
-    // A Workspace hint fences out the profile-keyed bridge even while the
-    // platform cannot admit the window's own session.
+    // A Workspace queue is admitted only with the current native window
+    // session; otherwise it remains fenced from profile-keyed authority.
 #if BUILDFLAG(IS_MAC)
-    document.off_the_record |=
-        browser && RequiresWorkspaceWindowSession(*browser);
+    if (browser && RequiresWorkspaceWindowSession(*browser)) {
+      auto session = WorkspaceSessionForWindow(*browser);
+      const auto* init = BrowserInitState::From(browser);
+      if (session && init) {
+        document.workspace_window_key = init->magican_workspace_session_key();
+        document.workspace_scope = Scope{
+            session->roster().login_scope.principal, session->workspace().id};
+      }
+      document.off_the_record |= !document.workspace_window_key.has_value();
+    }
 #elif BUILDFLAG(IS_LINUX)
     if (browser) {
       const auto* init = BrowserInitState::From(browser);
-      document.off_the_record |= !init || init->RequiresMagicanWorkspaceSession();
+      if (init && init->RequiresMagicanWorkspaceSession()) {
+        const auto key = LinuxWorkspaceWindowSession::CurrentKey(*browser);
+        if (key && init->magican_workspace()) {
+          document.workspace_window_key = *key;
+          document.workspace_scope =
+              Scope{init->magican_workspace()->principal,
+                    init->magican_workspace()->workspace_id};
+        }
+        document.off_the_record |= !document.workspace_window_key.has_value();
+      }
     }
 #endif
   }
@@ -204,7 +223,8 @@ class FeedFirstDocument final
       : DocumentService(frame, std::move(receiver), key),
         WebContentsObserver(content::WebContents::FromRenderFrameHost(&frame)),
         profile_key_(reinterpret_cast<uintptr_t>(
-            Profile::FromBrowserContext(frame.GetBrowserContext()))) {
+            Profile::FromBrowserContext(frame.GetBrowserContext()))),
+        workspace_key_(Describe(frame).workspace_window_key) {
     listener_ = GetStartupSession().AddListener(base::BindRepeating(
         &FeedFirstDocument::OnSession, weak_factory_.GetWeakPtr()));
   }
@@ -218,18 +238,30 @@ class FeedFirstDocument final
     // The current navigation may already be the replacement. Retire only
     // sources previously attached to this document's queue operations.
     for (const int64_t navigation_id : queue_source_navigations_) {
-      GetStartupSession().RetireQueuedDevSource(profile_key_, navigation_id);
+      if (workspace_key_) {
+        GetStartupSession().RetireWorkspaceQueuedDevSource(*workspace_key_,
+                                                           navigation_id);
+      } else {
+        GetStartupSession().RetireQueuedDevSource(profile_key_, navigation_id);
+      }
     }
     // The worker reply is dropped with these weak pointers. Once that
     // post has started, document end still supplies the minted id. A
     // minted claim whose post has not started is demoted only.
     if (inflight_claim_navigation_ != 0) {
       if (claim_post_started_) {
-        GetStartupSession().NoteRetiredNavigation(
+        if (!workspace_key_) {
+          GetStartupSession().NoteRetiredNavigation(profile_key_,
+                                                    inflight_claim_navigation_);
+        }
+      }
+      if (workspace_key_) {
+        GetStartupSession().DemoteWorkspaceSendingQueueClaims(
+            *workspace_key_, inflight_claim_navigation_);
+      } else {
+        GetStartupSession().DemoteSendingQueueClaims(
             profile_key_, inflight_claim_navigation_);
       }
-      GetStartupSession().DemoteSendingQueueClaims(
-          profile_key_, inflight_claim_navigation_);
     }
     if (listener_ != 0) {
       GetStartupSession().RemoveListener(listener_);
@@ -245,22 +277,30 @@ class FeedFirstDocument final
       if (old_source == current) {
         return false;
       }
-      GetStartupSession().RetireQueuedDevSource(profile_key_, old_source);
+      if (workspace_key_) {
+        GetStartupSession().RetireWorkspaceQueuedDevSource(*workspace_key_,
+                                                           old_source);
+      } else {
+        GetStartupSession().RetireQueuedDevSource(profile_key_, old_source);
+      }
       return true;
     });
     // The old document can stay alive in the back-forward cache. Its
     // direct lease needs reconciliation before another source can send.
     if (direct_dev_claim_ && inflight_claim_navigation_ != current) {
-      GetStartupSession().DemoteSendingQueueClaims(profile_key_,
-                                                   inflight_claim_navigation_);
+      if (workspace_key_) {
+        GetStartupSession().DemoteWorkspaceSendingQueueClaims(
+            *workspace_key_, inflight_claim_navigation_);
+      } else {
+        GetStartupSession().DemoteSendingQueueClaims(
+            profile_key_, inflight_claim_navigation_);
+      }
       inflight_claim_navigation_ = 0;
       direct_dev_claim_ = false;
     }
   }
 
-  StartupDocument Current() const {
-    return Describe(render_frame_host());
-  }
+  StartupDocument Current() const { return Describe(render_frame_host()); }
 
   void OnSession(uintptr_t profile_key, bool auth_lost) {
     if (profile_key != profile_key_ || !client_.is_bound()) {
@@ -337,7 +377,7 @@ class FeedFirstDocument final
 #endif
       const StartupSession::FeedAttachPlan plan =
           GetStartupSession().OnFeedAttach(profile_key_,
-                                          document.navigation_id);
+                                           document.navigation_id);
       if (plan.retire) {
         DeliverPendingRetire(profile_key_);
       } else {
@@ -373,9 +413,9 @@ class FeedFirstDocument final
           BrowserWindow::FindBrowserWindowWithWebContents(contents);
       document.native_left_loom = window && window->IsLeftLoomRailReserved();
       native_composer = window &&
-          chrome::IsPackagedMagicanUiUrl(
-              render_frame_host().GetLastCommittedURL()) &&
-          window->CanReplyFromComposer(*contents);
+                        chrome::IsPackagedMagicanUiUrl(
+                            render_frame_host().GetLastCommittedURL()) &&
+                        window->CanReplyFromComposer(*contents);
       document.native_composer = native_composer;
     }
     if (kind == FeedReadKind::kReservation) {
@@ -383,8 +423,8 @@ class FeedFirstDocument final
           LoomReservationJson(document.native_left_loom, native_composer));
       return;
     }
-    std::move(reply).Run(
-        GetStartupSession().ContextJson(document, allow_dev, base::Time::Now()));
+    std::move(reply).Run(GetStartupSession().ContextJson(document, allow_dev,
+                                                         base::Time::Now()));
   }
 
   void AllowsSaved(const std::string& authority,
@@ -472,8 +512,8 @@ class FeedFirstDocument final
     const auto document = Current();
     if (kind == "connect") {
       auto& frame = render_frame_host();
-      const bool initial = text == "fd3-start:whatsapp" ||
-                           text == "fd3-start:telegram";
+      const bool initial =
+          text == "fd3-start:whatsapp" || text == "fd3-start:telegram";
       if (!has_scope || !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
           !document.visible || !frame.IsActive() ||
           (!initial && !frame.ConsumeTransientUserActivation())) {
@@ -586,31 +626,35 @@ class FeedFirstDocument final
     // A committed navigation can land before the worker sends. Recheck
     // on this sequence and drop the claim without retiring it.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(
-            &FeedFirstDocument::SendQueueClaimIfCurrent,
-            weak_factory_.GetWeakPtr(), std::string(id), minted,
-            std::move(decision.wire_json),
-            mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(reply),
-                                                        std::string())));
+        FROM_HERE, base::BindOnce(&FeedFirstDocument::SendQueueClaimIfCurrent,
+                                  weak_factory_.GetWeakPtr(), std::string(id),
+                                  minted, std::move(decision.wire_json),
+                                  mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                                      std::move(reply), std::string())));
   }
 
   void SendQueueClaimIfCurrent(std::string id,
                                int64_t minted,
                                std::string wire_json,
                                QueueClaimCallback reply) {
-    if (Current().navigation_id != minted) {
+    const StartupDocument current = Current();
+    if (current.navigation_id != minted ||
+        (workspace_key_ && current.workspace_window_key != workspace_key_)) {
       inflight_claim_navigation_ = 0;
       claim_post_started_ = false;
-      GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
+      if (workspace_key_) {
+        GetStartupSession().DiscardUnsentWorkspaceQueueClaim(*workspace_key_,
+                                                             id);
+      } else {
+        GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
+      }
       std::move(reply).Run(std::string());
       return;
     }
     // Set before the post. The worker is not bound to this document, so
     // teardown can record the id even when the reply never lands.
     claim_post_started_ = true;
-    const bool feed_first_header =
-        GetStartupSession().offline_grants_enabled();
+    const bool feed_first_header = GetStartupSession().offline_grants_enabled();
     base::OnceCallback<std::optional<int>()> post;
 #if BUILDFLAG(IS_MAC)
     if (IsPackaged()) {
@@ -637,6 +681,17 @@ class FeedFirstDocument final
                     int64_t minted_navigation,
                     QueueClaimCallback reply,
                     std::optional<int> status) {
+    if (workspace_key_) {
+      const auto current = Current();
+      if (current.workspace_window_key != workspace_key_) {
+        std::move(reply).Run(std::string());
+        return;
+      }
+      std::move(reply).Run(GetStartupSession().FinishWorkspaceQueueClaim(
+          *workspace_key_, id, minted_navigation, current.navigation_id,
+          status));
+      return;
+    }
     std::move(reply).Run(GetStartupSession().FinishQueueClaim(
         profile_key_, id, minted_navigation, Current().navigation_id, status));
   }
@@ -645,8 +700,15 @@ class FeedFirstDocument final
                    const std::string& stage,
                    const std::string& receipt_id,
                    QueueFinishCallback reply) override {
-    GetStartupSession().FinishStartupRequest(profile_key_, lease, stage,
-                                             receipt_id);
+    if (workspace_key_) {
+      if (Current().workspace_window_key == workspace_key_) {
+        GetStartupSession().FinishWorkspaceStartupRequest(
+            *workspace_key_, lease, stage, receipt_id);
+      }
+    } else {
+      GetStartupSession().FinishStartupRequest(profile_key_, lease, stage,
+                                               receipt_id);
+    }
     std::move(reply).Run();
   }
 
@@ -685,6 +747,7 @@ class FeedFirstDocument final
   WelcomeTabGate CollapseSpareWelcomeTabs();
 
   const uintptr_t profile_key_;
+  const std::optional<base::UnguessableToken> workspace_key_;
 #if BUILDFLAG(IS_MAC)
   const scoped_refptr<CustodyLiveness> custody_document_ =
       base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
@@ -807,7 +870,8 @@ void FeedFirstDocument::FocusAddressBar(FocusAddressBarCallback reply) {
   std::move(reply).Run(true);
 }
 
-FeedFirstDocument::WelcomeTabGate FeedFirstDocument::CollapseSpareWelcomeTabs() {
+FeedFirstDocument::WelcomeTabGate
+FeedFirstDocument::CollapseSpareWelcomeTabs() {
   WelcomeTabGate gate;
   auto& frame = render_frame_host();
   const StartupDocument document = Current();
@@ -850,9 +914,9 @@ FeedFirstDocument::WelcomeTabGate FeedFirstDocument::CollapseSpareWelcomeTabs() 
   }
   if (!blocked) {
     for (auto it = spare.rbegin(); it != spare.rend(); ++it) {
-      strip->CloseWebContents(
-          *it, TabCloseTypes::CLOSE_USER_GESTURE |
-                   TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+      strip->CloseWebContents(*it,
+                              TabCloseTypes::CLOSE_USER_GESTURE |
+                                  TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     }
   }
   gate.allowed = true;

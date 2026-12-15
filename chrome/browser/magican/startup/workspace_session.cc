@@ -118,8 +118,8 @@ std::optional<WorkspaceRow> ReadRow(
     return std::nullopt;
   }
   const auto* sync_profile = row.Find("sync_profile_id");
-  if (sync_profile && (!sync_profile->is_string() ||
-                       sync_profile->GetString().size() > 128)) {
+  if (sync_profile &&
+      (!sync_profile->is_string() || sync_profile->GetString().size() > 128)) {
     return std::nullopt;
   }
   WorkspaceRow out{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
@@ -143,8 +143,8 @@ auto& WindowSessions() {
 
 auto& WorkspaceMetadataObservers() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  static base::NoDestructor<
-      base::RepeatingCallbackList<void(const base::FilePath&, std::string_view)>>
+  static base::NoDestructor<base::RepeatingCallbackList<void(
+      const base::FilePath&, std::string_view)>>
       observers;
   return *observers;
 }
@@ -311,11 +311,10 @@ bool WorkspaceSignInMigrationMatchesRows(
          });
 }
 
-WorkspaceSignInMigration ShareWorkspaceSignIns(
-    const WorkspaceRoster& roster,
-    std::string_view workspace_id,
-    std::string_view share_with,
-    std::string body) {
+WorkspaceSignInMigration ShareWorkspaceSignIns(const WorkspaceRoster& roster,
+                                               std::string_view workspace_id,
+                                               std::string_view share_with,
+                                               std::string body) {
   if (!IsWorkspaceRosterCurrent(roster)) {
     return {};
   }
@@ -336,8 +335,8 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
   if (!login) {
     return {};
   }
-  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
-      base::Seconds(5));
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   if (VerifyCustodySession(*login, *transport) != roster.login_scope ||
       !IsWorkspaceRosterCurrent(roster)) {
     return {};
@@ -375,8 +374,8 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
   if (!login) {
     return {};
   }
-  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
-      base::Seconds(5));
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
     return {};
   }
@@ -1153,13 +1152,12 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
           : std::nullopt};
 }
 
-base::DictValue ReadPageMemoryForAddress(
-    const WorkspaceRoster& roster,
-    const WorkspaceWindowSession* session,
-    base::DictValue address,
-    base::TimeTicks expiry,
-    const CustodyLiveness& liveness,
-    bool include_note_count) {
+base::DictValue ReadPageMemoryForAddress(const WorkspaceRoster& roster,
+                                         const WorkspaceWindowSession* session,
+                                         base::DictValue address,
+                                         base::TimeTicks expiry,
+                                         const CustodyLiveness& liveness,
+                                         bool include_note_count) {
   const auto current = [&] {
     return liveness.data.load() && base::TimeTicks::Now() < expiry &&
            (!session || session->current()) && IsWorkspaceRosterCurrent(roster);
@@ -1184,17 +1182,17 @@ base::DictValue ReadPageMemoryForAddress(
     personal_login.emplace(std::move(*login));
   }
 
-  const auto request = [&](std::string_view path, const base::DictValue& body,
-                           size_t byte_limit)
-      -> std::optional<base::DictValue> {
+  const auto request =
+      [&](std::string_view path, const base::DictValue& body,
+          size_t byte_limit) -> std::optional<base::DictValue> {
     auto encoded = base::WriteJson(body);
     if (!encoded || !current()) {
       return std::nullopt;
     }
     auto reply = session
                      ? session->Request("POST", path, std::move(*encoded))
-                     : Send(*personal_login, "POST", roster.engine.Resolve(path),
-                            std::move(*encoded));
+                     : Send(*personal_login, "POST",
+                            roster.engine.Resolve(path), std::move(*encoded));
     if (!current() || !reply || reply->status != 200 ||
         reply->body.size() > byte_limit) {
       return std::nullopt;
@@ -1209,7 +1207,8 @@ base::DictValue ReadPageMemoryForAddress(
     projection.Set("notes", std::move(*notes));
   }
   if (include_note_count) {
-    auto count = request(kNotesPath, address.Clone().Set("countOnly", true), 128);
+    auto count =
+        request(kNotesPath, address.Clone().Set("countOnly", true), 128);
     if (count && count->size() == 1) {
       const auto value = count->FindInt("noteCount");
       if (value && *value >= 0) {
@@ -1835,6 +1834,7 @@ base::UnguessableToken RegisterWorkspaceWindowSession(
 
 void ForgetWorkspaceWindowSession(const base::UnguessableToken& key) {
   WindowSessions().erase(key);
+  GetStartupSession().ForgetWorkspaceQueue(key);
 }
 
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
@@ -1843,8 +1843,7 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
   if (!init || !init->magican_workspace()) {
     return nullptr;
   }
-  const auto it = WindowSessions().find(
-      init->magican_workspace_session_key());
+  const auto it = WindowSessions().find(init->magican_workspace_session_key());
   if (it == WindowSessions().end() ||
       browser.GetProfile()->GetPath() != it->second.profile_path ||
       !it->second.credential->current()) {
