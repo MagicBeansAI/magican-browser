@@ -43,6 +43,10 @@
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/history/history_service_factory.h"
+#include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/lane_observers.h"
+#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
@@ -133,10 +137,6 @@
 #endif
 
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/automation/automation_service.h"
-#include "chrome/browser/magican/automation/browser_automation_host.h"
-#include "chrome/browser/magican/automation/lane_observers.h"
-#include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings_ui/vibedev_project_tabs.h"
@@ -704,9 +704,7 @@ class ComposerDocument final
       public content::WebContentsObserver,
       public TabStripModelObserver,
       public BrowserCollectionObserver,
-#if BUILDFLAG(IS_MAC)
       public automation::LaneStatusObserver,
-#endif
       public AutocompleteController::Observer {
  public:
   ComposerDocument(content::RenderFrameHost& frame,
@@ -770,13 +768,11 @@ class ComposerDocument final
   void ConfirmPageTextRoute(const std::string& permit,
                             const std::string& engine_origin,
                             ConfirmPageTextRouteCallback reply) override;
-#if BUILDFLAG(IS_MAC)
   void ObserveTapeRuns(automation::BrowserAutomationHost& host);
   void OnLaneStatusChanged(const automation::LaneStatus& status) override;
   void OnLaneRunOpened(const std::string& lane) override;
   void OnLaneRunEnded(const std::string& lane) override;
   void OnLaneRevoked(const std::string& lane) override;
-#endif
   void ReportDisplayedRun(const std::string& tab_revision,
                           const std::string& run_id) override;
   void SetTutorPageCoach(const std::string& tab_revision,
@@ -1257,7 +1253,6 @@ class ComposerDocument final
   FloorConversationSourceObserver floor_source_{
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
-#if BUILDFLAG(IS_MAC)
   struct TapeRun {
     automation::TabKey tab;
     base::UnguessableToken revision;
@@ -1269,6 +1264,7 @@ class ComposerDocument final
   std::optional<TapeRun> tape_run_;
   bool observing_tape_runs_ = false;
   base::CallbackListSubscription tape_control_subscription_;
+#if BUILDFLAG(IS_MAC)
   base::WeakPtr<drop_lite::DropLiteDocument> mounted_drop_mic_;
   base::CallbackListSubscription drop_mic_subscription_;
   uint64_t displayed_run_scope_listener_ = 0;
@@ -1307,14 +1303,12 @@ ComposerDocument::~ComposerDocument() {
                                                          navigation);
     }
   }
-#if BUILDFLAG(IS_MAC)
   tape_control_subscription_ = {};
   if (observing_tape_runs_) {
     if (auto* host = automation::GetBrowserAutomationHost()) {
       host->registry().observers().RemoveStatusObserver(this);
     }
   }
-#endif
   ClearPageTextPermits();
   DisconnectClient();
 }
@@ -2656,12 +2650,12 @@ void ComposerDocument::FinishConfirmPageTextRoute(
 
 void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
                                          ReadTapeExecutionCallback reply) {
-#if BUILDFLAG(IS_MAC)
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (session && !session->IsPanel() && session->IsInteractive() &&
       session->browser && !session->browser->IsDeleteScheduled() &&
       session->browser->IsActive() && source &&
+      !source->GetController().GetPendingEntry() &&
       tab_revision == tab_revision_.ToString() && CanSharePageContext(*source)) {
     // The tape ID is exposed by this exact floor document, for the selected
     // tab in its own active browser window. Do not let a stale Composer
@@ -2675,7 +2669,8 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
       std::move(reply).Run(std::string());
       return;
     }
-    auto authority = LiveFeedAuthority(*session->browser);
+    auto authority =
+        LiveFeedAuthority(*session->browser, /*admit_linux_profile=*/true);
     auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
     auto* host = automation::GetBrowserAutomationHost();
     if (authority && tab && tab->IsVisible() && host &&
@@ -2703,14 +2698,12 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
         std::move(reply).Run(tape_run_->execution_id);
         return;
       }
-      tape_run_.reset();
     }
   }
-#endif
+  tape_run_.reset();
   std::move(reply).Run(std::string());
 }
 
-#if BUILDFLAG(IS_MAC)
 void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) {
   if (observing_tape_runs_) {
     return;
@@ -2751,7 +2744,6 @@ void ComposerDocument::OnLaneRevoked(const std::string& lane) {
     tape_run_.reset();
   }
 }
-#endif
 
 void ComposerDocument::ArmSelection(const std::string& tab_revision,
                                     ArmSelectionCallback reply) {
@@ -3115,9 +3107,9 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
   if (auto* session = CurrentSession();
       session && session->browser.get() == browser) {
     StopTutorPageCoach();
+    tape_run_.reset();
 #if BUILDFLAG(IS_MAC)
     RevokeRecoveryTicket();
-    tape_run_.reset();
     if (!session->IsPanel()) {
       CancelComposerLivePtt(session->GetWebContents());
     }
@@ -3143,13 +3135,13 @@ void ComposerDocument::InvalidateContext() {
   ReportDisplayedRun(tab_revision_.ToString(), {});
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
+  tape_run_.reset();
 #if BUILDFLAG(IS_MAC)
   if (auto* session = CurrentSession()) {
     CancelComposerLivePtt(session->GetWebContents());
   }
   studio_mode_anchor_ = gfx::Rect();
   picked_preview_revision_.reset();
-  tape_run_.reset();
   ClearCommittedPreview();
 #endif
   selection_armed_revision_.clear();
