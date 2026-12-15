@@ -217,6 +217,8 @@ constexpr char kCreateBridge[] = R"js(
         if (!linuxPackage) {
           host.workspaceStopFeedRun = (taskId, executionId) =>
             invoke('workspaceStopFeedRun', {taskId, executionId}).then(reply => reply.ok === true);
+          host.workspaceKeepFeedResult = (taskId, executionId) =>
+            invoke('workspaceKeepFeedResult', {taskId, executionId}).then(reply => reply.ok === true);
           host.workspacePairedProductAvailable = () =>
             invoke('workspacePairedProductAvailable', {}).then(reply => reply.ok === true);
           host.workspacePairedProductOpen = () =>

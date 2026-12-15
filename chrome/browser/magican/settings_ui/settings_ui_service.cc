@@ -5296,10 +5296,13 @@ bool IsWorkspaceRunSelector(const std::string* id) {
          });
 }
 
-bool ScopedFeedRunCanStop(const startup::WorkspaceWindowSession& session,
-                          std::string_view path,
-                          std::string_view task,
-                          std::string_view execution) {
+enum class WorkspaceFeedAction { kStop, kKeep };
+
+bool ScopedFeedRunAllows(const startup::WorkspaceWindowSession& session,
+                         std::string_view path,
+                         std::string_view task,
+                         std::string_view execution,
+                         WorkspaceFeedAction action) {
   const auto response =
       session.Request("GET", base::StrCat({path, "/execution-panel"}), {});
   if (!response || response->status != 200 ||
@@ -5323,15 +5326,18 @@ bool ScopedFeedRunCanStop(const startup::WorkspaceWindowSession& session,
          matches(overview, "task_id", task) &&
          matches(overview, "execution_id", execution) &&
          matches(selected, "execution_id", execution) &&
-         (matches(selected, "status", "running") ||
-          matches(selected, "status", "paused"));
+         (action == WorkspaceFeedAction::kKeep
+              ? matches(selected, "status", "completed")
+              : matches(selected, "status", "running") ||
+                    matches(selected, "status", "paused"));
 }
 
-void StopWorkspaceFeedRun(
+void ApplyWorkspaceFeedAction(
     content::RenderFrameHost& frame,
     BrowserWindowInterface& window,
     scoped_refptr<startup::WorkspaceWindowSession> session,
     const base::DictValue& args,
+    WorkspaceFeedAction action,
     SettingsReply reply) {
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   auto* tab =
@@ -5358,7 +5364,7 @@ void StopWorkspaceFeedRun(
       [](scoped_refptr<startup::WorkspaceWindowSession> session,
          scoped_refptr<startup::CustodyLiveness> live,
          scoped_refptr<magican::NoAiCancellation> no_ai, std::string task,
-         std::string execution) {
+         std::string execution, WorkspaceFeedAction action) {
         const auto current = [&] {
           return live->data.load() && no_ai && !no_ai->data.IsSet() &&
                  session->current();
@@ -5366,23 +5372,44 @@ void StopWorkspaceFeedRun(
         const auto path =
             base::StrCat({"/api/magician/v2/executions/", execution});
         if (!current() ||
-            !ScopedFeedRunCanStop(*session, path, task, execution) ||
+            !ScopedFeedRunAllows(*session, path, task, execution, action) ||
             !current()) {
           return false;
         }
-        const auto result =
-            session->Request("POST", base::StrCat({path, "/cancel"}), {});
-        if (!result || result->status != 200 || result->body.size() > 4096) {
+        std::optional<credential::InboundHttp> result;
+        if (action == WorkspaceFeedAction::kKeep) {
+          auto input = base::WriteJson(
+              base::DictValue().Set("expected_execution_id", execution));
+          if (!input || !current()) {
+            return false;
+          }
+          result = session->Request(
+              "POST", base::StrCat({"/api/magician/v2/notes/keep/task/", task}),
+              std::move(*input));
+        } else {
+          result =
+              session->Request("POST", base::StrCat({path, "/cancel"}), {});
+        }
+        const size_t limit =
+            action == WorkspaceFeedAction::kKeep ? 512 * 1024 : 4096;
+        if (!result || result->status != 200 || result->body.size() > limit) {
           return false;
         }
         const auto body =
             base::JSONReader::ReadDict(result->body, base::JSON_PARSE_RFC);
         const auto* returned =
             body ? body->FindString("execution_id") : nullptr;
-        return returned && *returned == execution &&
-               body->FindBool("cancelled").value_or(false);
+        if (!returned || *returned != execution) {
+          return false;
+        }
+        if (action == WorkspaceFeedAction::kStop) {
+          return body->FindBool("cancelled").value_or(false);
+        }
+        const auto* kept_task = body->FindString("task_id");
+        return kept_task && *kept_task == task;
       },
-      session, std::move(tab_live), std::move(no_ai), *task, *execution);
+      session, std::move(tab_live), std::move(no_ai), *task, *execution,
+      action);
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -5393,12 +5420,12 @@ void StopWorkspaceFeedRun(
                  content::WeakDocumentPtr document,
                  base::WeakPtr<BrowserWindowInterface> owner,
                  scoped_refptr<startup::WorkspaceWindowSession> session,
-                 SettingsReply reply, bool stopped) {
+                 SettingsReply reply, bool acknowledged) {
                 auto* frame = document.AsRenderFrameHostIfValid();
                 auto* window =
                     frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
                 const bool settled =
-                    stopped && source->live->data.load() && window &&
+                    acknowledged && source->live->data.load() && window &&
                     window == owner.get() &&
                     startup::WorkspaceSessionForWindow(*window) == session;
                 Finish(false, std::move(reply),
@@ -5464,13 +5491,17 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
     state->Queue(frame, *turn_id, *text, *handles, std::move(reply));
     return;
   }
-  if (command == "workspaceStopFeedRun") {
+  if (command == "workspaceStopFeedRun" ||
+      command == "workspaceKeepFeedResult") {
     if (!window || !session) {
       std::move(reply).Run(WorkspaceAuthorityChanged());
       return;
     }
-    StopWorkspaceFeedRun(frame, *window, std::move(session), args,
-                         std::move(reply));
+    const auto action = command == "workspaceKeepFeedResult"
+                            ? WorkspaceFeedAction::kKeep
+                            : WorkspaceFeedAction::kStop;
+    ApplyWorkspaceFeedAction(frame, *window, std::move(session), args, action,
+                             std::move(reply));
     return;
   }
   if (command == "vibeOpenProject") {
