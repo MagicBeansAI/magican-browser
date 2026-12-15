@@ -5338,7 +5338,7 @@ Message HandleSurfaceRequest(
   const bool ask = request.name == "desktop.screen_capture_ask";
   if (picker || ask || request.name == "desktop.screen_capture_present") {
     const bool local_preview =
-        picker && params.FindBool("local_preview").value_or(false);
+        (picker || ask) && params.FindBool("local_preview").value_or(false);
     const auto capture_refusal = [&](const char* code) {
       return local_preview ? Failure(request, code)
                            : ScreenCaptureRefusal(request, code);
@@ -5390,7 +5390,9 @@ Message HandleSurfaceRequest(
       if (!screen) {
         return capture_refusal("display_unavailable");
       }
-      PendingScreenPresentation() = {*capture_id, *capture_lease};
+      if (!local_preview) {
+        PendingScreenPresentation() = {*capture_id, *capture_lease};
+      }
       const auto bounds = CGDisplayBounds(display);
       CaptureScreenForHud(
           screen, CGRectMake(0, 0, bounds.size.width, bounds.size.height),

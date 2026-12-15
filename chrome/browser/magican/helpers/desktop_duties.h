@@ -117,9 +117,11 @@ bool TriggerDesktopScreenAction(ScreenAction action);
 // The callback is safe on a blocking worker and owns its UI sequence hop.
 bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
                                 base::RepeatingCallback<bool()> is_current);
-// A composer-owned, local-only region image. The caller pins its document and
-// posts the reply back to the UI sequence before consuming the preview.
-bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+enum class ScreenPreview { kRegion, kFullDisplay };
+// The caller pins its document with a worker-safe check and revalidates on
+// the UI sequence before delivering the local image.
+bool RequestDesktopScreenPreview(ScreenPreview preview,
+                                 base::RepeatingCallback<bool()> is_current,
                                  DesktopRouteCallback reply);
 bool DesktopScreenActionsAvailable();
 bool DesktopScreenActionAvailable(ScreenAction action);

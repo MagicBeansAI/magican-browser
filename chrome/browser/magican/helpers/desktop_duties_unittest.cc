@@ -796,6 +796,52 @@ TEST(DesktopDutiesTest, ScopedRegionRequiresSelectionAndLiveCustodyAtStaging) {
   EXPECT_FALSE(queue->Take());
 }
 
+TEST(DesktopDutiesTest, FullDisplayPreviewDoesNotRequirePickerOrStagePixels) {
+  const auto queue = base::MakeRefCounted<DesktopDutyQueue>("", "");
+  const auto staging = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  const std::string lease(queue->HudLease());
+  CaptureUpload upload(queue, {}, lease, staging);
+  const auto submit_preview = [&](bool& current, int& status) {
+    const std::string id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    upload.ArmScreenCapture(
+        id,
+        base::BindOnce(
+            [](int* status, DesktopRouteReply reply) { *status = reply.status; },
+            &status),
+        base::BindLambdaForTesting([&current] { return current; }),
+        /*scope=*/std::nullopt, /*needs_region_selection=*/false);
+    EXPECT_FALSE(upload.NextRegionDecision());
+    // One red pixel. The local preview must decode it even without a stager
+    // or region-selection event.
+    upload.OnChunk(
+        base::DictValue()
+            .Set("lease", lease)
+            .Set("capture_id", id)
+            .Set("offset", 0)
+            .Set("done", true)
+            .Set("metadata", base::DictValue())
+            .Set("base64",
+                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElE"
+                 "QVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"),
+        /*present=*/true);
+    EXPECT_TRUE(staging->HasPendingTask());
+  };
+
+  bool current = true;
+  int accepted_status = 0;
+  submit_preview(current, accepted_status);
+  staging->RunPendingTasks();
+  EXPECT_EQ(200, accepted_status);
+  EXPECT_FALSE(queue->Take());
+
+  int retired_status = 0;
+  submit_preview(current, retired_status);
+  current = false;
+  staging->RunPendingTasks();
+  EXPECT_EQ(503, retired_status);
+  EXPECT_FALSE(queue->Take());
+}
+
 base::ListValue Inbox(std::string_view correlation) {
   return base::ListValue().Append(
       base::DictValue().Set("id", "item").Set("correlationId", correlation));

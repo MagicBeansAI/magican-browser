@@ -27,7 +27,8 @@ class CaptureUpload {
   void ArmScreenCapture(std::string id,
                         DesktopRouteCallback region_preview = {},
                         base::RepeatingCallback<bool()> authorize_region = {},
-                        std::optional<ScreenCaptureScope> scope = std::nullopt);
+                        std::optional<ScreenCaptureScope> scope = std::nullopt,
+                        bool needs_region_selection = true);
   struct RegionDecision {
     std::string id;
     bool allow;
@@ -51,6 +52,7 @@ class CaptureUpload {
   base::RepeatingCallback<bool()> authorize_region_;
   std::optional<ScreenCaptureScope> region_scope_;
   scoped_refptr<base::RefCountedData<base::AtomicFlag>> region_cancelled_;
+  bool needs_region_selection_ = true;
   bool region_selected_ = false;
   bool region_admitted_ = false;
   bool presenting_ = false;
