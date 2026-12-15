@@ -203,6 +203,7 @@ source_set("automation") {
   deps = [
     "//base",
     "//base:i18n",
+    "//crypto",
     "//base/version_info",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",

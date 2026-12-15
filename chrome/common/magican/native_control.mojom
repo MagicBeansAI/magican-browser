@@ -24,6 +24,17 @@ struct NativeControlTarget {
   int32 node_id;
 };
 
+// Terms copied from unique, rendered schema.org payment annotations. Values
+// are untrusted page claims; the caller labels them page-read and obtains
+// owner confirmation before asking the renderer to dispatch.
+struct NativePagePaymentTerms {
+  string payee;
+  string currency;
+  string amount_minor;
+  int32 scale;
+  string action_name;
+};
+
 // Browser-owned associated interface on the primary frame. Neither the
 // document token nor the node id is exposed on browser.sock.
 interface NativeControlAgent {
@@ -33,4 +44,12 @@ interface NativeControlAgent {
            mojo_base.mojom.TimeTicks deadline, int32 bottom_inset_dips,
            bool describe_for_tape)
       => (NativeControlDispatch outcome, string? button_name);
+  PreparePagePayment(string selector)
+      => (NativeControlTarget? target, NativePagePaymentTerms? terms);
+  // Re-reads exact terms and the pinned control synchronously before the
+  // accessibility click. Rejection means no input event was sent.
+  CommitPagePayment(NativeControlTarget target,
+                    NativePagePaymentTerms expected_terms,
+                    mojo_base.mojom.TimeTicks deadline)
+      => (NativeControlDispatch outcome);
 };

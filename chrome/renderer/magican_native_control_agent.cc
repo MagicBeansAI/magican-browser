@@ -191,6 +191,109 @@ std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
   return name.Utf8();
 }
 
+bool IsRenderedPaymentTerm(const blink::WebElement& element) {
+  if (element.IsNull()) {
+    return false;
+  }
+  const auto text_node = element.FirstChild();
+  if (!element.IsConnected() ||
+      element.InteractionDisallowedReason(/*check_aria=*/true) ||
+      element.IsContentEditable() || text_node.IsNull() ||
+      !text_node.IsTextNode() || !text_node.NextSibling().IsNull() ||
+      !element.QuerySelector("input, textarea, select, [contenteditable]")
+           .IsNull()) {
+    return false;
+  }
+  const gfx::Rect bounds = element.VisibleBoundsInWidget();
+  auto* widget = element.GetDocument().GetFrame()->FrameWidget();
+  if (!widget || bounds.IsEmpty()) {
+    return false;
+  }
+  gfx::Rect visible = bounds;
+  visible.Intersect(gfx::Rect(widget->VisibleViewportSize()));
+  if (visible.IsEmpty()) {
+    return false;
+  }
+  for (blink::WebNode node = element; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    const auto ancestor = node.DynamicTo<blink::WebElement>();
+    if (!ancestor.IsNull() &&
+        (ancestor.HasAttribute("hidden") || ancestor.HasAttribute("inert") ||
+         ancestor.HasAttribute("data-private") ||
+         ancestor.HasAttribute("data-sensitive") ||
+         ancestor.HasAttribute("data-secret") ||
+         base::EqualsCaseInsensitiveASCII(
+             ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
+         ancestor.GetComputedValue("display") == "none" ||
+         ancestor.GetComputedValue("visibility") != "visible")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
+    blink::WebDocument& document) {
+  const auto prices = document.QuerySelectorAll("[itemprop='price']");
+  const auto currencies =
+      document.QuerySelectorAll("[itemprop='priceCurrency']");
+  const auto payees = document.QuerySelectorAll("[itemprop='seller']");
+  if (prices.size() != 1 || currencies.size() != 1 || payees.size() != 1 ||
+      !IsRenderedPaymentTerm(prices[0]) ||
+      !IsRenderedPaymentTerm(currencies[0]) ||
+      !IsRenderedPaymentTerm(payees[0])) {
+    return std::nullopt;
+  }
+
+  const std::string price =
+      base::TrimWhitespaceASCII(prices[0].TextContent().Utf8(), base::TRIM_ALL);
+  const std::string currency = base::ToUpperASCII(base::TrimWhitespaceASCII(
+      currencies[0].TextContent().Utf8(), base::TRIM_ALL));
+  const std::string payee =
+      base::TrimWhitespaceASCII(payees[0].TextContent().Utf8(), base::TRIM_ALL);
+  if (price.empty() || price.size() > 32 || payee.empty() ||
+      payee.size() > 160 || currency.size() != 3) {
+    return std::nullopt;
+  }
+
+  std::string whole;
+  std::string fraction;
+  if (!RE2::FullMatch(price, R"(([0-9]{1,12})(?:\.([0-9]{1,4}))?)", &whole,
+                      &fraction)) {
+    return std::nullopt;
+  }
+  int scale = 0;
+  if (currency == "JPY" || currency == "KRW") {
+    scale = 0;
+  } else if (currency == "KWD" || currency == "BHD") {
+    scale = 3;
+  } else if (currency == "USD" || currency == "EUR" || currency == "GBP" ||
+             currency == "CAD" || currency == "AUD" || currency == "NZD" ||
+             currency == "CHF" || currency == "CNY" || currency == "INR" ||
+             currency == "SGD" || currency == "HKD") {
+    scale = 2;
+  } else {
+    return std::nullopt;
+  }
+  if (fraction.size() > static_cast<size_t>(scale)) {
+    return std::nullopt;
+  }
+  fraction.append(static_cast<size_t>(scale) - fraction.size(), '0');
+  std::string amount_minor = whole + fraction;
+  const size_t first_nonzero = amount_minor.find_first_not_of('0');
+  amount_minor = first_nonzero == std::string::npos
+                     ? "0"
+                     : amount_minor.substr(first_nonzero);
+  if (amount_minor == "0" || payee.find('\n') != std::string::npos ||
+      payee.find('\r') != std::string::npos ||
+      currency.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") !=
+          std::string::npos) {
+    return std::nullopt;
+  }
+  return mojom::NativePagePaymentTerms::New(payee, currency, amount_minor,
+                                            scale, std::string());
+}
+
 class NativeControlAgent final : public content::RenderFrameObserver,
                                  public mojom::NativeControlAgent {
  public:
@@ -297,6 +400,69 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         break;
     }
     std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt);
+  }
+
+  void PreparePagePayment(const std::string& selector,
+                          PreparePagePaymentCallback callback) override {
+    auto* frame = render_frame()->GetWebFrame();
+    auto document = frame ? frame->GetDocument() : blink::WebDocument();
+    if (document.IsNull()) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    const auto matches =
+        document.QuerySelectorAll(blink::WebString::FromUtf8(selector));
+    if (matches.size() != 1 ||
+        !IsAllowedControl(*frame, matches[0], NativeControlAction::kActivate)) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    auto terms = ReadRenderedPaymentTerms(document);
+    const auto action_name = TapeButtonName(matches[0]);
+    if (!terms || !action_name) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    (*terms)->action_name = *action_name;
+    std::move(callback).Run(
+        NativeControlTarget::New(document.Token(), matches[0].GetDomNodeId()),
+        std::move(*terms));
+  }
+
+  void CommitPagePayment(mojom::NativeControlTargetPtr target,
+                         mojom::NativePagePaymentTermsPtr expected_terms,
+                         base::TimeTicks deadline,
+                         CommitPagePaymentCallback callback) override {
+    auto* frame = render_frame()->GetWebFrame();
+    auto document = frame ? frame->GetDocument() : blink::WebDocument();
+    if (!target || !expected_terms || document.IsNull() ||
+        document.Token() != target->document ||
+        base::TimeTicks::Now() >= deadline) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    auto element = blink::WebNode::FromDomNodeId(target->node_id)
+                       .DynamicTo<blink::WebElement>();
+    auto current_terms = ReadRenderedPaymentTerms(document);
+    const auto action_name = TapeButtonName(element);
+    if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
+        !current_terms || !action_name ||
+        (*current_terms)->payee != expected_terms->payee ||
+        (*current_terms)->currency != expected_terms->currency ||
+        (*current_terms)->amount_minor != expected_terms->amount_minor ||
+        (*current_terms)->scale != expected_terms->scale ||
+        *action_name != expected_terms->action_name ||
+        base::TimeTicks::Now() >= deadline) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    if (!element.SimulateAccessibilityClick()) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    // The click may have reached the site, but only the page can report its
+    // settlement. The browser deliberately returns no paid/declined claim.
+    std::move(callback).Run(NativeControlDispatch::kDispatched);
   }
 
   mojo::AssociatedReceiverSet<mojom::NativeControlAgent> receivers_;

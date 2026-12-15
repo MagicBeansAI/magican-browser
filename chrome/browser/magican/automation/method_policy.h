@@ -51,6 +51,8 @@ enum class BrowserLevelAction {
   kBindTab,           // Magican.bindTab (contract v1 §4.6).
   kObserveLane,       // Magican.observeLane (contract v1 §4.8).
   kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
+  kPreparePagePayment,
+  kCommitPagePayment,
   kReadNative,         // Magican.readNative, registered isolated reads.
   kPrepareNativeScroll,
   kScrollNative,

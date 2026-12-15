@@ -33,6 +33,8 @@ constexpr auto kBrowserLevel =
         {"Magican.peerGrantReleaseAcknowledged",
          BrowserLevelAction::kPeerGrantReleaseAcknowledged},
         {"Magican.readWheelDriver", BrowserLevelAction::kReadWheelDriver},
+        {"Magican.commitPagePayment", BrowserLevelAction::kCommitPagePayment},
+        {"Magican.preparePagePayment", BrowserLevelAction::kPreparePagePayment},
         {"Magican.snapshotStructure", BrowserLevelAction::kSnapshotStructure},
         {"Magican.readNative", BrowserLevelAction::kReadNative},
         {"Magican.prepareNativeScroll",

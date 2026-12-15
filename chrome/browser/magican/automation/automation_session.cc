@@ -314,6 +314,27 @@ void AutomationHost::ReadSnapshotStructure(TabKey tab, SnapshotReply reply) {
   std::move(reply).Run(base::unexpected(SnapshotError::kUnavailable));
 }
 
+void AutomationHost::PreparePagePayment(const std::string& lane,
+                                        const std::string& execution_id,
+                                        const std::string& payment_ref,
+                                        const std::string& selector,
+                                        PagePaymentReply reply) {
+  std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
+}
+
+void AutomationHost::CommitPagePayment(const std::string& lane,
+                                       const std::string& execution_id,
+                                       const std::string& payment_ref,
+                                       const std::string& document_revision,
+                                       const std::string& action_revision,
+                                       PagePaymentCommitReply reply) {
+  std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
+}
+
+bool AutomationHost::IsPagePaymentBlocked(TabKey tab) const {
+  return false;
+}
+
 bool AutomationHost::HasNativeControls() const {
   return false;
 }
@@ -932,6 +953,8 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kObserveLane:
+      case BrowserLevelAction::kPreparePagePayment:
+      case BrowserLevelAction::kCommitPagePayment:
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
@@ -1058,6 +1081,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       ReadSnapshotStructure(
           id, params.size() == 1 ? params.FindString("targetId") : nullptr);
       return;
+    case BrowserLevelAction::kPreparePagePayment:
+      PreparePagePayment(id, params);
+      return;
+    case BrowserLevelAction::kCommitPagePayment:
+      CommitPagePayment(id, params);
+      return;
     case BrowserLevelAction::kReadNative:
       HandleNativeRead(id, params);
       return;
@@ -1151,6 +1180,12 @@ void AutomationSession::HandleSessionMessage(int id,
   if (!LaneStillOwns(*attachment)) {
     DetachAndNotify(attachment->main_session_id);
     SendError(id, kErrorGeneric, "the tab is no longer owned by this execution",
+              &session_id);
+    return;
+  }
+  if (lane_ && host_->IsPagePaymentBlocked(attachment->target.tab)) {
+    SendError(id, kErrorMethodNotAllowed,
+              "agent access paused for owner-confirmed page payment",
               &session_id);
     return;
   }
@@ -2748,6 +2783,7 @@ void AutomationSession::EndTrace(const std::string& lane, bool end_marker) {
 
 bool AutomationSession::MayReadSnapshotStructure(TabKey tab) const {
   return lane_ && client_ == kClientAgentBrowser && LaneAuthorityHolds() &&
+         !host_->IsPagePaymentBlocked(tab) &&
          host_->registry().RunIsOpen(*lane_) &&
          host_->registry().IsOwned(*lane_, tab) &&
          host_->registry().GetControl(tab) == Control::kAgent;
@@ -2772,6 +2808,10 @@ void AutomationSession::PrepareNativeScroll(int id,
   if (!target || !registry.RunIsOpen(*lane_) ||
       !registry.IsOwned(*lane_, target->tab)) {
     SendError(id, kErrorMethodNotAllowed, "native scroll unavailable");
+    return;
+  }
+  if (host_->IsPagePaymentBlocked(target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "page payment is pending");
     return;
   }
   if (registry.GetControl(target->tab) == Control::kUser) {
@@ -2825,6 +2865,10 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
       !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
     SendError(id, kErrorNativeDocumentChanged,
               "native scroll reference expired");
+    return;
+  }
+  if (host_->IsPagePaymentBlocked(prepared.tab)) {
+    SendError(id, kErrorMethodNotAllowed, "page payment is pending");
     return;
   }
   if (registry.GetControl(prepared.tab) == Control::kUser) {
@@ -2893,6 +2937,10 @@ void AutomationSession::PrepareNativeControl(int id,
     SendError(id, kErrorMethodNotAllowed, "native control unavailable");
     return;
   }
+  if (host_->IsPagePaymentBlocked(target->tab)) {
+    SendError(id, kErrorMethodNotAllowed, "page payment is pending");
+    return;
+  }
   if (native_control_timeout_.IsRunning()) {
     SendError(id, kErrorNativeReadBusy, "native control busy");
     return;
@@ -2946,6 +2994,10 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
   if (base::TimeTicks::Now() >= prepared.expiry ||
       !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
     SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
+    return;
+  }
+  if (host_->IsPagePaymentBlocked(prepared.tab)) {
+    SendError(id, kErrorMethodNotAllowed, "page payment is pending");
     return;
   }
   if (registry.GetControl(prepared.tab) == Control::kUser) {
@@ -3184,6 +3236,145 @@ void AutomationSession::ReadSnapshotStructure(int id,
   host_->ReadSnapshotStructure(
       target->tab, mojo::WrapCallbackWithDefaultInvokeCallbackIfNotRun(
                        std::move(reply), std::move(on_drop)));
+}
+
+void AutomationSession::PreparePagePayment(int id,
+                                           const base::DictValue& params) {
+  if (!control_only_ || edge_control_ || observe_only_ ||
+      client_ != kClientMagician || !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed, "page payment unavailable");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::string* execution = params.FindString("executionId");
+  const std::string* selector = params.FindString("selector");
+  if (params.size() != 4 ||
+      params.FindInt("version") != kNativeAssistantVersion || !lane ||
+      lane->empty() || lane->size() > 128 || IsEdgeLane(*lane) || !execution ||
+      !ValidWorkActionExecutionId(*execution) || !selector ||
+      !IsNativeControlSelector(*selector)) {
+    SendError(id, kErrorInvalidParams, "invalid page payment preparation");
+    return;
+  }
+  if (!host_->registry().RunIsOpen(*lane)) {
+    SendError(id, kErrorMethodNotAllowed, "page payment unavailable");
+    return;
+  }
+  if (prepared_page_payment_ || pending_control_replies_.contains(id)) {
+    SendError(id, kErrorInvalidRequest,
+              "a page payment request is already pending");
+    return;
+  }
+  pending_control_replies_.insert(id);
+
+  const std::string payment_ref =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  host_->PreparePagePayment(
+      *lane, *execution, payment_ref, *selector,
+      base::BindOnce(
+          [](base::WeakPtr<AutomationSession> session, int id, std::string lane,
+             std::string execution, std::string payment_ref,
+             base::expected<base::DictValue, AutomationHost::NativeInputError>
+                 result) {
+            if (!session || session->closing_) {
+              return;
+            }
+            if (!result) {
+              session->ReplyControl(
+                  id,
+                  base::unexpected(std::string("page payment unavailable")));
+              return;
+            }
+            base::DictValue response = std::move(result).value();
+            const std::string* document_revision =
+                response.FindString("documentRevision");
+            const std::string* action_revision =
+                response.FindString("actionRevision");
+            if (!document_revision || document_revision->empty() ||
+                document_revision->size() > 128 || !action_revision ||
+                action_revision->empty() || action_revision->size() > 128) {
+              session->ReplyControl(id, base::unexpected(std::string(
+                                            "page payment terms unavailable")));
+              return;
+            }
+            session->prepared_page_payment_ = PreparedPagePayment{
+                .lane = lane,
+                .execution_id = execution,
+                .ref = payment_ref,
+                .document_revision = *document_revision,
+                .action_revision = *action_revision,
+                .expiry = base::TimeTicks::Now() + base::Minutes(5),
+            };
+            response.Set("version", kNativeAssistantVersion);
+            response.Set("paymentRef", std::move(payment_ref));
+            session->ReplyControl(id, std::move(response));
+          },
+          weak_factory_.GetWeakPtr(), id, *lane, *execution, payment_ref));
+}
+
+void AutomationSession::CommitPagePayment(int id,
+                                          const base::DictValue& params) {
+  if (!control_only_ || edge_control_ || observe_only_ ||
+      client_ != kClientMagician || !peer_.verified) {
+    SendError(id, kErrorMethodNotAllowed, "page payment unavailable");
+    return;
+  }
+  const std::string* lane = params.FindString("lane");
+  const std::string* execution = params.FindString("executionId");
+  const std::string* payment_ref = params.FindString("paymentRef");
+  const std::string* document_revision = params.FindString("documentRevision");
+  const std::string* action_revision = params.FindString("actionRevision");
+  if (params.size() != 6 ||
+      params.FindInt("version") != kNativeAssistantVersion || !lane ||
+      lane->empty() || lane->size() > 128 || IsEdgeLane(*lane) || !execution ||
+      !ValidWorkActionExecutionId(*execution) || !payment_ref ||
+      !base::Uuid::ParseCaseInsensitive(*payment_ref).is_valid() ||
+      !document_revision || document_revision->empty() ||
+      document_revision->size() > 128 || !action_revision ||
+      action_revision->empty() || action_revision->size() > 128) {
+    SendError(id, kErrorInvalidParams, "invalid page payment commit");
+    return;
+  }
+  if (!prepared_page_payment_ || prepared_page_payment_->lane != *lane ||
+      prepared_page_payment_->execution_id != *execution ||
+      prepared_page_payment_->ref != *payment_ref ||
+      prepared_page_payment_->document_revision != *document_revision ||
+      prepared_page_payment_->action_revision != *action_revision ||
+      base::TimeTicks::Now() >= prepared_page_payment_->expiry ||
+      !host_->registry().RunIsOpen(*lane)) {
+    prepared_page_payment_.reset();
+    SendResult(id, base::DictValue().Set("outcome", "changed"));
+    return;
+  }
+  if (pending_control_replies_.contains(id)) {
+    SendError(id, kErrorInvalidRequest,
+              "a page payment request is already pending");
+    return;
+  }
+  pending_control_replies_.insert(id);
+  auto prepared = std::move(*prepared_page_payment_);
+  prepared_page_payment_.reset();
+  host_->CommitPagePayment(
+      prepared.lane, prepared.execution_id, prepared.ref,
+      prepared.document_revision, prepared.action_revision,
+      base::BindOnce(
+          [](base::WeakPtr<AutomationSession> session, int id,
+             base::expected<std::string, AutomationHost::NativeInputError>
+                 result) {
+            if (!session || session->closing_) {
+              return;
+            }
+            if (!result) {
+              session->ReplyControl(
+                  id,
+                  base::unexpected(std::string("page payment unavailable")));
+              return;
+            }
+            session->ReplyControl(
+                id,
+                base::DictValue().Set("outcome", std::move(result).value()));
+          },
+          weak_factory_.GetWeakPtr(), id));
 }
 
 void AutomationSession::OnSnapshotTimeout(int id, uint64_t generation) {
