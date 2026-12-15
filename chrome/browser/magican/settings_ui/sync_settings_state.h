@@ -26,14 +26,14 @@ bool CanCreateSyncBrowserProfile(const PrefService* local_state);
 
 bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
                                  const base::DictValue& profile,
-                                 std::string_view sign_in_set,
-                                 std::string_view generation);
+                                 std::string_view sign_in_set);
 
+// Matches the paired offer by login owner (principal), sign-in set, and
+// confirmed joined profile. The workspace that created the profile does not
+// own the binding: every window sharing the sign-in set uses it.
 bool HasPairedWorkspaceTabsBinding(const base::DictValue& offer,
                                    std::string_view principal,
-                                   std::string_view workspace,
                                    std::string_view sign_in_set,
-                                   std::string_view generation,
                                    std::string_view profile_id);
 
 struct WorkspaceSyncHistoryState {

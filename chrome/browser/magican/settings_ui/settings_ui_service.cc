@@ -2099,8 +2099,7 @@ std::optional<LocalWorkspaceSyncProfile> ParseLocalSyncProfile(
   const auto& row = selected->GetDict();
   return LocalWorkspaceSyncProfile{
       row.Clone(),
-      HasWorkspaceSyncTabsBinding(*result, row, workspace.sign_in_set,
-                                  workspace.generation)};
+      HasWorkspaceSyncTabsBinding(*result, row, workspace.sign_in_set)};
 }
 
 std::optional<LocalWorkspaceSyncProfile> ReadLocalSyncProfile(
@@ -2698,8 +2697,8 @@ struct PairedTabsWindow {
     }
     if (workspace) {
       if (HasPairedWorkspaceTabsBinding(
-              offer, workspace->principal, workspace->workspace_id,
-              workspace->sign_in_set_id, workspace->generation, profile_id)) {
+              offer, workspace->principal, workspace->sign_in_set_id,
+              profile_id)) {
         return workspace->sign_in_set_id;
       }
       return std::nullopt;
@@ -2707,12 +2706,9 @@ struct PairedTabsWindow {
     // The untagged owner uses only the remote default Personal workspace.
     // This tuple comes from the live paired offer, not a local roster.
     const auto* principal = offer.FindString("principal");
-    const auto* binding = offer.FindDict("binding");
-    const auto* generation =
-        binding ? binding->FindString("workspace_generation") : nullptr;
-    if (target->personal && principal && generation &&
-        HasPairedWorkspaceTabsBinding(offer, *principal, "default", "personal",
-                                      *generation, profile_id)) {
+    if (target->personal && principal &&
+        HasPairedWorkspaceTabsBinding(offer, *principal, "personal",
+                                      profile_id)) {
       return std::string("personal");
     }
     return std::nullopt;
