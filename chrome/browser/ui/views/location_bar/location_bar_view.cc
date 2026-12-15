@@ -444,8 +444,10 @@ class LocationBarView::AmbientStarView
     auto* contents = web_contents();
     auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
     const auto* saver = battery_saver_.GetSource();
-    if (!window_ || window_->IsDeleteScheduled() || !frame ||
-        !frame->IsActive() || editing_ || !IsDrawn() || !GetWidget() ||
+    if (!window_ || window_->IsDeleteScheduled() ||
+        !window_->GetTabStripModel() ||
+        window_->GetTabStripModel()->GetActiveWebContents() != contents ||
+        !frame || !frame->IsActive() || editing_ || !IsDrawn() || !GetWidget() ||
         !GetWidget()->IsVisible() || GetVisibleBounds().IsEmpty() ||
         magican::NoAiTab(contents) ||
         contents->GetVisibility() != content::Visibility::VISIBLE ||
