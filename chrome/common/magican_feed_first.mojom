@@ -132,4 +132,7 @@ interface MagicanFeedFirst {
                   string authority,
                   string principal,
                   string workspace) => (bool accepted);
+
+  // Draft only, using the current packaged chat document's committed URL.
+  OpenFloorLinkDraft() => (bool accepted);
 };

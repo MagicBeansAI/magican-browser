@@ -204,11 +204,10 @@ class MagicanPageMarksView : public views::View,
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
     auto* contents = page_->web_contents();
-    // The verified incoming peer pointer uses this clock when its exact
-    // sample arrives. A departing peer has no local pointer position to tint.
-    if (!previous || !snapshot.driver ||
-        previous == magican::wheel::WheelDriver::kPeer ||
-        !IsDrawn() || !contents ||
+    // Each arriving driver uses the same beat at their admitted pointer.
+    // Clearing the peer sample above retires its position without dropping
+    // the outgoing hue from the new driver's wipe.
+    if (!previous || !snapshot.driver || !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE) {
       return;
     }

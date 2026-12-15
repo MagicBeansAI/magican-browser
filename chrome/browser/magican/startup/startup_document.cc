@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/startup/startup_document.h"
 
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -59,6 +60,11 @@ RunBarFocusResolver& GetRunBarFocusResolver() {
 
 FloorDraftResolver& GetFloorDraftResolver() {
   static base::NoDestructor<FloorDraftResolver> resolver;
+  return *resolver;
+}
+
+FloorLinkDraftResolver& GetFloorLinkDraftResolver() {
+  static base::NoDestructor<FloorLinkDraftResolver> resolver;
   return *resolver;
 }
 
@@ -602,6 +608,7 @@ class FeedFirstDocument final
   void FocusComposerBar(FocusComposerBarCallback reply) override;
   void OpenFloorDraft(const std::string& text,
                       OpenFloorDraftCallback reply) override;
+  void OpenFloorLinkDraft(OpenFloorLinkDraftCallback reply) override;
   void FocusRunBar(chrome::mojom::RunBarMode mode,
                    FocusRunBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
@@ -625,6 +632,7 @@ class FeedFirstDocument final
   int64_t inflight_claim_navigation_ = 0;
   std::set<int64_t> queue_source_navigations_;
   bool direct_dev_claim_ = false;
+  std::optional<std::pair<int64_t, GURL>> last_floor_link_;
   // True once PostDocumentClaim has been handed to the worker.
   bool claim_post_started_ = false;
   uint64_t listener_ = 0;
@@ -679,6 +687,26 @@ void FeedFirstDocument::OpenFloorDraft(const std::string& text,
     return;
   }
   resolver.Run(frame, text, std::move(reply));
+}
+
+void FeedFirstDocument::OpenFloorLinkDraft(OpenFloorLinkDraftCallback reply) {
+  auto& frame = render_frame_host();
+  const auto current = Current();
+  const auto& url = frame.GetLastCommittedURL();
+  auto resolver = GetFloorLinkDraftResolver();
+  if (!resolver || !current.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !chrome::IsMagicanFloorFocusPath(url)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto landing = std::pair(frame.GetNavigationId(), url);
+  if (last_floor_link_ == landing) {
+    std::move(reply).Run(false);
+    return;
+  }
+  last_floor_link_ = std::move(landing);
+  resolver.Run(frame, std::move(reply));
 }
 
 void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
@@ -835,6 +863,10 @@ void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
 
 void SetFloorDraftResolver(FloorDraftResolver resolver) {
   GetFloorDraftResolver() = std::move(resolver);
+}
+
+void SetFloorLinkDraftResolver(FloorLinkDraftResolver resolver) {
+  GetFloorLinkDraftResolver() = std::move(resolver);
 }
 
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {

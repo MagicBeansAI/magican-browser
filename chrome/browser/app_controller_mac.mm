@@ -97,6 +97,7 @@
 #import "chrome/browser/ui/cocoa/bookmarks/bookmark_menu_bridge.h"
 #import "chrome/browser/ui/cocoa/confirm_quit.h"
 #import "chrome/browser/ui/cocoa/confirm_quit_panel_controller.h"
+#import "chrome/browser/ui/cocoa/dock_icon.h"
 #include "chrome/browser/ui/cocoa/handoff_observer.h"
 #import "chrome/browser/ui/cocoa/history_menu_bridge.h"
 #import "chrome/browser/ui/cocoa/profiles/profile_menu_controller.h"
@@ -1324,6 +1325,10 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
     // Store the notification as it will be reposted when the dialog is closed.
     return;
   }
+
+  // This is the one trusted app-launch boundary for the approved Dock mark
+  // cycle. DockIcon suppresses it under reduced motion and deduplicates it.
+  [DockIcon.sharedDockIcon noteLaunchBounce];
 
   [self setUpdateCheckInterval];
 

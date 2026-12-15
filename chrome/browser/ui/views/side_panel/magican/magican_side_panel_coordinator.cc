@@ -953,10 +953,9 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
             magican::em::EmProfileService::Get(browser_->GetProfile())) {
       if (magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
         click_.reset();
-        if (explicit_ear_open_ || (!navigation_handle->IsSameDocument() &&
-                                   navigation_handle->IsRendererInitiated() &&
-                                   navigation_handle->HasUserGesture())) {
-          explicit_ear_open_ = false;
+        if (!navigation_handle->IsSameDocument() &&
+            navigation_handle->IsRendererInitiated() &&
+            navigation_handle->HasUserGesture()) {
           service->NoteEarOpened();
         }
         const auto& url = navigation_handle->GetURL();
@@ -1044,12 +1043,7 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (explicit_ear_open_) {
-    initial_url = GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath);
-  }
-#endif
+  const GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -1289,42 +1283,30 @@ bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
       !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
     return false;
   }
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && view->OpenEarNotifier()) {
+    return true;
+  }
+  const GURL origin = GetUiOrigin();
   if (UsesFloorChat()) {
-    // On the packaged floor, Ear lives in the floating Ear notifier. Never
-    // allocate right-panel width for it; when Ear is idle or the overlay is
-    // unavailable, open the full-page Ear fallback in a tab instead.
-    if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
-        view && view->OpenEarNotifier()) {
-      return true;
-    }
-    const GURL settings = EarSettingsUrlForOrigin(GetUiOrigin());
+    // An idle or unavailable floor Ear uses its established settings link.
+    const GURL settings = EarSettingsUrlForOrigin(origin);
     return settings.is_valid() &&
            chrome::AddSelectedTabWithURL(browser_, settings,
                                          ui::PAGE_TRANSITION_LINK);
   }
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel) {
+  // The non-floor button still reaches its offers without reserving the
+  // page's right edge. The full page owns its own authenticated offer feed.
+  const GURL offers = origin.Resolve("/everyday-magic");
+  if (!IsAllowedNavigationUrl(origin, offers) ||
+      !chrome::AddSelectedTabWithURL(browser_, offers,
+                                     ui::PAGE_TRANSITION_LINK)) {
     return false;
   }
-  explicit_ear_open_ = true;
-  auto* existing = web_contents();
-  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  // A newly created view already loads the Ear as its initial document.
-  if (!existing || existing != web_contents()) {
-    return web_contents() != nullptr;
+  if (auto* service =
+          magican::em::EmProfileService::Get(browser_->GetProfile())) {
+    service->NoteEarOpened();
   }
-  if (magican::browser_ui::IsEverydayMagicEarDocument(*existing)) {
-    explicit_ear_open_ = false;
-    if (auto* service =
-            magican::em::EmProfileService::Get(browser_->GetProfile())) {
-      service->NoteEarOpened();
-    }
-    return true;
-  }
-  content::NavigationController::LoadURLParams params(
-      GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath));
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  existing->GetController().LoadURLWithParams(params);
   return true;
 }
 #endif
@@ -1382,7 +1364,6 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
     return;
   }
-  explicit_ear_open_ = false;
   // A restored or programmatically opened floor panel gives its width back
   // without popping a notifier or tab at startup; the toolbar pills stay
   // available.
@@ -1950,7 +1931,6 @@ void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry*) {
 
 void MagicanSidePanelCoordinator::OnEntryWillHide(
     SidePanelEntry*, SidePanelEntryHideReason) {
-  explicit_ear_open_ = false;
   ClearThreadBindings();
 }
 

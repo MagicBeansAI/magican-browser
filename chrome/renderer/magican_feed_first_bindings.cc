@@ -345,6 +345,9 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> open_floor_draft = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::OpenFloorDraft, weak));
+  v8::Local<v8::Function> open_floor_link_draft = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::OpenFloorLinkDraft, weak));
   v8::Local<v8::Function> focus_run_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusRunBar, weak));
@@ -389,7 +392,8 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
       focus_address_bar.IsEmpty() || focus_composer_bar.IsEmpty() ||
-      open_floor_draft.IsEmpty() || focus_run_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
+      open_floor_draft.IsEmpty() || open_floor_link_draft.IsEmpty() ||
+      focus_run_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
       return_to_welcome_stage.IsEmpty() || retry.IsEmpty() ||
       sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
       retire.IsEmpty() || queue_read.IsEmpty() || queue_enqueue.IsEmpty() ||
@@ -423,8 +427,13 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
     return false;
   }
   if constexpr (chrome::MagicanFloorDraftAdvertised()) {
-    if (!SetProperty(context, host_object, "openFloorDraft",
-                     open_floor_draft)) {
+    if (!SetProperty(context, host_object, "openFloorDraft", open_floor_draft)) {
+      return false;
+    }
+  }
+  if constexpr (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)) {
+    if (!SetProperty(context, host_object, "openFloorLinkDraft",
+                     open_floor_link_draft)) {
       return false;
     }
   }
@@ -785,6 +794,25 @@ void FeedFirstBindings::OpenFloorDraft(gin::Arguments* arguments) {
                                v8::Global<v8::Promise::Resolver>(isolate,
                                                                  resolver)),
                 false));
+}
+
+void FeedFirstBindings::OpenFloorLinkDraft(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  const auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_bound() || !remote_.is_connected() || arguments->Length()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->OpenFloorLinkDraft(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
 }
 
 void FeedFirstBindings::FocusRunBar(gin::Arguments* arguments) {
