@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -17,6 +18,7 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -1513,6 +1515,178 @@ std::optional<GURL> LaunchCircleWheel(
   auto viewer = roster.engine.Resolve(kViewer).ReplaceComponents(parts);
   std::ranges::fill(*ticket, '\0');
   return viewer;
+}
+
+namespace {
+
+constexpr std::string_view kCircleHandoffInvite =
+    "/api/magician/v2/work/circle-handoffs/invite";
+constexpr std::string_view kCircleHandoffInvites =
+    "/api/magician/v2/work/circle-handoffs/invites/";
+
+std::optional<base::DictValue> CircleOwnerRequest(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    size_t response_limit) {
+  const auto current = [&] {
+    return document_live.data.load() && IsWorkspaceRosterCurrent(roster) &&
+           (!session || session->current());
+  };
+  if (!current()) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request(method, path, std::move(body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto login = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+    if (!login || !transport ||
+        VerifyCustodySession(*login, *transport) != roster.login_scope ||
+        !current()) {
+      return std::nullopt;
+    }
+    reply = Send(*login, method, roster.engine.Resolve(path), std::move(body));
+  }
+  if (!reply || reply->status != 200 || reply->body.size() > response_limit ||
+      !current()) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+}
+
+bool CircleDisplayField(const std::string* field, size_t limit) {
+  return field && !field->empty() && field->size() <= limit &&
+         base::IsStringUTF8(*field) &&
+         std::ranges::none_of(
+             *field, [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+}  // namespace
+
+std::optional<base::ListValue> ReadCircleHandoffDesktops(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live) {
+  auto devices = CircleOwnerRequest(roster, session, document_live, "GET",
+                                    "/api/magician/v2/devices", {}, 512 * 1024);
+  const Scope scope{
+      session ? session->roster().login_scope.principal
+              : roster.login_scope.principal,
+      session ? session->workspace().id : roster.login_scope.workspace};
+  const auto* rows = devices ? devices->FindList("devices") : nullptr;
+  const auto* principal = devices ? devices->FindString("principal") : nullptr;
+  const auto* workspace = devices ? devices->FindString("workspace") : nullptr;
+  if (!rows || !principal || *principal != scope.principal || !workspace ||
+      *workspace != scope.workspace ||
+      !devices->FindBool("pairing_available").value_or(false)) {
+    return std::nullopt;
+  }
+  base::ListValue projection;
+  base::flat_set<std::string> seen;
+  for (const auto& value : *rows) {
+    const auto* row = value.GetIfDict();
+    if (!row) {
+      return std::nullopt;
+    }
+    const auto* kind = row->FindString("client_kind");
+    const auto* capabilities = row->FindList("capabilities");
+    const auto* peer_key = row->Find("peer_key");
+    const auto* revision = row->FindString("peer_key_revision");
+    if (!kind || *kind != "desktop" || !capabilities ||
+        !std::ranges::any_of(*capabilities,
+                             [](const base::Value& capability) {
+                               const auto* name = capability.GetIfString();
+                               return name && *name == "edge_client";
+                             }) ||
+        !peer_key || peer_key->is_none() || !revision ||
+        !base::Uuid::ParseLowercase(*revision).is_valid()) {
+      continue;
+    }
+    const auto* row_principal = row->FindString("principal");
+    const auto* row_workspace = row->FindString("workspace");
+    const auto* id = row->FindString("device_id");
+    const auto* label = row->FindString("label");
+    if (!row_principal || *row_principal != scope.principal || !row_workspace ||
+        *row_workspace != scope.workspace || !CircleDisplayField(id, 256) ||
+        !CircleDisplayField(label, 640) || !seen.insert(*id).second ||
+        projection.size() == 32) {
+      return std::nullopt;
+    }
+    projection.Append(
+        base::DictValue().Set("peer_device_id", *id).Set("label", *label));
+  }
+  return projection;
+}
+
+std::optional<CircleHandoffInvitation> SendCircleHandoffInvitation(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target) {
+  // The engine independently binds the exact current request, execution,
+  // enrolled peer and pairing revision when it publishes the invitation.
+  auto desktops = ReadCircleHandoffDesktops(roster, session, document_live);
+  if (!desktops ||
+      !std::ranges::any_of(*desktops, [&](const base::Value& desktop) {
+        const auto* id = desktop.GetDict().FindString("peer_device_id");
+        return id && *id == target.peer_device_id;
+      })) {
+    return std::nullopt;
+  }
+  auto body =
+      base::WriteJson(base::DictValue()
+                          .Set("request_id", target.request_id)
+                          .Set("execution_id", target.execution_id)
+                          .Set("peer_device_id", target.peer_device_id));
+  if (!body || body->size() > 4096) {
+    return std::nullopt;
+  }
+  // Starting the clock before dispatch can only shorten the UI's deadline.
+  const auto started = base::TimeTicks::Now();
+  auto result =
+      CircleOwnerRequest(roster, session, document_live, "POST",
+                         kCircleHandoffInvite, std::move(*body), 4096);
+  const auto* id = result ? result->FindString("invite_id") : nullptr;
+  const auto expiry = result ? result->FindInt("expires_in") : std::nullopt;
+  if (!id || result->size() != 2 ||
+      !base::Uuid::ParseLowercase(*id).is_valid() || !expiry || *expiry < 1 ||
+      *expiry > 60) {
+    return std::nullopt;
+  }
+  return CircleHandoffInvitation{*id, started + base::Seconds(*expiry)};
+}
+
+std::optional<std::string> ReadCircleHandoffInviteState(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target,
+    const CircleHandoffInvitation& invite) {
+  const auto path = base::StrCat(
+      {kCircleHandoffInvites, invite.id, "/status?request_id=",
+       base::EscapeQueryParamValue(target.request_id, false), "&execution_id=",
+       base::EscapeQueryParamValue(target.execution_id, false),
+       "&peer_device_id=",
+       base::EscapeQueryParamValue(target.peer_device_id, false)});
+  auto result =
+      CircleOwnerRequest(roster, session, document_live, "GET", path, {}, 4096);
+  const auto* state = result ? result->FindString("state") : nullptr;
+  if (!state || result->size() != 2 ||
+      !result->FindBool("ok").value_or(false) ||
+      (*state != "waiting" && *state != "declined" && *state != "expired" &&
+       *state != "accepted")) {
+    return std::nullopt;
+  }
+  return *state;
 }
 
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(

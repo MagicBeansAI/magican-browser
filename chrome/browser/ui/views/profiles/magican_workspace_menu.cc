@@ -5,6 +5,8 @@
 #include "chrome/browser/ui/views/profiles/magican_workspace_menu.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -750,6 +752,219 @@ void TakeCircleWheel(MenuOwner owner,
   }
 }
 
+enum class CircleHandoffCommand { kDesktops, kSend, kState };
+
+struct CircleHandoffSelection {
+  startup::CircleHandoffTarget target;
+  std::string attempt_key;
+};
+
+std::optional<CircleHandoffSelection> ParseCircleHandoffSelection(
+    const base::DictValue& args) {
+  const auto* request = args.FindString("request_id");
+  const auto* execution = args.FindString("execution_id");
+  const auto* device = args.FindString("peer_device_id");
+  const auto* key = args.FindString("idempotency_key");
+  const auto valid_id = [](const std::string* id) {
+    return id && !id->empty() && id->size() <= 256 && base::IsStringUTF8(*id) &&
+           std::ranges::none_of(
+               *id, [](unsigned char c) { return c < 32 || c == 127; });
+  };
+  if (args.size() != 4 || !valid_id(request) || !valid_id(execution) ||
+      !valid_id(device) || !key ||
+      !base::Uuid::ParseLowercase(*key).is_valid()) {
+    return std::nullopt;
+  }
+  return CircleHandoffSelection{{*request, *execution, *device}, *key};
+}
+
+class CircleHandoffDocument
+    : public content::DocumentUserData<CircleHandoffDocument> {
+ public:
+  struct Attempt {
+    startup::CircleHandoffTarget target;
+    WorkspaceRoster roster;
+    std::optional<startup::CircleHandoffInvitation> invitation;
+  };
+
+  ~CircleHandoffDocument() override { live->data.store(false); }
+
+  const scoped_refptr<startup::CustodyLiveness> live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  std::map<std::string, Attempt> attempts;
+
+ private:
+  friend class content::DocumentUserData<CircleHandoffDocument>;
+  explicit CircleHandoffDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(CircleHandoffDocument);
+
+base::DictValue CircleHandoffRefused() {
+  return base::DictValue().Set("ok", false);
+}
+
+base::DictValue CircleHandoffSent(
+    const std::optional<startup::CircleHandoffInvitation>& invitation) {
+  const int64_t left =
+      invitation ? (invitation->expires_at - base::TimeTicks::Now()).InSeconds()
+                 : 0;
+  if (left < 1) {
+    return CircleHandoffRefused();
+  }
+  return Success().Set("expires_in", static_cast<int>(left));
+}
+
+bool CircleHandoffOwnerCurrent(const MenuOwner& owner,
+                               content::RenderFrameHost* frame,
+                               const WorkspaceRoster& roster) {
+  return owner.IsCurrent(frame) && CanUseRoster(owner, roster) &&
+         (!owner.session || owner.session->current()) &&
+         startup::IsWorkspaceRosterEpochCurrent(roster);
+}
+
+bool SameCircleHandoffOwner(const WorkspaceRoster& original,
+                            const WorkspaceRoster& current) {
+  return startup::IsWorkspaceRosterEpochCurrent(original) &&
+         original.login_owner.stable_id == current.login_owner.stable_id &&
+         original.engine == current.engine &&
+         original.route_revision == current.route_revision &&
+         original.login_scope == current.login_scope;
+}
+
+struct CircleHandoffReply {
+  base::DictValue projection;
+  std::optional<startup::CircleHandoffInvitation> invitation;
+};
+
+CircleHandoffReply DispatchCircleHandoff(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    scoped_refptr<startup::CustodyLiveness> live,
+    CircleHandoffCommand command,
+    std::optional<CircleHandoffSelection> selection,
+    std::optional<startup::CircleHandoffInvitation> invitation) {
+  switch (command) {
+    case CircleHandoffCommand::kDesktops: {
+      auto desktops =
+          startup::ReadCircleHandoffDesktops(roster, session.get(), *live);
+      return {desktops ? Success().Set("desktops", std::move(*desktops))
+                       : CircleHandoffRefused(),
+              std::nullopt};
+    }
+    case CircleHandoffCommand::kSend:
+      return {CircleHandoffRefused(),
+              startup::SendCircleHandoffInvitation(roster, session.get(), *live,
+                                                   selection->target)};
+    case CircleHandoffCommand::kState: {
+      auto state = startup::ReadCircleHandoffInviteState(
+          roster, session.get(), *live, selection->target, *invitation);
+      return {state ? Success().Set("state", *state) : CircleHandoffRefused(),
+              std::nullopt};
+    }
+  }
+  return {CircleHandoffRefused(), std::nullopt};
+}
+
+void FinishCircleHandoff(MenuOwner owner,
+                         content::WeakDocumentPtr document,
+                         const WorkspaceRoster& roster,
+                         CircleHandoffCommand command,
+                         std::optional<CircleHandoffSelection> selection,
+                         WorkspaceMenuReply reply,
+                         CircleHandoffReply result) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (!CircleHandoffOwnerCurrent(owner, frame, roster)) {
+    std::move(reply).Run(CircleHandoffRefused());
+    return;
+  }
+  if (command != CircleHandoffCommand::kDesktops) {
+    auto* state = CircleHandoffDocument::GetForCurrentDocument(frame);
+    if (!state) {
+      std::move(reply).Run(CircleHandoffRefused());
+      return;
+    }
+    auto attempt = state->attempts.find(selection->attempt_key);
+    if (attempt == state->attempts.end() ||
+        attempt->second.target != selection->target ||
+        !SameCircleHandoffOwner(attempt->second.roster, roster)) {
+      std::move(reply).Run(CircleHandoffRefused());
+      return;
+    }
+    if (command == CircleHandoffCommand::kSend) {
+      attempt->second.invitation = std::move(result.invitation);
+      std::move(reply).Run(CircleHandoffSent(attempt->second.invitation));
+      return;
+    }
+  }
+  std::move(reply).Run(std::move(result.projection));
+}
+
+void StartCircleHandoff(MenuOwner owner,
+                        content::WeakDocumentPtr document,
+                        CircleHandoffCommand command,
+                        std::optional<CircleHandoffSelection> selection,
+                        WorkspaceMenuReply reply,
+                        std::optional<WorkspaceRoster> roster) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  if (!roster || !CircleHandoffOwnerCurrent(owner, frame, *roster)) {
+    std::move(reply).Run(CircleHandoffRefused());
+    return;
+  }
+
+  auto* state = CircleHandoffDocument::GetOrCreateForCurrentDocument(frame);
+  std::optional<startup::CircleHandoffInvitation> invitation;
+  if (selection) {
+    auto attempt = state->attempts.find(selection->attempt_key);
+    if (attempt != state->attempts.end()) {
+      if (attempt->second.target != selection->target ||
+          !SameCircleHandoffOwner(attempt->second.roster, *roster)) {
+        std::move(reply).Run(CircleHandoffRefused());
+        return;
+      }
+      invitation = attempt->second.invitation;
+      if (command == CircleHandoffCommand::kSend) {
+        std::move(reply).Run(CircleHandoffSent(invitation));
+        return;
+      }
+    }
+    if (command == CircleHandoffCommand::kState) {
+      if (!invitation) {
+        std::move(reply).Run(CircleHandoffRefused());
+        return;
+      }
+    } else {
+      // Reserve before dispatch. A pending or ambiguous reply cannot cause a
+      // second POST, and the native entry cannot be evicted and replayed.
+      if (state->attempts.size() >= 64) {
+        std::move(reply).Run(CircleHandoffRefused());
+        return;
+      }
+      state->attempts.emplace(selection->attempt_key,
+                              CircleHandoffDocument::Attempt{
+                                  selection->target, *roster, std::nullopt});
+    }
+  }
+
+  auto [task_reply, refused_reply] = base::SplitOnceCallback(std::move(reply));
+  auto task =
+      base::BindOnce(&DispatchCircleHandoff, *roster, owner.session,
+                     state->live, command, selection, std::move(invitation));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(&FinishCircleHandoff, std::move(owner), document,
+                         std::move(*roster), command, std::move(selection),
+                         std::move(task_reply)))) {
+    std::move(refused_reply).Run(CircleHandoffRefused());
+  }
+}
+
 void FinishShare(MenuOwner owner,
                  content::WeakDocumentPtr document,
                  std::optional<WorkspaceRoster> roster,
@@ -873,6 +1088,28 @@ void InvokeMenu(MenuOwner owner,
     return;
   }
 
+  if (command == "workspaceMenuHandoffDesktops" ||
+      command == "workspaceMenuSendHandoff" ||
+      command == "workspaceMenuHandoffInviteState") {
+    const bool desktops = command == "workspaceMenuHandoffDesktops";
+    const bool status = command == "workspaceMenuHandoffInviteState";
+    auto selection =
+        desktops ? std::nullopt : ParseCircleHandoffSelection(args);
+    if ((desktops ? !args.empty() : !selection) ||
+        (!status && !frame.ConsumeTransientUserActivation())) {
+      std::move(reply).Run(CircleHandoffRefused());
+      return;
+    }
+    const auto operation = desktops ? CircleHandoffCommand::kDesktops
+                           : status ? CircleHandoffCommand::kState
+                                    : CircleHandoffCommand::kSend;
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window,
+        base::BindOnce(&StartCircleHandoff, std::move(owner), document,
+                       operation, std::move(selection), std::move(reply)));
+    return;
+  }
   if (!frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(Failed("Select an action in the workspace menu."));
     return;

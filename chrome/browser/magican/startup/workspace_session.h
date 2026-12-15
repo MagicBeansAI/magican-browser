@@ -404,6 +404,37 @@ std::optional<GURL> LaunchCircleWheel(
     scoped_refptr<WorkspaceWindowSession> session,
     std::string body);
 
+struct CircleHandoffTarget {
+  std::string request_id;
+  std::string execution_id;
+  std::string peer_device_id;
+
+  bool operator==(const CircleHandoffTarget&) const = default;
+};
+
+struct CircleHandoffInvitation {
+  std::string id;
+  base::TimeTicks expires_at;
+};
+
+// Owner-session operations for the native Circle Send control. The invitation
+// id is private to the native menu and is never sent back to the renderer.
+std::optional<base::ListValue> ReadCircleHandoffDesktops(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live);
+std::optional<CircleHandoffInvitation> SendCircleHandoffInvitation(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target);
+std::optional<std::string> ReadCircleHandoffInviteState(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target,
+    const CircleHandoffInvitation& invite);
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id);
