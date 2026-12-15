@@ -97,18 +97,28 @@ if (is_win || is_mac || is_linux || is_chromeos) {
     ]
     if (is_mac) {
       sources += [
+        "magican_peer_signin.cc",
+        "magican_peer_signin.h",
         "magican_workspace_menu.cc",
         "magican_workspace_menu.h",
       ]
       deps += [
         ":magican_workspace_switcher",
+        "//chrome/browser/magican/credential",
+        "//chrome/browser/magican/edge",
         "//chrome/browser/magican/theme:preview",
         "//chrome/browser/profiles:profile_util",
         "//chrome/browser/ui:chrome_pages",
         "//chrome/common:magican_features",
         "//chrome/browser/ui/dialogs:browser_dialogs",
         "//content/public/browser",
+        "//services/data_decoder/public/cpp",
+        "//services/data_decoder/public/mojom",
+        "//skia",
         "//ui/base",
+        "//ui/base/ime",
+        "//ui/events",
+        "//ui/gfx",
         "//ui/gfx/geometry",
         "//ui/views/controls/webview",
         "//url",
