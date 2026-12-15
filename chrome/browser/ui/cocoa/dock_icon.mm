@@ -527,7 +527,7 @@ NSImage* DockLayerImage(int resource_id) {
   const NSTimeInterval elapsed =
       NSDate.timeIntervalSinceReferenceDate - view.bounceStart;
   if (!view || view.bounceStart == 0 || NSApp.active || NSApp.hidden ||
-      elapsed > kDockBounceCapSeconds) {
+      elapsed >= kDockCycleSeconds || elapsed > kDockBounceCapSeconds) {
     if (view) {
       view.attentionStillPose = NO;
     }
