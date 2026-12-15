@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/unguessable_token.h"
@@ -33,6 +34,13 @@ class LinuxWorkspaceWindowSession {
   static bool StartRead(
       const BrowserWindowInterface& window,
       std::string path,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
+
+  // The Composer supplies the run it resolved from its selected tab.
+  // This endpoint uses the window child only and cannot broker other v3 URLs.
+  static bool ReadTapePanel(
+      const BrowserWindowInterface& window,
+      std::string_view execution,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
   ~LinuxWorkspaceWindowSession();

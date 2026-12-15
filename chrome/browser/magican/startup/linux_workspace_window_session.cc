@@ -23,6 +23,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -403,6 +404,12 @@ class LinuxWorkspaceWindowSession::State
     if (!target) {
       return false;
     }
+    return Read(std::move(*target), std::move(reply));
+  }
+
+  bool Read(
+      GURL target,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
     const auto& child = child_->custody();
     CustodySession worker_session(child.engine(), child.record(),
                                   child.expiry(), std::string(child.bearer()));
@@ -410,7 +417,7 @@ class LinuxWorkspaceWindowSession::State
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&SendRead, std::move(worker_session), std::move(*target),
+        base::BindOnce(&SendRead, std::move(worker_session), std::move(target),
                        last_attempt_->route_revision, attempt_),
         std::move(reply));
   }
@@ -693,6 +700,28 @@ bool LinuxWorkspaceWindowSession::StartRead(
     base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
   auto* state = State::Find(window);
   return state && state->StartRead(std::move(path), std::move(reply));
+}
+
+bool LinuxWorkspaceWindowSession::ReadTapePanel(
+    const BrowserWindowInterface& window,
+    std::string_view execution,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  if (execution.empty() || execution.size() > 256 ||
+      !base::IsAsciiAlphaNumeric(execution.front()) ||
+      !base::ContainsOnlyChars(execution,
+                               "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk"
+                               "lmnopqrstuvwxyz-._")) {
+    return false;
+  }
+  auto* state = State::Find(window);
+  if (!state) {
+    return false;
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  return state->Read(
+      engine.Resolve(base::StrCat(
+          {"/api/magician/v3/executions/", execution, "/execution-panel"})),
+      std::move(reply));
 }
 
 }  // namespace magican::startup

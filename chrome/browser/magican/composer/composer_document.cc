@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -134,6 +135,10 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -763,6 +768,18 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void ReadTapeExecution(const std::string& tab_revision,
                          ReadTapeExecutionCallback reply) override;
+  void ReadLinuxWorkspaceTape(const std::string& tab_revision,
+                              ReadLinuxWorkspaceTapeCallback reply) override;
+  std::string CurrentTapeExecution(const std::string& tab_revision,
+                                   bool use_linux_workspace = false);
+#if BUILDFLAG(IS_LINUX)
+  void FinishLinuxWorkspaceTape(
+      std::string tab_revision,
+      std::string execution,
+      base::UnguessableToken workspace_key,
+      ReadLinuxWorkspaceTapeCallback reply,
+      std::optional<credential::InboundHttp> response);
+#endif
   void ReadPageTextOptIn(ReadPageTextOptInCallback reply) override;
   void SetPageTextOptIn(bool enabled, SetPageTextOptInCallback reply) override;
   void ReadPageText(const std::string& tab_revision,
@@ -1265,15 +1282,19 @@ class ComposerDocument final
   FloorConversationSourceObserver floor_source_{
       base::BindRepeating(&ComposerDocument::ResolveFeedConversation,
                           base::Unretained(this), false)};
+  using TapeAuthority = std::variant<FeedAuthority, base::UnguessableToken>;
   struct TapeRun {
     automation::TabKey tab;
     base::UnguessableToken revision;
-    FeedAuthority authority;
+    TapeAuthority authority;
     std::string lane;
     std::string execution_id;
     bool ended = false;
   };
   std::optional<TapeRun> tape_run_;
+#if BUILDFLAG(IS_LINUX)
+  bool linux_tape_read_pending_ = false;
+#endif
   bool observing_tape_runs_ = false;
   base::CallbackListSubscription tape_control_subscription_;
 #if BUILDFLAG(IS_MAC)
@@ -2673,6 +2694,12 @@ void ComposerDocument::FinishConfirmPageTextRoute(
 
 void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
                                          ReadTapeExecutionCallback reply) {
+  std::move(reply).Run(CurrentTapeExecution(tab_revision));
+}
+
+std::string ComposerDocument::CurrentTapeExecution(
+    const std::string& tab_revision,
+    bool use_linux_workspace) {
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (session && !session->IsPanel() && session->IsInteractive() &&
@@ -2689,15 +2716,25 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
     if (owner == FloorOwners().end() || owner->second != session ||
         !window_tabs || window_tabs->GetActiveWebContents() != source) {
       tape_run_.reset();
-      std::move(reply).Run(std::string());
-      return;
+      return {};
     }
-    auto authority =
-        LiveFeedAuthority(*session->browser, /*admit_linux_profile=*/true);
+    std::optional<TapeAuthority> authority;
+    if (use_linux_workspace) {
+#if BUILDFLAG(IS_LINUX)
+      if (auto key = startup::LinuxWorkspaceWindowSession::CurrentKey(
+              *session->browser)) {
+        authority.emplace(*key);
+      }
+#endif
+    } else if (auto live = LiveFeedAuthority(*session->browser,
+                                             /*admit_linux_profile=*/true)) {
+      authority.emplace(std::move(*live));
+    }
     auto* tab = tabs::TabInterface::MaybeGetFromContents(source);
     auto* host = automation::GetBrowserAutomationHost();
     if (authority && tab && tab->IsVisible() && host &&
-        host->HasControlConnection()) {
+        (use_linux_workspace ? host->HasVerifiedControlConnection()
+                             : host->HasControlConnection())) {
       ObserveTapeRuns(*host);
       auto& registry = host->registry();
       const auto tab_key = tab->GetHandle().raw_value();
@@ -2708,8 +2745,7 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
             status->execution_id.size() <= 256) {
           tape_run_ = TapeRun{tab_key, tab_revision_, std::move(*authority),
                              *lane, status->execution_id};
-          std::move(reply).Run(status->execution_id);
-          return;
+          return status->execution_id;
         }
       } else if (tape_run_ && tape_run_->ended && tape_run_->tab == tab_key &&
                  tape_run_->revision == tab_revision_ &&
@@ -2718,14 +2754,111 @@ void ComposerDocument::ReadTapeExecution(const std::string& tab_revision,
         // closeLane removes a kept tab from the live lane registry. Preserve
         // the exact record the floor already admitted, so the scoped engine
         // reads its terminal state and offers that run's Branch and Keep.
-        std::move(reply).Run(tape_run_->execution_id);
-        return;
+        return tape_run_->execution_id;
       }
     }
   }
   tape_run_.reset();
-  std::move(reply).Run(std::string());
+  return {};
 }
+
+void ComposerDocument::ReadLinuxWorkspaceTape(
+    const std::string& tab_revision,
+    ReadLinuxWorkspaceTapeCallback reply) {
+#if BUILDFLAG(IS_LINUX)
+  auto* session = CurrentSession();
+  auto* browser = session ? session->browser.get() : nullptr;
+  const auto* init = browser ? BrowserInitState::From(browser) : nullptr;
+  if (!init || !init->RequiresMagicanWorkspaceSession()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto workspace_key =
+      startup::LinuxWorkspaceWindowSession::CurrentKey(*browser);
+  if (workspace_key && !linux_tape_read_pending_) {
+    const auto execution =
+        CurrentTapeExecution(tab_revision, /*use_linux_workspace=*/true);
+    if (!execution.empty()) {
+      linux_tape_read_pending_ = true;
+      auto [complete, unavailable] = base::SplitOnceCallback(std::move(reply));
+      if (!startup::LinuxWorkspaceWindowSession::ReadTapePanel(
+              *browser, execution,
+              base::BindOnce(&ComposerDocument::FinishLinuxWorkspaceTape,
+                             weak_factory_.GetWeakPtr(), tab_revision,
+                             execution, *workspace_key, std::move(complete)))) {
+        linux_tape_read_pending_ = false;
+        std::move(unavailable).Run("null");
+      }
+      return;
+    }
+  }
+  // JSON null identifies a tagged window with no admitted Tape. The floor
+  // must not fall through to the profile route in that case.
+  std::move(reply).Run("null");
+#else
+  std::move(reply).Run(std::string());
+#endif
+}
+
+#if BUILDFLAG(IS_LINUX)
+void ComposerDocument::FinishLinuxWorkspaceTape(
+    std::string tab_revision,
+    std::string execution,
+    base::UnguessableToken workspace_key,
+    ReadLinuxWorkspaceTapeCallback reply,
+    std::optional<credential::InboundHttp> response) {
+  linux_tape_read_pending_ = false;
+  auto* session = CurrentSession();
+  auto* browser = session ? session->browser.get() : nullptr;
+  const auto* init = browser ? BrowserInitState::From(browser) : nullptr;
+  if (!response || response->status != 200 || !init ||
+      !init->magican_workspace() || !tape_run_ ||
+      tape_run_->authority != TapeAuthority(workspace_key) ||
+      tape_run_->execution_id != execution ||
+      startup::LinuxWorkspaceWindowSession::CurrentKey(*browser) !=
+          workspace_key ||
+      CurrentTapeExecution(tab_revision, /*use_linux_workspace=*/true) !=
+          execution) {
+    std::move(reply).Run("null");
+    return;
+  }
+
+  const auto panel =
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  const auto* overview = panel ? panel->FindDict("overview") : nullptr;
+  const auto* run = overview ? overview->FindString("execution_id") : nullptr;
+  const auto* principal =
+      overview ? overview->FindString("principal") : nullptr;
+  const auto* workspace =
+      overview ? overview->FindString("workspace") : nullptr;
+  const auto& binding = *init->magican_workspace();
+  if (!run || *run != execution || !principal ||
+      *principal != binding.principal || !workspace ||
+      *workspace != binding.workspace_id) {
+    std::move(reply).Run("null");
+    return;
+  }
+  const auto* task = overview->FindString("task_id");
+  const auto* debug = panel->FindDict("debug");
+  const auto* observations = debug ? debug->FindList("observations") : nullptr;
+  if (!task || task->empty() || !observations) {
+    std::move(reply).Run("null");
+    return;
+  }
+  base::DictValue tape_debug;
+  tape_debug.Set("observations", observations->Clone());
+  if (const auto* selected = debug->FindDict("selected_execution")) {
+    tape_debug.Set("selected_execution", selected->Clone());
+  }
+  base::DictValue tape_overview;
+  tape_overview.Set("task_id", *task);
+  tape_overview.Set("execution_id", execution);
+  auto projection = base::DictValue()
+                        .Set("overview", std::move(tape_overview))
+                        .Set("debug", std::move(tape_debug));
+  std::move(reply).Run(base::WriteJson(projection).value_or("null"));
+}
+#endif
 
 void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) {
   if (observing_tape_runs_) {

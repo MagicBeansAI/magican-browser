@@ -428,6 +428,8 @@ interface ComposerHost {
   // the signed helper shows the panel. Best effort, like the menus row: a
   // missing gateway token or a down helper logs and drops there.
   OpenDrawOverlay() => (bool opened);
+  // Read-only execution panel for the selected tab of a bound Linux Workspace.
+  ReadLinuxWorkspaceTape(string tab_revision) => (string panel_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
