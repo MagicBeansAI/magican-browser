@@ -254,6 +254,7 @@ constexpr char kCreateBridge[] = R"js(
           },
           openStoreItem: (set, id) => invoke('workspaceSyncOpenStoreItem', {set, id}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          openSet: set => invoke('workspaceSyncOpenSet', {set}),
           resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
         host.confirmWorkspaceSpend = confirmWorkspaceSpend;

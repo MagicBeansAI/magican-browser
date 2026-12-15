@@ -8,6 +8,7 @@
 
 #include "base/files/file_path.h"
 #include "base/no_destructor.h"
+#include "base/strings/strcat.h"
 #include "base/values.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
@@ -43,6 +44,28 @@ bool CanCreateSyncBrowserProfile(const PrefService* local_state) {
   return local_state &&
          local_state->GetBoolean(prefs::kBrowserAddPersonEnabled) &&
          !local_state->GetBoolean(prefs::kForceBrowserSignin);
+}
+
+std::optional<std::string> ResolveSignInSetProfileDirectory(
+    const base::DictValue& mappings,
+    std::string_view principal,
+    std::string_view sign_in_set) {
+  if (principal.empty() || sign_in_set.empty() ||
+      principal.find('/') != std::string_view::npos ||
+      sign_in_set.find('/') != std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto* directory =
+      mappings.FindString(base::StrCat({principal, "/", sign_in_set}));
+  if (!directory || directory->empty()) {
+    return std::nullopt;
+  }
+  const base::FilePath relative = base::FilePath::FromUTF8Unsafe(*directory);
+  if (relative != relative.BaseName() || relative.ReferencesParent() ||
+      *directory == "." || *directory == "..") {
+    return std::nullopt;
+  }
+  return *directory;
 }
 
 bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,

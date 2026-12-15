@@ -132,6 +132,24 @@ TEST(SyncSettingsStateTest,
       HasPairedWorkspaceTabsBinding(offer, "owner", "personal", "profile"));
 }
 
+TEST(SyncSettingsStateTest, ResolvesMappedSetDirectorySafely) {
+  base::DictValue mappings;
+  mappings.Set("owner/personal", "Default");
+  mappings.Set("owner/shared-set", "Profile 3");
+  mappings.Set("owner/escape", "../Profile 4");
+  mappings.Set("owner/nested", "Profile 4/Sub");
+
+  EXPECT_EQ("Default",
+            ResolveSignInSetProfileDirectory(mappings, "owner", "personal"));
+  EXPECT_EQ("Profile 3",
+            ResolveSignInSetProfileDirectory(mappings, "owner", "shared-set"));
+  EXPECT_FALSE(ResolveSignInSetProfileDirectory(mappings, "other", "personal"));
+  EXPECT_FALSE(ResolveSignInSetProfileDirectory(mappings, "owner", "missing"));
+  EXPECT_FALSE(ResolveSignInSetProfileDirectory(mappings, "owner", "escape"));
+  EXPECT_FALSE(ResolveSignInSetProfileDirectory(mappings, "owner", "nested"));
+  EXPECT_FALSE(ResolveSignInSetProfileDirectory(mappings, "", "personal"));
+}
+
 TEST(SyncSettingsStateTest, CreationReadsPolicyAgainAfterProfileScan) {
   TestingPrefServiceSimple local_state;
   local_state.registry()->RegisterBooleanPref(prefs::kBrowserAddPersonEnabled,
