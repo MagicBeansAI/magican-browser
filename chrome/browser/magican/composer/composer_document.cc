@@ -242,6 +242,9 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
       offer_omnibox_draft;
+#if BUILDFLAG(IS_MAC)
+  base::RepeatingCallback<bool(helpers::ScreenAction)> offer_screen_ask;
+#endif
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -968,7 +971,16 @@ class ComposerDocument final
       const std::optional<startup::WindowScopeAuthority>& capture_scope,
       base::OnceCallback<void(bool)> reply,
       base::RepeatingCallback<bool()> capture_current = {},
-      bool floor_page_source = false);
+      bool floor_page_source = false,
+      mojom::ComposerTabCapturePtr screen_capture = nullptr);
+#if BUILDFLAG(IS_MAC)
+  bool BeginScreenAsk(helpers::ScreenAction action);
+  bool ScreenAskIsCurrent(
+      content::WeakDocumentPtr source,
+      const base::UnguessableToken& revision,
+      const FeedAuthority& authority,
+      const scoped_refptr<menus::VisibleTabCaptureCancellation>& cancellation);
+#endif
   void BeginMeetingQuickChat(content::RenderFrameHost& source,
                              const std::string& thread_id,
                              base::RepeatingCallback<bool()> capture_current,
@@ -1548,6 +1560,14 @@ void ComposerDocument::SetClient(
         &ComposerDocument::BeginFloorPageDraft, weak_factory_.GetWeakPtr());
     session->offer_omnibox_draft = base::BindRepeating(
         &ComposerDocument::BeginOmniboxDraft, weak_factory_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC)
+    session->offer_screen_ask = base::BindRepeating(
+        [](base::WeakPtr<ComposerDocument> document,
+           helpers::ScreenAction action) {
+          return document && document->BeginScreenAsk(action);
+        },
+        weak_factory_.GetWeakPtr());
+#endif
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->open_run_bar = base::BindRepeating(&ComposerDocument::OpenRunBar,
@@ -1719,6 +1739,9 @@ void ComposerDocument::DisconnectClient() {
     session->revalidate_meeting_quick_chat.Reset();
     session->offer_captured_ask.Reset();
     session->offer_omnibox_draft.Reset();
+#if BUILDFLAG(IS_MAC)
+    session->offer_screen_ask.Reset();
+#endif
     session->request_mode.Reset();
     session->open_run_bar.Reset();
     session->focus_hosted_start.Reset();
@@ -3574,7 +3597,8 @@ void ComposerDocument::BeginFloorConversationInternal(
     const std::optional<startup::WindowScopeAuthority>& capture_scope,
     base::OnceCallback<void(bool)> reply,
     base::RepeatingCallback<bool()> capture_current,
-    bool floor_page_source) {
+    bool floor_page_source,
+    mojom::ComposerTabCapturePtr screen_capture) {
   const bool from_browser_chrome = !capture_current.is_null();
   const bool native_browser_source =
       browser_chrome_draft || from_browser_chrome;
@@ -3645,6 +3669,11 @@ void ComposerDocument::BeginFloorConversationInternal(
     client_->OnLoomConversation(
         pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
+  } else if (screen_capture && starter && starter->draft) {
+    client_->OnScreenAskDraft(
+        pending.id.ToString(), *starter->draft, tab_revision_.ToString(),
+        pending.authority.principal, pending.authority.workspace, expiry,
+        std::move(screen_capture));
   } else if (starter && starter->draft) {
     client_->OnFeedDraft(
         pending.id.ToString(), starter->mode, *starter->draft,
@@ -3661,6 +3690,124 @@ void ComposerDocument::BeginFloorConversationInternal(
         pending.authority.principal, pending.authority.workspace, expiry);
   }
 }
+
+#if BUILDFLAG(IS_MAC)
+bool CanReceiveScreenAsk(content::WebContents& tab) {
+  if (CanSharePageContext(tab)) {
+    return true;
+  }
+  auto* frame = tab.GetPrimaryMainFrame();
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      !frame->GetWebUI() || tab.GetController().GetPendingEntry() ||
+      NoAiTab(&tab)) {
+    return false;
+  }
+  const auto& url = frame->GetLastCommittedURL();
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         chrome::IsMagicanFeedPath(url) &&
+         frame->GetLastCommittedOrigin().IsSameOriginWith(url) &&
+         tab.GetVisibleURL() == url;
+}
+
+bool ComposerDocument::ScreenAskIsCurrent(
+    content::WeakDocumentPtr source,
+    const base::UnguessableToken& revision,
+    const FeedAuthority& authority,
+    const scoped_refptr<menus::VisibleTabCaptureCancellation>& cancellation) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  return session && session->browser && !session->IsPanel() && collection &&
+         session->browser.get() == collection->GetLastActiveBrowser() &&
+         !session->browser->IsDeleteScheduled() && tab &&
+         source.AsRenderFrameHostIfValid() == tab->GetPrimaryMainFrame() &&
+         CanReceiveScreenAsk(*tab) && revision == tab_revision_ &&
+         cancellation == tab_view_cancellation_ &&
+         !cancellation->data.IsSet() &&
+         !GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots) &&
+         LiveFloorAskAuthority(*session->browser) == authority;
+}
+
+bool ComposerDocument::BeginScreenAsk(helpers::ScreenAction action) {
+  auto* session = CurrentSession();
+  auto* tab = ActiveTab();
+  if (!session || !session->browser || session->IsPanel() ||
+      !session->focus_dock || !tab || !CanReceiveScreenAsk(*tab) ||
+      captured_ask_ || pending_feed_ ||
+      GetProfile()->GetPrefs()->GetBoolean(prefs::kDisableScreenshots)) {
+    return false;
+  }
+  const auto policy = ReadModePolicy(tab);
+  if (policy && !ModeAllowed(*policy, mojom::ComposerMode::kDo)) {
+    return false;
+  }
+  auto authority = LiveFloorAskAuthority(*session->browser);
+  if (!authority) {
+    return false;
+  }
+  if (tab_view_cancellation_) {
+    tab_view_cancellation_->data.Set();
+  }
+  auto cancellation =
+      base::MakeRefCounted<menus::VisibleTabCaptureCancellation>();
+  tab_view_cancellation_ = cancellation;
+  const auto source = tab->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<ComposerDocument> document,
+         content::WeakDocumentPtr source,
+         const base::UnguessableToken& revision, const FeedAuthority& authority,
+         const scoped_refptr<menus::VisibleTabCaptureCancellation>&
+             cancellation) {
+        return document && document->ScreenAskIsCurrent(
+                               source, revision, authority, cancellation);
+      },
+      weak_factory_.GetWeakPtr(), source, tab_revision_, std::move(*authority),
+      cancellation);
+  auto on_preview = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> document,
+         content::WeakDocumentPtr source,
+         base::RepeatingCallback<bool()> current,
+         helpers::DesktopRouteReply result) {
+        auto* image = result.body.FindString("data");
+        const auto width = result.body.FindInt("width");
+        const auto height = result.body.FindInt("height");
+        if (!document || result.status != 200 || !image || !width || !height ||
+            *width < 1 || *height < 1 || !current.Run()) {
+          return;
+        }
+        // Capture the previous screen first, then deliver only to the frozen
+        // floor. The renderer holds the JPEG as an unsent attachment.
+        if (auto* window = document->CurrentSession()->browser->GetWindow()) {
+          window->Activate();
+        }
+        if (!current.Run()) {
+          return;
+        }
+        auto capture = mojom::ComposerTabCapture::New(
+            "image/jpeg", std::move(*image), static_cast<uint32_t>(*width),
+            static_cast<uint32_t>(*height), document->tab_revision_.ToString());
+        document->BeginFloorConversationInternal(
+            *source.AsRenderFrameHostIfValid(), {}, {},
+            FeedStarter{mojom::ComposerMode::kDo, "Ask about this screen"},
+            /*blank_starter=*/false, /*consume_activation=*/false,
+            /*browser_chrome_draft=*/true, /*capture_scope=*/std::nullopt,
+            base::BindOnce([](bool) {}), std::move(current),
+            /*floor_page_source=*/false, std::move(capture));
+      },
+      weak_factory_.GetWeakPtr(), source, current);
+  auto capture_authorized = base::BindRepeating(
+      [](const scoped_refptr<menus::VisibleTabCaptureCancellation>&
+             cancellation) { return !cancellation->data.IsSet(); },
+      cancellation);
+  const auto preview = action == helpers::ScreenAction::kRegion
+                           ? helpers::ScreenPreview::kRegion
+                           : helpers::ScreenPreview::kFullDisplay;
+  return current.Run() &&
+         helpers::RequestDesktopScreenPreview(
+             preview, std::move(capture_authorized),
+             base::BindPostTaskToCurrentDefault(std::move(on_preview)));
+}
+#endif
 
 void ComposerDocument::BeginMeetingQuickChat(
     content::RenderFrameHost& source,
@@ -5947,6 +6094,29 @@ void OpenDictatedFeedDraft(
 }
 
 #if BUILDFLAG(IS_MAC)
+[[maybe_unused]] const bool kGlobalScreenAskOffer = [] {
+  helpers::RegisterFloorScreenAsk(base::BindRepeating(
+      [](helpers::ScreenAction action) -> std::optional<bool> {
+        if (!chrome::PackagedMagicanFloorOwnsChat(
+                chrome::GetMagicanUiOrigin())) {
+          return std::nullopt;
+        }
+        auto* collection = GlobalBrowserCollection::GetInstance();
+        auto* window =
+            collection ? collection->GetLastActiveBrowser() : nullptr;
+        if (!window ||
+            window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+            !window->GetProfile()->IsRegularProfile()) {
+          return false;
+        }
+        const auto owner = FloorOwners().find(window->GetSessionID().id());
+        return owner != FloorOwners().end() &&
+               owner->second->offer_screen_ask &&
+               owner->second->offer_screen_ask.Run(action);
+      }));
+  return true;
+}();
+
 // AU3.first-days.8: Drop Lite cannot depend on the composer (the composer
 // depends on Drop Lite for the panel mic), so the dictated-draft offer is
 // registered here next to the floor-focus resolver.

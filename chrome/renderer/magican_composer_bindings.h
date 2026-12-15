@@ -103,6 +103,13 @@ class ComposerBindings final : public content::RenderFrameObserver,
                      int64_t expires_at_ms,
                      const std::string& context_json) override;
   void OnPreviewElementPicked(const std::string& tab_revision) override;
+  void OnScreenAskDraft(const std::string& request_id,
+                        const std::string& text,
+                        const std::string& tab_revision,
+                        const std::string& principal,
+                        const std::string& workspace,
+                        int64_t expires_at_ms,
+                        mojom::ComposerTabCapturePtr capture) override;
 
   void Reset();
   void Probe();

@@ -271,6 +271,10 @@ interface ComposerClient {
   // A gesture in the active verified Studio chose an element. Read it
   // through ReadPageContext, which checks the frame again.
   OnPreviewElementPicked(string tab_revision);
+  // Screen data for an unsent Do draft only, bound to the recipient floor.
+  OnScreenAskDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms,
+                   ComposerTabCapture capture);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged

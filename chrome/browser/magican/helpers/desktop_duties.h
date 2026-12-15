@@ -111,6 +111,11 @@ void RegisterScreenCaptureStager(ScreenCaptureStager stager);
 ScreenCaptureStager GetScreenCaptureStager();
 
 enum class ScreenAction { kAsk, kRegion, kClip, kWatch };
+// Only the native tray and global shortcut call TriggerDesktopScreenAction.
+// A null result leaves non-floor hosts on their existing capture path.
+using FloorScreenAsk =
+    base::RepeatingCallback<std::optional<bool>(ScreenAction)>;
+void RegisterFloorScreenAsk(FloorScreenAsk offer);
 // Native menu and chord entry point. A disconnected duty queue refuses it.
 bool TriggerDesktopScreenAction(ScreenAction action);
 // The strip retains its Workspace and document through selection and staging.
