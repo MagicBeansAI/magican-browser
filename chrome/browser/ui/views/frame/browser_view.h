@@ -318,6 +318,7 @@ class BrowserView : public BrowserWindow,
   bool OpenLoomRoom(const std::string& session,
                     const std::string& thread) override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
+  bool CanShowLoomPeekPopup() const;
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();
   void SetMagicanTabsQuiet(bool quiet);
@@ -1063,6 +1064,8 @@ class BrowserView : public BrowserWindow,
   bool IsMagicanPanelOnLeft() const;
   void MoveMagicanPanelRight();
   void OnLeftLoomTabCollapseRequested(bool collapse);
+  LeftLoomFocusResult FocusLeftLoomImpl(bool from_shortcut);
+  bool CanFitLoomForShortcut() const;
   int LeftLoomPageBudgetWidth() const;
   void UpdateLeftLoomTabCollapse();
   void OnResize(int resize_amount, bool done_resizing) override;

@@ -79,8 +79,6 @@
 #include "chrome/browser/ui/views/chrome_typography.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/location_bar/content_setting_image_view.h"
-#include "chrome/browser/ui/views/location_bar/doors_button.h"
-#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_layout.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_util.h"
 #include "chrome/browser/ui/views/location_bar/location_icon_state_helper.h"
@@ -708,30 +706,10 @@ void LocationBarView::Init() {
   }
 #endif
 
-  magican::DoorsButtonContext doors_context;
-  doors_context.has_browser = browser_ != nullptr;
-  doors_context.normal_window =
-      browser_ &&
-      browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL;
-  doors_context.regular_profile =
-      profile_ && profile_->IsRegularProfile() && !profile_->IsOffTheRecord();
-  doors_context.popup = is_popup_mode_;
-  doors_context.full_webui_omnibox = is_full_webui_omnibox_;
-  if (magican::ShouldShowDoorsButton(doors_context)) {
-    doors_button_ = AddChildView(std::make_unique<views::LabelButton>(
-        base::BindRepeating(&LocationBarView::OnHomePressed,
-                            base::Unretained(this)),
-        u"Home"));
-    // This fallback can paint before Loom is ready, while Composer leaves
-    // the native location-bar layer transparent.
-    doors_button_->SetTextSubpixelRenderingEnabled(false);
-    doors_button_->SetID(magican::kDoorsButtonViewId);
-    doors_button_->GetViewAccessibility().SetName(u"Home");
-  }
-
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (doors_context.normal_window && doors_context.regular_profile &&
-      !doors_context.popup && !doors_context.full_webui_omnibox &&
+  if (browser_ && browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      profile_ && profile_->IsRegularProfile() && !profile_->IsOffTheRecord() &&
+      !is_popup_mode_ && !is_full_webui_omnibox_ &&
       base::FeatureList::IsEnabled(chrome::features::kMagicanNotifiers)) {
     this_page_button_ = AddChildView(std::make_unique<views::LabelButton>(
         base::BindRepeating(&LocationBarView::OnThisPagePressed,
@@ -2099,20 +2077,6 @@ void LocationBarView::Layout(PassKey) {
     }
   }
 #endif
-
-  if (doors_button_) {
-    const auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_);
-    doors_button_->SetVisible(
-        !ShouldShowKeywordBubble() &&
-        (!browser_view || !browser_view->HasReadyLeftLoom()));
-    if (doors_button_->GetVisible()) {
-      // Doors remains available when there is no ready Loom document.
-      leading_decorations.AddDecoration(
-          vertical_padding, location_height, /*auto_collapse=*/false,
-          /*max_fraction=*/0, /*intra_item_padding=*/0, icon_left,
-          doors_button_);
-    }
-  }
 
   auto add_trailing_decoration = [&](View* view, int intra_item_padding,
                                      int edge_padding) {
@@ -3621,14 +3585,6 @@ void LocationBarView::UpdateMagicanVerbChip(size_t verb_index, bool announce) {
 
 bool LocationBarView::has_magican_verb_chip_for_testing() const {
   return magican_verb_chip_ != nullptr;
-}
-
-views::LabelButton* LocationBarView::doors_button_for_testing() const {
-  return doors_button_;
-}
-
-void LocationBarView::OnHomePressed() {
-  magican::DoorsHost::Show(browser_);
 }
 
 void LocationBarView::OnThisPagePressed(bool from_glance) {

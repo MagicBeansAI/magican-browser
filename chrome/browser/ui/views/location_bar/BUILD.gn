@@ -19,9 +19,7 @@ source_set("location_bar") {
     }
     public += [
       "content_setting_image_view.h",
-      "doors_button.h",
       "doors_host.h",
-      "doors_request.h",
       "custom_tab_bar_view.h",
       "lens_overlay_homework_page_action_controller.h",
       "location_bar_bubble_delegate_view.h",
@@ -329,7 +327,6 @@ source_set("browser_tests") {
   sources = [
     "content_setting_bubble_dialog_browsertest.cc",
     "custom_tab_bar_view_browsertest.cc",
-    "doors_browsertest.cc",
     "intent_chip_button_browsertest.cc",
     "intent_chip_button_test_base.cc",
     "intent_chip_button_test_base.h",
@@ -385,6 +382,10 @@ source_set("browser_tests") {
     "//ui/base/clipboard:clipboard_test_support",
     "//ui/views:test_support",
   ]
+  if (is_mac || is_linux) {
+    sources += [ "doors_browsertest.cc" ]
+    deps += [ "//chrome/browser/profiles:profile" ]
+  }
   if (use_ozone) {
     deps += [ "//ui/ozone" ]
   }
@@ -406,7 +407,6 @@ source_set("browser_tests") {
 source_set("unit_tests") {
   testonly = true
   sources = [
-    "doors_request_unittest.cc",
     "icon_label_bubble_view_unittest.cc",
     "location_icon_state_helper_unittest.cc",
     "location_icon_view_unittest.cc",
