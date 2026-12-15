@@ -155,6 +155,7 @@ class EmTabHelper : public content::WebContentsObserver,
                    base::TimeDelta elapsed,
                    std::string_view url);
   void CommitFinish(base::TimeTicks now);
+  void MaybeSendCorrespondenceOpen();
   void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
 
   // content::WebContentsObserver:

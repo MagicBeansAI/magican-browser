@@ -30,6 +30,9 @@ SettingsRead ParseSettingsBody(int http_status, std::string_view body) {
   read.http_ok = true;
   read.has_enabled = true;
   read.enabled = *enabled;
+  read.notice_correspondence =
+      *enabled && *set_by == "owner" &&
+      dict->FindBool("notice_correspondence").value_or(false);
   read.set_by = *set_by;
   return read;
 }
@@ -37,6 +40,10 @@ SettingsRead ParseSettingsBody(int http_status, std::string_view body) {
 bool IsPositiveSettings(const SettingsRead& read) {
   return read.http_ok && read.has_enabled && read.enabled && !read.malformed &&
          (read.set_by == "default" || read.set_by == "owner");
+}
+
+bool CanKeepSettingsStream(const SettingsRead& read, bool binding_current) {
+  return binding_current && IsPositiveSettings(read) && read.notice_correspondence;
 }
 
 }  // namespace magican::em

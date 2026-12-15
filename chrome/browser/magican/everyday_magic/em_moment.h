@@ -23,11 +23,14 @@ enum class MomentKind {
   kSelect,
   kEmailSelected,
   kChatSelected,
+  kEmailOpened,
+  kChatOpened,
   kDwell,
   kArticleDone,
 };
 
 bool IsSelectionMoment(MomentKind kind);
+bool IsCorrespondenceOpenMoment(MomentKind kind);
 
 enum class Loudness { kQuiet, kGraded, kBold };
 std::string_view LoudnessName(Loudness loudness);
@@ -85,6 +88,8 @@ struct QueuedMoment {
   // Dwell and article_done. The profile quiet period starts when this
   // body's upload starts. Select leaves it false.
   bool ambient = false;
+  // Nonzero only for a notice authorised by this opt-in epoch.
+  uint64_t correspondence_epoch = 0;
   // The reservation this body took. Dispatch and discard use this id.
   // Select leaves it 0. A later body on the same tab has its own id.
   uint64_t flight = 0;

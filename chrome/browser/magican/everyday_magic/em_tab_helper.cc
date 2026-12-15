@@ -1036,7 +1036,8 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
   }
   return service_->Enqueue(tab_id, generation, document_key_,
                            committed_document_, moment_id, ambient, flight,
-                           std::move(*json), std::move(selection_sha256));
+                           std::move(*json), std::move(selection_sha256),
+                           IsCorrespondenceOpenMoment(draft.kind));
 }
 
 void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
@@ -1063,6 +1064,35 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.dwell_ms = dwell_ms;
+  if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
+    service_->ReleaseAmbient(flight);
+  }
+}
+
+void EmTabHelper::MaybeSendCorrespondenceOpen() {
+  if (!service_ || !service_->CorrespondenceNoticesEnabled() ||
+      !AcceptingReports(/*allow_correspondence_selection=*/true)) {
+    return;
+  }
+  const auto& url =
+      web_contents()->GetPrimaryMainFrame()->GetLastCommittedURL();
+  const auto kind = service_->CurrentDenylist().CorrespondenceFor(url);
+  if (!kind) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(base::TimeTicks::Now());
+  if (!flight) {
+    return;
+  }
+  MomentDraft draft;
+  draft.kind = kind == CorrespondenceKind::kMail ? MomentKind::kEmailOpened
+                                                 : MomentKind::kChatOpened;
+  draft.moment_id = NewOpaqueId("m");
+  draft.tab_id = tab_id_;
+  draft.generation = generation_;
+  // The opt-in permits the notice. The notice carries no mailbox identifier,
+  // conversation URL, title, selection, or page text.
+  draft.url = url::Origin::Create(url).GetURL().spec();
   if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }
@@ -1105,6 +1135,14 @@ void EmTabHelper::DidFinishNavigation(
   }
   Disarm();
   Recheck();
+  // Notice only a new, foreground navigation initiated by the browser or
+  // with a real navigation gesture. Enabling the setting on an existing
+  // page does not retroactively notice it.
+  if (navigation_handle->HasUserGesture() ||
+      (!navigation_handle->IsSameDocument() &&
+       !navigation_handle->IsRendererInitiated())) {
+    MaybeSendCorrespondenceOpen();
+  }
 }
 
 void EmTabHelper::RenderFrameHostStateChanged(
