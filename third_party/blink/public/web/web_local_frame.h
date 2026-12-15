@@ -97,6 +97,7 @@ class WebAutofillClient;
 class WebRecordReplayClient;
 class WebContentCaptureClient;
 class WebContentSettingsClient;
+class WebElement;
 class WebLocalFrameClient;
 class WebFrameWidget;
 class WebHistoryItem;
@@ -237,6 +238,12 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   }
 
   virtual WebDocument GetDocument() const = 0;
+
+  using PointerReleaseObserver =
+      base::RepeatingCallback<void(const base::UnguessableToken&,
+                                   const WebElement&)>;
+  // Runs synchronously before a tagged release is dispatched to its target.
+  virtual void SetPointerReleaseObserver(PointerReleaseObserver observer) = 0;
   virtual InitiatorStateToken GetInitiatorStateToken() const = 0;
 
   // The name of this frame. If no name is given, empty string is returned.

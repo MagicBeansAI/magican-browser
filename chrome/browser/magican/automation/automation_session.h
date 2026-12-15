@@ -57,6 +57,11 @@ class TabChannel {
   virtual ~TabChannel() = default;
   // Sends one CDP message (JSON) to the tab's agent host.
   virtual void Send(std::string message) = 0;
+  virtual void SendWithPointerReleaseWitness(std::string message,
+                                             int wire_id,
+                                             base::UnguessableToken token) {
+    Send(std::move(message));
+  }
 };
 
 // Receives what a TabChannel's agent host sends.
@@ -126,6 +131,10 @@ class AutomationHost {
   virtual ~AutomationHost() = default;
 
   virtual LaneRegistry& registry() = 0;
+  virtual base::UnguessableToken PrepareTapePointerRelease(
+      const LaneCommand& command) {
+    return {};
+  }
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.
   virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;

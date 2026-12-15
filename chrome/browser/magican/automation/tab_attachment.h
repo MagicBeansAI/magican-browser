@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
@@ -43,6 +44,9 @@ class TabAttachment : public TabChannel,
 
   // TabChannel:
   void Send(std::string message) override;
+  void SendWithPointerReleaseWitness(std::string message,
+                                     int wire_id,
+                                     base::UnguessableToken token) override;
 
   // content::DevToolsAgentHostClient:
   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
@@ -52,6 +56,7 @@ class TabAttachment : public TabChannel,
   bool MayAttachToRenderFrameHost(
       content::RenderFrameHost* render_frame_host) override;
   bool IsTrusted() override;
+  base::UnguessableToken TakePointerReleaseWitnessToken(int call_id) override;
   bool MayReadLocalFiles() override;
   bool MayWriteLocalFiles() override;
   std::optional<url::Origin> GetNavigationInitiatorOrigin() override;
@@ -66,6 +71,8 @@ class TabAttachment : public TabChannel,
   const raw_ptr<TabChannelClient> client_;
   // Set once detaching starts; content's last messages are not forwarded.
   bool detaching_ = false;
+  std::optional<std::pair<int, base::UnguessableToken>>
+      pointer_release_witness_;
   base::OnceClosure on_destroyed_;
 };
 

@@ -5,6 +5,7 @@
 module magican.mojom;
 
 import "mojo/public/mojom/base/time.mojom";
+import "mojo/public/mojom/base/unguessable_token.mojom";
 import "third_party/blink/public/mojom/tokens/tokens.mojom";
 
 enum NativeControlAction {
@@ -24,6 +25,11 @@ struct NativeControlTarget {
   int32 node_id;
 };
 
+struct TapePointerReleaseDescription {
+  string role;
+  string? name;
+};
+
 // Browser-owned associated interface on the primary frame. Neither the
 // document token nor the node id is exposed on browser.sock.
 interface NativeControlAgent {
@@ -33,4 +39,7 @@ interface NativeControlAgent {
            mojo_base.mojom.TimeTicks deadline, int32 bottom_inset_dips,
            bool describe_for_tape)
       => (NativeControlDispatch outcome, string? button_name);
+  // Reads a one-shot copy captured during dispatch. No live DOM lookup.
+  TakeTapePointerRelease(mojo_base.mojom.UnguessableToken token)
+      => (TapePointerReleaseDescription? description);
 };

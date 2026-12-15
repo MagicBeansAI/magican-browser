@@ -16,6 +16,7 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/html/html_dialog_element.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
@@ -1110,7 +1111,8 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
     const WebMouseEvent& mouse_event,
     const Vector<WebMouseEvent>& coalesced_events,
     const Vector<WebMouseEvent>& predicted_events,
-    bool skip_click_dispatch) {
+    bool skip_click_dispatch,
+    bool witness_hit_test) {
   DCHECK(event_type == WebInputEvent::Type::kPointerDown ||
          event_type == WebInputEvent::Type::kPointerMove ||
          event_type == WebInputEvent::Type::kPointerUp);
@@ -1191,6 +1193,18 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
     }
   }
 
+  // The regular release path supplies the hit-test result. Do not substitute
+  // a different pointer-capture target or a recipient in a child document.
+  if (witness_hit_test && !mouse_event.pointer_release_witness.is_empty() &&
+      pointer_event->type() == event_type_names::kPointerup &&
+      frame_->IsOutermostMainFrame() && target && effective_target == target &&
+      target->isConnected() && !target->IsInShadowTree() &&
+      &target->GetDocument() == frame_->GetDocument()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+      web_frame->NotifyPointerRelease(mouse_event.pointer_release_witness,
+                                      *target);
+    }
+  }
   WebInputEventResult result =
       DispatchPointerEvent(effective_target, pointer_event);
 

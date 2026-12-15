@@ -27,6 +27,7 @@
 #include "base/types/expected.h"
 #include "components/input/render_widget_host_input_event_router.h"
 #include "content/browser/devtools/devtools_agent_host_impl.h"
+#include "content/browser/devtools/devtools_session.h"
 #include "content/browser/devtools/protocol/native_input_event_builder.h"
 #include "content/browser/devtools/protocol/protocol.h"
 #include "content/browser/renderer_host/data_transfer_util.h"
@@ -1399,7 +1400,12 @@ void InputHandler::DispatchMouseEvent(
     return;
   }
 
-  HandleMouseEvent(std::move(maybe_event).value(), std::move(callback));
+  auto event = std::move(maybe_event).value();
+  if (event->GetType() == blink::WebInputEvent::Type::kMouseUp && session()) {
+    event->pointer_release_witness =
+        session()->TakePointerReleaseWitnessToken();
+  }
+  HandleMouseEvent(std::move(event), std::move(callback));
 }
 
 void InputHandler::HandleMouseEvent(
@@ -1651,6 +1657,9 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
 
   RenderWidgetHostImpl* widget_host =
       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
+  if (!host_ || widget_host != host_->GetRenderWidgetHost()) {
+    event->pointer_release_witness = {};
+  }
   if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
     EnsureInjector(widget_host)
         ->InjectWheelEvent(static_cast<blink::WebMouseWheelEvent*>(event.get()),

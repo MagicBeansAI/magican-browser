@@ -135,6 +135,9 @@ class CORE_EXPORT WebLocalFrameImpl final
   WebContentCaptureClient* ContentCaptureClient() const override;
   BrowserInterfaceBrokerProxy& GetBrowserInterfaceBroker() override;
   WebDocument GetDocument() const override;
+  void SetPointerReleaseObserver(PointerReleaseObserver observer) override;
+  void NotifyPointerRelease(const base::UnguessableToken& token,
+                            Element& target);
   InitiatorStateToken GetInitiatorStateToken() const override;
   WebString AssignedName() const override;
   ui::AXTreeID GetAXTreeID() const override;
@@ -621,6 +624,8 @@ class CORE_EXPORT WebLocalFrameImpl final
                            const WebString& violating_node_attribute) override;
 
  private:
+  PointerReleaseObserver pointer_release_observer_;
+
   friend LocalFrameClientImpl;
 
   // Sets the local core frame and registers destruction observers.

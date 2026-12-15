@@ -1333,7 +1333,9 @@ WebInputEventResult EventHandler::HandleMouseReleaseEvent(
         WebInputEvent::Type::kPointerUp, mev.InnerPossiblyPseudoElement(),
         mev.Event(), Vector<WebMouseEvent>(), Vector<WebMouseEvent>(),
         (GetSelectionController().HasExtendedSelection() &&
-         IsSelectionOverLink(mev)));
+         IsSelectionOverLink(mev)),
+        /*witness_hit_test=*/mev.InnerPossiblyPseudoElement() &&
+            !mev.InnerPossiblyPseudoElement()->IsPseudoElement());
   }
   scroll_manager_->ClearResizeScrollableArea(false);
 
@@ -1658,10 +1660,12 @@ WebInputEventResult EventHandler::DispatchMousePointerEvent(
     const WebMouseEvent& mouse_event,
     const Vector<WebMouseEvent>& coalesced_events,
     const Vector<WebMouseEvent>& predicted_events,
-    bool skip_click_dispatch) {
+    bool skip_click_dispatch,
+    bool witness_hit_test) {
   const auto& event_result = pointer_event_manager_->SendMousePointerEvent(
       EffectiveMouseEventTargetElement(target_element), event_type, mouse_event,
-      coalesced_events, predicted_events, skip_click_dispatch);
+      coalesced_events, predicted_events, skip_click_dispatch,
+      witness_hit_test);
   return event_result;
 }
 

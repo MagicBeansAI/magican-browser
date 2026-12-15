@@ -378,7 +378,8 @@ class CORE_EXPORT EventHandler final : public GarbageCollected<EventHandler> {
       const WebMouseEvent&,
       const Vector<WebMouseEvent>& coalesced_events,
       const Vector<WebMouseEvent>& predicted_events,
-      bool skip_click_dispatch = false);
+      bool skip_click_dispatch = false,
+      bool witness_hit_test = false);
 
   WebInputEventResult PassMousePressEventToSubframe(
       MouseEventWithHitTestResults&,
