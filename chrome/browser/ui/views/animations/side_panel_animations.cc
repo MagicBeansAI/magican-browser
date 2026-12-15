@@ -48,6 +48,17 @@ SidePanelAnimations::SidePanelAnimations(const PrefService* prefs)
 
 SidePanelAnimations::~SidePanelAnimations() = default;
 
+std::optional<SidePanelAnimations::MotionSpecification>
+SidePanelAnimations::GetMotionSpecificationImpl(
+    BrowserAnimationGroup group,
+    BrowserAnimationMotion motion) const {
+  // MotionLevelFor includes the system reduced-motion state when the saved
+  // preference is default, so resolve it afresh for every transition.
+  ClearAnimationCache();
+  return CachingBrowserAnimationProvider::GetMotionSpecificationImpl(group,
+                                                                     motion);
+}
+
 SidePanelAnimations::GroupInfos SidePanelAnimations::GenerateAnimations()
     const {
   namespace motion = magican::motion;

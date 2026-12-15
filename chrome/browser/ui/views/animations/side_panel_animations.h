@@ -28,7 +28,11 @@ class SidePanelAnimations : public CachingBrowserAnimationProvider {
   DECLARE_CLASS_BROWSER_ANIMATION_SEQUENCE(kContentScrimOpacity);
   DECLARE_CLASS_BROWSER_ANIMATION_SEQUENCE(kContentTransitionOffset);
 
+ protected:
   // CachingBrowserAnimationProvider:
+  std::optional<MotionSpecification> GetMotionSpecificationImpl(
+      BrowserAnimationGroup group,
+      BrowserAnimationMotion motion) const override;
   GroupInfos GenerateAnimations() const override;
 
  private:
