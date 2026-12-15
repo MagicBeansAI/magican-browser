@@ -131,8 +131,12 @@ class BrowserInitState {
                ? browser_window_create_params_.magican_workspace_restore_hint
                : imported_workspace_hint_;
   }
+  const base::UnguessableToken& magican_paired_product_key() const {
+    return browser_window_create_params_.magican_paired_product_key;
+  }
   bool RequiresMagicanWorkspaceSession() const {
-    return magican_workspace().has_value() ||
+    return !magican_paired_product_key().is_empty() ||
+           magican_workspace().has_value() ||
            !magican_workspace_restore_hint().empty();
   }
 

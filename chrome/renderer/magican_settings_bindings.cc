@@ -208,6 +208,15 @@ constexpr char kCreateBridge[] = R"js(
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.workspacePairedProductAvailable = () =>
+          invoke('workspacePairedProductAvailable', {}).then(reply => reply.ok === true);
+        host.workspacePairedProductOpen = () =>
+          invoke('workspacePairedProductOpen', {}).then(reply => reply.ok === true);
+        host.workspacePairedProductStatus = () => invoke('workspacePairedProductStatus', {});
+        host.workspacePairedProductRead = (operation, input) =>
+          invoke('workspacePairedProductRead', {operation, input});
+        host.workspacePairedProductEvents = (selector, after) =>
+          invoke('workspacePairedProductEvents', after === undefined ? {selector} : {selector, after});
         host.sync = Object.freeze({
           async currentSet() {
             const reply = await invoke('workspaceSyncCurrentSet', {});

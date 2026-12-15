@@ -206,6 +206,9 @@ struct BrowserWindowCreateParams {
   std::string magican_workspace_restore_reference;
   // Native-only key. Clone and session restore deliberately do not copy it.
   base::UnguessableToken magican_workspace_session_key;
+  // Distinct browser-only document stamp for a paired product window. The
+  // paired route lives in native custody and is never restored or cloned.
+  base::UnguessableToken magican_paired_product_key;
 
   // Specifies the focused tab group ID, if the window should be created in a
   // focused state.

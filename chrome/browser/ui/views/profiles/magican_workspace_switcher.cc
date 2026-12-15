@@ -1044,7 +1044,8 @@ bool CanRestoreWorkspace(const PendingWorkspaceRestore& request) {
     return false;
   }
   const auto* init = BrowserInitState::From(window);
-  return init && !init->magican_workspace() &&
+  return init && init->magican_paired_product_key().is_empty() &&
+         !init->magican_workspace() &&
          init->magican_workspace_restore_identity() == request.identity &&
          RestoreLoginProfileFor(*window, request.identity) ==
              request.owner.path;
@@ -1274,7 +1275,8 @@ std::optional<RestoreIdentity> ImportedWorkspaceIdentity(
 void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
                             base::OnceClosure on_restored) {
   auto* init = BrowserInitState::From(&browser);
-  if (!init || init->magican_workspace() || !WorkspaceSwitcherEnabled(browser) ||
+  if (!init || !init->magican_paired_product_key().is_empty() ||
+      init->magican_workspace() || !WorkspaceSwitcherEnabled(browser) ||
       browser.IsDeleteScheduled()) {
     return;
   }
