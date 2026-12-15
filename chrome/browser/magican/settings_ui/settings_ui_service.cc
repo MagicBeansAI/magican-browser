@@ -25,13 +25,15 @@
 #include "base/files/file.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
+#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -114,6 +116,7 @@
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -129,11 +132,18 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/url_constants.h"
+#include "crypto/secure_hash.h"
+#include "crypto/sha2.h"
 #include "net/base/url_util.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
 #include "ui/base/base_window.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
@@ -144,15 +154,10 @@
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/sync/extension_sync_service.h"
 #include "components/crx_file/id_util.h"
-#include "content/public/browser/storage_partition.h"
 #include "extensions/browser/cws_item_service.pb.h"
 #include "extensions/common/extension_urls.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
-#include "net/traffic_annotation/network_traffic_annotation.h"
-#include "services/network/public/cpp/resource_request.h"
-#include "services/network/public/cpp/simple_url_loader.h"
-#include "services/network/public/cpp/shared_url_loader_factory.h"
 #endif
 
 namespace magican::settings_ui {
@@ -4113,6 +4118,220 @@ base::DictValue UninstallWakeModel() {
       .Set("source", "bundled");
 }
 
+constexpr char kWhisperModelUrl[] =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/"
+    "fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.en.bin";
+constexpr char kWhisperModelSha256[] =
+    "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+constexpr int64_t kWhisperModelMaxBytes = 160 * 1024 * 1024;
+
+base::FilePath WhisperModelPath() {
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data) ||
+      user_data.empty()) {
+    return {};
+  }
+  return user_data.Append("Whisper").Append("ggml-base.en.bin");
+}
+
+bool WhisperPathHasNoLinks(const base::FilePath& path) {
+  if (path.empty()) {
+    return false;
+  }
+  for (base::FilePath parent = path; !parent.empty();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+    if (parent == parent.DirName()) {
+      break;
+    }
+  }
+  return true;
+}
+
+bool HasPinnedWhisperModel(const base::FilePath& path, int64_t* size_out) {
+  base::File::Info info;
+  if (!WhisperPathHasNoLinks(path) || !base::GetFileInfo(path, &info) ||
+      info.is_directory || info.size <= 0 ||
+      info.size > kWhisperModelMaxBytes) {
+    return false;
+  }
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid() || file.GetLength() != info.size) {
+    return false;
+  }
+  auto hash = crypto::SecureHash::Create(crypto::SecureHash::SHA256);
+  std::array<uint8_t, 64 * 1024> buffer;
+  int64_t remaining = info.size;
+  while (remaining > 0) {
+    const int read = file.ReadAtCurrentPos(
+        reinterpret_cast<char*>(buffer.data()),
+        static_cast<int>(std::min<int64_t>(remaining, buffer.size())));
+    if (read <= 0) {
+      return false;
+    }
+    hash->Update(base::span(buffer).first(static_cast<size_t>(read)));
+    remaining -= read;
+  }
+  std::array<uint8_t, crypto::kSHA256Length> digest;
+  hash->Finish(digest);
+  if (base::ToLowerASCII(base::HexEncode(digest)) != kWhisperModelSha256) {
+    return false;
+  }
+  *size_out = info.size;
+  return true;
+}
+
+base::DictValue ReadWhisperModelInventory() {
+  const base::FilePath path = WhisperModelPath();
+  if (path.empty() || !WhisperPathHasNoLinks(path)) {
+    return SettingsUiError("Whisper model inventory unavailable");
+  }
+  int64_t size = 0;
+  const bool installed = HasPinnedWhisperModel(path, &size);
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", installed)
+      .Set("bytes", installed ? base::Value(static_cast<double>(size))
+                               : base::Value())
+      .Set("detail", installed ? "Kept on this device for local Whisper."
+                                : "Not downloaded on this device.");
+}
+
+bool InstallVerifiedWhisperModel(const base::FilePath& temporary) {
+  const base::FilePath destination = WhisperModelPath();
+  int64_t ignored_size = 0;
+  if (!HasPinnedWhisperModel(temporary, &ignored_size) ||
+      destination.empty() || !WhisperPathHasNoLinks(destination) ||
+      !base::CreateDirectory(destination.DirName()) ||
+      !WhisperPathHasNoLinks(destination.DirName()) ||
+      !base::ReplaceFile(temporary, destination, nullptr)) {
+    base::DeleteFile(temporary);
+    return false;
+  }
+  return HasPinnedWhisperModel(destination, &ignored_size);
+}
+
+bool RemoveWhisperModel() {
+  const base::FilePath path = WhisperModelPath();
+  base::File::Info info;
+  if (path.empty() || !WhisperPathHasNoLinks(path) ||
+      !base::GetFileInfo(path, &info) || info.is_directory) {
+    return false;
+  }
+  return base::DeleteFile(path) && !base::PathExists(path);
+}
+
+std::unique_ptr<network::SimpleURLLoader>& WhisperModelLoader() {
+  static base::NoDestructor<std::unique_ptr<network::SimpleURLLoader>> loader;
+  return *loader;
+}
+
+constexpr net::NetworkTrafficAnnotationTag kWhisperModelTraffic =
+    net::DefineNetworkTrafficAnnotation("magican_device_whisper_model", R"(
+      semantics {
+        sender: "Magican device-local Whisper model"
+        description: "Downloads the user-requested, pinned English Whisper model."
+        trigger: "The user selects Download in Settings > Voice."
+        data: "No user data is sent; the request fetches a public model artifact."
+        destination: OTHER
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "The model is optional and is downloaded only after an explicit user action."
+        policy_exception_justification: "Not implemented."
+      })");
+
+void OnWhisperModelDownloaded(content::WeakDocumentPtr document,
+                              SettingsReply reply,
+                              base::FilePath expected_temporary,
+                              base::FilePath temporary) {
+  const bool secure_final_url =
+      WhisperModelLoader() &&
+      WhisperModelLoader()->GetFinalURL().SchemeIs("https");
+  WhisperModelLoader().reset();
+  if (temporary.empty() || temporary != expected_temporary ||
+      !secure_final_url) {
+    base::DeleteFile(expected_temporary);
+    Finish(false, std::move(reply), SettingsUiError("Whisper download failed"));
+    return;
+  }
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&InstallVerifiedWhisperModel, expected_temporary),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document, SettingsReply reply,
+                 bool installed) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (!frame || !IsPackagedVoiceSettingsFrame(*frame)) {
+                  Finish(false, std::move(reply), SettingsUiError(kUnavailable));
+                } else if (!installed) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Whisper model integrity check failed"));
+                } else {
+                  Finish(false, std::move(reply),
+                         base::DictValue().Set("ok", true));
+                }
+              },
+              document, std::move(replies.first)))) {
+    base::DeleteFile(expected_temporary);
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
+}
+
+void DownloadWhisperModel(content::RenderFrameHost& frame,
+                          base::DictValue args,
+                          SettingsReply reply) {
+  auto* context = frame.GetBrowserContext();
+  const base::FilePath path = WhisperModelPath();
+  if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
+      !frame.ConsumeTransientUserActivation() ||
+      Pending().normal >= kMaxPendingOperations || WhisperModelLoader() ||
+      !context || path.empty() || !WhisperPathHasNoLinks(path) ||
+      !base::CreateDirectory(path.DirName())) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  auto* partition = context->GetDefaultStoragePartition();
+  auto factory = partition ? partition->GetURLLoaderFactory() : nullptr;
+  if (!factory) {
+    std::move(reply).Run(SettingsUiError("Whisper download is unavailable"));
+    return;
+  }
+  base::FilePath temporary;
+  if (!base::CreateTemporaryFileInDir(path.DirName(), &temporary)) {
+    std::move(reply).Run(SettingsUiError("Whisper download is unavailable"));
+    return;
+  }
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = GURL(kWhisperModelUrl);
+  request->method = "GET";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->load_flags = net::LOAD_DISABLE_CACHE;
+  auto loader = network::SimpleURLLoader::Create(std::move(request),
+                                                  kWhisperModelTraffic);
+  loader->SetTimeoutDuration(base::Minutes(10));
+  loader->SetOnRedirectCallback(base::BindRepeating(
+      [](const GURL&, const net::RedirectInfo&,
+         const network::mojom::URLResponseHead&,
+         std::vector<std::string>* removed_headers) {
+        removed_headers->push_back("Authorization");
+        removed_headers->push_back("Cookie");
+        removed_headers->push_back("Proxy-Authorization");
+      }));
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto weak_document = frame.GetWeakDocumentPtr();
+  WhisperModelLoader() = std::move(loader);
+  WhisperModelLoader()->DownloadToFile(
+      factory.get(),
+      base::BindOnce(&OnWhisperModelDownloaded, weak_document,
+                     std::move(replies.first), temporary),
+      temporary, kWhisperModelMaxBytes);
+}
+
 void RunVoiceSettingsVerb(content::RenderFrameHost& frame,
                           base::DictValue args,
                           bool require_activation,
@@ -4321,6 +4540,27 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
     RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/true,
                          base::BindOnce(&UninstallWakeModel),
                          std::move(reply));
+    return;
+  }
+  if (name == "getWhisperModelInventory") {
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/false,
+                         base::BindOnce(&ReadWhisperModelInventory),
+                         std::move(reply));
+    return;
+  }
+  if (name == "downloadWhisperModel") {
+    DownloadWhisperModel(frame, std::move(args), std::move(reply));
+    return;
+  }
+  if (name == "removeWhisperModel") {
+    RunVoiceSettingsVerb(
+        frame, std::move(args), /*require_activation=*/true,
+        base::BindOnce([] {
+          return base::DictValue()
+              .Set("ok", true)
+              .Set("removed", RemoveWhisperModel());
+        }),
+        std::move(reply));
     return;
   }
   if (name == "workspaceMetadataChanged") {

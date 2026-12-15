@@ -70,6 +70,16 @@ constexpr char kCreateBridge[] = R"js(
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
     const installWakeModel = () => invoke('installWakeModel', {});
     const uninstallWakeModel = () => invoke('uninstallWakeModel', {});
+    const whisperModel = Object.freeze({
+      getInventory: () => invoke('getWhisperModelInventory', {}),
+      download: () => invoke('downloadWhisperModel', {}).then(reply => {
+        if (!reply?.ok) throw new Error(reply?.error || 'Whisper download failed');
+      }),
+      remove: () => invoke('removeWhisperModel', {}).then(reply => {
+        if (!reply?.ok) throw new Error(reply?.error || 'Whisper model removal failed');
+        return reply.removed === true;
+      }),
+    });
     const confirmWorkspaceSpend = approval =>
       invoke('confirmWorkspaceSpend', {approval});
     if (workspaceIdentityOnly) {
@@ -80,12 +90,15 @@ constexpr char kCreateBridge[] = R"js(
         host.getWakeModelInventory = getWakeModelInventory;
         host.installWakeModel = installWakeModel;
         host.uninstallWakeModel = uninstallWakeModel;
+        host.whisperModel = whisperModel;
       }
       return Object.freeze(host);
     }
     if (voiceOnly) {
-      return Object.freeze(
-          {getWakeModelInventory, installWakeModel, uninstallWakeModel});
+      return Object.freeze({
+        getWakeModelInventory, installWakeModel, uninstallWakeModel,
+        whisperModel,
+      });
     }
     if (welcomeResumeOnly) {
       return Object.freeze({
@@ -134,6 +147,7 @@ constexpr char kCreateBridge[] = R"js(
         host.getWakeModelInventory = getWakeModelInventory;
         host.installWakeModel = installWakeModel;
         host.uninstallWakeModel = uninstallWakeModel;
+        host.whisperModel = whisperModel;
       }
       if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
       if (linuxPackage) host.workspaceFetch = request => invoke('workspaceFetch', request);
