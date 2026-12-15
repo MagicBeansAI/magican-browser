@@ -949,6 +949,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
       case BrowserLevelAction::kReadOriginalLessonExecution:
+      case BrowserLevelAction::kPrepareAppTapePlayback:
+      case BrowserLevelAction::kCommitAppTapePlayback:
+      case BrowserLevelAction::kPermitAppTapePlaybackRequest:
       case BrowserLevelAction::kRunOriginalLessonStep:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
@@ -1091,6 +1094,30 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kReadOriginalLessonExecution:
       ReadOriginalLessonExecution(id, params);
       return;
+    case BrowserLevelAction::kPrepareAppTapePlayback:
+    case BrowserLevelAction::kCommitAppTapePlayback:
+    case BrowserLevelAction::kPermitAppTapePlaybackRequest:
+      if (!IsVerifiedMainControl()) {
+        SendError(id, kErrorMethodNotAllowed,
+                  "App playback requires verified Main");
+        return;
+      }
+      host_->HandleAppTapePlayback(
+          this, action, params,
+          base::BindOnce(
+              [](base::WeakPtr<AutomationSession> session, int id,
+                 base::expected<base::DictValue, std::string> result) {
+                if (!session) {
+                  return;
+                }
+                if (result) {
+                  session->SendResult(id, std::move(*result));
+                } else {
+                  session->SendError(id, kErrorInvalidParams, result.error());
+                }
+              },
+              weak_factory_.GetWeakPtr(), id));
+      return;
     case BrowserLevelAction::kRunOriginalLessonStep:
       RunOriginalLessonStep(id, params);
       return;
@@ -1136,6 +1163,13 @@ void AutomationSession::HandleBrowserLevel(int id,
                 base::StrCat({"method not allowed: ", method}));
       return;
   }
+}
+
+void AutomationHost::HandleAppTapePlayback(AutomationSession*,
+                                           BrowserLevelAction,
+                                           const base::DictValue&,
+                                           ControlReply reply) {
+  std::move(reply).Run(base::unexpected("App playback is unavailable"));
 }
 
 bool AutomationHost::KeepWheelHeldTab(TabKey tab) const {
@@ -3493,10 +3527,19 @@ void AutomationSession::CheckOrBindTapeBranch(int id,
   SendResult(id, base::DictValue().Set("targetId", target->target_id));
 }
 
-bool AutomationSession::CanRunOriginalLessonStep() const {
+bool AutomationSession::IsVerifiedMainControl() const {
   return control_registered_ && client_ == kClientMagician && peer_.verified &&
          !edge_control_ && !observe_only_ && !observed_lane_ && !client_gone_ &&
          !closing_ && !destroying_ && !transport_refused_;
+}
+
+bool AutomationSession::CanRunOriginalLessonStep() const {
+  return IsVerifiedMainControl();
+}
+
+bool AutomationSession::RequestAppTapePermit(base::DictValue params) {
+  return IsVerifiedMainControl() &&
+         SendEvent("Magican.appTapePlaybackPermitRequested", std::move(params));
 }
 
 std::string AutomationSession::MintOriginalLessonGrant(

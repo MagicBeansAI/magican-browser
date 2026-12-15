@@ -237,6 +237,10 @@ class AutomationHost {
   // A browser-owned control method replies with an object or a fixed error.
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
+  virtual void HandleAppTapePlayback(AutomationSession* session,
+                                     BrowserLevelAction action,
+                                     const base::DictValue& params,
+                                     ControlReply reply);
   virtual bool TabManagementAvailable();
   virtual void HandleTabManagementRequest(AutomationSession* session,
                                           BrowserLevelAction action,
@@ -432,6 +436,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
       base::DictValue source,
       base::RepeatingCallback<bool()> still_current);
   bool CanRunOriginalLessonStep() const;
+  bool RequestAppTapePermit(base::DictValue params);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
 
@@ -705,6 +710,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                              bool attachable = true,
                              const std::string* opener_id = nullptr) const;
 
+  bool IsVerifiedMainControl() const;
   void SendResult(int id,
                   base::DictValue result,
                   const std::string* session_id = nullptr);

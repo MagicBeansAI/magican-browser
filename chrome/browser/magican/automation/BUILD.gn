@@ -182,7 +182,11 @@ source_set("automation") {
     sources += [ "peer_verifier_linux.cc" ]
   }
   if (is_mac) {
-    sources += [ "peer_verifier_mac.cc" ]
+    sources += [
+      "app_tape_playback.cc",
+      "app_tape_playback.h",
+      "peer_verifier_mac.cc",
+    ]
     frameworks = [
       "CoreFoundation.framework",
       "Security.framework",
@@ -259,6 +263,14 @@ source_set("automation") {
     "//ui/views",
     "//url",
   ]
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/renderer_host",
+      "//chrome/browser/ui/dialogs:browser_dialogs",
+      "//net",
+    ]
+  }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/common:private_run_dir" ]
   }

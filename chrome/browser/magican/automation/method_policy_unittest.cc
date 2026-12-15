@@ -80,6 +80,21 @@ TEST(MagicanMethodPolicyTest, SyncEndpointIsBrowserLevel) {
             ClassifySessionMethod("Magican.setSyncEndpoint"));
 }
 
+TEST(MagicanMethodPolicyTest, AppTapeControlHasNoTabSessionRoute) {
+  EXPECT_EQ(BrowserLevelAction::kPrepareAppTapePlayback,
+            ClassifyBrowserLevel("Magican.prepareAppTapePlayback"));
+  EXPECT_EQ(BrowserLevelAction::kCommitAppTapePlayback,
+            ClassifyBrowserLevel("Magican.commitAppTapePlayback"));
+  EXPECT_EQ(BrowserLevelAction::kPermitAppTapePlaybackRequest,
+            ClassifyBrowserLevel("Magican.permitAppTapePlaybackRequest"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.prepareAppTapePlayback"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.commitAppTapePlayback"));
+  EXPECT_EQ(SessionAction::kDenied,
+            ClassifySessionMethod("Magican.permitAppTapePlaybackRequest"));
+}
+
 TEST(MagicanMethodPolicyTest, LaneGrantsAreBrowserLevel) {
   EXPECT_EQ(BrowserLevelAction::kGrantLane,
             ClassifyBrowserLevel("Magican.grantLane"));
