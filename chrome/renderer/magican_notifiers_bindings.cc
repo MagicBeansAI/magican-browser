@@ -207,7 +207,6 @@ constexpr char kInstall[] = R"js(
         const priorOpening = requestedSheetOpening || activeSheetOpening;
         if (priorOpening) cancelSheetOpening(priorOpening);
         requestedSheetOpening = opening;
-        queuedFrameOpening = opening;
         watchSheetOpening(opening);
         invoke('animateChipToSheet', revision, ...coords, duration => {
           if (!Number.isSafeInteger(duration) || duration <= 0 ||
@@ -255,7 +254,6 @@ constexpr char kInstall[] = R"js(
             activeSheetOpening = opening;
             animation.onfinish = () =>
                 completeSheetOpening(opening, animation);
-            observedOpeningSeen = true;
           };
           scheduleSheetFrame(opening,
               () => scheduleSheetFrame(opening, () => animateSheet()));
