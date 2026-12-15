@@ -50,7 +50,8 @@ class EmPageAgent final : public content::RenderFrameObserver,
   void DidChangeScrollOffset(blink::mojom::ScrollType type) override;
 
   // mojom::EmPageAgent:
-  void Arm(mojo::PendingAssociatedRemote<mojom::EmPageHost> host) override;
+  void Arm(mojo::PendingAssociatedRemote<mojom::EmPageHost> host,
+           bool reading_enabled) override;
   void Disarm() override;
   void SelectionIsPrivate(SelectionIsPrivateCallback callback) override;
 

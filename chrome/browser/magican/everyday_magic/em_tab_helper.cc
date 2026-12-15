@@ -402,7 +402,9 @@ void EmTabHelper::Recheck() {
   const bool network_public = NetworkEvidenceCurrent();
   const Exclusion exclusion = ExcludePage(
       FactsFor(web_contents(), profile_, network_public),
-      service_->CurrentDenylist());
+      service_->CurrentDenylist(),
+      /*allow_correspondence_selection=*/PersonalCaptureWindow(
+          tab_ ? tab_->GetBrowserWindowInterface() : nullptr));
   if (exclusion != Exclusion::kNone) {
     StopTabAudioCaptureForLifecycle();
     if (has_identity_) {
@@ -532,7 +534,10 @@ void EmTabHelper::Arm() {
         &EmTabHelper::OnAgentDisconnected, weak_factory_.GetWeakPtr()));
   }
   receiver_.reset();
-  agent_->Arm(receiver_.BindNewEndpointAndPassRemote());
+  const auto facts = FactsFor(web_contents(), profile_, NetworkEvidenceCurrent());
+  const bool reading_enabled =
+      ExcludePage(facts, service_->CurrentDenylist()) == Exclusion::kNone;
+  agent_->Arm(receiver_.BindNewEndpointAndPassRemote(), reading_enabled);
   if (!std::exchange(armed_, true)) {
     listening_observers_.Notify();
   }
@@ -660,6 +665,11 @@ void EmTabHelper::AnnounceSelection() {
 }
 
 void EmTabHelper::RetireSelection() {
+  if (std::exchange(private_selection_sent_, false) && service_ && has_identity_) {
+    service_->DropTab(tab_id_, generation_, "excluded");
+    ++generation_;
+    PublishPage();
+  }
   if (!presented_selection_id_.empty() && service_) {
     service_->NotifyLocalSelection(presented_selection_document_,
                                    std::exchange(presented_selection_id_, {}),
@@ -735,7 +745,8 @@ void EmTabHelper::Revoke(const char* reason) {
 }
 
 bool EmTabHelper::IsListening() const {
-  return AcceptingReports() || (tab_audio_ && tab_audio_->IsActive());
+  return AcceptingReports(/*allow_correspondence_selection=*/true) ||
+         (tab_audio_ && tab_audio_->IsActive());
 }
 
 EmProfileService* EmTabHelper::capture_service() const {
@@ -923,8 +934,9 @@ TabCaptureSnapshot EmTabHelper::CaptureSnapshot(bool active_tab) const {
                                   tab_audio_->IsPaused(), active_tab),
             tab_audio_id_};
   }
-  return {DeriveTabCaptureState(AcceptingReports(), IsListeningPaused(),
-                                active_tab),
+  return {DeriveTabCaptureState(
+              AcceptingReports(/*allow_correspondence_selection=*/true),
+              IsListeningPaused(), active_tab),
           {}};
 }
 
@@ -947,14 +959,15 @@ base::CallbackListSubscription EmTabHelper::ObserveListening(
   return listening_observers_.Add(std::move(cb));
 }
 
-bool EmTabHelper::AcceptingReports() const {
+bool EmTabHelper::AcceptingReports(bool allow_correspondence_selection) const {
   if (IsListeningPaused() || IsListeningStopped() || !armed_ ||
       !has_identity_ || !service_ ||
       !service_->CaptureEnabled() || !InActivePane()) {
     return false;
   }
   content::WebContents* contents = web_contents();
-  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) {
+  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE ||
+      contents->GetController().GetPendingEntry()) {
     return false;
   }
   content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
@@ -962,7 +975,10 @@ bool EmTabHelper::AcceptingReports() const {
     return false;
   }
   return ExcludePage(FactsFor(contents, profile_, NetworkEvidenceCurrent()),
-                     service_->CurrentDenylist()) == Exclusion::kNone;
+                     service_->CurrentDenylist(),
+                     allow_correspondence_selection &&
+                         PersonalCaptureWindow(tab_->GetBrowserWindowInterface())) ==
+         Exclusion::kNone;
 }
 
 std::optional<std::string> EmTabHelper::CurrentSanitized() const {
@@ -996,8 +1012,7 @@ std::string EmTabHelper::PageTitle() const {
 }
 
 bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
-  const bool ambient = draft.kind == MomentKind::kDwell ||
-                       draft.kind == MomentKind::kArticleDone;
+  const bool ambient = !IsSelectionMoment(draft.kind);
   std::optional<std::string> json = BuildMomentJson(draft);
   const std::string tab_id = draft.tab_id;
   const int generation = draft.generation;
@@ -1170,7 +1185,12 @@ void EmTabHelper::OnInputEvent(const content::RenderWidgetHost& host,
     RetireSelection();
     last_input_ = base::TimeTicks::Now();
     input_frame_ = frame->GetGlobalId();
-    if (IsSelectKey(key) && CanShowSelectionControls(frame)) {
+    const bool correspondence = service_->CurrentDenylist()
+                                    .CorrespondenceFor(frame->GetLastCommittedURL())
+                                    .has_value();
+    const bool select_whole_page = key.windows_key_code == kKeyA;
+    if (IsSelectKey(key) && CanShowSelectionControls(frame) &&
+        !(correspondence && select_whole_page)) {
       CloseScrollCredit();
       CloseSelectCredit();
       BindSelectCredit(frame);
@@ -1316,7 +1336,8 @@ bool EmTabHelper::PageStillEligible(int generation,
     return false;
   }
   content::WebContents* contents = web_contents();
-  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE) {
+  if (!contents || contents->GetVisibility() != content::Visibility::VISIBLE ||
+      contents->GetController().GetPendingEntry()) {
     return false;
   }
   content::RenderFrameHost* frame = contents->GetPrimaryMainFrame();
@@ -1325,7 +1346,9 @@ bool EmTabHelper::PageStillEligible(int generation,
     return false;
   }
   return ExcludePage(FactsFor(contents, profile_, /*network_public=*/true),
-                     service_->CurrentDenylist()) == Exclusion::kNone;
+                     service_->CurrentDenylist(),
+                     /*allow_correspondence_selection=*/PersonalCaptureWindow(
+                         tab_->GetBrowserWindowInterface())) == Exclusion::kNone;
 }
 
 bool EmTabHelper::SelectCreditMatches(content::RenderFrameHost* frame) const {
@@ -1404,7 +1427,8 @@ void EmTabHelper::MaybeSendSelection(uint64_t epoch) {
   }
   content::RenderFrameHost* frame =
       web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !AcceptingReports() || !SelectCreditLive(frame) ||
+  if (!frame || !AcceptingReports(/*allow_correspondence_selection=*/true) ||
+      !SelectCreditLive(frame) ||
       frame->GetGlobalId() != pending_selection_frame_ ||
       !SelectionAllowed(frame) || !agent_.is_bound()) {
     VLOG(1) << "EM selection dropped: credit_or_document_changed";
@@ -1434,7 +1458,8 @@ void EmTabHelper::OnSelectionPrivate(
                     select_change_credited_ && !select_credit_until_.is_null() &&
                     base::TimeTicks::Now() <= select_credit_until_ &&
                     frame->GetGlobalId() == pending_selection_frame_;
-  if (is_private || text.empty() || !held || !AcceptingReports() ||
+  if (is_private || text.empty() || !held ||
+      !AcceptingReports(/*allow_correspondence_selection=*/true) ||
       !SelectionAllowed(frame)) {
     VLOG(1) << (is_private ? "EM selection dropped: private"
                             : "EM selection dropped: stale_selection");
@@ -1442,7 +1467,13 @@ void EmTabHelper::OnSelectionPrivate(
     CloseSelectCredit();
     return;
   }
-  std::optional<std::string> url = CurrentSanitized();
+  const auto correspondence = service_->CurrentDenylist().CorrespondenceFor(
+      frame->GetLastCommittedURL());
+  std::optional<std::string> url =
+      correspondence ? std::make_optional(url::Origin::Create(
+                                              frame->GetLastCommittedURL())
+                                              .GetURL().spec())
+                     : CurrentSanitized();
   if (!url) {
     VLOG(1) << "EM selection dropped: url_not_admitted";
     Wipe(&text);
@@ -1460,24 +1491,33 @@ void EmTabHelper::OnSelectionPrivate(
     return;
   }
   MomentDraft draft;
-  draft.kind = MomentKind::kSelect;
+  draft.kind = correspondence == CorrespondenceKind::kMail
+                   ? MomentKind::kEmailSelected
+               : correspondence == CorrespondenceKind::kChat
+                   ? MomentKind::kChatSelected
+                   : MomentKind::kSelect;
   draft.moment_id = presented_selection_id_.empty() ? NewOpaqueId("m")
                                                     : presented_selection_id_;
   draft.tab_id = tab_id_;
   draft.generation = generation_;
   draft.url = std::move(*url);
-  draft.title = PageTitle();
+  if (!correspondence) {
+    draft.title = PageTitle();
+  }
   draft.selection = std::move(*selection);
   draft.loudness = service_->selection_loudness();
   if (!Send(std::move(draft))) {
     VLOG(1) << "EM selection dropped: enqueue_refused";
-  } else if (!presented_selection_id_.empty()) {
-    service_->NotifyLocalSelection(presented_selection_document_,
-                                   presented_selection_id_,
-                                   SelectionStage::kQueued,
-                                   line_rects.size() <= 32
-                                       ? line_rects
-                                       : std::vector<gfx::Rect>());
+  } else {
+    private_selection_sent_ = correspondence.has_value();
+    if (!presented_selection_id_.empty()) {
+      service_->NotifyLocalSelection(presented_selection_document_,
+                                     presented_selection_id_,
+                                     SelectionStage::kQueued,
+                                     line_rects.size() <= 32
+                                         ? line_rects
+                                         : std::vector<gfx::Rect>());
+    }
   }
   CloseSelectCredit();
 }

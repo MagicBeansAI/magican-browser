@@ -8,7 +8,9 @@
 
 namespace magican::em {
 
-Exclusion ExcludePage(const PageFacts& facts, const Denylist& denylist) {
+Exclusion ExcludePage(const PageFacts& facts,
+                      const Denylist& denylist,
+                      bool allow_correspondence_selection) {
   if (facts.off_the_record) {
     return Exclusion::kIncognito;
   }
@@ -45,7 +47,8 @@ Exclusion ExcludePage(const PageFacts& facts, const Denylist& denylist) {
   if (!facts.network_public || IsPrivateOrInternalHost(facts.url)) {
     return Exclusion::kPrivateHost;
   }
-  if (denylist.Matches(facts.url)) {
+  if (denylist.Matches(facts.url) &&
+      !(allow_correspondence_selection && denylist.CorrespondenceFor(facts.url))) {
     return Exclusion::kSensitive;
   }
   if (!SanitizePageUrl(facts.url)) {

@@ -187,4 +187,26 @@ bool Denylist::Matches(const GURL& url) const {
   return false;
 }
 
+std::optional<CorrespondenceKind> Denylist::CorrespondenceFor(
+    const GURL& url) const {
+  if (!url.is_valid() || !url.SchemeIs("https") ||
+      url.EffectiveIntPort() != 443 || url.has_username() ||
+      url.has_password()) {
+    return std::nullopt;
+  }
+  for (const auto& suffix : extra_) {
+    if (HostMatchesSuffix(url.host(), suffix)) {
+      return std::nullopt;
+    }
+  }
+  // Only the reviewed document origins are peers of this private path.
+  if (url.host() == "mail.google.com") {
+    return CorrespondenceKind::kMail;
+  }
+  if (url.host() == "web.whatsapp.com") {
+    return CorrespondenceKind::kChat;
+  }
+  return std::nullopt;
+}
+
 }  // namespace magican::em

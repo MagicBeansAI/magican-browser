@@ -149,7 +149,7 @@ void EmPageAgent::DidCreateNewDocument() {
 }
 
 void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
-  if (!armed_ || !host_.is_bound()) {
+  if (!armed_ || !host_.is_bound() || !poll_timer_.IsRunning()) {
     return;
   }
   // kUser is the keyboard and scrollbar user-scroll path. kCompositor is also
@@ -160,15 +160,19 @@ void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
 }
 
 void EmPageAgent::Arm(
-    mojo::PendingAssociatedRemote<mojom::EmPageHost> host) {
+    mojo::PendingAssociatedRemote<mojom::EmPageHost> host,
+    bool reading_enabled) {
   host_.reset();
   host_.Bind(std::move(host));
   host_.set_disconnect_handler(
       base::BindOnce(&EmPageAgent::Stop, weak_factory_.GetWeakPtr()));
   armed_ = true;
-  poll_timer_.Start(FROM_HERE, base::Milliseconds(450), this,
-                    &EmPageAgent::Poll);
-  Poll();
+  poll_timer_.Stop();
+  if (reading_enabled) {
+    poll_timer_.Start(FROM_HERE, base::Milliseconds(450), this,
+                      &EmPageAgent::Poll);
+    Poll();
+  }
 }
 
 void EmPageAgent::Disarm() {
@@ -190,7 +194,7 @@ void EmPageAgent::SelectionIsPrivate(SelectionIsPrivateCallback callback) {
 }
 
 void EmPageAgent::Poll() {
-  if (!armed_ || !host_.is_bound()) {
+  if (!armed_ || !host_.is_bound() || !poll_timer_.IsRunning()) {
     return;
   }
   const bool user_operation = user_scroll_unreported_;

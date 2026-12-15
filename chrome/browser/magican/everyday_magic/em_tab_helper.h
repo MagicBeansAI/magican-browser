@@ -134,7 +134,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool NetworkEvidenceCurrent() const;
   void RetireFinishSample();
   bool InActivePane() const;
-  bool AcceptingReports() const;
+  bool AcceptingReports(bool allow_correspondence_selection = false) const;
   bool PageStillEligible(int generation, std::string_view document_key) const;
   // WeakPtr cannot bind a method that returns a value. This thunk returns
   // false when the helper is gone.
@@ -214,6 +214,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;
+  bool private_selection_sent_ = false;
   bool scroll_credit_open_ = false;
   bool scroll_credit_has_baseline_ = false;
   int scroll_credit_baseline_y_ = 0;

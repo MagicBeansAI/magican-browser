@@ -29,7 +29,7 @@ interface EmPageHost {
 // Browser -> renderer, main frame only. Created on every desktop platform so
 // the renderer builds; the browser arms it only on macOS and Linux.
 interface EmPageAgent {
-  Arm(pending_associated_remote<EmPageHost> host);
+  Arm(pending_associated_remote<EmPageHost> host, bool reading_enabled);
   Disarm();
   // True when the current selection sits in an editable, password, or
   // other control, or when that cannot be ruled out. The browser wipes
