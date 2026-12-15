@@ -14,6 +14,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_web_ui_view.h"
 #include "chrome/browser/ui/webui_browser/webui_browser_window.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view_class_properties.h"
@@ -61,9 +62,8 @@ content::WebContents* WebUIBrowserSidePanelUI::GetWebContentsForTest(
 void WebUIBrowserSidePanelUI::ShowFrom(
     SidePanelEntryKey entry_key,
     gfx::Rect starting_bounds_in_browser_coordinates) {
-  // Show animation from starting_bounds_in_browser_coordinates is not supported
-  // for webui side panel, instead trigger to show normally.
-  SidePanelUI::Show(entry_key);
+  source_bounds_ = starting_bounds_in_browser_coordinates;
+  SidePanelUIBase::Show(entry_key, std::nullopt, false);
 }
 
 void WebUIBrowserSidePanelUI::DisableAnimationsForTesting() {}
@@ -135,7 +135,12 @@ void WebUIBrowserSidePanelUI::PopulateSidePanel(
       views::kDetachedViewFocusManagerKey,
       GetWebUIBrowserWindow()->widget()->GetFocusManager());
   SetCurrentKey(unique_key);
-  GetWebUIBrowserWindow()->ShowSidePanel(entry->key());
+  const gfx::Rect source_bounds = source_bounds_.value_or(gfx::Rect());
+  source_bounds_.reset();
+  GetWebUIBrowserWindow()->ShowSidePanel(
+      entry->key(), source_bounds,
+      GetCurrentEntryDefaultContentWidth(),
+      magican::motion::Dur(magican::motion::kDurBase).InMilliseconds());
 
   if (auto* contextual_registry = GetActiveContextualRegistry()) {
     contextual_registry->ResetActiveEntry();

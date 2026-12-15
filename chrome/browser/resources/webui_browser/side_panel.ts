@@ -43,12 +43,50 @@ export class SidePanelElement extends CrLitElement {
   protected accessor showing_: boolean = false;
   protected accessor showBookmarks_: boolean = false;
 
-  show(guestContentsId: string, title: string) {
+  async show(guestContentsId: string, title: string,
+      sourceBounds: {x: number, y: number, width: number, height: number}|null,
+      targetWidth: number, durationMs: number) {
     this.webView = new WebviewElement();
     this.webView.guestId = guestContentsId;
     this.showBookmarks_ = false;
     this.title_ = title;
     this.showing_ = true;
+    this.style.width = `${targetWidth}px`;
+    await this.updateComplete;
+    if (durationMs <= 0) {
+      return;
+    }
+    const animations: Animation[] = [];
+    animations.push(this.animate(
+        [{width: '0px'}, {width: `${targetWidth}px`}],
+        {duration: durationMs, easing: 'cubic-bezier(.2,.8,.2,1)',
+         fill: 'both'}));
+    const scrim = this.shadowRoot!.querySelector<HTMLElement>('#scrim');
+    const frame = this.shadowRoot!.querySelector<HTMLElement>('#frame');
+    if (scrim) {
+      animations.push(scrim.animate([{opacity: 0}, {opacity: 1}],
+          {duration: durationMs, easing: 'cubic-bezier(.2,.8,.2,1)',
+           fill: 'both'}));
+    }
+    if (frame && sourceBounds && sourceBounds.width > 0 &&
+        sourceBounds.height > 0) {
+      const destination = frame.getBoundingClientRect();
+      const dx = sourceBounds.x - destination.x;
+      const dy = sourceBounds.y - destination.y;
+      const sx = sourceBounds.width / destination.width;
+      const sy = sourceBounds.height / destination.height;
+      animations.push(frame.animate([
+        {transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+         transformOrigin: 'top left', borderRadius: '12px'},
+        {transform: 'translate(0, 0) scale(1, 1)',
+         transformOrigin: 'top left', borderRadius: '0'},
+      ], {duration: durationMs, easing: 'cubic-bezier(.2,.8,.2,1)',
+          fill: 'both'}));
+    }
+    await Promise.all(animations.map(animation => animation.finished));
+    for (const animation of animations) {
+      animation.cancel();
+    }
   }
 
   showBookmarks() {

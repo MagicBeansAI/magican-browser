@@ -7,7 +7,22 @@
  * #scheme=relative
  * #css_wrapper_metadata_end */
 
+:host {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+#scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.12);
+  opacity: 1;
+  pointer-events: none;
+}
+
 #frame {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
