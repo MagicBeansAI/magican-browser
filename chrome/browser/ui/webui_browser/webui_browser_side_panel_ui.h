@@ -58,6 +58,7 @@ class WebUIBrowserSidePanelUI : public SidePanelUIBase {
   // Instead, WebViews containing WebContents will be hosted by Webium in a
   // guest contents.
   std::unique_ptr<views::View> current_side_panel_view_;
+  std::optional<gfx::Rect> source_bounds_;
 };
 
 #endif  // CHROME_BROWSER_UI_WEBUI_BROWSER_WEBUI_BROWSER_SIDE_PANEL_UI_H_

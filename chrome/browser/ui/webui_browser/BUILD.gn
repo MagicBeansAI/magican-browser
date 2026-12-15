@@ -92,6 +92,7 @@ source_set("impl") {
     "//chrome/browser/contextual_search",
     "//chrome/browser/devtools",
     "//chrome/browser/extensions",
+    "//chrome/browser/magican/theme",
     "//chrome/browser/profiles",
     "//chrome/browser/resources/webui_browser:resources",
     "//chrome/browser/resources/webui_toolbar_shared:resources",
