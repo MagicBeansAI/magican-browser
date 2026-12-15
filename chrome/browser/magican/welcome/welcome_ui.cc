@@ -1990,6 +1990,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* principal = paired_offer_->FindString("principal");
+    const auto* binding = paired_offer_->FindDict("binding");
+    const auto* admitted_set =
+        binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!admitted_set || sets.size() > 1 ||
+        (!sets.empty() && sets.front().GetString() != *admitted_set)) {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
     auto* local_state =
         g_browser_process ? g_browser_process->local_state() : nullptr;
     auto* manager =
