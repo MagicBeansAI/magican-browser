@@ -89,9 +89,14 @@ PairedProductState ReadFailure(int status, const base::DictValue& body) {
   return PairedProductState::kUnavailable;
 }
 
+bool IsSharedRead(std::string_view name) {
+  return name == "chat_live" || name == "chat_read" || name == "memory_live" ||
+         name == "drops_live";
+}
+
 bool IsReadRoute(std::string_view name) {
   return name == "runs_live" || name == "drops_list" ||
-         name == "memory_search" || name == "chat_detail";
+         name == "memory_search" || name == "chat_detail" || IsSharedRead(name);
 }
 
 std::optional<base::flat_set<std::string>> ReadRouteManifest(
@@ -105,7 +110,8 @@ std::optional<base::flat_set<std::string>> ReadRouteManifest(
     if (!route || route->empty() || route->size() > 64) {
       return std::nullopt;
     }
-    if (IsReadRoute(*route) || *route == "events_page") {
+    if (IsReadRoute(*route) || *route == "events_page" ||
+        *route == "chat_create") {
       accepted.insert(*route);
     }
   }
@@ -119,8 +125,17 @@ bool IsOpaqueSelector(const std::string* value, size_t cap) {
 }
 
 bool ValidRead(std::string_view operation, const base::DictValue& input) {
-  if (operation == "runs_live" || operation == "drops_list") {
+  if (operation == "runs_live" || operation == "drops_list" ||
+      operation == "chat_live" || operation == "memory_live" ||
+      operation == "drops_live") {
     return input.empty();
+  }
+  if (operation == "chat_read") {
+    const auto* id = input.FindString("session_id");
+    return input.size() == 1 && id && !id->empty() && id->size() <= 128 &&
+           std::ranges::all_of(*id, [](char ch) {
+             return base::IsAsciiAlphaNumeric(ch) || ch == '-' || ch == '_';
+           });
   }
   if (operation == "chat_detail") {
     return input.size() == 1 &&
@@ -133,6 +148,58 @@ bool ValidRead(std::string_view operation, const base::DictValue& input) {
            base::IsStringUTF8(*query);
   }
   return false;
+}
+
+bool IsBoundedText(const base::DictValue& row,
+                   std::string_view key,
+                   size_t cap) {
+  const auto* text = row.FindString(key);
+  return text && text->size() <= cap;
+}
+
+bool ValidSharedRow(std::string_view operation, const base::DictValue& row) {
+  if (operation == "chat_live") {
+    return row.size() == 3 &&
+           IsOpaqueSelector(row.FindString("session_id"), 128) &&
+           IsBoundedText(row, "label", 256) && row.FindDouble("updated_at");
+  }
+  if (!IsBoundedText(row, "id", 256)) {
+    return false;
+  }
+  if (operation == "chat_read") {
+    return row.size() == 4 &&
+           (Equals(row, "role", "user") || Equals(row, "role", "assistant")) &&
+           IsBoundedText(row, "text", 1500) && row.FindDouble("created_at");
+  }
+  if (operation == "memory_live") {
+    return row.size() == 3 && IsBoundedText(row, "text", 512) &&
+           IsBoundedText(row, "kind", 80);
+  }
+  const auto* summary = row.Find("summary");
+  return row.size() == 5 && IsBoundedText(row, "label", 256) &&
+         IsBoundedText(row, "status", 32) && row.FindDouble("updated_at") &&
+         summary && (summary->is_none() || IsBoundedText(row, "summary", 512));
+}
+
+bool ValidSharedSnapshot(std::string_view operation, const base::Value& value) {
+  const auto* result = value.GetIfDict();
+  const bool chat = operation == "chat_read";
+  const auto* rows = result ? result->FindList("items") : nullptr;
+  if (!result || result->size() != (chat ? 2u : 1u) || !rows ||
+      rows->size() > 25u) {
+    return false;
+  }
+  if (chat) {
+    const auto* turn = result->Find("active_turn_id");
+    if (!turn ||
+        (!turn->is_none() && !IsOpaqueSelector(turn->GetIfString(), 256))) {
+      return false;
+    }
+  }
+  return std::ranges::all_of(*rows, [operation](const base::Value& event) {
+    const auto* row = event.GetIfDict();
+    return row && ValidSharedRow(operation, *row);
+  });
 }
 
 bool ValidEventSelector(const base::DictValue& selector) {
@@ -436,10 +503,45 @@ std::optional<base::DictValue> ReadPairedProduct(
     return std::nullopt;
   }
   auto result = response->body.Extract("result");
-  if (!result || (!result->is_dict() && !result->is_list())) {
+  if (!result || (!result->is_dict() && !result->is_list()) ||
+      (IsSharedRead(operation) && !ValidSharedSnapshot(operation, *result))) {
     return std::nullopt;
   }
   return base::DictValue().Set("result", std::move(*result));
+}
+
+std::optional<base::DictValue> CreatePairedConversation(
+    const edge::EdgeSyncPipeAccess& access,
+    const PairedProductBinding& binding,
+    const base::Uuid& window,
+    const base::Uuid& request_id,
+    const PairedProductGrant& grant,
+    const startup::CustodyLiveness& live,
+    const base::Uuid& operation_id) {
+  constexpr char kOperation[] = "chat_create";
+  if (!grant.Allows(kOperation) || !operation_id.is_valid()) {
+    return std::nullopt;
+  }
+  auto response = PostPairedProduct(
+      access, binding, "/product",
+      SessionBody(window, request_id)
+          .Set("operation", kOperation)
+          .Set("operation_id", operation_id.AsLowercaseString())
+          .Set("input", base::DictValue()),
+      live, &grant);
+  if (!response || response->status != 200 || response->body.size() != 6 ||
+      !MatchesProductReply(response->body, binding, window, request_id) ||
+      !Equals(response->body, "operation", kOperation)) {
+    return std::nullopt;
+  }
+  auto* receipt = response->body.FindDict("result");
+  const auto* id = receipt ? receipt->FindString("session_id") : nullptr;
+  if (!receipt || receipt->size() != 2 ||
+      !Equals(*receipt, "operation_id", operation_id.AsLowercaseString()) ||
+      !id || !base::Uuid::ParseLowercase(*id).is_valid()) {
+    return std::nullopt;
+  }
+  return base::DictValue().Set("result", std::move(*receipt));
 }
 
 std::optional<base::DictValue> ReadPairedProductEvents(

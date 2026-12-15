@@ -630,6 +630,7 @@ class ServerSettingsDocument final
         command != "workspaceIdentity" &&
         command != "workspacePairedProductStatus" &&
         command != "workspacePairedProductRead" &&
+        command != "workspacePairedProductCreateChat" &&
         command != "workspacePairedProductEvents") {
       std::move(reply).Run(kUnavailable);
       return;
@@ -724,6 +725,7 @@ class ServerSettingsDocument final
         command == "workspacePairedProductOpen" ||
         command == "workspacePairedProductStatus" ||
         command == "workspacePairedProductRead" ||
+        command == "workspacePairedProductCreateChat" ||
         command == "workspacePairedProductEvents") {
       RunPairedProductWindowCommand(render_frame_host(), command, *args,
                                     std::move(finish));

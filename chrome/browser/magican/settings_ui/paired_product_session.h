@@ -103,6 +103,15 @@ std::optional<base::DictValue> ReadPairedProduct(
     std::string_view operation,
     base::DictValue input);
 
+std::optional<base::DictValue> CreatePairedConversation(
+    const edge::EdgeSyncPipeAccess& access,
+    const PairedProductBinding& binding,
+    const base::Uuid& window,
+    const base::Uuid& request_id,
+    const PairedProductGrant& grant,
+    const startup::CustodyLiveness& live,
+    const base::Uuid& operation_id);
+
 std::optional<base::DictValue> ReadPairedProductEvents(
     const edge::EdgeSyncPipeAccess& access,
     const PairedProductBinding& binding,
