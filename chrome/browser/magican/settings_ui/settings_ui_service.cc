@@ -2147,6 +2147,7 @@ constexpr WorkspaceSyncType kWorkspaceSyncTypes[] = {
     {"tabs", sync::kSyncTabsPref, "tabs"},
     {"settings", sync::kSyncPreferencesPref, "preferences"},
     {"history", syncer::prefs::kMagicanSyncHistory, "history"},
+    {"passwords", syncer::prefs::kMagicanSyncPasswords, "passwords"},
 };
 
 bool WorkspaceSyncUnlocked(Profile& profile,
@@ -2157,6 +2158,27 @@ bool WorkspaceSyncUnlocked(Profile& profile,
              syncer::PassphraseType::kCustomPassphrase &&
          !settings->IsPassphraseRequired() &&
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
+}
+
+bool CanEnableWorkspacePasswords(bool unlocked,
+                                 const syncer::SyncService* service) {
+  const auto* settings = service ? service->GetUserSettings() : nullptr;
+  return unlocked && settings &&
+         settings->GetAllEncryptedDataTypes().Has(syncer::PASSWORDS);
+}
+
+void SetWorkspacePasswords(Profile& profile,
+                           const syncer::SyncService* service,
+                           bool unlocked,
+                           bool enabled,
+                           SettingsReply reply) {
+  if (enabled && !CanEnableWorkspacePasswords(unlocked, service)) {
+    std::move(reply).Run(
+        SettingsUiError("Unlock encrypted sync before turning on Passwords."));
+    return;
+  }
+  profile.GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncPasswords, enabled);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
 }
 
 std::optional<sync::SyncRotationCheckpoint> ReadWorkspaceResetCheckpoint(
@@ -2413,15 +2435,16 @@ std::optional<startup::WorkspaceRoster> VerifyPersonalSyncTabs(
   return roster;
 }
 
-void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
-                              BrowserWindowInterface& window,
-                              std::string_view set,
-                              bool read,
-                              std::optional<bool> enabled,
-                              SettingsReply reply) {
+void ApplyVerifiedWorkspaceSyncAction(content::RenderFrameHost& frame,
+                                      BrowserWindowInterface& window,
+                                      std::string_view set,
+                                      bool read,
+                                      std::string_view type,
+                                      std::optional<bool> enabled,
+                                      SettingsReply reply) {
   auto& profile = *window.GetProfile();
-  const bool unlocked = WorkspaceSyncUnlocked(
-      profile, SyncServiceFactory::GetForProfile(&profile));
+  const auto* service = SyncServiceFactory::GetForProfile(&profile);
+  const bool unlocked = WorkspaceSyncUnlocked(profile, service);
   const bool tabs_enabled =
       unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
   if (read) {
@@ -2429,15 +2452,26 @@ void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
     if (tabs_enabled) {
       visible_types.Append("tabs");
     }
+    if (CanEnableWorkspacePasswords(unlocked, service) &&
+        profile.GetPrefs()->GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
+      visible_types.Append("passwords");
+    }
     std::move(reply).Run(base::DictValue()
                              .Set("ok", true)
                              .Set("set", set)
-                             .Set("supported", base::ListValue().Append("tabs"))
+                             .Set("supported", base::ListValue()
+                                                   .Append("tabs")
+                                                   .Append("passwords"))
                              .Set("enabled", std::move(visible_types))
                              .Set("locked", !unlocked)
                              .Set("preferencesOnly", true)
                              .Set("historyIntoMemory", false)
                              .Set("historyIntoMemorySupported", false));
+    return;
+  }
+  if (enabled && type == "passwords") {
+    SetWorkspacePasswords(profile, service, unlocked, *enabled,
+                          std::move(reply));
     return;
   }
   if (!unlocked || (!enabled && !tabs_enabled)) {
@@ -2461,6 +2495,7 @@ void FinishPersonalSyncTabs(
     std::string profile_id,
     uint64_t endpoint_generation,
     bool read,
+    std::string type,
     std::optional<bool> enabled,
     SettingsReply reply,
     std::optional<startup::WorkspaceRoster> roster) {
@@ -2478,8 +2513,8 @@ void FinishPersonalSyncTabs(
         "This sign-in set's sync profile could not be verified."));
     return;
   }
-  ApplyWorkspaceTabsAction(*frame, *window, "personal", read, enabled,
-                           std::move(reply));
+  ApplyVerifiedWorkspaceSyncAction(*frame, *window, "personal", read, type,
+                                   enabled, std::move(reply));
 }
 
 scoped_refptr<sync::MagicanSyncRoutes> ActivePairedTabsRoutes(
@@ -2611,6 +2646,7 @@ void ReadPairedTabs(PairedTabsWindow binding,
                     bool current_set,
                     bool read,
                     std::optional<std::string> requested_set,
+                    std::string type,
                     std::optional<bool> enabled,
                     SettingsReply reply,
                     std::optional<edge::SelectedEngineRoute> engine) {
@@ -2629,7 +2665,7 @@ void ReadPairedTabs(PairedTabsWindow binding,
           [](scoped_refptr<PendingPairedTabs> pending, PairedTabsWindow binding,
              scoped_refptr<sync::MagicanSyncRoutes> routes, bool current_set,
              bool read, std::optional<std::string> requested_set,
-             std::optional<bool> enabled, SettingsReply reply,
+             std::string type, std::optional<bool> enabled, SettingsReply reply,
              sync::HubResponse result) {
             pending->request.reset();
             auto* frame = binding.CurrentFrame(*routes);
@@ -2664,11 +2700,12 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             --Pending().normal;
-            ApplyWorkspaceTabsAction(*frame, *binding.window, *set, read,
-                                     enabled, std::move(reply));
+            ApplyVerifiedWorkspaceSyncAction(*frame, *binding.window, *set, read,
+                                             type, enabled, std::move(reply));
           },
           pending, std::move(binding), routes, current_set, read,
-          std::move(requested_set), enabled, std::move(reply)),
+          std::move(requested_set), std::move(type), enabled,
+          std::move(reply)),
       /*update_route_status=*/false, revision);
 }
 
@@ -2696,7 +2733,8 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
                       : write     ? 3u
                                   : 1u) ||
       (!current_set && (!set || set->empty())) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (write &&
+       (!type || (*type != "tabs" && *type != "passwords") || !enabled)) ||
       Pending().normal >= kMaxPendingOperations ||
       ((write || open) && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
@@ -2716,7 +2754,8 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
           base::BindOnce(&edge::ReadSelectedSettingsEngineRoute),
           base::BindOnce(&ReadPairedTabs, std::move(binding), std::move(routes),
                          current_set, read,
-                         set ? std::make_optional(*set) : std::nullopt, enabled,
+                         set ? std::make_optional(*set) : std::nullopt,
+                         type ? *type : std::string(), enabled,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError(kPairedTabsUnverified));
@@ -2812,7 +2851,8 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   if (!scope || !set || *set != "personal" ||
       (!read && !write && command != "workspaceSyncOpenTabs") ||
       args.size() != (write ? 3u : 1u) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (write &&
+       (!type || (*type != "tabs" && *type != "passwords") || !enabled)) ||
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("This sync control is unavailable in this workspace."));
@@ -2837,7 +2877,8 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
                          std::move(ticket), std::move(*scope), *active_profile),
           base::BindOnce(&FinishPersonalSyncTabs, frame.GetWeakDocumentPtr(),
                          window->GetWeakPtr(), *active_profile,
-                         sync::GetLocalSyncEndpointGeneration(), read, enabled,
+                         sync::GetLocalSyncEndpointGeneration(), read,
+                         type ? *type : std::string(), enabled,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError("Local sync status could not be checked."));
@@ -3117,7 +3158,8 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                 const bool tabs_binding_matches =
                     local_profile->tabs_binding_matches;
                 if (!tabs_binding_matches &&
-                    (open_tabs || change.FindBool("tabs").value_or(false))) {
+                    (open_tabs || change.FindBool("tabs").value_or(false) ||
+                     change.FindBool("passwords").has_value())) {
                   std::move(reply).Run(
                       SettingsUiError("This sign-in set's sync profile could "
                                       "not be verified."));
@@ -3175,15 +3217,20 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   base::ListValue supported;
                   base::ListValue enabled;
                   for (const auto& type : kWorkspaceSyncTypes) {
-                    if (type.name == "tabs" && !tabs_binding_matches) {
+                    if (!tabs_binding_matches &&
+                        (type.name == "tabs" || type.name == "passwords")) {
                       continue;
                     }
                     const bool is_history = type.name == "history";
                     if (!is_history || history.supported) {
                       supported.Append(type.name);
                     }
+                    const bool type_unlocked = type.name == "passwords"
+                                                   ? CanEnableWorkspacePasswords(
+                                                         unlocked, sync_service)
+                                                   : unlocked;
                     if (is_history ? history.enabled
-                                   : unlocked && prefs.GetBoolean(type.pref)) {
+                                   : type_unlocked && prefs.GetBoolean(type.pref)) {
                       enabled.Append(type.name);
                     }
                   }
@@ -3206,6 +3253,11 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                    profile_row.FindBool("history_into_memory")
                                        .value_or(false))
                           .Set("historyIntoMemorySupported", memory_supported));
+                  return;
+                }
+                if (const auto passwords = change.FindBool("passwords")) {
+                  SetWorkspacePasswords(profile, sync_service, unlocked,
+                                        *passwords, std::move(reply));
                   return;
                 }
                 if (const auto history_enabled = change.FindBool("history")) {
