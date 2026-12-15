@@ -136,8 +136,6 @@ class AutomationHost {
   virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
-  virtual std::optional<base::DictValue> PeerPointer(
-      const base::DictValue& params);
   virtual bool IsUserDrivingLane(const std::string& lane,
                                  std::string_view execution_id) const;
   // "<product>/<version>" for the hello reply.

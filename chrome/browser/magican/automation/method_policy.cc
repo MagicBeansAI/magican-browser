@@ -29,7 +29,6 @@ constexpr auto kBrowserLevel =
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
-        {"Magican.peerPointer", BrowserLevelAction::kPeerPointer},
         {"Magican.peerGrantReleaseAcknowledged",
          BrowserLevelAction::kPeerGrantReleaseAcknowledged},
         {"Magican.readWheelDriver", BrowserLevelAction::kReadWheelDriver},

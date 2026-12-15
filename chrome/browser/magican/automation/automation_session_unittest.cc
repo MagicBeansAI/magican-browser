@@ -2249,6 +2249,17 @@ TEST_F(MagicanAutomationSessionTest,
 }
 
 TEST_F(MagicanAutomationSessionTest,
+       RetiredPeerPointerIsDeniedOnVerifiedControl) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      kErrorMethodNotAllowed,
+      ErrorCode(Call(R"({"id":1,"method":"Magican.peerPointer","params":)"
+                     R"({"lane":"thread-1","executionId":"e1","targetId":"T1",)"
+                     R"("peer":"Remote"}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest,
        PeerGrantReleaseAcknowledgementIsAcceptedAsVerifiedControlEvent) {
   Hello("magician", "null");
   Send(R"({"method":"Magican.peerGrantReleaseAcknowledged","params":{"requestId":"123e4567-e89b-42d3-a456-426614174001","peerGrant":{"workspaceId":"workspace-1","tabId":42,"lane":"thread-1","executionId":"e1","generation":"123e4567-e89b-42d3-a456-426614174000"},"outcome":"released"}})");
