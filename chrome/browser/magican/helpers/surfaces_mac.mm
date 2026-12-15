@@ -346,7 +346,8 @@ NSArray<NSString*>* EventNames(Kind kind) {
     case Kind::kDraw:
       return @[
         @"overlay-draw-shape", @"tutor-overlay-status",
-        @"overlay-explain-deeper-request", @"overlay-explain-test-me-request",
+        @"overlay-coach-step", @"overlay-explain-deeper-request",
+        @"overlay-explain-test-me-request",
         @"overlay-replay-request", @"overlay-keep-showing-request"
       ];
     case Kind::kAssist:
@@ -742,6 +743,7 @@ void NoteAssistMenuOpen(bool open);
 - (void)stopCoachHitTimer;
 - (void)sendEvent:(NSString*)event payload:(id)payload;
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload;
+- (BOOL)acceptCoachStep:(const base::DictValue&)step;
 - (BOOL)drawBatch:(const base::DictValue&)batch;
 - (void)placeAssist:(const base::DictValue&)body
        presentation:(NSString*)presentation;
@@ -885,6 +887,7 @@ void NoteAssistMenuOpen(bool open);
   BOOL _wantsVisible;
   BOOL _disposed;
   BOOL _tutorFocus;
+  int64_t _lastCoachSequence;
   NSMutableDictionary<NSNumber*, NSString*>* _subscriptions;
   NSMutableDictionary<NSString*, id>* _latest;
   NSMutableDictionary<NSString*, id>* _shellReplies;
@@ -2761,6 +2764,83 @@ void NoteAssistMenuOpen(bool open);
   [self acceptBrowserEvent:@"app-theme-changed" payload:notification.userInfo];
 }
 
+- (BOOL)acceptCoachStep:(const base::DictValue&)step {
+  const std::optional<double> sequence = step.FindDouble("sequence");
+  if (!sequence || *sequence <= 0 || std::floor(*sequence) != *sequence ||
+      *sequence <= _lastCoachSequence) {
+    return NO;
+  }
+  _lastCoachSequence = static_cast<int64_t>(*sequence);
+  if (step.FindBool("dismiss").value_or(false)) {
+    [_latest removeObjectForKey:@"overlay-coach-step"];
+    [self sendEvent:@"overlay-coach-step" payload:NSNull.null];
+    return YES;
+  }
+  const auto bounded_text = [](const std::string* value, size_t max_bytes) {
+    return !value || (!value->empty() && value->size() <= max_bytes);
+  };
+  const std::string* lesson_id = step.FindString("lessonId");
+  const std::string* step_id = step.FindString("stepId");
+  const std::string* instruction = step.FindString("instruction");
+  const std::optional<double> step_index = step.FindDouble("stepIndex");
+  const std::optional<double> total_steps = step.FindDouble("totalSteps");
+  const std::string* revision = step.FindString("tabRevision");
+  if (!lesson_id || lesson_id->empty() || lesson_id->size() > 128 ||
+      !step_id || step_id->empty() || step_id->size() > 128 ||
+      !instruction || instruction->empty() || instruction->size() > 1600 ||
+      !bounded_text(step.FindString("title"), 512) ||
+      !bounded_text(step.FindString("whySummary"), 1600) ||
+      !revision || revision->size() > 128 ||
+      !step_index || !total_steps || *step_index < 1 || *total_steps < *step_index ||
+      *total_steps > 1000) {
+    return NO;
+  }
+  base::DictValue target;
+  if (const auto* raw_target = step.FindDict("target")) {
+    target.Set("visible", raw_target->FindBool("visible").value_or(false));
+    if (const std::string* name = raw_target->FindString("accessibleName")) {
+      if (name->size() > 512) {
+        return NO;
+      }
+      target.Set("accessibleName", *name);
+    }
+    if (const auto* rect = raw_target->FindDict("rect")) {
+      const std::optional<double> x = rect->FindDouble("x");
+      const std::optional<double> y = rect->FindDouble("y");
+      const std::optional<double> w = rect->FindDouble("width");
+      const std::optional<double> h = rect->FindDouble("height");
+      if (!x || !y || !w || !h || std::abs(*x) > 20000 || std::abs(*y) > 20000 ||
+          *w < 0 || *w > 20000 || *h < 0 || *h > 20000) {
+        return NO;
+      }
+      target.Set("rect", base::DictValue().Set("x", *x).Set("y", *y).Set("width", *w).Set("height", *h));
+    }
+  }
+  base::DictValue clean =
+      base::DictValue()
+          .Set("sequence", static_cast<double>(_lastCoachSequence))
+          .Set("lessonId", *lesson_id)
+          .Set("stepId", *step_id)
+          .Set("stepIndex", *step_index)
+          .Set("totalSteps", *total_steps)
+          .Set("instruction", *instruction)
+          .Set("target", std::move(target))
+          .Set("tabRevision", *revision);
+  if (const std::string* title = step.FindString("title")) clean.Set("title", *title);
+  if (const std::string* why = step.FindString("whySummary")) clean.Set("whySummary", *why);
+  if (const std::string* stage = step.FindString("stageId")) {
+    if (stage->size() > 128) {
+      return NO;
+    }
+    clean.Set("stageId", *stage);
+  }
+  if (const std::optional<double> gen = step.FindDouble("presentationGeneration")) {
+    clean.Set("presentationGeneration", *gen);
+  }
+  return [self acceptBrowserEvent:@"overlay-coach-step"
+                          payload:JSONValue(base::Value(std::move(clean)))];
+}
+
 - (BOOL)acceptBrowserEvent:(NSString*)event payload:(id)payload {
   if (!event || !payload || !AllowsEvent(_spec->kind, event)) {
     return NO;
@@ -3408,6 +3488,49 @@ void NoteAssistMenuOpen(bool open);
         }
         [self setTutorDepthRects:rects];
         return NSNull.null;
+      }
+      if ([command isEqualToString:@"tutor_coach_skip_step"] ||
+          [command isEqualToString:@"tutor_coach_stop_lesson"] ||
+          [command isEqualToString:@"tutor_coach_notify_show_me"]) {
+        NSString* owner = self.drawOwner;
+        NSDictionary* request =
+            base::apple::ObjCCast<NSDictionary>(args[@"request"]);
+        NSString* lesson_id = request ? base::apple::ObjCCast<NSString>(request[@"lessonId"]) : nil;
+        NSString* tab_revision = request && request[@"tabRevision"] != NSNull.null
+                                     ? base::apple::ObjCCast<NSString>(request[@"tabRevision"])
+                                     : nil;
+        if (![owner isEqualToString:@"tutor"] && ![owner isEqualToString:@"stage"]) {
+          return @{@"ok" : @NO, @"error" : @"Draw owner is not active."};
+        }
+        if (!_emitEvent || _disposed || !_committed || !_browserPresented ||
+            !_panel.visible || !args.count || !lesson_id.length ||
+            lesson_id.length > 128 ||
+            (request[@"tabRevision"] != nil && request[@"tabRevision"] != NSNull.null &&
+             (!tab_revision || tab_revision.length > 128))) {
+          return @{@"ok" : @NO, @"error" : @"Coach action is not admitted."};
+        }
+        base::DictValue fields =
+            base::DictValue()
+                .Set("lease", base::SysNSStringToUTF8(_lease))
+                .Set("owner", base::SysNSStringToUTF8(owner))
+                .Set("command", base::SysNSStringToUTF8(command))
+                .Set("lesson_id", base::SysNSStringToUTF8(lesson_id))
+                .Set("tab_revision", tab_revision ? base::SysNSStringToUTF8(tab_revision)
+                                                  : std::string());
+        NSNumber* generation = FiniteNumber(request[@"presentationGeneration"]);
+        if (generation) {
+          fields.Set("presentation_generation", generation.doubleValue);
+        }
+        if (![command isEqualToString:@"tutor_coach_stop_lesson"]) {
+          NSString* step_id = base::apple::ObjCCast<NSString>(request[@"stepId"]);
+          if (!step_id.length || step_id.length > 128) {
+            return @{@"ok" : @NO, @"error" : @"Coach step is required."};
+          }
+          fields.Set("step_id", base::SysNSStringToUTF8(step_id));
+        }
+        _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
+                        "tutor.coach.action", std::move(fields)});
+        return @{@"ok" : @YES};
       }
       if ([command isEqualToString:@"set_tutor_audio_focus"]) {
         NSNumber* active = ReadBoolean(args[@"active"]);
@@ -5594,6 +5717,15 @@ Message HandleSurfaceRequest(
       } else {
         event.Set("context_text", context);
       }
+    } else if (request.name == "desktop.coach_step") {
+      if (assist || !surface || ![surface.lease isEqualToString:base::SysUTF8ToNSString(*duty_lease)]) {
+        return Failure(request, "surface_owned");
+      }
+      const auto* step = body->FindDict("coach_step");
+      if (!step || ![surface acceptCoachStep:*step]) {
+        return Failure(request, "invalid_or_stale_coach_step");
+      }
+      return {Message::Kind::kResult, request.id, {}, base::DictValue().Set("ok", true)};
     } else if (request.name == "desktop.draw") {
       draw = NormalizeDraw(
           *body, surface.panel.screen ?: NSScreen.screens.firstObject);

@@ -1390,6 +1390,30 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                                     *id, true)));
 }
 
+bool PushDrawOverlayCoachStep(base::DictValue coach_step) {
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  if (!queue) {
+    return false;
+  }
+  base::DictValue body;
+  body.Set("coach_step", std::move(coach_step));
+  base::DictValue params;
+  params.Set("lease", queue->SurfaceLease(/*assist=*/false));
+  params.Set("body", std::move(body));
+  return queue->Push({"desktop.coach_step", std::move(params),
+                      base::TimeTicks::Now() + base::Seconds(3),
+                      base::BindOnce([](DesktopRouteReply) {})});
+#else
+  return false;
+#endif
+}
+
 bool IsDesktopHelperRoute(std::string_view method, std::string_view path) {
   return method == "POST" &&
          (path == "/host/overlay/draw" || path == "/host/overlay/status" ||

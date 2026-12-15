@@ -80,6 +80,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/android_observation/android_observation_ui.h"
 #include "chrome/browser/magican/helpers/desktop_duties.h"
+#include "chrome/browser/magican/helpers/tutor_coach_action.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/host/android_observation_route.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
@@ -812,9 +813,17 @@ void MagicanShellController::Start(Profile* profile) {
              const LessonStepTarget& step) {
             if (controller && controller->draw_tutor_) {
               controller->draw_tutor_->ClearPageLessonStep(step);
+#if BUILDFLAG(IS_MAC)
+              controller->PushCoachStepDismissalToDrawSurface();
+#endif
             }
           },
           weak_factory_.GetWeakPtr()));
+#if BUILDFLAG(IS_MAC)
+  helpers::SetTutorCoachActionHandler(base::BindRepeating(
+      &MagicanShellController::OnTutorCoachHelperAction,
+      weak_factory_.GetWeakPtr()));
+#endif
   // The notch window is declined until lane H. Geometry stays notchless
   // until a screen reader is installed. Start does not show the orb.
   orb_window_ = std::make_unique<StubNotchOrbAcquisition>();
@@ -1096,6 +1105,9 @@ void MagicanShellController::Stop() {
   orb_window_.reset();
   // The draw session holds the HUD session, so it goes first.
   SetTutorPageCoachPublisher({}, {});
+#if BUILDFLAG(IS_MAC)
+  helpers::SetTutorCoachActionHandler({});
+#endif
   if (draw_tutor_) {
     draw_tutor_->SetHudSession(nullptr);
   }
@@ -2166,6 +2178,14 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
       profile_->IsOffTheRecord() || !IsTutorCoachProducer(*producer)) {
     return false;
   }
+#if BUILDFLAG(IS_MAC)
+  if (!step.lesson_id.empty() && step.lesson_id != stopped_lesson_id_) {
+    stopped_lesson_id_.clear();
+  }
+  if (!stopped_lesson_id_.empty() && step.lesson_id == stopped_lesson_id_) {
+    return false;
+  }
+#endif
   auto* frame = producer->GetPrimaryMainFrame();
   auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
   const int previous_tab = lesson_producer_tab_;
@@ -2173,6 +2193,25 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
   lesson_producer_tab_ = tab->GetHandle().raw_value();
   lesson_producer_document_ = frame->GetWeakDocumentPtr();
   step.producer_tab = lesson_producer_tab_;
+#if BUILDFLAG(IS_MAC)
+  if (step.presentation_generation == 0) {
+    if (const auto& active = draw_tutor_->active_lesson_step()) {
+      LessonStepTarget prior = *active;
+      prior.presentation_generation = 0;
+      prior.show_me_pulse = 0;
+      if (prior == step) {
+        step.presentation_generation = active->presentation_generation;
+        step.show_me_pulse = active->show_me_pulse;
+      }
+    }
+    if (step.presentation_generation == 0) {
+      step.presentation_generation = ++coach_presentation_generation_;
+    }
+  }
+  const bool changed =
+      !draw_tutor_->active_lesson_step() ||
+      *draw_tutor_->active_lesson_step() != step;
+#endif
   if (step.target_missing && !step.target_name.empty()) {
     // The engine could not place this step's target but sent its
     // accessible name: try resolving that name in the producing tab and
@@ -2180,13 +2219,103 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
     // element matches (the same resolver the composer cue sampler uses).
     ResolveLessonTargetByName(producer, step);
   }
-  if (draw_tutor_->ShowLessonStep(std::move(step)) == DrawTutorResult::kOk) {
+  if (draw_tutor_->ShowLessonStep(step) == DrawTutorResult::kOk) {
+#if BUILDFLAG(IS_MAC)
+    if (changed) {
+      PushCoachStepToDrawSurface(*draw_tutor_->active_lesson_step());
+    }
+#endif
     return true;
   }
   lesson_producer_tab_ = previous_tab;
   lesson_producer_document_ = std::move(previous_document);
   return false;
 }
+
+#if BUILDFLAG(IS_MAC)
+void MagicanShellController::PushCoachStepToDrawSurface(
+    const LessonStepTarget& step) {
+  base::DictValue target;
+  if (!step.target_missing) {
+    target.Set("rect", base::DictValue()
+                           .Set("x", step.element_rect.x)
+                           .Set("y", step.element_rect.y)
+                           .Set("width", step.element_rect.width)
+                           .Set("height", step.element_rect.height));
+  }
+  if (!step.target_name.empty()) {
+    target.Set("accessibleName", step.target_name);
+  }
+  target.Set("visible", !step.target_missing);
+  base::DictValue payload =
+      base::DictValue()
+          .Set("sequence", static_cast<double>(++coach_step_sequence_))
+          .Set("lessonId", step.lesson_id)
+          .Set("stepId", step.step_id)
+          .Set("stepIndex", static_cast<double>(step.step_index))
+          .Set("totalSteps", static_cast<double>(step.step_count))
+          .Set("instruction", step.instruction)
+          .Set("target", std::move(target))
+          .Set("tabRevision", step.tab_revision)
+          .Set("presentationGeneration",
+               static_cast<double>(step.presentation_generation));
+  if (!step.stage_id.empty()) {
+    payload.Set("stageId", step.stage_id);
+  }
+  if (!step.title.empty()) {
+    payload.Set("title", step.title);
+  }
+  if (!step.why.empty()) {
+    payload.Set("whySummary", step.why);
+  }
+  helpers::PushDrawOverlayCoachStep(std::move(payload));
+}
+
+void MagicanShellController::PushCoachStepDismissalToDrawSurface() {
+  helpers::PushDrawOverlayCoachStep(
+      base::DictValue()
+          .Set("sequence", static_cast<double>(++coach_step_sequence_))
+          .Set("dismiss", true));
+}
+
+void MagicanShellController::OnTutorCoachHelperAction(
+    const base::DictValue& payload) {
+  if (!draw_tutor_ || !draw_tutor_->active_lesson_step() ||
+      !lesson_producer_document_.AsRenderFrameHostIfValid()) {
+    return;
+  }
+  const auto& active = *draw_tutor_->active_lesson_step();
+  const std::string* lesson_id = payload.FindString("lesson_id");
+  const std::string* tab_revision = payload.FindString("tab_revision");
+  const std::string* command = payload.FindString("command");
+  if (!lesson_id || !tab_revision || !command ||
+      *lesson_id != active.lesson_id || *tab_revision != active.tab_revision) {
+    return;
+  }
+  // Stop carries only the lesson and tab revision (no step ID), and settles
+  // through the renderer's scoped engine stop path.
+  if (*command == "tutor_coach_stop_lesson") {
+    stopped_lesson_id_ = active.lesson_id;
+    if (draw_tutor_->DismissOverlayLesson() == DrawTutorResult::kOk) {
+      PushCoachStepDismissalToDrawSurface();
+    }
+    return;
+  }
+  const std::string* step_id = payload.FindString("step_id");
+  if (!step_id || *step_id != active.step_id) {
+    return;
+  }
+  if (*command == "tutor_coach_notify_show_me") {
+    if (draw_tutor_->ShowMe() == DrawTutorResult::kOk) {
+      PushCoachStepToDrawSurface(*draw_tutor_->active_lesson_step());
+    }
+  } else if (*command == "tutor_coach_skip_step") {
+    if (draw_tutor_->DismissOverlayLesson() == DrawTutorResult::kOk) {
+      PushCoachStepDismissalToDrawSurface();
+    }
+  }
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 void MagicanShellController::ResolveLessonTargetByName(
     content::WebContents* producer,
@@ -2232,7 +2361,11 @@ void MagicanShellController::OnLessonTargetResolved(
   resolved.cursor_x = rect->x + rect->width / 2;
   resolved.cursor_y = rect->y + rect->height / 2;
   resolved.target_missing = false;
-  draw_tutor_->ShowLessonStep(std::move(resolved));
+  if (draw_tutor_->ShowLessonStep(resolved) == DrawTutorResult::kOk) {
+#if BUILDFLAG(IS_MAC)
+    PushCoachStepToDrawSurface(*draw_tutor_->active_lesson_step());
+#endif
+  }
 }
 
 void MagicanShellController::SyncLessonTapeScope(

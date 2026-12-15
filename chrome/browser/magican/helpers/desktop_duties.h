@@ -31,6 +31,11 @@ bool IsDesktopHelperRoute(std::string_view method, std::string_view path);
 // For the authenticated host gateway, after its per-route checkpoint gate.
 // Callbacks run on the helper supervisor worker. False means the gateway
 // retains the route, or should return unavailable if ownership is committed.
+// Browser-only push of a validated `overlay-coach-step` payload (or a null
+// dismissal) to the signed draw-overlay surface (AU1.language.DL40). Never
+// traverses the shared host-gateway route. macOS only; false elsewhere.
+bool PushDrawOverlayCoachStep(base::DictValue coach_step);
+
 bool DispatchDesktopHelperRoute(std::string_view method,
                                 std::string_view path,
                                 base::DictValue body,
