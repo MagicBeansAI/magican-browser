@@ -47,6 +47,13 @@ using FloorDraftResolver =
                                  base::OnceCallback<void(bool)>)>;
 void SetFloorDraftResolver(FloorDraftResolver resolver);
 
+// Unlike the gesture-gated draft above, this asks the floor to read the
+// admitted document's committed link. The renderer supplies no words.
+using FloorLinkDraftResolver =
+    base::RepeatingCallback<void(content::RenderFrameHost&,
+                                 base::OnceCallback<void(bool)>)>;
+void SetFloorLinkDraftResolver(FloorLinkDraftResolver resolver);
+
 using RunBarFocusResolver =
     base::RepeatingCallback<void(content::RenderFrameHost&,
                                  chrome::mojom::RunBarMode,
