@@ -718,4 +718,40 @@ TEST(EverydayMagicSelectionResultTest, ProjectsOneVerifiedSavedConnection) {
   EXPECT_FALSE(hidden->offer->connection_extra);
 }
 
+TEST(EverydayMagicSelectionResultTest,
+     KeepsOnlyCompletePublicChipMeasurements) {
+  constexpr std::string_view kOffer = R"({
+    "offer": {
+      "id":"o_3","moment_id":"m_7","family":"deeper","line":"The clamp fits",
+      "placement":"chip","render":"card","scores":{},
+      "source_measurements":{
+        "selection_sha256":"012345678901234567890123456789012345678901234567890123456789abcd",
+        "tab_generation":4,
+        "selected":{"source_id":"spec_1","label":"Product specifications","value":"5 cm"},
+        "saved":{"source_id":"memory:desk","label":"Saved desk edge","value":"3.5 cm"}
+      }
+    }
+  })";
+  const auto result = ParseSelectionResult("offer", kOffer);
+  ASSERT_TRUE(result && result->offer && result->offer->measurements);
+  const auto& proof = *result->offer->measurements;
+  EXPECT_EQ(proof.generation, 4);
+  EXPECT_EQ(proof.selected.value, "5 cm");
+  EXPECT_EQ(proof.saved.value, "3.5 cm");
+
+  std::string private_offer(kOffer);
+  private_offer.insert(private_offer.find("\"source_measurements\""),
+                       "\"sensitive\":true,");
+  const auto private_result = ParseSelectionResult("offer", private_offer);
+  ASSERT_TRUE(private_result && private_result->offer);
+  EXPECT_FALSE(private_result->offer->measurements);
+
+  std::string reuse(kOffer);
+  reuse.replace(reuse.find("memory:desk"),
+                std::string_view("memory:desk").size(), "spec_1");
+  const auto reused_result = ParseSelectionResult("offer", reuse);
+  ASSERT_TRUE(reused_result && reused_result->offer);
+  EXPECT_FALSE(reused_result->offer->measurements);
+}
+
 }  // namespace magican::em
