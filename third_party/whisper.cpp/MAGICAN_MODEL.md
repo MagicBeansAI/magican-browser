@@ -1,0 +1,19 @@
+# AU2.voice.38 model pin
+
+- Model: `ggml-base.en.bin` (English base model)
+- Publisher/repository: `ggerganov/whisper.cpp`
+- Immutable public revision: `fb5ed9369c26eaf08392504d8446da431e0fffb9`
+- URL: `https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.en.bin`
+- Upstream reported file size: 148 MB
+- SHA-256: `a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002`
+- Downloader ceiling selected for the owner's ~150 MB artifact: 160 MiB
+
+The hash and size are published on the Hugging Face file page for this exact
+revision. The model is not vendored or checked in. A downloader must use HTTPS,
+reject credentials and redirects away from the pinned host, enforce the byte
+ceiling while streaming, verify SHA-256 before install, and atomically replace
+the per-device file. No credentials are required.
+
+This manifest does not claim that the model or runtime is wired into the
+browser. The native `window.magicanHost.whisperModel` bridge remains to be
+implemented and the runtime still needs a reviewed Chromium GN integration.

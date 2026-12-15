@@ -1,0 +1,10 @@
+Name: whisper.cpp
+Short Name: whisper.cpp
+URL: https://github.com/ggml-org/whisper.cpp
+Version: v1.9.6 (96ec4d9823e9d0211944172da35f9f29134af990)
+License: MIT
+License File: LICENSE
+Description:
+C/C++ Whisper inference runtime and GGML tensor backend.
+
+The checked-in upstream sources were exported from the signed v1.9.6 release tag. Build outputs, example programs, bindings, tests, and bundled model files are excluded. No upstream source modifications have been made. Chromium GN integration and a caller are not included in this source-only vendor slice; do not ship or link it until those are reviewed.
