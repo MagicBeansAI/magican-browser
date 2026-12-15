@@ -3810,6 +3810,298 @@ std::optional<PersonalSpendGrant> ReadPersonalSpendGrant(Profile& profile) {
                             settings::EngineRouteRevision()};
 }
 
+struct PairedApprovalAuthority {
+  base::WeakPtr<BrowserWindowInterface> window;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::optional<PersonalSpendGrant> personal;
+  GURL engine;
+  uint64_t endpoint_generation;
+
+  bool Matches(const PairedApprovalAuthority& other) const {
+    return window && window.get() == other.window.get() &&
+           engine == other.engine &&
+           endpoint_generation == other.endpoint_generation &&
+           session == other.session &&
+           (session
+                ? session->current()
+                : personal && other.personal && personal->ticket.current() &&
+                      personal->scope == other.personal->scope &&
+                      personal->tag == other.personal->tag &&
+                      personal->route_revision ==
+                          other.personal->route_revision);
+  }
+};
+
+std::optional<PairedApprovalAuthority> PairedApprovalOwner(
+    content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      !IsLocalSettingsUrl(url) || url.path() != "/sync" || url.has_ref() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return std::nullopt;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window =
+      collection ? collection->FindBrowserWithTab(contents) : nullptr;
+  auto endpoint = sync::GetLocalSyncEndpoint();
+  if (!window || !window->GetTabStripModel() || !window->IsActive() ||
+      window->IsDeleteScheduled() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      window->GetTabStripModel()->GetActiveWebContents() != contents ||
+      contents->GetController().GetPendingEntry() ||
+      window->GetProfile()->ShutdownStarted() ||
+      window->GetProfile()->IsEnterpriseIsolatedModeProfile() || !endpoint) {
+    return std::nullopt;
+  }
+  const bool bound = startup::RequiresWorkspaceWindowSession(*window);
+  auto session = bound ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto personal =
+      bound ? std::nullopt : ReadPersonalSpendGrant(*window->GetProfile());
+  if ((!session && !personal) ||
+      (session && (!session->current() ||
+                   !url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(session->roster().engine)))) {
+    return std::nullopt;
+  }
+  return PairedApprovalAuthority{
+      window->GetWeakPtr(), std::move(session), std::move(personal),
+      std::move(endpoint->origin), sync::GetLocalSyncEndpointGeneration()};
+}
+
+class PairedApprovalDocument
+    : public content::DocumentUserData<PairedApprovalDocument> {
+ public:
+  ~PairedApprovalDocument() override = default;
+
+  bool in_flight = false;
+  std::optional<PairedApprovalAuthority> listed_authority;
+  std::unique_ptr<WorkspaceMutationSourceTab> listed_source;
+  base::DictValue listed;
+  base::TimeTicks listed_until;
+
+ private:
+  friend class content::DocumentUserData<PairedApprovalDocument>;
+  explicit PairedApprovalDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(PairedApprovalDocument);
+
+std::optional<base::DictValue> ReadPairedApprovalRows(
+    const base::ListValue& rows) {
+  if (rows.size() > 256) {
+    return std::nullopt;
+  }
+  base::DictValue indexed;
+  for (const auto& item : rows) {
+    const auto* row = item.GetIfDict();
+    const auto* id = row ? row->FindString("request_id") : nullptr;
+    const auto* code = row ? row->FindString("comparison_code") : nullptr;
+    const auto* device = row ? row->FindString("device_label") : nullptr;
+    const auto* workspace = row ? row->FindString("workspace_label") : nullptr;
+    const auto* state = row ? row->FindString("state") : nullptr;
+    if (!id || !base::Uuid::ParseLowercase(*id).is_valid() ||
+        indexed.contains(*id) || !code ||
+        *code != base::ToUpperASCII(std::string_view(*id).substr(0, 8)) ||
+        !device || device->size() > 256 || !workspace ||
+        workspace->size() > 1024 || !state ||
+        (*state != "pending" && *state != "approved" && *state != "denied" &&
+         *state != "revoked")) {
+      return std::nullopt;
+    }
+    indexed.Set(*id, base::DictValue()
+                         .Set("requestId", *id)
+                         .Set("comparisonCode", *code)
+                         .Set("deviceLabel", *device)
+                         .Set("workspaceLabel", *workspace)
+                         .Set("state", *state));
+  }
+  return indexed;
+}
+
+std::optional<base::DictValue> FetchPairedApproval(
+    const PairedApprovalAuthority& authority,
+    const startup::CustodyLiveness& source,
+    const startup::CustodyLiveness& endpoint_live,
+    std::string_view id,
+    std::string_view decision) {
+  const auto live = [&] {
+    return source.data.load() && endpoint_live.data.load();
+  };
+  if (!live()) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (authority.session) {
+    reply = authority.session->RequestPairedProductApproval(id, decision, live);
+  } else if (authority.personal) {
+    const auto& personal = *authority.personal;
+    reply = startup::RequestPersonalPairedProductApproval(
+        personal.owner, personal.ticket, personal.scope, personal.tag,
+        personal.route_revision, authority.engine, id, decision, live);
+  }
+  if (!live() || !reply || reply->status != 200 ||
+      reply->body.size() > 512 * 1024) {
+    return std::nullopt;
+  }
+  auto parsed = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  if (id.empty()) {
+    const auto* rows = parsed->FindList("requests");
+    return rows ? ReadPairedApprovalRows(*rows) : std::nullopt;
+  }
+  const auto* returned_id = parsed->FindString("request_id");
+  const auto* code = parsed->FindString("comparison_code");
+  const auto* state = parsed->FindString("state");
+  const auto expected = decision == "approve" ? "approved"
+                        : decision == "deny"  ? "denied"
+                                              : "revoked";
+  if (!returned_id || *returned_id != id || !code ||
+      *code != base::ToUpperASCII(id.substr(0, 8)) || !state ||
+      *state != expected) {
+    return std::nullopt;
+  }
+  return base::DictValue().Set("state", *state);
+}
+
+void RunPairedOwnerApproval(content::RenderFrameHost& frame,
+                            bool decide,
+                            const base::DictValue& args,
+                            SettingsReply reply) {
+  auto authority = PairedApprovalOwner(frame);
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (!authority || !tab || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(
+        SettingsUiError("Open Sync on the Mac that serves this Workspace."));
+    return;
+  }
+  auto* page = PairedApprovalDocument::GetOrCreateForCurrentDocument(&frame);
+  if (page->in_flight) {
+    std::move(reply).Run(
+        SettingsUiError("A request is already being checked."));
+    return;
+  }
+  std::string id;
+  std::string decision;
+  if (decide) {
+    const auto* picked = args.FindString("requestId");
+    const auto* action = args.FindString("decision");
+    const auto* typed = args.FindString("comparisonCode");
+    const auto* row = picked ? page->listed.FindDict(*picked) : nullptr;
+    const auto* state = row ? row->FindString("state") : nullptr;
+    const auto* expected = row ? row->FindString("comparisonCode") : nullptr;
+    const bool pending = state && *state == "pending";
+    const bool approval = action && *action == "approve";
+    const bool permitted =
+        action && expected &&
+        ((approval && pending && typed && *typed == *expected) ||
+         (*action == "deny" && pending && !typed) ||
+         (*action == "revoke" && state && *state == "approved" && !typed));
+    if (!picked || !permitted || args.size() != (approval ? 3u : 2u) ||
+        !page->listed_authority ||
+        !page->listed_authority->Matches(*authority) ||
+        page->listed_until <= base::TimeTicks::Now() ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(
+          SettingsUiError("Refresh requests and review the comparison code."));
+      return;
+    }
+    id = *picked;
+    decision = *action;
+  } else if (!args.empty()) {
+    std::move(reply).Run(SettingsUiError("Invalid approval request."));
+    return;
+  }
+
+  page->listed.clear();
+  page->listed_authority.reset();
+  page->listed_source.reset();
+  page->in_flight = true;
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
+  if (authority->personal) {
+    source->WatchPersonalProfile(*authority->window->GetProfile());
+  }
+  auto source_live = source->live;
+  auto endpoint_live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  auto endpoint_change = sync::AddLocalSyncEndpointObserver(base::BindRepeating(
+      [](scoped_refptr<startup::CustodyLiveness> live) {
+        live->data.store(false);
+      },
+      endpoint_live));
+  ++Pending().normal;
+  auto [finish, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto request = base::BindOnce(
+      [](PairedApprovalAuthority authority,
+         scoped_refptr<startup::CustodyLiveness> source_live,
+         scoped_refptr<startup::CustodyLiveness> endpoint_live, std::string id,
+         std::string decision) {
+        return FetchPairedApproval(authority, *source_live, *endpoint_live, id,
+                                   decision);
+      },
+      *authority, std::move(source_live), endpoint_live, std::move(id),
+      std::move(decision));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          std::move(request),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 PairedApprovalAuthority admitted,
+                 std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 base::CallbackListSubscription endpoint_change,
+                 scoped_refptr<startup::CustodyLiveness> endpoint_live,
+                 bool decide, SettingsReply reply,
+                 std::optional<base::DictValue> result) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* page =
+                    frame ? PairedApprovalDocument::GetForCurrentDocument(frame)
+                          : nullptr;
+                if (page) {
+                  page->in_flight = false;
+                }
+                auto authority =
+                    page ? PairedApprovalOwner(*frame) : std::nullopt;
+                if (!result || !authority || !admitted.Matches(*authority) ||
+                    !source->live->data.load() || !endpoint_live->data.load()) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Request status is unavailable. "
+                                         "Refresh before making a decision."));
+                  return;
+                }
+                if (decide) {
+                  result->Set("ok", true);
+                  Finish(false, std::move(reply), std::move(*result));
+                  return;
+                }
+                base::ListValue rows;
+                for (const auto item : *result) {
+                  rows.Append(item.second.Clone());
+                }
+                page->listed = std::move(*result);
+                page->listed_authority = std::move(authority);
+                page->listed_source = std::move(source);
+                page->listed_until = base::TimeTicks::Now() + base::Minutes(2);
+                Finish(false, std::move(reply),
+                       base::DictValue()
+                           .Set("ok", true)
+                           .Set("requests", std::move(rows)));
+              },
+              frame.GetWeakDocumentPtr(), std::move(*authority),
+              std::move(source), std::move(endpoint_change),
+              std::move(endpoint_live), decide, std::move(finish)))) {
+    page->in_flight = false;
+    Finish(false, std::move(unavailable),
+           SettingsUiError("Request status is unavailable."));
+  }
+}
+
 void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
                            const base::DictValue& args,
                            SettingsReply reply) {
@@ -4827,6 +5119,12 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "pairedOwnerApprovalList" ||
+      name == "pairedOwnerApprovalDecide") {
+    RunPairedOwnerApproval(frame, name == "pairedOwnerApprovalDecide", args,
+                           std::move(reply));
+    return;
+  }
   if (name == "confirmWorkspaceSpend") {
     ConfirmWorkspaceSpend(frame, args, std::move(reply));
     return;

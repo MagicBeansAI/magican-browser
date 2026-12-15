@@ -675,3 +675,138 @@ if (location.pathname === '/sync') {
 }
 
 void refreshSync();
+
+
+function mountPairedOwnerApproval() {
+  const card = document.querySelector('#paired-owner-approval');
+  const refresh = document.querySelector('#paired-owner-refresh');
+  const status = document.querySelector('#paired-owner-status');
+  const list = document.querySelector('#paired-owner-requests');
+  if (!card || !refresh || !status || !list) {
+    return;
+  }
+  card.hidden = false;
+  let busy = false;
+  let visibleEpoch = 0;
+
+  function addAction(parent, text, type = 'button') {
+    const button = document.createElement('button');
+    button.type = type;
+    button.textContent = text;
+    parent.append(button);
+    return button;
+  }
+
+  async function update(decision) {
+    if (busy || document.visibilityState !== 'visible') {
+      return;
+    }
+    const epoch = visibleEpoch;
+    const sameView = () => epoch === visibleEpoch &&
+        document.visibilityState === 'visible';
+    busy = true;
+    refresh.disabled = true;
+    list.replaceChildren();
+    status.textContent = decision ? 'Checking your decision…' : 'Checking requests…';
+    try {
+      let notice = '';
+      if (decision) {
+        const receipt = await magicanHost.pairedOwnerApprovalDecide(decision);
+        if (!sameView()) {
+          return;
+        }
+        notice = receipt.ok ? 'Decision recorded. ' :
+                              'Decision could not be confirmed. ';
+      }
+      const reply = await magicanHost.pairedOwnerApprovalList();
+      if (!sameView()) {
+        return;
+      }
+      if (!reply.ok || !Array.isArray(reply.requests)) {
+        status.textContent = notice + (reply.error || 'Requests are unavailable.');
+        return;
+      }
+      const rows = [...reply.requests].sort(
+          (a, b) => Number(b.state === 'pending') - Number(a.state === 'pending'));
+      for (const row of rows) {
+        list.append(renderRequest(row));
+      }
+      status.textContent = notice + (rows.length ? '' : 'No window requests.');
+    } catch {
+      if (sameView()) {
+        status.textContent = 'Requests are unavailable. Refresh to try again.';
+      }
+    } finally {
+      busy = false;
+      refresh.disabled = false;
+    }
+  }
+
+  function renderRequest(row) {
+    const item = document.createElement('li');
+    const description = document.createElement('p');
+    const device = document.createElement('bdi');
+    const workspace = document.createElement('bdi');
+    device.textContent = row.deviceLabel || 'Paired Mac';
+    workspace.textContent = row.workspaceLabel || 'Workspace';
+    description.append(device, ' · ', workspace);
+    const comparison = document.createElement('p');
+    const code = document.createElement('code');
+    code.textContent = row.comparisonCode;
+    comparison.append('Comparison code ', code);
+    item.append(description, comparison);
+
+    const send = (decision, comparisonCode) => {
+      void update({
+        requestId: row.requestId,
+        decision,
+        ...(comparisonCode === undefined ? {} : {comparisonCode}),
+      });
+    };
+
+    if (row.state === 'pending') {
+      const form = document.createElement('form');
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      input.autocomplete = 'off';
+      input.maxLength = 8;
+      input.spellcheck = false;
+      label.append('Enter the code from the other Mac ', input);
+      form.append(label);
+      const approve = addAction(form, 'Approve window', 'submit');
+      approve.disabled = true;
+      const matches = () => input.value.trim().toUpperCase() === row.comparisonCode;
+      input.addEventListener('input', () => {
+        approve.disabled = !matches();
+      });
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (matches()) {
+          send('approve', input.value.trim().toUpperCase());
+        }
+      });
+      addAction(form, 'Decline').addEventListener('click', () => send('deny'));
+      item.append(form);
+    } else if (row.state === 'approved') {
+      addAction(item, 'Revoke window access').addEventListener(
+          'click', () => send('revoke'));
+    } else {
+      item.append(row.state === 'denied' ? 'Declined' : 'Revoked');
+    }
+    return item;
+  }
+
+  refresh.addEventListener('click', () => void update());
+  document.addEventListener('visibilitychange', () => {
+    visibleEpoch += 1;
+    if (document.visibilityState !== 'visible') {
+      list.replaceChildren();
+      status.textContent = 'Refresh requests to review current access.';
+    }
+  });
+  void update();
+}
+
+if (location.pathname === '/sync') {
+  mountPairedOwnerApproval();
+}

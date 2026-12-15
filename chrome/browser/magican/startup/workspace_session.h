@@ -292,6 +292,19 @@ MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     base::FunctionRef<bool()> document_current,
     ConfirmMacPaymentReview confirm_review);
 
+// The Personal serving-owner approval reads an exact native login. Decision
+// parameters have already passed the native Sync document's comparison gate.
+std::optional<credential::InboundHttp> RequestPersonalPairedProductApproval(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    const GURL& engine,
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> document_current);
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:
@@ -308,6 +321,12 @@ class WorkspaceWindowSession
   std::optional<credential::InboundHttp> Request(std::string_view method,
                                                  std::string_view path,
                                                  std::string body) const;
+
+  // Fixed serving-owner routes with a fresh check of the bound Workspace.
+  std::optional<credential::InboundHttp> RequestPairedProductApproval(
+      std::string_view request_id,
+      std::string_view decision,
+      base::FunctionRef<bool()> document_current) const;
 
   // Worker-only, after an explicit click in the same verified workspace
   // document. Only the signed local engine sends the terms and challenge.

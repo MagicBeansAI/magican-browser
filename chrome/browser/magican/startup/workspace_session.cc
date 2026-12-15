@@ -754,6 +754,93 @@ bool WorkspaceWindowSession::current() const {
          session_.expiry() > base::Time::Now();
 }
 
+namespace {
+
+std::optional<credential::InboundHttp> SendPairedProductApproval(
+    const CustodySession& login,
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> current) {
+  constexpr std::string_view kRequests =
+      "/api/magician/v2/settings/paired-product/requests";
+  const bool read = request_id.empty() && decision.empty();
+  if ((!read && (!base::Uuid::ParseLowercase(request_id).is_valid() ||
+                 (decision != "approve" && decision != "deny" &&
+                  decision != "revoke"))) ||
+      !current()) {
+    return std::nullopt;
+  }
+  auto body =
+      read ? std::make_optional(std::string())
+           : base::WriteJson(base::DictValue().Set("decision", decision));
+  if (!body) {
+    return std::nullopt;
+  }
+  const auto target =
+      login.engine().Resolve(read ? std::string(kRequests)
+                                  : base::StrCat({kRequests, "/", request_id}));
+  auto reply = Send(login, read ? "GET" : "POST", target, std::move(*body));
+  return current() ? std::move(reply) : std::nullopt;
+}
+
+}  // namespace
+
+std::optional<credential::InboundHttp> RequestPersonalPairedProductApproval(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    const GURL& engine,
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> document_current) {
+  const auto current = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return ticket.current() && document_current() && route &&
+           route->revision == route_revision && route->url == engine;
+  };
+  if (scope.workspace != "default" ||
+      !chrome::IsDevLoopbackMagicanUrl(engine) || !current()) {
+    return std::nullopt;
+  }
+  const auto login = ReadCustody(owner, engine);
+  if (!login) {
+    return std::nullopt;
+  }
+  const auto actual_tag = crypto::hash::Sha256(login->bearer());
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!crypto::SecureMemEqual(base::as_byte_span(actual_tag),
+                              base::as_byte_span(tag)) ||
+      VerifyCustodySession(*login, *transport) != scope) {
+    return std::nullopt;
+  }
+  return SendPairedProductApproval(*login, request_id, decision, current);
+}
+
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestPairedProductApproval(
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> document_current) const {
+  const auto live = [&] {
+    return document_current() && current() && IsWorkspaceRosterCurrent(roster_);
+  };
+  if (!live() || !chrome::IsDevLoopbackMagicanUrl(session_.engine())) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!VerifyCustodyWorkspaceBinding(
+          session_, *transport,
+          Scope{roster_.login_scope.principal, workspace_.id},
+          workspace_.sign_in_set, workspace_.generation)) {
+    return std::nullopt;
+  }
+  return SendPairedProductApproval(session_, request_id, decision, live);
+}
+
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
     std::string_view method,
     std::string_view path,
