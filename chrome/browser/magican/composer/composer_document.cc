@@ -4201,6 +4201,7 @@ void ComposerDocument::BeginFloorConversationInternal(
   }
   constexpr auto kReplyWindow = base::Seconds(5);
   PublishState();
+  active_ask_across_group_.reset();
   pending_feed_.emplace(PendingFeedConversation{
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
