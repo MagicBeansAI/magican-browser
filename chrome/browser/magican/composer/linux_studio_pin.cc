@@ -26,6 +26,7 @@
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
@@ -82,12 +83,17 @@ class LinuxStudioPin : public content::WebContentsUserData<LinuxStudioPin> {
   bool Matches(const startup::Scope& scope,
                uint64_t route_revision,
                std::string_view project) const {
-    return scope_ == scope && route_revision_ == route_revision &&
-           project_ == project;
+    return admission_ && scope_ == scope &&
+           admission_->route_revision == route_revision && project_ == project;
+  }
+
+  bool MatchesWorkspace(const base::UnguessableToken& workspace,
+                        std::string_view project) const {
+    return workspace_key_ == workspace && project_ == project;
   }
 
   const startup::Scope& scope() const { return scope_; }
-  const LinuxStudioAdmission& admission() const { return admission_; }
+  const LinuxStudioAdmission& admission() const { return *admission_; }
   void SetAdmission(const LinuxStudioAdmission& admission) {
     admission_ = admission;
   }
@@ -100,13 +106,18 @@ class LinuxStudioPin : public content::WebContentsUserData<LinuxStudioPin> {
                  std::string project)
       : WebContentsUserData(*tab),
         scope_(std::move(scope)),
-        route_revision_(admission.route_revision),
         admission_(admission),
+        project_(std::move(project)) {}
+  LinuxStudioPin(content::WebContents* tab,
+                 base::UnguessableToken workspace_key,
+                 std::string project)
+      : WebContentsUserData(*tab),
+        workspace_key_(workspace_key),
         project_(std::move(project)) {}
 
   const startup::Scope scope_;
-  const uint64_t route_revision_;
-  LinuxStudioAdmission admission_;
+  std::optional<LinuxStudioAdmission> admission_;
+  const std::optional<base::UnguessableToken> workspace_key_;
   const std::string project_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
@@ -439,6 +450,71 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
   tabs->ActivateTabAt(index);
   owner_ref->GetWindow()->Show();
   owner_ref->GetWindow()->Activate();
+  return true;
+}
+
+bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
+                                 const base::UnguessableToken& workspace_key,
+                                 std::string_view project,
+                                 std::string_view task) {
+  const auto current = [&] {
+    return startup::LinuxWorkspaceWindowSession::CurrentKey(source) ==
+           workspace_key;
+  };
+  if (!current() || !source.IsActive() || source.IsDeleteScheduled() ||
+      source.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !source.GetTabStripModel() || !source.GetWindow() ||
+      !IsLinuxStudioSelector(project) ||
+      (!task.empty() && !IsLinuxStudioSelector(task))) {
+    return false;
+  }
+
+  // Reuse only a pin in the invoking window under the same child binding.
+  auto* tabs = source.GetTabStripModel();
+  const GURL destination = StudioUrl(project, task, /*show_preview=*/false);
+  base::WeakPtr<content::WebContents> target;
+  for (int index = 0; index < tabs->count(); ++index) {
+    auto* contents = tabs->GetWebContentsAt(index);
+    const auto* pin = LinuxStudioPin::FromWebContents(contents);
+    if (pin && pin->MatchesWorkspace(workspace_key, project)) {
+      target = contents->GetWeakPtr();
+      break;
+    }
+  }
+
+  auto owner = source.GetWeakPtr();
+  if (!target) {
+    auto* created = chrome::AddSelectedTabWithURL(
+        &source, destination, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+    if (!owner || !created) {
+      return false;
+    }
+    target = created->GetWeakPtr();
+    LinuxStudioPin::CreateForWebContents(created, workspace_key,
+                                         std::string(project));
+  } else {
+    auto& controller = target->GetController();
+    const auto* pending = controller.GetPendingEntry();
+    if (pending && !IsStudioProject(pending->GetURL(), project)) {
+      return false;
+    }
+    const GURL visible =
+        pending ? pending->GetURL() : target->GetLastCommittedURL();
+    if ((!IsStudioProject(visible, project) || !task.empty()) &&
+        visible != destination) {
+      content::NavigationController::LoadURLParams params(destination);
+      params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+      controller.LoadURLWithParams(params);
+    }
+  }
+  if (!owner || !target || !current()) {
+    return false;
+  }
+  const int index = tabs->GetIndexOfWebContents(target.get());
+  if (index == TabStripModel::kNoTab) {
+    return false;
+  }
+  tabs->ActivateTabAt(tabs->SetTabPinned(index, true));
   return true;
 }
 
