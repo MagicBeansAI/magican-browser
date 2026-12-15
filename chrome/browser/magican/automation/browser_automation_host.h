@@ -280,6 +280,12 @@ class BrowserAutomationHost : public AutomationHost,
       std::string_view lesson_id,
       std::string_view tab_revision,
       std::string_view scope_key) override;
+  std::optional<TabTarget> BindTapeBranchSource(const std::string& lane,
+                                                int window_id,
+                                                int tab_id) override;
+  std::string MintTapeBranchGrant(
+      base::DictValue source,
+      base::RepeatingCallback<bool()> still_current);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
   base::ScopedClosureRunner BindOriginalLessonExecution(
@@ -351,6 +357,8 @@ class BrowserAutomationHost : public AutomationHost,
     std::optional<tab_groups::TabGroupId> group;
     // `in_window`: the group sits in the owner's own window.
     bool in_owner_window = false;
+    // A source-bound Branch must stop opening tabs if this window closes.
+    bool source_window_required = false;
   };
 
   // The lane's surface window if it is still open; forgets a surface whose

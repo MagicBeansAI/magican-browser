@@ -256,6 +256,9 @@ class AutomationHost {
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply);
 
+  virtual std::optional<TabTarget> BindTapeBranchSource(const std::string& lane,
+                                                        int window_id,
+                                                        int tab_id);
   virtual std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
       std::string_view stage_id,
       std::string_view lesson_id,
@@ -424,6 +427,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
 
   // The grant belongs to this exact verified control connection. The
   // native producer owns the live document and final admission check.
+  bool CanContinueTapeBranch() const;
+  std::string MintTapeBranchGrant(
+      base::DictValue source,
+      base::RepeatingCallback<bool()> still_current);
   bool CanRunOriginalLessonStep() const;
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
@@ -518,6 +525,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  void CheckOrBindTapeBranch(int id, const base::DictValue& params, bool bind);
   void ReadOriginalLessonExecution(int id, const base::DictValue& params);
   void RunOriginalLessonStep(int id, const base::DictValue& params);
   // Gap 5: on a control connection, whether `action` with `params` may run.
@@ -780,6 +788,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     OriginalLessonDispatch dispatch;
   };
   std::optional<OriginalLessonGrant> original_lesson_grant_;
+  struct TapeBranchGrant {
+    base::DictValue source;
+    base::TimeTicks expires;
+    base::RepeatingCallback<bool()> still_current;
+  };
+  std::vector<TapeBranchGrant> tape_branch_grants_;
   // Capture IDs actually sent with receipt opt-in on this connection.
   std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1
