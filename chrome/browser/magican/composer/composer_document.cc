@@ -150,6 +150,7 @@
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_tape.h"
 #include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #endif
 
@@ -1007,6 +1008,18 @@ class ComposerDocument final
                             BranchTapeFromWindowCallback reply) override;
   void ReadLinuxWorkspaceTape(const std::string& tab_revision,
                               ReadLinuxWorkspaceTapeCallback reply) override;
+  void ReadLinuxWorkspaceTapePage(
+      const std::string& tab_revision,
+      const std::string& execution_id,
+      const std::string& before_cursor_json,
+      ReadLinuxWorkspaceTapePageCallback reply) override;
+  void ReadLinuxWorkspaceTapeFrame(
+      const std::string& tab_revision,
+      const std::string& execution_id,
+      const std::string& observation_id,
+      const std::string& frame_execution_id,
+      ReadLinuxWorkspaceTapeFrameCallback reply) override;
+  void ResetTapeRun();
   std::string CurrentTapeExecution(const std::string& tab_revision,
                                    bool use_linux_workspace = false);
 #if BUILDFLAG(IS_LINUX)
@@ -1014,6 +1027,7 @@ class ComposerDocument final
       std::string tab_revision,
       std::string execution,
       base::UnguessableToken workspace_key,
+      uint64_t route_revision,
       ReadLinuxWorkspaceTapeCallback reply,
       std::optional<credential::InboundHttp> response);
 #endif
@@ -1581,7 +1595,45 @@ class ComposerDocument final
   bool tape_branch_pending_ = false;
 #endif
 #if BUILDFLAG(IS_LINUX)
+  struct LinuxTapeSource {
+    LinuxTapeSource(base::WeakPtr<BrowserWindowInterface> window,
+                    std::string revision,
+                    base::UnguessableToken key,
+                    uint64_t route_revision,
+                    std::string lane,
+                    std::string task,
+                    std::string execution)
+        : window(std::move(window)),
+          revision(std::move(revision)),
+          key(key),
+          route_revision(route_revision),
+          lane(std::move(lane)),
+          tape(std::move(task), std::move(execution)) {}
+    ~LinuxTapeSource() { live->data.store(false); }
+
+    const base::WeakPtr<BrowserWindowInterface> window;
+    const std::string revision;
+    const base::UnguessableToken key;
+    const uint64_t route_revision;
+    const std::string lane;
+    startup::LinuxWorkspaceTape tape;
+    const scoped_refptr<startup::CustodyLiveness> live =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  };
+  using LinuxTapeReply = ReadLinuxWorkspaceTapePageCallback;
+  using LinuxTapeProjection =
+      base::OnceCallback<std::string(startup::LinuxWorkspaceTape&,
+                                     const credential::InboundHttp&)>;
+  LinuxTapeSource* CurrentLinuxTape(std::string_view revision,
+                                    std::string_view execution);
+  void RunLinuxTapeRequest(LinuxTapeSource& source,
+                           std::string path,
+                           LinuxTapeProjection project,
+                           LinuxTapeReply reply);
+
+  std::unique_ptr<LinuxTapeSource> linux_tape_;
   bool linux_tape_read_pending_ = false;
+  size_t linux_tape_requests_pending_ = 0;
 #endif
   bool observing_tape_runs_ = false;
   base::CallbackListSubscription tape_control_subscription_;
@@ -1616,6 +1668,7 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
+  ResetTapeRun();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (tape_branch_source_) {
     tape_branch_source_->data.store(false);
@@ -3162,7 +3215,7 @@ std::string ComposerDocument::CurrentTapeExecution(
     auto* window_tabs = session->browser->GetTabStripModel();
     if (owner == FloorOwners().end() || owner->second != session ||
         !window_tabs || window_tabs->GetActiveWebContents() != source) {
-      tape_run_.reset();
+      ResetTapeRun();
       return {};
     }
     std::optional<TapeAuthority> authority;
@@ -3205,7 +3258,7 @@ std::string ComposerDocument::CurrentTapeExecution(
       }
     }
   }
-  tape_run_.reset();
+  ResetTapeRun();
   return {};
 }
 
@@ -3508,7 +3561,9 @@ void ComposerDocument::ReadLinuxWorkspaceTape(
               *browser, execution,
               base::BindOnce(&ComposerDocument::FinishLinuxWorkspaceTape,
                              weak_factory_.GetWeakPtr(), tab_revision,
-                             execution, *workspace_key, std::move(complete)))) {
+                             execution, *workspace_key,
+                             settings::EngineRouteRevision(),
+                             std::move(complete)))) {
         linux_tape_read_pending_ = false;
         std::move(unavailable).Run("null");
       }
@@ -3528,13 +3583,16 @@ void ComposerDocument::FinishLinuxWorkspaceTape(
     std::string tab_revision,
     std::string execution,
     base::UnguessableToken workspace_key,
+    uint64_t route_revision,
     ReadLinuxWorkspaceTapeCallback reply,
     std::optional<credential::InboundHttp> response) {
   linux_tape_read_pending_ = false;
   auto* session = CurrentSession();
   auto* browser = session ? session->browser.get() : nullptr;
   const auto* init = browser ? BrowserInitState::From(browser) : nullptr;
-  if (!response || response->status != 200 || !init ||
+  if (!response || response->status != 200 ||
+      response->body.size() > credential::kMaxResponseBodyBytes ||
+      settings::EngineRouteRevision() != route_revision || !init ||
       !init->magican_workspace() || !tape_run_ ||
       tape_run_->authority != TapeAuthority(workspace_key) ||
       tape_run_->execution_id != execution ||
@@ -3558,30 +3616,150 @@ void ComposerDocument::FinishLinuxWorkspaceTape(
   if (!run || *run != execution || !principal ||
       *principal != binding.principal || !workspace ||
       *workspace != binding.workspace_id) {
+    linux_tape_.reset();
     std::move(reply).Run("null");
     return;
   }
   const auto* task = overview->FindString("task_id");
   const auto* debug = panel->FindDict("debug");
   const auto* observations = debug ? debug->FindList("observations") : nullptr;
-  if (!task || task->empty() || !observations) {
+  if (!task || !startup::IsTapeBranchId(*task) || !observations) {
+    linux_tape_.reset();
     std::move(reply).Run("null");
     return;
   }
-  base::DictValue tape_debug;
-  tape_debug.Set("observations", observations->Clone());
-  if (const auto* selected = debug->FindDict("selected_execution")) {
-    tape_debug.Set("selected_execution", selected->Clone());
+  if (!linux_tape_ || linux_tape_->revision != tab_revision ||
+      linux_tape_->key != workspace_key ||
+      linux_tape_->window.get() != browser ||
+      linux_tape_->route_revision != route_revision ||
+      linux_tape_->lane != tape_run_->lane ||
+      linux_tape_->tape.task() != *task ||
+      linux_tape_->tape.execution() != execution) {
+    linux_tape_ = std::make_unique<LinuxTapeSource>(
+        browser->GetWeakPtr(), tab_revision, workspace_key, route_revision,
+        tape_run_->lane, *task, execution);
   }
-  base::DictValue tape_overview;
-  tape_overview.Set("task_id", *task);
-  tape_overview.Set("execution_id", execution);
-  auto projection = base::DictValue()
-                        .Set("overview", std::move(tape_overview))
-                        .Set("debug", std::move(tape_debug));
-  std::move(reply).Run(base::WriteJson(projection).value_or("null"));
+  std::string snapshot = linux_tape_->tape.Snapshot(*panel, *observations);
+  if (snapshot == "null") {
+    linux_tape_.reset();
+  }
+  std::move(reply).Run(std::move(snapshot));
+}
+
+ComposerDocument::LinuxTapeSource* ComposerDocument::CurrentLinuxTape(
+    std::string_view revision,
+    std::string_view execution) {
+  const auto* session = CurrentSession();
+  auto* window = session ? session->browser.get() : nullptr;
+  if (!linux_tape_ || !window || linux_tape_->window.get() != window ||
+      linux_tape_->revision != revision ||
+      linux_tape_->tape.execution() != execution) {
+    return nullptr;
+  }
+  if (settings::EngineRouteRevision() != linux_tape_->route_revision ||
+      startup::LinuxWorkspaceWindowSession::CurrentKey(*window) !=
+          linux_tape_->key ||
+      CurrentTapeExecution(std::string(revision),
+                           /*use_linux_workspace=*/true) != execution ||
+      !linux_tape_ || !tape_run_ || tape_run_->lane != linux_tape_->lane) {
+    linux_tape_.reset();
+    return nullptr;
+  }
+  return linux_tape_.get();
+}
+
+void ComposerDocument::RunLinuxTapeRequest(LinuxTapeSource& source,
+                                           std::string path,
+                                           LinuxTapeProjection project,
+                                           LinuxTapeReply reply) {
+  if (path.empty() || linux_tape_requests_pending_ >= 4) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  ++linux_tape_requests_pending_;
+  auto finish = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> self,
+         scoped_refptr<startup::CustodyLiveness> lease, std::string revision,
+         std::string execution, LinuxTapeProjection project,
+         LinuxTapeReply reply,
+         std::optional<credential::InboundHttp> response) {
+        if (!self) {
+          return;
+        }
+        --self->linux_tape_requests_pending_;
+        auto* current = self->CurrentLinuxTape(revision, execution);
+        std::move(reply).Run(
+            response && current && current->live == lease
+                ? std::move(project).Run(current->tape, *response)
+                : std::string());
+      },
+      weak_factory_.GetWeakPtr(), source.live, source.revision,
+      source.tape.execution(), std::move(project), std::move(reply));
+  auto [complete, refused] = base::SplitOnceCallback(std::move(finish));
+  if (!source.window ||
+      !startup::LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
+          *source.window, source.key, std::move(path), source.live,
+          std::move(complete))) {
+    std::move(refused).Run(std::nullopt);
+  }
 }
 #endif
+
+void ComposerDocument::ReadLinuxWorkspaceTapePage(
+    const std::string& tab_revision,
+    const std::string& execution_id,
+    const std::string& before_cursor_json,
+    ReadLinuxWorkspaceTapePageCallback reply) {
+#if BUILDFLAG(IS_LINUX)
+  if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
+    RunLinuxTapeRequest(
+        *source, source->tape.PagePath(before_cursor_json),
+        base::BindOnce([](startup::LinuxWorkspaceTape& tape,
+                          const credential::InboundHttp& response) {
+          return tape.Page(response);
+        }),
+        std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::ReadLinuxWorkspaceTapeFrame(
+    const std::string& tab_revision,
+    const std::string& execution_id,
+    const std::string& observation_id,
+    const std::string& frame_execution_id,
+    ReadLinuxWorkspaceTapeFrameCallback reply) {
+#if BUILDFLAG(IS_LINUX)
+  if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
+    RunLinuxTapeRequest(
+        *source, source->tape.FramePath(observation_id, frame_execution_id),
+        base::BindOnce(
+            [](std::string observation, std::string frame_execution,
+               startup::LinuxWorkspaceTape& tape,
+               const credential::InboundHttp& response) {
+              // A later page may have withdrawn the frame during the read.
+              if (response.status != 200 ||
+                  tape.FramePath(observation, frame_execution).empty()) {
+                return std::string();
+              }
+              return response.body;
+            },
+            observation_id, frame_execution_id),
+        std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::ResetTapeRun() {
+  tape_run_.reset();
+#if BUILDFLAG(IS_LINUX)
+  linux_tape_.reset();
+#endif
+}
 
 void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) {
   if (observing_tape_runs_) {
@@ -3593,7 +3771,7 @@ void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) 
       base::BindRepeating(
           [](base::WeakPtr<ComposerDocument> document, bool connected) {
             if (document && !connected) {
-              document->tape_run_.reset();
+              document->ResetTapeRun();
             }
           },
           weak_factory_.GetWeakPtr()));
@@ -3602,13 +3780,13 @@ void ComposerDocument::ObserveTapeRuns(automation::BrowserAutomationHost& host) 
 void ComposerDocument::OnLaneStatusChanged(const automation::LaneStatus& status) {
   if (tape_run_ && tape_run_->lane == status.lane &&
       tape_run_->execution_id != status.execution_id) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
 void ComposerDocument::OnLaneRunOpened(const std::string& lane) {
   if (tape_run_ && tape_run_->lane == lane) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
@@ -3620,7 +3798,7 @@ void ComposerDocument::OnLaneRunEnded(const std::string& lane) {
 
 void ComposerDocument::OnLaneRevoked(const std::string& lane) {
   if (tape_run_ && tape_run_->lane == lane && !tape_run_->ended) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
@@ -3986,7 +4164,7 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
   if (auto* session = CurrentSession();
       session && session->browser.get() == browser) {
     StopTutorPageCoach();
-    tape_run_.reset();
+    ResetTapeRun();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     if (tape_branch_source_) {
       tape_branch_source_->data.store(false);
@@ -4024,7 +4202,7 @@ void ComposerDocument::InvalidateContext() {
     tape_branch_source_->data.store(false);
   }
 #endif
-  tape_run_.reset();
+  ResetTapeRun();
 #if BUILDFLAG(IS_MAC)
   if (auto* session = CurrentSession()) {
     CancelComposerLivePtt(session->GetWebContents());

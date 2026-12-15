@@ -192,6 +192,16 @@ constexpr char kInstall[] = R"js(
               invoke('branchTapeFromWindow', String(tabRevision), String(executionId),
                      String(observationId), String(bodyJson), resolve));
           },
+          readLinuxWorkspaceTapePage(tabRevision, executionId, beforeCursorJson) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTapePage', String(tabRevision),
+                     String(executionId), String(beforeCursorJson), resolve));
+          },
+          readLinuxWorkspaceTapeFrame(tabRevision, executionId, observationId, frameExecutionId) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTapeFrame', String(tabRevision), String(executionId),
+                     String(observationId), String(frameExecutionId), resolve));
+          },
           readLinuxWorkspaceTape(tabRevision) {
             return new Promise(resolve =>
               invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
@@ -810,6 +820,30 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
               std::string()));
+    }
+  } else if (method == "readLinuxWorkspaceTapePage" ||
+             method == "readLinuxWorkspaceTapeFrame") {
+    std::string revision;
+    std::string execution;
+    std::string selector;
+    std::string detail;
+    v8::Local<v8::Function> callback;
+    const bool page = method == "readLinuxWorkspaceTapePage";
+    if (args->GetNext(&revision) && args->GetNext(&execution) &&
+        args->GetNext(&selector) && (page || args->GetNext(&detail)) &&
+        args->GetNext(&callback)) {
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveString,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          std::string());
+      if (page) {
+        host_->ReadLinuxWorkspaceTapePage(revision, execution, selector,
+                                          std::move(reply));
+      } else {
+        host_->ReadLinuxWorkspaceTapeFrame(revision, execution, selector,
+                                           detail, std::move(reply));
+      }
     }
   } else if (method == "readLinuxWorkspaceTape") {
     std::string revision;

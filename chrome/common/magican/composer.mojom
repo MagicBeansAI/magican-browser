@@ -456,6 +456,12 @@ interface ComposerHost {
   BranchTapeFromWindow(string tab_revision, string execution_id,
                        string observation_id, string body_json)
       => (string reply_json);
+  // Fixed operations on the run already admitted by ReadLinuxWorkspaceTape.
+  ReadLinuxWorkspaceTapePage(string tab_revision, string execution_id,
+                             string before_cursor_json) => (string page_json);
+  ReadLinuxWorkspaceTapeFrame(string tab_revision, string execution_id,
+                              string observation_id, string frame_execution_id)
+      => (string png_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
