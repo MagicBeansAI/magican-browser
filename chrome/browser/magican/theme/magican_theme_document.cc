@@ -57,6 +57,10 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #endif
 
 namespace magican::theme {
@@ -341,6 +345,81 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
   uint64_t revision_ = 0;
   bool in_flight_ = false;
   base::WeakPtrFactory<PrincipalThemeSync> weak_factory_{this};
+};
+#elif BUILDFLAG(IS_LINUX)
+class LinuxPrincipalLookSync : public base::SupportsUserData::Data {
+ public:
+  static LinuxPrincipalLookSync& ForProfile(Profile& profile) {
+    static constexpr int kKey = 0;
+    auto* sync =
+        static_cast<LinuxPrincipalLookSync*>(profile.GetUserData(&kKey));
+    if (!sync) {
+      auto instance = std::make_unique<LinuxPrincipalLookSync>(profile);
+      sync = instance.get();
+      profile.SetUserData(&kKey, std::move(instance));
+    }
+    return *sync;
+  }
+
+  explicit LinuxPrincipalLookSync(Profile& profile)
+      : profile_(profile), look_(ReadLook(*profile.GetPrefs())) {
+    pref_changes_.Init(profile.GetPrefs());
+    pref_changes_.Add(
+        kAppearancePref,
+        base::BindRepeating(&LinuxPrincipalLookSync::OnAppearanceChanged,
+                            base::Unretained(this)));
+    listener_ = startup::GetStartupSession().AddListener(base::BindRepeating(
+        &LinuxPrincipalLookSync::OnSessionChanged, base::Unretained(this)));
+  }
+
+  ~LinuxPrincipalLookSync() override {
+    startup::GetStartupSession().RemoveListener(listener_);
+  }
+
+  void Refresh(BrowserWindowInterface& window) {
+    window_ = window.GetWeakPtr();
+    authority_ = startup::GetStartupSession().SessionAuthority(profile_key());
+    startup::ReadLinuxPrincipalLook(
+        window, base::BindOnce(&LinuxPrincipalLookSync::OnReply,
+                               weak_factory_.GetWeakPtr(), ++request_));
+  }
+
+ private:
+  uintptr_t profile_key() const {
+    return reinterpret_cast<uintptr_t>(&*profile_);
+  }
+
+  void OnSessionChanged(uintptr_t key, bool /*auth_lost*/) {
+    auto& session = startup::GetStartupSession();
+    if (key == profile_key() && window_ && window_->IsActive() &&
+        session.SessionAuthority(key) != authority_) {
+      Refresh(*window_);
+    }
+  }
+
+  void OnAppearanceChanged() {
+    const auto look = ReadLook(*profile_->GetPrefs());
+    if (look != look_) {
+      look_ = look;
+      ++request_;
+    }
+  }
+
+  void OnReply(uint64_t request, std::optional<std::string> look) {
+    if (look && *look != look_ && request == request_ && window_ &&
+        window_->IsActive() && !window_->IsDeleteScheduled()) {
+      SaveLook(*profile_->GetPrefs(), *look);
+    }
+  }
+
+  const raw_ref<Profile> profile_;
+  std::string look_;
+  base::WeakPtr<BrowserWindowInterface> window_;
+  std::optional<std::string> authority_;
+  PrefChangeRegistrar pref_changes_;
+  uint64_t listener_ = 0;
+  uint64_t request_ = 0;
+  base::WeakPtrFactory<LinuxPrincipalLookSync> weak_factory_{this};
 };
 #endif
 
@@ -815,6 +894,18 @@ bool SaveAppearance(Profile& profile,
 void RefreshPrincipalTheme(Profile& profile) {
   if (auto* sync = PrincipalThemeSync::ForProfile(profile)) {
     sync->Refresh();
+  }
+}
+#elif BUILDFLAG(IS_LINUX)
+void RefreshLinuxPrincipalLook(BrowserWindowInterface& window) {
+  auto* profile = window.GetProfile();
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      window.GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      !window.IsDeleteScheduled() && profile && profile->IsRegularProfile() &&
+      !profile->IsOffTheRecord() &&
+      !profile->IsEnterpriseIsolatedModeProfile() &&
+      !profile->ShutdownStarted()) {
+    LinuxPrincipalLookSync::ForProfile(*profile).Refresh(window);
   }
 }
 #endif
