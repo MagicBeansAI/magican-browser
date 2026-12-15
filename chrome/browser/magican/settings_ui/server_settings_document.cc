@@ -649,11 +649,20 @@ class ServerSettingsDocument final
       std::move(reply).Run(kBadArguments);
       return;
     }
+#if BUILDFLAG(IS_MAC)
+    if (confirm_spend) {
+      RunSettingsUiCommand(
+          render_frame_host(), command, std::move(*args),
+          base::BindOnce(&ServerSettingsDocument::ReplyToSpend,
+                         weak_factory_.GetWeakPtr(), std::move(reply)));
+      return;
+    }
+#endif
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), wake_inventory,
                                  std::move(reply));
 #if BUILDFLAG(IS_MAC)
-    if (wake_inventory || confirm_spend) {
+    if (wake_inventory) {
       RunSettingsUiCommand(render_frame_host(), command, std::move(*args),
                            std::move(finish));
       return;
@@ -976,6 +985,16 @@ class ServerSettingsDocument final
     }
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
+
+#if BUILDFLAG(IS_MAC)
+  void ReplyToSpend(InvokeCallback reply, base::DictValue result) {
+    if (!CanUsePackagedSpendDocument(render_frame_host())) {
+      result = SettingsUiError(
+          "The tab changed. Check the original run for the outcome.");
+    }
+    std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
+  }
+#endif
 
   bool settings_admitted_ = false;
   bool wake_inventory_admitted_ = false;
