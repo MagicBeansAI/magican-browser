@@ -424,6 +424,9 @@ interface ComposerHost {
   // the signed helper shows the panel. Best effort, like the menus row: a
   // missing gateway token or a down helper logs and drops there.
   OpenDrawOverlay() => (bool opened);
+  // Explicit approval for one saved typed action on the current page.
+  // Returns an empty grant when the display or its authority changed.
+  MintOriginalLessonGrant(string approval_json) => (string grant);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

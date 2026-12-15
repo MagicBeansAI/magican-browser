@@ -59,6 +59,7 @@ enum class BrowserLevelAction {
   kProbeContextualAssist,       // Magican.probeContextualAssist.
   kCaptureTapeFrame,            // Magican.captureTapeFrame.
   kCaptureContextualAssistTab,  // Magican.captureContextualAssistTab.
+  kRunOriginalLessonStep,       // Magican.runOriginalLessonStep.
   // Contract v1.1 §14 (P1-signals): Magician only.
   kSetWhatsAppRing,             // Magican.setWhatsAppRing.
   // Profile sync's local hub endpoint: signed Magician control connection

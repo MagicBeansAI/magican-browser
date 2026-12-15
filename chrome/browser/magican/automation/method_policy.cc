@@ -45,6 +45,8 @@ constexpr auto kBrowserLevel =
         {"Magican.captureTapeFrame", BrowserLevelAction::kCaptureTapeFrame},
         {"Magican.captureContextualAssistTab",
          BrowserLevelAction::kCaptureContextualAssistTab},
+        {"Magican.runOriginalLessonStep",
+         BrowserLevelAction::kRunOriginalLessonStep},
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
         // P1-signals).
         {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},

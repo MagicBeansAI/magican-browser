@@ -186,6 +186,14 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('revealTutorControl', tabRevision, stageId, stepId, resolve));
         },
+        mintOriginalLessonGrant(approval) {
+          const request = JSON.stringify(approval);
+          if (typeof request !== 'string' || request.length > 4096) {
+            return Promise.resolve('');
+          }
+          return new Promise(resolve =>
+            invoke('mintOriginalLessonGrant', request, resolve));
+        },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
         },
@@ -723,6 +731,18 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
               false));
+    }
+  } else if (method == "mintOriginalLessonGrant") {
+    std::string approval;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&approval) && args->GetNext(&callback)) {
+      host_->MintOriginalLessonGrant(
+          approval,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
     }
   } else if (method == "reportDropMicMounted") {
     std::string revision;

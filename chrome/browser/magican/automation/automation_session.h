@@ -43,6 +43,8 @@ namespace magican::automation {
 class AutomationSession;
 enum class BrowserLevelAction;
 using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
+using OriginalLessonDispatch =
+    base::OnceCallback<void(base::OnceCallback<void(bool)>)>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -404,6 +406,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
       const base::DictValue& params,
       scoped_refptr<TabOutputCancellation> cancellation = nullptr);
 
+  // The grant belongs to this exact verified control connection. The
+  // native producer owns the live document and final admission check.
+  bool CanRunOriginalLessonStep() const;
+  std::string MintOriginalLessonGrant(base::DictValue expected,
+                                      OriginalLessonDispatch dispatch);
+
   // Contract v1.3: a tab-less target became a tab. The same WebContents
   // and DevTools target, so attachments stay; only the browser-side key
   // changes. Prepared native actions on the old key are dropped.
@@ -494,6 +502,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  void RunOriginalLessonStep(int id, const base::DictValue& params);
   // Gap 5: on a control connection, whether `action` with `params` may run.
   // Magician's control connection never manages an Edge lane; the Edge
   // worker's private control connection manages only the Edge lanes it
@@ -747,6 +756,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // tabs. Also set on an observe-only connection (observe_only_), which the
   // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
+  struct OriginalLessonGrant {
+    base::DictValue expected;
+    base::TimeTicks expires;
+    OriginalLessonDispatch dispatch;
+  };
+  std::optional<OriginalLessonGrant> original_lesson_grant_;
   // Capture IDs actually sent with receipt opt-in on this connection.
   std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1
