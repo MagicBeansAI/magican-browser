@@ -20,6 +20,7 @@ source_set("startup") {
     "startup_store.h",
     "startup_types.cc",
     "startup_types.h",
+    "workspace_sign_in_path.h",
   ]
   public_deps = [
     "//chrome/browser/magican/credential:core",
@@ -48,12 +49,18 @@ source_set("startup") {
       "linux_workspace_window_session.h",
     ]
     deps += [
+      "//chrome/browser:browser_process",
       "//chrome/browser/magican/edge:selected_engine",
       "//chrome/browser/magican/settings:core",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/ui:browser_init_state",
       "//chrome/browser/ui/browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:constants",
       "//chrome/common:magican_features",
+      "//components/prefs",
       "//ui/base",
       "//ui/events",
     ]

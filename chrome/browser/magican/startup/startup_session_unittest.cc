@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/startup/startup_session.h"
 
+#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
+
 #include <array>
 #include <string>
 #include <vector>
@@ -1360,6 +1362,25 @@ QueueClaimDecision ClaimRow(StartupSession* session,
                             int64_t navigation_at_send) {
   return session->BeginQueueClaim(document, true, id, stage, handle, "ada",
                                   "studio", navigation_at_send);
+}
+
+TEST(WorkspaceSignInPathTest, RequiresAnExactUniqueDirectoryComponent) {
+  const base::FilePath root(FILE_PATH_LITERAL("profiles"));
+  auto mappings = base::DictValue()
+                      .Set("owner/personal", "Default")
+                      .Set("owner/work", "Profile 1");
+  EXPECT_EQ(MappedSignInProfile(mappings, "owner/personal", root),
+            root.AppendASCII("Default"));
+  EXPECT_EQ(MappedSignInProfile(mappings, "owner/work", root),
+            root.AppendASCII("Profile 1"));
+  EXPECT_FALSE(MappedSignInProfile(mappings, "foreign/work", root));
+
+  mappings.Set("foreign/work", "Profile 1");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
+  mappings.Set("owner/work", "../Profile 2");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
+  mappings.Set("owner/work", ".");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
 }
 
 TEST_F(FeedFirstSessionTest, WorkspaceParentRequiresTheExpectedScope) {

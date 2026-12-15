@@ -21,12 +21,14 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/unguessable_token.h"
 #include "base/values.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/credential/credential_request.h"
@@ -36,11 +38,21 @@
 #include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
+#include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
+#include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
 #include "crypto/hash.h"
 #include "crypto/secure_util.h"
 #include "url/gurl.h"
@@ -210,27 +222,65 @@ std::optional<IssuedSession> Mint(Identity identity,
                        std::move(child)};
 }
 
-std::optional<Identity> PersonalRestoreIdentity(
-    BrowserWindowInterface& window) {
+bool EligibleProfile(const Profile* profile) {
+  return profile && profile->IsRegularProfile() &&
+         !profile->IsEnterpriseIsolatedModeProfile() &&
+         !profile->ShutdownStarted();
+}
+
+std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
+                                               const Identity& identity) {
   if (!base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
       window.IsDeleteScheduled() ||
-      window.GetType() != BrowserWindowInterface::TYPE_NORMAL) {
+      window.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !EligibleProfile(window.GetProfile()) || !g_browser_process) {
     return std::nullopt;
   }
-  const auto* profile = window.GetProfile();
   const auto* init = BrowserInitState::From(&window);
-  if (!profile || !profile->IsRegularProfile() ||
-      profile->IsEnterpriseIsolatedModeProfile() ||
-      profile->ShutdownStarted() || !init || init->magican_workspace()) {
+  auto* manager = g_browser_process->profile_manager();
+  const auto* local_state = g_browser_process->local_state();
+  if (!init || init->magican_workspace_restore_identity() != identity ||
+      !manager || !local_state) {
     return std::nullopt;
   }
-  auto identity = init->magican_workspace_restore_identity();
-  // This window's own profile has the live login proof. Dedicated sign-in
-  // sets need the parent-to-target profile mapping and their own host.
-  if (!identity || identity->sign_in_set_id != "personal") {
+
+  const auto& window_path = window.GetProfile()->GetPath();
+  auto& profiles = manager->GetProfileAttributesStorage();
+  const auto* target = profiles.GetProfileAttributesWithPath(window_path);
+  if (!target || target->IsSigninRequired()) {
     return std::nullopt;
   }
-  return identity;
+  const auto& mappings = local_state->GetDict(prefs::kMagicanWorkspaceProfiles);
+  const std::string personal_key =
+      base::StrCat({identity.principal, "/personal"});
+  const bool dedicated = identity.sign_in_set_id != "personal";
+  if (target->IsMagicanSignInSet() != dedicated) {
+    return std::nullopt;
+  }
+  if (!dedicated && !mappings.contains(personal_key)) {
+    // The ordinary Personal path authenticates its own profile's grant.
+    // A separate cookie jar can never take this path.
+    return window_path;
+  }
+  const auto parent =
+      MappedSignInProfile(mappings, personal_key, manager->user_data_dir());
+  if (!parent) {
+    return std::nullopt;
+  }
+  if (!dedicated) {
+    return *parent == window_path ? parent : std::nullopt;
+  }
+
+  const auto expected_target = MappedSignInProfile(
+      mappings,
+      base::StrCat({identity.principal, "/", identity.sign_in_set_id}),
+      manager->user_data_dir());
+  const auto* login_entry = profiles.GetProfileAttributesWithPath(*parent);
+  return expected_target == window_path && *parent != window_path &&
+                 login_entry && !login_entry->IsMagicanSignInSet() &&
+                 !login_entry->IsSigninRequired()
+             ? parent
+             : std::nullopt;
 }
 
 std::optional<credential::InboundHttp> SendRead(
@@ -281,22 +331,38 @@ std::optional<GURL> WorkspaceReadUrl(std::string_view path) {
 }  // namespace
 
 class LinuxWorkspaceWindowSession::State
-    : public settings::EngineRouteObserver {
+    : public settings::EngineRouteObserver,
+      public ProfileObserver,
+      public ProfileAttributesStorage::Observer {
  public:
   State(BrowserWindowInterface& window,
         Identity identity,
+        base::FilePath login_path,
         base::RepeatingClosure on_binding_changed)
       : window_(window.GetWeakPtr()),
-        profile_key_(reinterpret_cast<uintptr_t>(window.GetProfile())),
         identity_(std::move(identity)),
+        login_path_(std::move(login_path)),
         on_binding_changed_(std::move(on_binding_changed)) {
-    TouchStartupProfile(*window.GetProfile());
     settings::AddEngineRouteObserver(this);
     listener_ = GetStartupSession().AddListener(base::BindRepeating(
         &State::OnStartupSession, weak_factory_.GetWeakPtr()));
     close_ = window.RegisterBrowserDidClose(base::BindRepeating(
         &State::OnWindowClosed, weak_factory_.GetWeakPtr()));
-    Refresh();
+    mappings_.Init(g_browser_process->local_state());
+    mappings_.Add(prefs::kMagicanWorkspaceProfiles,
+                  base::BindRepeating(&State::OnMappingChanged,
+                                      weak_factory_.GetWeakPtr()));
+    auto* manager = g_browser_process->profile_manager();
+    attributes_.Observe(&manager->GetProfileAttributesStorage());
+    if (login_path_ == window.GetProfile()->GetPath()) {
+      OnLoginLoaded(window.GetProfile());
+    } else if (auto* login = manager->GetProfileByPath(login_path_)) {
+      OnLoginLoaded(login);
+    } else {
+      manager->LoadProfileByPath(
+          login_path_, /*incognito=*/false,
+          base::BindOnce(&State::OnLoginLoaded, weak_factory_.GetWeakPtr()));
+    }
   }
 
   ~State() override {
@@ -350,22 +416,92 @@ class LinuxWorkspaceWindowSession::State
   }
 
  private:
+  bool OwnsLoginMapping() const {
+    return !profile_retired_ && window_ &&
+           RestoreLoginPath(*window_, identity_) == login_path_;
+  }
+
+  void OnLoginLoaded(Profile* login) {
+    if (!EligibleProfile(login) || login->GetPath() != login_path_ ||
+        !OwnsLoginMapping()) {
+      return;
+    }
+    if (login != window_->GetProfile()) {
+      login_keep_alive_ = ScopedProfileKeepAlive::TryAcquire(
+          login, ProfileKeepAliveOrigin::kAppWindow);
+      if (!login_keep_alive_) {
+        return;
+      }
+    }
+    login_ = login->GetWeakPtr();
+    login_observation_.Observe(login);
+    TouchStartupProfile(*login);
+    Refresh();
+  }
+
+  uintptr_t LoginKey() const {
+    return reinterpret_cast<uintptr_t>(login_.get());
+  }
+
+  bool IsBindingProfilePath(const base::FilePath& path) const {
+    return path == login_path_ ||
+           (window_ && path == window_->GetProfile()->GetPath());
+  }
+
+  void OnMappingChanged() {
+    if (!OwnsLoginMapping()) {
+      // A changed mapping cannot steal a window already bound to this path.
+      profile_retired_ = true;
+      CancelColdParent();
+      Cancel();
+    }
+  }
+
+  void OnProfileWillBeRemoved(const base::FilePath& path) override {
+    if (IsBindingProfilePath(path)) {
+      profile_retired_ = true;
+      CancelColdParent();
+      Cancel();
+    }
+  }
+
+  void OnProfileSigninRequiredChanged(const base::FilePath& path) override {
+    if (IsBindingProfilePath(path)) {
+      OnMappingChanged();
+    }
+  }
+
+  void OnProfileIsOmittedChanged(const base::FilePath& path) override {
+    if (IsBindingProfilePath(path)) {
+      OnMappingChanged();
+    }
+  }
+
+  void OnProfileWillBeDestroyed(Profile* profile) override {
+    login_observation_.Reset();
+    login_.reset();
+    profile_retired_ = true;
+    CancelColdParent();
+    Cancel();
+  }
+
   static std::map<base::UnguessableToken, State*>& BoundWindows() {
     static base::NoDestructor<std::map<base::UnguessableToken, State*>> owners;
     return *owners;
   }
 
   std::optional<Admission> CurrentAdmission() const {
-    if (!window_ || window_->IsDeleteScheduled()) {
+    if (!EligibleProfile(login_.get()) || !OwnsLoginMapping()) {
       return std::nullopt;
     }
     auto& startup = GetStartupSession();
-    if (startup.VerifiedScope(profile_key_) !=
+    const auto profile_key = LoginKey();
+    if (startup.VerifiedScope(profile_key) !=
         Scope{identity_.principal, "default"}) {
       return std::nullopt;
     }
-    auto authority = startup.SessionAuthority(profile_key_);
-    auto tag = startup.VerifiedSessionBearerTag(profile_key_);
+    auto authority = startup.SessionAuthority(profile_key);
+    auto tag = startup.VerifiedSessionBearerTag(profile_key);
     if (!authority || !tag) {
       return std::nullopt;
     }
@@ -374,7 +510,7 @@ class LinuxWorkspaceWindowSession::State
   }
 
   void OnStartupSession(uintptr_t profile_key, bool auth_lost) {
-    if (profile_key != profile_key_) {
+    if (!login_ || profile_key != LoginKey()) {
       return;
     }
     if (auth_lost) {
@@ -429,9 +565,10 @@ class LinuxWorkspaceWindowSession::State
   }
 
   void TryColdParent() {
-    if (!window_ || cold_parent_retired_ ||
-        PersonalRestoreIdentity(*window_) != identity_ ||
-        GetStartupSession().VerifiedScope(profile_key_)) {
+    if (!EligibleProfile(login_.get()) || cold_parent_retired_ ||
+        !OwnsLoginMapping() || !BrowserInitState::From(window_.get()) ||
+        BrowserInitState::From(window_.get())->magican_workspace() ||
+        GetStartupSession().VerifiedScope(LoginKey())) {
       return;
     }
     const auto revision = settings::EngineRouteRevision();
@@ -439,7 +576,7 @@ class LinuxWorkspaceWindowSession::State
       return;
     }
     auto alive = base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
-    if (StartWorkspaceColdParentGrant(profile_key_,
+    if (StartWorkspaceColdParentGrant(LoginKey(),
                                       Scope{identity_.principal, "default"},
                                       revision, alive)) {
       cold_parent_route_ = revision;
@@ -458,7 +595,8 @@ class LinuxWorkspaceWindowSession::State
       return;
     }
     CancelColdParent();
-    if (!window_ || PersonalRestoreIdentity(*window_) != identity_) {
+    if (!OwnsLoginMapping() ||
+        BrowserInitState::From(window_.get())->magican_workspace()) {
       return;
     }
     last_attempt_ = *admission;
@@ -475,8 +613,7 @@ class LinuxWorkspaceWindowSession::State
   void Finish(Admission admission,
               scoped_refptr<CustodyLiveness> attempt,
               std::optional<IssuedSession> issued) {
-    if (attempt_ != attempt || !attempt->data.load() || !issued || !window_ ||
-        PersonalRestoreIdentity(*window_) != identity_ ||
+    if (attempt_ != attempt || !attempt->data.load() || !issued ||
         CurrentAdmission() != admission ||
         issued->child->custody().expiry() <= base::Time::Now()) {
       return;
@@ -496,8 +633,16 @@ class LinuxWorkspaceWindowSession::State
   }
 
   base::WeakPtr<BrowserWindowInterface> window_;
-  const uintptr_t profile_key_;
   const Identity identity_;
+  const base::FilePath login_path_;
+  base::WeakPtr<Profile> login_;
+  std::unique_ptr<ScopedProfileKeepAlive> login_keep_alive_;
+  base::ScopedObservation<Profile, ProfileObserver> login_observation_{this};
+  base::ScopedObservation<ProfileAttributesStorage,
+                          ProfileAttributesStorage::Observer>
+      attributes_{this};
+  PrefChangeRegistrar mappings_;
+  bool profile_retired_ = false;
   base::RepeatingClosure on_binding_changed_;
   uint64_t listener_ = 0;
   base::CallbackListSubscription close_;
@@ -516,13 +661,18 @@ std::unique_ptr<LinuxWorkspaceWindowSession>
 LinuxWorkspaceWindowSession::Restore(
     BrowserWindowInterface& window,
     base::RepeatingClosure on_binding_changed) {
-  auto identity = PersonalRestoreIdentity(window);
-  if (!identity) {
+  const auto* init = BrowserInitState::From(&window);
+  auto identity = init && !init->magican_workspace()
+                      ? init->magican_workspace_restore_identity()
+                      : std::nullopt;
+  auto login = identity ? RestoreLoginPath(window, *identity) : std::nullopt;
+  if (!login) {
     return nullptr;
   }
   return std::unique_ptr<LinuxWorkspaceWindowSession>(
       new LinuxWorkspaceWindowSession(std::make_unique<State>(
-          window, std::move(*identity), std::move(on_binding_changed))));
+          window, std::move(*identity), std::move(*login),
+          std::move(on_binding_changed))));
 }
 
 LinuxWorkspaceWindowSession::LinuxWorkspaceWindowSession(
