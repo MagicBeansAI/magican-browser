@@ -336,7 +336,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                 const GURL& target,
                                 bool user_gesture);
   void OpenSearchFromCurrentPanel(content::WeakDocumentPtr document);
-  void LoadSearch();
   // A committed /loom, or a #focus-left-loom request, opens the Left Loom
   // when that rail is reserved. Posted, never called from inside
   // DidFinishNavigation.
@@ -459,7 +458,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   bool focus_loom_ = false;
   views::ViewTracker loom_fallback_focus_;
   // Set by ShowConversationSearch until the panel document is /search.
-  bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void PublishPackagedPanelState();
   base::CallbackListSubscription ear_status_subscription_;

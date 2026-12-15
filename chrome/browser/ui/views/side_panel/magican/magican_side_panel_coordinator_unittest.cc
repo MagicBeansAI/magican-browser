@@ -439,17 +439,21 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRejectsChatInToolPanel) {
       /*allow_offline_ui=*/true));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
+TEST(MagicanSidePanelCoordinatorTest, EveryHostRetiresPanelSearchRoute) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor;
-  floor.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
-  const GURL origin(chrome::kPackagedMagicanUiOrigin);
-  for (const auto* path : {"/search", "/search/", "/search?query=notes"}) {
-    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  floor.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  for (const GURL& origin : {GURL(chrome::kPackagedMagicanUiOrigin),
+                            GURL("http://localhost:5173")}) {
+    for (const auto* path :
+         {"/search", "/search/", "/search?query=notes", "/s%65arch"}) {
+      EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+          origin, origin.Resolve(path), /*allow_offline_ui=*/true))
+          << origin << ' ' << path;
+    }
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
   }
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-      origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredThreadDocumentHasNoPanelTicket) {
