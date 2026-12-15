@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/startup/workspace_session.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <utility>
 
@@ -1167,6 +1168,24 @@ std::optional<credential::InboundHttp> ReadPersonalPreviewListener(
   return IsWorkspaceRosterCurrent(roster) ? std::move(reply) : std::nullopt;
 }
 
+namespace {
+
+bool ValidForgetGeneration(std::string_view generation) {
+  return generation.size() == 64 && std::ranges::all_of(generation, [](char c) {
+           return c >= '!' && c <= '~';
+         });
+}
+
+bool StaleCircleDevice(std::optional<double> contact) {
+  return !contact ||
+         (std::isfinite(*contact) && *contact > 0 &&
+          std::floor(*contact) == *contact &&
+          *contact < base::Time::Now().InMillisecondsSinceUnixEpoch() -
+                         base::Days(30).InMilliseconds());
+}
+
+}  // namespace
+
 std::optional<base::ListValue> ProjectCircleInstallRows(
     const base::DictValue& roster,
     const Scope& scope) {
@@ -1201,6 +1220,13 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
     if (const auto* seen = device->Find("last_seen_ms");
         seen && seen->GetIfDouble().value_or(0) > 0) {
       install.Set("last_seen_ms", seen->Clone());
+    }
+    const auto* forget_generation = device->FindString("forget_generation");
+    const auto* contact = device->Find("last_seen_ms");
+    if (forget_generation && ValidForgetGeneration(*forget_generation) &&
+        (!contact || contact->is_none() || contact->GetIfDouble()) &&
+        StaleCircleDevice(contact ? contact->GetIfDouble() : std::nullopt)) {
+      install.Set("forget_generation", *forget_generation);
     }
     // A sync receipt is independent of contact and belongs to this exact
     // already-scoped device row; never synthesize it from last_seen_ms.
@@ -1334,6 +1360,96 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
                             .Set("principal", scope.principal)
                             .Set("workspace", scope.workspace));
   return snapshot;
+}
+
+std::optional<CircleForgetTarget> ReadCircleForgetTarget(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view device_id,
+    std::string_view generation) {
+  if (!ValidForgetGeneration(generation)) {
+    return std::nullopt;
+  }
+  const auto snapshot = ReadCircleFromWorkspaceMenu(roster, std::move(session));
+  const auto* rows = snapshot ? snapshot->FindList("devices") : nullptr;
+  std::optional<CircleForgetTarget> target;
+  if (!rows) {
+    return target;
+  }
+  for (const auto& value : *rows) {
+    const auto* row = value.GetIfDict();
+    const auto* id = row ? row->FindString("device_id") : nullptr;
+    if (!id || *id != device_id) {
+      continue;
+    }
+    const auto* reported = row->FindString("forget_generation");
+    const auto* label = row->FindString("label");
+    if (target || !reported || *reported != generation || !label ||
+        label->empty() || label->size() > 512 || !base::IsStringUTF8(*label)) {
+      return std::nullopt;
+    }
+    target = CircleForgetTarget{*id, *reported, *label,
+                                row->FindDouble("last_seen_ms")};
+  }
+  return target;
+}
+
+CircleForgetResult ForgetCircleDevice(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    const CircleForgetTarget& target,
+    const CustodyLiveness& document_live,
+    base::TimeTicks deadline) {
+  constexpr char kPath[] =
+      "/api/magician/v2/settings/browser-sync/forget-desktop";
+  const auto current = [&] {
+    return document_live.data.load() && base::TimeTicks::Now() < deadline &&
+           IsWorkspaceRosterCurrent(roster) && (!session || session->current());
+  };
+  if (!current() || !StaleCircleDevice(target.last_seen_ms)) {
+    return CircleForgetResult::kChanged;
+  }
+  auto body = base::WriteJsonWithOptions(
+      base::DictValue()
+          .Set("device_id", target.device_id)
+          .Set("forget_generation", target.generation)
+          .Set("label", target.label)
+          .Set("last_seen_ms", target.last_seen_ms
+                                   ? base::Value(*target.last_seen_ms)
+                                   : base::Value()),
+      base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION);
+  if (!body || body->size() > 4096) {
+    return CircleForgetResult::kChanged;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    if (!current()) {
+      return CircleForgetResult::kChanged;
+    }
+    reply = session->Request("POST", kPath, std::move(*body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return CircleForgetResult::kChanged;
+    }
+    auto login = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(3));
+    if (!login || !transport ||
+        VerifyCustodySession(*login, *transport) != roster.login_scope ||
+        !current()) {
+      return CircleForgetResult::kChanged;
+    }
+    reply =
+        Send(*login, "POST", roster.engine.Resolve(kPath), std::move(*body));
+  }
+  if (!reply || !current()) {
+    return CircleForgetResult::kUnconfirmed;
+  }
+  if (reply->status == 204) {
+    return CircleForgetResult::kForgotten;
+  }
+  return reply->status == 409 ? CircleForgetResult::kChanged
+                              : CircleForgetResult::kUnconfirmed;
 }
 
 std::optional<GURL> LaunchCircleWheel(
