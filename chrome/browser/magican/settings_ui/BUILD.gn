@@ -160,6 +160,7 @@ source_set("settings_ui") {
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/dialogs:browser_dialogs",
     "//chrome/browser/ui/profiles",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:magican_features",
@@ -177,6 +178,7 @@ source_set("settings_ui") {
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//ui/base",
+    "//ui/views",
     "//url",
   ]
   if (enable_extensions) {

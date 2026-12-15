@@ -73,6 +73,44 @@ TEST(SpendConfirmationKeyMacTest, RefusesChangedTermsWithoutTouchId) {
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error(), SpendConfirmationKeyError::kChallengeMismatch);
   }
+  auto payment_binding = expected;
+  payment_binding.payment =
+      SpendPaymentPayee{"verified-payee", "Studio Supply", 2};
+  auto paid = original.Clone();
+  paid.Set("payment", base::DictValue()
+                          .Set("payee_id", "verified-payee")
+                          .Set("display_name", "Studio Supply")
+                          .Set("amount_scale", 2));
+  const auto paid_json = encode(paid);
+  const auto pay_reason = internal::SpendConfirmationReason(
+      base::as_byte_span(paid_json), payment_binding, now);
+  ASSERT_TRUE(pay_reason.has_value());
+  EXPECT_EQ(*pay_reason, "Confirm payment of USD 25.00 to Studio Supply");
+  EXPECT_FALSE(internal::SpendConfirmationReason(base::as_byte_span(paid_json),
+                                                 expected, now)
+                   .has_value());
+  EXPECT_FALSE(internal::SpendConfirmationReason(
+                   base::as_byte_span(original_json), payment_binding, now)
+                   .has_value());
+  const auto rejects_changed_payment = [&](const base::DictValue& terms) {
+    const auto changed_json = encode(terms);
+    EXPECT_FALSE(internal::SpendConfirmationReason(
+                     base::as_byte_span(changed_json), payment_binding, now)
+                     .has_value());
+  };
+  for (const char* field : {"payee_id", "display_name"}) {
+    SCOPED_TRACE(field);
+    auto changed = paid.Clone();
+    changed.FindDict("payment")->Set(field, "changed");
+    rejects_changed_payment(changed);
+  }
+  auto changed_scale = paid.Clone();
+  changed_scale.FindDict("payment")->Set("amount_scale", 3);
+  rejects_changed_payment(changed_scale);
+  EXPECT_EQ(FormatSpendPaymentAmount(5, "USD", 2), "USD 0.05");
+  EXPECT_EQ(FormatSpendPaymentAmount(UINT64_MAX, "JPY", 0),
+            "JPY 18446744073709551615");
+
   const auto stale = internal::SpendConfirmationReason(
       base::as_byte_span(original_json), expected, expiry);
   ASSERT_FALSE(stale.has_value());

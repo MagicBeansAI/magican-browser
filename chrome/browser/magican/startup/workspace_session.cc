@@ -779,28 +779,48 @@ namespace {
 MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
                                 const Scope& scope,
                                 std::string_view approval_id,
-                                bool checkout_only,
-                                base::FunctionRef<bool()> still_current) {
+                                bool legacy_checkout_only,
+                                base::FunctionRef<bool()> still_current,
+                                ConfirmMacPaymentReview confirm_review) {
   constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
   const auto origin = url::Origin::Create(session.engine());
   if (!base::Uuid::ParseLowercase(approval_id).is_valid() || origin.opaque() ||
       !chrome::IsDevLoopbackMagicanUrl(session.engine())) {
     return refused;
   }
+
+  bool payment_review = false;
   const auto exchange = [&](base::DictValue operation,
                             std::optional<std::string_view> launch) {
     return runtime::ExchangeMacSpendFrame(
         origin.Serialize(), session.bearer(), std::move(operation), launch,
-        apps_owner::VerifySignedMagicianSocketPeer, still_current);
+        apps_owner::VerifySignedMagicianSocketPeer, still_current,
+        payment_review);
   };
-
-  auto review_reply = exchange(base::DictValue()
-                                   .Set("operation", "review")
-                                   .Set("approval_id", approval_id),
-                               std::nullopt);
-  const auto* value =
-      review_reply ? review_reply->body.FindDict("value") : nullptr;
-  const auto* review = value ? value->FindDict("review") : nullptr;
+  const auto read_review =
+      [](const std::optional<runtime::MacSpendFrameReply>& reply)
+      -> const base::DictValue* {
+    const auto* value = reply ? reply->body.FindDict("value") : nullptr;
+    return value ? value->FindDict("review") : nullptr;
+  };
+  const auto review_operation = [&] {
+    return base::DictValue()
+        .Set("operation", "review")
+        .Set("approval_id", approval_id);
+  };
+  auto review_reply = exchange(review_operation(), std::nullopt);
+  const auto* review = read_review(review_reply);
+  const auto* review_error =
+      review_reply ? review_reply->body.FindString("error") : nullptr;
+  if (!review && review_error &&
+      *review_error == "payment_review_version_required" && still_current()) {
+    // Old checkout engines do not recognize payment_review_version.
+    // The verified engine explicitly requested it for this launch.
+    payment_review = true;
+    auto versioned = exchange(review_operation(), review_reply->launch);
+    review_reply = std::move(versioned);
+    review = read_review(review_reply);
+  }
   const auto* amount = review ? review->FindString("amount_minor") : nullptr;
   const auto* currency = review ? review->FindString("currency") : nullptr;
   const auto* plan_hash = review ? review->FindString("plan_hash") : nullptr;
@@ -808,16 +828,44 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   const auto* execution_id =
       review ? review->FindString("execution_id") : nullptr;
   const auto* capture = review ? review->FindString("capture_id") : nullptr;
+  const auto live_checkout =
+      review ? review->FindBool("live_checkout") : std::nullopt;
   uint64_t amount_minor = 0;
   if (!review || !amount || !base::StringToUint64(*amount, &amount_minor) ||
       amount_minor == 0 || !currency || !plan_hash || !step_id ||
       !execution_id ||
-      (checkout_only && !review->FindBool("live_checkout").value_or(false)) ||
+      (legacy_checkout_only && !payment_review && live_checkout != true) ||
       !still_current()) {
     return refused;
   }
-  const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac();
-  if (!key.has_value()) {
+
+  std::optional<apps_owner::SpendPaymentPayee> payee;
+  if (payment_review) {
+    const auto* payment = review->FindDict("payment");
+    const auto* payee_id = payment ? payment->FindString("payee_id") : nullptr;
+    const auto* display =
+        payment ? payment->FindString("display_name") : nullptr;
+    const auto scale =
+        payment ? payment->FindInt("amount_scale") : std::nullopt;
+    if (!payment || payment->size() != 3 || live_checkout != false ||
+        !capture || capture->empty() || !payee_id || !display || !scale ||
+        *scale < 0 || *scale > 4) {
+      return refused;
+    }
+    payee.emplace(*payee_id, *display, static_cast<uint32_t>(*scale));
+    const auto formatted = apps_owner::FormatSpendPaymentAmount(
+        amount_minor, *currency, payee->amount_scale);
+    if (formatted.empty() || !apps_owner::IsValidSpendPaymentPayee(*payee) ||
+        !confirm_review(formatted, payee->display_name) || !still_current()) {
+      return refused;
+    }
+  } else if (review->Find("payment")) {
+    return refused;
+  }
+
+  const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac(
+      /*allow_device_password=*/payment_review);
+  if (!key.has_value() || !still_current()) {
     return refused;
   }
   auto prepared = exchange(base::DictValue()
@@ -859,6 +907,7 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
       .reviewed_amount_minor = amount_minor,
       .reviewed_currency = *currency,
       .expires_at = base::Time::FromMillisecondsSinceUnixEpoch(*expiry),
+      .payment = std::move(payee),
   };
   const auto signature = apps_owner::SignSpendConfirmationForThisMac(
       base::as_byte_span(bytes), binding);
@@ -902,13 +951,16 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
 
 MacSpendOutcome WorkspaceWindowSession::ConfirmSpendWithTouchId(
     std::string_view approval_id,
-    base::FunctionRef<bool()> document_current) const {
-  return ConfirmMacSpend(session_,
-                         {roster_.login_scope.principal, workspace_.id},
-                         approval_id, /*checkout_only=*/false, [&] {
-                           return document_current() && current() &&
-                                  IsWorkspaceRosterCurrent(roster_);
-                         });
+    base::FunctionRef<bool()> document_current,
+    ConfirmMacPaymentReview confirm_review) const {
+  return ConfirmMacSpend(
+      session_, {roster_.login_scope.principal, workspace_.id}, approval_id,
+      /*legacy_checkout_only=*/false,
+      [&] {
+        return document_current() && current() &&
+               IsWorkspaceRosterCurrent(roster_);
+      },
+      confirm_review);
 }
 
 MacSpendOutcome ConfirmPersonalSpendWithTouchId(
@@ -918,7 +970,8 @@ MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     const BearerTag& tag,
     uint64_t route_revision,
     std::string_view approval_id,
-    base::FunctionRef<bool()> document_current) {
+    base::FunctionRef<bool()> document_current,
+    ConfirmMacPaymentReview confirm_review) {
   constexpr MacSpendOutcome refused = MacSpendOutcome::kRefused;
   const auto route = edge::ReadSelectedSettingsEngineRoute();
   if (scope.workspace != "default" || !route ||
@@ -939,13 +992,15 @@ MacSpendOutcome ConfirmPersonalSpendWithTouchId(
   // The signed engine verifies the saved native grant on the enrollment
   // socket. Do not send a second copy of its bearer to a loopback HTTP peer.
   return ConfirmMacSpend(
-      *login, scope, approval_id, /*checkout_only=*/true, [&] {
+      *login, scope, approval_id, /*legacy_checkout_only=*/true,
+      [&] {
         const auto selected = edge::ReadSelectedSettingsEngineRoute();
         return ticket.current() && document_current() &&
                login->expiry() > base::Time::Now() && selected &&
                selected->revision == route_revision &&
                selected->url == route->url;
-      });
+      },
+      confirm_review);
 }
 
 std::optional<PrincipalThemePreference> RequestPrincipalTheme(

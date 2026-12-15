@@ -274,8 +274,12 @@ void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                     std::string_view workspace);
 
 enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
+using ConfirmMacPaymentReview =
+    base::FunctionRef<bool(const std::string& amount,
+                           const std::string& payee)>;
 
-// Uses the exact verified Personal profile grant for a live checkout only.
+// Uses the exact verified Personal profile grant. Non-checkout payments
+// require the browser-owned amount/payee review.
 // Blocking; the engine peer is authenticated before receiving the bearer.
 MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     const CustodyOwner& owner,
@@ -284,7 +288,8 @@ MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     const BearerTag& tag,
     uint64_t route_revision,
     std::string_view approval_id,
-    base::FunctionRef<bool()> document_current);
+    base::FunctionRef<bool()> document_current,
+    ConfirmMacPaymentReview confirm_review);
 
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
@@ -307,7 +312,8 @@ class WorkspaceWindowSession
   // document. Only the signed local engine sends the terms and challenge.
   MacSpendOutcome ConfirmSpendWithTouchId(
       std::string_view approval_id,
-      base::FunctionRef<bool()> document_current) const;
+      base::FunctionRef<bool()> document_current,
+      ConfirmMacPaymentReview confirm_review) const;
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
