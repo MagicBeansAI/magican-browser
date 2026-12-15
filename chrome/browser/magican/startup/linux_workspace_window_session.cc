@@ -699,20 +699,6 @@ LinuxWorkspaceWindowSession::LinuxWorkspaceWindowSession(
 
 LinuxWorkspaceWindowSession::~LinuxWorkspaceWindowSession() = default;
 
-std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
-    const BrowserWindowInterface& window) {
-  const auto* state = State::Find(window);
-  return state ? std::optional(state->key()) : std::nullopt;
-}
-
-bool LinuxWorkspaceWindowSession::StartRead(
-    const BrowserWindowInterface& window,
-    std::string path,
-    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
-  auto* state = State::Find(window);
-  return state && state->StartRead(std::move(path), std::move(reply));
-}
-
 LinuxWorkspaceWindowSession::StudioPreviewReader
 LinuxWorkspaceWindowSession::BindStudioPreviewReader(
     const BrowserWindowInterface& window,
@@ -731,6 +717,20 @@ LinuxWorkspaceWindowSession::BindStudioPreviewReader(
   return state->BindStudioPreviewReader(
       engine.Resolve(base::StrCat({"/api/magician/v2/vibedev/projects/",
                                    project, "/preview?verify_listener=true"})));
+}
+
+std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
+    const BrowserWindowInterface& window) {
+  const auto* state = State::Find(window);
+  return state ? std::optional(state->key()) : std::nullopt;
+}
+
+bool LinuxWorkspaceWindowSession::StartRead(
+    const BrowserWindowInterface& window,
+    std::string path,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  auto* state = State::Find(window);
+  return state && state->StartRead(std::move(path), std::move(reply));
 }
 
 }  // namespace magican::startup
