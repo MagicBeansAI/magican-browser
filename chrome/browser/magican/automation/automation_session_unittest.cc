@@ -1251,7 +1251,9 @@ TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
   const std::string grant = session_->MintOriginalLessonGrant(
       base::DictValue().Set("stageId", "stage"),
       base::BindOnce(
-          [](int* runs, base::OnceCallback<void(bool)> performed) {
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            EXPECT_FALSE(execution);
             ++*runs;
             std::move(performed).Run(true);
           },
@@ -1266,6 +1268,48 @@ TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
   EXPECT_EQ(0, runs);
   EXPECT_EQ(true, run("stage"));
   EXPECT_EQ(false, run("stage"));
+  EXPECT_EQ(1, runs);
+}
+
+TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantPinsExecutionIdentity) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto identity =
+      base::DictValue().Set("executionId", "run").Set("lane", "lane");
+  auto expected = base::DictValue()
+                      .Set("stageId", "stage")
+                      .Set("lessonExecution", identity.Clone());
+  int runs = 0;
+  const auto grant = session_->MintOriginalLessonGrant(
+      std::move(expected),
+      base::BindOnce(
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            ++*runs;
+            ASSERT_TRUE(execution);
+            EXPECT_EQ("run", execution->execution_id);
+            EXPECT_EQ("lane", execution->lane);
+            std::move(performed).Run(true);
+          },
+          &runs));
+  ASSERT_FALSE(grant.empty());
+  auto request =
+      base::DictValue().Set("stageId", "stage").Set("documentGrant", grant);
+  const auto run = [&](const base::DictValue& params) {
+    const auto json =
+        base::WriteJson(base::DictValue()
+                            .Set("id", 1)
+                            .Set("method", "Magican.runOriginalLessonStep")
+                            .Set("params", params.Clone()));
+    return Call(json.value()).FindBoolByDottedPath("result.performed");
+  };
+  EXPECT_EQ(false, run(request));
+  request.Set("lessonExecution", identity.Clone().Set("lane", "different"));
+  EXPECT_EQ(false, run(request));
+  EXPECT_EQ(0, runs);
+  request.Set("lessonExecution", std::move(identity));
+  EXPECT_EQ(true, run(request));
+  EXPECT_EQ(false, run(request));
   EXPECT_EQ(1, runs);
 }
 
@@ -2202,6 +2246,17 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ("workspace-1", status->peer_grant->workspace_id);
   EXPECT_EQ("123e4567-e89b-42d3-a456-426614174000",
             status->peer_grant->generation);
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       RetiredPeerPointerIsDeniedOnVerifiedControl) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      kErrorMethodNotAllowed,
+      ErrorCode(Call(R"({"id":1,"method":"Magican.peerPointer","params":)"
+                     R"({"lane":"thread-1","executionId":"e1","targetId":"T1",)"
+                     R"("peer":"Remote"}})")));
 }
 
 TEST_F(MagicanAutomationSessionTest,

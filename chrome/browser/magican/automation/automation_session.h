@@ -43,8 +43,13 @@ namespace magican::automation {
 class AutomationSession;
 enum class BrowserLevelAction;
 using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
+struct OriginalLessonExecution {
+  std::string execution_id;
+  std::string lane;
+};
 using OriginalLessonDispatch =
-    base::OnceCallback<void(base::OnceCallback<void(bool)>)>;
+    base::OnceCallback<void(std::optional<OriginalLessonExecution>,
+                            base::OnceCallback<void(bool)>)>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -131,8 +136,6 @@ class AutomationHost {
   virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
-  virtual std::optional<base::DictValue> PeerPointer(
-      const base::DictValue& params);
   virtual bool IsUserDrivingLane(const std::string& lane,
                                  std::string_view execution_id) const;
   // "<product>/<version>" for the hello reply.

@@ -24,6 +24,7 @@ using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
 constexpr auto kLessonClickInterval = base::Milliseconds(250);
+constexpr auto kOriginalLessonTimeout = base::Seconds(2);
 constexpr uint8_t kMaxPeerTakeoverRetries = 3;
 
 bool IsActiveExecution(LaneRunStatus status) {
@@ -106,7 +107,7 @@ void WheelController::TabDocumentChanged(TabKey tab, bool replaced_contents) {
     ++it->second->document_generation;
   }
   if (lesson_scope_ && lesson_scope_->tab == tab) {
-    lesson_scope_.reset();
+    ClearLessonTapeScope();
   }
   if (replaced_contents) {
     ClearHandoffForTab(tab);
@@ -121,7 +122,7 @@ void WheelController::TabClosed(TabKey tab) {
     return;
   }
   if (lesson_scope_ && lesson_scope_->tab == tab) {
-    lesson_scope_.reset();
+    ClearLessonTapeScope();
   }
   it->second->available = false;
   InvalidateResumeForTab(tab);
@@ -132,7 +133,7 @@ void WheelController::TabClosed(TabKey tab) {
 }
 
 void WheelController::ClearTabs() {
-  lesson_scope_.reset();
+  ClearLessonTapeScope();
   for (auto& [lane, run] : runs_) {
     run.RetireExecution();
     run.terminal = true;
@@ -146,17 +147,28 @@ void WheelController::ClearTabs() {
   NotifyUpdates();
 }
 
-void WheelController::TakeWheelOnUserInput(TabKey tab) {
+bool WheelController::TakeWheelOnUserInput(TabKey tab,
+                                           bool lesson_click_follows) {
   auto it = tabs_.find(tab);
   const auto lane = registry_->LaneOf(tab);
   if (it == tabs_.end() || !lane) {
-    return;
+    return false;
   }
   auto run = runs_.find(*lane);
   if (run == runs_.end()) {
-    return;
+    return false;
   }
+  const bool lesson_click_edge =
+      lesson_click_follows && lesson_scope_ && lesson_scope_->tab == tab &&
+      CanRecordLessonClick(*lesson_scope_, *lane, base::TimeTicks::Now(),
+                           /*user_input_took_wheel=*/false);
   run->second.tape_private = true;
+  const bool retired_original_lesson =
+      !lesson_click_edge && !original_lesson_token_.is_empty() &&
+      original_lesson_lane_ == *lane;
+  if (retired_original_lesson) {
+    ClearLessonTapeScope();
+  }
   const bool resume_was_pending = run->second.resume.has_value();
   if (resume_was_pending) {
     InvalidateResume(run->second);
@@ -165,8 +177,10 @@ void WheelController::TakeWheelOnUserInput(TabKey tab) {
   if (it->second->snapshot.driver != WheelDriver::kMagican) {
     if (resume_was_pending) {
       RefreshLane(*lane);
+    } else if (retired_original_lesson) {
+      RefreshTab(tab);
     }
-    return;
+    return lesson_click_edge;
   }
   it->second->user_hold = true;
   run->second.pause_needed = true;
@@ -175,6 +189,7 @@ void WheelController::TakeWheelOnUserInput(TabKey tab) {
   if (weak) {
     SendPendingPause(*lane);
   }
+  return lesson_click_edge;
 }
 
 bool WheelController::CanRequestResume(TabKey tab,
@@ -385,6 +400,11 @@ bool WheelController::OnPeerGrantReleaseAcknowledged(
 
 void WheelController::OnControlConnectionChanged(bool connected) {
   if (!connected) {
+    if (!original_lesson_token_.is_empty()) {
+      const auto tab = lesson_scope_->tab;
+      ClearLessonTapeScope();
+      RefreshTab(tab);
+    }
     for (auto& [lane, run] : runs_) {
       if (run.resume) {
         InvalidateResume(run);
@@ -451,6 +471,65 @@ bool WheelController::HasUserHold(TabKey tab) const {
 
 void WheelController::SetLessonTapeScope(
     std::optional<LessonTapeScope> scope) {
+  if (original_lesson_token_.is_empty()) {
+    UpdateLessonTapeScope(std::move(scope));
+  }
+}
+
+base::ScopedClosureRunner WheelController::BindOriginalLessonExecution(
+    LessonTapeScope scope,
+    const std::string& lane) {
+  const TabKey tab = scope.tab;
+  const std::string execution_id = scope.execution_id;
+  const auto current = [&] {
+    const auto run = runs_.find(lane);
+    return registry_->RunIsOpen(lane) && registry_->BoundTab(lane) == tab &&
+           registry_->OwnedTabs(lane).size() == 1 && run != runs_.end() &&
+           run->second.execution_id == execution_id &&
+           TapeCaptureRevision(tab, execution_id).has_value();
+  };
+  if (lesson_scope_ || scope.lesson_id.empty() || scope.tab_revision.empty() ||
+      !current()) {
+    return {};
+  }
+  const auto token = base::UnguessableToken::Create();
+  const auto weak = weak_factory_.GetWeakPtr();
+  const auto finish = [&] {
+    return base::BindOnce(&WheelController::EndOriginalLessonExecution, weak,
+                          token);
+  };
+  original_lesson_token_ = token;
+  original_lesson_lane_ = lane;
+  scope.lease_deadline = base::TimeTicks::Now() + kOriginalLessonTimeout;
+  original_lesson_timeout_.Start(FROM_HERE, kOriginalLessonTimeout, finish());
+  UpdateLessonTapeScope(std::move(scope));
+  if (!weak || original_lesson_token_ != token || !current()) {
+    finish().Run();
+    return {};
+  }
+  return base::ScopedClosureRunner(finish());
+}
+
+void WheelController::EndOriginalLessonExecution(base::UnguessableToken token) {
+  if (original_lesson_token_ != token) {
+    return;
+  }
+  const auto tab = lesson_scope_->tab;
+  ClearLessonTapeScope();
+  RefreshTab(tab);
+  NotifyUpdates();
+}
+
+void WheelController::ClearLessonTapeScope() {
+  lesson_scope_.reset();
+  original_lesson_token_ = {};
+  original_lesson_lane_.clear();
+  original_lesson_timeout_.Stop();
+  last_lesson_click_at_ = base::TimeTicks();
+}
+
+void WheelController::UpdateLessonTapeScope(
+    std::optional<LessonTapeScope> scope) {
   if (scope) {
     const auto it = tabs_.find(scope->tab);
     if (scope->tab == 0 || it == tabs_.end()) {
@@ -488,7 +567,9 @@ void WheelController::SetLessonClickCallback(LessonClickCallback callback) {
   lesson_click_callback_ = std::move(callback);
 }
 
-void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
+void WheelController::NotifyLessonUserClick(TabKey tab,
+                                            base::TimeTicks now,
+                                            bool user_input_took_wheel) {
   if (!lesson_scope_ || lesson_scope_->tab != tab ||
       lesson_click_callback_.is_null()) {
     return;
@@ -500,12 +581,17 @@ void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
   }
   const auto lane = registry_->LaneOf(tab);
   if (!lane || !registry_->RunIsOpen(*lane) ||
-      !registry_->IsOwned(*lane, tab)) {
+      !registry_->IsOwned(*lane, tab) ||
+      (!original_lesson_token_.is_empty() &&
+       (*lane != original_lesson_lane_ || registry_->BoundTab(*lane) != tab ||
+        registry_->OwnedTabs(*lane).size() != 1))) {
     return;
   }
   const auto run = runs_.find(*lane);
   if (run == runs_.end() || run->second.terminal ||
       run->second.execution_id != lesson_scope_->execution_id ||
+      !CanRecordLessonClick(*lesson_scope_, *lane, now,
+                            user_input_took_wheel) ||
       (last_lesson_click_at_ != base::TimeTicks() &&
        now - last_lesson_click_at_ < kLessonClickInterval)) {
     return;
@@ -513,7 +599,40 @@ void WheelController::NotifyLessonUserClick(TabKey tab, base::TimeTicks now) {
   last_lesson_click_at_ = now;
   const std::string request_id =
       base::Uuid::GenerateRandomV4().AsLowercaseString();
-  lesson_click_callback_.Run(*lesson_scope_, *lane, request_id);
+  const auto token = original_lesson_token_;
+  auto weak = weak_factory_.GetWeakPtr();
+  lesson_click_callback_.Run(*lesson_scope_, *lane, request_id,
+                             user_input_took_wheel);
+  if (weak && user_input_took_wheel && !token.is_empty() &&
+      weak->original_lesson_token_ == token && weak->lesson_scope_ &&
+      weak->lesson_scope_->tab == tab) {
+    weak->ClearLessonTapeScope();
+    weak->RefreshTab(tab);
+    weak->NotifyUpdates();
+  }
+}
+
+bool WheelController::CanRecordLessonClick(const LessonTapeScope& scope,
+                                            std::string_view lane,
+                                            base::TimeTicks now,
+                                            bool user_input_took_wheel) const {
+  if (!lesson_scope_ || *lesson_scope_ != scope || lane.empty()) {
+    return false;
+  }
+  const auto run = runs_.find(std::string(lane));
+  if (run == runs_.end() || run->second.terminal ||
+      run->second.execution_id != scope.execution_id) {
+    return false;
+  }
+  if (original_lesson_token_.is_empty()) {
+    return true;
+  }
+  return original_lesson_lane_ == lane && !scope.lease_deadline.is_null() &&
+         now < scope.lease_deadline &&
+         (user_input_took_wheel || !run->second.tape_private) &&
+         registry_->RunIsOpen(lane) && registry_->IsOwned(lane, scope.tab) &&
+         registry_->BoundTab(lane) == scope.tab &&
+         registry_->OwnedTabs(lane).size() == 1;
 }
 
 bool WheelController::IsSignInHandoffTab(TabKey tab) const {
@@ -625,6 +744,10 @@ void WheelController::OnLaneStatusChanged(
   }
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
+  if (run.terminal && original_lesson_lane_ == status.lane &&
+      !original_lesson_token_.is_empty()) {
+    ClearLessonTapeScope();
+  }
   if (status.peer_grant && run.released_peer_grant &&
       *status.peer_grant != *run.released_peer_grant) {
     run.released_peer_grant.reset();
@@ -650,7 +773,13 @@ void WheelController::OnLaneStatusChanged(
                     status.escalation && !status.escalation->empty()) ||
                    (status.status == LaneRunStatus::kWaitingUser &&
                     !external_wait && !run.handoff);
+  const bool became_tape_private =
+      !run.tape_private && (run.handoff || run.needs_user);
   run.tape_private |= run.handoff || run.needs_user;
+  if (became_tape_private && original_lesson_lane_ == status.lane &&
+      !original_lesson_token_.is_empty()) {
+    ClearLessonTapeScope();
+  }
   if ((run.handoff || run.needs_user) && run.resume) {
     InvalidateResume(run);
   }
@@ -678,6 +807,9 @@ void WheelController::OnLaneRevoked(const std::string& lane) {
 }
 
 void WheelController::OnLaneRunOpened(const std::string& lane) {
+  if (original_lesson_lane_ == lane && !original_lesson_token_.is_empty()) {
+    ClearLessonTapeScope();
+  }
   Run& run = runs_[lane];
   run.RetireExecution();
   // Regrant opens a new browser run. The daemon may reuse its execution ID.
@@ -690,8 +822,9 @@ void WheelController::OnLaneRunEnded(const std::string& lane) {
   if (auto it = runs_.find(lane); it != runs_.end()) {
     it->second.RetireExecution();
   }
-  if (lesson_scope_ && registry_->LaneOf(lesson_scope_->tab) == lane) {
-    lesson_scope_.reset();
+  if (lesson_scope_ && (original_lesson_lane_ == lane ||
+                        registry_->LaneOf(lesson_scope_->tab) == lane)) {
+    ClearLessonTapeScope();
   }
   RefreshLane(lane);
 }
@@ -709,6 +842,13 @@ void WheelController::OnTabControlChanged(TabKey tab) {
 
 void WheelController::OnTabLaneChanged(TabKey tab,
                                        const std::optional<std::string>& lane) {
+  if (!original_lesson_token_.is_empty() &&
+      ((lesson_scope_->tab == tab && lane != original_lesson_lane_) ||
+       (lesson_scope_->tab != tab && lane == original_lesson_lane_))) {
+    const auto lesson_tab = lesson_scope_->tab;
+    ClearLessonTapeScope();
+    RefreshTab(lesson_tab);
+  }
   if (!lane) {
     InvalidateResumeForTab(tab);
     ClearHandoffForTab(tab);

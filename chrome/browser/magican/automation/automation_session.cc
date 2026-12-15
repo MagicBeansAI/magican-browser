@@ -345,11 +345,6 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-std::optional<base::DictValue> AutomationHost::PeerPointer(
-    const base::DictValue& params) {
-  return std::nullopt;
-}
-
 bool AutomationHost::IsUserDrivingLane(const std::string& lane,
                                        std::string_view execution_id) const {
   return false;
@@ -927,7 +922,6 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
-      case BrowserLevelAction::kPeerPointer:
       case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
@@ -1023,20 +1017,6 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
       return;
-    case BrowserLevelAction::kPeerPointer: {
-      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
-          edge_control_ || observe_only_) {
-        SendError(id, kErrorMethodNotAllowed, "peer pointer requires control");
-        return;
-      }
-      auto result = host_->PeerPointer(params);
-      if (!result) {
-        SendError(id, kErrorInvalidParams, "peer pointer is no longer current");
-        return;
-      }
-      SendResult(id, std::move(*result));
-      return;
-    }
     case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       if (!PeerGrantReleaseAcknowledged(params)) {
         SendError(id, kErrorInvalidParams,
@@ -3420,6 +3400,20 @@ void AutomationSession::RunOriginalLessonStep(int id,
               "a control request already uses that id");
     return;
   }
+  std::optional<OriginalLessonExecution> execution;
+  if (const auto* supplied = params.Find("lessonExecution")) {
+    const auto* identity = supplied->GetIfDict();
+    const auto* id_value =
+        identity ? identity->FindString("executionId") : nullptr;
+    const auto* lane = identity ? identity->FindString("lane") : nullptr;
+    if (!identity || identity->size() != 2 || !id_value || id_value->empty() ||
+        id_value->size() > 256 || !lane || lane->empty() ||
+        lane->size() > 128) {
+      SendResult(id, base::DictValue().Set("performed", false));
+      return;
+    }
+    execution.emplace(*id_value, *lane);
+  }
   if (!original_lesson_grant_ ||
       base::TimeTicks::Now() >= original_lesson_grant_->expires ||
       original_lesson_grant_->expected != params) {
@@ -3431,18 +3425,20 @@ void AutomationSession::RunOriginalLessonStep(int id,
   auto dispatch = std::move(original_lesson_grant_->dispatch);
   original_lesson_grant_.reset();
   pending_control_replies_.insert(id);
-  std::move(dispatch).Run(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-      base::BindOnce(
-          [](base::WeakPtr<AutomationSession> session, int request,
-             bool performed) {
-            if (session) {
-              base::DictValue result;
-              result.Set("performed", performed);
-              session->ReplyControl(request, std::move(result));
-            }
-          },
-          weak_factory_.GetWeakPtr(), id),
-      false));
+  std::move(dispatch).Run(std::move(execution),
+                          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                              base::BindOnce(
+                                  [](base::WeakPtr<AutomationSession> session,
+                                     int request, bool performed) {
+                                    if (session) {
+                                      base::DictValue result;
+                                      result.Set("performed", performed);
+                                      session->ReplyControl(request,
+                                                            std::move(result));
+                                    }
+                                  },
+                                  weak_factory_.GetWeakPtr(), id),
+                              false));
 }
 
 void AutomationSession::ReplyPrivacySensitiveControl(

@@ -31,6 +31,13 @@ struct TutorControlToReveal {
   bool operator==(const TutorControlToReveal&) const = default;
 };
 
+struct TutorLessonExecution {
+  std::string execution_id;
+  std::string lane;
+
+  bool operator==(const TutorLessonExecution&) const = default;
+};
+
 struct TutorPageCoach {
   LessonStepTarget step;
   GURL page;
@@ -38,6 +45,7 @@ struct TutorPageCoach {
   std::optional<TutorControlToReveal> authored_action;
   double presentation_generation = 0;
   double lesson_revision = 0;
+  std::optional<TutorLessonExecution> execution = std::nullopt;
 
   bool operator==(const TutorPageCoach&) const = default;
 };

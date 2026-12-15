@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -446,12 +445,15 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
         tab ? tab->GetBrowserWindowInterface() : nullptr;
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
-      owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
-      if (SourceOfInput(event) == InputSource::kUser &&
+      const bool click_follows =
+          SourceOfInput(event) == InputSource::kUser &&
           (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
-           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart);
+      const bool user_input_took_wheel =
+          owner_->wheel_controller_->TakeWheelOnUserInput(tab_, click_follows);
+      if (click_follows) {
         owner_->wheel_controller_->NotifyLessonUserClick(
-            tab_, base::TimeTicks::Now());
+            tab_, base::TimeTicks::Now(), user_input_took_wheel);
       }
     }
   }
@@ -1014,67 +1016,6 @@ bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
 }
 
-std::optional<base::DictValue> BrowserAutomationHost::PeerPointer(
-    const base::DictValue& params) {
-  const auto* lane = params.FindString("lane");
-  const auto* execution = params.FindString("executionId");
-  const auto* target = params.FindString("targetId");
-  const auto* peer = params.FindString("peer");
-  if (!wheel_controller_ || !HasControlConnection() || !lane ||
-      !execution || !target || !peer ||
-      !registry_.RunIsOpen(*lane) || IsTablessLane(*lane)) {
-    return std::nullopt;
-  }
-  const auto* status = registry_.observers().GetStatus(*lane);
-  if (!status || status->status != LaneRunStatus::kRunning ||
-      status->execution_id != *execution || status->peer != *peer) {
-    return std::nullopt;
-  }
-  const auto owned = FindTarget(*target);
-  if (!owned || !registry_.IsOwned(*lane, owned->tab) ||
-      IsTabPrivate(owned->tab)) {
-    return std::nullopt;
-  }
-  auto* contents = ContentsFor(owned->tab);
-  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  const auto snapshot = wheel::ReadWheelState(owned->tab);
-  if (!frame || !frame->IsActive() ||
-      contents->GetVisibility() != content::Visibility::VISIBLE ||
-      snapshot.driver != wheel::WheelDriver::kPeer ||
-      snapshot.peer_name != *peer) {
-    return std::nullopt;
-  }
-
-  const std::string navigation_id = base::NumberToString(frame->GetNavigationId());
-  const std::string revision = base::NumberToString(snapshot.revision);
-  base::DictValue result;
-  if (params.size() == 4) {
-    result.Set("navigationId", navigation_id);
-    result.Set("wheelRevision", revision);
-    return result;
-  }
-
-  const auto* provided_navigation = params.FindString("navigationId");
-  const auto* provided_revision = params.FindString("wheelRevision");
-  const auto x = params.FindDouble("x");
-  const auto y = params.FindDouble("y");
-  if (params.size() != 8 || !provided_navigation || !provided_revision ||
-      *provided_navigation != navigation_id || *provided_revision != revision ||
-      !x || !y || !std::isfinite(*x) || !std::isfinite(*y) ||
-      *x < 0 || *x >= 1 || *y < 0 || *y >= 1) {
-    return std::nullopt;
-  }
-  PublishPeerPagePointer(
-      contents,
-      PeerPagePointer{.document = frame->GetWeakDocumentPtr(),
-                      .navigation_id = frame->GetNavigationId(),
-                      .wheel_revision = snapshot.revision,
-                      .peer_name = snapshot.peer_name,
-                      .viewport_fraction = gfx::PointF(
-                          static_cast<float>(*x), static_cast<float>(*y))});
-  return result;
-}
-
 bool BrowserAutomationHost::IsUserDrivingLane(
     const std::string& lane,
     std::string_view execution_id) const {
@@ -1202,16 +1143,37 @@ void BrowserAutomationHost::SetLessonTapeScope(
       producer_tab, execution_id, lesson_id, tab_revision});
 }
 
+base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
+    content::RenderFrameHost& original,
+    const OriginalLessonExecution& execution,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&original);
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!wheel_controller_ || !tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != &original || !original.IsActive() ||
+      IsTabPrivate(*tab)) {
+    return {};
+  }
+  return wheel_controller_->BindOriginalLessonExecution(
+      wheel::LessonTapeScope{*tab, execution.execution_id, lesson_id,
+                             tab_revision},
+      execution.lane);
+}
+
 bool BrowserAutomationHost::RecordLessonClick(
     const wheel::LessonTapeScope& scope,
     const std::string& lane,
-    const std::string& request_id) {
+    const std::string& request_id,
+    bool user_input_took_wheel) {
   if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
       !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
       lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
       scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
       scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
-      scope.tab_revision.size() > 256) {
+      scope.tab_revision.size() > 256 || !wheel_controller_ ||
+      !wheel_controller_->CanRecordLessonClick(
+          scope, lane, base::TimeTicks::Now(), user_input_took_wheel)) {
     return false;
   }
   base::DictValue params;

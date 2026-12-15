@@ -275,6 +275,10 @@ interface ComposerClient {
   OnScreenAskDraft(string request_id, string text, string tab_revision,
                    string principal, string workspace, int64 expires_at_ms,
                    ComposerTabCapture capture);
+  // A one-use browser-recorded Chat landing. Keep it provisional until
+  // PrepareFloorLinkDraft reserves this exact offer for the current floor.
+  OnFloorLinkDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -431,6 +435,11 @@ interface ComposerHost {
   // Explicit approval for one saved typed action on the current page.
   // Returns an empty grant when the display or its authority changed.
   MintOriginalLessonGrant(string approval_json) => (string grant);
+  // Reserve and authorize the exact floor without resolving the source.
+  PrepareFloorLinkDraft(string request_id) => (bool reserved);
+  FinishFloorLinkDraft(string request_id, bool ready) => (string delivery_token);
+  // The token proves this renderer received the Finish reply.
+  CommitFloorLinkDraft(string request_id, string delivery_token) => (bool committed);
   // Read-only execution panel for the selected tab of a bound Linux Workspace.
   ReadLinuxWorkspaceTape(string tab_revision) => (string panel_json);
 };

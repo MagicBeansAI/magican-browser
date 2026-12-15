@@ -3721,19 +3721,25 @@ void ShowMacPaymentReview(
     scoped_refptr<base::RefCountedData<SpendReviewAnswer>> answer,
     base::TimeTicks deadline,
     std::string amount,
-    std::string payee) {
+    std::string payee,
+    bool read_from_page) {
   if (!source || !source->live->data.load() || !window || !window->IsActive() ||
       window->IsDeleteScheduled() || base::TimeTicks::Now() >= deadline) {
     answer->data.done.Signal();
     return;
   }
+  ui::DialogModel::Builder builder;
+  builder.SetTitle(u"Confirm this payment")
+      .AddParagraph(
+          ui::DialogModelLabel(u"Amount  " + base::UTF8ToUTF16(amount)))
+      .AddParagraph(
+          ui::DialogModelLabel(u"Payee  " + base::UTF8ToUTF16(payee)));
+  if (read_from_page) {
+    builder.AddParagraph(ui::DialogModelLabel(
+        u"Read from this page. No payment provider verified these terms."));
+  }
   auto dialog =
-      ui::DialogModel::Builder()
-          .SetTitle(u"Confirm this payment")
-          .AddParagraph(
-              ui::DialogModelLabel(u"Amount  " + base::UTF8ToUTF16(amount)))
-          .AddParagraph(
-              ui::DialogModelLabel(u"Payee  " + base::UTF8ToUTF16(payee)))
+      builder
           .AddParagraph(ui::DialogModelLabel(
               u"Use Touch ID or your Mac password to authorize this payment."))
           .AddOkButton(
@@ -3853,7 +3859,8 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
       [](scoped_refptr<base::SequencedTaskRunner> ui_runner,
          base::WeakPtr<SpendSourceTab> source,
          base::WeakPtr<BrowserWindowInterface> window,
-         const std::string& amount, const std::string& payee) {
+         const std::string& amount, const std::string& payee,
+         bool read_from_page) {
         constexpr auto kReviewTimeout = base::Seconds(45);
         auto answer =
             base::MakeRefCounted<base::RefCountedData<SpendReviewAnswer>>();
@@ -3861,7 +3868,7 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
                    FROM_HERE,
                    base::BindOnce(&ShowMacPaymentReview, source, window, answer,
                                   base::TimeTicks::Now() + kReviewTimeout,
-                                  amount, payee)) &&
+                                  amount, payee, read_from_page)) &&
                answer->data.done.TimedWait(kReviewTimeout) &&
                answer->data.accepted;
       },
@@ -3879,16 +3886,19 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
                  scoped_refptr<startup::CustodyLiveness> live,
                  scoped_refptr<startup::CustodyLiveness> tab_live,
                  scoped_refptr<magican::NoAiCancellation> no_ai,
-                 base::RepeatingCallback<bool(
-                     const std::string&, const std::string&)> request_review,
+                 base::RepeatingCallback<bool(const std::string&,
+                                              const std::string&, bool)>
+                     request_review,
                  const std::string& approval) {
                 const auto current = [&] {
                   return live->data.load() && tab_live->data.load() && no_ai &&
                          !no_ai->data.IsSet();
                 };
                 const auto confirm_review = [&](const std::string& amount,
-                                                const std::string& payee) {
-                  return current() && request_review.Run(amount, payee) &&
+                                                const std::string& payee,
+                                                bool read_from_page) {
+                  return current() &&
+                         request_review.Run(amount, payee, read_from_page) &&
                          current();
                 };
                 if (session) {
