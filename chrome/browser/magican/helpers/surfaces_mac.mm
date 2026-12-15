@@ -358,7 +358,7 @@ NSArray<NSString*>* EventNames(Kind kind) {
     case Kind::kNotify:
       return @[
         @"notifications-enabled-changed", @"app-theme-changed",
-        @"notch://answer"
+        @"notch://answer", @"notch://arrival-unavailable"
       ];
     case Kind::kPicker:
       return @[ @"screen-region-picker-reset" ];
@@ -457,6 +457,8 @@ class HelperNotifications final : public os::Notifications {
 
 bool PublishNotchSummary(NSString* command, NSDictionary* args);
 void UpdateNeedsYouNotification(bool pending);
+id CurrentNeedsYouArrival();
+void OnNeedsYouArrivalUnavailable(NSDictionary* arrival);
 void RetryUndeliveredNeedsYouNotification(NSString* attempt);
 bool QueueNotchAnswer(NSDictionary* args,
                       bool from_system_notification = false);
@@ -3486,8 +3488,24 @@ void NoteAssistMenuOpen(bool open);
           _browserPresented) {
         return magican::helpers::DrainNotchAnswers();
       }
-      if ([command isEqualToString:@"publish_notch_inbox"] ||
-          [command isEqualToString:@"publish_notch_runs"] ||
+      if ([command isEqualToString:@"queue_notch_overlay_answer"]) {
+        return _browserPresented && _committed && !_disposed &&
+                       _panel.visible &&
+                       magican::helpers::QueueNotchAnswer(args)
+                   ? NSNull.null
+                   : nil;
+      }
+      if ([command isEqualToString:@"publish_notch_inbox"]) {
+        return _browserPresented &&
+                       magican::helpers::PublishNotchSummary(command, args)
+                   ? @{
+                       @"systemArrival" :
+                               magican::helpers::CurrentNeedsYouArrival()
+                           ?: NSNull.null
+                     }
+                   : nil;
+      }
+      if ([command isEqualToString:@"publish_notch_runs"] ||
           [command isEqualToString:@"notch_report"]) {
         return _browserPresented &&
                        magican::helpers::PublishNotchSummary(command, args)
@@ -4368,6 +4386,8 @@ void NoteAssistMenuOpen(bool open);
 @interface MagicanNeedsYouNotification
     : NSObject <UNUserNotificationCenterDelegate>
 - (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue;
+- (NSDictionary*)arrival;
+- (void)releaseAttempt:(NSString*)attempt;
 - (void)publishTarget:
     (std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget>)
         target;
@@ -4377,6 +4397,7 @@ void NoteAssistMenuOpen(bool open);
 
 @implementation MagicanNeedsYouNotification {
   NSString* _identifier;
+  NSString* _arrivalId;
   NSString* _attempt;
   std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget> _target;
 }
@@ -4386,6 +4407,30 @@ void NoteAssistMenuOpen(bool open);
   NSArray* ids = @[ identifier ];
   [center removePendingNotificationRequestsWithIdentifiers:ids];
   [center removeDeliveredNotificationsWithIdentifiers:ids];
+}
+
+- (NSDictionary*)arrival {
+  return _arrivalId && _target ? @{
+    @"claim" : _arrivalId,
+    @"id" : base::SysUTF8ToNSString(_target->id),
+    @"correlationId" : base::SysUTF8ToNSString(_target->correlation)
+  }
+                               : nil;
+}
+
+- (void)releaseArrival {
+  NSDictionary* arrival = [self arrival];
+  _arrivalId = nil;
+  if (arrival) {
+    magican::helpers::OnNeedsYouArrivalUnavailable(arrival);
+  }
+}
+
+- (void)releaseAttempt:(NSString*)attempt {
+  if ([_attempt isEqualToString:attempt]) {
+    _attempt = nil;
+    [self releaseArrival];
+  }
 }
 
 - (void)deliverRequest:(NSString*)identifier
@@ -4403,8 +4448,13 @@ void NoteAssistMenuOpen(bool open);
                                            trigger:nil];
   void (^afterDelivery)(NSError* _Nullable) = ^(NSError* _Nullable error) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      if (!error && ![self->_identifier isEqualToString:identifier]) {
-        [self removeRequest:identifier center:center];
+      if (![self->_identifier isEqualToString:identifier]) {
+        if (!error) {
+          [self removeRequest:identifier center:center];
+        }
+      } else if (error) {
+        self->_identifier = nil;
+        [self releaseArrival];
       }
     });
   };
@@ -4421,7 +4471,9 @@ void NoteAssistMenuOpen(bool open);
 - (void)publishTarget:
     (std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget>)
         target {
+  NSString* retainedArrival = target == _target ? _arrivalId : nil;
   _target = std::move(target);
+  _arrivalId = nil;
   _attempt = nil;
   UNUserNotificationCenter* center =
       UNUserNotificationCenter.currentNotificationCenter;
@@ -4439,15 +4491,22 @@ void NoteAssistMenuOpen(bool open);
   center.delegate = self;
   NSString* identifier = NSUUID.UUID.UUIDString;
   _identifier = identifier;
+  _arrivalId = retainedArrival ?: identifier;
   // This path runs only with Magican notifications enabled. macOS still
   // owns permission, including a user's decision to deny notification alerts.
   void (^afterAuthorization)(BOOL, NSError* _Nullable) =
       ^(BOOL granted, NSError* _Nullable error) {
-        if (granted && !error) {
-          dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (![self->_identifier isEqualToString:identifier]) {
+            return;
+          }
+          if (granted && !error) {
             [self deliverRequest:identifier center:center];
-          });
-        }
+          } else {
+            self->_identifier = nil;
+            [self releaseArrival];
+          }
+        });
       };
   [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert
                         completionHandler:afterAuthorization];
@@ -4529,6 +4588,18 @@ MagicanNeedsYouNotification* NeedsYouNotification() {
 
 void UpdateNeedsYouNotification(bool pending) {
   [NeedsYouNotification() updateFromQueue:pending ? &NotchAnswers() : nullptr];
+}
+
+id CurrentNeedsYouArrival() {
+  return [NeedsYouNotification() arrival];
+}
+
+void OnNeedsYouArrivalUnavailable(NSDictionary* arrival) {
+  MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
+  if ([publisher canDeliverNeedsYouNotification]) {
+    [publisher acceptBrowserEvent:@"notch://arrival-unavailable"
+                          payload:arrival];
+  }
 }
 
 void RetryUndeliveredNeedsYouNotification(NSString* attempt) {
@@ -4617,6 +4688,7 @@ void ExpireNotchAnswer(NSString* item, NSString* attempt) {
                         @"Attention did not respond. Try again.");
       break;
     case NotchAnswerQueue::Expiry::kOpenUnconfirmed:
+      [NeedsYouNotification() releaseAttempt:attempt];
       ReportNotchAnswer(item, attempt, NO, kNotchOpenUnconfirmed);
       break;
   }
@@ -4668,6 +4740,9 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
                                base::SysNSStringToUTF8(attempt),
                                ok.boolValue)) {
       return false;
+    }
+    if (!ok.boolValue) {
+      [NeedsYouNotification() releaseAttempt:attempt];
     }
     ReportNotchAnswer(item, attempt, ok.boolValue, message);
     return true;
@@ -4827,11 +4902,17 @@ bool PublishNotchSummary(NSString* command, NSDictionary* args) {
     NotchAnswers().Publish(std::move(inbox));
     PublishedNotchCount() = count;
     MagicanDesktopSurface* publisher = Surfaces()[@"notify-overlay"];
-    UpdateNeedsYouNotification([publisher canDeliverNeedsYouNotification]);
-    // Retain the snapshot even when the notification fallback owns the Ask.
+    // A signed overlay that already reserved these launchers can let the OS
+    // claim one exact row while the notch cannot present. Older overlay
+    // documents continue to own all their launchers.
     NSArray* visible_inbox = JSONValue(NotchAnswers().VisibleInbox()) ?: @[];
-    return orb && [orb publishNotchInbox:visible_inbox
-                                   count:PublishedNotchCount()];
+    const bool notch_ready =
+        orb && [orb publishNotchInbox:visible_inbox
+                                count:PublishedNotchCount()];
+    UpdateNeedsYouNotification(
+        !notch_ready && [ReadBoolean(args[@"nativeArrival"]) boolValue] &&
+        [publisher canDeliverNeedsYouNotification]);
+    return true;
   }
   return true;
 }
