@@ -42,6 +42,8 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   void SetCompletionBadge(bool visible, double duration, bool spring) override;
   void SetAttentionBadge(bool visible, bool animated) override;
   void SetVisible(bool visible);
+  // Settles live indicators when macOS accessibility preferences change.
+  void ApplyBadgeMotion(bool reduced_motion);
 
   // StatusIconMenuModel::Observer overrides:
   void OnMenuStateChanged() override;
@@ -67,6 +69,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest,
                            Os26_StatusIconHiddenInFullscreen);
   FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest, Title);
+  FRIEND_TEST_ALL_PREFIXES(StatusIconMacTest, ReducedMotionSettlesLiveBadges);
 
   void CreateMenu(ui::MenuModel* model);
 
@@ -92,6 +95,7 @@ class StatusIconMac : public StatusIcon, public StatusIconMenuModel::Observer {
   // from before it did, restored when the text is removed.
   bool has_title_ = false;
   NSCellImagePosition untitled_image_position_ = NSImageOnly;
+  bool attention_animation_requested_ = false;
 
   // Stores the menu model so that it can be created later in
   // OpenContextMenu() or so its observers can be cleaned up.
