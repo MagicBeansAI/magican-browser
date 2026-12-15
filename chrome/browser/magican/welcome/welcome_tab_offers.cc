@@ -181,13 +181,18 @@ void WelcomeTabOffers::ReadSelectedNote(Profile& profile,
   frame->ExecuteJavaScriptInIsolatedWorld(
       u"(() => { const s = window.getSelection?.(); "
       u"if (!s || s.isCollapsed || !s.rangeCount) return null; "
+      u"const pieces = []; "
       u"for (let i = 0; i < s.rangeCount; ++i) { "
       u"const r = s.getRangeAt(i); "
+      u"if (r.startContainer.getRootNode() !== document || "
+      u"r.endContainer.getRootNode() !== document) return null; "
       u"const excluded = document.querySelectorAll('[data-private],"
       u"[data-sensitive],[data-secret],[data-contextual-assist-private],"
       u"[data-contextual-assist-exclude]'); "
-      u"for (const e of excluded) if (r.intersectsNode(e)) return null; } "
-      u"const text = s.toString(); "
+      u"for (const e of excluded) if (r.intersectsNode(e)) return null; "
+      u"pieces.push(r.toString()); } "
+      u"const text = pieces.join(''); "
+      u"if (text !== s.toString()) return null; "
       u"return text && new TextEncoder().encode(text).length <= 4096 "
       u"? text : null; })()",
       base::BindOnce(
