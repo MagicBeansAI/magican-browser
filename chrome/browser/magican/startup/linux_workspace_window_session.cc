@@ -18,6 +18,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -292,15 +293,12 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
              : std::nullopt;
 }
 
-std::optional<credential::InboundHttp> SendRead(
-    const CustodySession& child,
+constexpr char kPrincipalLookPath[] = "/api/magician/v2/you/preferences";
+
+std::optional<credential::InboundHttp> SendScopedRead(
+    std::string_view bearer,
     const GURL& target,
-    uint64_t route_revision,
-    scoped_refptr<CustodyLiveness> live) {
-  const auto current = [&] {
-    return live->data.load() && child.expiry() > base::Time::Now() &&
-           NativeRouteMatches(route_revision);
-  };
+    base::FunctionRef<bool()> current) {
   if (!current()) {
     return std::nullopt;
   }
@@ -308,12 +306,58 @@ std::optional<credential::InboundHttp> SendRead(
   request.method = "GET";
   request.url = target.spec();
   request.headers.emplace_back("authorization",
-                               base::StrCat({"Bearer ", child.bearer()}));
+                               base::StrCat({"Bearer ", bearer}));
   auto transport = credential::CreateDirectLoopbackFetchTransport();
   auto response = transport->Send(request);
   std::ranges::fill(request.headers.front().second, '\0');
   return response && current() ? std::optional(std::move(*response))
                                : std::nullopt;
+}
+
+std::optional<credential::InboundHttp> SendRead(
+    const CustodySession& child,
+    const GURL& target,
+    uint64_t route_revision,
+    scoped_refptr<CustodyLiveness> live) {
+  return SendScopedRead(child.bearer(), target, [&] {
+    return live->data.load() && child.expiry() > base::Time::Now() &&
+           NativeRouteMatches(route_revision);
+  });
+}
+
+std::optional<std::string> ParseLook(
+    const std::optional<credential::InboundHttp>& reply) {
+  if (!reply || reply->status != 200 || reply->body.size() > 4096) {
+    return std::nullopt;
+  }
+  const auto json =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  const auto* look = json ? json->FindString("look") : nullptr;
+  return look && (*look == "standard" || *look == "terminal")
+             ? std::make_optional(*look)
+             : std::nullopt;
+}
+
+bool PersonalLookWindow(const BrowserWindowInterface& window) {
+  const auto* init = BrowserInitState::From(&window);
+  return init && !init->RequiresMagicanWorkspaceSession();
+}
+
+std::optional<std::string> ReadPersonalLook(BearerTag tag,
+                                            uint64_t route_revision) {
+  const auto current = [&] { return NativeRouteMatches(route_revision); };
+  if (!current()) {
+    return std::nullopt;
+  }
+  auto bearer = ReadParentBearer(tag);
+  if (!bearer) {
+    return std::nullopt;
+  }
+  const auto response = SendScopedRead(
+      *bearer, GURL(chrome::kMagicianEngineOrigin).Resolve(kPrincipalLookPath),
+      current);
+  std::ranges::fill(*bearer, '\0');
+  return ParseLook(response);
 }
 
 std::optional<GURL> WorkspaceReadUrl(std::string_view path) {
@@ -978,6 +1022,68 @@ bool LinuxWorkspaceWindowSession::StartRead(
     base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
   auto* state = State::Find(window);
   return state && state->StartRead(std::move(path), std::move(reply));
+}
+
+bool ReadLinuxPrincipalLook(
+    BrowserWindowInterface& window,
+    base::OnceCallback<void(std::optional<std::string>)> reply) {
+  const uint64_t revision = settings::EngineRouteRevision();
+  if (!EligibleProfile(window.GetProfile()) || window.IsDeleteScheduled() ||
+      !NativeRouteMatches(revision)) {
+    return false;
+  }
+  if (const auto key = LinuxWorkspaceWindowSession::CurrentKey(window)) {
+    return LinuxWorkspaceWindowSession::StartRead(
+        window, kPrincipalLookPath,
+        base::BindOnce(
+            [](base::WeakPtr<BrowserWindowInterface> window,
+               base::UnguessableToken expected_key, uint64_t revision,
+               base::OnceCallback<void(std::optional<std::string>)> reply,
+               std::optional<credential::InboundHttp> response) {
+              const bool current = window && NativeRouteMatches(revision) &&
+                                   LinuxWorkspaceWindowSession::CurrentKey(
+                                       *window) == expected_key;
+              std::move(reply).Run(current ? ParseLook(response)
+                                           : std::nullopt);
+            },
+            window.GetWeakPtr(), *key, revision, std::move(reply)));
+  }
+  if (!PersonalLookWindow(window)) {
+    return false;
+  }
+  auto& startup = GetStartupSession();
+  const auto profile_key = reinterpret_cast<uintptr_t>(window.GetProfile());
+  const auto scope = startup.VerifiedScope(profile_key);
+  const auto tag = startup.VerifiedSessionBearerTag(profile_key);
+  const auto authority = startup.SessionAuthority(profile_key);
+  if (!scope || scope->workspace != "default" || !tag || !authority) {
+    return false;
+  }
+  return base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+      base::BindOnce(&ReadPersonalLook, *tag, revision),
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> window, Scope scope,
+             BearerTag tag, std::string authority, uint64_t revision,
+             base::OnceCallback<void(std::optional<std::string>)> reply,
+             std::optional<std::string> look) {
+            if (!window || window->IsDeleteScheduled() ||
+                !EligibleProfile(window->GetProfile()) ||
+                !PersonalLookWindow(*window) || !NativeRouteMatches(revision)) {
+              std::move(reply).Run(std::nullopt);
+              return;
+            }
+            const auto profile_key =
+                reinterpret_cast<uintptr_t>(window->GetProfile());
+            auto& startup = GetStartupSession();
+            const bool current =
+                startup.VerifiedScope(profile_key) == scope &&
+                startup.SessionAuthority(profile_key) == authority &&
+                startup.MatchesSessionBearerTag(profile_key, tag);
+            std::move(reply).Run(current ? std::move(look) : std::nullopt);
+          },
+          window.GetWeakPtr(), *scope, *tag, *authority, revision,
+          std::move(reply)));
 }
 
 void LinuxWorkspaceWindowSession::OpenDedicatedWindow(

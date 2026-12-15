@@ -16,6 +16,7 @@
 #include "content/public/browser/visibility.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
+class BrowserWindowInterface;
 class Profile;
 
 namespace content {
@@ -50,6 +51,8 @@ bool SaveAppearance(Profile& profile,
 
 #if BUILDFLAG(IS_MAC)
 void RefreshPrincipalTheme(Profile& profile);
+#elif BUILDFLAG(IS_LINUX)
+void RefreshLinuxPrincipalLook(BrowserWindowInterface& window);
 #endif
 
 // Binds only for an admitted document. The receiver is dropped otherwise.

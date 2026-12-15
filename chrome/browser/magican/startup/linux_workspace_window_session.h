@@ -18,6 +18,12 @@ class BrowserWindowInterface;
 
 namespace magican::startup {
 
+// Reads the fixed principal Look preference through the exact authenticated
+// window session. Tagged windows never fall back to Personal credentials.
+bool ReadLinuxPrincipalLook(
+    BrowserWindowInterface& window,
+    base::OnceCallback<void(std::optional<std::string>)> reply);
+
 // Native lifetime of a restored Linux Workspace's independent engine session.
 // The saved reference is only a selector. The parent's live startup grant and
 // the engine's authenticated child receipt establish the binding.
