@@ -2380,7 +2380,6 @@ void BrowserView::OnLeftLoomDocumentEvent(
 #endif
   using Event = magican::LeftLoomDocumentEvent;
   using Loom = magican::LeftLoomCoordinator;
-  const bool had_ready_loom = HasReadyLeftLoom();
   auto* controller = tabs::VerticalTabStripStateController::From(browser_);
   switch (event) {
     case Event::kLiteDisplayMode:
@@ -2496,6 +2495,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       left_loom_dock_chosen_ = false;
       break;
     case Event::kExpand:
+    case Event::kShortcutExpand:
     case Event::kToggle:
     case Event::kFold: {
       if (!left_loom_coordinator_->loom_available() ||
@@ -2506,12 +2506,14 @@ void BrowserView::OnLeftLoomDocumentEvent(
       const bool was_open = left_loom_coordinator_->IsLoomDocked();
       const bool panel_on_left = IsMagicanPanelOnLeft();
       const bool expand =
-          event == Event::kExpand ||
+          event == Event::kExpand || event == Event::kShortcutExpand ||
           (event == Event::kToggle && (!was_open || panel_on_left));
       if (expand && !panel_on_left &&
-          !left_loom_coordinator_->CanOpenLoom(
-              LeftLoomPageBudgetWidth(),
-              tabs::kVerticalTabStripUncollapsedMaxWidth)) {
+          !(event == Event::kShortcutExpand
+                ? CanFitLoomForShortcut()
+                : left_loom_coordinator_->CanOpenLoom(
+                      LeftLoomPageBudgetWidth(),
+                      tabs::kVerticalTabStripUncollapsedMaxWidth))) {
         return;
       }
       const int dock_width = left_loom_coordinator_->IsLoomPeeking()
@@ -2543,11 +2545,6 @@ void BrowserView::OnLeftLoomDocumentEvent(
     }
   }
   UpdateLeftLoomTabCollapse();
-  if (had_ready_loom != HasReadyLeftLoom()) {
-    if (auto* bar = GetLocationBarView()) {
-      bar->InvalidateLayout();
-    }
-  }
   InvalidateLayout();
   if (event == Event::kReady) {
     MaybeHandoffStandaloneLoom();
@@ -2758,6 +2755,26 @@ std::optional<base::TimeDelta> BrowserView::LeftRailAnimationDuration(
 }
 
 BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
+  return FocusLeftLoomImpl(/*from_shortcut=*/false);
+}
+
+bool BrowserView::CanFitLoomForShortcut() const {
+  return left_loom_coordinator_->CanFitLoomBesideFoldedTabs(
+      LeftLoomPageBudgetWidth(), tabs::kVerticalTabStripCollapsedWidth);
+}
+
+bool BrowserView::CanShowLoomPeekPopup() const {
+#if BUILDFLAG(IS_MAC)
+  if (magican_account_chrome_hidden_) {
+    return false;
+  }
+#endif
+  return HasLeftLoomShortcut() && !HasReadyLeftLoom() && !IsFullscreen() &&
+         !IsMagicanPanelOnLeft() && width() > 0 && !CanFitLoomForShortcut();
+}
+
+BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoomImpl(
+    bool from_shortcut) {
   if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
     return LeftLoomFocusResult::kHostUnavailable;
   }
@@ -2793,14 +2810,18 @@ BrowserView::LeftLoomFocusResult BrowserView::FocusLeftLoom() {
     left_loom_move_panel_->RequestFocus();
     return LeftLoomFocusResult::kShown;
   }
-  if (left_loom_coordinator_->CanOpenLoom(
-          LeftLoomPageBudgetWidth(),
-          tabs::kVerticalTabStripUncollapsedMaxWidth)) {
-    OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kExpand);
-  } else if (left_loom_input_ && !left_loom_coordinator_->IsLoomPeeking()) {
-    // The shortcut can still reveal an overlay when only the folded rail
-    // fits. Leave the page width and the saved pin preference in place.
-    left_loom_input_->OpenLoomPeek();
+  using Event = magican::LeftLoomDocumentEvent;
+  const bool can_open = from_shortcut
+                            ? CanFitLoomForShortcut()
+                            : left_loom_coordinator_->CanOpenLoom(
+                                  LeftLoomPageBudgetWidth(),
+                                  tabs::kVerticalTabStripUncollapsedMaxWidth);
+  if (can_open) {
+    OnLeftLoomDocumentEvent(from_shortcut ? Event::kShortcutExpand
+                                          : Event::kExpand);
+  } else if (!left_loom_coordinator_->IsLoomPeeking() &&
+             (!left_loom_input_ || !left_loom_input_->OpenLoomPeek())) {
+    return LeftLoomFocusResult::kCannotShowNow;
   }
   left_loom_rail_->RequestFocus();
   return LeftLoomFocusResult::kShown;
@@ -8184,18 +8205,22 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
         (tabs_controller && tabs_controller->IsResizing())) {
       return true;
     }
+    if (left_loom_coordinator_->IsLoomPeeking() && !CanFitLoomForShortcut() &&
+        DismissLeftRailPeekForEscape()) {
+      return true;
+    }
+    if (auto* widget = GetWidget()) {
+      widget->LayoutRootViewIfNecessary();
+    }
     if ((!IsFullscreen() || IsToolbarVisible()) && IsLeftLoomRailReserved() &&
         left_loom_coordinator_->IsLoomDocked()) {
       OnLeftLoomDocumentEvent(magican::LeftLoomDocumentEvent::kFold);
       if (auto* page = GetActiveContentsWebView()) {
         page->RequestFocus();
       }
-    } else {
-      auto* coordinator = MagicanSidePanelCoordinator::From(browser_);
-      if (ShouldUseLoomFallback(FocusLeftLoom()) &&
-          (!coordinator || !coordinator->FocusLoom())) {
-        magican::DoorsHost::Show(browser_);
-      }
+    } else if (ShouldUseLoomFallback(
+                   FocusLeftLoomImpl(/*from_shortcut=*/true))) {
+      magican::DoorsHost::ShowLoomPeek(browser_);
     }
     return true;
   }

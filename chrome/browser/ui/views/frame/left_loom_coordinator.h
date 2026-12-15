@@ -66,6 +66,10 @@ class LeftLoomCoordinator {
   bool IsThreadOnLeft() const { return thread_on_left_; }
 
   bool loom_available() const { return loom_available_; }
+  bool HasFoldedRail() const { return loom_available_ || loom_loading_; }
+  // The shortcut can open a single rail with its companion folded.
+  bool CanFitLoomBesideFoldedTabs(int available_width,
+                                  int folded_tabs_width) const;
   Dock dock() const;
   bool loom_open() const { return loom_open_; }
   bool tabs_open() const { return tabs_open_; }

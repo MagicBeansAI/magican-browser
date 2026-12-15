@@ -161,6 +161,28 @@ TEST(LeftLoomCoordinatorTest, ExplicitLoomOpenUsesMaximumCompanionBudget) {
   EXPECT_FALSE(coordinator.ShouldFoldTabs());
 }
 
+TEST(LeftLoomCoordinatorTest, ShortcutFitsLoomBesideFoldedTabs) {
+  LeftLoomCoordinator coordinator;
+  coordinator.SetTabsEnabled(true, /*tabs_prefer_collapsed=*/false);
+  coordinator.SetLoomAvailable(true, /*tabs_prefer_collapsed=*/false);
+  constexpr int kFoldedTabs = 56;
+  constexpr int kMaxTabs = 400;
+  constexpr int kSingleRailThreshold =
+      LeftLoomCoordinator::kPreferredPageWidth +
+      2 * LeftLoomCoordinator::kCompanionRailGap +
+      LeftLoomCoordinator::kMaxOpenWidth + kFoldedTabs;
+
+  EXPECT_FALSE(coordinator.CanFitLoomBesideFoldedTabs(kSingleRailThreshold - 1,
+                                                      kFoldedTabs));
+  EXPECT_TRUE(coordinator.CanFitLoomBesideFoldedTabs(kSingleRailThreshold,
+                                                     kFoldedTabs));
+  EXPECT_FALSE(coordinator.CanOpenLoom(kSingleRailThreshold, kMaxTabs));
+  coordinator.RequestLoomExpansion(true);
+  coordinator.UpdatePageBudget(kSingleRailThreshold, kFoldedTabs, kMaxTabs);
+  EXPECT_TRUE(coordinator.IsLoomDocked());
+  EXPECT_TRUE(coordinator.ShouldFoldTabs());
+}
+
 TEST(LeftLoomCoordinatorTest, PinWidthShortfallMatchesExplicitAdmission) {
   LeftLoomCoordinator coordinator;
   constexpr int kMaxTabs = 400;

@@ -31,6 +31,7 @@ enum class LeftLoomDocumentEvent {
   kWorkDisplayMode,
   kPowerDisplayMode,
   kExpand,
+  kShortcutExpand,
   kFold,
   kToggle,
   kFullMotion,
