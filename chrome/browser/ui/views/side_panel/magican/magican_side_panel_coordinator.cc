@@ -145,7 +145,9 @@ bool IsLegacyThreadDocumentPath(std::string_view escaped_path) {
 }
 
 bool IsPanelSearchRoute(const GURL& url) {
-  return url.path() == "/search" || url.path() == "/search/";
+  const std::string path =
+      base::UnescapeURLComponent(url.path(), base::UnescapeRule::NORMAL);
+  return path == "/search" || path == "/search/";
 }
 
 bool IsPanelChatRoute(std::string_view escaped_path) {
@@ -401,9 +403,8 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
       IsPanelLoomRoute(url)) {
     return false;
   }
-  // The panel search surface retires with the floor; on hosts the floor
-  // does not reach, search stays an in-panel tools route.
-  if (chrome::MagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  // Search belongs to the Composer or a full-page tab on every host.
+  if (IsPanelSearchRoute(url)) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -1043,14 +1044,12 @@ std::unique_ptr<views::View>
 MagicanSidePanelCoordinator::CreateMagicanWebView(
     SidePanelEntryScope& scope) {
   DetachObservedWebContents();
-  GURL initial_url =
-      focus_search_ ? SearchUrl() : BuildSidePanelUrl(CurrentTabFragment());
+  GURL initial_url = BuildSidePanelUrl(CurrentTabFragment());
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (explicit_ear_open_) {
     initial_url = GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath);
   }
 #endif
-  focus_search_ = false;
 
   auto web_view = std::make_unique<MagicanSidePanelWebView>(
       browser_->GetProfile(), weak_factory_.GetWeakPtr());
@@ -1190,7 +1189,7 @@ bool MagicanSidePanelCoordinator::CloseLoom() {
 
 bool MagicanSidePanelCoordinator::HandleRetiredPanelSearch(
     content::WebContents* source, const GURL& target, bool user_gesture) {
-  if (!UsesFloorChat() || !IsPanelSearchRoute(target) ||
+  if (!IsPanelSearchRoute(target) ||
       !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
     return false;
   }
@@ -1226,28 +1225,17 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
       view && view->FocusComposerCommand()) {
     return;
   }
-  if (UsesFloorChat()) {
-    // Keep Search reachable without opening a right panel when the composer
-    // cannot accept focus. This is the same validated UI route the legacy
-    // panel used; it carries no search text or page data in the URL.
-    const GURL search = SearchUrl();
-    if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
-        chrome::AddSelectedTabWithURL(browser_, search,
-                                      ui::PAGE_TRANSITION_LINK)) {
-      return;
-    }
-    if (auto* toasts = ToastController::From(browser_)) {
-      toasts->MaybeShowToast(
-          ToastParams(ToastId::kMagicanCommandSearchUnavailable));
-    }
+#endif
+  const GURL search = SearchUrl();
+  if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
+      chrome::AddSelectedTabWithURL(browser_, search,
+                                   ui::PAGE_TRANSITION_LINK)) {
     return;
   }
-#endif
-  focus_search_ = true;
-  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
-    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  if (auto* toasts = ToastController::From(browser_)) {
+    toasts->MaybeShowToast(
+        ToastParams(ToastId::kMagicanCommandSearchUnavailable));
   }
-  LoadSearch();
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -1319,7 +1307,6 @@ bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
     return false;
   }
   explicit_ear_open_ = true;
-  focus_search_ = false;
   auto* existing = web_contents();
   panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
   // A newly created view already loads the Ear as its initial document.
@@ -1348,30 +1335,6 @@ GURL MagicanSidePanelCoordinator::SearchUrl() const {
   replacements.ClearQuery();
   replacements.ClearRef();
   return GetUiOrigin().ReplaceComponents(replacements);
-}
-
-void MagicanSidePanelCoordinator::LoadSearch() {
-  if (!focus_search_) {
-    return;
-  }
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL search = SearchUrl();
-  focus_search_ = false;
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), search)) {
-    return;
-  }
-  const GURL& committed = contents->GetLastCommittedURL();
-  if (committed.path() == "/search" &&
-      IsAllowedNavigationUrl(GetUiOrigin(), committed)) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(search);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
 }
 
 bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(

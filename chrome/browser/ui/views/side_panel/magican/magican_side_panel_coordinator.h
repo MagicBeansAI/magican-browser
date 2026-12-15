@@ -334,7 +334,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
                                 const GURL& target,
                                 bool user_gesture);
   void OpenSearchFromCurrentPanel(content::WeakDocumentPtr document);
-  void LoadSearch();
   bool HandleRetiredPanelLoom(content::WebContents* source,
                               const GURL& target,
                               bool user_gesture);
@@ -453,7 +452,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
 #endif
   bool side_panel_marked_ = false;
   // Set by ShowConversationSearch until the panel document is /search.
-  bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void PublishPackagedPanelState();
   base::CallbackListSubscription ear_status_subscription_;
