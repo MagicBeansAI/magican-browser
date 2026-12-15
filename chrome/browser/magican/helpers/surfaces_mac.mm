@@ -2765,8 +2765,10 @@ void NoteAssistMenuOpen(bool open);
 }
 
 - (BOOL)acceptCoachStep:(const base::DictValue&)step {
+  constexpr double kMaxCoachGeneration = 9007199254740991.0;
   const std::optional<double> sequence = step.FindDouble("sequence");
   if (!sequence || *sequence <= 0 || std::floor(*sequence) != *sequence ||
+      *sequence > kMaxCoachGeneration ||
       *sequence <= _lastCoachSequence) {
     return NO;
   }
@@ -2784,6 +2786,7 @@ void NoteAssistMenuOpen(bool open);
   const std::string* instruction = step.FindString("instruction");
   const std::optional<double> step_index = step.FindDouble("stepIndex");
   const std::optional<double> total_steps = step.FindDouble("totalSteps");
+  const std::optional<double> generation = step.FindDouble("presentationGeneration");
   const std::string* revision = step.FindString("tabRevision");
   if (!lesson_id || lesson_id->empty() || lesson_id->size() > 128 ||
       !step_id || step_id->empty() || step_id->size() > 128 ||
@@ -2791,8 +2794,10 @@ void NoteAssistMenuOpen(bool open);
       !bounded_text(step.FindString("title"), 512) ||
       !bounded_text(step.FindString("whySummary"), 1600) ||
       !revision || revision->size() > 128 ||
-      !step_index || !total_steps || *step_index < 1 || *total_steps < *step_index ||
-      *total_steps > 1000) {
+      !step_index || !total_steps || *step_index < 1 ||
+      *total_steps < *step_index ||
+      *total_steps > 1000 || !generation || *generation < 1 ||
+      *generation > kMaxCoachGeneration || std::floor(*generation) != *generation) {
     return NO;
   }
   base::DictValue target;
@@ -2825,7 +2830,8 @@ void NoteAssistMenuOpen(bool open);
           .Set("totalSteps", *total_steps)
           .Set("instruction", *instruction)
           .Set("target", std::move(target))
-          .Set("tabRevision", *revision);
+          .Set("tabRevision", *revision)
+          .Set("presentationGeneration", *generation);
   if (const std::string* title = step.FindString("title")) clean.Set("title", *title);
   if (const std::string* why = step.FindString("whySummary")) clean.Set("whySummary", *why);
   if (const std::string* stage = step.FindString("stageId")) {
@@ -2833,9 +2839,6 @@ void NoteAssistMenuOpen(bool open);
       return NO;
     }
     clean.Set("stageId", *stage);
-  }
-  if (const std::optional<double> gen = step.FindDouble("presentationGeneration")) {
-    clean.Set("presentationGeneration", *gen);
   }
   return [self acceptBrowserEvent:@"overlay-coach-step"
                           payload:JSONValue(base::Value(std::move(clean)))];
@@ -3495,18 +3498,28 @@ void NoteAssistMenuOpen(bool open);
         NSString* owner = self.drawOwner;
         NSDictionary* request =
             base::apple::ObjCCast<NSDictionary>(args[@"request"]);
-        NSString* lesson_id = request ? base::apple::ObjCCast<NSString>(request[@"lessonId"]) : nil;
+        NSString* lesson_id =
+            request ? base::apple::ObjCCast<NSString>(request[@"lessonId"])
+                    : nil;
         NSString* tab_revision = request && request[@"tabRevision"] != NSNull.null
                                      ? base::apple::ObjCCast<NSString>(request[@"tabRevision"])
                                      : nil;
-        if (![owner isEqualToString:@"tutor"] && ![owner isEqualToString:@"stage"]) {
+        NSNumber* generation =
+            request ? FiniteNumber(request[@"presentationGeneration"]) : nil;
+        constexpr double kMaxCoachGeneration = 9007199254740991.0;
+        const BOOL stop = [command isEqualToString:@"tutor_coach_stop_lesson"];
+        if (![owner isEqualToString:@"tutor"] &&
+            ![owner isEqualToString:@"stage"]) {
           return @{@"ok" : @NO, @"error" : @"Draw owner is not active."};
         }
         if (!_emitEvent || _disposed || !_committed || !_browserPresented ||
-            !_panel.visible || !args.count || !lesson_id.length ||
-            lesson_id.length > 128 ||
-            (request[@"tabRevision"] != nil && request[@"tabRevision"] != NSNull.null &&
-             (!tab_revision || tab_revision.length > 128))) {
+            !_panel.visible || args.count != 1 || !request ||
+            !lesson_id.length || lesson_id.length > 128 ||
+            !tab_revision.length || tab_revision.length > 128 || !generation ||
+            !std::isfinite(generation.doubleValue) ||
+            generation.doubleValue < 1 ||
+            generation.doubleValue > kMaxCoachGeneration ||
+            std::floor(generation.doubleValue) != generation.doubleValue) {
           return @{@"ok" : @NO, @"error" : @"Coach action is not admitted."};
         }
         base::DictValue fields =
@@ -3515,13 +3528,11 @@ void NoteAssistMenuOpen(bool open);
                 .Set("owner", base::SysNSStringToUTF8(owner))
                 .Set("command", base::SysNSStringToUTF8(command))
                 .Set("lesson_id", base::SysNSStringToUTF8(lesson_id))
-                .Set("tab_revision", tab_revision ? base::SysNSStringToUTF8(tab_revision)
-                                                  : std::string());
-        NSNumber* generation = FiniteNumber(request[@"presentationGeneration"]);
-        if (generation) {
-          fields.Set("presentation_generation", generation.doubleValue);
-        }
-        if (![command isEqualToString:@"tutor_coach_stop_lesson"]) {
+                .Set("tab_revision", base::SysNSStringToUTF8(tab_revision))
+                .Set("presentation_generation", generation.doubleValue);
+        // Skip and Stop are acknowledged only as transport. The page performs
+        // the scoped engine write with its own credential after this returns.
+        if (!stop) {
           NSString* step_id = base::apple::ObjCCast<NSString>(request[@"stepId"]);
           if (!step_id.length || step_id.length > 128) {
             return @{@"ok" : @NO, @"error" : @"Coach step is required."};

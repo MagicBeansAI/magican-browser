@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/shell/magican_shell_controller.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -113,6 +114,7 @@ namespace {
 // (desktop/src-tauri/src/tray.rs:159-216,352,375-382).
 constexpr char16_t kQuickAutomateLabel[] = u"Quick Automate…";
 constexpr char16_t kOpenAppLabel[] = u"Open App";
+constexpr uint64_t kMaxCoachGeneration = (uint64_t{1} << 53) - 1;
 #if !BUILDFLAG(IS_LINUX)
 constexpr char16_t kThisMacLabel[] = u"This Mac…";
 #endif
@@ -2178,14 +2180,6 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
       profile_->IsOffTheRecord() || !IsTutorCoachProducer(*producer)) {
     return false;
   }
-#if BUILDFLAG(IS_MAC)
-  if (!step.lesson_id.empty() && step.lesson_id != stopped_lesson_id_) {
-    stopped_lesson_id_.clear();
-  }
-  if (!stopped_lesson_id_.empty() && step.lesson_id == stopped_lesson_id_) {
-    return false;
-  }
-#endif
   auto* frame = producer->GetPrimaryMainFrame();
   auto* tab = tabs::TabInterface::MaybeGetFromContents(producer);
   const int previous_tab = lesson_producer_tab_;
@@ -2205,8 +2199,17 @@ bool MagicanShellController::PresentLessonStep(content::WebContents* producer,
       }
     }
     if (step.presentation_generation == 0) {
-      step.presentation_generation = ++coach_presentation_generation_;
+      coach_presentation_generation_ =
+          coach_presentation_generation_ >= kMaxCoachGeneration
+              ? 1
+              : coach_presentation_generation_ + 1;
+      step.presentation_generation = coach_presentation_generation_;
     }
+  }
+  if (step.presentation_generation > kMaxCoachGeneration) {
+    lesson_producer_tab_ = previous_tab;
+    lesson_producer_document_ = std::move(previous_document);
+    return false;
   }
   const bool changed =
       !draw_tutor_->active_lesson_step() ||
@@ -2285,34 +2288,31 @@ void MagicanShellController::OnTutorCoachHelperAction(
     return;
   }
   const auto& active = *draw_tutor_->active_lesson_step();
+  const std::string* owner = payload.FindString("owner");
+  const std::string* lease = payload.FindString("lease");
   const std::string* lesson_id = payload.FindString("lesson_id");
   const std::string* tab_revision = payload.FindString("tab_revision");
   const std::string* command = payload.FindString("command");
-  if (!lesson_id || !tab_revision || !command ||
-      *lesson_id != active.lesson_id || *tab_revision != active.tab_revision) {
-    return;
-  }
-  // Stop carries only the lesson and tab revision (no step ID), and settles
-  // through the renderer's scoped engine stop path.
-  if (*command == "tutor_coach_stop_lesson") {
-    stopped_lesson_id_ = active.lesson_id;
-    if (draw_tutor_->DismissOverlayLesson() == DrawTutorResult::kOk) {
-      PushCoachStepDismissalToDrawSurface();
-    }
+  const std::string expected_owner =
+      active.stage_id.empty() ? "tutor" : "stage";
+  const auto generation = payload.FindDouble("presentation_generation");
+  if (!owner || *owner != expected_owner || !lease ||
+      !helpers::IsCurrentDrawSurfaceLease(*lease) || !lesson_id ||
+      *lesson_id != active.lesson_id || !tab_revision ||
+      *tab_revision != active.tab_revision || !command || !generation ||
+      !std::isfinite(*generation) || *generation < 1 ||
+      *generation > static_cast<double>(kMaxCoachGeneration) ||
+      std::floor(*generation) != *generation ||
+      static_cast<uint64_t>(*generation) != active.presentation_generation) {
     return;
   }
   const std::string* step_id = payload.FindString("step_id");
-  if (!step_id || *step_id != active.step_id) {
+  if (*command != "tutor_coach_notify_show_me" || !step_id ||
+      *step_id != active.step_id) {
     return;
   }
-  if (*command == "tutor_coach_notify_show_me") {
-    if (draw_tutor_->ShowMe() == DrawTutorResult::kOk) {
-      PushCoachStepToDrawSurface(*draw_tutor_->active_lesson_step());
-    }
-  } else if (*command == "tutor_coach_skip_step") {
-    if (draw_tutor_->DismissOverlayLesson() == DrawTutorResult::kOk) {
-      PushCoachStepDismissalToDrawSurface();
-    }
+  if (draw_tutor_->ShowMe() == DrawTutorResult::kOk) {
+    PushCoachStepToDrawSurface(*draw_tutor_->active_lesson_step());
   }
 }
 #endif  // BUILDFLAG(IS_MAC)

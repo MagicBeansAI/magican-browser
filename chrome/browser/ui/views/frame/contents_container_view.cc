@@ -708,9 +708,11 @@ class MagicanPageMarksView : public views::View,
       if (mark->step.show_me_pulse > 0 &&
           (mark->step.lesson_id != last_pulse_lesson_ ||
            mark->step.step_id != last_pulse_step_ ||
+           mark->step.presentation_generation != last_pulse_generation_ ||
            mark->step.show_me_pulse != last_show_me_pulse_)) {
         last_pulse_lesson_ = mark->step.lesson_id;
         last_pulse_step_ = mark->step.step_id;
+        last_pulse_generation_ = mark->step.presentation_generation;
         last_show_me_pulse_ = mark->step.show_me_pulse;
         const auto level = magican::motion::MotionLevelFor(prefs_);
         const base::TimeDelta duration =
@@ -888,6 +890,7 @@ class MagicanPageMarksView : public views::View,
   double coach_zoom_ = 0;
   gfx::LinearAnimation coach_pulse_;
   uint64_t last_show_me_pulse_ = 0;
+  uint64_t last_pulse_generation_ = 0;
   std::string last_pulse_lesson_;
   std::string last_pulse_step_;
   base::CallbackListSubscription coach_marks_;

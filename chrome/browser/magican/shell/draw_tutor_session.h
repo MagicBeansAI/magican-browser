@@ -74,7 +74,7 @@ struct LessonStepTarget {
   bool target_missing = false;
   // Producer-supplied expanded state of the inline why line.
   bool why_expanded = false;
-  // Engine presentation generation echoed on skip/advance (AU1.language.DL40).
+  // Exact coach presentation generation echoed by Show me (AU1.language.DL40).
   uint64_t presentation_generation = 0;
   // Incremented by Show me to replay a single visual pulse at the target.
   uint64_t show_me_pulse = 0;

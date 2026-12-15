@@ -1332,7 +1332,7 @@ void VoiceCheckpoint::OnEvent(const Message& message) {
     const std::string* owner = message.payload.FindString("owner");
     const std::string* draw_lease = message.payload.FindString("lease");
     if (owner && (*owner == "tutor" || *owner == "stage") && draw_lease &&
-        ValidSurfaceLease(*draw_lease)) {
+        IsCurrentDrawSurfaceLease(*draw_lease)) {
       content::GetUIThreadTaskRunner({})->PostTask(
           FROM_HERE,
           base::BindOnce(&helpers::DispatchTutorCoachAction,

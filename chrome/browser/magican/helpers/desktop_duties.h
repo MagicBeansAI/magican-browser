@@ -304,6 +304,8 @@ void PublishOrbTrayQueue(scoped_refptr<DesktopDutyQueue> queue);
 
 void PublishDesktopDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
 void PublishNotchDutyQueue(scoped_refptr<DesktopDutyQueue> queue);
+// True only for the currently connected browser-owned draw surface.
+bool IsCurrentDrawSurfaceLease(std::string_view lease);
 
 }  // namespace magican::helpers
 

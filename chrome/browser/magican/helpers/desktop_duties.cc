@@ -637,6 +637,17 @@ void PublishNotchDutyQueue(scoped_refptr<DesktopDutyQueue> queue) {
   PublishSurfaceDutyQueue(std::move(queue), /*notch_only=*/true);
 }
 
+bool IsCurrentDrawSurfaceLease(std::string_view lease) {
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  return queue && queue->connected() &&
+         queue->SurfaceLease(/*assist=*/false) == lease;
+}
+
 bool QueueHelperAppearance(std::string name,
                            base::flat_map<std::string, std::string> tokens,
                            std::string motion) {

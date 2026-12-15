@@ -202,7 +202,6 @@ class MagicanShellController : public ProfileManagerObserver,
   void PushCoachStepDismissalToDrawSurface();
   uint64_t coach_step_sequence_ = 0;
   uint64_t coach_presentation_generation_ = 0;
-  std::string stopped_lesson_id_;
 #endif
 
   class HotkeyRegistrar;
