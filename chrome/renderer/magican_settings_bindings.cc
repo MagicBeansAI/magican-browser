@@ -208,6 +208,10 @@ constexpr char kCreateBridge[] = R"js(
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        if (!linuxPackage) {
+          host.workspaceStopFeedRun = (taskId, executionId) =>
+            invoke('workspaceStopFeedRun', {taskId, executionId}).then(reply => reply.ok === true);
+        }
         host.sync = Object.freeze({
           async currentSet() {
             const reply = await invoke('workspaceSyncCurrentSet', {});

@@ -3617,38 +3617,39 @@ bool IsWorkspaceChatSend(content::RenderFrameHost& frame,
          base::Uuid::ParseLowercase(*turn).is_valid();
 }
 
-// Keep the consent tied to the source tab even when a tab move or app-router
-// navigation preserves the RenderFrameHost. The system prompt may move window
-// focus, so this lease follows the selected tab rather than the key window.
-class SpendSourceTab : public content::WebContentsObserver,
-                       public ProfileAttributesStorage::Observer {
+// Retire a pending mutation when its source tab or document changes, even
+// when a tab move or app-router navigation preserves the RenderFrameHost.
+// A payment prompt may move native focus while the source stays selected.
+class WorkspaceMutationSourceTab : public content::WebContentsObserver,
+                                   public ProfileAttributesStorage::Observer {
  public:
-  SpendSourceTab(content::WebContents& contents, tabs::TabInterface& tab)
+  WorkspaceMutationSourceTab(content::WebContents& contents,
+                             tabs::TabInterface& tab)
       : content::WebContentsObserver(&contents),
         deactivation_(tab.RegisterWillDeactivate(
-            base::BindRepeating([](SpendSourceTab* source,
+            base::BindRepeating([](WorkspaceMutationSourceTab* source,
                                    tabs::TabInterface*) { source->Retire(); },
                                 base::Unretained(this)))),
         detachment_(tab.RegisterWillDetach(base::BindRepeating(
-            [](SpendSourceTab* source,
+            [](WorkspaceMutationSourceTab* source,
                tabs::TabInterface*,
                tabs::TabInterface::DetachReason) { source->Retire(); },
             base::Unretained(this)))) {}
 
-  ~SpendSourceTab() override { Retire(); }
+  ~WorkspaceMutationSourceTab() override { Retire(); }
 
   void WatchPersonalProfile(Profile& profile) {
     personal_path_ = profile.GetPath();
     prefs_.Init(g_browser_process->local_state());
-    const auto retire =
-        base::BindRepeating(&SpendSourceTab::Retire, base::Unretained(this));
+    const auto retire = base::BindRepeating(&WorkspaceMutationSourceTab::Retire,
+                                            base::Unretained(this));
     prefs_.Add(prefs::kMagicanWorkspaceProfiles, retire);
     prefs_.Add(prefs::kMagicanLegacyWorkspaceImports, retire);
     attributes_.Observe(
         &g_browser_process->profile_manager()->GetProfileAttributesStorage());
   }
 
-  base::WeakPtr<SpendSourceTab> GetWeakPtr() {
+  base::WeakPtr<WorkspaceMutationSourceTab> GetWeakPtr() {
     return weak_factory_.GetWeakPtr();
   }
 
@@ -3707,7 +3708,7 @@ class SpendSourceTab : public content::WebContentsObserver,
                           ProfileAttributesStorage::Observer>
       attributes_{this};
   base::WeakPtr<views::Widget> review_widget_;
-  base::WeakPtrFactory<SpendSourceTab> weak_factory_{this};
+  base::WeakPtrFactory<WorkspaceMutationSourceTab> weak_factory_{this};
 };
 
 struct SpendReviewAnswer {
@@ -3716,7 +3717,7 @@ struct SpendReviewAnswer {
 };
 
 void ShowMacPaymentReview(
-    base::WeakPtr<SpendSourceTab> source,
+    base::WeakPtr<WorkspaceMutationSourceTab> source,
     base::WeakPtr<BrowserWindowInterface> window,
     scoped_refptr<base::RefCountedData<SpendReviewAnswer>> answer,
     base::TimeTicks deadline,
@@ -3744,7 +3745,7 @@ void ShowMacPaymentReview(
               u"Use Touch ID or your Mac password to authorize this payment."))
           .AddOkButton(
               base::BindOnce(
-                  [](base::WeakPtr<SpendSourceTab> source,
+                  [](base::WeakPtr<WorkspaceMutationSourceTab> source,
                      scoped_refptr<base::RefCountedData<SpendReviewAnswer>>
                          answer,
                      base::TimeTicks deadline) {
@@ -3849,7 +3850,7 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
 
   auto live =
       PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
-  auto source = std::make_unique<SpendSourceTab>(*contents, *tab);
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
   if (personal) {
     source->WatchPersonalProfile(*window->GetProfile());
   }
@@ -3857,7 +3858,7 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
   auto no_ai = magican::GetNoAiCancellation(contents);
   auto request_review = base::BindRepeating(
       [](scoped_refptr<base::SequencedTaskRunner> ui_runner,
-         base::WeakPtr<SpendSourceTab> source,
+         base::WeakPtr<WorkspaceMutationSourceTab> source,
          base::WeakPtr<BrowserWindowInterface> window,
          const std::string& amount, const std::string& payee,
          bool read_from_page) {
@@ -3916,8 +3917,8 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
               std::move(tab_live), std::move(no_ai), std::move(request_review),
               *approval),
           base::BindOnce(
-              [](std::unique_ptr<SpendSourceTab> source, SettingsReply reply,
-                 startup::MacSpendOutcome outcome) {
+              [](std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 SettingsReply reply, startup::MacSpendOutcome outcome) {
                 source.reset();
                 switch (outcome) {
                   case startup::MacSpendOutcome::kCommitted:
@@ -3943,12 +3944,142 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
   }
 }
 
+bool IsWorkspaceRunSelector(const std::string* id) {
+  return id && !id->empty() && id->size() <= 160 &&
+         std::ranges::all_of(*id, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
+bool ScopedFeedRunCanStop(const startup::WorkspaceWindowSession& session,
+                          std::string_view path,
+                          std::string_view task,
+                          std::string_view execution) {
+  const auto response =
+      session.Request("GET", base::StrCat({path, "/execution-panel"}), {});
+  if (!response || response->status != 200 ||
+      response->body.size() > 512 * 1024) {
+    return false;
+  }
+  const auto panel =
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  const auto* overview = panel ? panel->FindDict("overview") : nullptr;
+  const auto* debug = panel ? panel->FindDict("debug") : nullptr;
+  const auto* selected =
+      debug ? debug->FindDict("selected_execution") : nullptr;
+  const auto matches = [](const base::DictValue* row, std::string_view field,
+                          std::string_view expected) {
+    const auto* value = row ? row->FindString(field) : nullptr;
+    return value && *value == expected;
+  };
+  return matches(overview, "principal",
+                 session.roster().login_scope.principal) &&
+         matches(overview, "workspace", session.workspace().id) &&
+         matches(overview, "task_id", task) &&
+         matches(overview, "execution_id", execution) &&
+         matches(selected, "execution_id", execution) &&
+         (matches(selected, "status", "running") ||
+          matches(selected, "status", "paused"));
+}
+
+void StopWorkspaceFeedRun(
+    content::RenderFrameHost& frame,
+    BrowserWindowInterface& window,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const base::DictValue& args,
+    SettingsReply reply) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  const auto* task = args.FindString("taskId");
+  const auto* execution = args.FindString("executionId");
+  const auto feed_path = frame.GetLastCommittedURL().path();
+  if (!session || !tab || !tab->IsActivated() || !window.IsActive() ||
+      window.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      magican::NoAiTab(contents) ||
+      (feed_path != "/feed" && feed_path != "/feed/") || args.size() != 2 ||
+      !IsWorkspaceRunSelector(task) || !IsWorkspaceRunSelector(execution) ||
+      Pending().normal >= kMaxPendingOperations ||
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
+  auto tab_live = source->live;
+  auto no_ai = magican::GetNoAiCancellation(contents);
+  ++Pending().normal;
+  auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+  auto task_on_worker = base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+         scoped_refptr<startup::CustodyLiveness> live,
+         scoped_refptr<magican::NoAiCancellation> no_ai, std::string task,
+         std::string execution) {
+        const auto current = [&] {
+          return live->data.load() && no_ai && !no_ai->data.IsSet() &&
+                 session->current();
+        };
+        const auto path =
+            base::StrCat({"/api/magician/v2/executions/", execution});
+        if (!current() ||
+            !ScopedFeedRunCanStop(*session, path, task, execution) ||
+            !current()) {
+          return false;
+        }
+        const auto result =
+            session->Request("POST", base::StrCat({path, "/cancel"}), {});
+        if (!result || result->status != 200 || result->body.size() > 4096) {
+          return false;
+        }
+        const auto body =
+            base::JSONReader::ReadDict(result->body, base::JSON_PARSE_RFC);
+        const auto* returned =
+            body ? body->FindString("execution_id") : nullptr;
+        return returned && *returned == execution &&
+               body->FindBool("cancelled").value_or(false);
+      },
+      session, std::move(tab_live), std::move(no_ai), *task, *execution);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task_on_worker),
+          base::BindOnce(
+              [](std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 SettingsReply reply, bool stopped) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window =
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+                const bool settled =
+                    stopped && source->live->data.load() && window &&
+                    window == owner.get() &&
+                    startup::WorkspaceSessionForWindow(*window) == session;
+                Finish(false, std::move(reply),
+                       base::DictValue().Set("ok", settled));
+              },
+              std::move(source), frame.GetWeakDocumentPtr(),
+              window.GetWeakPtr(), std::move(session), std::move(done)))) {
+    Finish(false, std::move(refused), WorkspaceRequestUnavailable());
+  }
+}
+
 void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
                          SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  if (command == "workspaceStopFeedRun") {
+    if (!window || !session) {
+      std::move(reply).Run(WorkspaceAuthorityChanged());
+      return;
+    }
+    StopWorkspaceFeedRun(frame, *window, std::move(session), args,
+                         std::move(reply));
+    return;
+  }
   if (command == "vibeOpenProject") {
     const auto* project = args.FindString("project");
     const auto* task = args.FindString("task");
