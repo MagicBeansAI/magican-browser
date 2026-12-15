@@ -236,6 +236,13 @@ class PLATFORM_EXPORT ResourceResponse final {
   bool WasFetchedViaServiceWorker() const {
     return was_fetched_via_service_worker_;
   }
+  bool IsAnonymousPublicCaptionResponse() const {
+    return anonymous_public_caption_response_;
+  }
+  void SetAnonymousPublicCaptionResponse(bool value) {
+    anonymous_public_caption_response_ = value;
+  }
+
   void SetWasFetchedViaServiceWorker(bool value) {
     was_fetched_via_service_worker_ = value;
   }
@@ -560,6 +567,7 @@ class PLATFORM_EXPORT ResourceResponse final {
   bool was_fetched_via_spdy_ : 1;
 
   // Was the resource fetched over a ServiceWorker.
+  bool anonymous_public_caption_response_ = false;
   bool was_fetched_via_service_worker_ : 1;
 
   // True if the response is created with the synthetic response.

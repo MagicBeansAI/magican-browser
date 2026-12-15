@@ -26,6 +26,9 @@
 #ifndef THIRD_PARTY_BLINK_RENDERER_CORE_HTML_TRACK_HTML_TRACK_ELEMENT_H_
 #define THIRD_PARTY_BLINK_RENDERER_CORE_HTML_TRACK_HTML_TRACK_ELEMENT_H_
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "third_party/blink/renderer/core/html/html_element.h"
 #include "third_party/blink/renderer/core/html/track/text_track.h"
 #include "third_party/blink/renderer/core/loader/text_track_loader.h"
@@ -57,6 +60,15 @@ class HTMLTrackElement final : public HTMLElement,
 
   TextTrack* track();
 
+  static constexpr size_t kMaxPublicCaptionCues = 40;
+  uint64_t PublicCaptionGeneration() const {
+    return public_caption_generation_;
+  }
+  bool HasPublicCaptionResponse() const { return public_caption_response_; }
+  const HeapVector<WeakMember<TextTrackCue>>& PublicCaptionCues() const {
+    return public_caption_cues_;
+  }
+
   // Called when parent media element's lazy loading completes.
   // Triggers deferred track loading if this track was waiting.
   void LoadIfDeferredForLazyMedia();
@@ -76,6 +88,11 @@ class HTMLTrackElement final : public HTMLElement,
   void CueLoadingCompleted(TextTrackLoader*, bool loading_failed) override;
 
   void SetReadyState(ReadyState);
+  void InvalidateCaptionProof();
+
+  uint64_t public_caption_generation_ = 0;
+  bool public_caption_response_ = false;
+  HeapVector<WeakMember<TextTrackCue>> public_caption_cues_;
 
   const AtomicString& MediaElementCrossOriginAttribute() const;
   bool CanLoadUrl(const KURL&);

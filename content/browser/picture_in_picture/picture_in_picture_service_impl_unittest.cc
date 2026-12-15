@@ -191,6 +191,11 @@ class PictureInPictureMediaPlayerReceiver : public media::mojom::MediaPlayer {
   void SuspendForFrameClosed() override {}
   void RequestMediaRemoting() override {}
   void RequestSaveVideoFrame() override {}
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override {
+    std::move(callback).Run(std::string());
+  }
   void RequestVisibility(
       RequestVisibilityCallback request_visibility_callback) override {}
   void RecordAutoPictureInPictureInfo(

@@ -78,6 +78,7 @@ Node::InsertionNotificationRequest HTMLTrackElement::InsertedInto(
 }
 
 void HTMLTrackElement::RemovedFrom(ContainerNode& insertion_point) {
+  InvalidateCaptionProof();
   auto* html_media_element = DynamicTo<HTMLMediaElement>(insertion_point);
   if (html_media_element && !parentNode())
     html_media_element->DidRemoveTrackElement(this);
@@ -88,6 +89,7 @@ void HTMLTrackElement::ParseAttribute(
     const AttributeModificationParams& params) {
   const QualifiedName& name = params.name;
   if (name == html_names::kSrcAttr) {
+    InvalidateCaptionProof();
     ScheduleLoad();
 
     // 4.8.10.12.3 Sourcing out-of-band text tracks
@@ -221,6 +223,7 @@ void HTMLTrackElement::LoadTimerFired(TimerBase*) {
   // 6. [X] Set the text track readiness state to loading.
   // Step 7 does not depend on step 6, so they were reordered to grant
   // setting kLoading state after the equality check
+  InvalidateCaptionProof();
   SetReadyState(ReadyState::kLoading);
 
   // 8. [X] If the track element's parent is a media element then let CORS mode
@@ -340,6 +343,13 @@ void HTMLTrackElement::NewCuesAvailable(TextTrackLoader* loader) {
     track_->SetCSSStyleSheets(std::move(new_sheets));
   }
 
+  for (const auto& cue : new_cues) {
+    if (public_caption_cues_.size() == kMaxPublicCaptionCues) {
+      break;
+    }
+    cue->MarkTrackFileCue();
+    public_caption_cues_.push_back(cue.Get());
+  }
   track_->AddListOfCues(new_cues);
 }
 
@@ -347,7 +357,18 @@ void HTMLTrackElement::CueLoadingCompleted(TextTrackLoader* loader,
                                            bool loading_failed) {
   DCHECK_EQ(loader_, loader);
 
+  public_caption_response_ =
+      !loading_failed && loader->IsAnonymousPublicTrack();
+  if (!public_caption_response_) {
+    public_caption_cues_.clear();
+  }
   DidCompleteLoad(loading_failed ? kFailure : kSuccess);
+}
+
+void HTMLTrackElement::InvalidateCaptionProof() {
+  ++public_caption_generation_;
+  public_caption_response_ = false;
+  public_caption_cues_.clear();
 }
 
 // NOTE: The values in the TextTrack::ReadinessState enum must stay in sync with
@@ -394,6 +415,7 @@ HTMLMediaElement* HTMLTrackElement::MediaElement() const {
 
 void HTMLTrackElement::Trace(Visitor* visitor) const {
   visitor->Trace(track_);
+  visitor->Trace(public_caption_cues_);
   visitor->Trace(loader_);
   visitor->Trace(load_timer_);
   HTMLElement::Trace(visitor);

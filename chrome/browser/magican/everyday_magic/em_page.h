@@ -62,6 +62,11 @@ Exclusion ExcludePage(const PageFacts& facts,
 bool IsPublicStaticArticleResponse(const GURL& url,
                                    const net::HttpResponseHeaders& headers);
 
+// An independent browser commit proof is required even for a public track.
+bool IsPublicCaptionDocumentResponse(const GURL& url,
+                                     const net::HttpResponseHeaders& headers,
+                                     bool anonymous_direct_commit);
+
 }  // namespace magican::em
 
 #endif  // CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_PAGE_H_

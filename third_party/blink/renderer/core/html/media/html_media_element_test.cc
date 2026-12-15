@@ -281,7 +281,8 @@ class TestMediaPlayerObserver final
     run_loop_->Quit();
   }
 
-  void OnMediaPaused(bool stream_ended) override {
+  void OnMediaPaused(bool stream_ended,
+                     base::TimeDelta /*ended_at*/) override {
     received_media_paused_stream_ended_ = stream_ended;
     run_loop_->Quit();
   }

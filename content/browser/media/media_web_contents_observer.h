@@ -242,7 +242,7 @@ class CONTENT_EXPORT MediaWebContentsObserver
 
     // media::mojom::MediaPlayerObserver implementation.
     void OnMediaPlaying() override;
-    void OnMediaPaused(bool stream_ended) override;
+    void OnMediaPaused(bool stream_ended, base::TimeDelta ended_at) override;
     void OnMutedStatusChanged(bool muted) override;
     void OnMediaMetadataChanged(
         bool has_audio,

@@ -157,7 +157,17 @@ class EmTabHelper : public content::WebContentsObserver,
                    std::string_view url);
   void CommitFinish(base::TimeTicks now);
   void MaybeSendCorrespondenceOpen();
-  void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
+  void SendAmbient(MomentKind kind,
+                   int dwell_ms,
+                   uint64_t flight,
+                   const content::MediaPlayerId* ended_player = nullptr,
+                   base::TimeDelta ended_at = {});
+  void FinishVideoCaption(uint64_t epoch, std::string text);
+  void CancelVideoCaption();
+  void RequestVideoCaption(MomentDraft draft,
+                           uint64_t flight,
+                           const content::MediaPlayerId& player,
+                           base::TimeDelta ended_at);
   void FinishAmbient(MomentDraft draft, uint64_t flight);
   void OnVisibleExcerpt(uint64_t epoch, std::string excerpt);
   void OnNativeExcerptCoverage(uint64_t epoch,
@@ -184,6 +194,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnTextSelectionChanged(content::RenderFrameHost* render_frame_host,
                               std::u16string_view selected_text) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
+  void VideoPlaybackEnded(const content::MediaPlayerId& id,
+                          base::TimeDelta ended_at) override;
 
   // content::RenderWidgetHost::InputEventObserver:
   void OnInputEvent(const content::RenderWidgetHost& host,
@@ -200,6 +212,15 @@ class EmTabHelper : public content::WebContentsObserver,
                int32_t view_h,
                bool article,
                bool user_operation) override;
+
+  struct PendingVideoCaption {
+    uint64_t flight;
+    content::WeakDocumentPtr document;
+    MomentDraft draft;
+  };
+  std::optional<PendingVideoCaption> pending_video_caption_;
+  base::OneShotTimer video_caption_deadline_;
+  uint64_t video_caption_epoch_ = 0;
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
@@ -224,11 +245,13 @@ class EmTabHelper : public content::WebContentsObserver,
   base::RepeatingClosureList listening_observers_;
   bool gesture_since_nav_ = false;
   bool have_sample_ = false;
+  bool video_ended_sent_ = false;
   bool committed_public_network_ = false;
   bool excerpt_document_verified_ = false;
   std::optional<ExcerptFlight> excerpt_flight_;
   uint64_t excerpt_epoch_ = 0;
   base::OneShotTimer excerpt_deadline_;
+  bool caption_document_verified_ = false;
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;

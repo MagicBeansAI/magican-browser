@@ -60,6 +60,11 @@ class CORE_EXPORT TextTrackCue : public EventTarget {
   const AtomicString& id() const { return id_; }
   void setId(const AtomicString&);
 
+  void MarkTrackFileCue() { is_unmodified_track_file_cue_ = true; }
+  bool IsUnmodifiedTrackFileCue() const {
+    return is_unmodified_track_file_cue_;
+  }
+
   double startTime() const { return start_time_; }
   void setStartTime(double);
 
@@ -122,6 +127,7 @@ class CORE_EXPORT TextTrackCue : public EventTarget {
   AtomicString id_;
   double start_time_;
   double end_time_;
+  bool is_unmodified_track_file_cue_ = false;
 
   Member<TextTrack> track_;
 

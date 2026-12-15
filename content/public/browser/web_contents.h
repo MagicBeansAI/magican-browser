@@ -123,6 +123,8 @@ class Rect;
 
 namespace content {
 
+struct MediaPlayerId;
+
 class BackForwardTransitionAnimationManager;
 class BrowserContext;
 class BrowserPluginGuestDelegate;
@@ -1030,6 +1032,13 @@ class WebContents : public PageNavigator, public base::SupportsUserData {
 
   // Returns the visibility of the WebContents' view.
   virtual Visibility GetVisibility() = 0;
+
+  // Samples the anonymous track of the exact ended primary-frame player.
+  // Returns empty when the renderer cannot prove a matching public track.
+  virtual void ReadPublicVideoCaptions(
+      const MediaPlayerId& player,
+      base::TimeDelta ended_at,
+      base::OnceCallback<void(std::string)> reply) = 0;
 
   // Sets the visibility of the WebContents' view and notifies the WebContents
   // observers about Visibility change. Call UpdateWebContentsVisibility instead

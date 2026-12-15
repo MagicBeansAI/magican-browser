@@ -6,7 +6,9 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <tuple>
+#include <utility>
 
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
@@ -169,6 +171,11 @@ class TestMediaPlayer : public media::mojom::MediaPlayer {
   void RequestMediaRemoting() override {}
   void RequestSaveVideoFrame() override {}
 
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override {
+    std::move(callback).Run(std::string());
+  }
   void RequestVisibility(
       RequestVisibilityCallback request_visibility_callback) override {
     std::move(request_visibility_callback).Run(expected_visibility_);

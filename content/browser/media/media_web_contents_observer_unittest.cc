@@ -6,8 +6,13 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 #include "base/run_loop.h"
+#include "base/time/time.h"
+#include "content/public/browser/media_player_id.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/test/test_render_view_host.h"
 #include "content/test/test_web_contents.h"
 #include "media/base/media_content_type.h"
@@ -42,6 +47,11 @@ class TestMediaPlayer final : public media::mojom::MediaPlayer {
   void SetAudioSinkId(const std::string& sink_id) override {}
   void SuspendForFrameClosed() override {}
   void RequestMediaRemoting() override {}
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override {
+    std::move(callback).Run(std::string());
+  }
   void RequestVisibility(
       RequestVisibilityCallback request_visibility_callback) override {}
   void RecordAutoPictureInPictureInfo(
@@ -105,8 +115,9 @@ class MediaWebContentsObserverTest : public RenderViewHostImplTestHarness {
 
   void PauseMedia(
       mojo::AssociatedRemote<media::mojom::MediaPlayerObserver>& observer,
-      bool stream_ended = false) {
-    observer->OnMediaPaused(stream_ended);
+      bool stream_ended = false,
+      base::TimeDelta ended_at = {}) {
+    observer->OnMediaPaused(stream_ended, ended_at);
     observer.FlushForTesting();
   }
 
@@ -330,6 +341,37 @@ TEST_F(MediaWebContentsObserverTest, PlayerPausedWithStreamEnded) {
   // Test pause with stream ended.
   PauseMedia(test_player.observer, /*stream_ended=*/true);
   EXPECT_FALSE(media_web_contents_observer().IsPlayerActive(player_id));
+}
+
+TEST_F(MediaWebContentsObserverTest, VideoEndUsesTheStoppingPlayersPosition) {
+  class EndObserver final : public WebContentsObserver {
+   public:
+    explicit EndObserver(WebContents* contents) : WebContentsObserver(contents) {}
+    void VideoPlaybackEnded(const MediaPlayerId& id,
+                            base::TimeDelta ended_at) override {
+      player = id;
+      position = ended_at;
+    }
+    std::optional<MediaPlayerId> player;
+    base::TimeDelta position;
+  } end_observer(contents());
+
+  auto host = SetupPlayerHost();
+  auto audio = CreateAndAddPlayer(host);
+  auto video = CreateAndAddPlayer(host);
+  SetMediaMetadata(audio.observer, /*has_audio=*/true, /*has_video=*/false);
+  SetMediaMetadata(video.observer, /*has_audio=*/true, /*has_video=*/true);
+  PlayMedia(audio.observer);
+  PlayMedia(video.observer);
+
+  PauseMedia(audio.observer, /*stream_ended=*/true, base::Seconds(20));
+  PauseMedia(video.observer, /*stream_ended=*/false, base::Seconds(15));
+  EXPECT_FALSE(end_observer.player.has_value());
+
+  PlayMedia(video.observer);
+  PauseMedia(video.observer, /*stream_ended=*/true, base::Milliseconds(37125));
+  EXPECT_EQ(end_observer.player, CreatePlayerId(video.player_id));
+  EXPECT_EQ(end_observer.position, base::Milliseconds(37125));
 }
 
 TEST_F(MediaWebContentsObserverTest, StandardPlaybackNoAuthorization) {
