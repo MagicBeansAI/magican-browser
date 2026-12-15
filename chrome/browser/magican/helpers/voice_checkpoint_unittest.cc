@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/voice_checkpoint.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,30 @@
 
 namespace magican::helpers {
 namespace {
+
+TEST(TutorCoachActionTest, AdmitsOnlyTheVisibleCurrentStep) {
+  base::DictValue visible = base::DictValue()
+                                .Set("lessonId", "lesson-1")
+                                .Set("stepId", "step-2")
+                                .Set("tabRevision", "rev-9")
+                                .Set("presentationGeneration", 7.0);
+  base::DictValue stop = base::DictValue()
+                             .Set("lesson_id", "lesson-1")
+                             .Set("tab_revision", "rev-9")
+                             .Set("presentation_generation", 7.0);
+  EXPECT_TRUE(CoachActionAdmitsCurrentStep(visible, stop));
+  base::DictValue skip = stop.Clone().Set("step_id", "step-2");
+  EXPECT_TRUE(CoachActionAdmitsCurrentStep(visible, skip));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, skip.Clone().Set("step_id", "step-1")));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("presentation_generation", 6.0)));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("tab_revision", "rev-8")));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(
+      visible, stop.Clone().Set("lesson_id", "lesson-2")));
+  EXPECT_FALSE(CoachActionAdmitsCurrentStep(base::DictValue(), stop));
+}
 
 TEST(VoiceUiBridgeTest, WorkingTapNeedsAnAcceptedHelperDuty) {
   auto ui = base::MakeRefCounted<VoiceUiBridge>();
