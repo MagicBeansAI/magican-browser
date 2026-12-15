@@ -17,6 +17,7 @@
 #include <string_view>
 #include <utility>
 
+#include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
@@ -119,12 +120,15 @@
 #include "components/sync/base/pref_names.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/url_constants.h"
 #include "net/base/url_util.h"
 #include "ui/base/base_window.h"
@@ -3187,6 +3191,49 @@ bool IsWorkspaceChatSend(content::RenderFrameHost& frame,
          base::Uuid::ParseLowercase(*turn).is_valid();
 }
 
+// Keep the consent tied to the source tab even when a tab move or app-router
+// navigation preserves the RenderFrameHost. The system prompt may move window
+// focus, so this lease follows the selected tab rather than the key window.
+class SpendSourceTab : public content::WebContentsObserver {
+ public:
+  SpendSourceTab(content::WebContents& contents, tabs::TabInterface& tab)
+      : content::WebContentsObserver(&contents),
+        deactivation_(tab.RegisterWillDeactivate(
+            base::BindRepeating([](SpendSourceTab* source,
+                                   tabs::TabInterface*) { source->Retire(); },
+                                base::Unretained(this)))),
+        detachment_(tab.RegisterWillDetach(base::BindRepeating(
+            [](SpendSourceTab* source,
+               tabs::TabInterface*,
+               tabs::TabInterface::DetachReason) { source->Retire(); },
+            base::Unretained(this)))) {}
+
+  ~SpendSourceTab() override { Retire(); }
+
+  const scoped_refptr<startup::CustodyLiveness> live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+
+ private:
+  void Retire() { live->data.store(false); }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      Retire();
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) {
+      Retire();
+    }
+  }
+
+  void WebContentsDestroyed() override { Retire(); }
+
+  base::CallbackListSubscription deactivation_;
+  base::CallbackListSubscription detachment_;
+};
+
 void ConfirmWorkspaceSpend(
     content::RenderFrameHost& frame,
     scoped_refptr<startup::WorkspaceWindowSession> session,
@@ -3194,9 +3241,11 @@ void ConfirmWorkspaceSpend(
     SettingsReply reply) {
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   const auto* approval = args.FindString("approval");
   const auto path = frame.GetLastCommittedURL().path();
-  if (!window || !session || !window->IsActive() || !contents ||
+  if (!window || !session || !window->IsActive() || !tab ||
       window->GetTabStripModel()->GetActiveWebContents() != contents ||
       magican::NoAiTab(contents) ||
       (path != "/attention" && path != "/work" &&
@@ -3211,6 +3260,8 @@ void ConfirmWorkspaceSpend(
 
   auto live =
       PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+  auto source = std::make_unique<SpendSourceTab>(*contents, *tab);
+  auto tab_live = source->live;
   auto no_ai = magican::GetNoAiCancellation(contents);
   auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
   Pending().authorization = true;
@@ -3221,15 +3272,20 @@ void ConfirmWorkspaceSpend(
           base::BindOnce(
               [](scoped_refptr<startup::WorkspaceWindowSession> session,
                  scoped_refptr<startup::CustodyLiveness> live,
+                 scoped_refptr<startup::CustodyLiveness> tab_live,
                  scoped_refptr<magican::NoAiCancellation> no_ai,
                  const std::string& approval) {
                 return session->ConfirmSpendWithTouchId(approval, [&] {
-                  return live->data.load() && no_ai && !no_ai->data.IsSet();
+                  return live->data.load() && tab_live->data.load() && no_ai &&
+                         !no_ai->data.IsSet();
                 });
               },
-              std::move(session), std::move(live), std::move(no_ai), *approval),
+              std::move(session), std::move(live), std::move(tab_live),
+              std::move(no_ai), *approval),
           base::BindOnce(
-              [](SettingsReply reply, startup::MacSpendOutcome outcome) {
+              [](std::unique_ptr<SpendSourceTab> source, SettingsReply reply,
+                 startup::MacSpendOutcome outcome) {
+                source.reset();
                 switch (outcome) {
                   case startup::MacSpendOutcome::kCommitted:
                     Finish(true, std::move(reply),
@@ -3248,7 +3304,7 @@ void ConfirmWorkspaceSpend(
                     return;
                 }
               },
-              std::move(settled)))) {
+              std::move(source), std::move(settled)))) {
     Finish(true, std::move(unavailable),
            SettingsUiError("Touch ID is unavailable."));
   }

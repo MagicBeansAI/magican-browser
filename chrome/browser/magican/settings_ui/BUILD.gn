@@ -168,6 +168,7 @@ source_set("settings_ui") {
     "//components/sync/base",
     "//components/sync/service",
     "//components/sync_device_info",
+    "//components/tabs:public",
     "//crypto",
     "//net",
     "//services/network/public/cpp",
