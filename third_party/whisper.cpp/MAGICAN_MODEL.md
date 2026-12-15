@@ -14,6 +14,7 @@ reject credentials and redirects away from the pinned host, enforce the byte
 ceiling while streaming, verify SHA-256 before install, and atomically replace
 the per-device file. No credentials are required.
 
-This manifest does not claim that the model or runtime is wired into the
-browser. The native `window.magicanHost.whisperModel` bridge remains to be
-implemented and the runtime still needs a reviewed Chromium GN integration.
+The runtime source target is in `BUILD.gn`, but has not been built or linked
+to an application transcription caller. The native
+`window.magicanHost.whisperModel` downloader/manager is implemented on the
+separate host branch.
