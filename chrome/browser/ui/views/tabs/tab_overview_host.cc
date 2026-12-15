@@ -500,7 +500,8 @@ void TabOverviewHost::ApplyAskAcross(std::string_view ticket) {
     members.push_back({member.session_id, member.navigation_id});
   }
   composer::OpenAskAcrossFloorDraft(
-      *browser_, text, AskAcrossComposerMode(entry.kind), std::move(members),
+      *browser_, text, AskAcrossComposerMode(entry.kind), entry.kind,
+      entry.purpose_id, std::move(members),
       base::BindOnce(&TabOverviewHost::OnAskAcrossDraftReply,
                      weak_factory_.GetWeakPtr()));
 #else

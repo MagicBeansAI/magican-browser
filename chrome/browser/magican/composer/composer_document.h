@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
+#include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
 class BrowserWindowInterface;
@@ -206,6 +207,8 @@ struct AskAcrossGroupLease {
   std::string workspace;
   std::vector<AskAcrossGroupMember> members;
   base::WeakPtr<BrowserWindowInterface> browser;
+  tab_groups::TabGroupPurposeKind kind = tab_groups::TabGroupPurposeKind::kLoose;
+  std::string purpose_id;
 };
 
 // At most this many members ride with one Ask-across draft. The rail's
@@ -217,6 +220,8 @@ inline constexpr size_t kMaxAskAcrossDraftMembers = 16;
 void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
                              const std::string& text,
                              mojom::ComposerMode mode,
+                             tab_groups::TabGroupPurposeKind kind,
+                             const std::string& purpose_id,
                              std::vector<AskAcrossDraftMember> members,
                              base::OnceCallback<void(bool)> reply);
 // Native capture strip only: offer the verified meeting thread to Quick Chat.

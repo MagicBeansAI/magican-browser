@@ -226,6 +226,9 @@ struct FeedStarter {
   // Ask-across only (AU1.shell.SC15): the exact admitted group, revalidated
   // by the rail before staging. Nullopt for every other starter lane.
   std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
+  tab_groups::TabGroupPurposeKind ask_across_kind =
+      tab_groups::TabGroupPurposeKind::kLoose;
+  std::string ask_across_purpose_id;
 };
 
 class ComposerSession;
@@ -321,10 +324,10 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   // purpose group, admitted as browser chrome like the omnibox draft. The
   // offer carries the exact admitted group so the staged draft keeps it as
   // typed context, not just prefill text.
-  base::RepeatingCallback<void(std::string,
-                               mojom::ComposerMode,
-                               std::vector<AskAcrossDraftMember>,
-                               base::OnceCallback<void(bool)>)>
+  base::RepeatingCallback<
+      void(std::string, mojom::ComposerMode,
+           tab_groups::TabGroupPurposeKind, std::string,
+           std::vector<AskAcrossDraftMember>, base::OnceCallback<void(bool)>)>
       offer_ask_across_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
@@ -744,6 +747,8 @@ tabs::TabInterface* FindAskAcrossSessionTab(TabStripModel& model,
 std::optional<AskAcrossGroupLease> BuildAskAcrossGroupLease(
     const base::UnguessableToken& request_id,
     const FeedAuthority& authority,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
     const std::vector<AskAcrossDraftMember>& members,
     BrowserWindowInterface* window) {
   TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
@@ -756,6 +761,8 @@ std::optional<AskAcrossGroupLease> BuildAskAcrossGroupLease(
   lease.group_token = base::UnguessableToken::Create().ToString();
   lease.principal = authority.principal;
   lease.workspace = authority.workspace;
+  lease.kind = kind;
+  lease.purpose_id = purpose_id;
   lease.browser = window->GetWeakPtr();
   std::set<int32_t> seen_sessions;
   for (const AskAcrossDraftMember& member : members) {
@@ -810,7 +817,13 @@ bool AskAcrossGroupLeaseIsCurrent(const AskAcrossGroupLease& lease,
       return false;
     }
   }
-  return true;
+  purposes::AskAcrossTicketEntry entry;
+  entry.kind = lease.kind;
+  entry.purpose_id = lease.purpose_id;
+  for (const AskAcrossGroupMember& member : lease.members) {
+    entry.members.push_back({member.session_id, member.navigation_id});
+  }
+  return purposes::AskAcrossMembershipCurrentInModel(entry, *model);
 }
 
 std::string SerializeAskAcrossGroupContext(const AskAcrossGroupLease& lease) {
@@ -957,10 +970,13 @@ class ComposerDocument final
                          std::string text,
                          mojom::ComposerMode mode,
                          base::OnceCallback<void(bool)> reply);
-  void BeginAskAcrossDraft(std::string text,
-                           mojom::ComposerMode mode,
-                           std::vector<AskAcrossDraftMember> members,
-                           base::OnceCallback<void(bool)> reply);
+  void BeginAskAcrossDraft(
+      std::string text,
+      mojom::ComposerMode mode,
+      tab_groups::TabGroupPurposeKind kind,
+      const std::string& purpose_id,
+      std::vector<AskAcrossDraftMember> members,
+      base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -1500,11 +1516,10 @@ class ComposerDocument final
     std::optional<uint64_t> ask_capture_request;
     // Ask-across only (AU1.shell.SC15): the exact admitted group that rode in
     // with the starter, copied here when the pending conversation is staged.
-    // Boundary: the composer's feed surface has no multi-document context
-    // channel — OnFeedDraft still carries only the draft text — so this stays
-    // a native-side typed record of the group the draft was admitted with
-    // until that surface exists; no engine API is invented for it.
     std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
+    tab_groups::TabGroupPurposeKind ask_across_kind =
+        tab_groups::TabGroupPurposeKind::kLoose;
+    std::string ask_across_purpose_id;
     std::optional<GURL> studio_draft_url = std::nullopt;
     bool studio_draft_reserved = false;
     bool from_browser_chrome = false;
@@ -4213,6 +4228,8 @@ void ComposerDocument::BeginFloorConversationInternal(
   pending_feed_->landing_url = std::move(landing_url);
   if (starter) {
     pending_feed_->ask_across_members = std::move(starter->ask_across_members);
+    pending_feed_->ask_across_kind = starter->ask_across_kind;
+    pending_feed_->ask_across_purpose_id = starter->ask_across_purpose_id;
   }
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
@@ -4240,7 +4257,8 @@ void ComposerDocument::BeginFloorConversationInternal(
     std::string group_context_json;
     if (pending.ask_across_members) {
       const auto lease = BuildAskAcrossGroupLease(
-          pending.id, pending.authority, *pending.ask_across_members,
+          pending.id, pending.authority, pending.ask_across_kind,
+          pending.ask_across_purpose_id, *pending.ask_across_members,
           session->browser.get());
       if (!lease) {
         ResolveFeedConversation(false);
@@ -4418,6 +4436,8 @@ void ComposerDocument::BeginOmniboxDraft(
 void ComposerDocument::BeginAskAcrossDraft(
     std::string text,
     mojom::ComposerMode mode,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
     std::vector<AskAcrossDraftMember> members,
     base::OnceCallback<void(bool)> reply) {
   // The group-wide Ask (AU1.shell.SC15) stages a reviewed draft like the
@@ -4437,7 +4457,7 @@ void ComposerDocument::BeginAskAcrossDraft(
   }
   BeginFloorConversation(
       *frame, std::string(), std::string(),
-      FeedStarter{mode, std::move(text), std::move(members)},
+      FeedStarter{mode, std::move(text), std::move(members), kind, purpose_id},
       /*blank_starter=*/false, std::move(reply),
       /*browser_chrome_draft=*/true);
 }
@@ -4816,6 +4836,9 @@ void ComposerDocument::FinishStudioDraft(const std::string& request_id,
 }
 
 void ComposerDocument::ResolveFeedConversation(bool accepted) {
+  if (!accepted) {
+    active_ask_across_group_.reset();
+  }
   if (!pending_feed_) {
     return;
   }
@@ -6785,11 +6808,14 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
   owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
 }
 
-void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
-                             const std::string& text,
-                             mojom::ComposerMode mode,
-                             std::vector<AskAcrossDraftMember> members,
-                             base::OnceCallback<void(bool)> reply) {
+void OpenAskAcrossFloorDraft(
+    BrowserWindowInterface& window,
+    const std::string& text,
+    mojom::ComposerMode mode,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
+    std::vector<AskAcrossDraftMember> members,
+    base::OnceCallback<void(bool)> reply) {
   constexpr size_t kMaxDraftBytes = 8 * 1024;
   if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
       (mode != mojom::ComposerMode::kGo && mode != mojom::ComposerMode::kDo &&
@@ -6808,7 +6834,8 @@ void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
     std::move(reply).Run(false);
     return;
   }
-  owner->second->offer_ask_across_draft.Run(text, mode, std::move(members),
+  owner->second->offer_ask_across_draft.Run(text, mode, kind, purpose_id,
+                                            std::move(members),
                                             std::move(reply));
 }
 

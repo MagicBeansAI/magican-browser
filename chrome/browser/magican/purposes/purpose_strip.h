@@ -130,6 +130,12 @@ struct AskAcrossTicketEntry {
 bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
                                 base::span<const PurposeTab> current_tabs);
 
+// Live model-backed membership check for the Composer's Send-time fence
+// (AU1.shell.SC15), matching the rail's group identity rules.
+std::vector<PurposeTab> CollectPurposeTabs(TabStripModel& model);
+bool AskAcrossMembershipCurrentInModel(const AskAcrossTicketEntry& entry,
+                                       TabStripModel& model);
+
 // One-time tickets for the group-wide Ask, mirroring BindTicketStore's
 // discipline (swap-X3-C2-bindticket-r1). The rail overview mints one ticket
 // per askable group at every snapshot publication (review r2 follow-up:
