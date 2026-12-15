@@ -305,6 +305,17 @@ std::optional<credential::InboundHttp> RequestPersonalPairedProductApproval(
     std::string_view decision,
     base::FunctionRef<bool()> document_current);
 
+// The Personal source uses the exact native owner's current login.
+std::optional<credential::InboundHttp> RequestPersonalTapeBranch(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body);
+
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
  public:
@@ -321,6 +332,13 @@ class WorkspaceWindowSession
   std::optional<credential::InboundHttp> Request(std::string_view method,
                                                  std::string_view path,
                                                  std::string body) const;
+
+  std::optional<credential::InboundHttp> RequestTapeBranch(
+      uint64_t route_revision,
+      std::string_view execution,
+      std::string_view observation,
+      std::string body,
+      const CustodyLiveness& source) const;
 
   // Fixed serving-owner routes with a fresh check of the bound Workspace.
   std::optional<credential::InboundHttp> RequestPairedProductApproval(

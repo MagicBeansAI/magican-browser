@@ -74,6 +74,10 @@ struct LessonStepTarget {
   bool target_missing = false;
   // Producer-supplied expanded state of the inline why line.
   bool why_expanded = false;
+  // Exact coach presentation generation echoed by Show me (AU1.language.DL40).
+  uint64_t presentation_generation = 0;
+  // Incremented by Show me to replay a single visual pulse at the target.
+  uint64_t show_me_pulse = 0;
   DrawRect element_rect;
   // Cursor tip in the same overlay coordinate space. Must lie inside
   // element_rect so the ghost cursor can never drift off the target.
@@ -324,6 +328,12 @@ class DrawTutorSession {
   const std::optional<LessonStepTarget>& active_lesson_step() const {
     return lesson_step_;
   }
+
+  // Visual Show-me cue only: never lends the wheel or clicks.
+  DrawTutorResult ShowMe();
+  // Clears the local step overlay without invoking the declining stub engine;
+  // the renderer owns the scoped engine stop/skip call.
+  DrawTutorResult DismissOverlayLesson();
 
   // "working" asks for the draw overlay. A decline clears that ask.
   // "idle" on a held window updates that presentation and does not

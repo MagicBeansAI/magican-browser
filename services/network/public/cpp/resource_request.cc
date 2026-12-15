@@ -167,6 +167,19 @@ bool OptionalNetLogInfoEqualsForTesting(
   return (!lhs && !rhs) || equal_members;
 }
 
+mojo::PendingRemote<mojom::ExactNavigationDispatchObserver> Clone(
+    mojo::PendingRemote<mojom::ExactNavigationDispatchObserver>* observer) {
+  if (!*observer) {
+    return mojo::NullRemote();
+  }
+  mojo::Remote<mojom::ExactNavigationDispatchObserver> remote(
+      std::move(*observer));
+  mojo::PendingRemote<mojom::ExactNavigationDispatchObserver> copy;
+  remote->Clone(copy.InitWithNewPipeAndPassReceiver());
+  *observer = remote.Unbind();
+  return copy;
+}
+
 base::debug::CrashKeyString* GetRequestUrlCrashKey() {
   static auto* crash_key = base::debug::AllocateCrashKeyString(
       "request_url", base::debug::CrashKeySize::Size256);
@@ -230,6 +243,12 @@ ResourceRequest::TrustedParams& ResourceRequest::TrustedParams::operator=(
   response_body_stream = other.response_body_stream;
   expected_response_headers_for_synthetic_response =
       other.expected_response_headers_for_synthetic_response;
+  requires_exact_navigation_dispatch =
+      other.requires_exact_navigation_dispatch ||
+      other.exact_navigation_dispatch;
+  exact_navigation_dispatch = Clone(
+      &const_cast<mojo::PendingRemote<mojom::ExactNavigationDispatchObserver>&>(
+          other.exact_navigation_dispatch));
   return *this;
 }
 
@@ -252,6 +271,9 @@ bool ResourceRequest::TrustedParams::EqualsForTesting(
          // its presence (null or not null) for equality, rather than direct
          // comparison of the refptrs themselves.
          (!!response_body_stream == !!other.response_body_stream) &&
+         requires_exact_navigation_dispatch ==
+             other.requires_exact_navigation_dispatch &&
+         (!!exact_navigation_dispatch == !!other.exact_navigation_dispatch) &&
          expected_response_headers_for_synthetic_response ==
              other.expected_response_headers_for_synthetic_response;
 }

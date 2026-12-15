@@ -32,12 +32,22 @@ void HttpBasicStream::RegisterRequest(const HttpRequestInfo* request_info) {
   request_info_ = request_info;
 }
 
+bool HttpBasicStream::SetExactNavigationDispatchPermit(
+    const scoped_refptr<ExactNavigationDispatchPermit>& permit) {
+  exact_navigation_dispatch_ = permit;
+  return true;
+}
+
 int HttpBasicStream::InitializeStream(bool can_send_early,
                                       RequestPriority priority,
                                       const NetLogWithSource& net_log,
                                       CompletionOnceCallback callback) {
   DCHECK(request_info_);
   state_.Initialize(request_info_, priority, net_log);
+  if (exact_navigation_dispatch_) {
+    parser()->SetExactNavigationDispatchPermit(
+        std::move(exact_navigation_dispatch_));
+  }
   // RequestInfo is no longer needed after this point.
   request_info_ = nullptr;
 

@@ -26,7 +26,6 @@ class BrowserWindowInterface;
 
 namespace content {
 class NavigationHandle;
-class WeakDocumentPtr;
 class WebContents;
 }  // namespace content
 
@@ -36,20 +35,17 @@ class WebView;
 
 namespace magican {
 
-// Browser-owned window whose only document is
-// chrome-untrusted://magican-app/doors. The WebContents is created for this
-// window. It is not the side panel's WebContents. Opening it does not change
-// a committed Thread, Loom, or /side-panel. Focusing the Loom is a separate
-// request the page sends only after a trusted Work or Power response.
+// Browser-owned Loom peek for narrow windows while the docked host is
+// unavailable. The same shortcut and Escape close the peek and restore focus.
 class DoorsHost : public views::WidgetDelegate,
                   public views::WidgetObserver,
                   public content::WebContentsObserver,
                   public ui::AcceleratorTarget {
  public:
-  // Identifies the popup to the Doors document, which also runs in tabs.
+  // An identifier for the popup only. It does not authorize the document.
   static constexpr char kFrameName[] = "magican-doors";
 
-  static void Show(BrowserWindowInterface* browser);
+  static void ShowLoomPeek(BrowserWindowInterface* browser);
   static bool CloseIfOpen(BrowserWindowInterface* browser);
   static ui::Accelerator LoomShortcut();
 
@@ -67,12 +63,9 @@ class DoorsHost : public views::WidgetDelegate,
 
   void Open();
   void LoadDocument();
-  void HandleRequest(const GURL& url);
-  void DispatchRequest(content::WeakDocumentPtr document, GURL url);
   // Posted so a document action does not run inside DidFinishNavigation.
   void CloseFromDocument();
-  void FocusLoomFromDocument();
-  void OpenRouteFromDocument(std::string route);
+  void LeaveLoomPeek(const GURL& destination);
   void RestoreFocus();
   bool CloseForShortcut();
   void OnClose(views::Widget::ClosedReason reason);
@@ -84,6 +77,9 @@ class DoorsHost : public views::WidgetDelegate,
 
   // views::WidgetObserver:
   void OnWidgetDestroying(views::Widget* widget) override;
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
+  void OnWidgetBoundsChanged(views::Widget* widget,
+                             const gfx::Rect& new_bounds) override;
 
   // ui::AcceleratorTarget:
   bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
@@ -101,13 +97,13 @@ class DoorsHost : public views::WidgetDelegate,
   views::ViewTracker focus_;
   base::ScopedObservation<views::Widget, views::WidgetObserver>
       browser_widget_observation_{this};
+  base::ScopedObservation<views::Widget, views::WidgetObserver>
+      peek_widget_observation_{this};
 #if BUILDFLAG(IS_MAC)
   base::CallbackListSubscription workspace_fence_subscription_;
 #endif
   GURL document_url_;
-  std::string last_fragment_;
   bool closing_ = false;
-  bool focus_loom_on_close_ = false;
   base::WeakPtrFactory<DoorsHost> weak_factory_{this};
 };
 

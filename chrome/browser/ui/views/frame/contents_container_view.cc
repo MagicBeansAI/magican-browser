@@ -113,7 +113,15 @@ class MagicanPageMarksView : public views::View,
                              public content::WebContentsObserver {
  public:
   MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
-      : page_(page), prefs_(prefs), glide_(this), handoff_(this) {
+      : page_(page),
+        prefs_(prefs),
+        glide_(this),
+        handoff_(this)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+        ,
+        coach_pulse_(this)
+#endif
+  {
     SetCanProcessEventsWithinSubtree(false);
     GetViewAccessibility().SetIsIgnored(true);
     SetPaintToLayer();
@@ -594,10 +602,28 @@ class MagicanPageMarksView : public views::View,
       return;
     }
     coach_.reset();
+    coach_pulse_.Stop();
     if (mark && IsDrawn() &&
         wheel_driver_ != magican::wheel::WheelDriver::kMagican) {
       coach_ = *mark;
       coach_zoom_ = content::HostZoomMap::GetZoomLevel(source);
+      if (mark->step.show_me_pulse > 0 &&
+          (mark->step.lesson_id != last_pulse_lesson_ ||
+           mark->step.step_id != last_pulse_step_ ||
+           mark->step.presentation_generation != last_pulse_generation_ ||
+           mark->step.show_me_pulse != last_show_me_pulse_)) {
+        last_pulse_lesson_ = mark->step.lesson_id;
+        last_pulse_step_ = mark->step.step_id;
+        last_pulse_generation_ = mark->step.presentation_generation;
+        last_show_me_pulse_ = mark->step.show_me_pulse;
+        const auto level = magican::motion::MotionLevelFor(prefs_);
+        const base::TimeDelta duration =
+            magican::motion::DurationFor(level, base::Milliseconds(600));
+        if (!duration.is_zero()) {
+          coach_pulse_.SetDuration(duration);
+          coach_pulse_.Start();
+        }
+      }
     }
     SchedulePaint();
   }
@@ -662,6 +688,21 @@ class MagicanPageMarksView : public views::View,
           .close();
       paint.setStyle(cc::PaintFlags::kFill_Style);
       canvas->DrawPath(pointer.detach(), paint);
+      if (coach_pulse_.is_animating()) {
+        // Show me pulses once at the target and never clicks or lends the
+        // wheel (AU1.language.DL40).
+        const float t = static_cast<float>(coach_pulse_.GetCurrentValue());
+        const float radius = 6.0f + 22.0f * t;
+        cc::PaintFlags ring;
+        ring.setAntiAlias(true);
+        ring.setStyle(cc::PaintFlags::kStroke_Style);
+        ring.setStrokeWidth(2.5f);
+        ring.setColor(SkColorSetARGB(static_cast<U8CPU>((1.0f - t) * 220),
+                                     SkColorGetR(accent),
+                                     SkColorGetG(accent),
+                                     SkColorGetB(accent)));
+        canvas->DrawCircle(tip, radius, ring);
+      }
     }
 
     constexpr int padding = 12;
@@ -749,6 +790,11 @@ class MagicanPageMarksView : public views::View,
 
   std::optional<magican::shell::TutorCoachMark> coach_;
   double coach_zoom_ = 0;
+  gfx::LinearAnimation coach_pulse_;
+  uint64_t last_show_me_pulse_ = 0;
+  uint64_t last_pulse_generation_ = 0;
+  std::string last_pulse_lesson_;
+  std::string last_pulse_step_;
   base::CallbackListSubscription coach_marks_;
 #endif
 

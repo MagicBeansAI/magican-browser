@@ -44,6 +44,8 @@ BrowserWindowInterface* DoorsOwnerForDocument(content::RenderFrameHost& frame) {
   const auto& url = frame.GetLastCommittedURL();
   if (!frame.GetWebUI() || frame.IsErrorDocument() || !frame.IsActive() ||
       !chrome::IsPackagedMagicanUiUrl(url) ||
+      url.GetWithoutRef() != GURL(chrome::kPackagedMagicanUiOrigin)
+                                 .Resolve(chrome::kLoomPeekPath) ||
       !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
     return nullptr;
   }

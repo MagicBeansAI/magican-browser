@@ -359,5 +359,274 @@ TEST(PurposeStripTest, DiscardedActiveTabMakesRestingCurrent) {
   EXPECT_EQ(layout.visible_session_ids, (std::vector<int32_t>{2}));
 }
 
+TEST(PurposeStripTest, OnlyThreadTaskLessonAreAskable) {
+  EXPECT_EQ(AskablePurposeKind(PurposeChipKind::kThread),
+            TabGroupPurposeKind::kThread);
+  EXPECT_EQ(AskablePurposeKind(PurposeChipKind::kTask),
+            TabGroupPurposeKind::kTask);
+  EXPECT_EQ(AskablePurposeKind(PurposeChipKind::kLesson),
+            TabGroupPurposeKind::kLesson);
+  EXPECT_EQ(AskablePurposeKind(PurposeChipKind::kLoose), std::nullopt);
+  EXPECT_EQ(AskablePurposeKind(PurposeChipKind::kResting), std::nullopt);
+}
+
+TEST(PurposeStripTest, SnapshotListsAskAcrossGrantsWithTickets) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  const PurposeTab tabs[] = {
+      kyoto, temple,
+      Tab(3, TabGroupPurposeKind::kLoose, /*active=*/false),
+  };
+
+  AskAcrossGrant grant;
+  grant.kind = TabGroupPurposeKind::kThread;
+  grant.purpose_id = "conv-kyoto";
+  grant.session_ids = {1, 2};
+  grant.ticket = std::string(AskAcrossTicketStore::kTicketLength, 'a');
+  const AskAcrossGrant grants[] = {grant};
+
+  const GURL url =
+      OverviewDocumentUrl(base::span(tabs), {}, base::span(grants));
+  const std::optional<base::DictValue> parsed =
+      base::JSONReader::ReadDict(*OverviewSnapshotJson(url.ref()),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(parsed);
+  const base::ListValue* listed = parsed->FindList("askAcross");
+  ASSERT_TRUE(listed);
+  ASSERT_EQ(listed->size(), 1u);
+  const base::DictValue& item = (*listed)[0].GetDict();
+  EXPECT_EQ(*item.FindString("kind"), "thread");
+  EXPECT_EQ(*item.FindString("purposeId"), "conv-kyoto");
+  EXPECT_EQ(*item.FindString("ticket"), std::string(32, 'a'));
+  const base::ListValue* ids = item.FindList("tabIds");
+  ASSERT_TRUE(ids);
+  ASSERT_EQ(ids->size(), 2u);
+  EXPECT_EQ(ids->front().GetInt(), 1);
+  EXPECT_EQ(ids->back().GetInt(), 2);
+  // The Loose group is serialized as a rail group but grants nothing.
+  const base::ListValue* groups = parsed->FindList("groups");
+  ASSERT_TRUE(groups);
+  EXPECT_EQ(groups->size(), 2u);
+}
+
+TEST(PurposeStripTest, AskAcrossFragmentParsesOnlyWellFormedTickets) {
+  const OverviewRequest ask =
+      ParseOverviewFragment("ask-across:0123456789abcdef0123456789abcdef");
+  EXPECT_EQ(ask.kind, OverviewRequestKind::kAskAcross);
+  EXPECT_EQ(ask.ticket, "0123456789abcdef0123456789abcdef");
+
+  // Wrong length, uppercase and non-hex characters are ignored. A malformed
+  // presentation must not become an action the host would act on.
+  EXPECT_EQ(ParseOverviewFragment("ask-across:abc").kind,
+            OverviewRequestKind::kIgnore);
+  EXPECT_EQ(
+      ParseOverviewFragment("ask-across:0123456789ABCDEF0123456789abcdef")
+          .kind,
+      OverviewRequestKind::kIgnore);
+  EXPECT_EQ(
+      ParseOverviewFragment("ask-across:0123456789abcdef0123456789abcdeg")
+          .kind,
+      OverviewRequestKind::kIgnore);
+  EXPECT_EQ(ParseOverviewFragment("ask-across:").kind,
+            OverviewRequestKind::kIgnore);
+  // The snapshot prefix still opens, and action fragments are unchanged.
+  EXPECT_EQ(ParseOverviewFragment("snapshot={}").kind,
+            OverviewRequestKind::kOpen);
+  EXPECT_EQ(ParseOverviewFragment("close").kind, OverviewRequestKind::kClose);
+}
+
+TEST(PurposeStripTest, AskAcrossTicketsAreSingleUseAndWindowBound) {
+  AskAcrossTicketStore store;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  int window_a = 0;
+  int window_b = 0;
+  int profile_a = 0;
+  int profile_b = 0;
+  const std::vector<AskAcrossMember> members = {{7, 70}, {8, 80}};
+
+  const std::string ticket = store.Mint(&window_a, &profile_a,
+                                        TabGroupPurposeKind::kThread, "conv-1",
+                                        members, now);
+  ASSERT_EQ(ticket.size(), AskAcrossTicketStore::kTicketLength);
+  EXPECT_EQ(store.outstanding_for_testing(), 1u);
+
+  // A different window or profile burns the ticket without handing it back.
+  AskAcrossTicketEntry wrong;
+  EXPECT_FALSE(store.Consume(ticket, &window_b, &profile_a, now, wrong));
+  EXPECT_EQ(store.outstanding_for_testing(), 0u);
+  EXPECT_FALSE(store.Consume(ticket, &window_a, &profile_a, now, wrong));
+
+  const std::string second = store.Mint(&window_a, &profile_a,
+                                        TabGroupPurposeKind::kTask, "task-1",
+                                        members, now);
+  AskAcrossTicketEntry entry;
+  EXPECT_TRUE(store.Consume(second, &window_a, &profile_a, now, entry));
+  EXPECT_EQ(entry.kind, TabGroupPurposeKind::kTask);
+  EXPECT_EQ(entry.purpose_id, "task-1");
+  EXPECT_EQ(entry.ticket, second);
+  ASSERT_EQ(entry.members.size(), 2u);
+  EXPECT_EQ(entry.members[0].session_id, 7);
+  EXPECT_EQ(entry.members[0].navigation_id, 70);
+  // Consumed: no retry, and a different profile does not resurrect it.
+  AskAcrossTicketEntry retry;
+  EXPECT_FALSE(store.Consume(second, &window_a, &profile_a, now, retry));
+  EXPECT_FALSE(store.Consume(second, &window_a, &profile_b, now, retry));
+}
+
+TEST(PurposeStripTest, AskAcrossTicketsExpireAndRevokeWithTheWindow) {
+  AskAcrossTicketStore store;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  int window_a = 0;
+  int window_b = 0;
+  int profile_a = 0;
+  const std::vector<AskAcrossMember> members = {{7, 70}};
+
+  const std::string aged = store.Mint(&window_a, &profile_a,
+                                      TabGroupPurposeKind::kLesson, "lesson-1",
+                                      members, now);
+  const std::string fresh = store.Mint(&window_b, &profile_a,
+                                       TabGroupPurposeKind::kLesson, "lesson-2",
+                                       members, now + base::Minutes(1));
+  // Past the lifetime the ticket is purged, not consumed.
+  AskAcrossTicketEntry entry;
+  EXPECT_FALSE(store.Consume(aged, &window_a, &profile_a,
+                             now + AskAcrossTicketStore::kLifetime +
+                                 base::Seconds(1),
+                             entry));
+  // The purge also drops `aged` from the outstanding count.
+  EXPECT_EQ(store.outstanding_for_testing(), 1u);
+  EXPECT_TRUE(store.Consume(fresh, &window_b, &profile_a,
+                            now + AskAcrossTicketStore::kLifetime, entry));
+
+  const std::string revoked = store.Mint(&window_b, &profile_a,
+                                         TabGroupPurposeKind::kLesson,
+                                         "lesson-3", members, now);
+  ASSERT_FALSE(revoked.empty());
+  store.RevokeWindow(&window_b);
+  EXPECT_EQ(store.outstanding_for_testing(), 0u);
+  AskAcrossTicketEntry gone;
+  EXPECT_FALSE(store.Consume(revoked, &window_b, &profile_a, now, gone));
+}
+
+TEST(PurposeStripTest, AskAcrossMintRefusesPastTheOutstandingCap) {
+  AskAcrossTicketStore store;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  int window_a = 0;
+  int profile_a = 0;
+  const std::vector<AskAcrossMember> members = {{7, 70}};
+  for (size_t i = 0; i < AskAcrossTicketStore::kMaxOutstanding; ++i) {
+    EXPECT_FALSE(store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kTask,
+                            "task-" + std::to_string(i), members, now)
+                     .empty());
+  }
+  EXPECT_EQ(store.outstanding_for_testing(),
+            AskAcrossTicketStore::kMaxOutstanding);
+  EXPECT_TRUE(store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kTask,
+                         "task-overflow", members, now)
+                  .empty());
+  // Minting with no members is always refused.
+  EXPECT_TRUE(store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kTask,
+                         "task-empty", {}, now)
+                  .empty());
+}
+
+TEST(PurposeStripTest, AskAcrossMintRefusesPastTheMemberCap) {
+  AskAcrossTicketStore store;
+  const base::TimeTicks now = base::TimeTicks::Now();
+  int window_a = 0;
+  int profile_a = 0;
+  std::vector<AskAcrossMember> members;
+  for (size_t i = 0; i < AskAcrossTicketStore::kMaxMembers; ++i) {
+    members.push_back({static_cast<int32_t>(i + 1),
+                       static_cast<int64_t>((i + 1) * 10)});
+  }
+  // Exactly kMaxMembers mints, and the recorded set comes back intact.
+  const std::string ticket =
+      store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kThread,
+                 "thread-full", members, now);
+  ASSERT_EQ(ticket.size(), AskAcrossTicketStore::kTicketLength);
+  AskAcrossTicketEntry entry;
+  ASSERT_TRUE(store.Consume(ticket, &window_a, &profile_a, now, entry));
+  ASSERT_EQ(entry.members.size(), members.size());
+  for (size_t i = 0; i < members.size(); ++i) {
+    EXPECT_EQ(entry.members[i].session_id, members[i].session_id);
+    EXPECT_EQ(entry.members[i].navigation_id, members[i].navigation_id);
+  }
+  // One more member than the cap refuses and records nothing.
+  members.push_back({100, 1000});
+  EXPECT_TRUE(store.Mint(&window_a, &profile_a, TabGroupPurposeKind::kThread,
+                         "thread-over", members, now)
+                  .empty());
+  EXPECT_EQ(store.outstanding_for_testing(), 0u);
+}
+
+TEST(PurposeStripTest, CleanAskAcrossMemberUrlStripsQueryAndFragmentOnly) {
+  EXPECT_EQ("https://example.com/billing",
+            CleanAskAcrossMemberUrl(
+                GURL("https://example.com/billing?month=nov#total"))
+                .spec());
+  EXPECT_EQ("http://localhost:8080/page",
+            CleanAskAcrossMemberUrl(GURL("http://localhost:8080/page?q=1"))
+                .spec());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(
+                  GURL("https://user:secret@example.com/billing"))
+                  .is_empty());
+  EXPECT_TRUE(
+      CleanAskAcrossMemberUrl(GURL("chrome://settings")).is_empty());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(GURL("javascript:alert(1)")).is_empty());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(GURL()).is_empty());
+}
+
+TEST(PurposeStripTest, AskAcrossMembershipCurrentAcceptsUnchangedGroup) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  const PurposeTab tabs[] = {kyoto, temple};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_TRUE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
+TEST(PurposeStripTest,
+     AskAcrossMembershipCurrentRejectsSameDocumentReassignment) {
+  // The reassigned tab never navigated, so the recorded navigation ids stay
+  // valid; only the purpose record moved it to another group. The old grant
+  // must not keep validating it.
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-osaka";
+  const PurposeTab tabs[] = {kyoto, temple};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_FALSE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
+TEST(PurposeStripTest, AskAcrossMembershipCurrentRejectsAddedMember) {
+  PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
+  kyoto.purpose_id = "conv-kyoto";
+  PurposeTab temple = Tab(2, TabGroupPurposeKind::kThread, /*active=*/false);
+  temple.purpose_id = "conv-kyoto";
+  // A third tab joined the purpose after minting, without any navigation.
+  PurposeTab joined = Tab(3, TabGroupPurposeKind::kThread, /*active=*/false);
+  joined.purpose_id = "conv-kyoto";
+  const PurposeTab tabs[] = {kyoto, temple, joined};
+
+  AskAcrossTicketEntry entry;
+  entry.kind = TabGroupPurposeKind::kThread;
+  entry.purpose_id = "conv-kyoto";
+  entry.members = {{1, 70}, {2, 80}};
+  EXPECT_FALSE(AskAcrossMembershipCurrent(entry, base::span(tabs)));
+}
+
 }  // namespace
 }  // namespace magican::purposes

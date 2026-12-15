@@ -56,6 +56,7 @@ source_set("composer") {
       "//chrome/browser/magican/drop_lite",
       "//chrome/browser/magican/helpers:supervisor",
       "//chrome/browser/magican/runtime",
+      "//chrome/browser/magican/settings:core",
       "//chrome/browser/magican/settings_ui:vibedev_project_tabs",
       "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     ]

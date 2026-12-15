@@ -8,6 +8,7 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -44,6 +45,7 @@
 #include "base/timer/timer.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/autocomplete/autocomplete_classifier_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
@@ -54,6 +56,7 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
@@ -141,11 +144,15 @@
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/tape_branch_target.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #endif
 
 #if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_tape.h"
 #include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #endif
 
@@ -223,6 +230,12 @@ void OpenFloorLinkDraft(content::RenderFrameHost& source,
 struct FeedStarter {
   mojom::ComposerMode mode;
   std::optional<std::string> draft;
+  // Ask-across only (AU1.shell.SC15): the exact admitted group, revalidated
+  // by the rail before staging. Nullopt for every other starter lane.
+  std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
+  tab_groups::TabGroupPurposeKind ask_across_kind =
+      tab_groups::TabGroupPurposeKind::kLoose;
+  std::string ask_across_purpose_id;
 };
 
 class ComposerSession;
@@ -314,6 +327,15 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(helpers::ScreenAction)> offer_screen_ask;
 #endif
+  // The group-wide Ask has no single source tab: its source is a validated
+  // purpose group, admitted as browser chrome like the omnibox draft. The
+  // offer carries the exact admitted group so the staged draft keeps it as
+  // typed context, not just prefill text.
+  base::RepeatingCallback<
+      void(std::string, mojom::ComposerMode,
+           tab_groups::TabGroupPurposeKind, std::string,
+           std::vector<AskAcrossDraftMember>, base::OnceCallback<void(bool)>)>
+      offer_ask_across_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -717,6 +739,115 @@ bool MatchesDraftCaptureScope(
 #endif
 }
 
+tabs::TabInterface* FindAskAcrossSessionTab(TabStripModel& model,
+                                            int32_t session_id) {
+  for (int i = 0; i < model.count(); ++i) {
+    tabs::TabInterface* tab = model.GetTabAtIndex(i);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    if (contents && sessions::SessionTabHelper::IdForTab(contents).id() ==
+                        session_id) {
+      return tab;
+    }
+  }
+  return nullptr;
+}
+
+std::optional<AskAcrossGroupLease> BuildAskAcrossGroupLease(
+    const base::UnguessableToken& request_id,
+    const FeedAuthority& authority,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
+    const std::vector<AskAcrossDraftMember>& members,
+    BrowserWindowInterface* window) {
+  TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
+  if (!window || !model || members.empty() ||
+      members.size() > kMaxAskAcrossDraftMembers) {
+    return std::nullopt;
+  }
+  AskAcrossGroupLease lease;
+  lease.request_id = request_id;
+  lease.group_token = base::UnguessableToken::Create().ToString();
+  lease.principal = authority.principal;
+  lease.workspace = authority.workspace;
+  lease.kind = kind;
+  lease.purpose_id = purpose_id;
+  lease.browser = window->GetWeakPtr();
+  std::set<int32_t> seen_sessions;
+  for (const AskAcrossDraftMember& member : members) {
+    if (!seen_sessions.insert(member.session_id).second) {
+      return std::nullopt;
+    }
+    tabs::TabInterface* tab = FindAskAcrossSessionTab(*model, member.session_id);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    content::RenderFrameHost* frame =
+        contents && !contents->WasDiscarded()
+            ? contents->GetPrimaryMainFrame()
+            : nullptr;
+    if (!frame || frame->GetNavigationId() != member.navigation_id ||
+        NoAiTab(contents)) {
+      return std::nullopt;
+    }
+    const GURL clean =
+        purposes::CleanAskAcrossMemberUrl(frame->GetLastCommittedURL());
+    if (clean.is_empty()) {
+      return std::nullopt;
+    }
+    lease.members.push_back(
+        {member.session_id, member.navigation_id,
+         base::UnguessableToken::Create().ToString(), clean.spec()});
+  }
+  return lease;
+}
+
+bool AskAcrossGroupLeaseIsCurrent(const AskAcrossGroupLease& lease,
+                                  BrowserWindowInterface* window,
+                                  TabStripModel* model) {
+  if (!window || !model || lease.members.empty() ||
+      lease.browser.get() != window) {
+    return false;
+  }
+  const std::optional<FeedAuthority> live = LiveFeedAuthority(*window);
+  if (!live || live->principal != lease.principal ||
+      live->workspace != lease.workspace) {
+    return false;
+  }
+  for (const AskAcrossGroupMember& member : lease.members) {
+    tabs::TabInterface* tab = FindAskAcrossSessionTab(*model, member.session_id);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    content::RenderFrameHost* frame =
+        contents && !contents->WasDiscarded()
+            ? contents->GetPrimaryMainFrame()
+            : nullptr;
+    if (!frame || frame->GetNavigationId() != member.navigation_id ||
+        NoAiTab(contents) ||
+        purposes::CleanAskAcrossMemberUrl(frame->GetLastCommittedURL())
+                .spec() != member.url) {
+      return false;
+    }
+  }
+  purposes::AskAcrossTicketEntry entry;
+  entry.kind = lease.kind;
+  entry.purpose_id = lease.purpose_id;
+  for (const AskAcrossGroupMember& member : lease.members) {
+    entry.members.push_back({member.session_id, member.navigation_id});
+  }
+  return purposes::AskAcrossMembershipCurrentInModel(entry, *model);
+}
+
+std::string SerializeAskAcrossGroupContext(const AskAcrossGroupLease& lease) {
+  base::ListValue documents;
+  for (const AskAcrossGroupMember& member : lease.members) {
+    documents.Append(base::DictValue()
+                         .Set("documentToken", member.document_token)
+                         .Set("url", member.url));
+  }
+  return base::WriteJson(base::DictValue()
+                             .Set("token", lease.group_token)
+                             .Set("workspace", lease.workspace)
+                             .Set("documents", std::move(documents)))
+      .value_or(std::string());
+}
+
 #if BUILDFLAG(IS_MAC)
 // The floating panel is signed in with its profile's grant. That grant's
 // verified scope is the panel's own identity, whatever window is in front.
@@ -847,6 +978,13 @@ class ComposerDocument final
                          std::string text,
                          mojom::ComposerMode mode,
                          base::OnceCallback<void(bool)> reply);
+  void BeginAskAcrossDraft(
+      std::string text,
+      mojom::ComposerMode mode,
+      tab_groups::TabGroupPurposeKind kind,
+      const std::string& purpose_id,
+      std::vector<AskAcrossDraftMember> members,
+      base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -866,8 +1004,25 @@ class ComposerDocument final
   void ReadPageContext(ReadPageContextCallback reply) override;
   void ReadTapeExecution(const std::string& tab_revision,
                          ReadTapeExecutionCallback reply) override;
+  void BranchTapeFromWindow(const std::string& tab_revision,
+                            const std::string& execution_id,
+                            const std::string& observation_id,
+                            const std::string& body_json,
+                            BranchTapeFromWindowCallback reply) override;
   void ReadLinuxWorkspaceTape(const std::string& tab_revision,
                               ReadLinuxWorkspaceTapeCallback reply) override;
+  void ReadLinuxWorkspaceTapePage(
+      const std::string& tab_revision,
+      const std::string& execution_id,
+      const std::string& before_cursor_json,
+      ReadLinuxWorkspaceTapePageCallback reply) override;
+  void ReadLinuxWorkspaceTapeFrame(
+      const std::string& tab_revision,
+      const std::string& execution_id,
+      const std::string& observation_id,
+      const std::string& frame_execution_id,
+      ReadLinuxWorkspaceTapeFrameCallback reply) override;
+  void ResetTapeRun();
   std::string CurrentTapeExecution(const std::string& tab_revision,
                                    bool use_linux_workspace = false);
 #if BUILDFLAG(IS_LINUX)
@@ -875,6 +1030,7 @@ class ComposerDocument final
       std::string tab_revision,
       std::string execution,
       base::UnguessableToken workspace_key,
+      uint64_t route_revision,
       ReadLinuxWorkspaceTapeCallback reply,
       std::optional<credential::InboundHttp> response);
 #endif
@@ -1126,6 +1282,9 @@ class ComposerDocument final
                             CommitFloorLinkDraftCallback reply) override;
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
+  void ValidateAskAcrossGroup(const std::string& request_id,
+                              const std::string& group_token,
+                              ValidateAskAcrossGroupCallback reply) override;
   void PrepareStudioDraft(const std::string& request_id,
                           PrepareStudioDraftCallback reply) override;
   void FinishStudioDraft(const std::string& request_id,
@@ -1381,6 +1540,12 @@ class ComposerDocument final
     bool blank_starter;
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
+    // Ask-across only (AU1.shell.SC15): the exact admitted group that rode in
+    // with the starter, copied here when the pending conversation is staged.
+    std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
+    tab_groups::TabGroupPurposeKind ask_across_kind =
+        tab_groups::TabGroupPurposeKind::kLoose;
+    std::string ask_across_purpose_id;
     std::optional<GURL> studio_draft_url = std::nullopt;
     bool studio_draft_reserved = false;
     bool from_browser_chrome = false;
@@ -1401,6 +1566,7 @@ class ComposerDocument final
   };
   std::optional<CapturedAsk> captured_ask_;
   std::optional<PendingFeedConversation> pending_feed_;
+  std::optional<AskAcrossGroupLease> active_ask_across_group_;
   base::OneShotTimer feed_timer_;
   struct PendingRunBarRequest {
     base::UnguessableToken id;
@@ -1428,8 +1594,50 @@ class ComposerDocument final
     bool ended = false;
   };
   std::optional<TapeRun> tape_run_;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  scoped_refptr<startup::CustodyLiveness> tape_branch_source_;
+  bool tape_branch_pending_ = false;
+#endif
 #if BUILDFLAG(IS_LINUX)
+  struct LinuxTapeSource {
+    LinuxTapeSource(base::WeakPtr<BrowserWindowInterface> window,
+                    std::string revision,
+                    base::UnguessableToken key,
+                    uint64_t route_revision,
+                    std::string lane,
+                    std::string task,
+                    std::string execution)
+        : window(std::move(window)),
+          revision(std::move(revision)),
+          key(key),
+          route_revision(route_revision),
+          lane(std::move(lane)),
+          tape(std::move(task), std::move(execution)) {}
+    ~LinuxTapeSource() { live->data.store(false); }
+
+    const base::WeakPtr<BrowserWindowInterface> window;
+    const std::string revision;
+    const base::UnguessableToken key;
+    const uint64_t route_revision;
+    const std::string lane;
+    startup::LinuxWorkspaceTape tape;
+    const scoped_refptr<startup::CustodyLiveness> live =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  };
+  using LinuxTapeReply = ReadLinuxWorkspaceTapePageCallback;
+  using LinuxTapeProjection =
+      base::OnceCallback<std::string(startup::LinuxWorkspaceTape&,
+                                     const credential::InboundHttp&)>;
+  LinuxTapeSource* CurrentLinuxTape(std::string_view revision,
+                                    std::string_view execution);
+  void RunLinuxTapeRequest(LinuxTapeSource& source,
+                           std::string path,
+                           LinuxTapeProjection project,
+                           LinuxTapeReply reply);
+
+  std::unique_ptr<LinuxTapeSource> linux_tape_;
   bool linux_tape_read_pending_ = false;
+  size_t linux_tape_requests_pending_ = 0;
 #endif
   bool observing_tape_runs_ = false;
   base::CallbackListSubscription tape_control_subscription_;
@@ -1464,6 +1672,12 @@ ComposerDocument::ComposerDocument(
     : DocumentService(frame, std::move(receiver), key) {}
 
 ComposerDocument::~ComposerDocument() {
+  ResetTapeRun();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (tape_branch_source_) {
+    tape_branch_source_->data.store(false);
+  }
+#endif
   StopTutorPageCoach();
   if (!startup_dev_sources_.empty()) {
     const auto profile_key = reinterpret_cast<uintptr_t>(GetProfile());
@@ -1786,6 +2000,8 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
 #endif
+    session->offer_ask_across_draft = base::BindRepeating(
+        &ComposerDocument::BeginAskAcrossDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->open_run_bar = base::BindRepeating(&ComposerDocument::OpenRunBar,
@@ -1961,6 +2177,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->offer_screen_ask.Reset();
 #endif
+    session->offer_ask_across_draft.Reset();
     session->request_mode.Reset();
     session->open_run_bar.Reset();
     session->focus_hosted_start.Reset();
@@ -3088,7 +3305,7 @@ std::string ComposerDocument::CurrentTapeExecution(
     auto* window_tabs = session->browser->GetTabStripModel();
     if (owner == FloorOwners().end() || owner->second != session ||
         !window_tabs || window_tabs->GetActiveWebContents() != source) {
-      tape_run_.reset();
+      ResetTapeRun();
       return {};
     }
     std::optional<TapeAuthority> authority;
@@ -3131,8 +3348,284 @@ std::string ComposerDocument::CurrentTapeExecution(
       }
     }
   }
-  tape_run_.reset();
+  ResetTapeRun();
   return {};
+}
+
+void ComposerDocument::BranchTapeFromWindow(
+    const std::string& tab_revision,
+    const std::string& execution_id,
+    const std::string& observation_id,
+    const std::string& body_json,
+    BranchTapeFromWindowCallback reply) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  auto* session = CurrentSession();
+  auto* window = session ? session->browser.get() : nullptr;
+  auto* source = ActiveTab();
+  auto* host = automation::GetBrowserAutomationHost();
+  if (!window || !source || !host || tape_branch_pending_ || !HasUserAction() ||
+      window->GetProfile() != host->GetAutomationProfile() ||
+      !startup::IsTapeBranchId(execution_id) ||
+      !startup::IsTapeBranchId(observation_id) || body_json.size() > 8192) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  bool linux_child = false;
+#if BUILDFLAG(IS_LINUX)
+  const auto* init = BrowserInitState::From(window);
+  linux_child = init && init->RequiresMagicanWorkspaceSession();
+#endif
+  if (CurrentTapeExecution(tab_revision, linux_child) != execution_id ||
+      !tape_run_) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto* status = host->registry().observers().GetStatus(tape_run_->lane);
+  if (!tape_run_->ended &&
+      (!status || status->execution_id != execution_id ||
+       (status->status != automation::LaneRunStatus::kSucceeded &&
+        status->status != automation::LaneRunStatus::kFailed))) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  const auto authority = tape_run_->authority;
+  startup::Scope scope;
+  if (const auto* login = std::get_if<FeedAuthority>(&authority)) {
+    scope = {.principal = login->principal, .workspace = login->workspace};
+  }
+#if BUILDFLAG(IS_LINUX)
+  if (linux_child && init->magican_workspace()) {
+    scope = {.principal = init->magican_workspace()->principal,
+             .workspace = init->magican_workspace()->workspace_id};
+  }
+#endif
+  auto body = base::JSONReader::ReadDict(body_json, base::JSON_PARSE_RFC);
+  const auto* task = body ? body->FindString("task_id") : nullptr;
+  const auto* instruction = body ? body->FindString("instruction") : nullptr;
+  const auto* request = body ? body->FindString("request_id") : nullptr;
+  const auto* frame_execution =
+      body ? body->FindString("frame_execution_id") : nullptr;
+  const auto request_id =
+      request ? base::Uuid::ParseCaseInsensitive(*request) : base::Uuid();
+  const int window_id = window->GetSessionID().id();
+  const int tab_id = sessions::SessionTabHelper::IdForTab(source).id();
+  if (scope.principal.empty() || scope.workspace.empty() || window_id <= 0 ||
+      tab_id <= 0 || !body || body->size() != (frame_execution ? 4u : 3u) ||
+      !task || !startup::IsTapeBranchId(*task) || !instruction ||
+      instruction->empty() || instruction->size() > 4096 ||
+      instruction->find('\0') != std::string::npos || !request_id.is_valid() ||
+      (frame_execution && (!startup::IsTapeBranchId(*frame_execution) ||
+                           *frame_execution == execution_id)) ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  if (tape_branch_source_) {
+    tape_branch_source_->data.store(false);
+  }
+  auto live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  const auto revision = settings::EngineRouteRevision();
+  const auto owner = window->GetWeakPtr();
+  auto context_current = base::BindRepeating(
+      [](base::WeakPtr<ComposerDocument> self,
+         base::WeakPtr<BrowserWindowInterface> owner,
+         content::WeakDocumentPtr document, const std::string& tab_revision,
+         const TapeAuthority& authority, uint64_t route_revision,
+         scoped_refptr<startup::CustodyLiveness> live) {
+        auto* frame = document.AsRenderFrameHostIfValid();
+        auto* session = self ? self->CurrentSession() : nullptr;
+        auto* source = self ? self->ActiveTab() : nullptr;
+        if (!live->data.load() || !owner || owner->IsDeleteScheduled() ||
+            !owner->IsActive() || !session || !session->IsInteractive() ||
+            session->browser.get() != owner.get() || !frame || !source ||
+            source->GetPrimaryMainFrame() != frame ||
+            source->GetController().GetPendingEntry() ||
+            !CanSharePageContext(*source) ||
+            self->tab_revision_.ToString() != tab_revision ||
+            settings::EngineRouteRevision() != route_revision) {
+          return false;
+        }
+        if (const auto* login = std::get_if<FeedAuthority>(&authority)) {
+          return LiveFeedAuthority(*owner, /*admit_linux_profile=*/true) ==
+                 *login;
+        }
+#if BUILDFLAG(IS_LINUX)
+        return startup::LinuxWorkspaceWindowSession::CurrentKey(*owner) ==
+               std::get<base::UnguessableToken>(authority);
+#else
+        return false;
+#endif
+      },
+      weak_factory_.GetWeakPtr(), owner,
+      source->GetPrimaryMainFrame()->GetWeakDocumentPtr(), tab_revision,
+      authority, revision, live);
+  auto grant = base::DictValue()
+                   .Set("windowId", window_id)
+                   .Set("tabId", tab_id)
+                   .Set("sourceExecutionId", execution_id)
+                   .Set("observationId", observation_id)
+                   .Set("requestId", request_id.AsLowercaseString())
+                   .Set("principal", scope.principal)
+                   .Set("workspace", scope.workspace);
+  const auto delegated = frame_execution ? *frame_execution : std::string();
+  if (frame_execution) {
+    grant.Set("frameExecutionId", delegated);
+  }
+  const auto old_lane = tape_run_->lane;
+  std::string ticket = host->MintTapeBranchGrant(
+      std::move(grant),
+      base::BindRepeating(
+          [](base::WeakPtr<ComposerDocument> self,
+             const base::RepeatingCallback<bool()>& context_current,
+             const std::string& tab_revision, const std::string& execution,
+             const std::string& lane, bool linux_child) {
+            return self && context_current.Run() &&
+                   self->CurrentTapeExecution(tab_revision, linux_child) ==
+                       execution &&
+                   self->tape_run_ && self->tape_run_->lane == lane;
+          },
+          weak_factory_.GetWeakPtr(), context_current, tab_revision,
+          execution_id, old_lane, linux_child));
+  if (ticket.empty()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  body->Set("request_id", request_id.AsLowercaseString());
+  body->Set("source_window", base::DictValue()
+                                 .Set("window_id", window_id)
+                                 .Set("tab_id", tab_id)
+                                 .Set("ticket", std::move(ticket)));
+  auto json = base::WriteJson(*body);
+  if (!json) {
+    live->data.store(false);
+    std::move(reply).Run(std::string());
+    return;
+  }
+
+  tape_branch_source_ = live;
+  tape_branch_pending_ = true;
+  auto finish = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> self,
+         base::RepeatingCallback<bool()> current,
+         scoped_refptr<startup::CustodyLiveness> live, int window_id,
+         std::string execution, std::string observation, std::string delegated,
+         BranchTapeFromWindowCallback reply,
+         std::optional<credential::InboundHttp> response) {
+        if (!self) {
+          return;
+        }
+        self->tape_branch_pending_ = false;
+        if (!current.Run()) {
+          live->data.store(false);
+          std::move(reply).Run(std::string());
+          return;
+        }
+        if (!response || response->body.size() > 8192) {
+          std::move(reply).Run(
+              base::WriteJson(base::DictValue().Set("status", 503))
+                  .value_or(std::string()));
+          return;
+        }
+        auto body =
+            base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+        base::DictValue out;
+        if (response->status == 202 && body &&
+            body->FindInt("source_window_id") == window_id &&
+            body->FindString("source_execution_id") &&
+            *body->FindString("source_execution_id") == execution &&
+            body->FindString("observation_id") &&
+            *body->FindString("observation_id") == observation &&
+            (delegated.empty()
+                 ? !body->contains("frame_execution_id")
+                 : body->FindString("frame_execution_id") &&
+                       *body->FindString("frame_execution_id") == delegated)) {
+          const auto* task = body->FindString("task_id");
+          const auto* successor = body->FindString("execution_id");
+          if (task && startup::IsTapeBranchId(*task) && successor &&
+              startup::IsTapeBranchId(*successor) && *successor != execution) {
+            out = base::DictValue()
+                      .Set("task_id", *task)
+                      .Set("execution_id", *successor)
+                      .Set("source_execution_id", execution)
+                      .Set("observation_id", observation);
+            if (!delegated.empty()) {
+              out.Set("frame_execution_id", delegated);
+            }
+          }
+        }
+        const auto* error = body ? body->FindString("error") : nullptr;
+        if (response->status >= 400 && error &&
+            startup::IsTapeBranchId(*error)) {
+          out.Set("error", *error);
+        }
+        const int status =
+            response->status == 202 && out.empty() ? 503 : response->status;
+        if (status >= 400 && status < 500) {
+          live->data.store(false);
+        }
+        std::move(reply).Run(base::WriteJson(base::DictValue()
+                                                 .Set("status", status)
+                                                 .Set("body", std::move(out)))
+                                 .value_or(std::string()));
+      },
+      weak_factory_.GetWeakPtr(), context_current, live, window_id,
+      execution_id, observation_id, delegated, std::move(reply));
+  auto [complete, unavailable] = base::SplitOnceCallback(std::move(finish));
+  bool posted = false;
+#if BUILDFLAG(IS_LINUX)
+  if (linux_child) {
+    posted = startup::LinuxWorkspaceWindowSession::StartTapeBranch(
+        *window, execution_id, observation_id, std::move(*json), live,
+        std::move(complete));
+  } else {
+    posted = startup::StartLinuxPersonalTapeBranch(
+        *window, revision, execution_id, observation_id, std::move(*json), live,
+        std::move(complete));
+  }
+#elif BUILDFLAG(IS_MAC)
+  const auto& login = std::get<FeedAuthority>(authority);
+  if (login.workspace_session) {
+    posted = base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(
+            [](scoped_refptr<startup::WorkspaceWindowSession> session,
+               uint64_t revision, std::string execution,
+               std::string observation, std::string body,
+               scoped_refptr<startup::CustodyLiveness> live) {
+              return session->RequestTapeBranch(
+                  revision, execution, observation, std::move(body), *live);
+            },
+            login.workspace_session, revision, execution_id, observation_id,
+            std::move(*json), live),
+        std::move(complete));
+  } else {
+    const auto tag = startup::GetStartupSession().VerifiedSessionBearerTag(
+        reinterpret_cast<uintptr_t>(window->GetProfile()));
+    if (tag) {
+      auto owner = startup::MakeCustodyOwner(window->GetProfile()->GetPath());
+      auto custody = startup::ObserveCustody(owner);
+      custody.document = live;
+      posted = base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&startup::RequestPersonalTapeBranch, std::move(owner),
+                         std::move(custody), scope, *tag, revision,
+                         execution_id, observation_id, std::move(*json)),
+          std::move(complete));
+    }
+  }
+#endif
+  if (!posted) {
+    live->data.store(false);
+    std::move(unavailable).Run(std::nullopt);
+  }
+#else
+  std::move(reply).Run(std::string());
+#endif
 }
 
 void ComposerDocument::ReadLinuxWorkspaceTape(
@@ -3158,7 +3651,9 @@ void ComposerDocument::ReadLinuxWorkspaceTape(
               *browser, execution,
               base::BindOnce(&ComposerDocument::FinishLinuxWorkspaceTape,
                              weak_factory_.GetWeakPtr(), tab_revision,
-                             execution, *workspace_key, std::move(complete)))) {
+                             execution, *workspace_key,
+                             settings::EngineRouteRevision(),
+                             std::move(complete)))) {
         linux_tape_read_pending_ = false;
         std::move(unavailable).Run("null");
       }
@@ -3178,13 +3673,16 @@ void ComposerDocument::FinishLinuxWorkspaceTape(
     std::string tab_revision,
     std::string execution,
     base::UnguessableToken workspace_key,
+    uint64_t route_revision,
     ReadLinuxWorkspaceTapeCallback reply,
     std::optional<credential::InboundHttp> response) {
   linux_tape_read_pending_ = false;
   auto* session = CurrentSession();
   auto* browser = session ? session->browser.get() : nullptr;
   const auto* init = browser ? BrowserInitState::From(browser) : nullptr;
-  if (!response || response->status != 200 || !init ||
+  if (!response || response->status != 200 ||
+      response->body.size() > credential::kMaxResponseBodyBytes ||
+      settings::EngineRouteRevision() != route_revision || !init ||
       !init->magican_workspace() || !tape_run_ ||
       tape_run_->authority != TapeAuthority(workspace_key) ||
       tape_run_->execution_id != execution ||
@@ -3208,30 +3706,150 @@ void ComposerDocument::FinishLinuxWorkspaceTape(
   if (!run || *run != execution || !principal ||
       *principal != binding.principal || !workspace ||
       *workspace != binding.workspace_id) {
+    linux_tape_.reset();
     std::move(reply).Run("null");
     return;
   }
   const auto* task = overview->FindString("task_id");
   const auto* debug = panel->FindDict("debug");
   const auto* observations = debug ? debug->FindList("observations") : nullptr;
-  if (!task || task->empty() || !observations) {
+  if (!task || !startup::IsTapeBranchId(*task) || !observations) {
+    linux_tape_.reset();
     std::move(reply).Run("null");
     return;
   }
-  base::DictValue tape_debug;
-  tape_debug.Set("observations", observations->Clone());
-  if (const auto* selected = debug->FindDict("selected_execution")) {
-    tape_debug.Set("selected_execution", selected->Clone());
+  if (!linux_tape_ || linux_tape_->revision != tab_revision ||
+      linux_tape_->key != workspace_key ||
+      linux_tape_->window.get() != browser ||
+      linux_tape_->route_revision != route_revision ||
+      linux_tape_->lane != tape_run_->lane ||
+      linux_tape_->tape.task() != *task ||
+      linux_tape_->tape.execution() != execution) {
+    linux_tape_ = std::make_unique<LinuxTapeSource>(
+        browser->GetWeakPtr(), tab_revision, workspace_key, route_revision,
+        tape_run_->lane, *task, execution);
   }
-  base::DictValue tape_overview;
-  tape_overview.Set("task_id", *task);
-  tape_overview.Set("execution_id", execution);
-  auto projection = base::DictValue()
-                        .Set("overview", std::move(tape_overview))
-                        .Set("debug", std::move(tape_debug));
-  std::move(reply).Run(base::WriteJson(projection).value_or("null"));
+  std::string snapshot = linux_tape_->tape.Snapshot(*panel, *observations);
+  if (snapshot == "null") {
+    linux_tape_.reset();
+  }
+  std::move(reply).Run(std::move(snapshot));
+}
+
+ComposerDocument::LinuxTapeSource* ComposerDocument::CurrentLinuxTape(
+    std::string_view revision,
+    std::string_view execution) {
+  const auto* session = CurrentSession();
+  auto* window = session ? session->browser.get() : nullptr;
+  if (!linux_tape_ || !window || linux_tape_->window.get() != window ||
+      linux_tape_->revision != revision ||
+      linux_tape_->tape.execution() != execution) {
+    return nullptr;
+  }
+  if (settings::EngineRouteRevision() != linux_tape_->route_revision ||
+      startup::LinuxWorkspaceWindowSession::CurrentKey(*window) !=
+          linux_tape_->key ||
+      CurrentTapeExecution(std::string(revision),
+                           /*use_linux_workspace=*/true) != execution ||
+      !linux_tape_ || !tape_run_ || tape_run_->lane != linux_tape_->lane) {
+    linux_tape_.reset();
+    return nullptr;
+  }
+  return linux_tape_.get();
+}
+
+void ComposerDocument::RunLinuxTapeRequest(LinuxTapeSource& source,
+                                           std::string path,
+                                           LinuxTapeProjection project,
+                                           LinuxTapeReply reply) {
+  if (path.empty() || linux_tape_requests_pending_ >= 4) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  ++linux_tape_requests_pending_;
+  auto finish = base::BindOnce(
+      [](base::WeakPtr<ComposerDocument> self,
+         scoped_refptr<startup::CustodyLiveness> lease, std::string revision,
+         std::string execution, LinuxTapeProjection project,
+         LinuxTapeReply reply,
+         std::optional<credential::InboundHttp> response) {
+        if (!self) {
+          return;
+        }
+        --self->linux_tape_requests_pending_;
+        auto* current = self->CurrentLinuxTape(revision, execution);
+        std::move(reply).Run(
+            response && current && current->live == lease
+                ? std::move(project).Run(current->tape, *response)
+                : std::string());
+      },
+      weak_factory_.GetWeakPtr(), source.live, source.revision,
+      source.tape.execution(), std::move(project), std::move(reply));
+  auto [complete, refused] = base::SplitOnceCallback(std::move(finish));
+  if (!source.window ||
+      !startup::LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
+          *source.window, source.key, std::move(path), source.live,
+          std::move(complete))) {
+    std::move(refused).Run(std::nullopt);
+  }
 }
 #endif
+
+void ComposerDocument::ReadLinuxWorkspaceTapePage(
+    const std::string& tab_revision,
+    const std::string& execution_id,
+    const std::string& before_cursor_json,
+    ReadLinuxWorkspaceTapePageCallback reply) {
+#if BUILDFLAG(IS_LINUX)
+  if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
+    RunLinuxTapeRequest(
+        *source, source->tape.PagePath(before_cursor_json),
+        base::BindOnce([](startup::LinuxWorkspaceTape& tape,
+                          const credential::InboundHttp& response) {
+          return tape.Page(response);
+        }),
+        std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::ReadLinuxWorkspaceTapeFrame(
+    const std::string& tab_revision,
+    const std::string& execution_id,
+    const std::string& observation_id,
+    const std::string& frame_execution_id,
+    ReadLinuxWorkspaceTapeFrameCallback reply) {
+#if BUILDFLAG(IS_LINUX)
+  if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
+    RunLinuxTapeRequest(
+        *source, source->tape.FramePath(observation_id, frame_execution_id),
+        base::BindOnce(
+            [](std::string observation, std::string frame_execution,
+               startup::LinuxWorkspaceTape& tape,
+               const credential::InboundHttp& response) {
+              // A later page may have withdrawn the frame during the read.
+              if (response.status != 200 ||
+                  tape.FramePath(observation, frame_execution).empty()) {
+                return std::string();
+              }
+              return response.body;
+            },
+            observation_id, frame_execution_id),
+        std::move(reply));
+    return;
+  }
+#endif
+  std::move(reply).Run(std::string());
+}
+
+void ComposerDocument::ResetTapeRun() {
+  tape_run_.reset();
+#if BUILDFLAG(IS_LINUX)
+  linux_tape_.reset();
+#endif
+}
 
 void ComposerDocument::ObserveTapeRuns(
     automation::BrowserAutomationHost& host) {
@@ -3244,7 +3862,7 @@ void ComposerDocument::ObserveTapeRuns(
       host.AddControlConnectionObserver(base::BindRepeating(
           [](base::WeakPtr<ComposerDocument> document, bool connected) {
             if (document && !connected) {
-              document->tape_run_.reset();
+              document->ResetTapeRun();
             }
           },
           weak_factory_.GetWeakPtr()));
@@ -3254,13 +3872,13 @@ void ComposerDocument::OnLaneStatusChanged(
     const automation::LaneStatus& status) {
   if (tape_run_ && tape_run_->lane == status.lane &&
       tape_run_->execution_id != status.execution_id) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
 void ComposerDocument::OnLaneRunOpened(const std::string& lane) {
   if (tape_run_ && tape_run_->lane == lane) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
@@ -3272,7 +3890,7 @@ void ComposerDocument::OnLaneRunEnded(const std::string& lane) {
 
 void ComposerDocument::OnLaneRevoked(const std::string& lane) {
   if (tape_run_ && tape_run_->lane == lane && !tape_run_->ended) {
-    tape_run_.reset();
+    ResetTapeRun();
   }
 }
 
@@ -3639,7 +4257,12 @@ void ComposerDocument::OnBrowserDeactivated(BrowserWindowInterface* browser) {
   if (auto* session = CurrentSession();
       session && session->browser.get() == browser) {
     StopTutorPageCoach();
-    tape_run_.reset();
+    ResetTapeRun();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+    if (tape_branch_source_) {
+      tape_branch_source_->data.store(false);
+    }
+#endif
 #if BUILDFLAG(IS_MAC)
     RevokeRecoveryTicket();
     if (!session->IsPanel()) {
@@ -3667,7 +4290,12 @@ void ComposerDocument::InvalidateContext() {
   ReportDisplayedRun(tab_revision_.ToString(), {});
   context_token_ = base::UnguessableToken::Create();
   tab_revision_ = base::UnguessableToken::Create();
-  tape_run_.reset();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  if (tape_branch_source_) {
+    tape_branch_source_->data.store(false);
+  }
+#endif
+  ResetTapeRun();
 #if BUILDFLAG(IS_MAC)
   if (auto* session = CurrentSession()) {
     CancelComposerLivePtt(session->GetWebContents());
@@ -4163,6 +4791,7 @@ void ComposerDocument::BeginFloorConversationInternal(
   }
   constexpr auto kReplyWindow = base::Seconds(5);
   PublishState();
+  active_ask_across_group_.reset();
   pending_feed_.emplace(PendingFeedConversation{
       base::UnguessableToken::Create(), tab_revision_,
       source.GetWeakDocumentPtr(), loom, std::move(*authority),
@@ -4172,6 +4801,11 @@ void ComposerDocument::BeginFloorConversationInternal(
   pending_feed_->capture_current = std::move(capture_current);
   pending_feed_->floor_page_source = floor_page_source;
   pending_feed_->landing_url = std::move(landing_url);
+  if (starter) {
+    pending_feed_->ask_across_members = std::move(starter->ask_across_members);
+    pending_feed_->ask_across_kind = starter->ask_across_kind;
+    pending_feed_->ask_across_purpose_id = starter->ask_across_purpose_id;
+  }
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -4195,9 +4829,27 @@ void ComposerDocument::BeginFloorConversationInternal(
         pending.authority.principal, pending.authority.workspace, expiry,
         std::move(screen_capture));
   } else if (starter && starter->draft) {
-    client_->OnFeedDraft(pending.id.ToString(), starter->mode, *starter->draft,
-                         tab_revision_.ToString(), pending.authority.principal,
-                         pending.authority.workspace, expiry);
+    std::string group_context_json;
+    if (pending.ask_across_members) {
+      const auto lease = BuildAskAcrossGroupLease(
+          pending.id, pending.authority, pending.ask_across_kind,
+          pending.ask_across_purpose_id, *pending.ask_across_members,
+          session->browser.get());
+      if (!lease) {
+        ResolveFeedConversation(false);
+        return;
+      }
+      group_context_json = SerializeAskAcrossGroupContext(*lease);
+      if (group_context_json.empty()) {
+        ResolveFeedConversation(false);
+        return;
+      }
+      active_ask_across_group_ = *lease;
+    }
+    client_->OnFeedDraft(
+        pending.id.ToString(), starter->mode, *starter->draft,
+        tab_revision_.ToString(), pending.authority.principal,
+        pending.authority.workspace, expiry, group_context_json);
   } else if (starter) {
     client_->OnFeedQuickStart(
         pending.id.ToString(), starter->mode, tab_revision_.ToString(),
@@ -4355,10 +5007,40 @@ void ComposerDocument::BeginOmniboxDraft(content::WebContents& source,
                          /*browser_chrome_draft=*/true);
 }
 
-void ComposerDocument::BeginCapturedAsk(content::WebContents& source,
-                                        uint64_t capture_request,
-                                        const std::string& draft_prompt,
-                                        base::OnceCallback<void(bool)> reply) {
+void ComposerDocument::BeginAskAcrossDraft(
+    std::string text,
+    mojom::ComposerMode mode,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
+    std::vector<AskAcrossDraftMember> members,
+    base::OnceCallback<void(bool)> reply) {
+  // The group-wide Ask (AU1.shell.SC15) stages a reviewed draft like the
+  // omnibox lane (DL34), but its source is a validated purpose group, not one
+  // tab: the window's active tab is only the admission anchor, never claimed
+  // as context. The validated group rides with the starter so the pending
+  // draft keeps the exact admitted members as typed context.
+  content::WebContents* active_tab = ActiveTab();
+  content::RenderFrameHost* frame =
+      active_tab ? active_tab->GetPrimaryMainFrame() : nullptr;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      !frame || (mode != mojom::ComposerMode::kGo &&
+                 mode != mojom::ComposerMode::kDo &&
+                 mode != mojom::ComposerMode::kTeach)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(
+      *frame, std::string(), std::string(),
+      FeedStarter{mode, std::move(text), std::move(members), kind, purpose_id},
+      /*blank_starter=*/false, std::move(reply),
+      /*browser_chrome_draft=*/true);
+}
+
+void ComposerDocument::BeginCapturedAsk(
+    content::WebContents& source,
+    uint64_t capture_request,
+    const std::string& draft_prompt,
+    base::OnceCallback<void(bool)> reply) {
   auto* session = CurrentSession();
   if (!session || session->IsPanel() || !session->IsInteractive() ||
       &source != ActiveTab() || pending_feed_ || captured_ask_ ||
@@ -4651,11 +5333,34 @@ bool ComposerDocument::FinishFloorConversation(
        IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
+  if (!current || !pending_feed_->ask_across_members ||
+      !active_ask_across_group_ ||
+      active_ask_across_group_->request_id != pending_feed_->id ||
+      !AskAcrossGroupLeaseIsCurrent(*active_ask_across_group_, window,
+                                    window->GetTabStripModel())) {
+    active_ask_across_group_.reset();
+  }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
   }
   return current;
+}
+
+void ComposerDocument::ValidateAskAcrossGroup(
+    const std::string& request_id,
+    const std::string& group_token,
+    ValidateAskAcrossGroupCallback reply) {
+  const base::UnguessableToken parsed =
+      base::UnguessableToken::FromString(request_id);
+  auto* session = CurrentSession();
+  auto* window = session && !session->IsPanel() ? session->browser.get() : nullptr;
+  std::move(reply).Run(
+      parsed && active_ask_across_group_ &&
+      active_ask_across_group_->request_id == parsed &&
+      active_ask_across_group_->group_token == group_token &&
+      window && tabs_ == window->GetTabStripModel() &&
+      AskAcrossGroupLeaseIsCurrent(*active_ask_across_group_, window, tabs_));
 }
 
 void ComposerDocument::RevalidateNativeMeetingQuickChat() {
@@ -4704,6 +5409,9 @@ void ComposerDocument::FinishStudioDraft(const std::string& request_id,
 }
 
 void ComposerDocument::ResolveFeedConversation(bool accepted) {
+  if (!accepted) {
+    active_ask_across_group_.reset();
+  }
   if (!pending_feed_) {
     return;
   }
@@ -6674,6 +7382,37 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
     return;
   }
   owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
+}
+
+void OpenAskAcrossFloorDraft(
+    BrowserWindowInterface& window,
+    const std::string& text,
+    mojom::ComposerMode mode,
+    tab_groups::TabGroupPurposeKind kind,
+    const std::string& purpose_id,
+    std::vector<AskAcrossDraftMember> members,
+    base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kGo && mode != mojom::ComposerMode::kDo &&
+       mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      // The exact admitted group is bounded: an oversized list is a refusal,
+      // matching the ticket store's mint-time cap, so the staged draft can
+      // never carry an unbounded context claim.
+      members.size() > kMaxAskAcrossDraftMembers) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_ask_across_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_ask_across_draft.Run(text, mode, kind, purpose_id,
+                                            std::move(members),
+                                            std::move(reply));
 }
 
 void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,

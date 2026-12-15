@@ -950,6 +950,60 @@ bool CheckNTLMProxyAuth(
 
 }  // namespace
 
+TEST_P(HttpNetworkTransactionTest, ExactNavigationDispatchSettlesOnWrite) {
+  const GURL url("https://example.test/invoices");
+  const IPEndPoint destination(IPAddress(8, 8, 8, 8), 443);
+  std::optional<bool> dispatched;
+  auto permit = base::MakeRefCounted<ExactNavigationDispatchPermit>(
+      url, base::BindLambdaForTesting([&](bool sent) { dispatched = sent; }));
+  ASSERT_TRUE(
+      permit->Arm(destination, base::Time::Now() + base::Milliseconds(750)));
+  EXPECT_FALSE(dispatched.has_value());
+  auto settle = permit->Claim(url, destination);
+  ASSERT_TRUE(settle);
+  EXPECT_FALSE(dispatched.has_value());
+  EXPECT_FALSE(permit->Claim(url, destination));
+  permit->Retire();
+  EXPECT_FALSE(dispatched.has_value());
+  std::move(settle).Run();
+  EXPECT_EQ(dispatched, true);
+}
+
+TEST_P(HttpNetworkTransactionTest, ExactNavigationDispatchFailsClosed) {
+  const GURL url("https://example.test/invoices");
+  const IPEndPoint destination(IPAddress(8, 8, 8, 8), 443);
+  std::optional<bool> dispatched;
+  auto make_permit = [&] {
+    dispatched.reset();
+    return base::MakeRefCounted<ExactNavigationDispatchPermit>(
+        url, base::BindLambdaForTesting([&](bool sent) { dispatched = sent; }));
+  };
+  auto deadline = [] { return base::Time::Now() + base::Milliseconds(750); };
+
+  auto changed = make_permit();
+  ASSERT_TRUE(changed->Arm(destination, deadline()));
+  EXPECT_FALSE(changed->Claim(url, IPEndPoint(IPAddress(8, 8, 4, 4), 443)));
+  EXPECT_EQ(dispatched, false);
+  EXPECT_FALSE(changed->Claim(url, destination));
+
+  auto redirected = make_permit();
+  ASSERT_TRUE(redirected->Arm(destination, deadline()));
+  EXPECT_FALSE(redirected->Claim(url.Resolve("/login"), destination));
+  EXPECT_EQ(dispatched, false);
+
+  auto private_address = make_permit();
+  EXPECT_FALSE(private_address->Arm(IPEndPoint(IPAddress::IPv4Localhost(), 443),
+                                    deadline()));
+  EXPECT_FALSE(private_address->Claim(url, destination));
+  EXPECT_EQ(dispatched, false);
+
+  auto expired = make_permit();
+  ASSERT_TRUE(expired->Arm(destination, deadline()));
+  FastForwardBy(base::Milliseconds(750));
+  EXPECT_FALSE(expired->Claim(url, destination));
+  EXPECT_EQ(dispatched, false);
+}
+
 TEST_P(HttpNetworkTransactionTest, Basic) {
   std::unique_ptr<HttpNetworkSession> session(CreateSession(&session_deps_));
   HttpNetworkTransaction trans(DEFAULT_PRIORITY, session.get());

@@ -37,6 +37,7 @@
 #include "net/cookies/cookie_util.h"
 #include "net/dns/public/secure_dns_policy.h"
 #include "net/http/http_log_util.h"
+#include "net/http/http_request_info.h"
 #include "net/http/http_util.h"
 #include "net/log/net_log.h"
 #include "net/log/net_log_event_type.h"
@@ -479,6 +480,15 @@ void URLRequest::set_maybe_stored_cookies(
   maybe_stored_cookies_ = std::move(cookies);
 }
 
+void URLRequest::SetExactNavigationDispatchPermit(
+    scoped_refptr<ExactNavigationDispatchPermit> permit) {
+  CHECK(permit);
+  CHECK(url().SchemeIs("https"));
+  CHECK(!job_);
+  CHECK(!exact_navigation_dispatch_);
+  exact_navigation_dispatch_ = std::move(permit);
+}
+
 void URLRequest::SetLoadFlags(int flags) {
   if ((load_flags() & LOAD_IGNORE_LIMITS) != (flags & LOAD_IGNORE_LIMITS)) {
     DCHECK(!job_.get());
@@ -807,6 +817,9 @@ void URLRequest::CancelWithSSLError(int error, const SSLInfo& ssl_info) {
 
 int URLRequest::DoCancel(int error, const SSLInfo& ssl_info) {
   DCHECK_LT(error, 0);
+  if (exact_navigation_dispatch_) {
+    exact_navigation_dispatch_->Retire();
+  }
   // If cancelled while calling a delegate, clear delegate info.
   if (calling_delegate_) {
     LogUnblocked();

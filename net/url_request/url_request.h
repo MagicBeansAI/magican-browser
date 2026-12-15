@@ -16,6 +16,7 @@
 #include "base/byte_size.h"
 #include "base/containers/flat_set.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/supports_user_data.h"
 #include "base/threading/thread_checker.h"
@@ -71,6 +72,8 @@
 #include "url/origin.h"
 
 namespace net {
+
+class ExactNavigationDispatchPermit;
 
 class CookieOptions;
 class CookieInclusionStatus;
@@ -934,6 +937,14 @@ class NET_EXPORT URLRequest : public base::SupportsUserData {
 
   handles::NetworkHandle target_network() const { return target_network_; }
 
+  // A trusted browser-held permit cannot be attached after Start().
+  void SetExactNavigationDispatchPermit(
+      scoped_refptr<ExactNavigationDispatchPermit> permit);
+  const scoped_refptr<ExactNavigationDispatchPermit>&
+  exact_navigation_dispatch() const {
+    return exact_navigation_dispatch_;
+  }
+
   void SetIdempotency(Idempotency idempotency) { idempotency_ = idempotency; }
   Idempotency GetIdempotency() const { return idempotency_; }
 
@@ -1270,6 +1281,7 @@ class NET_EXPORT URLRequest : public base::SupportsUserData {
   SocketTag socket_tag_;
 
   // See Set{Request|Response,EarlyResponse}HeadersCallback() above for details.
+  scoped_refptr<ExactNavigationDispatchPermit> exact_navigation_dispatch_;
   RequestHeadersCallback request_headers_callback_;
   ResponseHeadersCallback early_response_headers_callback_;
   ResponseHeadersCallback response_headers_callback_;

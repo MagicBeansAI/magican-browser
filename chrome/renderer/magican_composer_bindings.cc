@@ -104,6 +104,11 @@ constexpr char kInstall[] = R"js(
           });
         });
       },
+      validateAskAcrossGroup(requestId, groupToken) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32 ||
+            typeof groupToken !== 'string' || groupToken.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('validateAskAcrossGroup', requestId, groupToken, resolve));
+      },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
         return new Promise(resolve => invoke('prepareStudioDraft', requestId, resolve));
@@ -182,6 +187,21 @@ constexpr char kInstall[] = R"js(
             invoke('readTapeExecution', String(tabRevision), resolve));
         },
         ...(linux ? {
+          branchTapeFromWindow(tabRevision, executionId, observationId, bodyJson) {
+            return new Promise(resolve =>
+              invoke('branchTapeFromWindow', String(tabRevision), String(executionId),
+                     String(observationId), String(bodyJson), resolve));
+          },
+          readLinuxWorkspaceTapePage(tabRevision, executionId, beforeCursorJson) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTapePage', String(tabRevision),
+                     String(executionId), String(beforeCursorJson), resolve));
+          },
+          readLinuxWorkspaceTapeFrame(tabRevision, executionId, observationId, frameExecutionId) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTapeFrame', String(tabRevision), String(executionId),
+                     String(observationId), String(frameExecutionId), resolve));
+          },
           readLinuxWorkspaceTape(tabRevision) {
             return new Promise(resolve =>
               invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
@@ -676,6 +696,20 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback))));
     }
+  } else if (method == "validateAskAcrossGroup") {
+    std::string id, group_token;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 &&
+        args->GetNext(&group_token) && group_token.size() == 32 &&
+        args->GetNext(&callback)) {
+      host_->ValidateAskAcrossGroup(
+          id, group_token,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
   } else if (method == "prepareStudioDraft") {
     std::string id;
     v8::Local<v8::Function> callback;
@@ -769,6 +803,47 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback)),
               std::string()));
+    }
+  } else if (method == "branchTapeFromWindow") {
+    std::string revision;
+    std::string execution;
+    std::string observation;
+    std::string body;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&execution) &&
+        args->GetNext(&observation) && args->GetNext(&body) &&
+        args->GetNext(&callback)) {
+      host_->BranchTapeFromWindow(
+          revision, execution, observation, body,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "readLinuxWorkspaceTapePage" ||
+             method == "readLinuxWorkspaceTapeFrame") {
+    std::string revision;
+    std::string execution;
+    std::string selector;
+    std::string detail;
+    v8::Local<v8::Function> callback;
+    const bool page = method == "readLinuxWorkspaceTapePage";
+    if (args->GetNext(&revision) && args->GetNext(&execution) &&
+        args->GetNext(&selector) && (page || args->GetNext(&detail)) &&
+        args->GetNext(&callback)) {
+      auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          base::BindOnce(&ComposerBindings::ResolveString,
+                         weak_factory_.GetWeakPtr(),
+                         v8::Global<v8::Function>(isolate, callback)),
+          std::string());
+      if (page) {
+        host_->ReadLinuxWorkspaceTapePage(revision, execution, selector,
+                                          std::move(reply));
+      } else {
+        host_->ReadLinuxWorkspaceTapeFrame(revision, execution, selector,
+                                           detail, std::move(reply));
+      }
     }
   } else if (method == "readLinuxWorkspaceTape") {
     std::string revision;
@@ -1508,17 +1583,22 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                                    const std::string& tab_revision,
                                    const std::string& principal,
                                    const std::string& workspace,
-                                   int64_t expires_at_ms) {
-  Call(listener_, "feedDraft",
-       base::Value(base::DictValue()
-                       .Set("requestId", request_id)
-                       .Set("mode", ModeName(mode))
-                       .Set("text", text)
-                       .Set("tabRevision", tab_revision)
-                       .Set("scope", base::DictValue()
-                                         .Set("principal", principal)
-                                         .Set("workspace", workspace))
-                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+                                   int64_t expires_at_ms,
+                                   const std::string& group_context_json) {
+  base::DictValue payload =
+      base::DictValue()
+          .Set("requestId", request_id)
+          .Set("mode", ModeName(mode))
+          .Set("text", text)
+          .Set("tabRevision", tab_revision)
+          .Set("scope", base::DictValue()
+                            .Set("principal", principal)
+                            .Set("workspace", workspace))
+          .Set("expiresAt", static_cast<double>(expires_at_ms));
+  if (!group_context_json.empty()) {
+    payload.Set("groupContextJson", group_context_json);
+  }
+  Call(listener_, "feedDraft", base::Value(std::move(payload)));
 }
 
 void ComposerBindings::OnFloorLinkDraft(const std::string& request_id,

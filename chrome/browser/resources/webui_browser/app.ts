@@ -355,9 +355,12 @@ export class WebuiBrowserAppElement extends CrLitElement {
   }
 
 
-  protected showSidePanel_(guestContentsId: string, title: string) {
+  protected showSidePanel_(guestContentsId: string, title: string,
+      sourceBounds: {x: number, y: number, width: number, height: number}|null,
+      targetWidth: number, durationMs: number) {
     this.showingSidePanel_ = true;
-    this.$.sidePanel.show(guestContentsId, title);
+    this.$.sidePanel.show(guestContentsId, title, sourceBounds,
+        targetWidth, durationMs);
   }
 
   protected closeSidePanel_() {

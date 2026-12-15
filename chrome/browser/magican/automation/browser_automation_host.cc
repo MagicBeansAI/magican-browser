@@ -1564,6 +1564,23 @@ Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
 }
 
+std::string BrowserAutomationHost::MintTapeBranchGrant(
+    base::DictValue source,
+    base::RepeatingCallback<bool()> still_current) {
+  AutomationSession* connection = nullptr;
+  for (AutomationSession* session : control_sessions_) {
+    if (session->CanContinueTapeBranch()) {
+      if (connection) {
+        return {};
+      }
+      connection = session;
+    }
+  }
+  return connection ? connection->MintTapeBranchGrant(std::move(source),
+                                                      std::move(still_current))
+                    : std::string();
+}
+
 std::string BrowserAutomationHost::MintOriginalLessonGrant(
     base::DictValue expected,
     OriginalLessonDispatch dispatch) {
@@ -1809,6 +1826,10 @@ std::optional<TabTarget> BrowserAutomationHost::CreateTab(
     Navigate(&params);
     contents = params.navigated_or_inserted_contents;
   } else {
+    const auto surface = surfaces_.find(lane);
+    if (surface != surfaces_.end() && surface->second.source_window_required) {
+      return std::nullopt;
+    }
     contents = OpenInNewSurface(lane, profile, GURL(url));
   }
   auto target = TargetFor(contents);
@@ -1859,11 +1880,14 @@ BrowserWindowInterface* BrowserAutomationHost::LiveSurfaceWindow(
           it->second.window);
   // forget_thread_window: a closed window is made again (cdp_proxy.rs:2498).
   // So is a group the user ungrouped or closed.
-  if (!window || window->GetProfile() != AutomationProfile() ||
+  if (!window || window->IsDeleteScheduled() ||
+      window->GetProfile() != AutomationProfile() ||
       (it->second.group &&
        !window->GetTabStripModel()->group_model()->ContainsTabGroup(
            *it->second.group))) {
-    surfaces_.erase(it);
+    if (!it->second.source_window_required) {
+      surfaces_.erase(it);
+    }
     return nullptr;
   }
   return window;
@@ -2182,6 +2206,44 @@ base::expected<TabTarget, BindRefusal> BrowserAutomationHost::BindTab(
   // lane's (cookie scope B2; contract v1 §4.6, amendment 5b).
   RecordCurrentSites(target->tab, contents);
   return *target;
+}
+
+std::optional<TabTarget> BrowserAutomationHost::BindTapeBranchSource(
+    const std::string& lane,
+    int window_id,
+    int tab_id) {
+  auto* window = GlobalBrowserCollection::GetInstance()->FindBrowserWithID(
+      SessionID::FromSerializedValue(window_id));
+  if (!window || window->IsDeleteScheduled() || !window->IsActive() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      window->GetProfile() != AutomationProfile() || surfaces_.contains(lane)) {
+    return std::nullopt;
+  }
+  auto* tabs = window->GetTabStripModel();
+  auto* source = tabs ? tabs->GetActiveWebContents() : nullptr;
+  if (!source || source->GetController().GetPendingEntry() ||
+      sessions::SessionTabHelper::IdForTab(source).id() != tab_id ||
+      !AutomatableTab(source) || magican::NoAiTab(source)) {
+    return std::nullopt;
+  }
+  const auto* frame = source->GetPrimaryMainFrame();
+  const auto ticket = GetBindTicketStore().Mint(
+      tab_id, window->GetProfile(),
+      {frame->GetNavigationId(), frame->GetLastCommittedOrigin().Serialize()},
+      base::TimeTicks::Now());
+  if (ticket.empty()) {
+    return std::nullopt;
+  }
+  auto bound = BindTab(lane, tab_id, ticket);
+  if (!bound.has_value()) {
+    GetBindTicketStore().Revoke(ticket);
+    return std::nullopt;
+  }
+  surfaces_[lane] = {.window = window->GetSessionID(),
+                     .group = std::nullopt,
+                     .in_owner_window = true,
+                     .source_window_required = true};
+  return std::move(*bound);
 }
 
 void BrowserAutomationHost::ReleaseLaneSurface(

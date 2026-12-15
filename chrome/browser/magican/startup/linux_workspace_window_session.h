@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_LINUX_WORKSPACE_WINDOW_SESSION_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_LINUX_WORKSPACE_WINDOW_SESSION_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -13,6 +14,7 @@
 #include "base/functional/callback_forward.h"
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_request.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
 
 class BrowserWindowInterface;
 
@@ -23,6 +25,15 @@ namespace magican::startup {
 bool ReadLinuxPrincipalLook(
     BrowserWindowInterface& window,
     base::OnceCallback<void(std::optional<std::string>)> reply);
+
+bool StartLinuxPersonalTapeBranch(
+    BrowserWindowInterface& window,
+    uint64_t route_revision,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body,
+    scoped_refptr<CustodyLiveness> source,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
 // Native lifetime of a restored Linux Workspace's independent engine session.
 // The saved reference is only a selector. The parent's live startup grant and
@@ -41,6 +52,16 @@ class LinuxWorkspaceWindowSession {
       const BrowserWindowInterface& window,
       std::string_view project);
 
+  // Both endpoints are bound at capture to one installation and app route.
+  // false reads launch metadata; true reads the corresponding result view.
+  using InstalledAppReader =
+      base::RepeatingCallback<std::optional<credential::InboundHttp>(bool)>;
+  static InstalledAppReader BindInstalledAppReader(
+      const BrowserWindowInterface& window,
+      std::string_view installation,
+      std::string_view app_route,
+      scoped_refptr<CustodyLiveness> document);
+
   // Only the browser can resolve the live child for this exact window. The
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(
@@ -55,6 +76,23 @@ class LinuxWorkspaceWindowSession {
   static bool ReadTapePanel(
       const BrowserWindowInterface& window,
       std::string_view execution,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
+
+  // Only fixed Tape page/frame reads emitted by the native Tape broker.
+  // The expected key names the Workspace child that saw the run.
+  static bool StartTapeBrokerRequest(
+      const BrowserWindowInterface& window,
+      base::UnguessableToken expected_key,
+      std::string path,
+      scoped_refptr<CustodyLiveness> source,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
+
+  static bool StartTapeBranch(
+      const BrowserWindowInterface& window,
+      std::string_view execution,
+      std::string_view observation,
+      std::string body,
+      scoped_refptr<CustodyLiveness> source,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
   // The caller pins the activating Personal Settings document. The browser

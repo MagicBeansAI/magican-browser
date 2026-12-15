@@ -2,85 +2,77 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/memory/ref_counted.h"
+#include "base/memory/ref_counted_memory.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "build/build_config.h"
-#include "chrome/browser/ui/views/location_bar/doors_button.h"
-#include "chrome/browser/ui/views/location_bar/doors_host.h"
-#include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/doors_document.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #endif
-#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
-#include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/location_bar/doors_host.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
-#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/url_data_source.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
 #include "testing/gtest/include/gtest/gtest.h"
-#include "ui/views/controls/button/label_button.h"
+#include "ui/gfx/geometry/rect.h"
 #include "ui/views/focus/focus_manager.h"
+#include "ui/views/view_tracker.h"
+#include "ui/views/widget/widget.h"
+#include "url/gurl.h"
 
 namespace {
 
-class DoorsButtonBrowserTest : public InProcessBrowserTest {
+class LoomPeekTestDocument : public content::URLDataSource {
  public:
-  DoorsButtonBrowserTest() {
-    feature_list_.InitWithFeatures({},
-                                   {chrome::features::kMagicanNativeAutomation,
-                                    chrome::features::kMagicanLeftLoom});
+  std::string GetSource() override {
+    return std::string(chrome::kPackagedMagicanUiOrigin) + "/";
   }
 
- private:
-  base::test::ScopedFeatureList feature_list_;
+  void StartDataRequest(const GURL&,
+                        const content::WebContents::Getter&,
+                        GotDataCallback reply) override {
+    std::move(reply).Run(base::MakeRefCounted<base::RefCountedString>(
+        "<!doctype html><meta charset=utf-8><title>Loom</title>"));
+  }
+
+  std::string GetMimeType(const GURL&) override { return "text/html"; }
+  bool ShouldServeMimeTypeAsContentTypeHeader() override { return true; }
 };
-
-// The verb feature is off, so CanUseMagicanVerbs is false on Mac and Linux.
-// The Home entry is still on a normal window, and a popup does not get it.
-IN_PROC_BROWSER_TEST_F(DoorsButtonBrowserTest, ButtonWithoutVerbFeature) {
-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
-  ASSERT_TRUE(browser_view);
-  LocationBarView* bar = browser_view->GetLocationBarView();
-  ASSERT_TRUE(bar);
-  views::LabelButton* button = bar->doors_button_for_testing();
-  ASSERT_TRUE(button);
-  EXPECT_TRUE(button->GetVisible());
-  EXPECT_EQ(button->GetID(), magican::kDoorsButtonViewId);
-  EXPECT_EQ(button->GetText(), u"Home");
-  EXPECT_FALSE(bar->has_magican_verb_chip_for_testing());
-
-  BrowserWindowCreateParams params(BrowserWindowInterface::Type::TYPE_POPUP,
-                                   browser()->GetProfile(),
-                                   /*from_user_gesture=*/true);
-  BrowserWindowInterface* popup = CreateBrowserWindow(std::move(params));
-  ASSERT_TRUE(popup);
-  BrowserView* popup_view = BrowserView::GetBrowserViewForBrowser(popup);
-  ASSERT_TRUE(popup_view);
-  LocationBarView* popup_bar = popup_view->GetLocationBarView();
-  ASSERT_TRUE(popup_bar);
-  EXPECT_EQ(popup_bar->doors_button_for_testing(), nullptr);
-  if (views::Widget* widget = popup_view->GetWidget()) {
-    widget->CloseNow();
-  }
-}
 
 class DoorsHostBrowserTest : public InProcessBrowserTest {
  public:
   DoorsHostBrowserTest() {
-    feature_list_.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+    feature_list_.InitWithFeatures({chrome::features::kMagicanLeftLoom},
+                                   {chrome::features::kMagicanComposerBar});
   }
 
  protected:
+  BrowserView& browser_view() {
+    return *BrowserView::GetBrowserViewForBrowser(browser());
+  }
+
+  void SetUpNarrowLoom() {
+    browser_view().GetWidget()->SetBounds(gfx::Rect(10, 10, 850, 850));
+    RunScheduledLayouts();
+    ASSERT_TRUE(browser_view().CanShowLoomPeekPopup());
+  }
+
   void ShowPanel() {
     SidePanelUI* panel = SidePanelUI::From(browser());
     ASSERT_TRUE(panel);
@@ -94,24 +86,27 @@ class DoorsHostBrowserTest : public InProcessBrowserTest {
   base::test::ScopedFeatureList feature_list_;
 };
 
-// The packaged Doors document leaves an open Chromium panel in place and
-// returns focus on close.
-IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
+// A narrow fallback leaves the browser page and open tools panel in place.
+IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, LoomPeekLeavesThePageInPlace) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<LoomPeekTestDocument>());
   ASSERT_TRUE(embedded_test_server()->Start());
   const GURL page = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
-  ShowPanel();
+  ASSERT_NO_FATAL_FAILURE(ShowPanel());
+  ASSERT_NO_FATAL_FAILURE(SetUpNarrowLoom());
 
-  BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
-  ASSERT_TRUE(browser_view);
-  views::FocusManager* focus = browser_view->GetWidget()->GetFocusManager();
-  views::View* focused = focus ? focus->GetFocusedView() : nullptr;
+  BrowserView& view = browser_view();
+  views::FocusManager* focus = view.GetFocusManager();
+  ASSERT_TRUE(focus);
+  views::View* focused = focus->GetFocusedView();
   views::ViewTracker tracker(focused);
 
-  magican::DoorsHost::Show(browser());
+  EXPECT_TRUE(focus->ProcessAccelerator(magican::DoorsHost::LoomShortcut()));
   magican::DoorsHost* host = magican::DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(host);
-  EXPECT_EQ(host->document_url_for_testing().path(), "/home");
+  EXPECT_EQ(host->document_url_for_testing().path(), "/loom");
+  EXPECT_EQ(host->document_url_for_testing().query(), "standalone=1");
   EXPECT_TRUE(host->document_url_for_testing().ref().empty());
   content::WebContents* doors = host->web_contents_for_testing();
   ASSERT_TRUE(doors);
@@ -119,9 +114,7 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
   EXPECT_EQ(magican::DoorsHost::kFrameName,
             content::EvalJs(doors, "window.name"));
   EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(doors->GetLastCommittedURL()));
-  EXPECT_EQ(doors->GetLastCommittedURL().path(), "/home");
-  EXPECT_EQ(doors->GetLastCommittedURL().ref().find("focus-loom"),
-            std::string::npos);
+  EXPECT_EQ(doors->GetLastCommittedURL(), host->document_url_for_testing());
   EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
             SidePanelEntryId::kBookmarks);
   EXPECT_EQ(browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
@@ -129,7 +122,7 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
 
   host->CloseForTesting();
   EXPECT_EQ(magican::DoorsHost::GetForTesting(browser()), nullptr);
-  EXPECT_TRUE(browser_view->GetWidget()->IsActive());
+  EXPECT_TRUE(view.GetWidget()->IsActive());
   if (focused) {
     EXPECT_EQ(focus->GetFocusedView(), tracker.view());
   }
@@ -137,36 +130,22 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, SimpleDocumentLeavesThePanel) {
             SidePanelEntryId::kBookmarks);
 }
 
-// A Home route stays in its native host; the active browser tab and side panel
-// remain where the user left them.
-IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeRouteKeepsActiveBrowserTab) {
-  ASSERT_TRUE(embedded_test_server()->Start());
-  const GURL page = embedded_test_server()->GetURL("/title1.html");
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), page));
-  ShowPanel();
-
-  magican::DoorsHost::Show(browser());
-  magican::DoorsHost* host = magican::DoorsHost::GetForTesting(browser());
-  ASSERT_TRUE(host);
-  content::WebContents* doors = host->web_contents_for_testing();
-  ASSERT_TRUE(doors);
-  ASSERT_TRUE(content::WaitForLoadStop(doors));
-
+IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, WideShortcutSkipsThePopup) {
+  browser_view().GetWidget()->SetBounds(gfx::Rect(10, 10, 1650, 850));
+  RunScheduledLayouts();
+  ASSERT_FALSE(browser_view().CanShowLoomPeekPopup());
   const int tabs_before = browser()->GetTabStripModel()->count();
-  ASSERT_TRUE(content::ExecJs(doors, "location.assign('/work');"));
-  ASSERT_TRUE(base::test::RunUntil([host] {
-    return host->web_contents_for_testing()->GetVisibleURL().path() == "/work";
-  }));
+  EXPECT_TRUE(browser_view().GetFocusManager()->ProcessAccelerator(
+      magican::DoorsHost::LoomShortcut()));
+  EXPECT_FALSE(magican::DoorsHost::GetForTesting(browser()));
   EXPECT_EQ(browser()->GetTabStripModel()->count(), tabs_before);
-  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
-            SidePanelEntryId::kBookmarks);
-  EXPECT_EQ(
-      browser()->GetTabStripModel()->GetActiveWebContents()->GetLastCommittedURL(),
-      page);
 }
 
 #if BUILDFLAG(IS_MAC)
-IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeUsesTheNativeDoorsOwner) {
+IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, LoomPeekUsesTheNativeOwner) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<LoomPeekTestDocument>());
+  ASSERT_NO_FATAL_FAILURE(SetUpNarrowLoom());
   constexpr char kReadIdentity[] = R"JS(
     new Promise(resolve => {
       function read() {
@@ -184,12 +163,13 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeUsesTheNativeDoorsOwner) {
 
   auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
   ASSERT_TRUE(content::NavigateToURL(
-      tab, GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/home")));
+      tab,
+      GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/loom?standalone=1")));
   ASSERT_TRUE(content::ExecJs(tab, "window.name = 'magican-doors';"));
   EXPECT_EQ(nullptr, magican::startup::DoorsOwnerForDocument(
                          *tab->GetPrimaryMainFrame()));
 
-  magican::DoorsHost::Show(browser());
+  magican::DoorsHost::ShowLoomPeek(browser());
   auto* host = magican::DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(host);
   auto* contents = host->web_contents_for_testing();
@@ -210,7 +190,7 @@ IN_PROC_BROWSER_TEST_F(DoorsHostBrowserTest, HomeUsesTheNativeDoorsOwner) {
   ASSERT_TRUE(base::test::RunUntil(
       [this] { return !magican::DoorsHost::GetForTesting(browser()); }));
 
-  magican::DoorsHost::Show(browser());
+  magican::DoorsHost::ShowLoomPeek(browser());
   auto* fenced_host = magican::DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(fenced_host);
   auto* fenced_contents = fenced_host->web_contents_for_testing();
