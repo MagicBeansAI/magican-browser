@@ -2,7 +2,7 @@
 # Copyright 2026 The Chromium Authors
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
-"""Bakes the 24-row Magican shell palette from the theme-token export.
+"""Bakes the 25-row Magican shell palette from the theme-token export.
 
 Usage:
   python3 -I plans/work/tools/bake_frame_palette.py [--write] [tokens.json]
@@ -61,8 +61,8 @@ def opaque_color(color, background=None):
 def bake(tokens_path):
   with open(tokens_path, encoding='utf-8') as f:
     themes = json.load(f)['themes']
-  if len(themes) != 24:
-    raise SystemExit('expected 24 themes, got %d' % len(themes))
+  if len(themes) != 25:
+    raise SystemExit('expected 25 themes, got %d' % len(themes))
   rows = []
   for theme_id, theme in themes.items():
     tokens = theme['tokens']
