@@ -147,7 +147,10 @@ std::string StartupSession::ReadStartupQueue(const StartupDocument& document,
           row.navigation_id && *row.navigation_id == document.navigation_id;
       const bool awaiting_feed = row.from_floor && row.stage == "queued" &&
                                  row.navigation_id == row.created_navigation;
-      if (awaiting_feed || draft_here || bound_here ||
+      const bool needs_source = row.stage == "needs-source" &&
+                                row.kind == "dev" && row.scope &&
+                                *row.scope == found->second.scope;
+      if (awaiting_feed || draft_here || bound_here || needs_source ||
           (row.stage == "checking" && row.kind == "dev")) {
         rows.Append(QueueSummary(row));
       }
@@ -543,6 +546,31 @@ void StartupSession::FinishWorkspaceStartupRequest(
     return;
   }
   row->stage = "checking";
+}
+
+bool StartupSession::RefreshWorkspaceStartupSource(
+    const StartupDocument& document,
+    std::string_view id,
+    const Scope& scope) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!WorkspaceQueueDocumentOk(document) ||
+      !SameScope(document.workspace_scope, scope) ||
+      document.navigation_id <= 0) {
+    return false;
+  }
+  auto found = workspace_queues_.find(*document.workspace_window_key);
+  if (found == workspace_queues_.end() || found->second.scope != scope) {
+    return false;
+  }
+  auto row = std::ranges::find(found->second.rows, id, &StartupQueueRow::id);
+  if (row == found->second.rows.end() || row->kind != "dev" ||
+      !SameScope(row->scope, scope) ||
+      (row->stage != "needs-source" && row->stage != "queued")) {
+    return false;
+  }
+  row->navigation_id = document.navigation_id;
+  row->stage = "queued";
+  return true;
 }
 
 QueueClaimDecision StartupSession::BeginQueueClaim(

@@ -306,6 +306,9 @@ class StartupSession {
       std::string_view lease,
       std::string_view stage,
       std::string_view receipt_id);
+  bool RefreshWorkspaceStartupSource(const StartupDocument& document,
+                                     std::string_view id,
+                                     const Scope& scope);
 
   // Empty when the document may not see the session. Otherwise a
   // NativeContext object. `authority` is the display handle. `saved` is

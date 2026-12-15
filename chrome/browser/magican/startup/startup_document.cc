@@ -589,8 +589,13 @@ class FeedFirstDocument final
                           const std::string& workspace,
                           QueueRefreshSourceCallback reply) override {
     const auto document = Current();
-    const bool refreshed = GetStartupSession().RefreshStartupSource(
-        document, AllowDevOrigin(), id, authority, Scope{principal, workspace});
+    const Scope scope{principal, workspace};
+    const bool refreshed =
+        document.workspace_window_key
+            ? GetStartupSession().RefreshWorkspaceStartupSource(document, id,
+                                                                scope)
+            : GetStartupSession().RefreshStartupSource(
+                  document, AllowDevOrigin(), id, authority, scope);
     if (refreshed) {
       queue_source_navigations_.insert(document.navigation_id);
     }
