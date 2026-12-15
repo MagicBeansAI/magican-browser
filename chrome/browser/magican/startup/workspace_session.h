@@ -368,6 +368,27 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
 
+struct CircleForgetTarget {
+  std::string device_id;
+  std::string generation;
+  std::string label;
+  std::optional<double> last_seen_ms;
+};
+
+std::optional<CircleForgetTarget> ReadCircleForgetTarget(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view device_id,
+    std::string_view generation);
+
+enum class CircleForgetResult { kForgotten, kChanged, kUnconfirmed };
+CircleForgetResult ForgetCircleDevice(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    const CircleForgetTarget& target,
+    const CustodyLiveness& document_live,
+    base::TimeTicks deadline);
+
 // Ask the current engine to exchange a pending Circle request for its fixed
 // viewer.
 std::optional<GURL> LaunchCircleWheel(

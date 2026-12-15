@@ -14,19 +14,29 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "base/location.h"
+#include "base/memory/ref_counted.h"
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
+#include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/startup/workspace_menu_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "content/public/browser/document_user_data.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "ui/base/models/dialog_model.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/window_open_disposition.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/widget/widget.h"
 
 namespace magican {
@@ -509,6 +519,194 @@ void ReadCircle(MenuOwner owner,
   }
 }
 
+class CircleForgetDocument
+    : public content::DocumentUserData<CircleForgetDocument> {
+ public:
+  ~CircleForgetDocument() override { live->data.store(false); }
+
+  const scoped_refptr<startup::CustodyLiveness> live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  bool pending = false;
+
+ private:
+  friend class content::DocumentUserData<CircleForgetDocument>;
+  explicit CircleForgetDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(CircleForgetDocument);
+
+bool CanForgetFromRoster(const MenuOwner& owner,
+                         const WorkspaceRoster& roster) {
+  if (!CanUseRoster(owner, roster) ||
+      !startup::IsWorkspaceRosterEpochCurrent(roster)) {
+    return false;
+  }
+  if (!owner.session) {
+    return roster.login_owner.path == owner.window->GetProfile()->GetPath();
+  }
+  const auto& workspace = owner.session->workspace();
+  const auto row =
+      std::ranges::find(roster.rows, workspace.id, &startup::WorkspaceRow::id);
+  return owner.session->current() && row != roster.rows.end() &&
+         row->sign_in_set == workspace.sign_in_set;
+}
+
+void ConfirmCircleForget(MenuOwner owner,
+                         content::WeakDocumentPtr document,
+                         WorkspaceRoster roster,
+                         startup::CircleForgetTarget target,
+                         base::TimeTicks deadline,
+                         WorkspaceMenuReply reply) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* state =
+      frame ? CircleForgetDocument::GetForCurrentDocument(frame) : nullptr;
+  if (!state || !owner.IsCurrent(frame) ||
+      !CanForgetFromRoster(owner, roster) ||
+      base::TimeTicks::Now() >= deadline) {
+    std::move(reply).Run(
+        Failed("This Mac's pairing could not be confirmed. Refresh Circle."));
+    return;
+  }
+  auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto live = state->live;
+  auto task = base::BindOnce(
+      [](WorkspaceRoster roster, scoped_refptr<WorkspaceWindowSession> session,
+         startup::CircleForgetTarget target,
+         scoped_refptr<startup::CustodyLiveness> live,
+         base::TimeTicks deadline) {
+        return startup::ForgetCircleDevice(roster, std::move(session), target,
+                                           *live, deadline);
+      },
+      roster, owner.session, std::move(target), std::move(live), deadline);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          std::move(task),
+          base::BindOnce(
+              [](MenuOwner owner, content::WeakDocumentPtr document,
+                 WorkspaceRoster roster, WorkspaceMenuReply reply,
+                 startup::CircleForgetResult result) {
+                if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+                    !CanForgetFromRoster(owner, roster)) {
+                  std::move(reply).Run(
+                      Failed("Refresh Circle to check the Mac's status."));
+                  return;
+                }
+                switch (result) {
+                  case startup::CircleForgetResult::kForgotten:
+                    std::move(reply).Run(Success());
+                    return;
+                  case startup::CircleForgetResult::kChanged:
+                    std::move(reply).Run(
+                        Failed("This Mac's pairing changed. Refresh Circle."));
+                    return;
+                  case startup::CircleForgetResult::kUnconfirmed:
+                    std::move(reply).Run(
+                        Failed("Forget could not be confirmed. Refresh Circle "
+                               "before trying again."));
+                    return;
+                }
+              },
+              std::move(owner), document, std::move(roster),
+              std::move(settled)))) {
+    std::move(unavailable).Run(Failed("Forget could not start."));
+  }
+}
+
+void ShowCircleForgetConfirmation(
+    MenuOwner owner,
+    content::WeakDocumentPtr document,
+    WorkspaceRoster roster,
+    WorkspaceMenuReply reply,
+    std::optional<startup::CircleForgetTarget> target) {
+  if (!target || !owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      !CanForgetFromRoster(owner, roster)) {
+    std::move(reply).Run(
+        Failed("This Mac is no longer available to forget. Refresh Circle."));
+    return;
+  }
+  auto* bubble = owner.widget->widget_delegate()->AsBubbleDialogDelegate();
+  if (!bubble) {
+    std::move(reply).Run(Failed("The workspace menu is no longer open."));
+    return;
+  }
+  const auto label =
+      base::CollapseWhitespace(base::UTF8ToUTF16(target->label), false);
+  if (label.empty()) {
+    std::move(reply).Run(Failed("The Mac's name could not be read."));
+    return;
+  }
+
+  // Keep the originating menu document alive while the browser-owned modal
+  // takes focus. A close or reload still retires that document and its grant.
+  auto [accepted, cancelled] = base::SplitOnceCallback(std::move(reply));
+  auto committed = base::MakeRefCounted<base::RefCountedData<bool>>(false);
+  auto modal =
+      ui::DialogModel::Builder()
+          .SetTitle(u"Forget this Mac?")
+          .AddParagraph(ui::DialogModelLabel(label))
+          .AddParagraph(ui::DialogModelLabel(
+              u"Its sync and sign-in access will be revoked. To use it again, "
+              u"pair it with Magican."))
+          .AddOkButton(
+              base::BindOnce(
+                  [](scoped_refptr<base::RefCountedData<bool>> committed,
+                     base::OnceClosure accept) {
+                    committed->data = true;
+                    std::move(accept).Run();
+                  },
+                  committed,
+                  base::BindOnce(&ConfirmCircleForget, owner, document,
+                                 std::move(roster), std::move(*target),
+                                 base::TimeTicks::Now() + base::Minutes(1),
+                                 std::move(accepted))),
+              ui::DialogModel::Button::Params().SetLabel(u"Forget"))
+          .AddCancelButton(base::DoNothing())
+          .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+          .SetEnableInputProtection(true)
+          .SetDialogDestroyingCallback(base::BindOnce(
+              [](std::unique_ptr<
+                     views::BubbleDialogDelegate::CloseOnDeactivatePin>,
+                 scoped_refptr<base::RefCountedData<bool>> committed,
+                 WorkspaceMenuReply reply) {
+                if (!committed->data) {
+                  std::move(reply).Run(
+                      Failed("Forget cancelled.").Set("cancelled", true));
+                }
+              },
+              bubble->PreventCloseOnDeactivate(), committed,
+              std::move(cancelled)))
+          .Build();
+  chrome::ShowBrowserModal(owner.window.get(), std::move(modal));
+}
+
+void StartCircleForget(MenuOwner owner,
+                       content::WeakDocumentPtr document,
+                       std::string device_id,
+                       std::string generation,
+                       WorkspaceMenuReply reply,
+                       std::optional<WorkspaceRoster> roster) {
+  if (!roster || !owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+      !CanForgetFromRoster(owner, *roster)) {
+    std::move(reply).Run(Failed("Circle authorization is unavailable."));
+    return;
+  }
+  auto [loaded, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto read =
+      base::BindOnce(&startup::ReadCircleForgetTarget, *roster, owner.session,
+                     std::move(device_id), std::move(generation));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          std::move(read),
+          base::BindOnce(&ShowCircleForgetConfirmation, std::move(owner),
+                         document, std::move(*roster), std::move(loaded)))) {
+    std::move(unavailable)
+        .Run(Failed("This Mac's pairing could not be loaded."));
+  }
+}
+
 void FinishCircleWheel(MenuOwner owner,
                        content::WeakDocumentPtr document,
                        const WorkspaceRoster& roster,
@@ -685,6 +883,38 @@ void InvokeMenu(MenuOwner owner,
     ReadWorkspaceMenu(*window,
                       base::BindOnce(&ReadCircle, std::move(owner), document,
                                      std::move(reply)));
+    return;
+  }
+  if (command == "workspaceMenuForgetMac") {
+    const auto* device_id = args.FindString("device_id");
+    const auto* generation = args.FindString("forget_generation");
+    if (args.size() != 2 || !device_id || device_id->empty() ||
+        device_id->size() > 160 || !generation || generation->size() != 64) {
+      std::move(reply).Run(Failed("Select a stale Mac in Circle."));
+      return;
+    }
+    auto* state = CircleForgetDocument::GetOrCreateForCurrentDocument(&frame);
+    if (state->pending) {
+      std::move(reply).Run(Failed("A confirmation is already open."));
+      return;
+    }
+    state->pending = true;
+    auto complete = base::BindOnce(
+        [](content::WeakDocumentPtr document, WorkspaceMenuReply reply,
+           base::DictValue result) {
+          if (auto* frame = document.AsRenderFrameHostIfValid()) {
+            if (auto* state =
+                    CircleForgetDocument::GetForCurrentDocument(frame)) {
+              state->pending = false;
+            }
+          }
+          std::move(reply).Run(std::move(result));
+        },
+        document, std::move(reply));
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window, base::BindOnce(&StartCircleForget, std::move(owner), document,
+                                *device_id, *generation, std::move(complete)));
     return;
   }
   if (command == "workspaceMenuTakeWheel") {
