@@ -5,15 +5,17 @@
 #ifndef CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 #define CHROME_BROWSER_MAGICAN_STARTUP_STARTUP_DOCUMENT_H_
 
+#include <optional>
 #include <string>
 
 #include "base/functional/callback.h"
 #include "chrome/common/magican_feed_first.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
-
+#include "url/gurl.h"
 class Profile;
 
 namespace content {
+class NavigationHandle;
 class RenderFrameHost;
 }
 
@@ -47,10 +49,14 @@ using FloorDraftResolver =
                                  base::OnceCallback<void(bool)>)>;
 void SetFloorDraftResolver(FloorDraftResolver resolver);
 
-// Unlike the gesture-gated draft above, this asks the floor to read the
-// admitted document's committed link. The renderer supplies no words.
+// Records eligible cross-document link landings before the page can request
+// their one-use draft handoff. The renderer supplies no words.
+void ObserveFloorLinkLanding(content::NavigationHandle& navigation);
+std::optional<GURL> TakeFloorLinkLanding(content::RenderFrameHost& source);
+
 using FloorLinkDraftResolver =
     base::RepeatingCallback<void(content::RenderFrameHost&,
+                                 const GURL&,
                                  base::OnceCallback<void(bool)>)>;
 void SetFloorLinkDraftResolver(FloorLinkDraftResolver resolver);
 

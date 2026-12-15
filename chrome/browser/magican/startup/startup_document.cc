@@ -34,11 +34,14 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
@@ -67,6 +70,65 @@ FloorLinkDraftResolver& GetFloorLinkDraftResolver() {
   static base::NoDestructor<FloorLinkDraftResolver> resolver;
   return *resolver;
 }
+
+bool IsFloorLinkLandingUrl(const GURL& url) {
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         chrome::IsMagicanFloorFocusPath(url) &&
+         !chrome::IsMagicanFeedPath(url) && url.has_query() &&
+         url.query_piece().size() <= 4 * chrome::kMaxMagicanFloorDraftBytes;
+}
+
+class FloorLinkLandingTracker
+    : public content::WebContentsUserData<FloorLinkLandingTracker>,
+      public content::WebContentsObserver {
+ public:
+  std::optional<GURL> Take(content::RenderFrameHost& frame) {
+    if (!landing_ || landing_->document.AsRenderFrameHostIfValid() != &frame ||
+        landing_->url != frame.GetLastCommittedURL() ||
+        landing_->url != web_contents()->GetVisibleURL()) {
+      return std::nullopt;
+    }
+    auto landing = std::exchange(landing_, std::nullopt);
+    return std::move(landing->url);
+  }
+
+ private:
+  friend class content::WebContentsUserData<FloorLinkLandingTracker>;
+  explicit FloorLinkLandingTracker(content::WebContents* contents)
+      : content::WebContentsUserData<FloorLinkLandingTracker>(*contents),
+        content::WebContentsObserver(contents) {}
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted()) {
+      return;
+    }
+    landing_.reset();
+    if (navigation->IsSameDocument() || navigation->IsErrorPage() ||
+        navigation->IsServedFromBackForwardCache() ||
+        navigation->IsPrerenderedPageActivation() ||
+        (navigation->IsRendererInitiated() && !navigation->HasUserGesture()) ||
+        (navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK) ||
+        ui::PageTransitionCoreTypeIs(navigation->GetPageTransition(),
+                                     ui::PAGE_TRANSITION_RELOAD) ||
+        !IsFloorLinkLandingUrl(navigation->GetURL())) {
+      return;
+    }
+    auto* frame = navigation->GetRenderFrameHost();
+    if (frame && frame->GetWebUI()) {
+      landing_.emplace(frame->GetWeakDocumentPtr(), navigation->GetURL());
+    }
+  }
+
+  struct Landing {
+    content::WeakDocumentPtr document;
+    GURL url;
+  };
+
+  std::optional<Landing> landing_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(FloorLinkLandingTracker);
 
 bool AllowDevOrigin() {
 #if defined(OFFICIAL_BUILD)
@@ -632,7 +694,6 @@ class FeedFirstDocument final
   int64_t inflight_claim_navigation_ = 0;
   std::set<int64_t> queue_source_navigations_;
   bool direct_dev_claim_ = false;
-  std::optional<std::pair<int64_t, GURL>> last_floor_link_;
   // True once PostDocumentClaim has been handed to the worker.
   bool claim_post_started_ = false;
   uint64_t listener_ = 0;
@@ -700,13 +761,12 @@ void FeedFirstDocument::OpenFloorLinkDraft(OpenFloorLinkDraftCallback reply) {
     std::move(reply).Run(false);
     return;
   }
-  auto landing = std::pair(frame.GetNavigationId(), url);
-  if (last_floor_link_ == landing) {
+  auto landing = TakeFloorLinkLanding(frame);
+  if (!landing) {
     std::move(reply).Run(false);
     return;
   }
-  last_floor_link_ = std::move(landing);
-  resolver.Run(frame, std::move(reply));
+  resolver.Run(frame, *landing, std::move(reply));
 }
 
 void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
@@ -863,6 +923,26 @@ void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
 
 void SetFloorDraftResolver(FloorDraftResolver resolver) {
   GetFloorDraftResolver() = std::move(resolver);
+}
+
+void ObserveFloorLinkLanding(content::NavigationHandle& navigation) {
+  if (!navigation.IsInPrimaryMainFrame() ||
+      !IsFloorLinkLandingUrl(navigation.GetURL())) {
+    return;
+  }
+  auto* contents = navigation.GetWebContents();
+  const auto* profile =
+      Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (profile && profile->IsRegularProfile() && !profile->IsOffTheRecord()) {
+    FloorLinkLandingTracker::CreateForWebContents(contents);
+  }
+}
+
+std::optional<GURL> TakeFloorLinkLanding(content::RenderFrameHost& source) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&source);
+  auto* tracker =
+      contents ? FloorLinkLandingTracker::FromWebContents(contents) : nullptr;
+  return tracker ? tracker->Take(source) : std::nullopt;
 }
 
 void SetFloorLinkDraftResolver(FloorLinkDraftResolver resolver) {

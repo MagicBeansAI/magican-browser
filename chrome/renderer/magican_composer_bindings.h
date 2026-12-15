@@ -103,6 +103,12 @@ class ComposerBindings final : public content::RenderFrameObserver,
                      int64_t expires_at_ms,
                      const std::string& context_json) override;
   void OnPreviewElementPicked(const std::string& tab_revision) override;
+  void OnFloorLinkDraft(const std::string& request_id,
+                        const std::string& text,
+                        const std::string& tab_revision,
+                        const std::string& principal,
+                        const std::string& workspace,
+                        int64_t expires_at_ms) override;
   void OnScreenAskDraft(const std::string& request_id,
                         const std::string& text,
                         const std::string& tab_revision,
@@ -116,6 +122,10 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void Install(bool admitted, bool panel);
   void Invoke(gin::Arguments* arguments);
   void ResolveAccept(v8::Global<v8::Function> reply, bool accepted);
+  void ResolveFloorLinkAuthorization(const std::string& request_id,
+                                     v8::Global<v8::Function> reply,
+                                     const std::string& delivery_token);
+  void ResolveUnknownFloorLinkCommit(v8::Global<v8::Function> reply);
   void ResolveString(v8::Global<v8::Function> reply, const std::string& value);
   void ResolvePageText(v8::Global<v8::Function> reply,
                        const std::string& text,
@@ -144,6 +154,8 @@ class ComposerBindings final : public content::RenderFrameObserver,
   mojo::Receiver<mojom::ComposerClient> client_{this};
   v8::Global<v8::Context> context_;
   v8::Global<v8::Function> listener_;
+  std::string floor_link_offer_id_;
+  std::string floor_link_delivery_token_;
   base::WeakPtrFactory<ComposerBindings> weak_factory_{this};
 };
 

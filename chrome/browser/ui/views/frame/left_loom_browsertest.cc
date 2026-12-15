@@ -17,6 +17,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/ui/views/frame/glass_frame_service.h"
 #include "chrome/test/base/interactive_test_utils.h"
@@ -126,6 +127,32 @@ constexpr char kConnectComposer[] = R"JS(
     return true;
   })()
 )JS";
+
+IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest,
+                       FloorLinkLandingIsOneUseAndRejectsHistoryEdits) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  const GURL original = origin.Resolve("/chat?q=original");
+  ASSERT_TRUE(content::NavigateToURL(tab, original));
+  EXPECT_EQ(original,
+            startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+
+  const GURL pending = origin.Resolve("/chat?q=pending");
+  ASSERT_TRUE(content::NavigateToURL(tab, pending));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.replaceState(null, '', '?q=edited');"));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.replaceState(null, '', '?q=pending');"));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+
+  ASSERT_TRUE(content::NavigateToURL(tab, origin.Resolve("/chat")));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.pushState(null, '', '?q=fabricated');"));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+}
 
 IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   content::URLDataSource::Add(browser()->GetProfile(),

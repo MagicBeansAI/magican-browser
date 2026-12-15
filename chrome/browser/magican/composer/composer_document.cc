@@ -160,6 +160,7 @@ constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
 
 void OpenFloorLinkDraft(content::RenderFrameHost& source,
+                        const GURL& landing,
                         base::OnceCallback<void(bool)> reply);
 
 struct FeedStarter {
@@ -1003,6 +1004,23 @@ class ComposerDocument final
                              base::RepeatingCallback<bool()> capture_current,
                              base::OnceCallback<void(bool)> reply);
   void RevalidateNativeMeetingQuickChat();
+  enum class FloorConversationCompletion {
+    kConversation,
+    kPrepareLink,
+    kFinishLink,
+    kCommitLink,
+  };
+  bool FinishFloorConversation(const std::string& request_id,
+                               bool accepted,
+                               FloorConversationCompletion completion);
+  void PrepareFloorLinkDraft(const std::string& request_id,
+                             PrepareFloorLinkDraftCallback reply) override;
+  void FinishFloorLinkDraft(const std::string& request_id,
+                            bool ready,
+                            FinishFloorLinkDraftCallback reply) override;
+  void CommitFloorLinkDraft(const std::string& request_id,
+                            const std::string& delivery_token,
+                            CommitFloorLinkDraftCallback reply) override;
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -1266,6 +1284,9 @@ class ComposerDocument final
     // AU1.shell.F7: the source page was admitted on the floor-focus paths.
     bool floor_page_source = false;
     std::optional<GURL> landing_url = std::nullopt;
+    enum class LinkDraftState { kOffered, kReserved, kReadyToCommit };
+    LinkDraftState link_draft_state = LinkDraftState::kOffered;
+    std::string link_draft_delivery_token = {};
   };
   struct CapturedAsk {
     std::string id;
@@ -3810,6 +3831,11 @@ void ComposerDocument::BeginFloorConversationInternal(
     client_->OnLoomConversation(
         pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
+  } else if (pending.landing_url && starter) {
+    client_->OnFloorLinkDraft(
+        pending.id.ToString(), starter->draft.value_or(std::string()),
+        tab_revision_.ToString(), pending.authority.principal,
+        pending.authority.workspace, expiry);
   } else if (screen_capture && starter && starter->draft) {
     client_->OnScreenAskDraft(
         pending.id.ToString(), *starter->draft, tab_revision_.ToString(),
@@ -4159,15 +4185,73 @@ void ComposerDocument::ReleaseCapturedAsk() {
 
 void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                                               bool accepted) {
-  if (!pending_feed_ || pending_feed_->studio_draft_url ||
-      request_id != pending_feed_->id.ToString()) {
+  FinishFloorConversation(request_id, accepted,
+                          FloorConversationCompletion::kConversation);
+}
+
+void ComposerDocument::PrepareFloorLinkDraft(
+    const std::string& request_id,
+    PrepareFloorLinkDraftCallback reply) {
+  std::move(reply).Run(
+      FinishFloorConversation(request_id, /*accepted=*/true,
+                              FloorConversationCompletion::kPrepareLink));
+}
+
+void ComposerDocument::FinishFloorLinkDraft(
+    const std::string& request_id,
+    bool ready,
+    FinishFloorLinkDraftCallback reply) {
+  if (!FinishFloorConversation(request_id, ready,
+                               FloorConversationCompletion::kFinishLink)) {
+    std::move(reply).Run(std::string());
     return;
+  }
+  pending_feed_->link_draft_delivery_token =
+      base::UnguessableToken::Create().ToString();
+  std::move(reply).Run(pending_feed_->link_draft_delivery_token);
+}
+
+void ComposerDocument::CommitFloorLinkDraft(
+    const std::string& request_id,
+    const std::string& delivery_token,
+    CommitFloorLinkDraftCallback reply) {
+  if (!pending_feed_ || delivery_token.empty() ||
+      delivery_token != pending_feed_->link_draft_delivery_token) {
+    std::move(reply).Run(false);
+    return;
+  }
+  std::move(reply).Run(FinishFloorConversation(
+      request_id, /*accepted=*/true, FloorConversationCompletion::kCommitLink));
+}
+
+bool ComposerDocument::FinishFloorConversation(
+    const std::string& request_id,
+    bool accepted,
+    FloorConversationCompletion completion) {
+  const bool link_draft =
+      completion != FloorConversationCompletion::kConversation;
+  const bool preparing =
+      completion == FloorConversationCompletion::kPrepareLink;
+  const bool finishing = completion == FloorConversationCompletion::kFinishLink;
+  if (!pending_feed_ || pending_feed_->studio_draft_url ||
+      request_id != pending_feed_->id.ToString() ||
+      link_draft != pending_feed_->landing_url.has_value()) {
+    return false;
   }
   if (pending_feed_->ask_capture_request) {
     if (!accepted) {
       ResolveFeedConversation(false);
     }
-    return;
+    return false;
+  }
+  using LinkDraftState = PendingFeedConversation::LinkDraftState;
+  if (link_draft && accepted) {
+    const auto required = preparing   ? LinkDraftState::kOffered
+                          : finishing ? LinkDraftState::kReserved
+                                      : LinkDraftState::kReadyToCommit;
+    if (pending_feed_->link_draft_state != required) {
+      return false;
+    }
   }
   auto* session = CurrentSession();
   auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
@@ -4198,21 +4282,31 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
       pending_feed_->tab_revision == tab_revision_ &&
       base::Time::Now() < pending_feed_->deadline &&
       LiveFeedAuthority(*window, !pending_feed_->capture_current.is_null() ||
-                                    pending_feed_->landing_url.has_value()) ==
+                                     pending_feed_->landing_url.has_value()) ==
           pending_feed_->authority &&
       (!pending_feed_->capture_current ||
        pending_feed_->capture_current.Run()) &&
       (!pending_feed_->blank_starter ||
        (active_tab && FeedComposerIsVisible(*active_tab)));
+  if (current && (preparing || finishing)) {
+    pending_feed_->link_draft_state =
+        preparing ? LinkDraftState::kReserved : LinkDraftState::kReadyToCommit;
+    // Finish authorizes the floor but keeps the source URL intact. The floor
+    // can commit only after its renderer receives this reply and takes the
+    // draft.
+    return true;
+  }
   base::RepeatingCallback<bool()> focus;
-  if (current && (pending_feed_->is_starter || pending_feed_->capture_current ||
-                  IsPanelSearchConversationHost(*source))) {
+  if (current && !link_draft &&
+      (pending_feed_->is_starter || pending_feed_->capture_current ||
+       IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
   }
+  return current;
 }
 
 void ComposerDocument::RevalidateNativeMeetingQuickChat() {
@@ -6305,8 +6399,8 @@ void OpenFloorDraft(content::RenderFrameHost& source,
 namespace {
 
 void OpenFloorLinkDraft(content::RenderFrameHost& source,
+                        const GURL& landing,
                         base::OnceCallback<void(bool)> reply) {
-  const GURL landing = source.GetLastCommittedURL();
   auto* window = ForegroundFloorWindow(source);
   if (!window || chrome::IsMagicanFeedPath(landing) ||
       !chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
@@ -6337,6 +6431,9 @@ void OpenFloorLinkDraft(content::RenderFrameHost& source,
     }
     *parameter = base::UnescapeBinaryURLComponent(
         query.GetValue(), base::UnescapeRule::REPLACE_PLUS_WITH_SPACE);
+  }
+  if (words && words->empty()) {
+    words.reset();
   }
   if (words && !chrome::IsMagicanFloorDraftText(*words)) {
     std::move(reply).Run(false);
