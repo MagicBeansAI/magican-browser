@@ -23,6 +23,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
@@ -284,7 +285,7 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
 }
 
 std::optional<credential::InboundHttp> SendRead(
-    CustodySession child,
+    const CustodySession& child,
     const GURL& target,
     uint64_t route_revision,
     scoped_refptr<CustodyLiveness> live) {
@@ -395,6 +396,23 @@ class LinuxWorkspaceWindowSession::State
   }
 
   const base::UnguessableToken& key() const { return binding_key_; }
+
+  StudioPreviewReader BindStudioPreviewReader(GURL target) {
+    // Keep the copied bearer inside native custody for the lifetime of the
+    // frame proof. Retiring this window invalidates all its reader copies.
+    const auto& child = child_->custody();
+    using ReadCustody = base::RefCountedData<CustodySession>;
+    auto reader = base::MakeRefCounted<ReadCustody>(
+        std::in_place, child.engine(), child.record(), child.expiry(),
+        std::string(child.bearer()));
+    return base::BindRepeating(
+        [](scoped_refptr<ReadCustody> reader, const GURL& target,
+           uint64_t route_revision, scoped_refptr<CustodyLiveness> liveness) {
+          return SendRead(reader->data, target, route_revision, liveness);
+        },
+        std::move(reader), std::move(target), last_attempt_->route_revision,
+        attempt_);
+  }
 
   bool StartRead(
       std::string path,
@@ -693,6 +711,26 @@ bool LinuxWorkspaceWindowSession::StartRead(
     base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
   auto* state = State::Find(window);
   return state && state->StartRead(std::move(path), std::move(reply));
+}
+
+LinuxWorkspaceWindowSession::StudioPreviewReader
+LinuxWorkspaceWindowSession::BindStudioPreviewReader(
+    const BrowserWindowInterface& window,
+    std::string_view project) {
+  if (project.empty() || project.size() > 128 ||
+      !base::ContainsOnlyChars(
+          project,
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")) {
+    return {};
+  }
+  auto* state = State::Find(window);
+  if (!state) {
+    return {};
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  return state->BindStudioPreviewReader(
+      engine.Resolve(base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                   project, "/preview?verify_listener=true"})));
 }
 
 }  // namespace magican::startup

@@ -1083,8 +1083,7 @@ class ComposerDocument final
   void OpenBoundLinuxStudio(BrowserWindowInterface& window,
                             content::WeakDocumentPtr source,
                             std::string project,
-                            std::string task,
-                            bool unsupported_destination,
+                            bool show_preview,
                             OpenDevStudioCallback reply);
   void OnLinuxStudioAdmission(
       content::WeakDocumentPtr source,
@@ -4390,10 +4389,14 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
       CurrentLinuxStudioSource(source, tab_revision_, dev_studio_mode_revision_,
                                /*require_workspace=*/true);
   if (window) {
-    OpenBoundLinuxStudio(
-        *window, std::move(source), project, task.value_or(std::string()),
-        show_preview || !diff_request_id.empty() || !terminal_thread.empty(),
-        std::move(reply));
+    // Project continuation is a separate engine admission from the live
+    // project and preview. Never treat an unverified task as a project open.
+    if (task || !diff_request_id.empty() || !terminal_thread.empty()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    OpenBoundLinuxStudio(*window, std::move(source), project, show_preview,
+                         std::move(reply));
     return;
   }
   auto& startup_session = startup::GetStartupSession();
@@ -4464,21 +4467,18 @@ BrowserWindowInterface* ComposerDocument::CurrentLinuxStudioSource(
 void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                                             content::WeakDocumentPtr source,
                                             std::string project,
-                                            std::string task,
-                                            bool unsupported_destination,
+                                            bool show_preview,
                                             OpenDevStudioCallback reply) {
   const auto workspace_key =
       startup::LinuxWorkspaceWindowSession::CurrentKey(window);
-  if (!workspace_key || opening_dev_studio_ || unsupported_destination ||
-      !IsLinuxStudioSelector(project) ||
-      (!task.empty() && !IsLinuxStudioSelector(task)) || !HasUserAction() ||
+  if (!workspace_key || opening_dev_studio_ ||
+      !IsLinuxStudioSelector(project) || !HasUserAction() ||
       !render_frame_host().ConsumeTransientUserActivation()) {
     std::move(reply).Run(false);
     return;
   }
-  const std::string path = base::StrCat(
-      {"/api/magician/v2/vibedev/projects/", project,
-       task.empty() ? "/info" : base::StrCat({"/continuation/", task})});
+  const std::string path =
+      base::StrCat({"/api/magician/v2/vibedev/projects/", project, "/info"});
   opening_dev_studio_ = true;
   auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
   if (!startup::LinuxWorkspaceWindowSession::StartRead(
@@ -4488,7 +4488,7 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                  content::WeakDocumentPtr source,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  base::UnguessableToken workspace_key, std::string project,
-                 std::string task, OpenDevStudioCallback reply,
+                 bool show_preview, OpenDevStudioCallback reply,
                  std::optional<credential::InboundHttp> response) {
                 if (!self) {
                   std::move(reply).Run(false);
@@ -4509,18 +4509,14 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                     response->body, base::JSON_PARSE_RFC);
                 const auto* verified_project =
                     packet ? packet->FindString("project_id") : nullptr;
-                const auto* verified_task =
-                    packet ? packet->FindString("task_id") : nullptr;
                 std::move(reply).Run(
                     verified_project && *verified_project == project &&
-                    (task.empty() ||
-                     (verified_task && *verified_task == task)) &&
                     OpenLinuxWorkspaceStudioPin(*window, workspace_key, project,
-                                                task));
+                                                show_preview));
               },
               weak_factory_.GetWeakPtr(), std::move(source), tab_revision_,
               dev_studio_mode_revision_, *workspace_key, std::move(project),
-              std::move(task), std::move(ready)))) {
+              show_preview, std::move(ready)))) {
     opening_dev_studio_ = false;
     std::move(unavailable).Run(false);
   }

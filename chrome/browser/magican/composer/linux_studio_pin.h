@@ -47,14 +47,14 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         std::string_view task,
                         bool show_preview);
 
-// Dispatch only from the native Studio settings document. A current pinned
-// project is required before the worker can issue a revalidated frame.
 // A Workspace pin is window-local and uses the exact verified child key.
 bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
                                  const base::UnguessableToken& workspace_key,
                                  std::string_view project,
-                                 std::string_view task);
+                                 bool show_preview);
 
+// Dispatch only from the native Studio settings document. A current pinned
+// project is required before the worker can issue a revalidated frame.
 void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                             std::string project,
                             base::OnceCallback<void(base::DictValue)> reply);
