@@ -36,6 +36,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
+#include "net/base/ip_address.h"
 #include "services/data_decoder/public/cpp/decode_image.h"
 #include "services/data_decoder/public/mojom/image_decoder.mojom.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -114,11 +115,15 @@ bool IsTransientSignInOrigin(std::string_view value) {
   if (value == "null") {
     return true;
   }
+  if (value.size() > 512) {
+    return false;
+  }
   const GURL url(value);
-  return url.SchemeIs("http") &&
-         (url.host() == "127.0.0.1" || url.host() == "[::1]" ||
-          url.host() == "localhost") &&
-         url::Origin::Create(url).Serialize() == value;
+  if (!url.SchemeIs("http") || url::Origin::Create(url).Serialize() != value) {
+    return false;
+  }
+  const auto address = net::IPAddress::FromIPLiteral(url.HostNoBracketsPiece());
+  return url.host() == "localhost" || (address && address->IsLoopback());
 }
 
 bool IsUsableWindow(BrowserWindowInterface& browser) {
@@ -217,9 +222,19 @@ class PeerSignInPipe {
       const auto expiry = item ? item->FindInt("expires_in") : std::nullopt;
       if (!id || !base::Uuid::ParseLowercase(*id).is_valid() || !site ||
           (!IsHttpsOrigin(*site) && !IsTransientSignInOrigin(*site)) ||
-          !expiry || *expiry < 0 || *expiry > kInviteLifetimeSeconds ||
-          std::ranges::find(invites, *id, &Invite::id) != invites.end()) {
-        return std::nullopt;
+          !expiry || *expiry < 0 || *expiry > kInviteLifetimeSeconds) {
+        continue;
+      }
+      // A repeated ID is ambiguous even if only one row is displayable.
+      const auto matching_rows =
+          std::ranges::count_if(*rows, [&](const base::Value& candidate) {
+            const auto* dict = candidate.GetIfDict();
+            const auto* candidate_id =
+                dict ? dict->FindString("invite_id") : nullptr;
+            return candidate_id && *candidate_id == *id;
+          });
+      if (matching_rows != 1) {
+        continue;
       }
       const auto deadline = requested_at + base::Seconds(*expiry);
       if (base::TimeTicks::Now() < deadline) {

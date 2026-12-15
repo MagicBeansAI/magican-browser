@@ -112,6 +112,7 @@ if (is_win || is_mac || is_linux || is_chromeos) {
         "//chrome/common:magican_features",
         "//chrome/browser/ui/dialogs:browser_dialogs",
         "//content/public/browser",
+        "//net",
         "//services/data_decoder/public/cpp",
         "//services/data_decoder/public/mojom",
         "//skia",
