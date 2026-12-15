@@ -862,22 +862,24 @@ class ServerSettingsDocument final
       std::move(finish).Run(LinuxWorkspaceIdentity(render_frame_host()));
       return;
     }
-    if (GetDocumentSurface(render_frame_host()) == SettingsSurface::kWorkspace) {
+    const auto linux_surface = GetDocumentSurface(render_frame_host());
+    if (command == "readVibeDevPreviewFrame" &&
+        (linux_surface == SettingsSurface::kWorkspace ||
+         linux_surface == SettingsSurface::kVibeDevTerminal)) {
+      const auto* project = args->FindString("project");
+      if (!project || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::ReadLinuxStudioPreview(render_frame_host(), *project,
+                                       std::move(finish));
+      return;
+    }
+    if (linux_surface == SettingsSurface::kWorkspace) {
       ReadLinuxWorkspace(command, *args, std::move(finish));
       return;
     }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kVibeDevTerminal) {
-      if (command == "readVibeDevPreviewFrame") {
-        const auto* project = args->FindString("project");
-        if (!project || args->size() != 1) {
-          std::move(finish).Run(base::DictValue().Set("ok", false));
-          return;
-        }
-        composer::ReadLinuxStudioPreview(render_frame_host(), *project,
-                                         std::move(finish));
-        return;
-      }
+    if (linux_surface == SettingsSurface::kVibeDevTerminal) {
       const auto focused = args->FindBool("focused");
       const bool accepted = command == "vibeTerminalFocus" &&
                             args->size() == 1 && focused.has_value() &&

@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/unguessable_token.h"
@@ -25,6 +26,14 @@ class LinuxWorkspaceWindowSession {
   static std::unique_ptr<LinuxWorkspaceWindowSession> Restore(
       BrowserWindowInterface& window,
       base::RepeatingClosure on_binding_changed);
+
+  // Captures only the exact project preview proof endpoint. Each worker
+  // call still checks the live child and the route before and after IO.
+  using StudioPreviewReader =
+      base::RepeatingCallback<std::optional<credential::InboundHttp>()>;
+  static StudioPreviewReader BindStudioPreviewReader(
+      const BrowserWindowInterface& window,
+      std::string_view project);
 
   // Only the browser can resolve the live child for this exact window. The
   // native key is a reply fence and is never returned to the renderer.

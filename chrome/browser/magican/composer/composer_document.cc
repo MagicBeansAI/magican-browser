@@ -139,6 +139,10 @@
 #include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #endif
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#endif
+
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/drop_lite/drop_lite_document.h"
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
@@ -1078,7 +1082,13 @@ class ComposerDocument final
   BrowserWindowInterface* CurrentLinuxStudioSource(
       const content::WeakDocumentPtr& source,
       base::UnguessableToken revision,
-      uint64_t mode_revision);
+      uint64_t mode_revision,
+      bool require_workspace = false);
+  void OpenBoundLinuxStudio(BrowserWindowInterface& window,
+                            content::WeakDocumentPtr source,
+                            std::string project,
+                            bool show_preview,
+                            OpenDevStudioCallback reply);
   void OnLinuxStudioAdmission(
       content::WeakDocumentPtr source,
       base::UnguessableToken revision,
@@ -4450,6 +4460,20 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   auto* frame = tab ? tab->GetPrimaryMainFrame() : nullptr;
   auto source =
       frame ? frame->GetWeakDocumentPtr() : content::WeakDocumentPtr();
+  auto* window =
+      CurrentLinuxStudioSource(source, tab_revision_, dev_studio_mode_revision_,
+                               /*require_workspace=*/true);
+  if (window) {
+    // Project continuation is a separate engine admission from the live
+    // project and preview. Never treat an unverified task as a project open.
+    if (task || !diff_request_id.empty() || !terminal_thread.empty()) {
+      std::move(reply).Run(false);
+      return;
+    }
+    OpenBoundLinuxStudio(*window, std::move(source), project, show_preview,
+                         std::move(reply));
+    return;
+  }
   auto& startup_session = startup::GetStartupSession();
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   auto grant = startup_session.SessionAuthority(key);
@@ -4491,13 +4515,16 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
 BrowserWindowInterface* ComposerDocument::CurrentLinuxStudioSource(
     const content::WeakDocumentPtr& source,
     base::UnguessableToken revision,
-    uint64_t mode_revision) {
+    uint64_t mode_revision,
+    bool require_workspace) {
   auto* session = CurrentSession();
   auto* window = session ? session->browser.get() : nullptr;
   auto* tab = ActiveTab();
   auto* frame = source.AsRenderFrameHostIfValid();
   const auto* init = window ? BrowserInitState::From(window) : nullptr;
-  return window && init && frame && !init->RequiresMagicanWorkspaceSession() &&
+  return window && init && frame &&
+                 init->RequiresMagicanWorkspaceSession() == require_workspace &&
+                 (!require_workspace || window->IsActive()) &&
                  !window->IsDeleteScheduled() &&
                  window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
                  window->GetProfile() == GetProfile() &&
@@ -4510,6 +4537,64 @@ BrowserWindowInterface* ComposerDocument::CurrentLinuxStudioSource(
                  !tab->GetController().GetPendingEntry()
              ? window
              : nullptr;
+}
+
+void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
+                                            content::WeakDocumentPtr source,
+                                            std::string project,
+                                            bool show_preview,
+                                            OpenDevStudioCallback reply) {
+  const auto workspace_key =
+      startup::LinuxWorkspaceWindowSession::CurrentKey(window);
+  if (!workspace_key || opening_dev_studio_ ||
+      !IsLinuxStudioSelector(project) || !HasUserAction() ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const std::string path =
+      base::StrCat({"/api/magician/v2/vibedev/projects/", project, "/info"});
+  opening_dev_studio_ = true;
+  auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
+  if (!startup::LinuxWorkspaceWindowSession::StartRead(
+          window, path,
+          base::BindOnce(
+              [](base::WeakPtr<ComposerDocument> self,
+                 content::WeakDocumentPtr source,
+                 base::UnguessableToken revision, uint64_t mode_revision,
+                 base::UnguessableToken workspace_key, std::string project,
+                 bool show_preview, OpenDevStudioCallback reply,
+                 std::optional<credential::InboundHttp> response) {
+                if (!self) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                self->opening_dev_studio_ = false;
+                auto* window = self->CurrentLinuxStudioSource(
+                    source, revision, mode_revision,
+                    /*require_workspace=*/true);
+                if (!window || !response || response->status != 200 ||
+                    response->body.size() > 128 * 1024 ||
+                    startup::LinuxWorkspaceWindowSession::CurrentKey(*window) !=
+                        workspace_key) {
+                  std::move(reply).Run(false);
+                  return;
+                }
+                const auto packet = base::JSONReader::ReadDict(
+                    response->body, base::JSON_PARSE_RFC);
+                const auto* verified_project =
+                    packet ? packet->FindString("project_id") : nullptr;
+                std::move(reply).Run(
+                    verified_project && *verified_project == project &&
+                    OpenLinuxWorkspaceStudioPin(*window, workspace_key, project,
+                                                show_preview));
+              },
+              weak_factory_.GetWeakPtr(), std::move(source), tab_revision_,
+              dev_studio_mode_revision_, *workspace_key, std::move(project),
+              show_preview, std::move(ready)))) {
+    opening_dev_studio_ = false;
+    std::move(unavailable).Run(false);
+  }
 }
 
 void ComposerDocument::OnLinuxStudioAdmission(

@@ -293,7 +293,7 @@ std::optional<base::FilePath> RestoreLoginPath(BrowserWindowInterface& window,
 }
 
 std::optional<credential::InboundHttp> SendRead(
-    CustodySession child,
+    const CustodySession& child,
     const GURL& target,
     uint64_t route_revision,
     scoped_refptr<CustodyLiveness> live) {
@@ -644,6 +644,23 @@ class LinuxWorkspaceWindowSession::State
 
   const base::UnguessableToken& key() const { return binding_key_; }
 
+  StudioPreviewReader BindStudioPreviewReader(GURL target) {
+    // Keep the copied bearer inside native custody for the lifetime of the
+    // frame proof. Retiring this window invalidates all its reader copies.
+    const auto& child = child_->custody();
+    using ReadCustody = base::RefCountedData<CustodySession>;
+    auto reader = base::MakeRefCounted<ReadCustody>(
+        std::in_place, child.engine(), child.record(), child.expiry(),
+        std::string(child.bearer()));
+    return base::BindRepeating(
+        [](scoped_refptr<ReadCustody> reader, const GURL& target,
+           uint64_t route_revision, scoped_refptr<CustodyLiveness> liveness) {
+          return SendRead(reader->data, target, route_revision, liveness);
+        },
+        std::move(reader), std::move(target), last_attempt_->route_revision,
+        attempt_);
+  }
+
   bool StartRead(
       std::string path,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
@@ -928,6 +945,26 @@ LinuxWorkspaceWindowSession::LinuxWorkspaceWindowSession(
     : state_(std::move(state)) {}
 
 LinuxWorkspaceWindowSession::~LinuxWorkspaceWindowSession() = default;
+
+LinuxWorkspaceWindowSession::StudioPreviewReader
+LinuxWorkspaceWindowSession::BindStudioPreviewReader(
+    const BrowserWindowInterface& window,
+    std::string_view project) {
+  if (project.empty() || project.size() > 128 ||
+      !base::ContainsOnlyChars(
+          project,
+          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")) {
+    return {};
+  }
+  auto* state = State::Find(window);
+  if (!state) {
+    return {};
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  return state->BindStudioPreviewReader(
+      engine.Resolve(base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                   project, "/preview?verify_listener=true"})));
+}
 
 std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
     const BrowserWindowInterface& window) {

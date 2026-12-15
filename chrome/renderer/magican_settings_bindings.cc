@@ -134,7 +134,7 @@ constexpr char kCreateBridge[] = R"js(
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
       if (linuxPackage) return Object.freeze({
-        vibeTerminalFocus,
+        vibeTerminalFocus, readVibeDevPreviewFrame,
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceFetch: request => invoke('workspaceFetch', request),
       });
