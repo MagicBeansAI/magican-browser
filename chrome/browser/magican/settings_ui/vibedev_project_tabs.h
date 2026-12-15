@@ -120,7 +120,8 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            std::string_view task_id,
                            bool show_preview = false,
                            std::string_view diff_request_id = {},
-                           std::string_view terminal_thread = {});
+                           std::string_view terminal_thread = {},
+                           std::string_view terminal_session = {});
 
 }  // namespace magican
 

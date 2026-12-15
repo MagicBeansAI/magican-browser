@@ -415,9 +415,10 @@ interface ComposerHost {
   // Reserves the offer while Studio retains its source draft.
   PrepareStudioDraft(string request_id) => (bool reserved);
 
-  // Lands in the CLI Agent drawer for the verified Studio project and run.
-  // Studio checks the requested thread against that project.
-  OpenDevStudioTerminal(string project, string task, string thread)
+  // Opens the exact run-owned terminal in verified Studio. A missing
+  // selector is refused, including calls from older packaged pages.
+  OpenDevStudioTerminal(string project, string task, string thread,
+                       string? terminal_session)
       => (bool opened);
 
   // Read-only Stage cue, resolved locally on the exact Teach document.

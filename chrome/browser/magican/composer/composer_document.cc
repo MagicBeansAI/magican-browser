@@ -163,6 +163,57 @@ constexpr size_t kMaxInputBytes = 16384;
 constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
 
+struct DevStudioTerminalTarget {
+  std::string thread;
+  std::string session;
+};
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+std::string StudioRunTerminalPath(std::string_view project,
+                                  std::string_view task,
+                                  std::string_view session) {
+  return base::StrCat({"/api/magician/v2/vibedev/projects/", project, "/runs/",
+                       task, "/terminal?session_id=", session});
+}
+
+bool MatchesStudioRunTerminal(
+    const std::optional<credential::InboundHttp>& reply,
+    std::string_view project,
+    std::string_view task,
+    const DevStudioTerminalTarget& terminal) {
+  if (!reply || reply->status != 200 || reply->body.size() > 16 * 1024) {
+    return false;
+  }
+  const auto record =
+      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  if (!record) {
+    return false;
+  }
+  const auto matches = [&](std::string_view field, std::string_view expected) {
+    const auto* reported = record->FindString(field);
+    return reported && *reported == expected;
+  };
+  return matches("project_id", project) && matches("run_id", task) &&
+         matches("session_id", terminal.session) &&
+         matches("thread", terminal.thread);
+}
+#endif
+
+#if BUILDFLAG(IS_MAC)
+bool CanOpenDevStudioTarget(const startup::WorkspaceWindowSession& workspace,
+                            std::string_view project,
+                            std::string_view task,
+                            const DevStudioTerminalTarget& terminal) {
+  if (terminal.session.empty()) {
+    return CanOpenVibeDevProject(workspace, project, task);
+  }
+  return MatchesStudioRunTerminal(
+      workspace.Request(
+          "GET", StudioRunTerminalPath(project, task, terminal.session), {}),
+      project, task, terminal);
+}
+#endif
+
 void OpenFloorLinkDraft(content::RenderFrameHost& source,
                         const GURL& landing,
                         base::OnceCallback<void(bool)> reply);
@@ -1129,12 +1180,13 @@ class ComposerDocument final
   void OpenDevStudioTerminal(const std::string& project,
                              const std::string& task,
                              const std::string& thread,
+                             const std::optional<std::string>& terminal_session,
                              OpenDevStudioTerminalCallback reply) override;
   void OpenDevStudioAt(const std::string& project,
                        const std::optional<std::string>& task,
                        bool show_preview,
                        const std::string& diff_request_id,
-                       const std::string& terminal_thread,
+                       const DevStudioTerminalTarget& terminal,
                        OpenDevStudioCallback reply);
 #if BUILDFLAG(IS_MAC)
   void OpenDevStudioWithoutWindow(PanelGrant panel_grant,
@@ -1142,7 +1194,7 @@ class ComposerDocument final
                                   std::string task_id,
                                   bool show_preview,
                                   std::string diff_request_id,
-                                  std::string terminal_thread,
+                                  DevStudioTerminalTarget terminal,
                                   OpenDevStudioCallback reply);
 #endif
 #if BUILDFLAG(IS_LINUX)
@@ -1157,7 +1209,7 @@ class ComposerDocument final
                             std::string task,
                             bool show_preview,
                             std::string diff_request,
-                            std::string terminal_thread,
+                            DevStudioTerminalTarget terminal,
                             OpenDevStudioCallback reply);
   void OnLinuxStudioAdmission(
       content::WeakDocumentPtr source,
@@ -4621,8 +4673,7 @@ void ComposerDocument::OpenDevStudio(const std::string& project,
                                      const std::optional<std::string>& task,
                                      OpenDevStudioCallback reply) {
   OpenDevStudioAt(project, task, /*show_preview=*/false,
-                  /*diff_request_id=*/{}, /*terminal_thread=*/{},
-                  std::move(reply));
+                  /*diff_request_id=*/{}, /*terminal=*/{}, std::move(reply));
 }
 
 void ComposerDocument::OpenDevStudioPreview(const std::string& project,
@@ -4633,8 +4684,7 @@ void ComposerDocument::OpenDevStudioPreview(const std::string& project,
     return;
   }
   OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/true,
-                  /*diff_request_id=*/{}, /*terminal_thread=*/{},
-                  std::move(reply));
+                  /*diff_request_id=*/{}, /*terminal=*/{}, std::move(reply));
 }
 
 void ComposerDocument::OpenDevStudioDiff(const std::string& project,
@@ -4649,7 +4699,7 @@ void ComposerDocument::OpenDevStudioDiff(const std::string& project,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (!task.empty() && valid_request) {
     OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/false,
-                    request_id, /*terminal_thread=*/{}, std::move(reply));
+                    request_id, /*terminal=*/{}, std::move(reply));
     return;
   }
 #endif
@@ -4660,16 +4710,21 @@ void ComposerDocument::OpenDevStudioTerminal(
     const std::string& project,
     const std::string& task,
     const std::string& thread,
+    const std::optional<std::string>& terminal_session,
     OpenDevStudioTerminalCallback reply) {
 #if BUILDFLAG(IS_MAC)
-  const bool valid_thread = IsVibeDevSelector(thread);
+  const bool valid_session =
+      terminal_session && IsVibeDevSelector(*terminal_session);
 #elif BUILDFLAG(IS_LINUX)
-  const bool valid_thread = IsLinuxStudioSelector(thread);
+  const bool valid_session =
+      terminal_session && IsLinuxStudioSelector(*terminal_session);
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (!task.empty() && valid_thread) {
+  if (!task.empty() && thread == "vibedev" && valid_session) {
     OpenDevStudioAt(project, std::make_optional(task), /*show_preview=*/false,
-                    /*diff_request_id=*/{}, thread, std::move(reply));
+                    /*diff_request_id=*/{},
+                    DevStudioTerminalTarget{thread, *terminal_session},
+                    std::move(reply));
     return;
   }
 #endif
@@ -4690,7 +4745,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                                        const std::optional<std::string>& task,
                                        bool show_preview,
                                        const std::string& diff_request_id,
-                                       const std::string& terminal_thread,
+                                       const DevStudioTerminalTarget& terminal,
                                        OpenDevStudioCallback reply) {
 #if BUILDFLAG(IS_MAC)
   RefreshPanelTarget();
@@ -4733,8 +4788,8 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   const std::string task_id = task.value_or(std::string());
   if (detached) {
     OpenDevStudioWithoutWindow(std::move(*panel_grant), project, task_id,
-                               show_preview, diff_request_id,
-                               terminal_thread, std::move(reply));
+                               show_preview, diff_request_id, terminal,
+                               std::move(reply));
     return;
   }
   auto replies = base::SplitOnceCallback(std::move(reply));
@@ -4744,10 +4799,12 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(
               [](scoped_refptr<startup::WorkspaceWindowSession> workspace,
-                 const std::string& project, const std::string& task_id) {
-                return CanOpenVibeDevProject(*workspace, project, task_id);
+                 const std::string& project, const std::string& task_id,
+                 const DevStudioTerminalTarget& terminal) {
+                return CanOpenDevStudioTarget(*workspace, project, task_id,
+                                              terminal);
               },
-              workspace, project, task_id),
+              workspace, project, task_id, terminal),
           base::BindOnce(
               [](base::WeakPtr<ComposerDocument> document,
                  base::WeakPtr<BrowserWindowInterface> owner,
@@ -4756,7 +4813,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  const std::string& project, const std::string& task_id,
                  bool show_preview, const std::string& diff_request_id,
-                 const std::string& terminal_thread,
+                 const DevStudioTerminalTarget& terminal,
                  OpenDevStudioCallback reply, bool verified) {
                 if (!document) {
                   std::move(reply).Run(false);
@@ -4793,7 +4850,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
                 auto dismiss = session->panel_dismiss;
                 const bool opened = OpenVibeDevProjectTab(
                     *window, *workspace, project, task_id, show_preview,
-                    diff_request_id, terminal_thread);
+                    diff_request_id, terminal.thread, terminal.session);
                 if (opened && dismiss) {
                   dismiss.Run();
                 }
@@ -4801,7 +4858,7 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
               },
               weak_factory_.GetWeakPtr(), window->GetWeakPtr(), workspace,
               panel_grant, tab_revision_, dev_studio_mode_revision_, project,
-              task_id, show_preview, diff_request_id, terminal_thread,
+              task_id, show_preview, diff_request_id, terminal,
               std::move(replies.first)))) {
     return;
   }
@@ -4818,16 +4875,15 @@ void ComposerDocument::OpenDevStudioAt(const std::string& project,
   if (window) {
     OpenBoundLinuxStudio(*window, std::move(source), project,
                          task.value_or(std::string()), show_preview,
-                         diff_request_id, terminal_thread, std::move(reply));
+                         diff_request_id, terminal, std::move(reply));
     return;
   }
   auto& startup_session = startup::GetStartupSession();
   const auto key = reinterpret_cast<uintptr_t>(GetProfile());
   auto grant = startup_session.SessionAuthority(key);
   auto scope = startup_session.VerifiedScope(key);
-  if (!grant || !scope || opening_dev_studio_ ||
-      !diff_request_id.empty() || !terminal_thread.empty() ||
-      !IsLinuxStudioSelector(project) ||
+  if (!grant || !scope || opening_dev_studio_ || !diff_request_id.empty() ||
+      !terminal.thread.empty() || !IsLinuxStudioSelector(project) ||
       (task && !IsLinuxStudioSelector(*task)) ||
       !CurrentLinuxStudioSource(source, tab_revision_,
                                 dev_studio_mode_revision_) ||
@@ -4892,7 +4948,7 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                                             std::string task,
                                             bool show_preview,
                                             std::string diff_request,
-                                            std::string terminal_thread,
+                                            DevStudioTerminalTarget terminal,
                                             OpenDevStudioCallback reply) {
   const auto workspace_key =
       startup::LinuxWorkspaceWindowSession::CurrentKey(window);
@@ -4904,10 +4960,12 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
     return;
   }
   const std::string path =
-      task.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
-                                   project, "/info"})
-                   : base::StrCat({"/api/magician/v2/vibedev/projects/",
-                                   project, "/continuation/", task});
+      !terminal.session.empty()
+          ? StudioRunTerminalPath(project, task, terminal.session)
+      : task.empty() ? base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                     project, "/info"})
+                     : base::StrCat({"/api/magician/v2/vibedev/projects/",
+                                     project, "/continuation/", task});
   opening_dev_studio_ = true;
   auto [ready, unavailable] = base::SplitOnceCallback(std::move(reply));
   if (!startup::LinuxWorkspaceWindowSession::StartRead(
@@ -4918,7 +4976,7 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                  base::UnguessableToken revision, uint64_t mode_revision,
                  base::UnguessableToken workspace_key, std::string project,
                  std::string task, bool show_preview, std::string diff_request,
-                 std::string terminal_thread, OpenDevStudioCallback reply,
+                 DevStudioTerminalTarget terminal, OpenDevStudioCallback reply,
                  std::optional<credential::InboundHttp> response) {
                 if (!self) {
                   std::move(reply).Run(false);
@@ -4935,6 +4993,15 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                   std::move(reply).Run(false);
                   return;
                 }
+                if (!terminal.session.empty()) {
+                  std::move(reply).Run(MatchesStudioRunTerminal(
+                                           response, project, task, terminal) &&
+                                       OpenLinuxWorkspaceStudioPin(
+                                           *window, workspace_key, project,
+                                           task, show_preview, diff_request,
+                                           terminal.thread, terminal.session));
+                  return;
+                }
                 const auto packet = base::JSONReader::ReadDict(
                     response->body, base::JSON_PARSE_RFC);
                 const auto* verified_project =
@@ -4945,14 +5012,14 @@ void ComposerDocument::OpenBoundLinuxStudio(BrowserWindowInterface& window,
                     verified_project && *verified_project == project &&
                     (task.empty() ||
                      (verified_task && *verified_task == task)) &&
-                    OpenLinuxWorkspaceStudioPin(*window, workspace_key, project,
-                                                task, show_preview,
-                                                diff_request, terminal_thread));
+                    OpenLinuxWorkspaceStudioPin(
+                        *window, workspace_key, project, task, show_preview,
+                        diff_request, terminal.thread, terminal.session));
               },
               weak_factory_.GetWeakPtr(), std::move(source), tab_revision_,
               dev_studio_mode_revision_, *workspace_key, std::move(project),
               std::move(task), show_preview, std::move(diff_request),
-              std::move(terminal_thread), std::move(ready)))) {
+              std::move(terminal), std::move(ready)))) {
     opening_dev_studio_ = false;
     std::move(unavailable).Run(false);
   }
@@ -5025,18 +5092,20 @@ void ComposerDocument::OnLinuxStudioAdmission(
 #endif
 
 #if BUILDFLAG(IS_MAC)
-void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
-                                                  std::string project,
-                                                  std::string task_id,
-                                                  bool show_preview,
-                                                  std::string diff_request_id,
-                                                  std::string terminal_thread,
-                                                  OpenDevStudioCallback reply) {
+void ComposerDocument::OpenDevStudioWithoutWindow(
+    PanelGrant panel_grant,
+    std::string project,
+    std::string task_id,
+    bool show_preview,
+    std::string diff_request_id,
+    DevStudioTerminalTarget terminal,
+    OpenDevStudioCallback reply) {
   auto owner = startup::MakeCustodyOwner(GetProfile()->GetPath());
   auto ticket = startup::ObserveCustody(owner);
   auto issue = base::BindOnce(
       [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
-         startup::Scope scope, std::string project, std::string task_id)
+         startup::Scope scope, std::string project, std::string task_id,
+         DevStudioTerminalTarget terminal)
           -> scoped_refptr<startup::WorkspaceWindowSession> {
         auto roster =
             startup::ReadWorkspaceRoster(std::move(owner), std::move(ticket));
@@ -5046,18 +5115,19 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
         auto workspace = startup::MintWorkspaceWindowSession(std::move(*roster),
                                                              scope.workspace);
         if (!workspace ||
-            !CanOpenVibeDevProject(*workspace, project, task_id)) {
+            !CanOpenDevStudioTarget(*workspace, project, task_id, terminal)) {
           return nullptr;
         }
         return workspace;
       },
-      std::move(owner), std::move(ticket), panel_grant.scope, project, task_id);
+      std::move(owner), std::move(ticket), panel_grant.scope, project, task_id,
+      terminal);
   auto replies = base::SplitOnceCallback(std::move(reply));
   auto finish = base::BindOnce(
       [](base::WeakPtr<ComposerDocument> document, PanelGrant grant,
          uint64_t mode_revision, std::string project, std::string task_id,
          bool show_preview, std::string diff_request_id,
-         std::string terminal_thread, OpenDevStudioCallback reply,
+         DevStudioTerminalTarget terminal, OpenDevStudioCallback reply,
          scoped_refptr<startup::WorkspaceWindowSession> workspace) {
         if (!document) {
           std::move(reply).Run(false);
@@ -5078,7 +5148,7 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
                uint64_t mode_revision,
                scoped_refptr<startup::WorkspaceWindowSession> workspace,
                std::string project, std::string task_id, bool show_preview,
-               std::string diff_request_id, std::string terminal_thread,
+               std::string diff_request_id, DevStudioTerminalTarget terminal,
                OpenDevStudioCallback reply, BrowserWindowInterface* browser) {
               if (!document) {
                 std::move(reply).Run(false);
@@ -5108,7 +5178,7 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
               auto dismiss = session->panel_dismiss;
               const bool opened = OpenVibeDevProjectTab(
                   *browser, *target, project, task_id, show_preview,
-                  diff_request_id, terminal_thread);
+                  diff_request_id, terminal.thread, terminal.session);
               if (opened && dismiss) {
                 dismiss.Run();
               }
@@ -5117,7 +5187,7 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
             },
             document, grant, mode_revision, workspace, project,
             std::move(task_id), show_preview, std::move(diff_request_id),
-            std::move(terminal_thread), std::move(reply));
+            std::move(terminal), std::move(reply));
         auto* existing = FindVibeDevStudioWindow(*document->GetProfile(),
                                                  grant.scope, project);
         if (existing) {
@@ -5129,7 +5199,7 @@ void ComposerDocument::OpenDevStudioWithoutWindow(PanelGrant panel_grant,
       },
       weak_factory_.GetWeakPtr(), std::move(panel_grant),
       dev_studio_mode_revision_, std::move(project), std::move(task_id),
-      show_preview, std::move(diff_request_id), std::move(terminal_thread),
+      show_preview, std::move(diff_request_id), std::move(terminal),
       std::move(replies.first));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
