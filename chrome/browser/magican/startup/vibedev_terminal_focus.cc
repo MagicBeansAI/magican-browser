@@ -11,6 +11,13 @@
 #include "build/build_config.h"
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/workspace_session.h"
+#elif BUILDFLAG(IS_LINUX)
+#include <string>
+
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#include "content/public/browser/web_contents_user_data.h"
+#include "net/base/url_util.h"
 #endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -35,6 +42,32 @@
 namespace magican::startup {
 namespace {
 
+#if BUILDFLAG(IS_LINUX)
+class BoundStudioTerminal
+    : public content::WebContentsUserData<BoundStudioTerminal> {
+ public:
+  bool Matches(const BrowserWindowInterface& window, const GURL& url) const {
+    std::string project;
+    return LinuxWorkspaceWindowSession::CurrentKey(window) == key_ &&
+           net::GetValueForKeyInQuery(url, "project", &project) &&
+           project == project_;
+  }
+
+ private:
+  friend class content::WebContentsUserData<BoundStudioTerminal>;
+  BoundStudioTerminal(content::WebContents* contents,
+                      const base::UnguessableToken& key,
+                      std::string_view project)
+      : WebContentsUserData(*contents), key_(key), project_(project) {}
+
+  const base::UnguessableToken key_;
+  const std::string project_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(BoundStudioTerminal);
+#endif
+
 BrowserWindowInterface* TerminalWindow(content::RenderFrameHost& frame) {
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
   auto* tab =
@@ -49,6 +82,17 @@ BrowserWindowInterface* TerminalWindow(content::RenderFrameHost& frame) {
   if (RequiresWorkspaceWindowSession(*window) &&
       !WorkspaceSessionForWindow(*window)) {
     return nullptr;
+  }
+#elif BUILDFLAG(IS_LINUX)
+  const auto* init = BrowserInitState::From(window);
+  if (!init) {
+    return nullptr;
+  }
+  if (init->RequiresMagicanWorkspaceSession()) {
+    const auto* pin = BoundStudioTerminal::FromWebContents(contents);
+    if (!pin || !pin->Matches(*window, frame.GetLastCommittedURL())) {
+      return nullptr;
+    }
   }
 #endif
   return window;
@@ -120,6 +164,14 @@ class VibeDevTerminalDocument
 DOCUMENT_USER_DATA_KEY_IMPL(VibeDevTerminalDocument);
 
 }  // namespace
+
+#if BUILDFLAG(IS_LINUX)
+void BindLinuxWorkspaceStudioTerminal(content::WebContents& contents,
+                                      const base::UnguessableToken& key,
+                                      std::string_view project) {
+  BoundStudioTerminal::CreateForWebContents(&contents, key, project);
+}
+#endif
 
 bool IsVibeDevTerminalDocument(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
