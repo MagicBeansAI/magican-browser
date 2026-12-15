@@ -48,6 +48,13 @@ bool IsCurrentWorkspaceSwitchRequest(const base::UnguessableToken& request);
 void ActivateWorkspace(BrowserWindowInterface& source,
                        startup::WorkspaceRoster roster,
                        std::string workspace_id);
+// Explicit avatar action. The source stays open until its hosted app
+// documents have committed under the exact destination generation.
+void ReassignWorkspaceWindow(BrowserWindowInterface& source,
+                             startup::WorkspaceRoster roster,
+                             std::string_view workspace_id,
+                             std::string_view generation,
+                             base::OnceCallback<void(bool)> done);
 void MigrateWorkspaceSignIns(BrowserWindowInterface& source,
                              startup::WorkspaceRoster roster,
                              startup::WorkspaceSignInMigration migration,
