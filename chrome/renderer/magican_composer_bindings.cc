@@ -1237,19 +1237,23 @@ void ComposerBindings::ResolvePageContext(
   Call(reply, {}, base::Value(std::move(value)));
 }
 
+namespace {
+
+base::DictValue TabCaptureValue(const mojom::ComposerTabCapture& capture) {
+  return base::DictValue()
+      .Set("mimeType", capture.mime_type)
+      .Set("data", capture.data_base64)
+      .Set("width", static_cast<int>(capture.width))
+      .Set("height", static_cast<int>(capture.height))
+      .Set("tabRevision", capture.tab_revision);
+}
+
+}  // namespace
+
 void ComposerBindings::ResolveTabCapture(v8::Global<v8::Function> reply,
                                          mojom::ComposerTabCapturePtr capture) {
-  if (!capture) {
-    Call(reply, {}, base::Value());
-    return;
-  }
-  base::DictValue value;
-  value.Set("mimeType", capture->mime_type);
-  value.Set("data", capture->data_base64);
-  value.Set("width", static_cast<int>(capture->width));
-  value.Set("height", static_cast<int>(capture->height));
-  value.Set("tabRevision", capture->tab_revision);
-  Call(reply, {}, base::Value(std::move(value)));
+  Call(reply, {},
+       capture ? base::Value(TabCaptureValue(*capture)) : base::Value());
 }
 
 void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
@@ -1380,6 +1384,29 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                                          .Set("principal", principal)
                                          .Set("workspace", workspace))
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnScreenAskDraft(const std::string& request_id,
+                                        const std::string& text,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms,
+                                        mojom::ComposerTabCapturePtr capture) {
+  if (!capture) {
+    return;
+  }
+  Call(listener_, "screenAskDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", "do")
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))
+                       .Set("capture", TabCaptureValue(*capture))));
 }
 
 void ComposerBindings::OnStudioDraft(const std::string& request_id,
