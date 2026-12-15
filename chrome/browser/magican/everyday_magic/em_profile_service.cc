@@ -464,6 +464,11 @@ size_t EmProfileService::EarUnread() const {
   return ear_unread_.size();
 }
 
+uint32_t EmProfileService::EarArrivalRevision() const {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return ear_arrival_revision_;
+}
+
 void EmProfileService::NoteEarOpened() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!ear_unread_.empty()) {
@@ -502,6 +507,14 @@ void EmProfileService::CountEarOffer(SelectionUpload& upload,
     return;
   }
   upload.routed_to_ear.push_back(offer_id);
+  if (selection_loudness_ != Loudness::kBold) {
+    // This is an event counter, not the unread count: arrivals still animate
+    // after the visible badge reaches its cap. Reserve zero for the initial
+    // state so wrapping cannot hide the next arrival.
+    if (++ear_arrival_revision_ == 0) {
+      ++ear_arrival_revision_;
+    }
+  }
   if (ear_unread_.size() < kMaxEarUnread) {
     ear_unread_.push_back(offer_id);
   }

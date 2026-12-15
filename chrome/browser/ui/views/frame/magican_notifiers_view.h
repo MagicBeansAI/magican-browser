@@ -76,6 +76,7 @@ class MagicanNotifiersView : public views::WebView,
       mojom::NotifiersEarLoudness loudness = mojom::NotifiersEarLoudness::kGraded);
   void SetEarAvailable(bool available);
   void SetEarUnread(size_t unread);
+  void SetEarArrivalRevision(uint32_t revision);
   void SetEarCaptureState(mojom::NotifiersCaptureState state);
   void SetEarControls(
       base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_loudness,
@@ -163,6 +164,7 @@ class MagicanNotifiersView : public views::WebView,
   bool ear_listening_ = false;
   bool ear_available_ = false;
   size_t ear_unread_ = 0;
+  uint32_t ear_arrival_revision_ = 0;
   mojom::NotifiersCaptureState capture_state_ = mojom::NotifiersCaptureState::kStopped;
   mojom::NotifiersEarLoudness ear_loudness_ = mojom::NotifiersEarLoudness::kGraded;
   base::RepeatingCallback<void(mojom::NotifiersEarLoudness)> set_ear_loudness_;
