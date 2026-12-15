@@ -311,6 +311,15 @@ std::optional<TutorPageCoach> ReadTutorPageCoach(std::string_view json,
   cue.step.tab_revision = field("tab_revision", 64);
   cue.step.title = field("title", 512);
   cue.step.instruction = field("instruction", 1600);
+  const auto read_pin = [&](std::string_view key) {
+    constexpr double kMaxExactJsonInteger = 9007199254740991.0;
+    const double pin = value->FindDouble(key).value_or(0);
+    return pin > 0 && pin <= kMaxExactJsonInteger && std::trunc(pin) == pin
+               ? pin
+               : 0;
+  };
+  cue.presentation_generation = read_pin("presentation_generation");
+  cue.lesson_revision = read_pin("lesson_revision");
   if (const auto* action = value->FindDict("authored_action")) {
     const auto* kind = action->FindString("kind");
     const auto* role = action->FindString("role");
