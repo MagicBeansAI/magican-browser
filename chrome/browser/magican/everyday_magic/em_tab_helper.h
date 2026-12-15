@@ -231,6 +231,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool have_sample_ = false;
   bool video_ended_sent_ = false;
   bool committed_public_network_ = false;
+  bool caption_document_verified_ = false;
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;

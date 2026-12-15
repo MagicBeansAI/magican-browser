@@ -766,6 +766,34 @@ TEST(EmPageTest, ExcerptRequiresAnExplicitStaticPublicArticleResponse) {
       *headers(kPublic, kStatic, "Accept-Encoding")));
 }
 
+TEST(EmPageTest, CaptionCannotAuthorizeASignedInEmbeddingDocument) {
+  const GURL player("https://example.org/public-video.html");
+  const auto public_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_TRUE(
+      IsPublicCaptionDocumentResponse(player, *public_document, true));
+  // Identical URL, public response directives and a separately eligible VTT
+  // track cannot override a credentialed top-level navigation.
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *public_document, false));
+
+  const auto personalized_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Vary", "Cookie")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *personalized_document, true));
+}
+
 TEST(EmTextTest, RefusesInvalidUtf8) {
   EXPECT_FALSE(CleanClip("bad\xff", 20));
   EXPECT_FALSE(ScalarCount("bad\xff"));

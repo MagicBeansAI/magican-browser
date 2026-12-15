@@ -730,6 +730,7 @@ void EmTabHelper::CloseScrollCredit() {
 
 void EmTabHelper::ClearNetworkEvidence() {
   committed_public_network_ = false;
+  caption_document_verified_ = false;
   committed_document_ = content::WeakDocumentPtr();
 }
 
@@ -1097,7 +1098,7 @@ void EmTabHelper::SendAmbient(MomentKind kind,
   auto* contents = web_contents();
   const GURL& committed_url =
       contents->GetPrimaryMainFrame()->GetLastCommittedURL();
-  if (!ended_player || pending_video_caption_ ||
+  if (!ended_player || !caption_document_verified_ || pending_video_caption_ ||
       !committed_url.SchemeIs("https") || committed_url.has_query() ||
       committed_url.has_username() || committed_url.has_password() ||
       contents->IsLoading() || contents->GetController().GetPendingEntry()) {
@@ -1136,7 +1137,7 @@ void EmTabHelper::FinishVideoCaption(uint64_t epoch, std::string text) {
       !AcceptingReports() ||
       pending->document.AsRenderFrameHostIfValid() !=
           contents->GetPrimaryMainFrame() ||
-      pending->draft.generation != generation_ ||
+      pending->draft.generation != generation_ || !caption_document_verified_ ||
       contents->GetController().GetPendingEntry()) {
     Wipe(&text);
     if (service_) {
@@ -1234,6 +1235,12 @@ void EmTabHelper::DidFinishNavigation(
       committed_document_ = committed->GetWeakDocumentPtr();
       committed_public_network_ =
           committed_document_.AsRenderFrameHostIfValid() == committed;
+      const auto* headers = navigation_handle->GetResponseHeaders();
+      caption_document_verified_ =
+          committed_public_network_ && headers &&
+          IsPublicCaptionDocumentResponse(
+              navigation_handle->GetURL(), *headers,
+              navigation_handle->HasAnonymousDirectNetworkResponse());
     }
     if (has_identity_) {
       Revoke("navigated");

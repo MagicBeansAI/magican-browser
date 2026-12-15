@@ -15,6 +15,53 @@
 
 namespace magican::em {
 
+namespace {
+
+bool HasStaticPublicHtmlResponse(const net::HttpResponseHeaders& headers) {
+  if (headers.response_code() != 200 || headers.HasHeader("set-cookie") ||
+      headers.HasHeader("www-authenticate") || headers.HasHeader("refresh")) {
+    return false;
+  }
+  std::string type;
+  if (!headers.GetMimeType(&type) || type != "text/html") {
+    return false;
+  }
+  const auto vary = headers.GetNormalizedHeader("vary");
+  if (vary && !base::EqualsCaseInsensitiveASCII(*vary, "accept-encoding")) {
+    return false;
+  }
+
+  const auto cache_control = headers.GetNormalizedHeader("cache-control");
+  if (!cache_control) {
+    return false;
+  }
+  bool is_public = false;
+  int shared_age = 0;
+  bool have_shared_age = false;
+  for (std::string_view part : base::SplitStringPiece(
+           *cache_control, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    const size_t equals = part.find('=');
+    const auto name = base::ToLowerASCII(
+        base::TrimWhitespaceASCII(part.substr(0, equals), base::TRIM_ALL));
+    if (name == "private" || name == "no-store" || name == "no-cache") {
+      return false;
+    }
+    if (base::EqualsCaseInsensitiveASCII(part, "public")) {
+      is_public = true;
+    }
+    if (name == "s-maxage") {
+      if (have_shared_age || equals == std::string_view::npos ||
+          !base::StringToInt(part.substr(equals + 1), &shared_age)) {
+        return false;
+      }
+      have_shared_age = true;
+    }
+  }
+  return is_public && shared_age > 0;
+}
+
+}  // namespace
+
 Exclusion ExcludePage(const PageFacts& facts,
                       const Denylist& denylist,
                       bool allow_correspondence_selection) {
@@ -81,46 +128,7 @@ bool IsPublicStaticArticleResponse(const GURL& url,
       !std::ranges::all_of(path, [](char c) { return base::IsAsciiDigit(c); })) {
     return false;
   }
-  if (headers.response_code() != 200 || headers.HasHeader("set-cookie") ||
-      headers.HasHeader("www-authenticate") || headers.HasHeader("refresh")) {
-    return false;
-  }
-  std::string type;
-  if (!headers.GetMimeType(&type) || type != "text/html") {
-    return false;
-  }
-  const auto vary = headers.GetNormalizedHeader("vary");
-  if (vary && !base::EqualsCaseInsensitiveASCII(*vary, "accept-encoding")) {
-    return false;
-  }
-
-  const auto cache_control = headers.GetNormalizedHeader("cache-control");
-  if (!cache_control) {
-    return false;
-  }
-  bool is_public = false;
-  int shared_age = 0;
-  bool have_shared_age = false;
-  for (std::string_view part : base::SplitStringPiece(
-           *cache_control, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
-    const size_t equals = part.find('=');
-    const auto name = base::ToLowerASCII(
-        base::TrimWhitespaceASCII(part.substr(0, equals), base::TRIM_ALL));
-    if (name == "private" || name == "no-store" || name == "no-cache") {
-      return false;
-    }
-    if (base::EqualsCaseInsensitiveASCII(part, "public")) {
-      is_public = true;
-    }
-    if (name == "s-maxage") {
-      if (have_shared_age || equals == std::string_view::npos ||
-          !base::StringToInt(part.substr(equals + 1), &shared_age)) {
-        return false;
-      }
-      have_shared_age = true;
-    }
-  }
-  if (!is_public || shared_age <= 0) {
+  if (!HasStaticPublicHtmlResponse(headers)) {
     return false;
   }
 
@@ -129,6 +137,22 @@ bool IsPublicStaticArticleResponse(const GURL& url,
   const auto policy = headers.GetNormalizedHeader("content-security-policy");
   return policy == "default-src 'none'" ||
          policy == "default-src 'none'; style-src 'unsafe-inline'";
+}
+
+bool IsPublicCaptionDocumentResponse(
+    const GURL& url,
+    const net::HttpResponseHeaders& headers,
+    bool anonymous_direct_commit) {
+  if (!anonymous_direct_commit || !url.SchemeIs("https") ||
+      url.has_username() || url.has_password() || url.has_query() ||
+      !HasStaticPublicHtmlResponse(headers)) {
+    return false;
+  }
+  // Permit declarative media and tracks on a public document. An enforced
+  // closed policy excludes scripts, workers, frames and authenticated fetches.
+  const auto policy = headers.GetNormalizedHeader("content-security-policy");
+  return policy == "default-src 'none'; media-src 'self'" ||
+         policy == "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'";
 }
 
 }  // namespace magican::em
