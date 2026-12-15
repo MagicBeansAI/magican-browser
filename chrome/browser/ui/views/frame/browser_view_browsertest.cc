@@ -160,6 +160,13 @@
 #include "ui/views/window/dialog_client_view.h"
 #include "url/url_constants.h"
 
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
+#include "base/numerics/safe_conversions.h"
+#include "ui/display/screen.h"
+#include "ui/gfx/x/connection.h"
+#include "ui/ozone/public/ozone_platform.h"
+#endif
+
 #if defined(USE_AURA)
 #include "ui/aura/client/focus_client.h"
 #include "ui/views/widget/native_widget_aura.h"
@@ -480,10 +487,7 @@ class TestTabModalConfirmDialogDelegate : public TabModalConfirmDialogDelegate {
 };
 }  // namespace
 
-// Verifies don't crash when CloseNow() is invoked with two tabs in a browser.
-// Additionally when one of the tabs is destroyed NotifyNavigationStateChanged()
-// is invoked on the other.
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(BrowserViewTest,
                        BrowserOwnedScrimRefusesExcerptOnVisibleTab) {
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
@@ -513,6 +517,65 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest,
 }
 #endif
 
+#if BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       NoDesktopCoverageProofForVisibleLinuxTab) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> result;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  result.GetCallback());
+  EXPECT_FALSE(result.Take());
+}
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       X11WindowOutsideAuraCannotExposeAnExcerpt) {
+  if (ui::OzonePlatform::GetPlatformNameForTest() != "x11") {
+    GTEST_SKIP() << "requires the X11 browser backend";
+  }
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  auto foreign_connection = x11::Connection::Get()->Clone();
+  ASSERT_TRUE(foreign_connection->Ready());
+
+  // An override-redirect window from an independent connection can cover
+  // the browser without activating or entering Chrome's Aura inventory.
+  const gfx::Rect window_bounds = contents->GetContainerBounds();
+  const float scale = display::Screen::Get()
+                          ->GetDisplayMatching(window_bounds)
+                          .device_scale_factor();
+  const gfx::Rect pixels = gfx::ScaleToEnclosingRect(window_bounds, scale);
+  const auto window = foreign_connection->GenerateId<x11::Window>();
+  ASSERT_FALSE(
+      foreign_connection
+          ->CreateWindow({
+              .depth = foreign_connection->default_root_depth().depth,
+              .wid = window,
+              .parent = foreign_connection->default_root(),
+              .x = base::checked_cast<int16_t>(pixels.CenterPoint().x() - 40),
+              .y = base::checked_cast<int16_t>(pixels.CenterPoint().y() - 40),
+              .width = 80,
+              .height = 80,
+              .background_pixel =
+                  foreign_connection->default_screen().black_pixel,
+              .override_redirect = x11::Bool32(true),
+          })
+          .Sync()
+          .error);
+  ASSERT_FALSE(foreign_connection->MapWindow(window).Sync().error);
+  EXPECT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> result;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  result.GetCallback());
+  EXPECT_FALSE(result.Take());
+}
+#endif
+#endif
+
+// Verifies don't crash when CloseNow() is invoked with two tabs in a browser.
+// Additionally when one of the tabs is destroyed NotifyNavigationStateChanged()
+// is invoked on the other.
 IN_PROC_BROWSER_TEST_F(BrowserViewTest, CloseWithTabs) {
   BrowserWindowInterface* browser2 = CreateBrowserWindow(
       BrowserWindowCreateParams(browser()->GetProfile(),

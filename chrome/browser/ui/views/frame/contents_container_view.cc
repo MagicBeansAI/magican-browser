@@ -155,7 +155,7 @@ class MagicanPageMarksView : public views::View,
 
   ~MagicanPageMarksView() override = default;
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
   bool MayDrawOverPage() const {
     if (target_ || retiring_agent_ || coach_) {
       return true;
@@ -947,7 +947,7 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
   view_bounds_observer_.Observe(contents_view_);
 }
 
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
 std::vector<const views::View*>
 ContentsContainerView::EmptyPageOverlaysForExcerpt() const {
   std::vector<const views::View*> ignored;

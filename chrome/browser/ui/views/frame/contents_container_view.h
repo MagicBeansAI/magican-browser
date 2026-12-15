@@ -131,7 +131,7 @@ class ContentsContainerView : public views::View,
 
   // Returns the contents_view bounds including ntp footer.
   gfx::Rect GetContentsViewBounds() const;
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
   // These two persistent overlay Views cover the page but may prove their
   // own paint is empty. Every other drawn overlay is treated conservatively.
   std::vector<const views::View*> EmptyPageOverlaysForExcerpt() const;

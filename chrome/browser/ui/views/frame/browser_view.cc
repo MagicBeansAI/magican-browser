@@ -503,7 +503,6 @@
 #if defined(USE_AURA)
 #include "chrome/browser/ui/views/theme_profile_key.h"
 #include "ui/aura/client/window_parenting_client.h"
-#include "ui/aura/env.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
 #endif
@@ -1938,7 +1937,7 @@ BrowserView* BrowserView::GetBrowserViewForNativeWindow(
 }
 
 // static
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_MAC)
 namespace {
 
 // Abort if the browser UI submits new paint while the renderer is sampling.
@@ -2183,18 +2182,7 @@ bool BrowserView::HasClearVisiblePageArea(content::WebContents& contents) {
       })) {
     return false;
   }
-#if BUILDFLAG(IS_MAC)
   return HasClearNativePageArea(screen_bounds);
-#else
-  // Aura can place a browser-owned popup in a separate native host.
-  return std::ranges::none_of(
-      aura::Env::GetInstance()->window_tree_hosts(),
-      [&](const aura::WindowTreeHost* host) {
-        const auto* root = host->window();
-        return root != native_view->GetRootWindow() && root->IsVisible() &&
-               root->GetBoundsInScreen().Intersects(screen_bounds);
-      });
-#endif
 }
 #endif
 
