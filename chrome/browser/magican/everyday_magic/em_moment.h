@@ -21,9 +21,13 @@ namespace magican::em {
 // URL and the title. This rollout does not send an excerpt.
 enum class MomentKind {
   kSelect,
+  kEmailSelected,
+  kChatSelected,
   kDwell,
   kArticleDone,
 };
+
+bool IsSelectionMoment(MomentKind kind);
 
 enum class Loudness { kQuiet, kGraded, kBold };
 std::string_view LoudnessName(Loudness loudness);

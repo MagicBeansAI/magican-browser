@@ -34,6 +34,11 @@ bool TextOk(std::string_view text, size_t max_scalars, bool allow_empty) {
 
 }  // namespace
 
+bool IsSelectionMoment(MomentKind kind) {
+  return kind == MomentKind::kSelect || kind == MomentKind::kEmailSelected ||
+         kind == MomentKind::kChatSelected;
+}
+
 std::string_view LoudnessName(Loudness loudness) {
   switch (loudness) {
     case Loudness::kQuiet:
@@ -79,6 +84,8 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   body.Set("title", draft.title);
   switch (draft.kind) {
     case MomentKind::kSelect:
+    case MomentKind::kEmailSelected:
+    case MomentKind::kChatSelected: {
       if (draft.dwell_ms != 0 ||
           !TextOk(draft.selection, kMaxSelectionScalars, false)) {
         return std::nullopt;
@@ -86,12 +93,20 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
       if (ScalarCount(draft.selection).value_or(0) < kMinSelectionScalars) {
         return std::nullopt;
       }
-      body.Set("kind", "select");
+      const bool mail = draft.kind == MomentKind::kEmailSelected;
+      const bool chat = draft.kind == MomentKind::kChatSelected;
+      if ((mail && draft.url != "https://mail.google.com/") ||
+          (chat && draft.url != "https://web.whatsapp.com/") ||
+          ((mail || chat) && !draft.title.empty())) {
+        return std::nullopt;
+      }
+      body.Set("kind", mail ? "email_selected" : chat ? "chat_selected" : "select");
       body.Set("selection", draft.selection);
       if (draft.loudness != Loudness::kGraded) {
         body.Set("loudness", LoudnessName(draft.loudness));
       }
       break;
+    }
     case MomentKind::kDwell:
       if (!draft.selection.empty() || draft.dwell_ms < 40000 ||
           draft.dwell_ms > kMaxDwellMs) {

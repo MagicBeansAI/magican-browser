@@ -153,6 +153,29 @@ TEST(EmDenylistTest, SeedAndBoundary) {
   EXPECT_TRUE(list.Matches(GURL("https://docs.google.com/document/d/1")));
 }
 
+TEST(EmDenylistTest, CorrespondenceIsSelectionOnly) {
+  const Denylist list({}, {});
+  PageFacts page;
+  page.primary = true;
+  page.network_public = true;
+  page.url = GURL("https://mail.google.com/mail/u/0/#inbox");
+  EXPECT_EQ(ExcludePage(page, list), Exclusion::kSensitive);
+  EXPECT_EQ(ExcludePage(page, list, /*allow_correspondence_selection=*/true),
+            Exclusion::kNone);
+  EXPECT_EQ(list.CorrespondenceFor(page.url), CorrespondenceKind::kMail);
+  EXPECT_EQ(list.CorrespondenceFor(GURL("https://web.whatsapp.com/")),
+            CorrespondenceKind::kChat);
+  EXPECT_FALSE(list.CorrespondenceFor(GURL("https://mail.google.com:8443/")));
+  EXPECT_FALSE(list.CorrespondenceFor(GURL("https://login.mail.google.com/")));
+
+  const Denylist denied({}, {"google.com"});
+  EXPECT_EQ(ExcludePage(page, denied, /*allow_correspondence_selection=*/true),
+            Exclusion::kSensitive);
+  page.no_ai = true;
+  EXPECT_EQ(ExcludePage(page, list, /*allow_correspondence_selection=*/true),
+            Exclusion::kNoAi);
+}
+
 TEST(EmDenylistTest, UserAndAdminSuffixes) {
   const Denylist list({"https://bad.com", "has space.com", "nodot",
                        "example.test.", "Example.Test"},

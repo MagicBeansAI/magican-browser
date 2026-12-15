@@ -49,7 +49,9 @@ enum class Exclusion {
 
 // Browser exclusions, in the order the ingress contract lists them.
 // Visibility is not an exclusion: a hidden tab pauses, it does not revoke.
-Exclusion ExcludePage(const PageFacts& facts, const Denylist& denylist);
+Exclusion ExcludePage(const PageFacts& facts,
+                      const Denylist& denylist,
+                      bool allow_correspondence_selection = false);
 
 }  // namespace magican::em
 

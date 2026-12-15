@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_DENYLIST_H_
 #define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_DENYLIST_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,8 @@ namespace magican::em {
 // contains a scheme, a slash, a space or a port is ignored.
 //
 // Checked before a detector is installed and again before a moment is sent.
+enum class CorrespondenceKind { kMail, kChat };
+
 class Denylist {
  public:
   Denylist(std::vector<std::string> user, std::vector<std::string> admin);
@@ -37,6 +40,8 @@ class Denylist {
   ~Denylist();
 
   bool Matches(const GURL& url) const;
+  // A separate selection-only classification. User and admin bans still win.
+  std::optional<CorrespondenceKind> CorrespondenceFor(const GURL& url) const;
 
  private:
   std::vector<std::string> extra_;
