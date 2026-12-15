@@ -96,6 +96,12 @@ static const char kAttentionBadgeKey = 0;
 
   _statusIcon = icon;
 
+  [NSWorkspace.sharedWorkspace.notificationCenter
+      addObserver:self
+         selector:@selector(accessibilityDisplayChanged:)
+             name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+           object:nil];
+
   // Hide the status bar icon when transitioning into fullscreen and show it
   // after leaving fullscreen. This is a workaround for a macOS 26.x-only bug
   // where entering fullscreen with a visible status bar icon can cause an
@@ -129,11 +135,20 @@ static const char kAttentionBadgeKey = 0;
 
 - (void)reset {
   [NSNotificationCenter.defaultCenter removeObserver:self];
+  [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
   _statusIcon = nullptr;
 }
 
 - (void)dealloc {
   [NSNotificationCenter.defaultCenter removeObserver:self];
+  [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+}
+
+- (void)accessibilityDisplayChanged:(NSNotification*)notification {
+  if (_statusIcon) {
+    _statusIcon->ApplyBadgeMotion(
+        NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+  }
 }
 
 - (void)handleClick:(id)sender {
@@ -269,6 +284,9 @@ void StatusIconMac::SetTitle(const std::u16string& title) {
 }
 
 void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool spring) {
+  const bool animate =
+      duration > 0 &&
+      !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
   NSStatusBarButton* button = item().button;
   CALayer* badge = objc_getAssociatedObject(button, &kCompletionBadgeKey);
   if (!visible) {
@@ -279,7 +297,9 @@ void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool sprin
     return;
   }
   if (badge) {
-    if (duration <= 0) [badge removeAllAnimations];
+    if (!animate) {
+      [badge removeAnimationForKey:@"magicanCompletionPop"];
+    }
     return;
   }
   button.wantsLayer = YES;
@@ -295,7 +315,7 @@ void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool sprin
   [button.layer addSublayer:badge];
   objc_setAssociatedObject(button, &kCompletionBadgeKey, badge,
                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  if (duration > 0) {
+  if (animate) {
     CABasicAnimation* pop = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
     pop.fromValue = @0;
     pop.toValue = @1;
@@ -311,6 +331,7 @@ void StatusIconMac::SetCompletionBadge(bool visible, double duration, bool sprin
 // its animation when a count is refreshed; clearing both or switching to
 // Still retires the pulse immediately.
 void StatusIconMac::SetAttentionBadge(bool visible, bool animated) {
+  attention_animation_requested_ = visible && animated;
   NSStatusBarButton* button = item().button;
   CALayer* badge = objc_getAssociatedObject(button, &kAttentionBadgeKey);
   if (!visible) {
@@ -338,11 +359,30 @@ void StatusIconMac::SetAttentionBadge(bool visible, bool animated) {
     objc_setAssociatedObject(button, &kAttentionBadgeKey, badge,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
-  if (!animated) {
+  ApplyBadgeMotion(
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion);
+}
+
+void StatusIconMac::ApplyBadgeMotion(bool reduced_motion) {
+  if (!item_) {
+    return;
+  }
+  NSStatusBarButton* button = item_.button;
+  if (reduced_motion) {
+    CALayer* completion = objc_getAssociatedObject(button, &kCompletionBadgeKey);
+    [completion removeAnimationForKey:@"magicanCompletionPop"];
+  }
+  CALayer* badge = objc_getAssociatedObject(button, &kAttentionBadgeKey);
+  if (!badge) {
+    return;
+  }
+  if (reduced_motion || !attention_animation_requested_) {
     [badge removeAllAnimations];
     return;
   }
-  if ([badge animationForKey:@"magicanAttentionSlow"]) return;
+  if ([badge animationForKey:@"magicanAttentionSlow"]) {
+    return;
+  }
   CABasicAnimation* pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
   pulse.fromValue = @1;
   pulse.toValue = @0.45;
