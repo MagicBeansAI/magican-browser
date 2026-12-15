@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <map>
 #include <memory>
@@ -16,6 +17,7 @@
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
@@ -28,6 +30,7 @@
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/scoped_observation.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
@@ -715,6 +718,33 @@ class FloorConversationSourceObserver : public content::WebContentsObserver {
   const base::RepeatingClosure cancel_;
 };
 
+class ComposerDocument;
+
+content::RenderFrameHost* FindOriginalLessonFrame(std::string_view stage_id,
+                                                  std::string_view lesson_id,
+                                                  std::string_view tab_revision,
+                                                  std::string_view scope_key);
+
+base::flat_set<ComposerDocument*>& LiveTutorCoachDocuments() {
+  // All accesses are on the browser UI sequence. StopTutorPageCoach removes
+  // the entry before clearing the coach, including at document destruction.
+  static base::NoDestructor<base::flat_set<ComposerDocument*>> documents;
+  return *documents;
+}
+
+std::string TeachStageScopeKey(const FeedAuthority& authority) {
+  constexpr char kDomain[] = "magican-teach-stage-v1";
+  const auto size = base::U64ToBigEndian(authority.principal.size());
+  crypto::hash::Hasher hash(crypto::hash::kSha256);
+  hash.Update(std::string_view(kDomain, sizeof(kDomain)));
+  hash.Update(size);
+  hash.Update(authority.principal);
+  hash.Update(authority.workspace);
+  std::array<uint8_t, crypto::hash::kSha256Size> digest;
+  hash.Finish(digest);
+  return base::HexEncodeLower(digest);
+}
+
 class ComposerDocument final
     : public content::DocumentService<mojom::ComposerHost>,
       public content::WebContentsObserver,
@@ -726,6 +756,12 @@ class ComposerDocument final
   ComposerDocument(content::RenderFrameHost& frame,
                    mojo::PendingReceiver<mojom::ComposerHost> receiver,
                    base::SelfDeletingPassKey key);
+
+  content::RenderFrameHost* MatchOriginalLessonFrame(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key);
 
  private:
   ~ComposerDocument() override;
@@ -2308,9 +2344,14 @@ void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
     tutor_page_coach_authority_ = std::move(authority);
     tutor_page_coach_document_ =
         source->GetPrimaryMainFrame()->GetWeakDocumentPtr();
+    LiveTutorCoachDocuments().insert(this);
     tutor_page_coach_sampler_.Start(FROM_HERE, base::Milliseconds(750), this,
                                     &ComposerDocument::SampleTutorPageCoach);
     SampleTutorPageCoach();
+  }
+  if (auto* host = automation::GetBrowserAutomationHost()) {
+    host->SetOriginalLessonFrameLookup(
+        base::BindRepeating(&FindOriginalLessonFrame));
   }
   // The scoped store normally refreshes within five seconds. Lost status
   // delivery or a suspended host never leaves a coach painted indefinitely.
@@ -2463,6 +2504,43 @@ content::WebContents* ComposerDocument::TutorPageCoachSource(
                                                                 : nullptr;
 }
 
+content::RenderFrameHost* ComposerDocument::MatchOriginalLessonFrame(
+    std::string_view stage_id,
+    std::string_view lesson_id,
+    std::string_view tab_revision,
+    std::string_view scope_key) {
+  auto* source = TutorPageCoachSource(/*require_window_authority=*/true);
+  if (!source || !tutor_page_coach_->authored_action ||
+      !tutor_page_coach_->presentation_generation ||
+      !tutor_page_coach_->lesson_revision ||
+      tutor_page_coach_->step.stage_id != stage_id ||
+      tutor_page_coach_->step.lesson_id != lesson_id ||
+      tutor_page_coach_->step.tab_revision != tab_revision ||
+      TeachStageScopeKey(*tutor_page_coach_authority_) != scope_key) {
+    return nullptr;
+  }
+  return source->GetPrimaryMainFrame();
+}
+
+content::RenderFrameHost* FindOriginalLessonFrame(std::string_view stage_id,
+                                                  std::string_view lesson_id,
+                                                  std::string_view tab_revision,
+                                                  std::string_view scope_key) {
+  content::RenderFrameHost* match = nullptr;
+  for (auto* document : LiveTutorCoachDocuments()) {
+    auto* frame = document->MatchOriginalLessonFrame(stage_id, lesson_id,
+                                                     tab_revision, scope_key);
+    if (!frame) {
+      continue;
+    }
+    if (match) {
+      return nullptr;
+    }
+    match = frame;
+  }
+  return match;
+}
+
 void ComposerDocument::SampleTutorPageCoach() {
   auto* source = TutorPageCoachSource();
   if (!source) {
@@ -2548,6 +2626,7 @@ void ComposerDocument::ClearTutorPageCoachMark() {
 }
 
 void ComposerDocument::StopTutorPageCoach() {
+  LiveTutorCoachDocuments().erase(this);
   ++tutor_page_coach_generation_;
   tutor_page_coach_expiry_.Stop();
   tutor_page_coach_sampler_.Stop();

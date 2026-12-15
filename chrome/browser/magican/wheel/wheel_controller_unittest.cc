@@ -781,6 +781,10 @@ TEST_F(WheelControllerTest, OriginalLessonStopsIfTheBoundDocumentRetires) {
   controller_.TabAvailable(kOtherTab);
   ASSERT_TRUE(registry_.Bind(kLane, kTab));
   Push("execution", LaneRunStatus::kRunning);
+  EXPECT_EQ(std::optional<std::string>("execution"),
+            controller_.ReadOriginalLessonExecution(kTab, kLane));
+  EXPECT_FALSE(Read(kTab).tutor);
+  EXPECT_FALSE(controller_.ReadOriginalLessonExecution(kOtherTab, kLane));
   EXPECT_FALSE(controller_.BindOriginalLessonExecution(
       LessonTapeScope{kTab, "foreign", "lesson", "rev-1"}, kLane));
   auto first = controller_.BindOriginalLessonExecution(
@@ -798,6 +802,7 @@ TEST_F(WheelControllerTest, OriginalLessonStopsIfTheBoundDocumentRetires) {
   EXPECT_TRUE(Read(kTab).tutor);
   ASSERT_TRUE(registry_.Own(kLane, kOtherTab));
   EXPECT_FALSE(Read(kTab).tutor);
+  EXPECT_FALSE(controller_.ReadOriginalLessonExecution(kTab, kLane));
   EXPECT_FALSE(controller_.BindOriginalLessonExecution(
       LessonTapeScope{kTab, "execution", "lesson", "rev-2"}, kLane));
 }

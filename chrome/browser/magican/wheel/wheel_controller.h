@@ -123,6 +123,9 @@ class WheelController final : public WheelStateProvider,
   base::ScopedClosureRunner BindOriginalLessonExecution(
       LessonTapeScope scope,
       const std::string& lane);
+  std::optional<std::string> ReadOriginalLessonExecution(
+      automation::TabKey tab,
+      const std::string& lane) const;
   std::optional<std::string> LaneForExecution(
       std::string_view execution_id) const;
   void SetLessonClickCallback(LessonClickCallback callback);
@@ -222,6 +225,9 @@ class WheelController final : public WheelStateProvider,
   void NotifyUpdates();
   void UpdateLessonTapeScope(std::optional<LessonTapeScope> scope);
   void ClearLessonTapeScope();
+  bool HasOriginalLessonAuthority(automation::TabKey tab,
+                                  const std::string& lane,
+                                  std::string_view execution_id) const;
   void EndOriginalLessonExecution(base::UnguessableToken token);
 
   const raw_ref<automation::LaneRegistry> registry_;

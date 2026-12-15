@@ -476,17 +476,37 @@ void WheelController::SetLessonTapeScope(
   }
 }
 
+bool WheelController::HasOriginalLessonAuthority(
+    TabKey tab,
+    const std::string& lane,
+    std::string_view execution_id) const {
+  const auto run = runs_.find(lane);
+  return registry_->RunIsOpen(lane) && registry_->BoundTab(lane) == tab &&
+         registry_->IsOwned(lane, tab) &&
+         registry_->OwnedTabs(lane).size() == 1 && run != runs_.end() &&
+         !run->second.terminal && run->second.execution_id == execution_id &&
+         TapeCaptureRevision(tab, execution_id).has_value();
+}
+
+std::optional<std::string> WheelController::ReadOriginalLessonExecution(
+    TabKey tab,
+    const std::string& lane) const {
+  const auto run = runs_.find(lane);
+  if (lesson_scope_ || run == runs_.end() || run->second.terminal ||
+      run->second.execution_id.empty() ||
+      !HasOriginalLessonAuthority(tab, lane, run->second.execution_id)) {
+    return std::nullopt;
+  }
+  return run->second.execution_id;
+}
+
 base::ScopedClosureRunner WheelController::BindOriginalLessonExecution(
     LessonTapeScope scope,
     const std::string& lane) {
   const TabKey tab = scope.tab;
   const std::string execution_id = scope.execution_id;
   const auto current = [&] {
-    const auto run = runs_.find(lane);
-    return registry_->RunIsOpen(lane) && registry_->BoundTab(lane) == tab &&
-           registry_->OwnedTabs(lane).size() == 1 && run != runs_.end() &&
-           run->second.execution_id == execution_id &&
-           TapeCaptureRevision(tab, execution_id).has_value();
+    return HasOriginalLessonAuthority(tab, lane, execution_id);
   };
   if (lesson_scope_ || scope.lesson_id.empty() || scope.tab_revision.empty() ||
       !current()) {
