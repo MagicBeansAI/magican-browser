@@ -50,6 +50,13 @@ class LinuxWorkspaceWindowSession {
       std::string path,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
+  // The Composer supplies the run it resolved from its selected tab.
+  // This endpoint uses the window child only and cannot broker other v3 URLs.
+  static bool ReadTapePanel(
+      const BrowserWindowInterface& window,
+      std::string_view execution,
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
+
   // The caller pins the activating Personal Settings document. The browser
   // checks the selected row against the parent engine before profiling it.
   static void OpenDedicatedWindow(

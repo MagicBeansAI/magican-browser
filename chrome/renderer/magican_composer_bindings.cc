@@ -35,7 +35,7 @@ namespace magican {
 namespace {
 
 constexpr char kInstall[] = R"js(
-  (invoke, panel, verifiedStudio) => {
+  (invoke, panel, verifiedStudio, linux) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', { value: root });
@@ -181,6 +181,12 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('readTapeExecution', String(tabRevision), resolve));
         },
+        ...(linux ? {
+          readLinuxWorkspaceTape(tabRevision) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
+          },
+        } : {}),
         reportDisplayedRun(tabRevision, runId) {
           if (typeof tabRevision === 'string' && tabRevision.length <= 64 &&
               typeof runId === 'string' && runId.length <= 128) {
@@ -550,10 +556,11 @@ void ComposerBindings::Install(bool admitted, bool panel) {
   }
   v8::Local<v8::Value> args[] = {
       native, v8::Boolean::New(isolate, panel),
-      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC))};
+      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC)),
+      v8::Boolean::New(isolate, BUILDFLAG(IS_LINUX))};
   v8::Local<v8::Value> result;
   installed_ = factory.As<v8::Function>()
-                   ->Call(context, v8::Undefined(isolate), 3, args)
+                   ->Call(context, v8::Undefined(isolate), 4, args)
                    .ToLocal(&result) &&
                result->IsTrue();
 }
@@ -752,11 +759,24 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
       host_->ReadTapeExecution(
-          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                        base::BindOnce(&ComposerBindings::ResolveString,
-                                       weak_factory_.GetWeakPtr(),
-                                       v8::Global<v8::Function>(isolate, callback)),
-                        std::string()));
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "readLinuxWorkspaceTape") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadLinuxWorkspaceTape(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
     }
   } else if (method == "reportDisplayedRun") {
     std::string revision;
