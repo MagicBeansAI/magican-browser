@@ -82,8 +82,11 @@ constexpr char kCreateBridge[] = R"js(
     });
     const confirmWorkspaceSpend = approval =>
       invoke('confirmWorkspaceSpend', {approval});
+    const openLinuxWorkspaceWindow = request =>
+      invoke('openLinuxWorkspaceWindow', request).then(reply => reply.ok === true);
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (linuxPackage) host.openLinuxWorkspaceWindow = openLinuxWorkspaceWindow;
       if (workspaceCandidate) host.confirmWorkspaceSpend = confirmWorkspaceSpend;
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
       if (hasVoiceInventory) {
@@ -111,6 +114,7 @@ constexpr char kCreateBridge[] = R"js(
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuForgetMac: request => invoke('workspaceMenuForgetMac', request),
         workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
@@ -131,7 +135,7 @@ constexpr char kCreateBridge[] = R"js(
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
       if (linuxPackage) return Object.freeze({
-        vibeTerminalFocus,
+        vibeTerminalFocus, readVibeDevPreviewFrame,
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceFetch: request => invoke('workspaceFetch', request),
       });
@@ -150,7 +154,10 @@ constexpr char kCreateBridge[] = R"js(
         host.whisperModel = whisperModel;
       }
       if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
-      if (linuxPackage) host.workspaceFetch = request => invoke('workspaceFetch', request);
+      if (linuxPackage) {
+        host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.openLinuxWorkspaceWindow = openLinuxWorkspaceWindow;
+      }
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;

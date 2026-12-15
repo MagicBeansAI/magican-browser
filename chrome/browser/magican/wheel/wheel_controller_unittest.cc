@@ -11,6 +11,8 @@
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/test/test_renderer_host.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -574,6 +576,82 @@ TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
   controller_.TakeWheelOnUserInput(kTab);
   EXPECT_EQ(Read(kTab).driver, WheelDriver::kPeer);
   EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
+}
+
+using WheelPeerDocumentTest = content::RenderViewHostTestHarness;
+
+TEST_F(WheelPeerDocumentTest, PendingSignInPeerReleasesOnlyTheOriginalTab) {
+  automation::LaneRegistry registry;
+  std::string release_id;
+  std::vector<ExecutionControlAction> control_requests;
+  WheelController controller(
+      registry,
+      base::BindLambdaForTesting([&](std::string_view, std::string_view,
+                                     ExecutionControlAction action,
+                                     std::string_view) {
+        control_requests.push_back(action);
+        return true;
+      }),
+      base::BindRepeating([](std::string_view target) -> std::optional<TabKey> {
+        return target == "exact" ? std::optional<TabKey>(kTab) : std::nullopt;
+      }),
+      base::BindLambdaForTesting(
+          [&](std::string_view id, const automation::PeerGrant&) {
+            release_id = id;
+            return true;
+          }));
+  registry.GrantLane(kLane);
+  for (TabKey tab : {kTab, kOtherTab}) {
+    controller.TabAvailable(tab);
+    ASSERT_TRUE(registry.Own(kLane, tab));
+  }
+  std::vector<WheelSnapshot> original;
+  std::vector<WheelSnapshot> sibling;
+  auto watch_original = controller.WatchWheel(kTab, Record(original));
+  auto watch_sibling = controller.WatchWheel(kOtherTab, Record(sibling));
+
+  LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "execution";
+  status.status = LaneRunStatus::kWaitingUser;
+  status.input_type = "browser_handoff";
+  status.handoff_target_id = "exact";
+  status.peer = "Paired Mac";
+  const automation::PeerGrant grant{.workspace_id = "default",
+                                    .tab_id = kTab,
+                                    .lane = kLane,
+                                    .execution_id = "execution",
+                                    .generation = "original"};
+  status.peer_grant = grant;
+  registry.observers().SetStatus(status);
+  EXPECT_EQ(original.back().driver, WheelDriver::kPeer);
+  EXPECT_TRUE(original.back().peer_release_available);
+  EXPECT_EQ(sibling.back().driver, WheelDriver::kMagican);
+  EXPECT_FALSE(sibling.back().peer_release_available);
+
+  ASSERT_TRUE(controller.RequestPeerTakeover(kTab, kLane, "execution",
+                                             main_rfh()->GetWeakDocumentPtr()));
+  ASSERT_FALSE(release_id.empty());
+  EXPECT_EQ(original.back().peer_takeover_state, PeerTakeoverState::kPending);
+  EXPECT_EQ(sibling.back().peer_takeover_state, PeerTakeoverState::kNone);
+  EXPECT_FALSE(
+      controller.OnPeerGrantReleaseAcknowledged("wrong", grant, "released"));
+  auto wrong_grant = grant;
+  wrong_grant.generation = "other";
+  EXPECT_FALSE(controller.OnPeerGrantReleaseAcknowledged(
+      release_id, wrong_grant, "released"));
+  EXPECT_EQ(original.back().driver, WheelDriver::kPeer);
+
+  EXPECT_TRUE(
+      controller.OnPeerGrantReleaseAcknowledged(release_id, grant, "released"));
+  EXPECT_EQ(original.back().driver, WheelDriver::kYou);
+  EXPECT_TRUE(controller.HasUserHold(kTab));
+  EXPECT_FALSE(controller.HasUserHold(kOtherTab));
+  EXPECT_TRUE(controller.IsSignInHandoffTab(kTab));
+  EXPECT_FALSE(controller.CanRequestResume(kTab, kLane, "execution"));
+  EXPECT_TRUE(control_requests.empty());
+  registry.observers().SetStatus(status);
+  EXPECT_EQ(original.back().driver, WheelDriver::kYou);
 }
 
 TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {

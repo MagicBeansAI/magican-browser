@@ -22,6 +22,15 @@ namespace magican::wheel {
 // peer origin (contract v1 §4.5) names it, and its hue is kDriverPeer coral.
 enum class WheelDriver { kYou, kMagican, kNeedsYou, kPeer };
 
+enum class PeerTakeoverState {
+  kNone,
+  kPending,
+  kUncertain,
+  kRefused,
+  kDisconnected,
+  kStale,
+};
+
 // The hue a surface shows during a handoff (design-language.html, "Wheel
 // who · control · premium"): the running handover's incoming driver once
 // its raw progress passes halfway, else the hue the surface showed before
@@ -74,6 +83,8 @@ struct WheelSnapshot {
   // every other driver. The chip paints the name in place of the static Peer
   // label so the owner sees who drives, not an icon alone.
   std::string peer_name;
+  bool peer_release_available = false;
+  PeerTakeoverState peer_takeover_state = PeerTakeoverState::kNone;
 
   bool operator==(const WheelSnapshot&) const = default;
 };

@@ -30,7 +30,6 @@
 #include "chrome/browser/ui/views/chrome_layout_provider.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/themed_background.h"
-#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_animation_content_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_resize_area.h"
 #include "chrome/common/pref_names.h"
@@ -565,11 +564,8 @@ bool SidePanel::DropsRetiredMagicanHostColumn() const {
     return false;
   }
   auto* side_panel_ui = SidePanelUI::From(browser_view_->browser());
-  const bool magican_host =
-      side_panel_ui &&
-      side_panel_ui->GetCurrentEntryId() == SidePanelEntryId::kMagican;
-  return MagicanSidePanelCoordinator::RetiredHostDropsColumn(
-      MagicanSidePanelCoordinator::UsesFloorChat(), magican_host);
+  return side_panel_ui &&
+         side_panel_ui->GetCurrentEntryId() == SidePanelEntryId::kMagican;
 }
 
 bool SidePanel::HasVisibleLayoutColumn() const {

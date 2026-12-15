@@ -246,6 +246,7 @@
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
@@ -6791,6 +6792,10 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
   if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
     toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
   }
+#elif BUILDFLAG(IS_LINUX)
+  if (active) {
+    magican::theme::RefreshLinuxPrincipalLook(*browser_);
+  }
 #endif
   if (!active && left_loom_input_) {
     left_loom_input_->Dismiss(/*restore_focus=*/false);
@@ -7671,6 +7676,8 @@ void BrowserView::AddedToWidget() {
   if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
     magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
   }
+#elif BUILDFLAG(IS_LINUX)
+  magican::theme::RefreshLinuxPrincipalLook(*browser_);
 #endif
 
   auto* browser_elements =
@@ -7899,6 +7906,10 @@ void BrowserView::AddedToWidget() {
                              return;
                            }
                            view->GetFrameView()->InvalidateLayout();
+                           if (view->browser_->IsActive()) {
+                             magican::theme::RefreshLinuxPrincipalLook(
+                                 *view->browser_);
+                           }
                            const auto owner = view->browser_->GetWeakPtr();
                            auto* strip = owner->GetTabStripModel();
                            std::vector<base::WeakPtr<content::WebContents>> tabs;
@@ -8181,9 +8192,6 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       }
     } else {
       auto* coordinator = MagicanSidePanelCoordinator::From(browser_);
-      if (coordinator && coordinator->CloseLoom()) {
-        return true;
-      }
       if (ShouldUseLoomFallback(FocusLeftLoom()) &&
           (!coordinator || !coordinator->FocusLoom())) {
         magican::DoorsHost::Show(browser_);

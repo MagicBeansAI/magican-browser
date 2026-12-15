@@ -80,6 +80,7 @@ class FeedFirstBindings final : public content::RenderFrameObserver,
   void FocusAddressBar(gin::Arguments* arguments);
   void FocusComposerBar(gin::Arguments* arguments);
   void OpenFloorDraft(gin::Arguments* arguments);
+  void OpenFloorLinkDraft(gin::Arguments* arguments);
   void FocusRunBar(gin::Arguments* arguments);
   void BrowseWelcomeTab(gin::Arguments* arguments);
   void ReturnToWelcomeStage(gin::Arguments* arguments);

@@ -274,8 +274,12 @@ void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
                                     std::string_view workspace);
 
 enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
+using ConfirmMacPaymentReview =
+    base::FunctionRef<bool(const std::string& amount,
+                           const std::string& payee)>;
 
-// Uses the exact verified Personal profile grant for a live checkout only.
+// Uses the exact verified Personal profile grant. Non-checkout payments
+// require the browser-owned amount/payee review.
 // Blocking; the engine peer is authenticated before receiving the bearer.
 MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     const CustodyOwner& owner,
@@ -284,7 +288,8 @@ MacSpendOutcome ConfirmPersonalSpendWithTouchId(
     const BearerTag& tag,
     uint64_t route_revision,
     std::string_view approval_id,
-    base::FunctionRef<bool()> document_current);
+    base::FunctionRef<bool()> document_current,
+    ConfirmMacPaymentReview confirm_review);
 
 class WorkspaceWindowSession
     : public base::RefCountedThreadSafe<WorkspaceWindowSession> {
@@ -307,7 +312,8 @@ class WorkspaceWindowSession
   // document. Only the signed local engine sends the terms and challenge.
   MacSpendOutcome ConfirmSpendWithTouchId(
       std::string_view approval_id,
-      base::FunctionRef<bool()> document_current) const;
+      base::FunctionRef<bool()> document_current,
+      ConfirmMacPaymentReview confirm_review) const;
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceWindowSession>;
@@ -324,6 +330,7 @@ class WorkspaceWindowSession
 struct PrincipalThemePreference {
   std::string theme;
   bool saved;
+  std::optional<std::string> look;
 };
 
 // Blocking, on the profile's native custody sequence. Only the verified
@@ -367,6 +374,27 @@ base::ListValue ProjectCircleEngineRows(const base::ListValue& machines);
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session);
+
+struct CircleForgetTarget {
+  std::string device_id;
+  std::string generation;
+  std::string label;
+  std::optional<double> last_seen_ms;
+};
+
+std::optional<CircleForgetTarget> ReadCircleForgetTarget(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    std::string_view device_id,
+    std::string_view generation);
+
+enum class CircleForgetResult { kForgotten, kChanged, kUnconfirmed };
+CircleForgetResult ForgetCircleDevice(
+    const WorkspaceRoster& roster,
+    scoped_refptr<WorkspaceWindowSession> session,
+    const CircleForgetTarget& target,
+    const CustodyLiveness& document_live,
+    base::TimeTicks deadline);
 
 // Ask the current engine to exchange a pending Circle request for its fixed
 // viewer.

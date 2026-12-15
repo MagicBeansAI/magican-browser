@@ -230,6 +230,8 @@ void WheelStripPresenter::Refresh() {
     const WheelSnapshot snapshot = ReadWheelState(key);
     input.driver = snapshot.driver;
     input.peer_name = snapshot.peer_name;
+    input.peer_release_available = snapshot.peer_release_available;
+    input.peer_takeover_state = snapshot.peer_takeover_state;
     input.tutor = snapshot.tutor;
     input.resume_pending = snapshot.resume_pending;
     if (automation::BrowserAutomationHost* host =
@@ -263,7 +265,9 @@ void WheelStripPresenter::Refresh() {
                 !contents->GetController().GetPendingEntry() && profile &&
                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
                 target_->submission_request_id->size() <= 512;
-          } else if (snapshot.driver == WheelDriver::kNeedsYou) {
+          } else if (snapshot.driver == WheelDriver::kNeedsYou ||
+                     (snapshot.driver == WheelDriver::kYou &&
+                      input.sign_in_handoff)) {
             target_->pending_item_id =
                 automation::LaneObservers::ShownPendingItem(status);
             input.runs_item_available =
@@ -369,9 +373,22 @@ void WheelStripPresenter::OnStripCall(WheelStripCall requested) {
   WheelController* controller = host->wheel_controller();
   if (requested == WheelStripCall::kTakeOver) {
     const auto key = clicked_target->tab;
-    controller->TakeWheelOnUserInput(key);
-    if (controller->HasUserHold(key)) {
-      host->HandOffPresentationTab(key);
+    const WheelSnapshot current = ReadWheelState(key);
+    if (current.driver == WheelDriver::kPeer) {
+      auto* active_tab = browser_->GetActiveTabInterface();
+      auto* frame = active_tab && active_tab->GetContents()
+                        ? active_tab->GetContents()->GetPrimaryMainFrame()
+                        : nullptr;
+      if (tab_key_ == key && frame && frame->IsActive()) {
+        controller->RequestPeerTakeover(key, clicked_target->lane,
+                                        clicked_target->execution_id,
+                                        frame->GetWeakDocumentPtr());
+      }
+    } else {
+      controller->TakeWheelOnUserInput(key);
+      if (controller->HasUserHold(key)) {
+        host->HandOffPresentationTab(key);
+      }
     }
   } else if (requested == WheelStripCall::kResume) {
     host->RequestExecutionControl(clicked_target->lane,

@@ -854,26 +854,32 @@ class ServerSettingsDocument final
     }
 #endif
 #if BUILDFLAG(IS_LINUX)
+    if (command == "openLinuxWorkspaceWindow") {
+      OpenLinuxWorkspaceWindow(*args, std::move(finish));
+      return;
+    }
     if (command == "workspaceIdentity" && args->empty()) {
       std::move(finish).Run(LinuxWorkspaceIdentity(render_frame_host()));
       return;
     }
-    if (GetDocumentSurface(render_frame_host()) == SettingsSurface::kWorkspace) {
+    const auto linux_surface = GetDocumentSurface(render_frame_host());
+    if (command == "readVibeDevPreviewFrame" &&
+        (linux_surface == SettingsSurface::kWorkspace ||
+         linux_surface == SettingsSurface::kVibeDevTerminal)) {
+      const auto* project = args->FindString("project");
+      if (!project || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
+        return;
+      }
+      composer::ReadLinuxStudioPreview(render_frame_host(), *project,
+                                       std::move(finish));
+      return;
+    }
+    if (linux_surface == SettingsSurface::kWorkspace) {
       ReadLinuxWorkspace(command, *args, std::move(finish));
       return;
     }
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kVibeDevTerminal) {
-      if (command == "readVibeDevPreviewFrame") {
-        const auto* project = args->FindString("project");
-        if (!project || args->size() != 1) {
-          std::move(finish).Run(base::DictValue().Set("ok", false));
-          return;
-        }
-        composer::ReadLinuxStudioPreview(render_frame_host(), *project,
-                                         std::move(finish));
-        return;
-      }
+    if (linux_surface == SettingsSurface::kVibeDevTerminal) {
       const auto focused = args->FindBool("focused");
       const bool accepted = command == "vibeTerminalFocus" &&
                             args->size() == 1 && focused.has_value() &&
@@ -914,6 +920,48 @@ class ServerSettingsDocument final
   }
 
 #if BUILDFLAG(IS_LINUX)
+  void OpenLinuxWorkspaceWindow(const base::DictValue& args,
+                                SettingsReply reply) {
+    auto& frame = render_frame_host();
+    auto* source = LinuxPackagedTabWindow(frame);
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    const auto& address = frame.GetLastCommittedURL();
+    const auto* workspace = args.FindString("workspace");
+    const auto* sign_in_set = args.FindString("signInSet");
+    const auto* generation = args.FindString("generation");
+    if (!source || !source->IsActive() || !contents ||
+        !source->GetTabStripModel() ||
+        source->GetTabStripModel()->GetActiveWebContents() != contents ||
+        address.path() != "/settings" || args.size() != 3 || !workspace ||
+        !sign_in_set || !generation ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/false));
+      return;
+    }
+    startup::LinuxWorkspaceWindowSession::OpenDedicatedWindow(
+        *source, *workspace, *sign_in_set, *generation,
+        base::BindRepeating(
+            [](content::WeakDocumentPtr document,
+               base::WeakPtr<BrowserWindowInterface> source,
+               const GURL& address) {
+              auto* frame = document.AsRenderFrameHostIfValid();
+              if (!source || !frame ||
+                  frame->GetLastCommittedURL() != address ||
+                  LinuxPackagedTabWindow(*frame) != source.get() ||
+                  !source->GetTabStripModel()) {
+                return false;
+              }
+              return source->GetTabStripModel()->GetActiveWebContents() ==
+                     content::WebContents::FromRenderFrameHost(frame);
+            },
+            frame.GetWeakDocumentPtr(), source->GetWeakPtr(), address),
+        base::BindOnce(
+            [](SettingsReply reply, bool opened) {
+              std::move(reply).Run(base::DictValue().Set("ok", opened));
+            },
+            std::move(reply)));
+  }
+
   void ReadLinuxWorkspace(const std::string& command,
                           const base::DictValue& args,
                           SettingsReply reply) {

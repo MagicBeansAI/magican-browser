@@ -55,12 +55,11 @@ void SidePanelUIBase::Show(SidePanelEntry::Id entry_id,
 void SidePanelUIBase::Show(SidePanelEntry::Key entry_key,
                            std::optional<SidePanelOpenTrigger> open_trigger,
                            bool suppress_animations) {
-  std::optional<UniqueKey> unique_key = GetUniqueKeyForKey(entry_key);
-  // The Magican right-panel entry is retired on floor hosts. A stale keyed
-  // Show for it fails closed like Toggle instead of tripping the CHECK below.
-  if (!unique_key.has_value() && entry_key.id() == SidePanelEntryId::kMagican) {
+  // Older callers can still hold the retired Magican entry id.
+  if (entry_key.id() == SidePanelEntryId::kMagican) {
     return;
   }
+  std::optional<UniqueKey> unique_key = GetUniqueKeyForKey(entry_key);
   CHECK(unique_key.has_value());
   Show(unique_key.value(), open_trigger, suppress_animations);
 }

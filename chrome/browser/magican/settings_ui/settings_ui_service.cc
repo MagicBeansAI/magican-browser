@@ -25,10 +25,10 @@
 #include "base/files/file.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
-#include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
@@ -38,6 +38,8 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -111,12 +113,13 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
-#include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -139,18 +142,20 @@
 #include "content/public/common/url_constants.h"
 #include "crypto/secure_hash.h"
 #include "crypto/sha2.h"
+#include "extensions/buildflags/buildflags.h"
 #include "net/base/url_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
 #include "ui/base/base_window.h"
+#include "ui/base/models/dialog_model.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
-
-#include "extensions/buildflags/buildflags.h"
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/sync/extension_sync_service.h"
 #include "components/crx_file/id_util.h"
@@ -3643,11 +3648,24 @@ class SpendSourceTab : public content::WebContentsObserver,
         &g_browser_process->profile_manager()->GetProfileAttributesStorage());
   }
 
+  base::WeakPtr<SpendSourceTab> GetWeakPtr() {
+    return weak_factory_.GetWeakPtr();
+  }
+
+  void SetReviewWidget(base::WeakPtr<views::Widget> widget) {
+    review_widget_ = std::move(widget);
+  }
+
   const scoped_refptr<startup::CustodyLiveness> live =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
 
  private:
-  void Retire() { live->data.store(false); }
+  void Retire() {
+    live->data.store(false);
+    if (review_widget_ && !review_widget_->IsClosed()) {
+      review_widget_->Close();
+    }
+  }
 
   void DidStartNavigation(content::NavigationHandle* navigation) override {
     if (navigation->IsInPrimaryMainFrame()) {
@@ -3688,7 +3706,74 @@ class SpendSourceTab : public content::WebContentsObserver,
   base::ScopedObservation<ProfileAttributesStorage,
                           ProfileAttributesStorage::Observer>
       attributes_{this};
+  base::WeakPtr<views::Widget> review_widget_;
+  base::WeakPtrFactory<SpendSourceTab> weak_factory_{this};
 };
+
+struct SpendReviewAnswer {
+  base::WaitableEvent done;
+  bool accepted = false;
+};
+
+void ShowMacPaymentReview(
+    base::WeakPtr<SpendSourceTab> source,
+    base::WeakPtr<BrowserWindowInterface> window,
+    scoped_refptr<base::RefCountedData<SpendReviewAnswer>> answer,
+    base::TimeTicks deadline,
+    std::string amount,
+    std::string payee) {
+  if (!source || !source->live->data.load() || !window || !window->IsActive() ||
+      window->IsDeleteScheduled() || base::TimeTicks::Now() >= deadline) {
+    answer->data.done.Signal();
+    return;
+  }
+  auto dialog =
+      ui::DialogModel::Builder()
+          .SetTitle(u"Confirm this payment")
+          .AddParagraph(
+              ui::DialogModelLabel(u"Amount  " + base::UTF8ToUTF16(amount)))
+          .AddParagraph(
+              ui::DialogModelLabel(u"Payee  " + base::UTF8ToUTF16(payee)))
+          .AddParagraph(ui::DialogModelLabel(
+              u"Use Touch ID or your Mac password to authorize this payment."))
+          .AddOkButton(
+              base::BindOnce(
+                  [](base::WeakPtr<SpendSourceTab> source,
+                     scoped_refptr<base::RefCountedData<SpendReviewAnswer>>
+                         answer,
+                     base::TimeTicks deadline) {
+                    answer->data.accepted = source &&
+                                            source->live->data.load() &&
+                                            base::TimeTicks::Now() < deadline;
+                  },
+                  source, answer, deadline),
+              ui::DialogModel::Button::Params().SetLabel(u"Continue"))
+          .AddCancelButton(base::DoNothing())
+          .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+          .SetEnableInputProtection(true)
+          .SetDialogDestroyingCallback(base::BindOnce(
+              [](scoped_refptr<base::RefCountedData<SpendReviewAnswer>>
+                     answer) { answer->data.done.Signal(); },
+              answer))
+          .Build();
+  auto* widget = chrome::ShowBrowserModal(window.get(), std::move(dialog));
+  if (widget && source && source->live->data.load()) {
+    auto weak_widget = widget->GetWeakPtr();
+    source->SetReviewWidget(weak_widget);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<views::Widget> widget) {
+              if (widget && !widget->IsClosed()) {
+                widget->Close();
+              }
+            },
+            std::move(weak_widget)),
+        std::max(deadline - base::TimeTicks::Now(), base::TimeDelta()));
+  } else if (widget) {
+    widget->Close();
+  }
+}
 
 struct PersonalSpendGrant {
   startup::CustodyOwner owner;
@@ -3764,6 +3849,24 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
   }
   auto tab_live = source->live;
   auto no_ai = magican::GetNoAiCancellation(contents);
+  auto request_review = base::BindRepeating(
+      [](scoped_refptr<base::SequencedTaskRunner> ui_runner,
+         base::WeakPtr<SpendSourceTab> source,
+         base::WeakPtr<BrowserWindowInterface> window,
+         const std::string& amount, const std::string& payee) {
+        constexpr auto kReviewTimeout = base::Seconds(45);
+        auto answer =
+            base::MakeRefCounted<base::RefCountedData<SpendReviewAnswer>>();
+        return ui_runner->PostTask(
+                   FROM_HERE,
+                   base::BindOnce(&ShowMacPaymentReview, source, window, answer,
+                                  base::TimeTicks::Now() + kReviewTimeout,
+                                  amount, payee)) &&
+               answer->data.done.TimedWait(kReviewTimeout) &&
+               answer->data.accepted;
+      },
+      base::SequencedTaskRunner::GetCurrentDefault(), source->GetWeakPtr(),
+      window->GetWeakPtr());
   auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
   Pending().authorization = true;
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
@@ -3776,23 +3879,32 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
                  scoped_refptr<startup::CustodyLiveness> live,
                  scoped_refptr<startup::CustodyLiveness> tab_live,
                  scoped_refptr<magican::NoAiCancellation> no_ai,
+                 base::RepeatingCallback<bool(
+                     const std::string&, const std::string&)> request_review,
                  const std::string& approval) {
                 const auto current = [&] {
                   return live->data.load() && tab_live->data.load() && no_ai &&
                          !no_ai->data.IsSet();
                 };
+                const auto confirm_review = [&](const std::string& amount,
+                                                const std::string& payee) {
+                  return current() && request_review.Run(amount, payee) &&
+                         current();
+                };
                 if (session) {
-                  return session->ConfirmSpendWithTouchId(approval, current);
+                  return session->ConfirmSpendWithTouchId(approval, current,
+                                                          confirm_review);
                 }
-                return personal
-                           ? startup::ConfirmPersonalSpendWithTouchId(
-                                 personal->owner, personal->ticket,
-                                 personal->scope, personal->tag,
-                                 personal->route_revision, approval, current)
-                           : startup::MacSpendOutcome::kRefused;
+                return personal ? startup::ConfirmPersonalSpendWithTouchId(
+                                      personal->owner, personal->ticket,
+                                      personal->scope, personal->tag,
+                                      personal->route_revision, approval,
+                                      current, confirm_review)
+                                : startup::MacSpendOutcome::kRefused;
               },
               std::move(session), std::move(personal), std::move(live),
-              std::move(tab_live), std::move(no_ai), *approval),
+              std::move(tab_live), std::move(no_ai), std::move(request_review),
+              *approval),
           base::BindOnce(
               [](std::unique_ptr<SpendSourceTab> source, SettingsReply reply,
                  startup::MacSpendOutcome outcome) {
@@ -3817,7 +3929,7 @@ void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
               },
               std::move(source), std::move(settled)))) {
     Finish(true, std::move(unavailable),
-           SettingsUiError("Touch ID is unavailable."));
+           SettingsUiError("Mac payment confirmation is unavailable."));
   }
 }
 

@@ -44,6 +44,19 @@ TEST(WheelStripModelTest, PeerNameReplacesTheAnonymousDetail) {
   EXPECT_EQ(decision.disabled_reason, "The peer still holds the wheel");
 }
 
+TEST(WheelStripModelTest, UncertainPeerReleaseCanRetryTheSameRequest) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kPeer;
+  input.control_connected = true;
+  input.peer_release_available = true;
+  input.peer_takeover_state = PeerTakeoverState::kUncertain;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "Peer release is not yet confirmed");
+  EXPECT_TRUE(decision.action_enabled);
+  EXPECT_TRUE(decision.disabled_reason.empty());
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kTakeOver);
+}
+
 TEST(WheelStripModelTest, PeerNameStaysOffAnotherDriver) {
   WheelStripInput input = Driving();
   input.peer_name = "Asha's MacBook";
@@ -192,6 +205,20 @@ TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
             "Nobody holds the wheel. Sign in here, then confirm in Attention.");
   EXPECT_EQ(decision.action, WheelStripAction::kNone);
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
+}
+
+TEST(WheelStripModelTest, SignInAfterPeerReleaseKeepsTheRunsLink) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kYou;
+  input.user_hold = true;
+  input.sign_in_handoff = true;
+  input.control_connected = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.runs_item_available = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "You hold the wheel.");
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kOpenRuns);
 }
 
 TEST(WheelStripModelTest, NeedsYouDoesNotTakeTheWheelOrShowTheGuard) {

@@ -922,6 +922,18 @@ TEST(NotchAnswerQueueTest, PendingSystemAlertCanRetryAnUndeliveredOpen) {
 
   const auto first = NotchGesture("event");
   ASSERT_TRUE(queue.EnqueueNotificationOpen(first));
+  queue.Publish(base::ListValue()
+                    .Append(base::DictValue()
+                                .Set("id", "newer")
+                                .Set("correlationId", "other-event")
+                                .Set("systemPending", true))
+                    .Append(base::DictValue()
+                                .Set("id", "item")
+                                .Set("correlationId", "event")
+                                .Set("systemPending", true)));
+  const auto preferred = queue.SelectNotificationTarget(std::nullopt);
+  ASSERT_TRUE(preferred);
+  EXPECT_EQ(preferred->id, "newer");
   EXPECT_EQ(queue.Expire("item", *first.FindString("attempt")),
             NotchAnswerQueue::Expiry::kUndelivered);
   EXPECT_EQ(queue.SelectNotificationTarget(target), target);

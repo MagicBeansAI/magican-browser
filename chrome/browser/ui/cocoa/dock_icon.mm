@@ -160,6 +160,9 @@ NSImage* DockLayerImage(int resource_id) {
 // Set only while the corresponding informational Dock request is outstanding.
 @property(nonatomic) BOOL attentionRequestActive;
 
+// The launch cycle is independent of an informational attention request.
+@property(nonatomic) BOOL launchBounceActive;
+
 @end
 
 @implementation DockTileView
@@ -414,6 +417,7 @@ NSImage* DockLayerImage(int resource_id) {
   // If true, the activation and reduced-motion attention-bounce observers
   // are registered.
   BOOL _bounceWatching;
+  BOOL _launchBounceStarted;
 }
 
 + (DockIcon*)sharedDockIcon {
@@ -510,6 +514,36 @@ NSImage* DockLayerImage(int resource_id) {
 }
 
 
+- (void)startWatchingBounce {
+  if (_bounceWatching) {
+    return;
+  }
+  _bounceWatching = YES;
+  [NSNotificationCenter.defaultCenter
+      addObserver:self
+         selector:@selector(bounceShouldStop:)
+             name:NSApplicationDidBecomeActiveNotification
+           object:nil];
+  [NSWorkspace.sharedWorkspace.notificationCenter
+      addObserver:self
+         selector:@selector(bounceMotionChanged:)
+             name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+           object:nil];
+}
+
+- (void)startBounceForView:(DockTileView*)view {
+  view.bounceStart = base::TimeTicks::Now();
+  if (!_bounceTimer) {
+    _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
+                                           target:self
+                                         selector:@selector(bounceTick)
+                                         userInfo:nil
+                                          repeats:YES];
+    [NSRunLoop.mainRunLoop addTimer:_bounceTimer forMode:NSRunLoopCommonModes];
+  }
+  [NSApp.dockTile display];
+}
+
 - (void)stopBounce {
   [_bounceTimer invalidate];
   _bounceTimer = nil;
@@ -530,16 +564,16 @@ NSImage* DockLayerImage(int resource_id) {
   }
   const NSTimeInterval elapsed =
       (base::TimeTicks::Now() - view.bounceStart).InSecondsF();
-  if (NSApp.active || NSApp.hidden || elapsed >= kDockCycleSeconds ||
-      elapsed > kDockBounceCapSeconds) {
-    if (view) {
-      view.attentionStillPose = NO;
-    }
+  if ((!view.launchBounceActive && NSApp.active) || NSApp.hidden ||
+      elapsed >= kDockCycleSeconds || elapsed > kDockBounceCapSeconds) {
+    view.attentionStillPose = NO;
+    view.launchBounceActive = NO;
     [self stopBounce];
     return;
   }
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
-    view.attentionStillPose = YES;
+    view.attentionStillPose = view.attentionRequestActive;
+    view.launchBounceActive = NO;
     [self stopBounce];
     return;
   }
@@ -549,10 +583,17 @@ NSImage* DockLayerImage(int resource_id) {
 - (void)bounceShouldStop:(NSNotification*)note {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (!view) {
+    return;
+  }
   const BOOL redraw = view.attentionStillPose;
   view.attentionRequestActive = NO;
   view.attentionStillPose = NO;
-  [self stopBounce];
+  // App activation ends attention bounces, but the explicit launch cycle is
+  // timed independently and must finish its one 1.2 s pass.
+  if (!view.launchBounceActive) {
+    [self stopBounce];
+  }
   if (redraw) {
     [NSApp.dockTile display];
   }
@@ -561,10 +602,20 @@ NSImage* DockLayerImage(int resource_id) {
 - (void)bounceMotionChanged:(NSNotification*)note {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
-  view.attentionStillPose =
-      view.attentionRequestActive &&
+  if (!view) {
+    return;
+  }
+  const BOOL reduce_motion =
       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+  view.attentionStillPose = view.attentionRequestActive && reduce_motion;
+  if (view.launchBounceActive && reduce_motion) {
+    view.launchBounceActive = NO;
+    [self stopBounce];
+    [NSApp.dockTile display];
+    return;
+  }
   if (!view.bounceStart.is_null()) {
+    view.launchBounceActive = NO;
     [self stopBounce];
   } else {
     [NSApp.dockTile display];
@@ -584,20 +635,9 @@ NSImage* DockLayerImage(int resource_id) {
   if (!view) {
     return;
   }
+  view.launchBounceActive = NO;
   view.attentionRequestActive = YES;
-  if (!_bounceWatching) {
-    _bounceWatching = YES;
-    [NSNotificationCenter.defaultCenter
-        addObserver:self
-           selector:@selector(bounceShouldStop:)
-               name:NSApplicationDidBecomeActiveNotification
-             object:nil];
-    [NSWorkspace.sharedWorkspace.notificationCenter
-        addObserver:self
-           selector:@selector(bounceMotionChanged:)
-               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-             object:nil];
-  }
+  [self startWatchingBounce];
   if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
     view.attentionStillPose = YES;
     [NSApp.dockTile display];
@@ -605,16 +645,25 @@ NSImage* DockLayerImage(int resource_id) {
   }
   view.attentionStillPose = NO;
   // A retrigger while the cycle runs restarts its window.
-  view.bounceStart = base::TimeTicks::Now();
-  if (!_bounceTimer) {
-    _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
-                                           target:self
-                                         selector:@selector(bounceTick)
-                                         userInfo:nil
-                                          repeats:YES];
-    [NSRunLoop.mainRunLoop addTimer:_bounceTimer forMode:NSRunLoopCommonModes];
+  [self startBounceForView:view];
+}
+
+- (void)noteLaunchBounce {
+  if (!NSThread.isMainThread || _launchBounceStarted) {
+    return;
   }
-  [NSApp.dockTile display];
+  _launchBounceStarted = YES;
+  DockTileView* view =
+      base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (!view ||
+      NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+    return;
+  }
+  view.attentionRequestActive = NO;
+  view.attentionStillPose = NO;
+  view.launchBounceActive = YES;
+  [self startWatchingBounce];
+  [self startBounceForView:view];
 }
 
 - (void)cancelAttentionBounce {
@@ -622,7 +671,9 @@ NSImage* DockLayerImage(int resource_id) {
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
   view.attentionRequestActive = NO;
   view.attentionStillPose = NO;
-  [self stopBounce];
+  if (!view.launchBounceActive) {
+    [self stopBounce];
+  }
   [NSApp.dockTile display];
 }
 

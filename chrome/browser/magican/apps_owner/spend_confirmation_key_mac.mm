@@ -8,6 +8,7 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <Security/Security.h>
 
+#include <algorithm>
 #include <optional>
 
 #include "base/apple/foundation_util.h"
@@ -17,6 +18,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "crypto/apple/keychain_v2.h"
 #include "crypto/hash.h"
@@ -28,7 +30,10 @@ namespace {
 using base::apple::ScopedCFTypeRef;
 using crypto::apple::KeychainV2;
 
-constexpr char kApplicationTag[] = "browser.magican.spend-confirmation.v1";
+constexpr std::string_view kApplicationTag =
+    "browser.magican.spend-confirmation.v1";
+constexpr std::string_view kPaymentApplicationTag =
+    "browser.magican.spend-confirmation.user-presence.v1";
 constexpr size_t kP256PointBytes = 65;
 constexpr size_t kMaxChallengeBytes = 4096;
 constexpr base::TimeDelta kMaxChallengeLifetime = base::Minutes(2);
@@ -57,7 +62,43 @@ bool MatchesOptionalId(NSDictionary* terms,
                   : terms[key] == [NSNull null];
 }
 
+bool BoundedVisiblePaymentName(std::string_view value, size_t limit) {
+  if (value.empty() || value.size() > limit || !base::IsStringUTF8(value)) {
+    return false;
+  }
+  const auto text = base::UTF8ToUTF16(value);
+  return base::TrimWhitespace(text, base::TRIM_ALL) == text &&
+         std::ranges::none_of(text, [](char16_t c) {
+           return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0x061c ||
+                  c == 0x180e || c == 0xfeff || (c >= 0x200b && c <= 0x200f) ||
+                  (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f);
+         });
+}
+
 }  // namespace
+
+bool IsValidSpendPaymentPayee(const SpendPaymentPayee& payee) {
+  return BoundedVisiblePaymentName(payee.payee_id, 256) &&
+         BoundedVisiblePaymentName(payee.display_name, 120) &&
+         payee.amount_scale <= 4;
+}
+
+std::string FormatSpendPaymentAmount(uint64_t amount_minor,
+                                     std::string_view currency,
+                                     uint32_t scale) {
+  if (!amount_minor || scale > 4 || currency.size() != 3 ||
+      !base::ContainsOnlyChars(currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+    return {};
+  }
+  auto digits = base::NumberToString(amount_minor);
+  if (scale > 0) {
+    if (digits.size() <= scale) {
+      digits.insert(0, scale + 1 - digits.size(), '0');
+    }
+    digits.insert(digits.size() - scale, 1, '.');
+  }
+  return std::string(currency) + " " + digits;
+}
 
 namespace internal {
 
@@ -102,6 +143,24 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
       !MatchesOptionalId(terms, @"capture_id", binding.capture_id)) {
     return base::unexpected(SpendConfirmationKeyError::kChallengeMismatch);
   }
+  if (binding.payment) {
+    const auto& payment = *binding.payment;
+    NSDictionary* signed_payment =
+        base::apple::ObjCCast<NSDictionary>(terms[@"payment"]);
+    if (!IsValidSpendPaymentPayee(payment) || !signed_payment ||
+        signed_payment.count != 3 ||
+        JsonString(signed_payment, @"payee_id") != payment.payee_id ||
+        JsonString(signed_payment, @"display_name") != payment.display_name ||
+        JsonUnsigned(signed_payment, @"amount_scale") != payment.amount_scale) {
+      return base::unexpected(SpendConfirmationKeyError::kChallengeMismatch);
+    }
+    return "Confirm payment of " +
+           FormatSpendPaymentAmount(*amount, currency, payment.amount_scale) +
+           " to " + payment.display_name;
+  }
+  if (terms[@"payment"]) {
+    return base::unexpected(SpendConfirmationKeyError::kChallengeMismatch);
+  }
   // Display the exact integer in the engine's wire units without guessing
   // a decimal scale from the currency label.
   return "Confirm spending " + base::NumberToString(*amount) + " minor units (" +
@@ -112,9 +171,10 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
 
 namespace {
 
-NSData* ApplicationTag() {
-  return [NSData dataWithBytes:kApplicationTag
-                        length:sizeof(kApplicationTag) - 1];
+NSData* ApplicationTag(bool allow_device_password) {
+  const auto tag =
+      allow_device_password ? kPaymentApplicationTag : kApplicationTag;
+  return [NSData dataWithBytes:tag.data() length:tag.size()];
 }
 
 // Use only the bundle's own app group, never a shared keychain group.
@@ -129,15 +189,19 @@ ScopedCFTypeRef<CFStringRef> ApplicationIdentifier() {
       base::apple::CFCast<CFStringRef>(id.get()), base::scoped_policy::RETAIN);
 }
 
-LAContext* CreateTouchIdContext() {
+LAContext* CreateSpendContext(bool allow_device_password) {
   LAContext* context = [[LAContext alloc] init];
-  if (![context
-          canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics
-                      error:nullptr] ||
-      context.biometryType != LABiometryTypeTouchID) {
+  const LAPolicy policy = allow_device_password
+                              ? LAPolicyDeviceOwnerAuthentication
+                              : LAPolicyDeviceOwnerAuthenticationWithBiometrics;
+  if (![context canEvaluatePolicy:policy error:nullptr] ||
+      (!allow_device_password &&
+       context.biometryType != LABiometryTypeTouchID)) {
     return nil;
   }
-  context.localizedFallbackTitle = @"";
+  if (!allow_device_password) {
+    context.localizedFallbackTitle = @"";
+  }
   context.touchIDAuthenticationAllowableReuseDuration = 0;
   return context;
 }
@@ -145,7 +209,8 @@ LAContext* CreateTouchIdContext() {
 // An ambiguous lookup is a refusal, not permission to make a new key.
 base::expected<ScopedCFTypeRef<SecKeyRef>, SpendConfirmationKeyError> FindKey(
     CFStringRef access_group,
-    LAContext* context) {
+    LAContext* context,
+    bool allow_device_password) {
   NSDictionary* query = @{
     (__bridge NSString*)kSecClass : (__bridge NSString*)kSecClassKey,
     (__bridge NSString*)
@@ -154,7 +219,8 @@ base::expected<ScopedCFTypeRef<SecKeyRef>, SpendConfirmationKeyError> FindKey(
     kSecAttrKeyType : (__bridge NSString*)kSecAttrKeyTypeECSECPrimeRandom,
     (__bridge NSString*)
     kSecAttrTokenID : (__bridge NSString*)kSecAttrTokenIDSecureEnclave,
-    (__bridge NSString*)kSecAttrApplicationTag : ApplicationTag(),
+    (__bridge NSString*)
+    kSecAttrApplicationTag : ApplicationTag(allow_device_password),
     (__bridge NSString*)kSecAttrAccessGroup : (__bridge NSString*)access_group,
     (__bridge NSString*)kSecUseDataProtectionKeychain : @YES,
     (__bridge NSString*)kSecUseAuthenticationContext : context,
@@ -183,11 +249,14 @@ base::expected<ScopedCFTypeRef<SecKeyRef>, SpendConfirmationKeyError> FindKey(
 }
 
 ScopedCFTypeRef<SecKeyRef> CreateKey(CFStringRef access_group,
-                                     LAContext* context) {
+                                     LAContext* context,
+                                     bool allow_device_password) {
+  const auto verification = allow_device_password
+                                ? kSecAccessControlUserPresence
+                                : kSecAccessControlBiometryCurrentSet;
   ScopedCFTypeRef<SecAccessControlRef> control(SecAccessControlCreateWithFlags(
       kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-      kSecAccessControlPrivateKeyUsage | kSecAccessControlBiometryCurrentSet,
-      nullptr));
+      kSecAccessControlPrivateKeyUsage | verification, nullptr));
   if (!control) {
     return {};
   }
@@ -201,7 +270,8 @@ ScopedCFTypeRef<SecKeyRef> CreateKey(CFStringRef access_group,
     (__bridge NSString*)kSecAttrAccessGroup : (__bridge NSString*)access_group,
     (__bridge NSString*)kSecPrivateKeyAttrs : @{
       (__bridge NSString*)kSecAttrIsPermanent : @YES,
-      (__bridge NSString*)kSecAttrApplicationTag : ApplicationTag(),
+      (__bridge NSString*)
+      kSecAttrApplicationTag : ApplicationTag(allow_device_password),
       (__bridge NSString*)kSecAttrAccessControl : (__bridge id)control.get(),
       (__bridge NSString*)kSecUseAuthenticationContext : context,
     },
@@ -240,24 +310,24 @@ base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError> PublicKey(
 }  // namespace
 
 base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError>
-EnrollSpendConfirmationKeyForThisMac() {
+EnrollSpendConfirmationKeyForThisMac(bool allow_device_password) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   auto access_group = ApplicationIdentifier();
-  LAContext* context = CreateTouchIdContext();
+  LAContext* context = CreateSpendContext(allow_device_password);
   if (!access_group || !context) {
     return base::unexpected(SpendConfirmationKeyError::kUnavailable);
   }
   // Enrollment never signs and must not prompt to read an existing key.
   context.interactionNotAllowed = YES;
-  auto key = FindKey(access_group.get(), context);
+  auto key = FindKey(access_group.get(), context, allow_device_password);
   if (!key.has_value()) {
     return base::unexpected(key.error());
   }
   if (!*key) {
-    CreateKey(access_group.get(), context);
+    CreateKey(access_group.get(), context, allow_device_password);
     // Re-read to reject a concurrent duplicate. Never silently choose one
     // of two keys or overwrite the existing enrollment.
-    key = FindKey(access_group.get(), context);
+    key = FindKey(access_group.get(), context, allow_device_password);
     if (!key.has_value()) {
       return base::unexpected(key.error());
     }
@@ -277,8 +347,9 @@ SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
   if (!authentication_reason.has_value()) {
     return base::unexpected(authentication_reason.error());
   }
+  const bool allow_device_password = binding.payment.has_value();
   auto access_group = ApplicationIdentifier();
-  LAContext* context = CreateTouchIdContext();
+  LAContext* context = CreateSpendContext(allow_device_password);
   if (!access_group || !context) {
     return base::unexpected(SpendConfirmationKeyError::kUnavailable);
   }
@@ -288,7 +359,7 @@ SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
     return base::unexpected(SpendConfirmationKeyError::kRefused);
   }
   context.localizedReason = reason;
-  auto key = FindKey(access_group.get(), context);
+  auto key = FindKey(access_group.get(), context, allow_device_password);
   if (!key.has_value()) {
     return base::unexpected(key.error());
   }

@@ -24,6 +24,7 @@ using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
 constexpr auto kLessonClickInterval = base::Milliseconds(250);
+constexpr uint8_t kMaxPeerTakeoverRetries = 3;
 
 bool IsActiveExecution(LaneRunStatus status) {
   return status == LaneRunStatus::kRunning ||
@@ -66,6 +67,10 @@ void WheelController::Run::RetireExecution() {
   handoff_tab.reset();
   paused = false;
   terminal = false;
+  peer_name.clear();
+  peer_grant.reset();
+  released_peer_grant.reset();
+  peer_takeover.reset();
 }
 
 void WheelController::Run::RearmPause() {
@@ -76,10 +81,12 @@ void WheelController::Run::RearmPause() {
 
 WheelController::WheelController(automation::LaneRegistry& registry,
                                  SendControl send_control,
-                                 FindHandoffTab find_handoff_tab)
+                                 FindHandoffTab find_handoff_tab,
+                                 SendPeerGrantRelease send_peer_grant_release)
     : registry_(registry),
       send_control_(std::move(send_control)),
-      find_handoff_tab_(std::move(find_handoff_tab)) {
+      find_handoff_tab_(std::move(find_handoff_tab)),
+      send_peer_grant_release_(std::move(send_peer_grant_release)) {
   registry_->observers().AddStatusObserver(this);
 }
 
@@ -222,6 +229,160 @@ bool WheelController::RequestResume(TabKey tab,
   return sent;
 }
 
+bool WheelController::CanRequestPeerTakeover(
+    TabKey tab,
+    std::string_view lane,
+    std::string_view execution_id) const {
+  const std::string lane_id(lane);
+  const auto found = runs_.find(lane_id);
+  const auto entry = tabs_.find(tab);
+  if (found == runs_.end() || entry == tabs_.end() ||
+      !entry->second->available || !registry_->RunIsOpen(lane_id) ||
+      !registry_->IsOwned(lane_id, tab) ||
+      found->second.execution_id != execution_id || found->second.terminal ||
+      entry->second->snapshot.driver != WheelDriver::kPeer ||
+      !found->second.peer_grant || found->second.peer_grant->lane != lane ||
+      found->second.peer_grant->tab_id != tab ||
+      found->second.peer_grant->execution_id != execution_id) {
+    return false;
+  }
+  return CanRequestPeerTakeoverForEntry(tab, found->second, *entry->second);
+}
+
+bool WheelController::CanRequestPeerTakeoverForEntry(TabKey tab,
+                                                     const Run& run,
+                                                     const Entry& entry) const {
+  if (send_peer_grant_release_.is_null() || !run.peer_grant) {
+    return false;
+  }
+  if (!run.peer_takeover) {
+    return true;
+  }
+  const Run::PeerTakeover& request = *run.peer_takeover;
+  return request.tab == tab && request.grant == *run.peer_grant &&
+         request.document_generation == entry.document_generation &&
+         request.document.IsValid() &&
+         request.retry_count < kMaxPeerTakeoverRetries &&
+         (request.state == PeerTakeoverState::kRefused ||
+          request.state == PeerTakeoverState::kUncertain ||
+          request.state == PeerTakeoverState::kDisconnected);
+}
+
+bool WheelController::RequestPeerTakeover(TabKey tab,
+                                          std::string_view lane,
+                                          std::string_view execution_id,
+                                          content::WeakDocumentPtr document) {
+  if (!document.IsValid() || !CanRequestPeerTakeover(tab, lane, execution_id)) {
+    return false;
+  }
+  const std::string lane_id(lane);
+  auto run_it = runs_.find(lane_id);
+  auto entry_it = tabs_.find(tab);
+  if (run_it == runs_.end() || entry_it == tabs_.end()) {
+    return false;
+  }
+  Run& run = run_it->second;
+  if (!run.peer_takeover) {
+    run.peer_takeover = Run::PeerTakeover{
+        .tab = tab,
+        .document_generation = entry_it->second->document_generation,
+        .document = std::move(document),
+        .request_id = base::Uuid::GenerateRandomV4().AsLowercaseString(),
+        .grant = *run.peer_grant,
+        .state = PeerTakeoverState::kPending,
+    };
+  } else {
+    ++run.peer_takeover->retry_count;
+    run.peer_takeover->state = PeerTakeoverState::kPending;
+  }
+  const std::string request_id = run.peer_takeover->request_id;
+  const automation::PeerGrant grant = run.peer_takeover->grant;
+  auto weak = weak_factory_.GetWeakPtr();
+  const bool sent = send_peer_grant_release_.Run(request_id, grant);
+  if (!weak) {
+    return sent;
+  }
+  auto current = runs_.find(lane_id);
+  if (current == runs_.end() || !current->second.peer_takeover ||
+      current->second.peer_takeover->request_id != request_id) {
+    return false;
+  }
+  if (!sent) {
+    current->second.peer_takeover->state = PeerTakeoverState::kDisconnected;
+  }
+  RefreshLane(lane_id);
+  return sent;
+}
+
+bool WheelController::OnPeerGrantReleaseAcknowledged(
+    std::string_view request_id,
+    const automation::PeerGrant& grant,
+    std::string_view outcome) {
+  auto found = runs_.find(grant.lane);
+  if (found == runs_.end() || !found->second.peer_takeover ||
+      found->second.peer_takeover->request_id != request_id ||
+      found->second.peer_takeover->grant != grant ||
+      found->second.execution_id != grant.execution_id ||
+      !registry_->RunIsOpen(grant.lane)) {
+    return false;
+  }
+  Run& run = found->second;
+  Run::PeerTakeover& request = *run.peer_takeover;
+  auto entry_it = tabs_.find(request.tab);
+  if (entry_it == tabs_.end() || !entry_it->second->available ||
+      !registry_->IsOwned(grant.lane, request.tab) ||
+      grant.tab_id != request.tab ||
+      !request.document.IsValid() ||
+      request.document_generation != entry_it->second->document_generation ||
+      (run.peer_grant && *run.peer_grant != grant)) {
+    request.state = PeerTakeoverState::kStale;
+    RefreshLane(grant.lane);
+    return true;
+  }
+  if (outcome == "uncertain") {
+    request.state = PeerTakeoverState::kUncertain;
+    RefreshLane(grant.lane);
+    return true;
+  }
+  if (outcome == "refused") {
+    request.state = PeerTakeoverState::kRefused;
+    RefreshLane(grant.lane);
+    return true;
+  }
+  if (outcome == "disconnected") {
+    request.state = PeerTakeoverState::kDisconnected;
+    RefreshLane(grant.lane);
+    return true;
+  }
+  if (outcome == "stale") {
+    request.state = PeerTakeoverState::kStale;
+    RefreshLane(grant.lane);
+    return true;
+  }
+  if (outcome != "released") {
+    return false;
+  }
+
+  // The exact engine acknowledgement is the only authority to move this
+  // browser tab from peer control to the local owner's hold.
+  run.released_peer_grant = grant;
+  run.peer_grant.reset();
+  run.peer_name.clear();
+  run.peer_takeover.reset();
+  run.pause_needed = true;
+  run.pause_sent = false;
+  run.paused = true;
+  auto entry = entry_it->second;
+  entry->user_hold = true;
+  entry->run_epoch = run.epoch;
+  auto weak = weak_factory_.GetWeakPtr();
+  RefreshLane(grant.lane);
+  if (weak) {
+    SendPendingPause(grant.lane);
+  }
+  return true;
+}
+
 void WheelController::OnControlConnectionChanged(bool connected) {
   if (!connected) {
     for (auto& [lane, run] : runs_) {
@@ -235,6 +396,13 @@ void WheelController::OnControlConnectionChanged(bool connected) {
       // A reconnect can retry the same UUID until it is acknowledged.
       if (run.pause_request_id) {
         run.pause_sent = false;
+      }
+      if (run.peer_takeover &&
+          run.peer_takeover->state == PeerTakeoverState::kPending) {
+        run.peer_takeover->state = PeerTakeoverState::kDisconnected;
+        for (TabKey tab : registry_->OwnedTabs(lane)) {
+          RefreshTab(tab);
+        }
       }
     }
     NotifyUpdates();
@@ -457,7 +625,24 @@ void WheelController::OnLaneStatusChanged(
   }
   run.terminal = status.status == LaneRunStatus::kSucceeded ||
                  status.status == LaneRunStatus::kFailed;
-  run.peer_name = status.peer.value_or(std::string());
+  if (status.peer_grant && run.released_peer_grant &&
+      *status.peer_grant != *run.released_peer_grant) {
+    run.released_peer_grant.reset();
+  }
+  if (status.peer_grant && run.released_peer_grant &&
+      *status.peer_grant == *run.released_peer_grant) {
+    run.peer_grant.reset();
+    run.peer_name.clear();
+  } else {
+    run.peer_grant = status.peer_grant;
+    run.peer_name = status.peer.value_or(std::string());
+  }
+  if (run.peer_takeover && status.peer_grant &&
+      *status.peer_grant != run.peer_takeover->grant) {
+    // A different opaque generation cannot be affected by the old request.
+    // Retire that request and expose the newly projected grant independently.
+    run.peer_takeover.reset();
+  }
   run.handoff = status.status == LaneRunStatus::kWaitingUser &&
                 status.input_type == "browser_handoff";
   run.needs_user = ((status.status == LaneRunStatus::kPaused ||
@@ -697,6 +882,8 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
   uint64_t epoch = 0;
   std::optional<WheelDriver> driver;
   bool resume_pending = false;
+  bool peer_release_available = false;
+  PeerTakeoverState peer_takeover_state = PeerTakeoverState::kNone;
   bool tutor = false;
   std::string peer_name;
   if (entry->available) {
@@ -707,27 +894,48 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
         epoch = run->second.epoch;
       }
       if (run != runs_.end() && !run->second.terminal) {
-        resume_pending = run->second.resume.has_value();
+        const Run& state = run->second;
+        resume_pending = state.resume.has_value();
         const bool holds_this_run =
             entry->user_hold && entry->run_epoch == epoch;
-        if (run->second.needs_user || run->second.handoff_tab == tab) {
+        const auto matches_tab = [&](const automation::PeerGrant& grant) {
+          return grant.tab_id == tab && grant.lane == *lane &&
+                 state.execution_id == grant.execution_id;
+        };
+        const bool current_peer =
+            state.peer_grant && matches_tab(*state.peer_grant);
+        const bool released_peer =
+            holds_this_run && state.handoff && state.released_peer_grant &&
+            (!state.handoff_tab || state.handoff_tab == tab) &&
+            matches_tab(*state.released_peer_grant);
+        if (current_peer) {
+          // During a sign-in handoff, this exact peer owns the original tab.
+          // Attention still owns the pending sign-in request.
+          driver = WheelDriver::kPeer;
+          peer_name = state.peer_name;
+          if (state.peer_takeover && state.peer_takeover->tab == tab) {
+            peer_takeover_state = state.peer_takeover->state;
+          }
+          peer_release_available =
+              CanRequestPeerTakeoverForEntry(tab, state, *entry);
+        } else if (released_peer) {
+          driver = WheelDriver::kYou;
+        } else if (state.needs_user || state.handoff_tab == tab) {
           driver = WheelDriver::kNeedsYou;
         } else if (registry_->GetControl(tab) == Control::kUser ||
-                   holds_this_run || run->second.paused ||
-                   (run->second.handoff && !run->second.handoff_tab)) {
+                   holds_this_run || state.paused ||
+                   (state.handoff && !state.handoff_tab)) {
           driver = WheelDriver::kYou;
-        } else if (!run->second.peer_name.empty()) {
-          // One authority per tab: another device or person holds the wheel
-          // while this engine does not. Taking over still wins above it, and
-          // a run waiting on the owner still shows Needs you first.
+        } else if (!state.peer_grant && !state.peer_name.empty()) {
+          // A legacy peer label has no exact takeover authority.
           driver = WheelDriver::kPeer;
-          peer_name = run->second.peer_name;
+          peer_name = state.peer_name;
         } else {
           driver = WheelDriver::kMagican;
-          tutor = lesson_scope_ && lesson_scope_->tab == tab &&
-                  lesson_scope_->execution_id == run->second.execution_id &&
-                  lesson_scope_->document_generation ==
-                      entry->document_generation;
+          tutor =
+              lesson_scope_ && lesson_scope_->tab == tab &&
+              lesson_scope_->execution_id == state.execution_id &&
+              lesson_scope_->document_generation == entry->document_generation;
         }
       }
     }
@@ -735,6 +943,10 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
 
   const bool revision_changed = entry->snapshot.driver != driver ||
                                 entry->snapshot.peer_name != peer_name ||
+                                entry->snapshot.peer_release_available !=
+                                    peer_release_available ||
+                                entry->snapshot.peer_takeover_state !=
+                                    peer_takeover_state ||
                                 entry->snapshot.tutor != tutor ||
                                 entry->run_epoch != epoch ||
                                 (driver && invalidate_revision);
@@ -751,6 +963,8 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
       .resume_pending = resume_pending,
       .tutor = tutor,
       .peer_name = peer_name,
+      .peer_release_available = peer_release_available,
+      .peer_takeover_state = peer_takeover_state,
   };
   if (!entry->changed.empty()) {
     updates_.push_back({entry, entry->snapshot});

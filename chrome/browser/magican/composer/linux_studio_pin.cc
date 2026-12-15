@@ -13,6 +13,7 @@
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/functional/function_ref.h"
 #include "base/json/json_reader.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
@@ -26,7 +27,9 @@
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -82,12 +85,17 @@ class LinuxStudioPin : public content::WebContentsUserData<LinuxStudioPin> {
   bool Matches(const startup::Scope& scope,
                uint64_t route_revision,
                std::string_view project) const {
-    return scope_ == scope && route_revision_ == route_revision &&
-           project_ == project;
+    return admission_ && scope_ == scope &&
+           admission_->route_revision == route_revision && project_ == project;
+  }
+
+  bool MatchesWorkspace(const base::UnguessableToken& workspace,
+                        std::string_view project) const {
+    return workspace_key_ == workspace && project_ == project;
   }
 
   const startup::Scope& scope() const { return scope_; }
-  const LinuxStudioAdmission& admission() const { return admission_; }
+  const LinuxStudioAdmission& admission() const { return *admission_; }
   void SetAdmission(const LinuxStudioAdmission& admission) {
     admission_ = admission;
   }
@@ -100,13 +108,18 @@ class LinuxStudioPin : public content::WebContentsUserData<LinuxStudioPin> {
                  std::string project)
       : WebContentsUserData(*tab),
         scope_(std::move(scope)),
-        route_revision_(admission.route_revision),
         admission_(admission),
+        project_(std::move(project)) {}
+  LinuxStudioPin(content::WebContents* tab,
+                 base::UnguessableToken workspace_key,
+                 std::string project)
+      : WebContentsUserData(*tab),
+        workspace_key_(workspace_key),
         project_(std::move(project)) {}
 
   const startup::Scope scope_;
-  const uint64_t route_revision_;
-  LinuxStudioAdmission admission_;
+  std::optional<LinuxStudioAdmission> admission_;
+  const std::optional<base::UnguessableToken> workspace_key_;
   const std::string project_;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
@@ -124,7 +137,9 @@ bool CanHostStudio(BrowserWindowInterface& window, const Profile* profile) {
 
 GURL StudioUrl(std::string_view project,
                std::string_view task,
-               bool show_preview) {
+               bool show_preview,
+               std::string_view diff_request = {},
+               std::string_view terminal_thread = {}) {
   GURL url = net::AppendQueryParameter(
       GURL(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"})),
       "project", project);
@@ -133,6 +148,14 @@ GURL StudioUrl(std::string_view project,
   }
   if (show_preview) {
     url = net::AppendQueryParameter(url, "stage", "preview");
+  }
+  if (!diff_request.empty()) {
+    url = net::AppendQueryParameter(url, "diff", diff_request);
+  }
+  if (!terminal_thread.empty()) {
+    url = net::AppendQueryParameter(url, "terminal", terminal_thread);
+  }
+  if (show_preview || !diff_request.empty() || !terminal_thread.empty()) {
     url = net::AppendQueryParameter(
         url, "n", base::UnguessableToken::Create().ToString());
   }
@@ -194,20 +217,16 @@ struct LinuxPreviewProof {
   bool operator==(const LinuxPreviewProof&) const = default;
 };
 
-std::optional<LinuxPreviewProof> ReadProjectPreview(
-    const LinuxStudioAdmission& admission,
-    const startup::Scope& scope,
-    std::string_view project) {
+std::optional<LinuxPreviewProof> VerifyProjectPreview(
+    std::string_view project,
+    base::FunctionRef<std::optional<base::DictValue>()> read) {
   const auto engine_port = static_cast<uint16_t>(
       GURL(chrome::kMagicianEngineOrigin).EffectiveIntPort());
   const auto engine = ReadLinuxEngineListener(engine_port);
   if (!engine || !IsLinuxStudioSelector(project)) {
     return std::nullopt;
   }
-  const auto response = ReadStudioEndpoint(
-      admission, scope,
-      base::StrCat({"/api/magician/v2/vibedev/projects/", project,
-                    "/preview?verify_listener=true"}));
+  const auto response = read();
   if (!response || !response->FindBool("ready").value_or(false)) {
     return std::nullopt;
   }
@@ -250,12 +269,40 @@ std::optional<LinuxPreviewProof> ReadProjectPreview(
     }
   }
   if (ReadLinuxEngineListener(engine_port) != engine ||
-      ReadLinuxListenerSockets(static_cast<uint16_t>(*port)) != sockets ||
-      ReadLinuxStudioAdmission() != admission) {
+      ReadLinuxListenerSockets(static_cast<uint16_t>(*port)) != sockets) {
     return std::nullopt;
   }
   return LinuxPreviewProof{endpoint, generation, listener_instance, *engine,
                            std::move(sockets)};
+}
+
+std::optional<LinuxPreviewProof> ReadProjectPreview(
+    const LinuxStudioAdmission& admission,
+    const startup::Scope& scope,
+    std::string_view project) {
+  auto proof = VerifyProjectPreview(project, [&] {
+    return ReadStudioEndpoint(
+        admission, scope,
+        base::StrCat({"/api/magician/v2/vibedev/projects/", project,
+                      "/preview?verify_listener=true"}));
+  });
+  if (ReadLinuxStudioAdmission() != admission) {
+    return std::nullopt;
+  }
+  return proof;
+}
+
+std::optional<LinuxPreviewProof> ReadWorkspaceProjectPreview(
+    const startup::LinuxWorkspaceWindowSession::StudioPreviewReader& reader,
+    std::string_view project) {
+  return VerifyProjectPreview(project, [&]() -> std::optional<base::DictValue> {
+    const auto response = reader.Run();
+    if (!response || response->status != 200 ||
+        response->body.size() > 128 * 1024) {
+      return std::nullopt;
+    }
+    return base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  });
 }
 
 class LinuxPreviewRequest
@@ -272,8 +319,8 @@ class LinuxPreviewRequest
 
 DOCUMENT_USER_DATA_KEY_IMPL(LinuxPreviewRequest);
 
-const LinuxStudioPin* CurrentProject(content::RenderFrameHost* frame,
-                                     std::string_view project) {
+content::WebContents* StudioTab(content::RenderFrameHost* frame,
+                                std::string_view project) {
   if (!frame || !frame->IsActive() || !frame->IsInPrimaryMainFrame() ||
       frame->GetParentOrOuterDocument() || !frame->GetWebUI() ||
       !frame->GetLastCommittedOrigin().IsSameOriginWith(
@@ -282,16 +329,33 @@ const LinuxStudioPin* CurrentProject(content::RenderFrameHost* frame,
     return nullptr;
   }
   auto* contents = content::WebContents::FromRenderFrameHost(frame);
+  return contents && contents->GetPrimaryMainFrame() == frame &&
+                 !contents->GetController().GetPendingEntry() &&
+                 !NoAiTab(contents)
+             ? contents
+             : nullptr;
+}
+
+BrowserWindowInterface* ActiveStudioWindow(content::WebContents* contents) {
   auto* tab =
       contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  return window && window->IsActive() && !window->IsDeleteScheduled() &&
+                 window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 window->GetTabStripModel() &&
+                 window->GetTabStripModel()->GetActiveWebContents() == contents
+             ? window
+             : nullptr;
+}
+
+const LinuxStudioPin* CurrentProject(content::RenderFrameHost* frame,
+                                     std::string_view project) {
+  auto* contents = StudioTab(frame, project);
+  auto* window = ActiveStudioWindow(contents);
   auto* profile =
       contents ? Profile::FromBrowserContext(contents->GetBrowserContext())
                : nullptr;
-  if (!profile || !window || !CanHostStudio(*window, profile) ||
-      !window->IsActive() ||
-      window->GetTabStripModel()->GetActiveWebContents() != contents ||
-      contents->GetController().GetPendingEntry() || NoAiTab(contents)) {
+  if (!profile || !window || !CanHostStudio(*window, profile)) {
     return nullptr;
   }
   const auto* pin = LinuxStudioPin::FromWebContents(contents);
@@ -304,6 +368,29 @@ const LinuxStudioPin* CurrentProject(content::RenderFrameHost* frame,
     return nullptr;
   }
   return pin;
+}
+
+struct BoundStudioPreview {
+  base::WeakPtr<BrowserWindowInterface> window;
+  base::UnguessableToken key;
+};
+
+std::optional<BoundStudioPreview> CurrentBoundProject(
+    content::RenderFrameHost* frame,
+    std::string_view project) {
+  auto* contents = StudioTab(frame, project);
+  auto* window = ActiveStudioWindow(contents);
+  const auto* pin =
+      contents ? LinuxStudioPin::FromWebContents(contents) : nullptr;
+  if (!window || !pin ||
+      window->GetProfile() !=
+          Profile::FromBrowserContext(contents->GetBrowserContext())) {
+    return std::nullopt;
+  }
+  const auto key = startup::LinuxWorkspaceWindowSession::CurrentKey(*window);
+  return key && pin->MatchesWorkspace(*key, project)
+             ? std::optional(BoundStudioPreview{window->GetWeakPtr(), *key})
+             : std::nullopt;
 }
 
 base::DictValue PreviewUnavailable() {
@@ -319,6 +406,12 @@ bool IsLinuxStudioSelector(std::string_view value) {
          std::ranges::all_of(value, [](char c) {
            return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
          });
+}
+
+bool IsLinuxStudioDiffSelector(std::string_view value) {
+  return !value.empty() && value.size() <= 256 &&
+         std::ranges::all_of(value,
+                             [](char c) { return c >= '!' && c <= '~'; });
 }
 
 std::optional<LinuxStudioAdmission> ReadLinuxStudioAdmission() {
@@ -417,7 +510,7 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
     LinuxStudioPin::FromWebContents(target)->SetAdmission(admission);
     const GURL visible =
         pending ? pending->GetURL() : target->GetLastCommittedURL();
-    if ((!IsStudioProject(visible, project) || !task.empty()) &&
+    if ((!IsStudioProject(visible, project) || show_preview) &&
         visible != destination) {
       content::NavigationController::LoadURLParams params(destination);
       params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
@@ -442,13 +535,127 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
   return true;
 }
 
+bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
+                                 const base::UnguessableToken& workspace_key,
+                                 std::string_view project,
+                                 std::string_view task,
+                                 bool show_preview,
+                                 std::string_view diff_request,
+                                 std::string_view terminal_thread) {
+  const auto current = [&] {
+    return startup::LinuxWorkspaceWindowSession::CurrentKey(source) ==
+           workspace_key;
+  };
+  if (!current() || !source.IsActive() || source.IsDeleteScheduled() ||
+      source.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !source.GetTabStripModel() || !source.GetWindow() ||
+      !IsLinuxStudioSelector(project) ||
+      (!task.empty() && !IsLinuxStudioSelector(task)) ||
+      (!diff_request.empty() &&
+       (task.empty() || show_preview || !terminal_thread.empty() ||
+        !IsLinuxStudioDiffSelector(diff_request))) ||
+      (!terminal_thread.empty() && (task.empty() || show_preview ||
+                                    !IsLinuxStudioSelector(terminal_thread)))) {
+    return false;
+  }
+
+  // Reuse only a pin in the invoking window under the same child binding.
+  auto* tabs = source.GetTabStripModel();
+  const GURL destination =
+      StudioUrl(project, task, show_preview, diff_request, terminal_thread);
+  base::WeakPtr<content::WebContents> target;
+  for (int index = 0; index < tabs->count(); ++index) {
+    auto* contents = tabs->GetWebContentsAt(index);
+    const auto* pin = LinuxStudioPin::FromWebContents(contents);
+    if (pin && pin->MatchesWorkspace(workspace_key, project)) {
+      if (NoAiTab(contents)) {
+        return false;
+      }
+      target = contents->GetWeakPtr();
+      break;
+    }
+  }
+
+  auto owner = source.GetWeakPtr();
+  if (!target) {
+    auto* created = chrome::AddSelectedTabWithURL(
+        &source, destination, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+    if (!owner || !created) {
+      return false;
+    }
+    target = created->GetWeakPtr();
+    LinuxStudioPin::CreateForWebContents(created, workspace_key,
+                                         std::string(project));
+  } else {
+    auto& controller = target->GetController();
+    const auto* pending = controller.GetPendingEntry();
+    if (pending && !IsStudioProject(pending->GetURL(), project)) {
+      return false;
+    }
+    const GURL visible =
+        pending ? pending->GetURL() : target->GetLastCommittedURL();
+    if ((!IsStudioProject(visible, project) || !task.empty() || show_preview) &&
+        visible != destination) {
+      content::NavigationController::LoadURLParams params(destination);
+      params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
+      controller.LoadURLWithParams(params);
+    }
+  }
+  if (!owner || !target || !current()) {
+    return false;
+  }
+  const int index = tabs->GetIndexOfWebContents(target.get());
+  if (index == TabStripModel::kNoTab) {
+    return false;
+  }
+  startup::BindLinuxWorkspaceStudioTerminal(*target, workspace_key, project);
+  tabs->ActivateTabAt(tabs->SetTabPinned(index, true));
+  return true;
+}
+
 void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                             std::string project,
                             base::OnceCallback<void(base::DictValue)> reply) {
-  const auto* pin = IsLinuxStudioSelector(project)
-                        ? CurrentProject(&frame, project)
-                        : nullptr;
-  if (!pin) {
+  using PreviewRead =
+      base::RepeatingCallback<std::optional<LinuxPreviewProof>()>;
+  PreviewRead read;
+  base::RepeatingCallback<bool()> current;
+  const auto document = frame.GetWeakDocumentPtr();
+  const auto source = frame.GetLastCommittedURL();
+  if (const auto* pin = CurrentProject(&frame, project)) {
+    const auto admission = pin->admission();
+    read = base::BindRepeating(&ReadProjectPreview, admission, pin->scope(),
+                               project);
+    current = base::BindRepeating(
+        [](const content::WeakDocumentPtr& document,
+           const LinuxStudioAdmission& admission, const std::string& project,
+           const GURL& source) {
+          auto* frame = document.AsRenderFrameHostIfValid();
+          const auto* pin = CurrentProject(frame, project);
+          return pin && pin->admission() == admission &&
+                 frame->GetLastCommittedURL() == source;
+        },
+        document, admission, project, source);
+  } else if (const auto bound = CurrentBoundProject(&frame, project)) {
+    if (auto reader =
+            startup::LinuxWorkspaceWindowSession::BindStudioPreviewReader(
+                *bound->window, project)) {
+      read = base::BindRepeating(&ReadWorkspaceProjectPreview,
+                                 std::move(reader), project);
+      current = base::BindRepeating(
+          [](const content::WeakDocumentPtr& document,
+             const BoundStudioPreview& expected, const std::string& project,
+             const GURL& source) {
+            auto* frame = document.AsRenderFrameHostIfValid();
+            const auto bound = CurrentBoundProject(frame, project);
+            return bound && bound->window.get() == expected.window.get() &&
+                   bound->key == expected.key &&
+                   frame->GetLastCommittedURL() == source;
+          },
+          document, *bound, project, source);
+    }
+  }
+  if (!read) {
     std::move(reply).Run(PreviewUnavailable());
     return;
   }
@@ -458,25 +665,18 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
     return;
   }
   request->pending = true;
-  const auto admission = pin->admission();
-  const auto scope = pin->scope();
-  const auto source = frame.GetLastCommittedURL();
   auto [finished, unavailable] = base::SplitOnceCallback(std::move(reply));
-  auto prove = base::BindOnce(
-      [](const LinuxStudioAdmission& admission, const startup::Scope& scope,
-         const std::string& project) {
-        return ReadProjectPreview(admission, scope, project);
-      },
-      admission, scope, project);
+  auto prove =
+      base::BindOnce([](const PreviewRead& read) { return read.Run(); }, read);
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
           std::move(prove),
           base::BindOnce(
-              [](content::WeakDocumentPtr document,
-                 LinuxStudioAdmission admission, startup::Scope scope,
-                 std::string project, GURL source,
+              [](const content::WeakDocumentPtr& document,
+                 const std::string& project, PreviewRead read,
+                 base::RepeatingCallback<bool()> current,
                  base::OnceCallback<void(base::DictValue)> reply,
                  std::optional<LinuxPreviewProof> preview) {
                 auto* frame = document.AsRenderFrameHostIfValid();
@@ -486,16 +686,6 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                             : nullptr) {
                   request->pending = false;
                 }
-                auto current = base::BindRepeating(
-                    [](content::WeakDocumentPtr document,
-                       LinuxStudioAdmission admission,
-                       const std::string& project, const GURL& source) {
-                      auto* frame = document.AsRenderFrameHostIfValid();
-                      const auto* pin = CurrentProject(frame, project);
-                      return pin && pin->admission() == admission &&
-                             frame->GetLastCommittedURL() == source;
-                    },
-                    document, admission, project, source);
                 if (!preview || !current.Run()) {
                   std::move(reply).Run(PreviewUnavailable());
                   return;
@@ -511,14 +701,11 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                          "/", base::JoinString(sockets, ",")}),
                     std::move(current),
                     base::BindRepeating(
-                        [](const LinuxStudioAdmission& admission,
-                           const startup::Scope& scope,
-                           const std::string& project,
+                        [](const PreviewRead& read,
                            const LinuxPreviewProof& expected) {
-                          return ReadProjectPreview(admission, scope,
-                                                    project) == expected;
+                          return read.Run() == expected;
                         },
-                        admission, scope, project, *preview));
+                        std::move(read), *preview));
                 if (!target.is_valid()) {
                   std::move(reply).Run(PreviewUnavailable());
                   return;
@@ -527,8 +714,8 @@ void ReadLinuxStudioPreview(content::RenderFrameHost& frame,
                                          .Set("ok", true)
                                          .Set("url", target.spec()));
               },
-              frame.GetWeakDocumentPtr(), admission, scope, std::move(project),
-              source, std::move(finished)))) {
+              document, std::move(project), std::move(read), std::move(current),
+              std::move(finished)))) {
     request->pending = false;
     std::move(unavailable).Run(PreviewUnavailable());
   }

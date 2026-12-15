@@ -21,6 +21,7 @@
 #include "base/timer/timer.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
+#include "content/public/browser/weak_document_ptr.h"
 
 namespace magican::automation {
 class LaneRegistry;
@@ -56,10 +57,13 @@ class WheelController final : public WheelStateProvider,
   using FindHandoffTab =
       base::RepeatingCallback<std::optional<automation::TabKey>(
           std::string_view target_id)>;
+  using SendPeerGrantRelease = base::RepeatingCallback<bool(
+      std::string_view request_id, const automation::PeerGrant& grant)>;
 
   explicit WheelController(automation::LaneRegistry& registry,
                            SendControl send_control = {},
-                           FindHandoffTab find_handoff_tab = {});
+                           FindHandoffTab find_handoff_tab = {},
+                           SendPeerGrantRelease send_peer_grant_release = {});
   ~WheelController() override;
 
   WheelController(const WheelController&) = delete;
@@ -80,6 +84,17 @@ class WheelController final : public WheelStateProvider,
   bool RequestResume(automation::TabKey tab,
                      std::string_view lane,
                      std::string_view execution_id);
+  bool CanRequestPeerTakeover(automation::TabKey tab,
+                              std::string_view lane,
+                              std::string_view execution_id) const;
+  bool RequestPeerTakeover(automation::TabKey tab,
+                           std::string_view lane,
+                           std::string_view execution_id,
+                           content::WeakDocumentPtr document);
+  bool OnPeerGrantReleaseAcknowledged(
+      std::string_view request_id,
+      const automation::PeerGrant& grant,
+      std::string_view outcome);
   void OnControlConnectionChanged(bool connected);
   // Drop irrelevant acknowledgments before the overlay and feed see them.
   bool AcceptsStatus(const automation::LaneStatus& status) const;
@@ -147,7 +162,23 @@ class WheelController final : public WheelStateProvider,
     // The peer's name while another device or person drives this run
     // (LaneStatus::peer). Empty when this engine drives it.
     std::string peer_name;
+    std::optional<automation::PeerGrant> peer_grant;
+    std::optional<automation::PeerGrant> released_peer_grant;
+    struct PeerTakeover {
+      automation::TabKey tab = 0;
+      uint64_t document_generation = 0;
+      content::WeakDocumentPtr document;
+      std::string request_id;
+      automation::PeerGrant grant;
+      PeerTakeoverState state = PeerTakeoverState::kPending;
+      uint8_t retry_count = 0;
+    };
+    std::optional<PeerTakeover> peer_takeover;
   };
+
+  bool CanRequestPeerTakeoverForEntry(automation::TabKey tab,
+                                      const Run& run,
+                                      const Entry& entry) const;
 
   // automation::LaneStatusObserver:
   void OnLaneStatusChanged(const automation::LaneStatus& status) override;
@@ -177,6 +208,7 @@ class WheelController final : public WheelStateProvider,
   const raw_ref<automation::LaneRegistry> registry_;
   const SendControl send_control_;
   const FindHandoffTab find_handoff_tab_;
+  const SendPeerGrantRelease send_peer_grant_release_;
   std::map<std::string, Run> runs_;
   std::map<automation::TabKey, scoped_refptr<Entry>> tabs_;
   std::deque<Update> updates_;
