@@ -33,11 +33,14 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               bool scripted);
 
 #if BUILDFLAG(IS_MAC)
-// Opens fresh destination-owned app documents. Reports success only after
-// every staged app committed and the source tab roster is still current.
-void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
-                                 BrowserWindowInterface& destination,
-                                 base::OnceCallback<void(bool)> done);
+// Capture the exact source roster before the destination can open. The
+// caller supplies the independent live authorization for the source window.
+using CapturedWorkspaceRelaunch =
+    base::OnceCallback<void(BrowserWindowInterface&,
+                            base::OnceCallback<void(bool)>)>;
+CapturedWorkspaceRelaunch CaptureWorkspaceWindowRelaunch(
+    BrowserWindowInterface& source,
+    base::RepeatingCallback<bool()> source_current);
 #endif
 
 void MaybeAddInstalledAppNavigationThrottle(

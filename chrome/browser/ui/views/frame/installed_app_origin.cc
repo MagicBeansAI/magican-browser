@@ -1426,12 +1426,14 @@ using RelaunchedApps = std::vector<std::optional<PreparedAppLaunch>>;
 void FinishWindowRelaunch(base::WeakPtr<BrowserWindowInterface> source,
                           base::WeakPtr<BrowserWindowInterface> destination,
                           AppWindowAuthority authority,
+                          base::RepeatingCallback<bool()> source_current,
                           std::vector<WindowRelaunchTab> plan,
                           int selected,
                           std::shared_ptr<RelaunchedTabs> tabs,
                           base::OnceCallback<void(bool)> done,
                           std::vector<bool> results) {
-  bool success = source && destination && !destination->IsDeleteScheduled() &&
+  bool success = source && source_current.Run() && destination &&
+                 !destination->IsDeleteScheduled() &&
                  AppWindowScope(*destination) == authority &&
                  SourceTabsStillMatch(*source, plan, selected) &&
                  tabs->size() == plan.size() &&
@@ -1479,52 +1481,30 @@ void FinishWindowRelaunch(base::WeakPtr<BrowserWindowInterface> source,
   std::move(done).Run(true);
 }
 
-}  // namespace
-
-void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
-                                 BrowserWindowInterface& destination,
-                                 base::OnceCallback<void(bool)> done) {
-  const auto* init = BrowserInitState::From(&source);
-  const auto key =
-      init ? init->magican_workspace_session_key() : base::UnguessableToken();
+void RelaunchCapturedWorkspaceWindow(
+    base::WeakPtr<BrowserWindowInterface> source,
+    base::RepeatingCallback<bool()> source_current,
+    std::vector<WindowRelaunchTab> plan,
+    int selected,
+    base::ScopedClosureRunner reservation,
+    BrowserWindowInterface& destination,
+    base::OnceCallback<void(bool)> done) {
   auto authority = AppWindowScope(destination);
-  if (key.is_empty() || &source == &destination || !authority ||
-      !authority->workspace_session || source.IsDeleteScheduled() ||
-      destination.IsDeleteScheduled()) {
+  if (!source || !source_current.Run() || source.get() == &destination ||
+      !authority || !authority->workspace_session ||
+      destination.IsDeleteScheduled() ||
+      !SourceTabsStillMatch(*source, plan, selected)) {
     std::move(done).Run(false);
     return;
   }
-  auto* strip = source.GetTabStripModel();
-  std::vector<WindowRelaunchTab> plan;
   std::vector<std::optional<InstallationLaunch>> launches;
-  for (int index = 0; index < strip->count(); ++index) {
-    auto* tab = strip->GetWebContentsAt(index);
-    const auto* app = AppTab::FromWebContents(tab);
-    const auto& url = tab->GetLastCommittedURL();
-    auto* frame = tab->GetPrimaryMainFrame();
-    if (!frame || tab->GetController().GetPendingEntry() || NoAiTab(tab) ||
-        (app ? url != app->launch().url
-             : (!url.SchemeIsHTTPOrHTTPS() && url != GURL("about:blank") &&
-                !chrome::IsPackagedMagicanUiUrl(url))) ||
-        url.has_username() || url.has_password()) {
-      std::move(done).Run(false);
-      return;
-    }
-    launches.push_back(app ? std::make_optional(app->launch()) : std::nullopt);
-    plan.push_back({frame->GetWeakDocumentPtr(), url, launches.back(),
-                    strip->IsTabPinned(index)});
+  for (const auto& tab : plan) {
+    launches.push_back(tab.app);
   }
-  if (!WorkspaceRelaunches().insert(key).second) {
-    std::move(done).Run(false);
-    return;
-  }
-  done = base::BindOnce(
-      [](base::UnguessableToken key, base::OnceCallback<void(bool)> done,
-         bool success) {
-        WorkspaceRelaunches().erase(key);
-        std::move(done).Run(success);
-      },
-      key, std::move(done));
+  done = base::BindOnce([](base::ScopedClosureRunner reservation,
+                           base::OnceCallback<void(bool)> done,
+                           bool success) { std::move(done).Run(success); },
+                        std::move(reservation), std::move(done));
   auto callbacks = base::SplitOnceCallback(std::move(done));
   const bool queued = base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -1555,10 +1535,12 @@ void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
       base::BindOnce(
           [](base::WeakPtr<BrowserWindowInterface> source,
              base::WeakPtr<BrowserWindowInterface> destination,
-             AppWindowAuthority authority, std::vector<WindowRelaunchTab> plan,
-             int selected, base::OnceCallback<void(bool)> done,
+             AppWindowAuthority authority,
+             base::RepeatingCallback<bool()> source_current,
+             std::vector<WindowRelaunchTab> plan, int selected,
+             base::OnceCallback<void(bool)> done,
              std::optional<RelaunchedApps> prepared) {
-            if (!source || !destination || !prepared ||
+            if (!source || !source_current.Run() || !destination || !prepared ||
                 destination->IsDeleteScheduled() ||
                 AppWindowScope(*destination) != authority ||
                 !SourceTabsStillMatch(*source, plan, selected)) {
@@ -1580,11 +1562,12 @@ void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
             auto settle = base::BarrierCallback<bool>(
                 app_count,
                 base::BindPostTaskToCurrentDefault(base::BindOnce(
-                    &FinishWindowRelaunch, source, destination, authority, plan,
-                    selected, tabs, std::move(done))));
+                    &FinishWindowRelaunch, source, destination, authority,
+                    source_current, plan, selected, tabs, std::move(done))));
             for (size_t index = 0; index < plan.size(); ++index) {
               auto& app = (*prepared)[index];
-              if (!destination || destination->IsDeleteScheduled()) {
+              if (!source_current.Run() || !destination ||
+                  destination->IsDeleteScheduled()) {
                 if (app) {
                   settle.Run(false);
                 }
@@ -1618,12 +1601,54 @@ void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
               }
             }
           },
-          source.GetWeakPtr(), destination.GetWeakPtr(), *authority,
-          std::move(plan), strip->active_index(), std::move(callbacks.first)));
+          source, destination.GetWeakPtr(), *authority,
+          std::move(source_current), std::move(plan), selected,
+          std::move(callbacks.first)));
   if (!queued) {
     std::move(callbacks.second).Run(false);
   }
 }
+
+}  // namespace
+
+CapturedWorkspaceRelaunch CaptureWorkspaceWindowRelaunch(
+    BrowserWindowInterface& source,
+    base::RepeatingCallback<bool()> source_current) {
+  const auto* init = BrowserInitState::From(&source);
+  const auto key =
+      init ? init->magican_workspace_session_key() : base::UnguessableToken();
+  if (key.is_empty() || !source_current.Run() || source.IsDeleteScheduled()) {
+    return {};
+  }
+  auto* strip = source.GetTabStripModel();
+  std::vector<WindowRelaunchTab> plan;
+  for (int index = 0; index < strip->count(); ++index) {
+    auto* tab = strip->GetWebContentsAt(index);
+    const auto* app = AppTab::FromWebContents(tab);
+    const auto& url = tab->GetLastCommittedURL();
+    auto* frame = tab->GetPrimaryMainFrame();
+    if (!frame || tab->GetController().GetPendingEntry() || NoAiTab(tab) ||
+        (app ? url != app->launch().url
+             : (!url.SchemeIsHTTPOrHTTPS() && url != GURL("about:blank") &&
+                !chrome::IsPackagedMagicanUiUrl(url))) ||
+        url.has_username() || url.has_password()) {
+      return {};
+    }
+    plan.push_back({frame->GetWeakDocumentPtr(), url,
+                    app ? std::make_optional(app->launch()) : std::nullopt,
+                    strip->IsTabPinned(index)});
+  }
+  if (!WorkspaceRelaunches().insert(key).second) {
+    return {};
+  }
+  base::ScopedClosureRunner reservation(base::BindOnce(
+      [](base::UnguessableToken key) { WorkspaceRelaunches().erase(key); },
+      key));
+  return base::BindOnce(&RelaunchCapturedWorkspaceWindow, source.GetWeakPtr(),
+                        std::move(source_current), std::move(plan),
+                        strip->active_index(), std::move(reservation));
+}
+
 #endif
 
 void BindInstalledAppScriptedHost(
