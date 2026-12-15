@@ -41,6 +41,9 @@ struct NotifiersGeometry {
   // Bounded device-local count of offers waiting in the Ear. The notifier
   // uses it for the Ear badge/arrival cue; it never opens the Ear implicitly.
   int32 ear_unread = 0;
+  // Advances for each new Ear arrival so the native notifier can animate even
+  // when the bounded unread count stays at its maximum.
+  uint32 ear_arrival_revision = 0;
 };
 
 enum NotifiersCommand {

@@ -129,6 +129,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   void NoteSelectionOfferOpened(std::string_view moment_id,
                                 std::string_view offer_id);
   size_t EarUnread() const;
+  uint32_t EarArrivalRevision() const;
   void NoteEarOpened();
   Loudness selection_loudness() const { return selection_loudness_; }
   void SetSelectionLoudness(Loudness loudness);
@@ -326,6 +327,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                                    const SelectionResult&)>
       selection_listeners_;
   std::deque<std::string> ear_unread_;
+  uint32_t ear_arrival_revision_ = 0;
   std::string_view last_capture_status_;
   Loudness selection_loudness_ = Loudness::kGraded;
 

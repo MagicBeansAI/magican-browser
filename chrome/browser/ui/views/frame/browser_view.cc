@@ -4304,6 +4304,7 @@ void BrowserView::UpdateNotifiersCapture() {
   auto* helper = ActiveNotifiersEar();
   auto* owner = helper ? helper->capture_service() : nullptr;
   notifiers_->SetEarUnread(owner ? owner->EarUnread() : 0);
+  notifiers_->SetEarArrivalRevision(owner ? owner->EarArrivalRevision() : 0);
   notifiers_->SetEarAvailable(helper && helper->CanStartTabAudioCapture());
   if (pending_tab_audio_origin_) {
     auto* contents = GetActiveWebContents();
