@@ -24,6 +24,10 @@ inline constexpr char kMagicanSyncHistory[] = "magican.sync.history";
 // Local opt-in for Passwords (never passkeys) on a Magican sync profile.
 // Dark (PR35): default off, no UI sets it yet; it ships ahead of the two-Mac
 // acceptance walk and resets on a profile/route change and on Turn off.
+inline constexpr char kMagicanSyncExtensions[] = "magican.sync.extensions";
+// Local membership as last reconciled for the current sync profile.
+inline constexpr char kMagicanExtensionCatalogInventory[] =
+    "magican.sync.extension_catalog_inventory";
 inline constexpr char kMagicanSyncPasswords[] = "magican.sync.passwords";
 
 // This is set during the Sync-to-Signin migration  and indicates that the stats

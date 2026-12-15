@@ -2373,6 +2373,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
@@ -2760,6 +2764,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped->pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped->sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
