@@ -1387,6 +1387,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   std::vector<base::CallbackListSubscription>
       notifiers_capture_subscriptions_;
+  base::CallbackListSubscription notifiers_ear_unread_subscription_;
   base::WeakPtr<magican::em::EmTabHelper> watched_background_ear_;
   // Origins disclosed for per-tab audio capture in this window session, and
   // the origin currently awaiting first-use strip confirmation.

@@ -38,6 +38,9 @@ struct NotifiersGeometry {
   // The active tab is an eligible HTTP(S) tab with a live Everyday Magic
   // scope, so the overlay may offer the explicit Listen to this tab entry.
   bool ear_available = false;
+  // Bounded device-local count of offers waiting in the Ear. The notifier
+  // uses it for the Ear badge/arrival cue; it never opens the Ear implicitly.
+  int32 ear_unread = 0;
 };
 
 enum NotifiersCommand {
