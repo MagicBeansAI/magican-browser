@@ -55,6 +55,11 @@ struct LooseFilingOffer {
   std::string reason;
 };
 
+// The clean committed HTTP(S) address sent as an Ask-across group reference
+// (AU1.shell.SC15): strips query and fragment, and refuses non-web schemes
+// or embedded credentials. Returns an empty GURL when not admissible.
+GURL CleanAskAcrossMemberUrl(const GURL& url);
+
 enum class PurposeChipKind {
   kThread,
   kTask,
@@ -124,6 +129,12 @@ struct AskAcrossTicketEntry {
 // minting both return false.
 bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
                                 base::span<const PurposeTab> current_tabs);
+
+// Live model-backed membership check for the Composer's Send-time fence
+// (AU1.shell.SC15), matching the rail's group identity rules.
+std::vector<PurposeTab> CollectPurposeTabs(TabStripModel& model);
+bool AskAcrossMembershipCurrentInModel(const AskAcrossTicketEntry& entry,
+                                       TabStripModel& model);
 
 // One-time tickets for the group-wide Ask, mirroring BindTicketStore's
 // discipline (swap-X3-C2-bindticket-r1). The rail overview mints one ticket

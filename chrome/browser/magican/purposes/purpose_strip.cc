@@ -17,8 +17,12 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "chrome/browser/magican/purposes/tab_purposes.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/magican_ui_origin.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
@@ -452,6 +456,57 @@ bool BackgroundGroupCollapsed(tab_groups::TabGroupPurposeKind expanded,
 bool BackgroundPurposeCollapsed(std::string_view expanded_purpose_id,
                                 std::string_view group_purpose_id) {
   return group_purpose_id != expanded_purpose_id;
+}
+
+std::vector<PurposeTab> CollectPurposeTabs(TabStripModel& model) {
+  std::vector<PurposeTab> tabs;
+  for (int i = 0; i < model.count(); ++i) {
+    tabs::TabInterface* tab = model.GetTabAtIndex(i);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    if (!contents) {
+      continue;
+    }
+    PurposeTab record;
+    record.session_id = sessions::SessionTabHelper::IdForTab(contents).id();
+    record.pinned = tab->IsPinned();
+    record.discarded = contents->WasDiscarded();
+    record.active = model.active_index() == i;
+    record.title = base::UTF16ToUTF8(tab->GetTitle());
+    const auto purpose = PurposeForTab(*tab);
+    if (purpose) {
+      record.purpose = purpose->kind;
+    }
+    if (record.purpose != tab_groups::TabGroupPurposeKind::kLoose) {
+      record.purpose_id.clear();
+    }
+    if (purpose && purpose->id.has_value() && !purpose->id->empty()) {
+      record.purpose_id = *purpose->id;
+    }
+    if (const auto group = tab->GetGroup()) {
+      if (record.purpose_id.empty()) {
+        record.purpose_id = group->ToString();
+      }
+    }
+    if (record.purpose_id.empty()) {
+      record.purpose_id = base::NumberToString(record.session_id);
+    }
+    tabs.push_back(std::move(record));
+  }
+  return tabs;
+}
+
+bool AskAcrossMembershipCurrentInModel(const AskAcrossTicketEntry& entry,
+                                       TabStripModel& model) {
+  return AskAcrossMembershipCurrent(entry, CollectPurposeTabs(model));
+}
+
+GURL CleanAskAcrossMemberUrl(const GURL& url) {
+  if (!url.is_valid() ||
+      (url.scheme() != "https" && url.scheme() != "http") ||
+      url.has_username() || url.has_password()) {
+    return GURL();
+  }
+  return url.ReplaceComponents(GURL::Replacements().ClearQuery().ClearRef());
 }
 
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,

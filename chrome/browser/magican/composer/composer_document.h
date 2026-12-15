@@ -15,6 +15,7 @@
 #include "build/build_config.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
+#include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
 class BrowserWindowInterface;
@@ -185,6 +186,31 @@ struct AskAcrossDraftMember {
   int64_t navigation_id = 0;
 };
 
+// One live member of an accepted Ask-across draft held for Send: an opaque
+// document token bound to the tab's session/navigation pair and its clean
+// committed HTTP(S) address (AU1.shell.SC15).
+struct AskAcrossGroupMember {
+  int32_t session_id = 0;
+  int64_t navigation_id = 0;
+  std::string document_token;
+  std::string url;
+
+  bool operator==(const AskAcrossGroupMember&) const = default;
+};
+
+// The accepted Ask-across lease held by the floor Composer until Send or a
+// membership/document/window change invalidates it (AU1.shell.SC15).
+struct AskAcrossGroupLease {
+  base::UnguessableToken request_id;
+  std::string group_token;
+  std::string principal;
+  std::string workspace;
+  std::vector<AskAcrossGroupMember> members;
+  base::WeakPtr<BrowserWindowInterface> browser;
+  tab_groups::TabGroupPurposeKind kind = tab_groups::TabGroupPurposeKind::kLoose;
+  std::string purpose_id;
+};
+
 // At most this many members ride with one Ask-across draft. The rail's
 // ticket store applies the same cap at mint time; the floor entry refuses
 // anything larger so an oversized list can never reach the pending starter.
@@ -194,6 +220,8 @@ inline constexpr size_t kMaxAskAcrossDraftMembers = 16;
 void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
                              const std::string& text,
                              mojom::ComposerMode mode,
+                             tab_groups::TabGroupPurposeKind kind,
+                             const std::string& purpose_id,
                              std::vector<AskAcrossDraftMember> members,
                              base::OnceCallback<void(bool)> reply);
 // Native capture strip only: offer the verified meeting thread to Quick Chat.

@@ -104,6 +104,11 @@ constexpr char kInstall[] = R"js(
           });
         });
       },
+      validateAskAcrossGroup(requestId, groupToken) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32 ||
+            typeof groupToken !== 'string' || groupToken.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('validateAskAcrossGroup', requestId, groupToken, resolve));
+      },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
         return new Promise(resolve => invoke('prepareStudioDraft', requestId, resolve));
@@ -680,6 +685,20 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
               base::BindOnce(&ComposerBindings::ResolveUnknownFloorLinkCommit,
                              weak_factory_.GetWeakPtr(),
                              v8::Global<v8::Function>(isolate, callback))));
+    }
+  } else if (method == "validateAskAcrossGroup") {
+    std::string id, group_token;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 &&
+        args->GetNext(&group_token) && group_token.size() == 32 &&
+        args->GetNext(&callback)) {
+      host_->ValidateAskAcrossGroup(
+          id, group_token,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "prepareStudioDraft") {
     std::string id;
@@ -1530,17 +1549,22 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                                    const std::string& tab_revision,
                                    const std::string& principal,
                                    const std::string& workspace,
-                                   int64_t expires_at_ms) {
-  Call(listener_, "feedDraft",
-       base::Value(base::DictValue()
-                       .Set("requestId", request_id)
-                       .Set("mode", ModeName(mode))
-                       .Set("text", text)
-                       .Set("tabRevision", tab_revision)
-                       .Set("scope", base::DictValue()
-                                         .Set("principal", principal)
-                                         .Set("workspace", workspace))
-                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+                                   int64_t expires_at_ms,
+                                   const std::string& group_context_json) {
+  base::DictValue payload =
+      base::DictValue()
+          .Set("requestId", request_id)
+          .Set("mode", ModeName(mode))
+          .Set("text", text)
+          .Set("tabRevision", tab_revision)
+          .Set("scope", base::DictValue()
+                            .Set("principal", principal)
+                            .Set("workspace", workspace))
+          .Set("expiresAt", static_cast<double>(expires_at_ms));
+  if (!group_context_json.empty()) {
+    payload.Set("groupContextJson", group_context_json);
+  }
+  Call(listener_, "feedDraft", base::Value(std::move(payload)));
 }
 
 void ComposerBindings::OnFloorLinkDraft(const std::string& request_id,

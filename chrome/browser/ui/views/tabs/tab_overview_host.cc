@@ -84,6 +84,52 @@ mojom::ComposerMode AskAcrossComposerMode(
   return mojom::ComposerMode::kGo;
 }
 
+// One fresh grant per askable rail group. Tickets minted for an earlier
+// snapshot of this window are revoked first, so a republished snapshot can
+// never be asked across with a stale membership. Groups larger than
+// AskAcrossTicketStore::kMaxMembers mint no ticket, so they publish no grant
+// and the web action stays hidden for them.
+std::vector<purposes::AskAcrossGrant> MintAskAcrossGrants(
+    BrowserWindowInterface& window,
+    base::span<const purposes::PurposeTab> tabs,
+    TabStripModel& model) {
+  std::vector<purposes::AskAcrossGrant> grants;
+  purposes::AskAcrossTicketStore& store = purposes::GetAskAcrossTicketStore();
+  store.RevokeWindow(&window);
+  const purposes::PurposeStripLayout layout =
+      purposes::LayoutPurposeStrip(tabs);
+  for (const purposes::PurposeGroup& group : layout.groups) {
+    const std::optional<tab_groups::TabGroupPurposeKind> kind =
+        purposes::AskablePurposeKind(group.kind);
+    if (!kind) {
+      continue;
+    }
+    std::vector<purposes::AskAcrossMember> members;
+    for (int32_t id : group.session_ids) {
+      tabs::TabInterface* tab = FindSessionTab(model, id);
+      content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+      content::RenderFrameHost* frame =
+          contents ? contents->GetPrimaryMainFrame() : nullptr;
+      if (frame) {
+        members.push_back({id, frame->GetNavigationId()});
+      }
+    }
+    std::string ticket = store.Mint(&window, window.GetProfile(), *kind,
+                                    group.id, std::move(members),
+                                    base::TimeTicks::Now());
+    if (ticket.empty()) {
+      continue;
+    }
+    purposes::AskAcrossGrant grant;
+    grant.kind = *kind;
+    grant.purpose_id = group.id;
+    grant.session_ids = group.session_ids;
+    grant.ticket = std::move(ticket);
+    grants.push_back(std::move(grant));
+  }
+  return grants;
+}
+
 #endif
 
 gfx::Rect OverviewBounds(BrowserView* browser_view) {
@@ -220,13 +266,18 @@ void TabOverviewHost::Publish() {
     return;
   }
   const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model);
-  // The staged member list is not yet attached to the conversational send.
-  // Revoke earlier grants and omit new ones until the exact admitted group
-  // can reach that send without losing document identity (SC15).
+  // Ask across stages the exact member list into the Composer floor, which
+  // carries it to Send and rechecks every member document before dispatch
+  // (AU1.shell.SC15). Publishing revokes this window's earlier tickets and
+  // mints one fresh single-use grant per askable group.
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  purposes::GetAskAcrossTicketStore().RevokeWindow(browser_);
-#endif
+  const std::vector<purposes::AskAcrossGrant> grants =
+      MintAskAcrossGrants(*browser_, tabs, *model);
+  document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model),
+                                                grants);
+#else
   document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model));
+#endif
   last_fragment_ = std::string(document_url_.ref());
   content::WebContents* contents = web_view_->GetWebContents(document_url_);
   if (!contents) {
@@ -449,7 +500,8 @@ void TabOverviewHost::ApplyAskAcross(std::string_view ticket) {
     members.push_back({member.session_id, member.navigation_id});
   }
   composer::OpenAskAcrossFloorDraft(
-      *browser_, text, AskAcrossComposerMode(entry.kind), std::move(members),
+      *browser_, text, AskAcrossComposerMode(entry.kind), entry.kind,
+      entry.purpose_id, std::move(members),
       base::BindOnce(&TabOverviewHost::OnAskAcrossDraftReply,
                      weak_factory_.GetWeakPtr()));
 #else
