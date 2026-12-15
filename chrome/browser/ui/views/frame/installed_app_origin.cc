@@ -18,6 +18,7 @@
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -30,8 +31,15 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/startup/startup_custody.h"
+
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#elif BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/startup/workspace_session.h"
+#endif
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -64,9 +72,22 @@
 namespace magican {
 namespace {
 
-using startup::WindowScopeAuthority;
+#if BUILDFLAG(IS_MAC)
+using AppWindowAuthority = startup::WindowScopeAuthority;
 using startup::WorkspaceWindowSession;
-constexpr std::string_view kHostPrefix = "magican-install-";
+#else
+using AppWindowAuthority = base::UnguessableToken;
+#endif
+
+std::optional<AppWindowAuthority> AppWindowScope(
+    const BrowserWindowInterface& window) {
+#if BUILDFLAG(IS_MAC)
+  return startup::LiveWindowScope(window);
+#else
+  return startup::LinuxWorkspaceWindowSession::CurrentKey(window);
+#endif
+}
+
 constexpr std::string_view kAppPath = "/api/magician/v2/apps/installations/";
 constexpr size_t kMaxRegisteredOrigins = 128;
 constexpr char kScriptedQuery[] = "surface=scripted";
@@ -127,15 +148,9 @@ std::optional<InstallationLaunch> ParseLaunchReply(
   const auto* surface = data->FindString("surfaceRevision");
   const auto* grant = data->FindString("grantRevision");
   if (!id || *id != installation_id || !host ||
-      host->size() != kHostPrefix.size() + 40 ||
-      !host->starts_with(kHostPrefix) ||
-      !std::ranges::all_of(std::string_view(*host).substr(kHostPrefix.size()),
-                           [](char c) {
-                             return base::IsAsciiDigit(c) ||
-                                    (c >= 'a' && c <= 'f');
-                           }) ||
-      !generation || generation->empty() || !package || package->empty() ||
-      !surface || surface->empty() || !grant || grant->empty()) {
+      !chrome::IsMagicanInstalledAppHost(*host) || !generation ||
+      generation->empty() || !package || package->empty() || !surface ||
+      surface->empty() || !grant || grant->empty()) {
     return std::nullopt;
   }
   return InstallationLaunch{
@@ -149,11 +164,82 @@ std::optional<InstallationLaunch> ParseLaunchReply(
       *grant};
 }
 
-std::optional<InstallationLaunch> ReadLaunch(
-    const WorkspaceWindowSession& session,
-    const std::string& installation_id,
-    const std::string& app_route,
-    bool scripted = false) {
+// Browser-owned backing for one installed-app document. Linux carries only
+// the two read routes bound to the admitting window's live child.
+class AppSession : public base::RefCountedThreadSafe<AppSession> {
+ public:
+#if BUILDFLAG(IS_MAC)
+  explicit AppSession(scoped_refptr<WorkspaceWindowSession> session)
+      : session_(std::move(session)) {}
+#else
+  AppSession(startup::LinuxWorkspaceWindowSession::InstalledAppReader reader,
+             std::string_view installation,
+             std::string_view route,
+             scoped_refptr<startup::CustodyLiveness> document)
+      : reader_(std::move(reader)),
+        launch_path_(base::StrCat({kAppPath, installation, "/native-launch"})),
+        view_path_(base::StrCat({kAppPath, installation, "/surfaces", route})),
+        document_(std::move(document)) {}
+#endif
+
+  bool current() const {
+#if BUILDFLAG(IS_MAC)
+    return session_->current();
+#else
+    return document_->data.load();
+#endif
+  }
+
+  void Retire() {
+#if BUILDFLAG(IS_LINUX)
+    document_->data.store(false);
+#endif
+  }
+
+  GURL engine() const {
+#if BUILDFLAG(IS_MAC)
+    return session_->roster().engine;
+#else
+    return GURL(chrome::kMagicianEngineOrigin);
+#endif
+  }
+
+  std::optional<credential::InboundHttp> Request(std::string_view method,
+                                                 std::string_view path,
+                                                 std::string body) const {
+#if BUILDFLAG(IS_MAC)
+    return session_->Request(method, path, std::move(body));
+#else
+    if (method != "GET" || !body.empty()) {
+      return std::nullopt;
+    }
+    if (path == launch_path_) {
+      return reader_.Run(/*read_view=*/false);
+    }
+    if (path == view_path_) {
+      return reader_.Run(/*read_view=*/true);
+    }
+    return std::nullopt;
+#endif
+  }
+
+ private:
+  friend class base::RefCountedThreadSafe<AppSession>;
+  ~AppSession() = default;
+#if BUILDFLAG(IS_MAC)
+  const scoped_refptr<WorkspaceWindowSession> session_;
+#else
+  const startup::LinuxWorkspaceWindowSession::InstalledAppReader reader_;
+  const std::string launch_path_;
+  const std::string view_path_;
+  const scoped_refptr<startup::CustodyLiveness> document_;
+#endif
+};
+
+std::optional<InstallationLaunch> ReadLaunch(const AppSession& session,
+                                             const std::string& installation_id,
+                                             const std::string& app_route,
+                                             bool scripted = false) {
   return ParseLaunchReply(
       installation_id, app_route, scripted,
       session.Request("GET",
@@ -178,7 +264,7 @@ std::string EscapeValue(const base::Value& value) {
   return {};
 }
 
-std::optional<std::string> ReadResultView(const WorkspaceWindowSession& session,
+std::optional<std::string> ReadResultView(const AppSession& session,
                                           const InstallationLaunch& launch) {
   if (ReadLaunch(session, launch.installation_id, launch.app_route) != launch) {
     return std::nullopt;
@@ -247,32 +333,42 @@ std::optional<std::string> ReadResultView(const WorkspaceWindowSession& session,
   return html;
 }
 
+#if BUILDFLAG(IS_MAC)
 struct PersonalAppLogin {
   startup::CustodyOwner owner;
   startup::CustodyTicket ticket;
   startup::Scope scope;
 };
+#endif
 
 struct PreparedAppLaunch {
-  scoped_refptr<WorkspaceWindowSession> session;
+  scoped_refptr<AppSession> session;
   InstallationLaunch launch;
 };
 
-std::optional<PreparedAppLaunch> PrepareAppLaunch(
+#if BUILDFLAG(IS_MAC)
+scoped_refptr<AppSession> PrepareAppSession(
     scoped_refptr<WorkspaceWindowSession> session,
-    std::optional<PersonalAppLogin> personal,
-    std::string installation_id,
-    std::string route,
-    bool scripted) {
+    std::optional<PersonalAppLogin> personal) {
   if (personal) {
     auto roster = startup::ReadWorkspaceRoster(std::move(personal->owner),
                                                std::move(personal->ticket));
     if (!roster || roster->login_scope != personal->scope) {
-      return std::nullopt;
+      return nullptr;
     }
     session =
         startup::MintWorkspaceWindowSession(std::move(*roster), "default");
   }
+  return session ? base::MakeRefCounted<AppSession>(std::move(session))
+                 : nullptr;
+}
+#endif
+
+std::optional<PreparedAppLaunch> PrepareAppLaunch(
+    scoped_refptr<AppSession> session,
+    std::string installation_id,
+    std::string route,
+    bool scripted) {
   if (!session) {
     return std::nullopt;
   }
@@ -292,14 +388,14 @@ class AppTab final : public content::WebContentsObserver,
            (pending ? pending->GetURL() == url
                     : web_contents()->GetLastCommittedURL() == url) &&
            owner_ && session_->current() && !owner_->IsDeleteScheduled() &&
-           startup::LiveWindowScope(*owner_) == authority_ &&
+           AppWindowScope(*owner_) == authority_ &&
            owner_->GetTabStripModel()->GetIndexOfWebContents(web_contents()) !=
                TabStripModel::kNoTab &&
            !NoAiTab(web_contents());
   }
 
   const InstallationLaunch& launch() const { return launch_; }
-  scoped_refptr<WorkspaceWindowSession> session() const { return session_; }
+  scoped_refptr<AppSession> session() const { return session_; }
 
   BrowserWindowInterface* ActiveOwner() const {
     return Current(launch_.url) && owner_->IsActive() &&
@@ -313,7 +409,7 @@ class AppTab final : public content::WebContentsObserver,
   // the installation was quarantined): retire the tab so nothing further is
   // served to it, and close it.
   void Revoke() {
-    retired_ = true;
+    Retire();
     if (auto* owner = owner_.get()) {
       auto* strip = owner->GetTabStripModel();
       const int index = strip->GetIndexOfWebContents(web_contents());
@@ -351,7 +447,7 @@ class AppTab final : public content::WebContentsObserver,
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted() &&
         (navigation->GetURL() != launch_.url || navigation->IsErrorPage())) {
-      retired_ = true;
+      Retire();
     }
   }
 
@@ -359,9 +455,9 @@ class AppTab final : public content::WebContentsObserver,
   friend class content::WebContentsUserData<AppTab>;
   AppTab(content::WebContents* contents,
          base::WeakPtr<BrowserWindowInterface> owner,
-         scoped_refptr<WorkspaceWindowSession> session,
+         scoped_refptr<AppSession> session,
          InstallationLaunch launch,
-         WindowScopeAuthority authority)
+         AppWindowAuthority authority)
       : content::WebContentsObserver(contents),
         content::WebContentsUserData<AppTab>(*contents),
         owner_(std::move(owner)),
@@ -369,10 +465,17 @@ class AppTab final : public content::WebContentsObserver,
         launch_(std::move(launch)),
         authority_(std::move(authority)) {}
 
+  ~AppTab() override { Retire(); }
+
+  void Retire() {
+    retired_ = true;
+    session_->Retire();
+  }
+
   const base::WeakPtr<BrowserWindowInterface> owner_;
-  const scoped_refptr<WorkspaceWindowSession> session_;
+  const scoped_refptr<AppSession> session_;
   const InstallationLaunch launch_;
-  const WindowScopeAuthority authority_;
+  const AppWindowAuthority authority_;
   bool retired_ = false;
   content::WeakDocumentPtr scripted_document_;
   GURL scripted_entry_;
@@ -396,7 +499,7 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(AppTab);
 // DidFinishNavigation.
 enum class LaunchDrift { kNone, kDrifted, kInactive, kUnknown };
 
-LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
+LaunchDrift ProbeLaunchDrift(const AppSession& session,
                              const InstallationLaunch& launch) {
   const auto reply = session.Request(
       "GET", base::StrCat({kAppPath, launch.installation_id, "/native-launch"}),
@@ -440,7 +543,7 @@ LaunchDrift ProbeLaunchDrift(const WorkspaceWindowSession& session,
 // reloaded before the worker reply lands, the pending check is retired
 // instead of closing whatever the tab now shows.
 void ConfirmRevokeOnDrift(content::WeakDocumentPtr document,
-                          scoped_refptr<WorkspaceWindowSession> session,
+                          scoped_refptr<AppSession> session,
                           const InstallationLaunch& launch) {
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -488,14 +591,13 @@ std::string ScriptedEndpoint(const InstallationLaunch& launch,
       {kAppPath, launch.installation_id, kScriptedPath, suffix});
 }
 
-void EndScriptedSession(scoped_refptr<WorkspaceWindowSession> session,
-                        std::string path) {
+void EndScriptedSession(scoped_refptr<AppSession> session, std::string path) {
   base::ThreadPool::PostTask(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
       base::BindOnce(
-          [](scoped_refptr<WorkspaceWindowSession> session, std::string path) {
+          [](scoped_refptr<AppSession> session, std::string path) {
             session->Request("POST", path, {});
           },
           std::move(session), std::move(path)));
@@ -514,10 +616,9 @@ bool IsLocalEngine(const GURL& engine) {
          !engine.has_username() && !engine.has_password();
 }
 
-std::optional<ScriptedPlan> ReadScriptedPlan(
-    scoped_refptr<WorkspaceWindowSession> session,
-    const InstallationLaunch& launch) {
-  const GURL& engine = session->roster().engine;
+std::optional<ScriptedPlan> ReadScriptedPlan(scoped_refptr<AppSession> session,
+                                             const InstallationLaunch& launch) {
+  const GURL engine = session->engine();
   if (!IsLocalEngine(engine) ||
       ReadLaunch(*session, launch.installation_id, launch.app_route,
                  /*scripted=*/true) != launch) {
@@ -683,8 +784,7 @@ class ScriptedHost final
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, Traits(),
             base::BindOnce(
-                [](scoped_refptr<WorkspaceWindowSession> session,
-                   InstallationLaunch launch,
+                [](scoped_refptr<AppSession> session, InstallationLaunch launch,
                    std::shared_ptr<const std::atomic_bool> closed,
                    std::string body) -> std::optional<credential::InboundHttp> {
                   if (closed->load() ||
@@ -814,7 +914,7 @@ class ScriptedHost final
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, Traits(),
             base::BindOnce(
-                [](scoped_refptr<WorkspaceWindowSession> session,
+                [](scoped_refptr<AppSession> session,
                    InstallationLaunch launch) {
                   return ReadLaunch(*session, launch.installation_id,
                                     launch.app_route, /*scripted=*/true);
@@ -842,7 +942,7 @@ class ScriptedHost final
            tab->Current(launch_.url) && tab->launch() == launch_;
   }
 
-  static bool PostSessionEvent(scoped_refptr<WorkspaceWindowSession> session,
+  static bool PostSessionEvent(scoped_refptr<AppSession> session,
                                const std::string& path) {
     auto response = session->Request("POST", path, {});
     return response && response->status >= 200 && response->status < 300;
@@ -923,7 +1023,7 @@ class ScriptedHost final
   }
 
   const InstallationLaunch launch_;
-  const scoped_refptr<WorkspaceWindowSession> session_;
+  const scoped_refptr<AppSession> session_;
   std::shared_ptr<std::atomic_bool> closed_ =
       std::make_shared<std::atomic_bool>(false);
   std::optional<ScriptedPlan> plan_;
@@ -1015,8 +1115,7 @@ class AppOriginSource final : public content::URLDataSource {
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
          base::TaskPriority::USER_VISIBLE},
         base::BindOnce(
-            [](scoped_refptr<WorkspaceWindowSession> session,
-               InstallationLaunch launch) {
+            [](scoped_refptr<AppSession> session, InstallationLaunch launch) {
               return ReadResultView(*session, launch);
             },
             tab->session(), tab->launch()),
@@ -1065,7 +1164,7 @@ class AppOriginUi final : public ui::UntrustedWebUIController {
       content::URLDataSource::Add(
           web_ui->GetWebContents()->GetBrowserContext(),
           std::make_unique<AppOriginSource>(
-              url.GetWithEmptyPath(), tab->session()->roster().engine,
+              url.GetWithEmptyPath(), tab->session()->engine(),
               ScriptedEndpoint(tab->launch(), "/assets/")));
     }
   }
@@ -1114,16 +1213,25 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
       !contents || NoAiTab(contents)) {
     return;
   }
-  auto authority = startup::LiveWindowScope(owner);
-  if (!authority ||
-      (!authority->workspace_session &&
-       authority->scope.workspace != "default") ||
-      !frame->ConsumeTransientUserActivation()) {
+  auto authority = AppWindowScope(owner);
+  if (!authority) {
     return;
   }
-  // A tagged workspace always uses its own session. An ordinary signed-in
-  // Personal window instead mints a native default-workspace session for this
-  // app tab without changing the window's own startup credential.
+#if BUILDFLAG(IS_MAC)
+  if (!authority->workspace_session &&
+      authority->scope.workspace != "default") {
+    return;
+  }
+#else
+  if (scripted) {
+    return;
+  }
+#endif
+  if (!frame->ConsumeTransientUserActivation()) {
+    return;
+  }
+#if BUILDFLAG(IS_MAC)
+  // Personal on Mac obtains a default-workspace app child from its live login.
   std::optional<PersonalAppLogin> personal;
   if (!authority->workspace_session) {
     auto login_owner = startup::MakeCustodyOwner(owner.GetProfile()->GetPath());
@@ -1131,9 +1239,31 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
     personal = PersonalAppLogin{std::move(login_owner), std::move(ticket),
                                 authority->scope};
   }
-  auto prepare = base::BindOnce(&PrepareAppLaunch, authority->workspace_session,
-                                std::move(personal), std::move(installation_id),
-                                std::move(app_route), scripted);
+  auto prepare = base::BindOnce(
+      [](scoped_refptr<WorkspaceWindowSession> session,
+         std::optional<PersonalAppLogin> personal, std::string installation,
+         std::string route, bool scripted) {
+        return PrepareAppLaunch(
+            PrepareAppSession(std::move(session), std::move(personal)),
+            std::move(installation), std::move(route), scripted);
+      },
+      authority->workspace_session, std::move(personal),
+      std::move(installation_id), std::move(app_route), scripted);
+#else
+  auto live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  auto reader = startup::LinuxWorkspaceWindowSession::BindInstalledAppReader(
+      owner, installation_id, app_route, live);
+  if (!reader) {
+    return;
+  }
+  auto session = base::MakeRefCounted<AppSession>(
+      std::move(reader), installation_id, app_route, std::move(live));
+  auto prepare =
+      base::BindOnce(&PrepareAppLaunch, std::move(session),
+                     std::move(installation_id), std::move(app_route),
+                     /*scripted=*/false);
+#endif
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE,
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1141,14 +1271,14 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
       std::move(prepare),
       base::BindOnce(
           [](base::WeakPtr<BrowserWindowInterface> owner,
-             content::WeakDocumentPtr source, WindowScopeAuthority authority,
+             content::WeakDocumentPtr source, AppWindowAuthority authority,
              std::optional<PreparedAppLaunch> prepared) {
             auto* frame = source.AsRenderFrameHostIfValid();
             if (!owner || !owner->IsActive() || owner->IsDeleteScheduled() ||
                 !frame || !frame->IsActive() || !prepared ||
                 NoAiTab(content::WebContents::FromRenderFrameHost(frame)) ||
                 !prepared->session->current() ||
-                startup::LiveWindowScope(*owner) != authority ||
+                AppWindowScope(*owner) != authority ||
                 !EnsureOrigin(prepared->launch.url)) {
               return;
             }

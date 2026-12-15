@@ -712,6 +712,31 @@ class LinuxWorkspaceWindowSession::State
         attempt_);
   }
 
+  InstalledAppReader BindInstalledAppReader(
+      GURL launch,
+      GURL view,
+      scoped_refptr<CustodyLiveness> document) {
+    const auto& child = child_->custody();
+    using ReadCustody = base::RefCountedData<CustodySession>;
+    auto reader = base::MakeRefCounted<ReadCustody>(
+        std::in_place, child.engine(), child.record(), child.expiry(),
+        std::string(child.bearer()));
+    return base::BindRepeating(
+        [](scoped_refptr<ReadCustody> reader, const GURL& launch,
+           const GURL& view, uint64_t route_revision,
+           scoped_refptr<CustodyLiveness> attempt,
+           scoped_refptr<CustodyLiveness> document, bool read_view) {
+          return SendScopedRequest(
+              reader->data.bearer(), read_view ? view : launch, [&] {
+                return document->data.load() && attempt->data.load() &&
+                       reader->data.expiry() > base::Time::Now() &&
+                       NativeRouteMatches(route_revision);
+              });
+        },
+        std::move(reader), std::move(launch), std::move(view),
+        last_attempt_->route_revision, attempt_, std::move(document));
+  }
+
   bool StartRead(
       std::string path,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
@@ -1051,6 +1076,40 @@ LinuxWorkspaceWindowSession::BindStudioPreviewReader(
   return state->BindStudioPreviewReader(
       engine.Resolve(base::StrCat({"/api/magician/v2/vibedev/projects/",
                                    project, "/preview?verify_listener=true"})));
+}
+
+LinuxWorkspaceWindowSession::InstalledAppReader
+LinuxWorkspaceWindowSession::BindInstalledAppReader(
+    const BrowserWindowInterface& window,
+    std::string_view installation,
+    std::string_view app_route,
+    scoped_refptr<CustodyLiveness> document) {
+  auto* state = State::Find(window);
+  if (!state || !document || !document->data.load() || installation.empty() ||
+      installation.size() > 128 ||
+      installation.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO"
+                                     "PQRSTUVWXYZ0123456789-_.") !=
+          std::string_view::npos ||
+      !app_route.starts_with('/') || app_route.size() > 512 ||
+      app_route.find_first_not_of("/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"
+                                  "RSTUVWXYZ0123456789-_.") !=
+          std::string_view::npos) {
+    return {};
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  const auto base_path =
+      base::StrCat({"/api/magician/v2/apps/installations/", installation});
+  const auto launch_path = base::StrCat({base_path, "/native-launch"});
+  const auto view_path = base::StrCat({base_path, "/surfaces", app_route});
+  GURL launch = engine.Resolve(launch_path);
+  GURL view = engine.Resolve(view_path);
+  if (launch.path() != launch_path || view.path() != view_path ||
+      !url::Origin::Create(engine).IsSameOriginWith(launch) ||
+      !url::Origin::Create(engine).IsSameOriginWith(view)) {
+    return {};
+  }
+  return state->BindInstalledAppReader(std::move(launch), std::move(view),
+                                       std::move(document));
 }
 
 std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(

@@ -24,6 +24,21 @@ inline constexpr char kPackagedMagicanUiOrigin[] =
 inline constexpr char kLoomPeekPath[] = "/loom?standalone=1";
 inline constexpr char kMagicanLegacyThreadDocumentPath[] = "/side-panel/thread";
 
+// Native app installations have a separate untrusted origin. The host carries
+// a 20-byte engine-issued identifier encoded as lowercase hex.
+inline bool IsMagicanInstalledAppHost(std::string_view host) {
+  constexpr std::string_view kPrefix = "magican-install-";
+  return host.size() == kPrefix.size() + 40 && host.starts_with(kPrefix) &&
+         host.substr(kPrefix.size()).find_first_not_of("0123456789abcdef") ==
+             std::string_view::npos;
+}
+
+inline bool IsMagicanInstalledAppUrl(const GURL& url) {
+  return url.is_valid() && url.SchemeIs("chrome-untrusted") &&
+         IsMagicanInstalledAppHost(url.host()) && !url.has_port() &&
+         !url.has_username() && !url.has_password();
+}
+
 inline bool IsPackagedMagicanUiUrl(const GURL& url) {
   return url.is_valid() && url.SchemeIs("chrome-untrusted") &&
          url.host() == kPackagedMagicanUiHost && !url.has_port() &&

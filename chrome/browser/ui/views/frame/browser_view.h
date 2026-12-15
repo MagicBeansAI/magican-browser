@@ -461,7 +461,7 @@ class BrowserView : public BrowserWindow,
 
   // Returns the active WebContents.
   content::WebContents* GetActiveWebContents();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   std::u16string GetInstalledAppAddressForDisplay() const;
 #endif
 
