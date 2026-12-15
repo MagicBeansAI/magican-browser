@@ -30,7 +30,8 @@ bool ExpectDark(std::string_view id) {
   if (base::EndsWith(id, "-light", base::CompareCase::SENSITIVE)) {
     return false;
   }
-  return id == "arcane-terminal" || id == "retro-16bit" || id == "jarvis";
+  return id == "arcane-terminal" || id == "retro-16bit" || id == "jarvis" ||
+         id == "aurora";
 }
 
 TEST(MagicanFramePaletteTest, LookSharesAppearanceWithoutChangingColors) {
@@ -52,7 +53,12 @@ TEST(MagicanFramePaletteTest, AutoResolvesBothVariantsOfEveryFamily) {
   size_t families = 0;
   for (const auto& row : AllFramePalettes()) {
     if (row.mode != FrameMode::kLight) {
-      EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/false), nullptr);
+      if (row.id == "aurora") {
+        EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/false), &row);
+        EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/true), &row);
+      } else {
+        EXPECT_EQ(ResolveFramePalette(row.id, /*dark=*/false), nullptr);
+      }
       continue;
     }
     ++families;
@@ -61,13 +67,13 @@ TEST(MagicanFramePaletteTest, AutoResolvesBothVariantsOfEveryFamily) {
     ASSERT_TRUE(dark) << row.id;
     EXPECT_EQ(dark->mode, FrameMode::kDark);
   }
-  EXPECT_EQ(families * 2, AllFramePalettes().size());
+  EXPECT_EQ(families * 2 + 1, AllFramePalettes().size());
   EXPECT_EQ(ResolveFramePalette("unknown", /*dark=*/true), nullptr);
 }
 
-TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
+TEST(MagicanFramePalette, BakedTableHasTwentyFiveDistinctRows) {
   const auto rows = AllFramePalettes();
-  EXPECT_EQ(rows.size(), 24u);
+  EXPECT_EQ(rows.size(), 25u);
   std::set<std::string_view> ids;
   std::set<std::tuple<SkColor, SkColor, SkColor>> colors;
   for (const FramePalette& row : rows) {
@@ -82,8 +88,8 @@ TEST(MagicanFramePalette, BakedTableHasTwentyFourDistinctRows) {
     EXPECT_EQ(row.mode == FrameMode::kDark, ExpectDark(row.id)) << row.id;
     EXPECT_EQ(FindFramePalette(row.id), &row);
   }
-  EXPECT_EQ(ids.size(), 24u);
-  EXPECT_EQ(colors.size(), 24u);
+  EXPECT_EQ(ids.size(), 25u);
+  EXPECT_EQ(colors.size(), 25u);
 }
 
 TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
@@ -120,7 +126,7 @@ TEST(MagicanFramePalette, ChromeRolesReachContrastInEveryAppearance) {
 }
 
 TEST(MagicanFramePalette, NativeFrameRolesReserveDriverHues) {
-  ASSERT_EQ(AllFramePalettes().size(), 24u);
+  ASSERT_EQ(AllFramePalettes().size(), 25u);
   for (const FramePalette& baked : AllFramePalettes()) {
     SCOPED_TRACE(baked.id);
     const FramePalette native = GetNativeFramePalette(baked);
