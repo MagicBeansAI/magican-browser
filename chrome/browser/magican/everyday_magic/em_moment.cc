@@ -68,6 +68,11 @@ std::optional<Loudness> ParseLoudness(std::string_view name) {
   return std::nullopt;
 }
 
+bool IsValidVisibleExcerpt(std::string_view text) {
+  return text.size() <= kMaxVisibleExcerptBytes &&
+         TextOk(text, kMaxVisibleExcerptBytes, /*allow_empty=*/false);
+}
+
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
       draft.generation < 0) {
@@ -81,6 +86,14 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
     return std::nullopt;
   }
   base::DictValue body;
+  if (!draft.excerpt.empty()) {
+    if ((draft.kind != MomentKind::kDwell &&
+         draft.kind != MomentKind::kArticleDone) ||
+        url.has_query() || !IsValidVisibleExcerpt(draft.excerpt)) {
+      return std::nullopt;
+    }
+    body.Set("excerpt", draft.excerpt);
+  }
   body.Set("moment_id", draft.moment_id);
   body.Set("tab_id", draft.tab_id);
   body.Set("generation", draft.generation);

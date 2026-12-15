@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
 #define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <deque>
@@ -44,6 +45,7 @@ struct MomentDraft {
   std::string url;
   std::string title;
   std::string selection;
+  std::string excerpt;
   int dwell_ms = 0;
   Loudness loudness = Loudness::kGraded;
 };
@@ -51,6 +53,9 @@ struct MomentDraft {
 // nullopt when a field breaks the contract. The caller wipes `draft`'s
 // text either way. Over-cap text is refused here, not clipped again.
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft);
+
+inline constexpr size_t kMaxVisibleExcerptBytes = 4000;
+bool IsValidVisibleExcerpt(std::string_view text);
 
 enum class IngressDisposition {
   kAccept,

@@ -4177,6 +4177,16 @@ void WebFrameWidgetImpl::NotifySwapAndPresentationTimeForTesting(
   NotifySwapAndPresentationTime(std::move(callbacks));
 }
 
+void WebFrameWidgetImpl::RequestVisibleExcerptPresentation(
+    base::OnceCallback<void(const viz::FrameTimingDetails&)> callback) {
+  if (auto* host = LayerTreeHost()) {
+    NotifyPresentationTime(std::move(callback));
+    host->SetNeedsCommitWithForcedRedraw();
+    return;
+  }
+  std::move(callback).Run(viz::FrameTimingDetails());
+}
+
 void WebFrameWidgetImpl::NotifyPresentationTime(
     base::OnceCallback<void(const viz::FrameTimingDetails&)>
         presentation_callback) {

@@ -66,6 +66,7 @@ std::string DocumentKey(const content::RenderFrameHost* frame) {
 // different event.
 constexpr base::TimeDelta kActionCredit = base::Milliseconds(1500);
 constexpr base::TimeDelta kSelectionSettle = base::Milliseconds(450);
+constexpr base::TimeDelta kVisibleExcerptDeadline = base::Milliseconds(150);
 
 // Process attribution is not user intent. DevTools forwards input as
 // kBrowser and sets kFromDebugger. Magican synthesis, cursor-relative
@@ -544,6 +545,7 @@ void EmTabHelper::Arm() {
 }
 
 void EmTabHelper::OnAgentDisconnected() {
+  CancelVisibleExcerpt();
   const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
@@ -555,6 +557,7 @@ void EmTabHelper::OnAgentDisconnected() {
 }
 
 void EmTabHelper::Disarm() {
+  CancelVisibleExcerpt();
   // Capture off, a hide, or leaving the pane lands here. The gap until the
   // next admitted tick does not count.
   dwell_clock_.Break();
@@ -704,6 +707,7 @@ void EmTabHelper::CloseScrollCredit() {
 }
 
 void EmTabHelper::ClearNetworkEvidence() {
+  excerpt_document_verified_ = false;
   committed_public_network_ = false;
   committed_document_ = content::WeakDocumentPtr();
 }
@@ -1022,6 +1026,7 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
           ? base::HexEncodeLower(crypto::hash::Sha256(draft.selection))
           : std::string();
   Wipe(&draft.selection);
+  Wipe(&draft.excerpt);
   Wipe(&draft.title);
   Wipe(&draft.url);
   if (!json || !service_) {
@@ -1041,8 +1046,7 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
 }
 
 void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
-  // The detector is already committed. A refused send releases the flight
-  // and spends that dwell or finish. No page text is copied.
+  // The detector already spent this dwell or article finish.
   if (!service_ || !service_->AmbientFlightOpen(flight)) {
     return;
   }
@@ -1064,7 +1068,71 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.dwell_ms = dwell_ms;
-  if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
+  auto* contents = web_contents();
+  if (!excerpt_document_verified_ || excerpt_flight_ || !agent_.is_bound() ||
+      contents->IsLoading() || contents->GetController().GetPendingEntry()) {
+    FinishAmbient(std::move(draft), flight);
+    return;
+  }
+  excerpt_flight_.emplace(flight, committed_document_, std::move(draft));
+  const uint64_t epoch = ++excerpt_epoch_;
+  excerpt_deadline_.Start(
+      FROM_HERE, kVisibleExcerptDeadline,
+      base::BindOnce(&EmTabHelper::OnVisibleExcerpt,
+                     weak_factory_.GetWeakPtr(), epoch, std::string()));
+  agent_->ReadVisibleExcerpt(base::BindOnce(
+      &EmTabHelper::OnVisibleExcerpt, weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::OnVisibleExcerpt(uint64_t epoch, std::string excerpt) {
+  if (!excerpt_flight_ || excerpt_epoch_ != epoch) {
+    Wipe(&excerpt);
+    return;
+  }
+  auto pending = std::exchange(excerpt_flight_, std::nullopt);
+  const uint64_t flight = pending->flight;
+  excerpt_deadline_.Stop();
+  if (agent_.is_bound()) {
+    agent_->CancelVisibleExcerpt();
+  }
+  auto* contents = web_contents();
+  if (!service_ || !service_->AmbientFlightOpen(flight) || !contents ||
+      pending->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame() ||
+      pending->draft.generation != generation_ ||
+      !excerpt_document_verified_ || !AcceptingReports() ||
+      contents->GetController().GetPendingEntry()) {
+    Wipe(&excerpt);
+    if (service_) {
+      service_->ReleaseAmbient(flight);
+    }
+    return;
+  }
+  if (IsValidVisibleExcerpt(excerpt)) {
+    pending->draft.excerpt = std::move(excerpt);
+  } else {
+    Wipe(&excerpt);
+  }
+  FinishAmbient(std::move(pending->draft), flight);
+}
+
+void EmTabHelper::CancelVisibleExcerpt() {
+  excerpt_deadline_.Stop();
+  if (!excerpt_flight_) {
+    return;
+  }
+  if (agent_.is_bound() && agent_.is_connected()) {
+    agent_->CancelVisibleExcerpt();
+  }
+  if (service_) {
+    service_->ReleaseAmbient(excerpt_flight_->flight);
+  }
+  excerpt_flight_.reset();
+}
+
+void EmTabHelper::FinishAmbient(MomentDraft draft, uint64_t flight) {
+  if (!Send(std::move(draft), flight) && service_ &&
+      service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }
 }
@@ -1106,6 +1174,7 @@ void EmTabHelper::DidFinishNavigation(
   }
   RetireSelection();
   if (navigation_handle->IsSameDocument()) {
+    excerpt_document_verified_ = false;
     // The cross-document commit still describes this document, and only
     // while that document is the primary frame.
     ExpireNetworkEvidence();
@@ -1126,6 +1195,11 @@ void EmTabHelper::DidFinishNavigation(
       committed_document_ = committed->GetWeakDocumentPtr();
       committed_public_network_ =
           committed_document_.AsRenderFrameHostIfValid() == committed;
+      const auto* headers = navigation_handle->GetResponseHeaders();
+      excerpt_document_verified_ =
+          committed_public_network_ && headers &&
+          navigation_handle->HasAnonymousDirectNetworkResponse() &&
+          IsPublicStaticArticleResponse(navigation_handle->GetURL(), *headers);
     }
     if (has_identity_) {
       Revoke("navigated");

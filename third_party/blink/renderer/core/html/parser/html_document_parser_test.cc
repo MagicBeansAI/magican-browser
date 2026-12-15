@@ -14,6 +14,7 @@
 #include "third_party/blink/renderer/core/dom/document_init.h"
 #include "third_party/blink/renderer/core/dom/processing_instruction.h"
 #include "third_party/blink/renderer/core/dom/qualified_name.h"
+#include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/html/html_document.h"
 #include "third_party/blink/renderer/core/html/html_iframe_element.h"
 #include "third_party/blink/renderer/core/html/parser/html_tree_builder.h"
@@ -139,6 +140,23 @@ INSTANTIATE_TEST_SUITE_P(HTMLDocumentParserTest,
                          HTMLDocumentParserTest,
                          testing::Values(kForceSynchronousParsing,
                                          kAllowDeferredParsing));
+
+TEST_P(HTMLDocumentParserTest, ParserTextLosesProvenanceAfterAnEdit) {
+  auto& document = To<HTMLDocument>(GetDocument());
+  DocumentParser* parser = CreateParser(document);
+  ScopedParserDetacher detacher(parser);
+  parser->AppendBytes(base::byte_span_from_cstring(
+      "<!doctype html><p id=proof>public parser text</p>"));
+  parser->Finish();
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return document.getElementById(AtomicString("proof")) != nullptr; }));
+  auto* text = DynamicTo<Text>(
+      document.getElementById(AtomicString("proof"))->firstChild());
+  ASSERT_TRUE(text);
+  EXPECT_TRUE(text->IsUnmodifiedDocumentParserText());
+  text->setData(String("script-supplied text"));
+  EXPECT_FALSE(text->IsUnmodifiedDocumentParserText());
+}
 
 TEST_P(HTMLDocumentParserTest, StopThenPrepareToStopShouldNotCrash) {
   auto& document = To<HTMLDocument>(GetDocument());

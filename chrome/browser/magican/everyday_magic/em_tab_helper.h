@@ -49,8 +49,9 @@ class TabAudioCaptureSession;
 // window, and the page passes the browser denylist. A moment needs input
 // the browser can attribute to the primary document, not a process tag.
 // The renderer reports geometry and whether the selection is private.
-// A selection's text stays in memory until it is sent or wiped. Dwell and
-// article_done send the URL and the title and do not copy page text.
+// Selection and excerpt bytes stay in memory until they are sent or wiped.
+// Dwell and article completion can request a bounded visible-text excerpt
+// from a positively verified public document.
 // UI thread.
 class EmTabHelper : public content::WebContentsObserver,
                     public content::RenderWidgetHost::InputEventObserver,
@@ -157,6 +158,15 @@ class EmTabHelper : public content::WebContentsObserver,
   void CommitFinish(base::TimeTicks now);
   void MaybeSendCorrespondenceOpen();
   void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
+  void FinishAmbient(MomentDraft draft, uint64_t flight);
+  void OnVisibleExcerpt(uint64_t epoch, std::string excerpt);
+  void CancelVisibleExcerpt();
+
+  struct ExcerptFlight {
+    uint64_t flight;
+    content::WeakDocumentPtr document;
+    MomentDraft draft;
+  };
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -212,6 +222,10 @@ class EmTabHelper : public content::WebContentsObserver,
   bool gesture_since_nav_ = false;
   bool have_sample_ = false;
   bool committed_public_network_ = false;
+  bool excerpt_document_verified_ = false;
+  std::optional<ExcerptFlight> excerpt_flight_;
+  uint64_t excerpt_epoch_ = 0;
+  base::OneShotTimer excerpt_deadline_;
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;

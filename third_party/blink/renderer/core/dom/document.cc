@@ -3982,6 +3982,7 @@ void Document::open(LocalDOMWindow* entered_window,
 // https://html.spec.whatwg.org/C/dynamic-markup-insertion.html#document-open-steps
 void Document::open() {
   TRACE_EVENT("blink", "Document::open");
+  has_script_inserted_markup_ = true;
 
   DCHECK(!ignore_opens_during_unload_count_);
   if (ScriptableDocumentParser* parser = GetScriptableDocumentParser())
@@ -4878,6 +4879,7 @@ void Document::write(const String& text,
                      ExceptionState& exception_state) {
   TRACE_EVENT1("blink", "Document::write", "size_in_bytes",
                text.CharactersSizeInBytes());
+  has_script_inserted_markup_ = true;
 
   if (!IsA<HTMLDocument>(this)) {
     exception_state.ThrowDOMException(DOMExceptionCode::kInvalidStateError,

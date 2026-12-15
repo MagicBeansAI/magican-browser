@@ -586,6 +586,9 @@ class CORE_EXPORT WebLocalFrameImpl final
 
   // Center the selection in the viewport.
   void CenterSelection() override;
+  void RequestVisibleReadingExcerpt(
+      base::RepeatingCallback<bool()> still_authorized,
+      base::OnceCallback<void(const WebString&)> callback) override;
 
   // Shows a context menu with commands relevant to a specific element on
   // the given frame. Additional context data and location are supplied.

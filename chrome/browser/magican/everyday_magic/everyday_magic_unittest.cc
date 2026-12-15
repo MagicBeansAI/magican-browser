@@ -589,6 +589,28 @@ TEST(EmMomentTest, CorrespondenceOpenCarriesOnlyTheExactOrigin) {
   EXPECT_FALSE(BuildMomentJson(notice));
 }
 
+TEST(EmMomentTest, VisibleExcerptIsBoundedAndAmbientOnly) {
+  MomentDraft draft = SelectDraft();
+  draft.excerpt = "visible words";
+  EXPECT_FALSE(BuildMomentJson(draft));
+
+  draft.kind = MomentKind::kArticleDone;
+  draft.selection.clear();
+  const auto sample = BuildMomentJson(draft);
+  ASSERT_TRUE(sample);
+  const auto body = Parse(*sample);
+  ASSERT_TRUE(body.FindString("excerpt"));
+  EXPECT_EQ(*body.FindString("excerpt"), "visible words");
+
+  draft.excerpt = std::string(4001, 'a');
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "line\nmarker";
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "visible words";
+  draft.url = "https://example.com/article?session=private";
+  EXPECT_FALSE(BuildMomentJson(draft));
+}
+
 TEST(EmMomentTest, ClassifyAndQueue) {
   EXPECT_EQ(ClassifyIngress(net::OK, 202), IngressDisposition::kAccept);
   EXPECT_EQ(ClassifyIngress(net::ERR_FAILED, 0), IngressDisposition::kRetry);

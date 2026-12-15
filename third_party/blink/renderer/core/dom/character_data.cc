@@ -188,6 +188,11 @@ void CharacterData::setNodeValue(const String& node_value, ExceptionState&) {
   setData(!node_value.IsNull() ? node_value : g_empty_string);
 }
 
+void CharacterData::DidMoveToNewDocument(Document& old_document) {
+  is_document_parser_text_ = false;
+  Node::DidMoveToNewDocument(old_document);
+}
+
 void CharacterData::SetDataAndUpdate(const String& new_data,
                                      const TextDiffRange& diff,
                                      UpdateSource source) {

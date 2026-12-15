@@ -570,6 +570,12 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   // Selection -----------------------------------------------------------
   virtual void CenterSelection() = 0;
 
+  // Internal browser sampler. Empty means the current frame did not provide
+  // a positive proof of unchanged, unobscured, presented text.
+  virtual void RequestVisibleReadingExcerpt(
+      base::RepeatingCallback<bool()> still_authorized,
+      base::OnceCallback<void(const WebString&)> callback) = 0;
+
   virtual bool HasSelection() const = 0;
 
   virtual WebRange SelectionRange() const = 0;
