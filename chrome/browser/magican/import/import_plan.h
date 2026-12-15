@@ -75,6 +75,8 @@ struct ImportPlan {
   // In run order: the source's profile order.
   std::vector<PlannedRun> runs;
   bool source_running = false;
+  // Derived from the exact target profiles on the browser UI thread.
+  bool passwords_sync_enabled = false;
   // Magican is not the default browser yet (summary `next`).
   bool offer_default_browser = false;
 

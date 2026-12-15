@@ -144,7 +144,15 @@
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/sync/extension_sync_service.h"
 #include "components/crx_file/id_util.h"
+#include "content/public/browser/storage_partition.h"
+#include "extensions/browser/cws_item_service.pb.h"
 #include "extensions/common/extension_urls.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 #endif
 
 namespace magican::settings_ui {
@@ -2147,6 +2155,10 @@ constexpr WorkspaceSyncType kWorkspaceSyncTypes[] = {
     {"tabs", sync::kSyncTabsPref, "tabs"},
     {"settings", sync::kSyncPreferencesPref, "preferences"},
     {"history", syncer::prefs::kMagicanSyncHistory, "history"},
+    {"passwords", syncer::prefs::kMagicanSyncPasswords, "passwords"},
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    {"extensions", syncer::prefs::kMagicanSyncExtensions, "extensions"},
+#endif
 };
 
 bool WorkspaceSyncUnlocked(Profile& profile,
@@ -2157,6 +2169,65 @@ bool WorkspaceSyncUnlocked(Profile& profile,
              syncer::PassphraseType::kCustomPassphrase &&
          !settings->IsPassphraseRequired() &&
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
+}
+
+bool CanEnableWorkspacePasswords(bool unlocked,
+                                 const syncer::SyncService* service) {
+  const auto* settings = service ? service->GetUserSettings() : nullptr;
+  return unlocked && settings &&
+         settings->GetAllEncryptedDataTypes().Has(syncer::PASSWORDS);
+}
+
+void SetWorkspacePasswords(Profile& profile,
+                           const syncer::SyncService* service,
+                           bool unlocked,
+                           bool enabled,
+                           SettingsReply reply) {
+  if (enabled && !CanEnableWorkspacePasswords(unlocked, service)) {
+    std::move(reply).Run(
+        SettingsUiError("Unlock encrypted sync before turning on Passwords."));
+    return;
+  }
+  profile.GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncPasswords, enabled);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
+}
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+bool CanEnableWorkspaceExtensions(bool unlocked,
+                                  const syncer::SyncService* service) {
+  const auto* settings = service ? service->GetUserSettings() : nullptr;
+  return unlocked && settings &&
+         settings->GetAllEncryptedDataTypes().Has(syncer::EXTENSIONS);
+}
+
+void SetWorkspaceExtensions(Profile& profile,
+                            const syncer::SyncService* service,
+                            bool unlocked,
+                            bool enabled,
+                            SettingsReply reply) {
+  if (enabled && !CanEnableWorkspaceExtensions(unlocked, service)) {
+    std::move(reply).Run(SettingsUiError(
+        "Unlock encrypted sync before turning on the Extensions list."));
+    return;
+  }
+  profile.GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncExtensions,
+                                 enabled);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
+}
+
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
+                                 std::optional<std::string> selected,
+                                 SettingsReply reply);
+#endif
+
+bool IsVerifiedSyncType(std::string_view type) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (type == "extensions") {
+    return true;
+  }
+#endif
+  return type == "tabs" || type == "passwords";
 }
 
 std::optional<sync::SyncRotationCheckpoint> ReadWorkspaceResetCheckpoint(
@@ -2413,26 +2484,48 @@ std::optional<startup::WorkspaceRoster> VerifyPersonalSyncTabs(
   return roster;
 }
 
-void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
-                              BrowserWindowInterface& window,
-                              std::string_view set,
-                              bool read,
-                              std::optional<bool> enabled,
-                              SettingsReply reply) {
+void ApplyVerifiedWorkspaceSyncAction(content::RenderFrameHost& frame,
+                                      BrowserWindowInterface& window,
+                                      std::string_view set,
+                                      bool read,
+                                      std::string_view type,
+                                      std::optional<bool> enabled,
+                                      std::optional<std::string> catalog_item,
+                                      SettingsReply reply) {
   auto& profile = *window.GetProfile();
-  const bool unlocked = WorkspaceSyncUnlocked(
-      profile, SyncServiceFactory::GetForProfile(&profile));
+  const auto* service = SyncServiceFactory::GetForProfile(&profile);
+  const bool unlocked = WorkspaceSyncUnlocked(profile, service);
   const bool tabs_enabled =
       unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (type == "catalog") {
+    RunVerifiedWorkspaceCatalog(frame, window, std::move(catalog_item),
+                                 std::move(reply));
+    return;
+  }
+#endif
   if (read) {
+    base::ListValue supported;
+    supported.Append("tabs").Append("passwords");
     base::ListValue visible_types;
     if (tabs_enabled) {
       visible_types.Append("tabs");
     }
+    if (CanEnableWorkspacePasswords(unlocked, service) &&
+        profile.GetPrefs()->GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
+      visible_types.Append("passwords");
+    }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    supported.Append("extensions");
+    if (CanEnableWorkspaceExtensions(unlocked, service) &&
+        profile.GetPrefs()->GetBoolean(syncer::prefs::kMagicanSyncExtensions)) {
+      visible_types.Append("extensions");
+    }
+#endif
     std::move(reply).Run(base::DictValue()
                              .Set("ok", true)
                              .Set("set", set)
-                             .Set("supported", base::ListValue().Append("tabs"))
+                             .Set("supported", std::move(supported))
                              .Set("enabled", std::move(visible_types))
                              .Set("locked", !unlocked)
                              .Set("preferencesOnly", true)
@@ -2440,6 +2533,18 @@ void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
                              .Set("historyIntoMemorySupported", false));
     return;
   }
+  if (enabled && type == "passwords") {
+    SetWorkspacePasswords(profile, service, unlocked, *enabled,
+                          std::move(reply));
+    return;
+  }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (enabled && type == "extensions") {
+    SetWorkspaceExtensions(profile, service, unlocked, *enabled,
+                           std::move(reply));
+    return;
+  }
+#endif
   if (!unlocked || (!enabled && !tabs_enabled)) {
     std::move(reply).Run(SettingsUiError(
         "This sync control is unavailable while sync is locked or off."));
@@ -2461,7 +2566,9 @@ void FinishPersonalSyncTabs(
     std::string profile_id,
     uint64_t endpoint_generation,
     bool read,
+    std::string type,
     std::optional<bool> enabled,
+    std::optional<std::string> catalog_item,
     SettingsReply reply,
     std::optional<startup::WorkspaceRoster> roster) {
   --Pending().normal;
@@ -2478,8 +2585,9 @@ void FinishPersonalSyncTabs(
         "This sign-in set's sync profile could not be verified."));
     return;
   }
-  ApplyWorkspaceTabsAction(*frame, *window, "personal", read, enabled,
-                           std::move(reply));
+  ApplyVerifiedWorkspaceSyncAction(*frame, *window, "personal", read, type,
+                                   enabled, std::move(catalog_item),
+                                   std::move(reply));
 }
 
 scoped_refptr<sync::MagicanSyncRoutes> ActivePairedTabsRoutes(
@@ -2611,7 +2719,9 @@ void ReadPairedTabs(PairedTabsWindow binding,
                     bool current_set,
                     bool read,
                     std::optional<std::string> requested_set,
+                    std::string type,
                     std::optional<bool> enabled,
+                    std::optional<std::string> catalog_item,
                     SettingsReply reply,
                     std::optional<edge::SelectedEngineRoute> engine) {
   if (!engine || engine->revision != binding.engine_revision ||
@@ -2629,7 +2739,8 @@ void ReadPairedTabs(PairedTabsWindow binding,
           [](scoped_refptr<PendingPairedTabs> pending, PairedTabsWindow binding,
              scoped_refptr<sync::MagicanSyncRoutes> routes, bool current_set,
              bool read, std::optional<std::string> requested_set,
-             std::optional<bool> enabled, SettingsReply reply,
+             std::string type, std::optional<bool> enabled,
+             std::optional<std::string> catalog_item, SettingsReply reply,
              sync::HubResponse result) {
             pending->request.reset();
             auto* frame = binding.CurrentFrame(*routes);
@@ -2664,11 +2775,13 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             --Pending().normal;
-            ApplyWorkspaceTabsAction(*frame, *binding.window, *set, read,
-                                     enabled, std::move(reply));
+            ApplyVerifiedWorkspaceSyncAction(*frame, *binding.window, *set, read,
+                                             type, enabled, std::move(catalog_item),
+                                             std::move(reply));
           },
           pending, std::move(binding), routes, current_set, read,
-          std::move(requested_set), enabled, std::move(reply)),
+          std::move(requested_set), std::move(type), enabled,
+          std::move(catalog_item), std::move(reply)),
       /*update_route_status=*/false, revision);
 }
 
@@ -2680,25 +2793,30 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
                           const base::DictValue& args,
                           SettingsReply reply) {
   const bool current_set = command == "workspaceSyncCurrentSet";
+  const bool catalog_open = command == "workspaceSyncOpenStoreItem";
+  const bool catalog = catalog_open || command == "workspaceSyncExtensions";
+  const auto* catalog_item = catalog_open ? args.FindString("id") : nullptr;
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
   const bool open = command == "workspaceSyncOpenTabs";
   const auto* type = args.FindString("type");
   const auto* set = args.FindString("set");
   const auto enabled = write ? args.FindBool("on") : std::nullopt;
+  const std::string action = catalog ? "catalog" : type ? *type : std::string();
   auto access = edge::GetSyncPipeAccess();
   auto workspace = tagged ? PairedWorkspaceForTabs(window) : std::nullopt;
   if (!access || access->owner_profile_path.empty() || (tagged && !workspace) ||
       (!tagged &&
        window.GetProfile()->GetPath() != access->owner_profile_path) ||
-      (!current_set && !read && !write && !open) ||
-      args.size() != (current_set ? 0u
-                      : write     ? 3u
-                                  : 1u) ||
+      (!current_set && !read && !write && !open && !catalog) ||
+      args.size() != (current_set     ? 0u
+                      : write        ? 3u
+                      : catalog_open ? 2u
+                                     : 1u) ||
       (!current_set && (!set || set->empty())) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (write && (!type || !IsVerifiedSyncType(*type) || !enabled)) ||
       Pending().normal >= kMaxPendingOperations ||
-      ((write || open) && !frame.ConsumeTransientUserActivation())) {
+      ((write || open || catalog_open) && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
     return;
   }
@@ -2716,7 +2834,10 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
           base::BindOnce(&edge::ReadSelectedSettingsEngineRoute),
           base::BindOnce(&ReadPairedTabs, std::move(binding), std::move(routes),
                          current_set, read,
-                         set ? std::make_optional(*set) : std::nullopt, enabled,
+                         set ? std::make_optional(*set) : std::nullopt,
+                         action, enabled,
+                         catalog_item ? std::make_optional(*catalog_item)
+                                      : std::nullopt,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError(kPairedTabsUnverified));
@@ -2804,15 +2925,19 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
     ReadPersonalSyncCurrentSet(frame, *window, *scope, std::move(reply));
     return;
   }
+  const bool catalog_open = command == "workspaceSyncOpenStoreItem";
+  const bool catalog = catalog_open || command == "workspaceSyncExtensions";
+  const auto* catalog_item = catalog_open ? args.FindString("id") : nullptr;
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
   const auto* set = args.FindString("set");
   const auto* type = args.FindString("type");
   const auto enabled = write ? args.FindBool("on") : std::nullopt;
+  const std::string action = catalog ? "catalog" : type ? *type : std::string();
   if (!scope || !set || *set != "personal" ||
-      (!read && !write && command != "workspaceSyncOpenTabs") ||
-      args.size() != (write ? 3u : 1u) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (!read && !write && !catalog && command != "workspaceSyncOpenTabs") ||
+      args.size() != (write ? 3u : catalog_open ? 2u : 1u) ||
+      (write && (!type || !IsVerifiedSyncType(*type) || !enabled)) ||
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("This sync control is unavailable in this workspace."));
@@ -2822,7 +2947,8 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   const auto active_profile =
       endpoint ? ActiveLocalSyncProfile(*window->GetProfile(), endpoint->origin)
                : std::nullopt;
-  if (!active_profile || (!read && !frame.ConsumeTransientUserActivation())) {
+  if (!active_profile || ((write || catalog_open || (!read && !catalog)) &&
+                          !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(
         "This Mac has no active local sync for this sign-in set."));
     return;
@@ -2837,7 +2963,10 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
                          std::move(ticket), std::move(*scope), *active_profile),
           base::BindOnce(&FinishPersonalSyncTabs, frame.GetWeakDocumentPtr(),
                          window->GetWeakPtr(), *active_profile,
-                         sync::GetLocalSyncEndpointGeneration(), read, enabled,
+                         sync::GetLocalSyncEndpointGeneration(), read,
+                         action, enabled,
+                         catalog_item ? std::make_optional(*catalog_item)
+                                      : std::nullopt,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError("Local sync status could not be checked."));
@@ -2866,16 +2995,143 @@ void FinishWorkspaceCatalogCommand(
     return;
   }
 
-  auto& profile = *window->GetProfile();
+  --Pending().normal;
+  RunVerifiedWorkspaceCatalog(*frame, *window, std::move(selected), std::move(reply));
+}
+
+constexpr net::NetworkTrafficAnnotationTag kCatalogStoreAvailability =
+    net::DefineNetworkTrafficAnnotation("magican_extension_store_availability", R"(
+      semantics {
+        sender: "Magican Devices and sync"
+        description: "Checks whether a synced extension is still listed in the Chrome Web Store."
+        trigger: "The user clicks Open in store for one extension in the encrypted synced list."
+        data: "The selected public Chrome Web Store extension ID."
+        destination: GOOGLE_OWNED_SERVICE
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Extensions sync is off by default. This request requires an explicit click."
+        policy_exception_justification: "Not implemented."
+      })");
+
+void CheckExtensionStoreListing(content::RenderFrameHost& frame,
+                                BrowserWindowInterface& window,
+                                const std::string& selected,
+                                SettingsReply reply) {
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError("Wait for the current store check."));
+    return;
+  }
+
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = extension_urls::GetWebstoreItemSnippetURL(selected);
+  request->method = "POST";
+  request->headers.SetHeader("X-HTTP-Method-Override", "GET");
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  auto loader = network::SimpleURLLoader::Create(std::move(request),
+                                                kCatalogStoreAvailability);
+  extensions::FetchItemSnippetRequest body;
+  body.set_name(selected);
+  loader->AttachStringForUpload(body.SerializeAsString(), "application/x-protobuf");
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(base::Seconds(4));
+  auto factory =
+      frame.GetStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  auto* request_loader = loader.get();
+  auto routes = ActivePairedTabsRoutes(*window.GetProfile());
+  const uint64_t sync_revision = routes ? routes->route_revision() : 0;
+  ++Pending().normal;
+  request_loader->DownloadHeadersOnly(
+      factory.get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader>,
+             content::WeakDocumentPtr document,
+             base::WeakPtr<BrowserWindowInterface> expected,
+             scoped_refptr<startup::WorkspaceWindowSession> session,
+             scoped_refptr<sync::MagicanSyncRoutes> routes,
+             uint64_t sync_revision,
+             uint64_t engine_revision,
+             uint64_t endpoint_generation,
+             std::string id,
+             SettingsReply reply,
+             scoped_refptr<net::HttpResponseHeaders> headers) {
+            --Pending().normal;
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+            if (!window && frame) {
+              window = PersonalSyncWindow(*frame);
+            }
+            if (!window || window != expected.get() ||
+                engine_revision != settings::EngineRouteRevision() ||
+                endpoint_generation != sync::GetLocalSyncEndpointGeneration() ||
+                startup::WorkspaceSessionForWindow(*window) != session ||
+                ActivePairedTabsRoutes(*window->GetProfile()) != routes) {
+              std::move(reply).Run(SettingsUiError("The sign-in set changed."));
+              return;
+            }
+            if (routes) {
+              routes->Refresh();
+              if (routes->route_revision() != sync_revision) {
+                std::move(reply).Run(
+                    SettingsUiError("The sign-in set changed."));
+                return;
+              }
+            }
+            Profile& profile = *window->GetProfile();
+            auto* service = ExtensionSyncService::Get(&profile);
+            const auto catalog =
+                service && profile.GetPrefs()->GetBoolean(
+                               syncer::prefs::kMagicanSyncExtensions) &&
+                    WorkspaceSyncUnlocked(
+                        profile, SyncServiceFactory::GetForProfile(&profile))
+                    ? service->ReadMagicanCatalog()
+                    : std::nullopt;
+            if (!catalog || !std::ranges::contains(
+                                *catalog, id,
+                                &ExtensionSyncService::MagicanCatalogEntry::id)) {
+              std::move(reply).Run(
+                  SettingsUiError("This extension left the synced list."));
+              return;
+            }
+            if (headers &&
+                (headers->response_code() == net::HTTP_NOT_FOUND ||
+                 headers->response_code() == net::HTTP_GONE)) {
+              std::move(reply).Run(
+                  base::DictValue().Set("ok", false).Set("unavailable", true));
+              return;
+            }
+            // A failed metadata lookup is not evidence of retirement. Let the
+            // store's normal listing and permission flow handle it.
+            const GURL store_url(
+                extension_urls::GetWebstoreItemDetailURLPrefix() + id);
+            const bool opened = store_url.is_valid() &&
+                                chrome::AddSelectedTabWithURL(
+                                    window, store_url, ui::PAGE_TRANSITION_LINK);
+            std::move(reply).Run(base::DictValue().Set("ok", opened));
+          },
+          std::move(loader), frame.GetWeakDocumentPtr(), window.GetWeakPtr(),
+          startup::WorkspaceSessionForWindow(window),
+          std::move(routes), sync_revision,
+          settings::EngineRouteRevision(), sync::GetLocalSyncEndpointGeneration(),
+          selected, std::move(reply)));
+}
+
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
+                                 std::optional<std::string> selected,
+                                 SettingsReply reply) {
+  auto& profile = *window.GetProfile();
   auto* service = ExtensionSyncService::Get(&profile);
   const auto items =
-      service && WorkspaceSyncUnlocked(
+      service && profile.GetPrefs()->GetBoolean(
+                     syncer::prefs::kMagicanSyncExtensions) &&
+                 WorkspaceSyncUnlocked(
                      profile, SyncServiceFactory::GetForProfile(&profile))
           ? service->ReadMagicanCatalog()
           : std::nullopt;
   if (!items) {
-    Finish(
-        false, std::move(reply),
+    std::move(reply).Run(
         SettingsUiError("This sign-in set's extension list is unavailable."));
     return;
   }
@@ -2883,18 +3139,11 @@ void FinishWorkspaceCatalogCommand(
     if (!std::ranges::contains(
             *items, *selected,
             &ExtensionSyncService::MagicanCatalogEntry::id)) {
-      Finish(
-          false, std::move(reply),
+      std::move(reply).Run(
           SettingsUiError("This extension is no longer in the synced list."));
       return;
     }
-    const GURL store_url(extension_urls::GetWebstoreItemDetailURLPrefix() +
-                         *selected);
-    // Open the store's normal prompt path by ID. There is no native install.
-    const bool opened = store_url.is_valid() &&
-                        chrome::AddSelectedTabWithURL(window, store_url,
-                                                      ui::PAGE_TRANSITION_LINK);
-    Finish(false, std::move(reply), base::DictValue().Set("ok", opened));
+    CheckExtensionStoreListing(frame, window, *selected, std::move(reply));
     return;
   }
 
@@ -2906,8 +3155,8 @@ void FinishWorkspaceCatalogCommand(
                       .Set("here", item.installed_here));
     }
   }
-  Finish(false, std::move(reply),
-         base::DictValue().Set("ok", true).Set("items", std::move(list)));
+  std::move(reply).Run(
+      base::DictValue().Set("ok", true).Set("items", std::move(list)));
 }
 
 void RunWorkspaceCatalogCommand(content::RenderFrameHost& frame,
@@ -2918,6 +3167,21 @@ void RunWorkspaceCatalogCommand(content::RenderFrameHost& frame,
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
   const auto* set = args.FindString("set");
   const auto* selected = args.FindString("id");
+  if (open_store && (!selected || !crx_file::id_util::IdIsValid(*selected))) {
+    std::move(reply).Run(SettingsUiError("This extension ID is invalid."));
+    return;
+  }
+  const std::string_view command =
+      open_store ? "workspaceSyncOpenStoreItem" : "workspaceSyncExtensions";
+  if (!window) {
+    RunPersonalSyncTabsCommand(frame, command, args, std::move(reply));
+    return;
+  }
+  if (auto routes = ActivePairedTabsRoutes(*window->GetProfile())) {
+    RunPairedTabsCommand(frame, *window, /*tagged=*/true, std::move(routes),
+                         command, args, std::move(reply));
+    return;
+  }
   if (!session || !set || *set != session->workspace().sign_in_set ||
       args.size() != (open_store ? 2u : 1u) ||
       (open_store && (!selected || !crx_file::id_util::IdIsValid(*selected))) ||
@@ -3117,7 +3381,9 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                 const bool tabs_binding_matches =
                     local_profile->tabs_binding_matches;
                 if (!tabs_binding_matches &&
-                    (open_tabs || change.FindBool("tabs").value_or(false))) {
+                    (open_tabs || change.FindBool("tabs").value_or(false) ||
+                     change.FindBool("passwords").has_value() ||
+                     change.FindBool("extensions").has_value())) {
                   std::move(reply).Run(
                       SettingsUiError("This sign-in set's sync profile could "
                                       "not be verified."));
@@ -3175,15 +3441,26 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   base::ListValue supported;
                   base::ListValue enabled;
                   for (const auto& type : kWorkspaceSyncTypes) {
-                    if (type.name == "tabs" && !tabs_binding_matches) {
+                    if (!tabs_binding_matches &&
+                        (type.name == "tabs" || type.name == "passwords" ||
+                         type.name == "extensions")) {
                       continue;
                     }
                     const bool is_history = type.name == "history";
                     if (!is_history || history.supported) {
                       supported.Append(type.name);
                     }
+                    bool type_unlocked = type.name == "passwords"
+                                                   ? CanEnableWorkspacePasswords(
+                                                         unlocked, sync_service)
+                                                   : unlocked;
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+                    if (type.name == "extensions") {
+                      type_unlocked = CanEnableWorkspaceExtensions(unlocked, sync_service);
+                    }
+#endif
                     if (is_history ? history.enabled
-                                   : unlocked && prefs.GetBoolean(type.pref)) {
+                                   : type_unlocked && prefs.GetBoolean(type.pref)) {
                       enabled.Append(type.name);
                     }
                   }
@@ -3206,6 +3483,18 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                    profile_row.FindBool("history_into_memory")
                                        .value_or(false))
                           .Set("historyIntoMemorySupported", memory_supported));
+                  return;
+                }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+                if (const auto extensions = change.FindBool("extensions")) {
+                  SetWorkspaceExtensions(profile, sync_service, unlocked,
+                                         *extensions, std::move(reply));
+                  return;
+                }
+#endif
+                if (const auto passwords = change.FindBool("passwords")) {
+                  SetWorkspacePasswords(profile, sync_service, unlocked,
+                                        *passwords, std::move(reply));
                   return;
                 }
                 if (const auto history_enabled = change.FindBool("history")) {

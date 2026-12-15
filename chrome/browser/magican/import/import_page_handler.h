@@ -157,6 +157,8 @@ class ImportPageHandler : public content::WebUIMessageHandler,
       std::string_view source_id) const;
   // The plan's sources and targets are still what discovery and the profile
   // list show.
+  bool PasswordsSyncEnabledForImport(
+      const browser_import::ImportPlan& plan) const;
   bool IsPlanCurrent(const browser_import::ImportPlan& plan) const;
   base::DictValue SourcesValue() const;
   // The registry's current import if this page's profile started it.
