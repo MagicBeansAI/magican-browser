@@ -728,6 +728,9 @@ base::DictValue FetchSetup(std::string operation,
     path += "/plans/reach/off";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+    // The dedicated, gesture-gated registrar read only needs Zone Read.
+    // The page cannot select this mode on the Reach provisioning request.
+    args.Set("registrar_lookup", true);
   } else if (operation == "verifySecondaryProviderKey") {
     path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
