@@ -490,7 +490,9 @@ class NotifiersDocument
             base::BindOnce(
                 [](scoped_refptr<startup::WorkspaceWindowSession> session) {
                   auto response =
-                      session->Request("GET", "/api/magician/v2/work/live", {});
+                      session->Request("GET",
+                                       "/api/magician/v2/work/live?circle=true",
+                                       {});
                   if (!response || response->status != 200 ||
                       response->body.size() > 512 * 1024) {
                     return WorkspaceRunsSnapshot();
