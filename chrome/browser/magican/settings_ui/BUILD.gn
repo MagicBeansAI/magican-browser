@@ -178,6 +178,7 @@ source_set("settings_ui") {
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//ui/base",
+    "//ui/shell_dialogs",
     "//ui/views",
     "//url",
   ]

@@ -208,6 +208,12 @@ constexpr char kCreateBridge[] = R"js(
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.workspaceShellUpdates = cursor =>
+          invoke('workspaceShellUpdates', cursor ? {cursor} : {});
+        host.workspacePickTurnAttachment = (sessionId, turnId) =>
+          invoke('workspacePickTurnAttachment', {sessionId, turnId});
+        host.workspaceQueueTurn = request =>
+          invoke('workspaceQueueTurn', request);
         if (!linuxPackage) {
           host.workspaceStopFeedRun = (taskId, executionId) =>
             invoke('workspaceStopFeedRun', {taskId, executionId}).then(reply => reply.ok === true);
