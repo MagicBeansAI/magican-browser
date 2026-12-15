@@ -149,9 +149,9 @@ NSImage* DockLayerImage(int resource_id) {
 // Indicates the amount of progress made of the download. Ranges from [0..1].
 @property(nonatomic) float progress;
 
-// Seconds since the reference date when the bounce cycle started. Zero when
-// the resting icon is drawn.
-@property(nonatomic) NSTimeInterval bounceStart;
+// Monotonic start time for the bounce cycle. Null when the resting icon
+// is drawn.
+@property(nonatomic) base::TimeTicks bounceStart;
 
 // The attention request is still pending, but reduced motion requires the
 // approved static tile instead of the inner orb and line cycle.
@@ -299,7 +299,7 @@ NSImage* DockLayerImage(int resource_id) {
 - (BOOL)drawMovingMark {
   const BOOL reduce_motion =
       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  if (_bounceStart == 0 && !_attentionStillPose) {
+  if (_bounceStart.is_null() && !_attentionStillPose) {
     return NO;
   }
   static NSImage* star;
@@ -366,9 +366,9 @@ NSImage* DockLayerImage(int resource_id) {
         NSImageInterpolationHigh;
 
     const NSTimeInterval elapsed =
-        reduce_motion || _bounceStart == 0
+        reduce_motion || _bounceStart.is_null()
             ? 0
-            : NSDate.timeIntervalSinceReferenceDate - _bounceStart;
+            : (base::TimeTicks::Now() - _bounceStart).InSecondsF();
     auto place = [&](NSImage* image, CGFloat x, CGFloat y, CGFloat w, CGFloat h,
                      CGFloat scale, CGFloat tx, CGFloat ty, CGFloat opacity) {
       const CGFloat base_w = w * kGroupScale;
@@ -515,8 +515,8 @@ NSImage* DockLayerImage(int resource_id) {
   _bounceTimer = nil;
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
-  if (view.bounceStart != 0) {
-    view.bounceStart = 0;
+  if (view && !view.bounceStart.is_null()) {
+    view.bounceStart = base::TimeTicks();
     [NSApp.dockTile display];
   }
 }
@@ -524,10 +524,14 @@ NSImage* DockLayerImage(int resource_id) {
 - (void)bounceTick {
   DockTileView* view =
       base::apple::ObjCCast<DockTileView>(NSApp.dockTile.contentView);
+  if (!view || view.bounceStart.is_null()) {
+    [self stopBounce];
+    return;
+  }
   const NSTimeInterval elapsed =
-      NSDate.timeIntervalSinceReferenceDate - view.bounceStart;
-  if (!view || view.bounceStart == 0 || NSApp.active || NSApp.hidden ||
-      elapsed >= kDockCycleSeconds || elapsed > kDockBounceCapSeconds) {
+      (base::TimeTicks::Now() - view.bounceStart).InSecondsF();
+  if (NSApp.active || NSApp.hidden || elapsed >= kDockCycleSeconds ||
+      elapsed > kDockBounceCapSeconds) {
     if (view) {
       view.attentionStillPose = NO;
     }
@@ -560,7 +564,7 @@ NSImage* DockLayerImage(int resource_id) {
   view.attentionStillPose =
       view.attentionRequestActive &&
       NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
-  if (view.bounceStart != 0) {
+  if (!view.bounceStart.is_null()) {
     [self stopBounce];
   } else {
     [NSApp.dockTile display];
@@ -601,7 +605,7 @@ NSImage* DockLayerImage(int resource_id) {
   }
   view.attentionStillPose = NO;
   // A retrigger while the cycle runs restarts its window.
-  view.bounceStart = NSDate.timeIntervalSinceReferenceDate;
+  view.bounceStart = base::TimeTicks::Now();
   if (!_bounceTimer) {
     _bounceTimer = [NSTimer timerWithTimeInterval:1.0 / 15.0
                                            target:self
