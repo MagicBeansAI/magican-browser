@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -83,6 +84,7 @@
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
+#include "chrome/browser/magican/settings_ui/paired_product_session.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/settings_ui/shared_settings_page.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
@@ -111,6 +113,7 @@
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/dialogs/browser_dialogs.h"
@@ -2712,6 +2715,355 @@ struct PairedTabsWindow {
   }
 };
 
+bool IsPairedProductLanding(const GURL& url) {
+  return url.path() == "/paired-product" && !url.has_query() && !url.has_ref();
+}
+
+class PairedProductWindow;
+using PairedProductWindows =
+    std::map<base::UnguessableToken, std::unique_ptr<PairedProductWindow>>;
+PairedProductWindows& ProductWindows();
+
+class PairedProductWindow {
+ public:
+  PairedProductWindow(BrowserWindowInterface& owner,
+                      base::UnguessableToken key,
+                      PairedProductBinding binding,
+                      edge::EdgeSyncPipeAccess access,
+                      scoped_refptr<sync::MagicanSyncRoutes> routes)
+      : owner_(owner.GetWeakPtr()),
+        binding_(std::move(binding)),
+        access_(std::move(access)),
+        routes_(std::move(routes)),
+        sync_revision_(routes_->route_revision()),
+        close_(owner.RegisterBrowserDidClose(base::BindRepeating(
+            [](base::UnguessableToken key, BrowserWindowInterface*) {
+              ProductWindows().erase(key);
+            },
+            key))) {}
+
+  ~PairedProductWindow() { live_->data.store(false); }
+
+  static PairedProductWindow* For(BrowserWindowInterface& window) {
+    const auto* init = BrowserInitState::From(&window);
+    if (!init || init->magican_paired_product_key().is_empty()) {
+      return nullptr;
+    }
+    const auto found =
+        ProductWindows().find(init->magican_paired_product_key());
+    return found != ProductWindows().end() &&
+                   found->second->owner_.get() == &window
+               ? found->second.get()
+               : nullptr;
+  }
+
+  bool Current() const {
+    if (!owner_ || owner_->IsDeleteScheduled() ||
+        !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+        settings::EngineRouteRevision() != binding_.engine_route_revision ||
+        ActivePairedTabsRoutes(*owner_->GetProfile()) != routes_) {
+      return false;
+    }
+    const auto access = edge::GetSyncPipeAccess();
+    if (!access || !SamePairedProductPipe(access_, *access)) {
+      return false;
+    }
+    routes_->Refresh();
+    return routes_->route_revision() == sync_revision_;
+  }
+
+  void Invalidate() {
+    live_->data.store(false);
+    record_.grant.reset();
+    record_.state = PairedProductState::kUnavailable;
+  }
+
+  base::DictValue Projection() const {
+    const bool ready = CanRead() && record_.grant->HasRoutes();
+    auto result = base::DictValue()
+                      .Set("ok", true)
+                      .Set("state", PairedProductStateName(record_.state))
+                      .Set("ready", ready);
+    if (ready) {
+      result.Set("routes", record_.grant->ProjectRoutes());
+    }
+    if (record_.request_id.is_valid()) {
+      result.Set("comparisonCode",
+                 base::ToUpperASCII(
+                     record_.request_id.AsLowercaseString().substr(0, 8)));
+    }
+    return result;
+  }
+
+  void Read(content::RenderFrameHost& frame,
+            std::string_view command,
+            const base::DictValue& args,
+            SettingsReply reply) {
+    const bool events = command == "workspacePairedProductEvents";
+    const auto* operation = events ? nullptr : args.FindString("operation");
+    const auto* input = args.FindDict(events ? "selector" : "input");
+    const auto* after = events ? args.FindString("after") : nullptr;
+    const std::string route = events      ? "events_page"
+                              : operation ? *operation
+                                          : std::string();
+    if (!Current()) {
+      Invalidate();
+    }
+    if (!CanRead() || !record_.grant->Allows(route) || !input ||
+        args.size() != (events && !after ? 1u : 2u) || data_in_flight_ ||
+        Pending().normal >= kMaxPendingOperations) {
+      std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+      return;
+    }
+
+    auto read = base::BindOnce(
+        [](edge::EdgeSyncPipeAccess access, PairedProductBinding binding,
+           base::Uuid window, base::Uuid request_id,
+           scoped_refptr<PairedProductGrant> grant,
+           scoped_refptr<startup::CustodyLiveness> live, bool events,
+           std::string route, base::DictValue input,
+           std::optional<std::string> cursor) {
+          return events ? ReadPairedProductEvents(
+                              access, binding, window, request_id, *grant,
+                              *live, std::move(input), std::move(cursor))
+                        : ReadPairedProduct(access, binding, window, request_id,
+                                            *grant, *live, route,
+                                            std::move(input));
+        },
+        access_, binding_, window_, record_.request_id, record_.grant, live_,
+        events, route, input->Clone(),
+        after ? std::make_optional(*after) : std::nullopt);
+    data_in_flight_ = true;
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            std::move(read),
+            base::BindOnce(
+                [](base::WeakPtr<PairedProductWindow> self,
+                   content::WeakDocumentPtr document,
+                   scoped_refptr<PairedProductGrant> sent, std::string route,
+                   SettingsReply reply, std::optional<base::DictValue> result) {
+                  if (self) {
+                    self->data_in_flight_ = false;
+                  }
+                  auto* frame = document.AsRenderFrameHostIfValid();
+                  if (!self || !frame || !result || !self->Current() ||
+                      !self->CanRead() ||
+                      self->record_.grant->secret() != sent->secret() ||
+                      self->record_.grant->pairing_revision() !=
+                          sent->pairing_revision() ||
+                      !self->record_.grant->Allows(route) ||
+                      ReadyPackagedWorkspaceWindow(*frame) !=
+                          self->owner_.get() ||
+                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                    Finish(false, std::move(reply),
+                           SettingsUiError("Paired Workspace is unavailable."));
+                    return;
+                  }
+                  result->Set("ok", true);
+                  Finish(false, std::move(reply), std::move(*result));
+                },
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                record_.grant, route, std::move(done)))) {
+      data_in_flight_ = false;
+      Finish(false, std::move(refused),
+             SettingsUiError("Paired Workspace is unavailable."));
+    }
+  }
+
+  void Check(content::RenderFrameHost& frame, SettingsReply reply) {
+    if (!Current()) {
+      Invalidate();
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (in_flight_ || base::TimeTicks::Now() < next_check_) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (record_.state == PairedProductState::kDenied ||
+        record_.state == PairedProductState::kRevoked ||
+        record_.state == PairedProductState::kExpired || !live_->data.load()) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (Pending().normal >= kMaxPendingOperations) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    in_flight_ = true;
+    next_check_ = base::TimeTicks::Now() + base::Seconds(3);
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](edge::EdgeSyncPipeAccess access,
+                   PairedProductBinding binding, base::Uuid window,
+                   PairedProductExchange previous,
+                   scoped_refptr<startup::CustodyLiveness> live) {
+                  if (!previous.request_id.is_valid()) {
+                    return PreparePairedProductSession(access, binding, window,
+                                                       *live);
+                  }
+                  return CheckPairedProductSession(
+                      access, binding, window, previous.request_id,
+                      std::move(previous.grant), previous.deadline, *live);
+                },
+                access_, binding_, window_, record_, live_),
+            base::BindOnce(
+                [](base::WeakPtr<PairedProductWindow> self,
+                   content::WeakDocumentPtr document, SettingsReply reply,
+                   PairedProductExchange next) {
+                  if (self) {
+                    self->in_flight_ = false;
+                  }
+                  auto* frame = document.AsRenderFrameHostIfValid();
+                  const bool current = self && self->Current();
+                  if (!current || !frame ||
+                      ReadyPackagedWorkspaceWindow(*frame) !=
+                          self->owner_.get() ||
+                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                    if (self && !current) {
+                      self->Invalidate();
+                    }
+                    Finish(false, std::move(reply),
+                           SettingsUiError("Paired Workspace is unavailable."));
+                    return;
+                  }
+                  // A lost reply keeps the exact request available for a
+                  // later status check, without authorizing product traffic.
+                  if (next.request_id.is_valid()) {
+                    self->record_ = std::move(next);
+                  } else {
+                    self->record_.state = next.state;
+                    if (next.state == PairedProductState::kDenied ||
+                        next.state == PairedProductState::kRevoked ||
+                        next.state == PairedProductState::kExpired) {
+                      self->record_.grant.reset();
+                    }
+                  }
+                  Finish(false, std::move(reply), self->Projection());
+                },
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                std::move(done)))) {
+      in_flight_ = false;
+      Finish(false, std::move(refused), Projection());
+    }
+  }
+
+ private:
+  bool CanRead() const {
+    return live_->data.load() &&
+           record_.state == PairedProductState::kApproved && record_.grant &&
+           record_.grant->deadline() > base::TimeTicks::Now();
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> owner_;
+  const PairedProductBinding binding_;
+  const edge::EdgeSyncPipeAccess access_;
+  const scoped_refptr<sync::MagicanSyncRoutes> routes_;
+  const uint64_t sync_revision_;
+  const base::Uuid window_ = base::Uuid::GenerateRandomV4();
+  const scoped_refptr<startup::CustodyLiveness> live_ =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  const base::CallbackListSubscription close_;
+  PairedProductExchange record_;
+  base::TimeTicks next_check_;
+  bool in_flight_ = false;
+  bool data_in_flight_ = false;
+  base::WeakPtrFactory<PairedProductWindow> weak_factory_{this};
+};
+
+PairedProductWindows& ProductWindows() {
+  static base::NoDestructor<PairedProductWindows> windows;
+  return *windows;
+}
+
+void FinishOpenPairedProduct(PairedTabsWindow source,
+                             scoped_refptr<sync::MagicanSyncRoutes> routes,
+                             SettingsReply reply,
+                             std::optional<base::DictValue> offer) {
+  auto* frame = source.CurrentFrame(*routes);
+  const auto& sync_profile = routes->settings().sync_profile_id;
+  const auto set =
+      frame && offer ? source.VerifyOffer(*offer, sync_profile) : std::nullopt;
+  if (!set) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Confirm this Mac’s paired sign-in set first."));
+    return;
+  }
+  const auto* binding = offer->FindDict("binding");
+  const auto* generation =
+      binding ? binding->FindString("workspace_generation") : nullptr;
+  const auto* principal = offer->FindString("principal");
+  const auto* workspace = offer->FindString("workspace_id");
+  if (!generation || !principal || !workspace) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  auto& profile = *source.window->GetProfile();
+  if (GetBrowserWindowCreationStatusForProfile(profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.omit_from_session_restore = true;
+  const auto key = base::UnguessableToken::Create();
+  params.magican_paired_product_key = key;
+  PairedProductBinding pinned{*principal,   *workspace,
+                              *set,         *generation,
+                              sync_profile, source.engine_revision};
+  CreateBrowserWindow(
+      std::move(params),
+      base::BindOnce(
+          [](PairedTabsWindow source,
+             scoped_refptr<sync::MagicanSyncRoutes> routes,
+             PairedProductBinding binding, base::UnguessableToken key,
+             SettingsReply reply, BrowserWindowInterface* window) {
+            const auto* init =
+                window ? BrowserInitState::From(window) : nullptr;
+            if (!window || !window->GetWindow() || !init ||
+                init->magican_paired_product_key() != key ||
+                !source.CurrentFrame(*routes)) {
+              if (window && window->GetWindow()) {
+                window->GetWindow()->Close();
+              }
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            auto paired = std::make_unique<PairedProductWindow>(
+                *window, key, std::move(binding), std::move(source.access),
+                std::move(routes));
+            if (!paired->Current()) {
+              window->GetWindow()->Close();
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            ProductWindows().emplace(key, std::move(paired));
+            const GURL landing = GURL(chrome::kPackagedMagicanUiOrigin)
+                                     .Resolve("/paired-product");
+            if (!chrome::AddSelectedTabWithURL(
+                    window, landing, ui::PAGE_TRANSITION_AUTO_BOOKMARK)) {
+              window->GetWindow()->Close();
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            window->GetWindow()->Show();
+            Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+          },
+          std::move(source), std::move(routes), std::move(pinned), key,
+          std::move(reply)));
+}
+
 class PendingPairedTabs : public base::RefCounted<PendingPairedTabs> {
  public:
   std::unique_ptr<sync::HubRequest> request;
@@ -4192,10 +4544,89 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
 
 }  // namespace
 
+bool IsPairedProductFrame(content::RenderFrameHost& frame) {
+  auto* window = PackagedWorkspaceWindow(frame);
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  return init && !init->magican_paired_product_key().is_empty();
+}
+
+void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
+                                   std::string_view command,
+                                   const base::DictValue& args,
+                                   SettingsReply reply) {
+  const bool status = command == "workspacePairedProductStatus";
+  if (status || command == "workspacePairedProductRead" ||
+      command == "workspacePairedProductEvents") {
+    auto* window = ReadyPackagedWorkspaceWindow(frame);
+    auto* paired = window ? PairedProductWindow::For(*window) : nullptr;
+    if (!paired || !IsPairedProductLanding(frame.GetLastCommittedURL()) ||
+        (status && !args.empty())) {
+      std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+      return;
+    }
+    if (status) {
+      paired->Check(frame, std::move(reply));
+    } else {
+      paired->Read(frame, command, args, std::move(reply));
+    }
+    return;
+  }
+  if (!args.empty()) {
+    std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  auto* window = WorkspaceSyncWindow(frame);
+  const auto workspace =
+      window ? PairedWorkspaceForTabs(*window) : std::nullopt;
+  if (!window) {
+    window = PersonalSyncWindow(frame);
+  }
+  auto access = edge::GetSyncPipeAccess();
+  auto routes =
+      window ? ActivePairedTabsRoutes(*window->GetProfile()) : nullptr;
+  const bool available =
+      window && !IsPairedProductFrame(frame) && access && routes &&
+      !access->owner_profile_path.empty() &&
+      (workspace ||
+       (!startup::RequiresWorkspaceWindowSession(*window) &&
+        window->GetProfile()->GetPath() == access->owner_profile_path));
+  if (command == "workspacePairedProductAvailable") {
+    std::move(reply).Run(base::DictValue().Set("ok", available));
+    return;
+  }
+  if (command != "workspacePairedProductOpen" || !available ||
+      Pending().normal >= kMaxPendingOperations ||
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  routes->Refresh();
+  PairedTabsWindow source{frame.GetWeakDocumentPtr(),
+                          window->GetWeakPtr(),
+                          workspace,
+                          *access,
+                          settings::EngineRouteRevision(),
+                          routes->route_revision()};
+  ++Pending().normal;
+  auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&welcome::FetchPairedSyncOffer, std::move(*access),
+                         std::nullopt),
+          base::BindOnce(&FinishOpenPairedProduct, std::move(source),
+                         std::move(routes), std::move(done)))) {
+    Finish(false, std::move(refused),
+           SettingsUiError("Paired Workspace is unavailable."));
+  }
+}
+
 std::optional<base::UnguessableToken> WorkspaceDocumentKey(
     content::RenderFrameHost& frame) {
   if (const auto* window = PackagedWorkspaceWindow(frame)) {
     if (const auto* init = BrowserInitState::From(window)) {
+      if (!init->magican_paired_product_key().is_empty()) {
+        return init->magican_paired_product_key();
+      }
       return init->magican_workspace_session_key();
     }
   }
@@ -4236,6 +4667,13 @@ base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       !BrowserInitState::From(window)) {
     return SettingsUiError("Workspace authority is unavailable");
+  }
+  if (!BrowserInitState::From(window)->magican_paired_product_key().is_empty()) {
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("required", true)
+        .Set("bound", false)
+        .Set("nativeView", "paired-product");
   }
   if (!startup::RequiresWorkspaceWindowSession(*window)) {
     return base::DictValue()

@@ -626,6 +626,14 @@ class ServerSettingsDocument final
     bool can_invoke =
         CanInvokeSettingsCommand(render_frame_host(), wake_inventory);
 #if BUILDFLAG(IS_MAC)
+    if (IsPairedProductFrame(render_frame_host()) &&
+        command != "workspaceIdentity" &&
+        command != "workspacePairedProductStatus" &&
+        command != "workspacePairedProductRead" &&
+        command != "workspacePairedProductEvents") {
+      std::move(reply).Run(kUnavailable);
+      return;
+    }
     const bool confirm_spend = command == "confirmWorkspaceSpend";
     if (confirm_spend) {
       can_invoke = CanUsePackagedSpendDocument(render_frame_host());
@@ -710,6 +718,15 @@ class ServerSettingsDocument final
       } else {
         std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
       }
+      return;
+    }
+    if (command == "workspacePairedProductAvailable" ||
+        command == "workspacePairedProductOpen" ||
+        command == "workspacePairedProductStatus" ||
+        command == "workspacePairedProductRead" ||
+        command == "workspacePairedProductEvents") {
+      RunPairedProductWindowCommand(render_frame_host(), command, *args,
+                                    std::move(finish));
       return;
     }
     if (source == SettingsSurface::kWorkspaceIdentityOnly ||

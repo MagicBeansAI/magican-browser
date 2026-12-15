@@ -70,6 +70,13 @@ bool IsActiveRegularPrimaryFrame(content::RenderFrameHost& frame);
 
 using SettingsReply = base::OnceCallback<void(base::DictValue)>;
 
+bool IsPairedProductFrame(content::RenderFrameHost& frame);
+
+void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
+                                   std::string_view command,
+                                   const base::DictValue& args,
+                                   SettingsReply reply);
+
 // The caller supplies the admitted frame. The command dispatcher owns the
 // closed operation list, selected origin and transient activation check.
 void RunSettingsUiCommand(content::RenderFrameHost& frame,

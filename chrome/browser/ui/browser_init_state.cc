@@ -297,6 +297,7 @@ bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     base::UnguessableToken session_key) {
   if (browser_window_create_params_.type !=
           BrowserWindowInterface::TYPE_NORMAL ||
+      !magican_paired_product_key().is_empty() ||
       magican_workspace() || session_key.is_empty() ||
       binding.color_rgb > 0xffffff ||
       magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {
