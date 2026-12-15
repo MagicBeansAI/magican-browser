@@ -17,6 +17,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/startup/startup_queue.h"
 #include "chrome/browser/magican/startup/startup_store.h"
 #include "chrome/browser/magican/startup/startup_types.h"
@@ -214,6 +215,10 @@ class StartupSession {
   // Metadata only, for the same verified profile floor that can enqueue Dev.
   std::string ReadStartupFloorDevQueue(uintptr_t profile_key,
                                        const Scope& scope) const;
+  std::string ReadWorkspaceStartupFloorDevQueue(
+      const base::UnguessableToken& workspace_key,
+      const Scope& scope) const;
+  void ForgetWorkspaceQueue(const base::UnguessableToken& workspace_key);
   bool EnqueueStartupRequest(const StartupDocument& document,
                              bool allow_dev,
                              std::string_view kind,
@@ -226,6 +231,10 @@ class StartupSession {
                               const Scope& scope,
                               std::string_view project_id,
                               std::string_view text);
+  bool EnqueueWorkspaceStartupFloorDev(const StartupDocument& document,
+                                       const Scope& scope,
+                                       std::string_view project_id,
+                                       std::string_view text);
   std::optional<std::string> InspectStartupRequest(
       const StartupDocument& document,
       bool allow_dev,
@@ -270,6 +279,36 @@ class StartupSession {
   // source. The request and project identities survive this transition.
   void RetireQueuedDevSource(uintptr_t profile_key, int64_t navigation_id);
   void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
+  void RetireWorkspaceQueuedDevSource(
+      const base::UnguessableToken& workspace_key,
+      int64_t navigation_id);
+  void DemoteWorkspaceSendingQueueClaims(
+      const base::UnguessableToken& workspace_key,
+      int64_t navigation_id);
+  QueueClaimDecision BeginWorkspaceQueueClaim(const StartupDocument& document,
+                                              std::string_view id,
+                                              std::string_view stage,
+                                              std::string_view authority,
+                                              std::string_view principal,
+                                              std::string_view workspace,
+                                              int64_t navigation_at_send);
+  std::string FinishWorkspaceQueueClaim(
+      const base::UnguessableToken& workspace_key,
+      std::string_view id,
+      int64_t minted_navigation,
+      int64_t current_navigation,
+      std::optional<int> status);
+  void DiscardUnsentWorkspaceQueueClaim(
+      const base::UnguessableToken& workspace_key,
+      std::string_view id);
+  void FinishWorkspaceStartupRequest(
+      const base::UnguessableToken& workspace_key,
+      std::string_view lease,
+      std::string_view stage,
+      std::string_view receipt_id);
+  bool RefreshWorkspaceStartupSource(const StartupDocument& document,
+                                     std::string_view id,
+                                     const Scope& scope);
 
   // Empty when the document may not see the session. Otherwise a
   // NativeContext object. `authority` is the display handle. `saved` is
@@ -288,7 +327,8 @@ class StartupSession {
   std::string authority_for_testing(uintptr_t profile_key);
   std::string display_handle_for_testing(uintptr_t profile_key);
   std::string installation_id_for_testing() const;
-  std::string engine_session_generation_for_testing(uintptr_t profile_key) const;
+  std::string engine_session_generation_for_testing(
+      uintptr_t profile_key) const;
   std::string engine_key_id_for_testing(uintptr_t profile_key) const;
   std::string mac_for_testing(uintptr_t profile_key) const;
   bool local_error_for_testing(uintptr_t profile_key) const;
@@ -363,6 +403,13 @@ class StartupSession {
     std::string display_handle;
   };
 
+  struct WorkspaceQueue {
+    Scope scope;
+    std::string authority;
+    uint64_t next_sequence = 0;
+    std::vector<StartupQueueRow> rows;
+  };
+
   Profile* Find(uintptr_t profile_key);
   const Profile* Find(uintptr_t profile_key) const;
   Profile* Ensure(uintptr_t profile_key);
@@ -399,6 +446,7 @@ class StartupSession {
   bool deliver_retires_ = false;
   bool launch_claimed_ = false;
   std::map<uintptr_t, Profile> profiles_;
+  std::map<base::UnguessableToken, WorkspaceQueue> workspace_queues_;
   std::map<uint64_t, Listener> listeners_;
   uint64_t next_listener_ = 1;
   SEQUENCE_CHECKER(sequence_checker_);
