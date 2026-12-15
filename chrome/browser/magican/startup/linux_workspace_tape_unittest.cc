@@ -141,6 +141,21 @@ TEST(LinuxWorkspaceTapeTest, KeepNeedsTheCurrentFinishedRunAndExactReceipt) {
   EXPECT_TRUE(
       LinuxWorkspaceTape::KeepReply(reply, "another_run", true).empty());
   EXPECT_TRUE(LinuxWorkspaceTape::KeepReply(reply, "run_one", false).empty());
+
+  // A committed Exact Keep whose optional app_source exceeds 8 KiB still
+  // reports its receipt on both 201 and the idempotent 200 retry.
+  for (int status : {200, 201}) {
+    InboundHttp large_reply{
+        .status = status,
+        .body = R"({"kind":"recipe","id":"recipe_one","revision":2,
+                    "source_execution_id":"run_one","app_source":{"http_steps":[")" +
+                std::string(16 * 1024, 'x') + R"("]}})"};
+    ASSERT_GT(large_reply.body.size(), 8 * 1024u);
+    const auto projected =
+        LinuxWorkspaceTape::KeepReply(large_reply, "run_one", true);
+    EXPECT_TRUE(projected.contains("recipe_one")) << status;
+    EXPECT_FALSE(projected.contains("http_steps")) << status;
+  }
 }
 
 }  // namespace

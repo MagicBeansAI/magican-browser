@@ -27,7 +27,11 @@ constexpr size_t kMaxRememberedFrames = 4096;
 constexpr size_t kMaxPageRows = 128;
 constexpr size_t kMaxPageBytes = 128 * 1024;
 constexpr size_t kMaxPngBytes = 4 * 1024 * 1024;
-constexpr size_t kMaxKeepBytes = 8192;
+constexpr size_t kMaxKeepRequestBytes = 8192;
+// The engine's receipt carries the optional app_source metadata after the
+// durable save; admit replies up to the transport's bounded response budget
+// so a committed Exact Keep never reads back as uncertain.
+constexpr size_t kMaxKeepReplyBytes = credential::kMaxResponseBodyBytes;
 
 using Key = std::pair<std::string, std::string>;
 
@@ -357,7 +361,7 @@ std::string LinuxWorkspaceTape::Frame(const credential::InboundHttp& response) {
 
 std::optional<LinuxWorkspaceTape::KeepRequest> LinuxWorkspaceTape::PrepareKeep(
     std::string_view json) const {
-  if (!finished_ || json.size() > kMaxKeepBytes) {
+  if (!finished_ || json.size() > kMaxKeepRequestBytes) {
     return std::nullopt;
   }
   auto body = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
@@ -393,7 +397,7 @@ std::string LinuxWorkspaceTape::KeepReply(
     const credential::InboundHttp& response,
     std::string_view execution,
     bool exact) {
-  if (response.body.size() > kMaxKeepBytes) {
+  if (response.body.size() > kMaxKeepReplyBytes) {
     return {};
   }
   auto payload =
