@@ -29,6 +29,7 @@ struct LinuxStudioAdmission {
 };
 
 bool IsLinuxStudioSelector(std::string_view value);
+bool IsLinuxStudioDiffSelector(std::string_view value);
 
 // Worker-only. Obtains an origin-bound tag, then verifies a project against
 // the same credential after the UI matches that tag to its live grant.
@@ -51,7 +52,10 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
 bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
                                  const base::UnguessableToken& workspace_key,
                                  std::string_view project,
-                                 bool show_preview);
+                                 std::string_view task,
+                                 bool show_preview,
+                                 std::string_view diff_request,
+                                 std::string_view terminal_thread);
 
 // Dispatch only from the native Studio settings document. A current pinned
 // project is required before the worker can issue a revalidated frame.

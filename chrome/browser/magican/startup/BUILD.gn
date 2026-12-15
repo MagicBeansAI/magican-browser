@@ -64,6 +64,7 @@ source_set("startup") {
       "//chrome/common:constants",
       "//chrome/common:magican_features",
       "//components/prefs",
+      "//net",
       "//ui/base",
       "//ui/events",
     ]

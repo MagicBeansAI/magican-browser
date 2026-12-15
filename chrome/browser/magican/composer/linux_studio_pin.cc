@@ -29,6 +29,7 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
@@ -136,7 +137,9 @@ bool CanHostStudio(BrowserWindowInterface& window, const Profile* profile) {
 
 GURL StudioUrl(std::string_view project,
                std::string_view task,
-               bool show_preview) {
+               bool show_preview,
+               std::string_view diff_request = {},
+               std::string_view terminal_thread = {}) {
   GURL url = net::AppendQueryParameter(
       GURL(base::StrCat({chrome::kPackagedMagicanUiOrigin, "/vibe"})),
       "project", project);
@@ -145,6 +148,14 @@ GURL StudioUrl(std::string_view project,
   }
   if (show_preview) {
     url = net::AppendQueryParameter(url, "stage", "preview");
+  }
+  if (!diff_request.empty()) {
+    url = net::AppendQueryParameter(url, "diff", diff_request);
+  }
+  if (!terminal_thread.empty()) {
+    url = net::AppendQueryParameter(url, "terminal", terminal_thread);
+  }
+  if (show_preview || !diff_request.empty() || !terminal_thread.empty()) {
     url = net::AppendQueryParameter(
         url, "n", base::UnguessableToken::Create().ToString());
   }
@@ -397,6 +408,12 @@ bool IsLinuxStudioSelector(std::string_view value) {
          });
 }
 
+bool IsLinuxStudioDiffSelector(std::string_view value) {
+  return !value.empty() && value.size() <= 256 &&
+         std::ranges::all_of(value,
+                             [](char c) { return c >= '!' && c <= '~'; });
+}
+
 std::optional<LinuxStudioAdmission> ReadLinuxStudioAdmission() {
   const auto route = StudioEngineRoute();
   auto bearer = route ? ReadStudioBearer() : std::nullopt;
@@ -521,7 +538,10 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
 bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
                                  const base::UnguessableToken& workspace_key,
                                  std::string_view project,
-                                 bool show_preview) {
+                                 std::string_view task,
+                                 bool show_preview,
+                                 std::string_view diff_request,
+                                 std::string_view terminal_thread) {
   const auto current = [&] {
     return startup::LinuxWorkspaceWindowSession::CurrentKey(source) ==
            workspace_key;
@@ -529,18 +549,28 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
   if (!current() || !source.IsActive() || source.IsDeleteScheduled() ||
       source.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       !source.GetTabStripModel() || !source.GetWindow() ||
-      !IsLinuxStudioSelector(project)) {
+      !IsLinuxStudioSelector(project) ||
+      (!task.empty() && !IsLinuxStudioSelector(task)) ||
+      (!diff_request.empty() &&
+       (task.empty() || show_preview || !terminal_thread.empty() ||
+        !IsLinuxStudioDiffSelector(diff_request))) ||
+      (!terminal_thread.empty() && (task.empty() || show_preview ||
+                                    !IsLinuxStudioSelector(terminal_thread)))) {
     return false;
   }
 
   // Reuse only a pin in the invoking window under the same child binding.
   auto* tabs = source.GetTabStripModel();
-  const GURL destination = StudioUrl(project, /*task=*/{}, show_preview);
+  const GURL destination =
+      StudioUrl(project, task, show_preview, diff_request, terminal_thread);
   base::WeakPtr<content::WebContents> target;
   for (int index = 0; index < tabs->count(); ++index) {
     auto* contents = tabs->GetWebContentsAt(index);
     const auto* pin = LinuxStudioPin::FromWebContents(contents);
     if (pin && pin->MatchesWorkspace(workspace_key, project)) {
+      if (NoAiTab(contents)) {
+        return false;
+      }
       target = contents->GetWeakPtr();
       break;
     }
@@ -564,7 +594,7 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
     }
     const GURL visible =
         pending ? pending->GetURL() : target->GetLastCommittedURL();
-    if ((!IsStudioProject(visible, project) || show_preview) &&
+    if ((!IsStudioProject(visible, project) || !task.empty() || show_preview) &&
         visible != destination) {
       content::NavigationController::LoadURLParams params(destination);
       params.transition_type = ui::PAGE_TRANSITION_AUTO_BOOKMARK;
@@ -578,6 +608,7 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
   if (index == TabStripModel::kNoTab) {
     return false;
   }
+  startup::BindLinuxWorkspaceStudioTerminal(*target, workspace_key, project);
   tabs->ActivateTabAt(tabs->SetTabPinned(index, true));
   return true;
 }
