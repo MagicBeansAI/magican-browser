@@ -5,18 +5,25 @@
 #include "chrome/browser/magican/purposes/purpose_strip.h"
 
 #include <array>
+#include <set>
+#include <utility>
 
+#include "base/containers/span.h"
 #include "base/json/json_writer.h"
 #include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/string_util.h"
 #include "base/values.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crypto/random.h"
+#include "crypto/secure_util.h"
 #include "url/origin.h"
 
 namespace magican::purposes {
@@ -163,8 +170,21 @@ std::string_view DriverToken(wheel::WheelDriver driver) {
   NOTREACHED();
 }
 
+bool IsWellFormedTicket(std::string_view ticket) {
+  if (ticket.size() != AskAcrossTicketStore::kTicketLength) {
+    return false;
+  }
+  for (char c : ticket) {
+    if (!base::IsAsciiDigit(c) && !(c >= 'a' && c <= 'f')) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::string SnapshotJson(base::span<const PurposeTab> tabs,
-                         const LooseFilingOffer& filing) {
+                         const LooseFilingOffer& filing,
+                         base::span<const AskAcrossGrant> ask_grants) {
   base::DictValue root;
   root.Set("expanded", ExpandedPurposeId(tabs));
   root.Set("fileLoose", filing.available);
@@ -189,8 +209,7 @@ std::string SnapshotJson(base::span<const PurposeTab> tabs,
     list.Append(std::move(item));
   }
   root.Set("tabs", std::move(list));
-  // Named groups for the rail. No grant and no ticket: a group-wide Ask is
-  // not offered from this snapshot.
+  // Named groups for the rail.
   const PurposeStripLayout layout = LayoutPurposeStrip(tabs);
   base::ListValue groups;
   for (const PurposeGroup& group : layout.groups) {
@@ -207,6 +226,25 @@ std::string SnapshotJson(base::span<const PurposeTab> tabs,
     groups.Append(std::move(item));
   }
   root.Set("groups", std::move(groups));
+  // Group-wide Ask grants (AU1.shell.SC15). Each entry carries a fresh
+  // native-minted one-time ticket bound to this window and the exact live
+  // membership; the web UI echoes it back as #ask-across:<ticket>.
+  base::ListValue grants;
+  for (const AskAcrossGrant& grant : ask_grants) {
+    base::DictValue item;
+    item.Set("kind", KindToken(grant.kind));
+    item.Set("purposeId", grant.purpose_id);
+    base::ListValue ids;
+    for (int32_t id : grant.session_ids) {
+      ids.Append(static_cast<int>(id));
+    }
+    item.Set("tabIds", std::move(ids));
+    item.Set("ticket", grant.ticket);
+    grants.Append(std::move(item));
+  }
+  if (!grants.empty()) {
+    root.Set("askAcross", std::move(grants));
+  }
   return base::WriteJson(root).value_or("{}");
 }
 
@@ -355,6 +393,49 @@ bool CanRestTab(const PurposeTab& tab) {
   return tab.session_id > 0 && !tab.pinned && !tab.discarded;
 }
 
+std::optional<tab_groups::TabGroupPurposeKind> AskablePurposeKind(
+    PurposeChipKind kind) {
+  switch (kind) {
+    case PurposeChipKind::kThread:
+      return tab_groups::TabGroupPurposeKind::kThread;
+    case PurposeChipKind::kTask:
+      return tab_groups::TabGroupPurposeKind::kTask;
+    case PurposeChipKind::kLesson:
+      return tab_groups::TabGroupPurposeKind::kLesson;
+    case PurposeChipKind::kLoose:
+    case PurposeChipKind::kResting:
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
+                                base::span<const PurposeTab> current_tabs) {
+  // The complete current group, not the recorded one: the overview observes
+  // its own document, so a purpose reassignment that never navigates the tab
+  // leaves the recorded navigation ids valid while the membership is stale.
+  const PurposeStripLayout layout = LayoutPurposeStrip(current_tabs);
+  std::set<int32_t> minted_ids;
+  for (const AskAcrossMember& member : entry.members) {
+    minted_ids.insert(member.session_id);
+  }
+  for (const PurposeGroup& group : layout.groups) {
+    if (group.id != entry.purpose_id) {
+      continue;
+    }
+    const std::optional<tab_groups::TabGroupPurposeKind> kind =
+        AskablePurposeKind(group.kind);
+    if (!kind || *kind != entry.kind) {
+      continue;
+    }
+    const std::set<int32_t> current_ids(group.session_ids.begin(),
+                                        group.session_ids.end());
+    return current_ids == minted_ids;
+  }
+  // The recorded purpose is gone or no longer askable.
+  return false;
+}
+
 bool MarkRested(PurposeTab& tab) {
   if (!CanRestTab(tab)) {
     return false;
@@ -374,8 +455,9 @@ bool BackgroundPurposeCollapsed(std::string_view expanded_purpose_id,
 }
 
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
-                         const LooseFilingOffer& filing) {
-  const std::string json = SnapshotJson(tabs, filing);
+                         const LooseFilingOffer& filing,
+                         base::span<const AskAcrossGrant> grants) {
+  const std::string json = SnapshotJson(tabs, filing, grants);
   const std::string escaped = base::EscapeQueryParamValue(json, /*use_plus=*/false);
   return GURL(std::string(chrome::kPackagedMagicanUiOrigin) + "/tab-overview#" +
               std::string(kSnapshotPrefix) + escaped);
@@ -411,6 +493,19 @@ OverviewRequest ParseOverviewFragment(std::string_view fragment) {
     request.kind = OverviewRequestKind::kFocus;
     return request;
   }
+  const std::string_view kAskAcross = "ask-across:";
+  if (fragment.starts_with(kAskAcross)) {
+    // The web UI URL-encodes the ticket; tickets are URL-safe so the encoding
+    // is normally the identity, but decode before checking the charset.
+    std::string ticket = base::UnescapeURLComponent(
+        fragment.substr(kAskAcross.size()),
+        base::UnescapeRule::URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS);
+    if (IsWellFormedTicket(ticket)) {
+      request.kind = OverviewRequestKind::kAskAcross;
+      request.ticket = std::move(ticket);
+    }
+    return request;
+  }
   request.kind = OverviewRequestKind::kIgnore;
   return request;
 }
@@ -427,6 +522,88 @@ std::optional<std::string> OverviewSnapshotJson(std::string_view fragment) {
     return std::nullopt;
   }
   return json;
+}
+
+AskAcrossTicketStore::AskAcrossTicketStore() = default;
+AskAcrossTicketStore::~AskAcrossTicketStore() = default;
+
+std::string AskAcrossTicketStore::Mint(
+    const void* window_key,
+    const void* profile_key,
+    tab_groups::TabGroupPurposeKind kind,
+    std::string purpose_id,
+    std::vector<AskAcrossMember> members,
+    base::TimeTicks now) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Purge(now);
+  if (members.empty() || members.size() > kMaxMembers ||
+      entries_.size() >= kMaxOutstanding) {
+    return std::string();
+  }
+  const std::array<uint8_t, kTicketLength / 2> bytes =
+      crypto::RandBytesAsArray<kTicketLength / 2>();
+  std::string ticket = base::HexEncodeLower(bytes);
+  entries_.push_back(Entry{ticket, reinterpret_cast<uintptr_t>(window_key),
+                           reinterpret_cast<uintptr_t>(profile_key), kind,
+                           std::move(purpose_id), std::move(members), now});
+  return ticket;
+}
+
+bool AskAcrossTicketStore::Consume(std::string_view ticket,
+                                   const void* window_key,
+                                   const void* profile_key,
+                                   base::TimeTicks now,
+                                   AskAcrossTicketEntry& entry) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Purge(now);
+  entry = AskAcrossTicketEntry();
+  if (!IsWellFormedTicket(ticket)) {
+    return false;
+  }
+  const size_t index = Find(ticket);
+  if (index == entries_.size()) {
+    return false;
+  }
+  const Entry stored = std::move(entries_[index]);
+  entries_.erase(entries_.begin() + static_cast<ptrdiff_t>(index));
+  if (stored.window_key != reinterpret_cast<uintptr_t>(window_key) ||
+      stored.profile_key != reinterpret_cast<uintptr_t>(profile_key)) {
+    return false;
+  }
+  entry.kind = stored.kind;
+  entry.purpose_id = stored.purpose_id;
+  entry.members = stored.members;
+  entry.ticket = stored.ticket;
+  return true;
+}
+
+void AskAcrossTicketStore::RevokeWindow(const void* window_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::erase_if(entries_, [window_key](const Entry& entry) {
+    return entry.window_key == reinterpret_cast<uintptr_t>(window_key);
+  });
+}
+
+void AskAcrossTicketStore::Purge(base::TimeTicks now) {
+  std::erase_if(entries_, [now](const Entry& entry) {
+    return now - entry.minted > kLifetime;
+  });
+}
+
+size_t AskAcrossTicketStore::Find(std::string_view ticket) const {
+  size_t found = entries_.size();
+  for (size_t i = 0; i < entries_.size(); ++i) {
+    if (crypto::SecureMemEqual(base::as_byte_span(entries_[i].ticket),
+                               base::as_byte_span(ticket))) {
+      found = i;
+    }
+  }
+  return found;
+}
+
+AskAcrossTicketStore& GetAskAcrossTicketStore() {
+  static base::NoDestructor<AskAcrossTicketStore> store;
+  return *store;
 }
 
 }  // namespace magican::purposes

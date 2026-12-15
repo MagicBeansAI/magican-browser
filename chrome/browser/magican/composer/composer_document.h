@@ -176,6 +176,26 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
                            const std::string& text,
                            mojom::ComposerMode mode,
                            base::OnceCallback<void(bool)> reply);
+// AU1.shell.SC15: one member of the exact group admitted with an Ask-across
+// draft: the tab's session id and the navigation that committed the document
+// it showed. The same pair the rail recorded at mint time and revalidated
+// before staging, so the staged draft names its admitted context precisely.
+struct AskAcrossDraftMember {
+  int32_t session_id = 0;
+  int64_t navigation_id = 0;
+};
+
+// At most this many members ride with one Ask-across draft. The rail's
+// ticket store applies the same cap at mint time; the floor entry refuses
+// anything larger so an oversized list can never reach the pending starter.
+inline constexpr size_t kMaxAskAcrossDraftMembers = 16;
+
+// Stage the validated group's Ask in this window without submitting it.
+void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
+                             const std::string& text,
+                             mojom::ComposerMode mode,
+                             std::vector<AskAcrossDraftMember> members,
+                             base::OnceCallback<void(bool)> reply);
 // Native capture strip only: offer the verified meeting thread to Quick Chat.
 void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
                                 content::RenderFrameHost& source,
@@ -183,6 +203,7 @@ void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
                                 base::RepeatingCallback<bool()> capture_current,
                                 base::OnceCallback<void(bool)> reply);
 void RevalidateNativeMeetingQuickChat(BrowserWindowInterface& window);
+
 void OpenFeedQuickStart(content::RenderFrameHost& source,
                         const std::string& mode,
                         bool blank,

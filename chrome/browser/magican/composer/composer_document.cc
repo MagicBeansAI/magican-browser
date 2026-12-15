@@ -221,6 +221,9 @@ void OpenFloorLinkDraft(content::RenderFrameHost& source,
 struct FeedStarter {
   mojom::ComposerMode mode;
   std::optional<std::string> draft;
+  // Ask-across only (AU1.shell.SC15): the exact admitted group, revalidated
+  // by the rail before staging. Nullopt for every other starter lane.
+  std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
 };
 
 class ComposerSession;
@@ -312,6 +315,15 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
 #if BUILDFLAG(IS_MAC)
   base::RepeatingCallback<bool(helpers::ScreenAction)> offer_screen_ask;
 #endif
+  // The group-wide Ask has no single source tab: its source is a validated
+  // purpose group, admitted as browser chrome like the omnibox draft. The
+  // offer carries the exact admitted group so the staged draft keeps it as
+  // typed context, not just prefill text.
+  base::RepeatingCallback<void(std::string,
+                               mojom::ComposerMode,
+                               std::vector<AskAcrossDraftMember>,
+                               base::OnceCallback<void(bool)>)>
+      offer_ask_across_draft;
   base::RepeatingCallback<void(content::RenderFrameHost&,
                                mojom::ComposerMode,
                                base::OnceCallback<void(bool)>)>
@@ -844,6 +856,10 @@ class ComposerDocument final
                          std::string text,
                          mojom::ComposerMode mode,
                          base::OnceCallback<void(bool)> reply);
+  void BeginAskAcrossDraft(std::string text,
+                           mojom::ComposerMode mode,
+                           std::vector<AskAcrossDraftMember> members,
+                           base::OnceCallback<void(bool)> reply);
   void ClaimCapturedAsk(const std::string& id,
                         ClaimCapturedAskCallback reply) override;
   void ReadCapturedAsk(const std::string& id,
@@ -1378,6 +1394,13 @@ class ComposerDocument final
     bool blank_starter;
     base::OnceCallback<void(bool)> reply;
     std::optional<uint64_t> ask_capture_request;
+    // Ask-across only (AU1.shell.SC15): the exact admitted group that rode in
+    // with the starter, copied here when the pending conversation is staged.
+    // Boundary: the composer's feed surface has no multi-document context
+    // channel — OnFeedDraft still carries only the draft text — so this stays
+    // a native-side typed record of the group the draft was admitted with
+    // until that surface exists; no engine API is invented for it.
+    std::optional<std::vector<AskAcrossDraftMember>> ask_across_members;
     std::optional<GURL> studio_draft_url = std::nullopt;
     bool studio_draft_reserved = false;
     bool from_browser_chrome = false;
@@ -1721,6 +1744,8 @@ void ComposerDocument::SetClient(
         },
         weak_factory_.GetWeakPtr());
 #endif
+    session->offer_ask_across_draft = base::BindRepeating(
+        &ComposerDocument::BeginAskAcrossDraft, weak_factory_.GetWeakPtr());
     session->request_mode = base::BindRepeating(
         &ComposerDocument::BeginModeRequest, weak_factory_.GetWeakPtr());
     session->open_run_bar = base::BindRepeating(&ComposerDocument::OpenRunBar,
@@ -1895,6 +1920,7 @@ void ComposerDocument::DisconnectClient() {
 #if BUILDFLAG(IS_MAC)
     session->offer_screen_ask.Reset();
 #endif
+    session->offer_ask_across_draft.Reset();
     session->request_mode.Reset();
     session->open_run_bar.Reset();
     session->focus_hosted_start.Reset();
@@ -4079,6 +4105,9 @@ void ComposerDocument::BeginFloorConversationInternal(
   pending_feed_->capture_current = std::move(capture_current);
   pending_feed_->floor_page_source = floor_page_source;
   pending_feed_->landing_url = std::move(landing_url);
+  if (starter) {
+    pending_feed_->ask_across_members = std::move(starter->ask_across_members);
+  }
   feed_timer_.Start(FROM_HERE, kReplyWindow,
                     base::BindOnce(&ComposerDocument::ResolveFeedConversation,
                                    weak_factory_.GetWeakPtr(), false));
@@ -4262,6 +4291,33 @@ void ComposerDocument::BeginOmniboxDraft(
                          std::string(), FeedStarter{mode, std::move(text)},
                          /*blank_starter=*/false, std::move(reply),
                          /*browser_chrome_draft=*/true);
+}
+
+void ComposerDocument::BeginAskAcrossDraft(
+    std::string text,
+    mojom::ComposerMode mode,
+    std::vector<AskAcrossDraftMember> members,
+    base::OnceCallback<void(bool)> reply) {
+  // The group-wide Ask (AU1.shell.SC15) stages a reviewed draft like the
+  // omnibox lane (DL34), but its source is a validated purpose group, not one
+  // tab: the window's active tab is only the admission anchor, never claimed
+  // as context. The validated group rides with the starter so the pending
+  // draft keeps the exact admitted members as typed context.
+  content::WebContents* active_tab = ActiveTab();
+  content::RenderFrameHost* frame =
+      active_tab ? active_tab->GetPrimaryMainFrame() : nullptr;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      !frame || (mode != mojom::ComposerMode::kGo &&
+                 mode != mojom::ComposerMode::kDo &&
+                 mode != mojom::ComposerMode::kTeach)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  BeginFloorConversation(
+      *frame, std::string(), std::string(),
+      FeedStarter{mode, std::move(text), std::move(members)},
+      /*blank_starter=*/false, std::move(reply),
+      /*browser_chrome_draft=*/true);
 }
 
 void ComposerDocument::BeginCapturedAsk(
@@ -6582,6 +6638,33 @@ void OpenOmniboxFloorDraft(BrowserWindowInterface& window,
     return;
   }
   owner->second->offer_omnibox_draft.Run(source, text, mode, std::move(reply));
+}
+
+void OpenAskAcrossFloorDraft(BrowserWindowInterface& window,
+                             const std::string& text,
+                             mojom::ComposerMode mode,
+                             std::vector<AskAcrossDraftMember> members,
+                             base::OnceCallback<void(bool)> reply) {
+  constexpr size_t kMaxDraftBytes = 8 * 1024;
+  if (!chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
+      (mode != mojom::ComposerMode::kGo && mode != mojom::ComposerMode::kDo &&
+       mode != mojom::ComposerMode::kTeach) ||
+      text.empty() || text.size() > kMaxDraftBytes ||
+      text.find('\0') != std::string::npos || !base::IsStringUTF8(text) ||
+      // The exact admitted group is bounded: an oversized list is a refusal,
+      // matching the ticket store's mint-time cap, so the staged draft can
+      // never carry an unbounded context claim.
+      members.size() > kMaxAskAcrossDraftMembers) {
+    std::move(reply).Run(false);
+    return;
+  }
+  const auto owner = FloorOwners().find(window.GetSessionID().id());
+  if (owner == FloorOwners().end() || !owner->second->offer_ask_across_draft) {
+    std::move(reply).Run(false);
+    return;
+  }
+  owner->second->offer_ask_across_draft.Run(text, mode, std::move(members),
+                                            std::move(reply));
 }
 
 void OpenNativeMeetingQuickChat(BrowserWindowInterface& window,
