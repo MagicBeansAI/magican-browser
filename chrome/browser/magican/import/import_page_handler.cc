@@ -48,6 +48,7 @@
 #include "components/password_manager/core/browser/ui/saved_passwords_presenter.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/sync/base/pref_names.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -1067,6 +1068,7 @@ void ImportPageHandler::GetPlan(base::Value callback_id,
 void ImportPageHandler::OnPlanReady(base::Value callback_id,
                                     uint64_t request,
                                     ImportPlan plan) {
+  plan.passwords_sync_enabled = PasswordsSyncEnabledForImport(plan);
   base::DictValue value = plan.ToValue();
   // A newer plan replaces this page's plan; an older answer arriving late
   // does not.
@@ -1075,6 +1077,22 @@ void ImportPageHandler::OnPlanReady(base::Value callback_id,
     plan_ = std::move(plan);
   }
   ResolveJavascriptCallback(callback_id, value);
+}
+
+bool ImportPageHandler::PasswordsSyncEnabledForImport(
+    const ImportPlan& plan) const {
+  auto* manager = g_browser_process->profile_manager();
+  return manager && std::ranges::any_of(plan.runs, [&](const auto& run) {
+    if (!(run.items & user_data_importer::PASSWORDS) ||
+        run.target_kind == TargetKind::kNew) {
+      return false;
+    }
+    auto* target = manager->GetProfileByPath(run.target_path);
+    // A saved opt-in also matters while the engine is offline or locked.
+    // The imported passwords can sync when the profile reconnects.
+    return target && target->GetPrefs()->GetBoolean(
+                         syncer::prefs::kMagicanSyncPasswords);
+  });
 }
 
 bool ImportPageHandler::IsPlanCurrent(const ImportPlan& plan) const {
@@ -1126,6 +1144,8 @@ void ImportPageHandler::Start(const base::Value& callback_id,
     return;
   }
   if (!plan_ || plan_->plan_id != *plan_id || !IsPlanCurrent(*plan_) ||
+      plan_->passwords_sync_enabled !=
+          PasswordsSyncEnabledForImport(*plan_) ||
       (plan_->source_id == kSafariSource &&
        browser_import::ReadSafariFullDiskAccess() != "granted")) {
     Reject(callback_id, ErrorCode::kPlanStale);
