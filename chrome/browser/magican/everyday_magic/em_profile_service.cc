@@ -895,9 +895,11 @@ void EmProfileService::OnSettings(uint64_t epoch,
   if (IsPositiveSettings(parsed)) {
     positive_ = true;
     had_positive_ = true;
-    // Only an unchanged binding can carry the stream across a refresh.
-    // A replacement must confirm its own positive em_state.
-    if (!StreamScopeCurrent() && !StartStream()) {
+    const bool same_binding = StreamScopeCurrent();
+    // A verified Off may be newer than a queued On on this same stream.
+    // Rebind before resuming capture. The new stream has its own snapshot.
+    if (!CanKeepSettingsStream(parsed, same_binding) &&
+        !StartStream(/*keep_selection=*/same_binding)) {
       NoteOff();
       return;
     }
@@ -1310,21 +1312,23 @@ void EmProfileService::SetCorrespondenceNotices(bool enabled) {
   }
 }
 
-void EmProfileService::StopStream() {
+void EmProfileService::StopStream(bool keep_selection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   ++stream_epoch_;
   stream_loader_.reset();
-  selection_uploads_.clear();
-  ear_unread_.clear();
+  if (!keep_selection) {
+    selection_uploads_.clear();
+    ear_unread_.clear();
+  }
   stream_live_ = false;
   stream_connecting_ = false;
   SetCorrespondenceNotices(false);
   ClearStreamParse();
 }
 
-bool EmProfileService::StartStream() {
+bool EmProfileService::StartStream(bool keep_selection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  StopStream();
+  StopStream(keep_selection);
   if (!positive_ || !CallerCurrent() || !IsLoopbackEngine(caller_.origin)) {
     return false;
   }

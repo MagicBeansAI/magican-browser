@@ -224,6 +224,24 @@ TEST(EmSwitchTest, CorrespondenceRequiresPositiveOwnerOptIn) {
   }
 }
 
+TEST(EmSwitchTest, OffRefreshRetiresStreamWithDelayedCorrespondenceOn) {
+  const auto delayed_on = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"owner","notice_correspondence":true})");
+  ASSERT_TRUE(delayed_on.notice_correspondence);
+  EXPECT_TRUE(CanKeepSettingsStream(delayed_on, /*binding_current=*/true));
+
+  const auto refresh_off = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"owner","notice_correspondence":false})");
+  ASSERT_TRUE(IsPositiveSettings(refresh_off));
+  // Even in the same scope, a successful global refresh cannot resume from
+  // this subscription. Its delayed On belongs to the retired stream epoch.
+  EXPECT_FALSE(CanKeepSettingsStream(refresh_off, /*binding_current=*/true));
+  EXPECT_FALSE(CanKeepSettingsStream(delayed_on, /*binding_current=*/false));
+  EXPECT_FALSE(CanKeepSettingsStream(
+      ParseSettingsBody(200, R"({"enabled":true,"set_by":"owner"})"),
+      /*binding_current=*/true));
+}
+
 TEST(EmSelectTest, FloorClipDedupAndUtf8) {
   std::string prefix;
   base::TimeTicks last;

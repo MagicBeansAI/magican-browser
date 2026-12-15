@@ -264,9 +264,9 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   std::unique_ptr<network::ResourceRequest> Request(const GURL& url,
                                                     const char* method) const;
 
-  void StopStream();
+  void StopStream(bool keep_selection = false);
   void SetCorrespondenceNotices(bool enabled);
-  bool StartStream();
+  bool StartStream(bool keep_selection = false);
   bool StreamScopeCurrent() const;
   void ClearStreamParse();
   // False when the frame turned capture off and the loader is gone.

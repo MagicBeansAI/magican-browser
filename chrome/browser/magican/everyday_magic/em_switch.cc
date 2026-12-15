@@ -42,4 +42,8 @@ bool IsPositiveSettings(const SettingsRead& read) {
          (read.set_by == "default" || read.set_by == "owner");
 }
 
+bool CanKeepSettingsStream(const SettingsRead& read, bool binding_current) {
+  return binding_current && IsPositiveSettings(read) && read.notice_correspondence;
+}
+
 }  // namespace magican::em
