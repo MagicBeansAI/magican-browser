@@ -510,7 +510,8 @@ bool EmProfileService::Enqueue(std::string tab_id,
                                std::string moment_id,
                                bool ambient,
                                uint64_t flight,
-                               std::string body) {
+                               std::string body,
+                               std::string selection_sha256) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
       moment_id.empty() || generation < 0 ||
@@ -526,6 +527,7 @@ bool EmProfileService::Enqueue(std::string tab_id,
   item.ambient = ambient;
   item.flight = ambient ? flight : 0;
   item.body = std::move(body);
+  item.selection_sha256 = std::move(selection_sha256);
   const std::string id = item.moment_id;
   moment_documents_.insert_or_assign(id, std::move(document));
   if (!PageAdmitted(item)) {
@@ -1359,6 +1361,7 @@ void EmProfileService::TrackSelection(const QueuedMoment& item, bool started) {
       .moment_id = item.moment_id,
       .tab_id = item.tab_id,
       .generation = item.generation,
+      .selection_sha256 = item.selection_sha256,
       .document = document->second,
       .expires = base::TimeTicks::Now() + kSelectionResultsLifetime,
       .offers = {},
@@ -1368,11 +1371,10 @@ void EmProfileService::TrackSelection(const QueuedMoment& item, bool started) {
   });
 }
 
-void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
+void EmProfileService::DeliverSelectionResult(SelectionResult result) {
   const auto now = base::TimeTicks::Now();
   std::erase_if(selection_uploads_, [&](const SelectionUpload& upload) {
-    return upload.expires <= now ||
-           !upload.document.AsRenderFrameHostIfValid();
+    return upload.expires <= now || !upload.document.AsRenderFrameHostIfValid();
   });
   auto upload = std::ranges::find(selection_uploads_, result.moment_id,
                                   &SelectionUpload::moment_id);
@@ -1399,6 +1401,12 @@ void EmProfileService::DeliverSelectionResult(const SelectionResult& result) {
       return;
     }
     ids.push_back(result.offer->id);
+    const auto& measurements = result.offer->measurements;
+    if (measurements &&
+        (measurements->generation != upload->generation ||
+         measurements->selection_sha256 != upload->selection_sha256)) {
+      result.offer->measurements.reset();
+    }
   }
   selection_listeners_.Notify(upload->document, result);
   if (!result.offer) {
@@ -1482,8 +1490,8 @@ bool EmProfileService::FinishStreamFrame() {
   }
   if (event != "em_state") {
     if (!unsafe && stream_live_ && StreamScopeCurrent()) {
-      if (const auto result = ParseSelectionResult(event, data)) {
-        DeliverSelectionResult(*result);
+      if (auto result = ParseSelectionResult(event, data)) {
+        DeliverSelectionResult(std::move(*result));
       }
     }
     Wipe(&data);

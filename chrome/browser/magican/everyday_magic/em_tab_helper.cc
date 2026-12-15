@@ -33,6 +33,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "components/input/input_event_source.h"
+#include "crypto/hash.h"
 #include "net/base/ip_endpoint.h"
 #include "net/base/proxy_chain.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
@@ -1001,6 +1002,10 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
   const std::string tab_id = draft.tab_id;
   const int generation = draft.generation;
   const std::string moment_id = draft.moment_id;
+  auto selection_sha256 =
+      json && draft.kind == MomentKind::kSelect
+          ? base::HexEncodeLower(crypto::hash::Sha256(draft.selection))
+          : std::string();
   Wipe(&draft.selection);
   Wipe(&draft.title);
   Wipe(&draft.url);
@@ -1016,7 +1021,7 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
   }
   return service_->Enqueue(tab_id, generation, document_key_,
                            committed_document_, moment_id, ambient, flight,
-                           std::move(*json));
+                           std::move(*json), std::move(selection_sha256));
 }
 
 void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {

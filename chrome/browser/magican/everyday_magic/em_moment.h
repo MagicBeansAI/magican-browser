@@ -84,6 +84,8 @@ struct QueuedMoment {
   // The reservation this body took. Dispatch and discard use this id.
   // Select leaves it 0. A later body on the same tab has its own id.
   uint64_t flight = 0;
+  // Digest of the admitted selection, kept native for result provenance.
+  std::string selection_sha256;
 };
 
 class MomentQueue {
