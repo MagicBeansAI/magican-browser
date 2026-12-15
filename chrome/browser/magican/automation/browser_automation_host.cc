@@ -100,6 +100,10 @@
 #include "url/gurl.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/automation/app_tape_playback.h"
+#endif
+
 namespace magican::automation {
 
 namespace {
@@ -1496,8 +1500,34 @@ void BrowserAutomationHost::OnControlSessionOpened(
   }
 }
 
+#if BUILDFLAG(IS_MAC)
+namespace {
+BASE_FEATURE(kMagicanAppTapePlayback, base::FEATURE_ENABLED_BY_DEFAULT);
+}  // namespace
+
+void BrowserAutomationHost::HandleAppTapePlayback(AutomationSession* session,
+                                                  BrowserLevelAction action,
+                                                  const base::DictValue& params,
+                                                  ControlReply reply) {
+  if (base::FeatureList::IsEnabled(kMagicanAppTapePlayback)) {
+    if (!app_tape_playback_) {
+      app_tape_playback_ = std::make_unique<AppTapePlaybackController>(registry_);
+    }
+    app_tape_playback_->Handle(*session, action, params, std::move(reply));
+    return;
+  }
+  AutomationHost::HandleAppTapePlayback(session, action, params,
+                                        std::move(reply));
+}
+#endif
+
 void BrowserAutomationHost::OnControlSessionClosed(
     AutomationSession* session) {
+#if BUILDFLAG(IS_MAC)
+  if (app_tape_playback_) {
+    app_tape_playback_->Forget(session);
+  }
+#endif
   if (tab_management_) {
     tab_management_->ForgetSession(session);
   }

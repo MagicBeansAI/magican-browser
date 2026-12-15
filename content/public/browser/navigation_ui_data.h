@@ -6,6 +6,11 @@
 #define CONTENT_PUBLIC_BROWSER_NAVIGATION_UI_DATA_H_
 
 #include <memory>
+#include <utility>
+
+#include "base/memory/ref_counted.h"
+#include "mojo/public/cpp/bindings/pending_remote.h"
+#include "services/network/public/mojom/url_request.mojom-forward.h"
 
 namespace content {
 
@@ -17,6 +22,29 @@ class NavigationUIData {
 
   // Creates a new NavigationData that is a deep copy of the original.
   virtual std::unique_ptr<NavigationUIData> Clone() = 0;
+  // Browser-initiated navigation only. A clone shares the one-use attachment
+  // and still requires physical dispatch admission after the remote is taken.
+  using ExactDispatchRemote =
+      mojo::PendingRemote<network::mojom::ExactNavigationDispatchObserver>;
+  void SetExactNavigationDispatch(ExactDispatchRemote observer) {
+    exact_dispatch_ =
+        base::MakeRefCounted<base::RefCountedData<ExactDispatchRemote>>(
+            std::move(observer));
+  }
+
+  bool RequiresExactNavigationDispatch() const { return !!exact_dispatch_; }
+  ExactDispatchRemote TakeExactNavigationDispatch() {
+    return exact_dispatch_ ? std::move(exact_dispatch_->data)
+                           : ExactDispatchRemote();
+  }
+
+ protected:
+  void CopyExactNavigationDispatchTo(NavigationUIData& copy) const {
+    copy.exact_dispatch_ = exact_dispatch_;
+  }
+
+ private:
+  scoped_refptr<base::RefCountedData<ExactDispatchRemote>> exact_dispatch_;
 };
 
 }  // namespace content

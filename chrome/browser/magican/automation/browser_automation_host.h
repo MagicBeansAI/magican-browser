@@ -22,6 +22,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
@@ -75,6 +76,10 @@ class TablessLaneStore;
 // AutomationHost backed by the real browser: tabs come from the DevTools
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
+#if BUILDFLAG(IS_MAC)
+class AppTapePlaybackController;
+#endif
+
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
                               public LaneStatusObserver,
@@ -202,6 +207,12 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view reason) override;
   bool SetSyncEndpoint(std::string_view origin,
                        std::string_view token) override;
+#if BUILDFLAG(IS_MAC)
+  void HandleAppTapePlayback(AutomationSession* session,
+                             BrowserLevelAction action,
+                             const base::DictValue& params,
+                             ControlReply reply) override;
+#endif
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
   void OnSelectionSaveReceipt(const std::string& capture_id) override;
@@ -534,6 +545,9 @@ class BrowserAutomationHost : public AutomationHost,
   std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<AppTapePlaybackController> app_tape_playback_;
+#endif
   // Contract v1.3. Null unless kMagicanTablessLanes is on (by default on
   // macOS). Destroyed first in the destructor, while its contents' watchers
   // can still run.
