@@ -2046,15 +2046,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
       return;
     }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     if (next == directories.size()) {
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", std::move(matches)));
       return;
     }
-    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    auto* manager = g_browser_process->profile_manager();
-    if (!IsCurrentPairedOffer(*owner, offer_id) || !manager) {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sign-in set or pairing changed.");
       return;
@@ -2080,6 +2085,29 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       size_t next,
       base::ListValue matches,
       Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
+    auto* local_state = g_browser_process ? g_browser_process->local_state() : nullptr;
+    const auto* principal = paired_offer_->FindString("principal");
+    const auto* mapped =
+        local_state && principal
+            ? local_state->GetDict(prefs::kMagicanWorkspaceProfiles)
+                  .FindString(*principal + "/" + directories[next].first)
+            : nullptr;
+    if (!mapped || *mapped != directories[next].second ||
+        (target && target->GetPath().BaseName().AsUTF8Unsafe() != *mapped)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     // A null target means the mapped profile failed to load: that is an
     // unknown read, not an empty one, so it must not coerce to "no
     // bookmarks".
