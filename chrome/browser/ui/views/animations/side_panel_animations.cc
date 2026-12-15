@@ -29,7 +29,8 @@ DEFINE_CLASS_BROWSER_ANIMATION_SEQUENCE(SidePanelAnimations,
 DEFINE_CLASS_BROWSER_ANIMATION_SEQUENCE(SidePanelAnimations,
                                         kContentTransitionOffset);
 
-SidePanelAnimations::SidePanelAnimations() {
+SidePanelAnimations::SidePanelAnimations(const PrefService* prefs)
+    : prefs_(prefs) {
   SetSequenceParams(kSidePanel, Persist(kPanelWidth), Persist(kMainAreaShadow));
 
   // Because we want to keep separate prefixes for content- vs. toolbar-height
@@ -49,43 +50,53 @@ SidePanelAnimations::~SidePanelAnimations() = default;
 
 SidePanelAnimations::GroupInfos SidePanelAnimations::GenerateAnimations()
     const {
-  constexpr int kPanelAnimationMs =
-      static_cast<int>(magican::motion::kDurBase.InMilliseconds());
+  namespace motion = magican::motion;
+  const motion::Level level = motion::MotionLevelFor(prefs_);
+  const base::TimeDelta base_duration =
+      level == motion::Level::kCalm ? motion::kDurQuick : motion::kDurBase;
+  const int panel_animation_ms = static_cast<int>(
+      motion::DurationFor(level, base_duration).InMilliseconds());
+  const auto scale_ms = [panel_animation_ms](int full_motion_ms) {
+    return panel_animation_ms * full_motion_ms /
+           static_cast<int>(motion::kDurBase.InMilliseconds());
+  };
   const bool use_flyover =
       browser_animations::GetPanelAnimationType() ==
       browser_animations::PanelAnimationType::kClipAndSingleReflow;
   const gfx::Tween::Type tween = use_flyover
                                      ? gfx::Tween::Type::ACCEL_80_DECEL_20
                                      : gfx::Tween::Type::ACCEL_45_DECEL_88;
-  const auto show_shadow_sequence =
-      Sequence(kMainAreaShadow, StartingValue(0.0),
-               Segment(StartMs(150), LengthMs(100), ToValue(1.0)));
+  const auto show_shadow_sequence = Sequence(
+      kMainAreaShadow, StartingValue(0.0),
+      Segment(StartMs(scale_ms(150)), LengthMs(scale_ms(100)), ToValue(1.0)));
   const auto hide_shadow_sequence =
       Sequence(kMainAreaShadow, StartingValue(1.0),
-               Segment(StartMs(0), LengthMs(100), ToValue(0.0)));
+               Segment(StartMs(0), LengthMs(scale_ms(100)), ToValue(0.0)));
 
-  return Groups(
-      Group(kSidePanel,
-            Motion(kOpen, TotalDurationMs(kPanelAnimationMs), tween,
-                   Animate(kPanelWidth, FromValue(0.0), ToValue(1.0)),
-                   show_shadow_sequence),
-            Motion(kOpenWithContentTransition,
-                   TotalDurationMs(kPanelAnimationMs),
-                   gfx::Tween::Type::LINEAR,
-                   Snap(kPanelWidth, FromValue(0.0), ToValue(1.0), AtMs(80)),
-                   Sequence(kContentScrimOpacity, StartingValue(0.0),
-                            Segment(StartMs(0), LengthMs(80), ToValue(1.0),
-                                    gfx::Tween::Type::ACCEL_30_DECEL_20_85),
-                            Segment(StartMs(120), LengthMs(80), ToValue(0.0),
-                                    gfx::Tween::Type::ACCEL_5_70_DECEL_90)),
-                   Sequence(kContentTransitionOffset, StartingValue(0.0),
-                            Segment(StartMs(0), LengthMs(80), ToValue(-100.0),
-                                    gfx::Tween::Type::ACCEL_30_DECEL_20_85),
-                            Segment(StartMs(80), LengthMs(0), ToValue(125.0)),
-                            Segment(StartMs(80), LengthMs(240), ToValue(0.0),
-                                    gfx::Tween::Type::ACCEL_5_70_DECEL_90)),
-                   show_shadow_sequence),
-            Motion(kClose, TotalDurationMs(kPanelAnimationMs), tween,
-                   Animate(kPanelWidth, FromValue(1.0), ToValue(0.0)),
-                   hide_shadow_sequence)));
+  return Groups(Group(
+      kSidePanel,
+      Motion(kOpen, TotalDurationMs(panel_animation_ms), tween,
+             Animate(kPanelWidth, FromValue(0.0), ToValue(1.0)),
+             show_shadow_sequence),
+      Motion(
+          kOpenWithContentTransition, TotalDurationMs(panel_animation_ms),
+          gfx::Tween::Type::LINEAR,
+          Snap(kPanelWidth, FromValue(0.0), ToValue(1.0), AtMs(scale_ms(80))),
+          Sequence(
+              kContentScrimOpacity, StartingValue(0.0),
+              Segment(StartMs(0), LengthMs(scale_ms(80)), ToValue(1.0),
+                      gfx::Tween::Type::ACCEL_30_DECEL_20_85),
+              Segment(StartMs(scale_ms(120)), LengthMs(scale_ms(80)),
+                      ToValue(0.0), gfx::Tween::Type::ACCEL_5_70_DECEL_90)),
+          Sequence(
+              kContentTransitionOffset, StartingValue(0.0),
+              Segment(StartMs(0), LengthMs(scale_ms(80)), ToValue(-100.0),
+                      gfx::Tween::Type::ACCEL_30_DECEL_20_85),
+              Segment(StartMs(scale_ms(80)), LengthMs(0), ToValue(125.0)),
+              Segment(StartMs(scale_ms(80)), LengthMs(scale_ms(240)),
+                      ToValue(0.0), gfx::Tween::Type::ACCEL_5_70_DECEL_90)),
+          show_shadow_sequence),
+      Motion(kClose, TotalDurationMs(panel_animation_ms), tween,
+             Animate(kPanelWidth, FromValue(1.0), ToValue(0.0)),
+             hide_shadow_sequence)));
 }

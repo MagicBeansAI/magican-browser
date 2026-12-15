@@ -343,7 +343,7 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
       GetUserDataFactory().CreateInstance<BrowserAnimationController>(*browser,
                                                                       *browser);
   browser_animation_controller_->AddAnimationProvider(
-      std::make_unique<SidePanelAnimations>());
+      std::make_unique<SidePanelAnimations>(profile->GetPrefs()));
   browser_animation_controller_->AddAnimationProvider(
       std::make_unique<TabStripAnimations>());
   browser_animation_controller_->AddAnimationProvider(
