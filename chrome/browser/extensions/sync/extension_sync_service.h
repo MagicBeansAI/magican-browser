@@ -181,6 +181,9 @@ class ExtensionSyncService : public syncer::SyncableService,
   bool IsMigratingPreinstalledWebApp(
       const extensions::ExtensionId& extension_id);
 
+  std::optional<syncer::ModelError> ReconcileMagicanCatalog(
+      const extensions::ExtensionId* uninstalling = nullptr);
+
   // The normal profile associated with this ExtensionSyncService.
   raw_ptr<Profile> profile_;
 

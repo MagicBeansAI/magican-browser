@@ -7,6 +7,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 
 #include "components/sync/model/sync_change.h"
@@ -57,6 +58,12 @@ class SyncBundle {
   // the extension.
   void PushSyncAddOrUpdate(const ExtensionId& extension_id,
                            const syncer::SyncData& sync_data);
+
+  // Publishes only catalog membership changes and updates the local mirror
+  // after the sync processor accepts the batch.
+  std::optional<syncer::ModelError> ReconcileMagicanCatalog(
+      const std::map<ExtensionId, syncer::SyncData>& added,
+      const std::map<ExtensionId, syncer::SyncData>& removed);
 
   // Applies the given sync change coming in from the server. This just updates
   // the list of synced extensions.
