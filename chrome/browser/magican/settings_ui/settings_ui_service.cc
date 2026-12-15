@@ -4134,6 +4134,18 @@ base::FilePath WhisperModelPath() {
   return user_data.Append("Whisper").Append("ggml-base.en.bin");
 }
 
+bool IsWhisperArtifactUrl(const GURL& url) {
+  return url.SchemeIs("https") && !url.has_username() &&
+         !url.has_password() &&
+         (url.host() == "huggingface.co" ||
+          url.host() == "us.aws.cdn.hf.co");
+}
+
+bool& WhisperRedirectsAllowed() {
+  static bool allowed = false;
+  return allowed;
+}
+
 bool WhisperPathHasNoLinks(const base::FilePath& path) {
   if (path.empty()) {
     return false;
@@ -4193,10 +4205,14 @@ base::DictValue ReadWhisperModelInventory() {
   return base::DictValue()
       .Set("ok", true)
       .Set("installed", installed)
+      .Set("usable", false)
       .Set("bytes", installed ? base::Value(static_cast<double>(size))
                                : base::Value())
-      .Set("detail", installed ? "Kept on this device for local Whisper."
-                                : "Not downloaded on this device.");
+      .Set("detail", installed
+                          ? "Stored on this device; the transcription runtime "
+                            "is not linked in this build."
+                          : "Not downloaded on this device; the transcription "
+                            "runtime is not linked in this build.");
 }
 
 bool InstallVerifiedWhisperModel(const base::FilePath& temporary) {
@@ -4247,12 +4263,14 @@ void OnWhisperModelDownloaded(content::WeakDocumentPtr document,
                               SettingsReply reply,
                               base::FilePath expected_temporary,
                               base::FilePath temporary) {
-  const bool secure_final_url =
-      WhisperModelLoader() &&
-      WhisperModelLoader()->GetFinalURL().SchemeIs("https");
+  const bool approved_final_url = WhisperModelLoader() &&
+                                  WhisperRedirectsAllowed() &&
+                                  IsWhisperArtifactUrl(
+                                      WhisperModelLoader()->GetFinalURL());
   WhisperModelLoader().reset();
+  WhisperRedirectsAllowed() = false;
   if (temporary.empty() || temporary != expected_temporary ||
-      !secure_final_url) {
+      !approved_final_url) {
     base::DeleteFile(expected_temporary);
     Finish(false, std::move(reply), SettingsUiError("Whisper download failed"));
     return;
@@ -4314,14 +4332,18 @@ void DownloadWhisperModel(content::RenderFrameHost& frame,
                                                   kWhisperModelTraffic);
   loader->SetTimeoutDuration(base::Minutes(10));
   loader->SetOnRedirectCallback(base::BindRepeating(
-      [](const GURL&, const net::RedirectInfo&,
+      [](const GURL&, const net::RedirectInfo& redirect,
          const network::mojom::URLResponseHead&,
          std::vector<std::string>* removed_headers) {
+        if (!IsWhisperArtifactUrl(redirect.new_url)) {
+          WhisperRedirectsAllowed() = false;
+        }
         removed_headers->push_back("Authorization");
         removed_headers->push_back("Cookie");
         removed_headers->push_back("Proxy-Authorization");
       }));
   ++Pending().normal;
+  WhisperRedirectsAllowed() = true;
   auto replies = base::SplitOnceCallback(std::move(reply));
   auto weak_document = frame.GetWeakDocumentPtr();
   WhisperModelLoader() = std::move(loader);
