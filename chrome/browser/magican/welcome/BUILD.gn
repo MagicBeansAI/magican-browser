@@ -20,7 +20,6 @@ source_set("policy") {
   ]
   deps = [
     "//base",
-    "//base/apple",
     "//chrome/browser/magican/import:constants",
     "//chrome/browser/magican/setup:constants",
     "//chrome/common:constants",
