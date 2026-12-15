@@ -59,6 +59,7 @@ void TextTrackCue::CueWillChange() {
 }
 
 void TextTrackCue::CueDidChange(CueMutationAffectsOrder affects_order) {
+  is_unmodified_track_file_cue_ = false;
   if (track_)
     track_->CueDidChange(this, affects_order == kCueMutationAffectsOrder);
 }
@@ -68,6 +69,9 @@ TextTrack* TextTrackCue::track() const {
 }
 
 void TextTrackCue::SetTrack(TextTrack* track) {
+  if (track_ && track_ != track) {
+    is_unmodified_track_file_cue_ = false;
+  }
   track_ = track;
 }
 

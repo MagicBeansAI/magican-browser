@@ -2506,6 +2506,13 @@ source_set("browser_tests") {
     deps += [ "//ui/ozone" ]
   }
 
+  if (is_linux && ozone_platform_x11) {
+    deps += [
+      "//ui/display",
+      "//ui/gfx/x",
+    ]
+  }
+
   if (is_linux) {
     sources += [ "browser_desktop_window_tree_host_linux_browsertest.cc" ]
 

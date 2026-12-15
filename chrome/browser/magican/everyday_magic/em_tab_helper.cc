@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -66,6 +67,8 @@ std::string DocumentKey(const content::RenderFrameHost* frame) {
 // different event.
 constexpr base::TimeDelta kActionCredit = base::Milliseconds(1500);
 constexpr base::TimeDelta kSelectionSettle = base::Milliseconds(450);
+constexpr base::TimeDelta kVisibleExcerptDeadline = base::Milliseconds(150);
+constexpr base::TimeDelta kVideoCaptionDeadline = base::Milliseconds(150);
 
 // Process attribution is not user intent. DevTools forwards input as
 // kBrowser and sets kFromDebugger. Magican synthesis, cursor-relative
@@ -519,6 +522,26 @@ void EmTabHelper::CommitFinish(base::TimeTicks now) {
   SendAmbient(MomentKind::kArticleDone, 0, flight);
 }
 
+void EmTabHelper::VideoPlaybackEnded(const content::MediaPlayerId& id,
+                                     base::TimeDelta ended_at) {
+  if (video_ended_sent_ || last_input_.is_null() || !AcceptingReports() ||
+      ended_at < base::Milliseconds(1) ||
+      ended_at > base::Milliseconds(kMaxVideoPositionMs)) {
+    return;
+  }
+  auto* frame = web_contents()->GetPrimaryMainFrame();
+  if (!frame || frame->GetGlobalId() != id.frame_routing_id ||
+      frame != committed_document_.AsRenderFrameHostIfValid()) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(base::TimeTicks::Now());
+  if (!flight) {
+    return;
+  }
+  video_ended_sent_ = true;
+  SendAmbient(MomentKind::kVideoEnded, 0, flight, &id, ended_at);
+}
+
 void EmTabHelper::Arm() {
   content::RenderFrameHost* frame =
       web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
@@ -544,6 +567,8 @@ void EmTabHelper::Arm() {
 }
 
 void EmTabHelper::OnAgentDisconnected() {
+  CancelVisibleExcerpt();
+  CancelVideoCaption();
   const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
@@ -555,9 +580,11 @@ void EmTabHelper::OnAgentDisconnected() {
 }
 
 void EmTabHelper::Disarm() {
+  CancelVisibleExcerpt();
   // Capture off, a hide, or leaving the pane lands here. The gap until the
   // next admitted tick does not count.
   dwell_clock_.Break();
+  CancelVideoCaption();
   const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
@@ -588,6 +615,7 @@ void EmTabHelper::ResetDetectors() {
   dwell_.Reset();
   finish_.Reset();
   have_sample_ = false;
+  video_ended_sent_ = false;
   last_sample_ = FinishSample();
   dwell_clock_.Break();
   Wipe(&last_prefix_);
@@ -704,7 +732,9 @@ void EmTabHelper::CloseScrollCredit() {
 }
 
 void EmTabHelper::ClearNetworkEvidence() {
+  excerpt_document_verified_ = false;
   committed_public_network_ = false;
+  caption_document_verified_ = false;
   committed_document_ = content::WeakDocumentPtr();
 }
 
@@ -1022,6 +1052,7 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
           ? base::HexEncodeLower(crypto::hash::Sha256(draft.selection))
           : std::string();
   Wipe(&draft.selection);
+  Wipe(&draft.excerpt);
   Wipe(&draft.title);
   Wipe(&draft.url);
   if (!json || !service_) {
@@ -1040,9 +1071,12 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
                            IsCorrespondenceOpenMoment(draft.kind));
 }
 
-void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
-  // The detector is already committed. A refused send releases the flight
-  // and spends that dwell or finish. No page text is copied.
+void EmTabHelper::SendAmbient(MomentKind kind,
+                              int dwell_ms,
+                              uint64_t flight,
+                              const content::MediaPlayerId* ended_player,
+                              base::TimeDelta ended_at) {
+  // A refused send releases the flight without rearming the detector.
   if (!service_ || !service_->AmbientFlightOpen(flight)) {
     return;
   }
@@ -1064,7 +1098,187 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.dwell_ms = dwell_ms;
-  if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
+  if (ended_player) {
+    RequestVideoCaption(std::move(draft), flight, *ended_player, ended_at);
+    return;
+  }
+  auto* contents = web_contents();
+  if (!excerpt_document_verified_ || excerpt_flight_ || !agent_.is_bound() ||
+      contents->IsLoading() || contents->GetController().GetPendingEntry()) {
+    FinishAmbient(std::move(draft), flight);
+    return;
+  }
+  auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
+  if (!window) {
+    FinishAmbient(std::move(draft), flight);
+    return;
+  }
+  excerpt_flight_.emplace(flight, committed_document_, std::move(draft),
+                          base::RepeatingCallback<bool()>());
+  const uint64_t epoch = ++excerpt_epoch_;
+  excerpt_deadline_.Start(
+      FROM_HERE, kVisibleExcerptDeadline,
+      base::BindOnce(&EmTabHelper::OnVisibleExcerpt,
+                     weak_factory_.GetWeakPtr(), epoch, std::string()));
+  window->RequestVisiblePageCoverageCheck(
+      *contents, base::BindOnce(&EmTabHelper::OnNativeExcerptCoverage,
+                                weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::OnNativeExcerptCoverage(
+    uint64_t epoch,
+    base::RepeatingCallback<bool()> coverage) {
+  if (!excerpt_flight_ || excerpt_epoch_ != epoch) {
+    return;
+  }
+  auto* contents = web_contents();
+  if (!coverage || !agent_.is_bound() || !contents || !AcceptingReports() ||
+      !excerpt_document_verified_ || contents->IsLoading() ||
+      contents->GetController().GetPendingEntry() ||
+      excerpt_flight_->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame()) {
+    OnVisibleExcerpt(epoch, {});
+    return;
+  }
+  excerpt_flight_->native_coverage = std::move(coverage);
+  agent_->ReadVisibleExcerpt(base::BindOnce(
+      &EmTabHelper::OnVisibleExcerpt, weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::OnVisibleExcerpt(uint64_t epoch, std::string excerpt) {
+  if (!excerpt_flight_ || excerpt_epoch_ != epoch) {
+    Wipe(&excerpt);
+    return;
+  }
+  auto pending = std::exchange(excerpt_flight_, std::nullopt);
+  const uint64_t flight = pending->flight;
+  excerpt_deadline_.Stop();
+  if (agent_.is_bound()) {
+    agent_->CancelVisibleExcerpt();
+  }
+  auto* contents = web_contents();
+  if (!service_ || !service_->AmbientFlightOpen(flight) || !contents ||
+      pending->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame() ||
+      pending->draft.generation != generation_ ||
+      !excerpt_document_verified_ || !AcceptingReports() ||
+      contents->GetController().GetPendingEntry()) {
+    Wipe(&excerpt);
+    if (service_) {
+      service_->ReleaseAmbient(flight);
+    }
+    return;
+  }
+  if (IsValidVisibleExcerpt(excerpt) && pending->native_coverage &&
+      pending->native_coverage.Run()) {
+    pending->draft.excerpt = std::move(excerpt);
+  } else {
+    Wipe(&excerpt);
+  }
+  FinishAmbient(std::move(pending->draft), flight);
+}
+
+void EmTabHelper::CancelVisibleExcerpt() {
+  excerpt_deadline_.Stop();
+  if (!excerpt_flight_) {
+    return;
+  }
+  if (agent_.is_bound() && agent_.is_connected()) {
+    agent_->CancelVisibleExcerpt();
+  }
+  if (service_) {
+    service_->ReleaseAmbient(excerpt_flight_->flight);
+  }
+  excerpt_flight_.reset();
+}
+
+void EmTabHelper::RequestVideoCaption(MomentDraft draft,
+                                      uint64_t flight,
+                                      const content::MediaPlayerId& player,
+                                      base::TimeDelta ended_at) {
+  draft.video_position_ms = static_cast<int>(ended_at.InMilliseconds());
+  auto* contents = web_contents();
+  const GURL& committed_url =
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL();
+  // Ambient text is Mac-only. The terminal timestamp still works on Linux.
+  if (!BUILDFLAG(IS_MAC) || !caption_document_verified_ ||
+      pending_video_caption_ || !committed_url.SchemeIs("https") ||
+      committed_url.has_query() || committed_url.has_username() ||
+      committed_url.has_password() || contents->IsLoading() ||
+      contents->GetController().GetPendingEntry()) {
+    FinishAmbient(std::move(draft), flight);
+    return;
+  }
+  const uint64_t epoch = ++video_caption_epoch_;
+  pending_video_caption_.emplace(flight, committed_document_, std::move(draft));
+  video_caption_deadline_.Start(
+      FROM_HERE, kVideoCaptionDeadline,
+      base::BindOnce(&EmTabHelper::FinishVideoCaption,
+                     weak_factory_.GetWeakPtr(), epoch, std::string()));
+  contents->ReadPublicVideoCaptions(
+      player, ended_at,
+      base::BindOnce(
+          [](base::WeakPtr<EmTabHelper> helper, uint64_t epoch,
+             std::string text) {
+            if (helper) {
+              helper->FinishVideoCaption(epoch, std::move(text));
+            } else {
+              Wipe(&text);
+            }
+          },
+          weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::FinishVideoCaption(uint64_t epoch, std::string text) {
+  if (!pending_video_caption_ || video_caption_epoch_ != epoch) {
+    Wipe(&text);
+    return;
+  }
+  video_caption_deadline_.Stop();
+  auto pending = std::exchange(pending_video_caption_, std::nullopt);
+  auto* contents = web_contents();
+  if (!service_ || !service_->AmbientFlightOpen(pending->flight) ||
+      !AcceptingReports() ||
+      pending->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame() ||
+      pending->draft.generation != generation_ || !caption_document_verified_ ||
+      contents->GetController().GetPendingEntry()) {
+    Wipe(&text);
+    if (service_) {
+      service_->ReleaseAmbient(pending->flight);
+    }
+    return;
+  }
+  // In-document URL changes must not attach the caption to an older route.
+  const std::optional<std::string> url = CurrentSanitized();
+  if (!url || *url != pending->draft.url ||
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL().has_query()) {
+    Wipe(&text);
+    service_->ReleaseAmbient(pending->flight);
+    return;
+  }
+  if (IsValidVisibleExcerpt(text)) {
+    pending->draft.excerpt = std::move(text);
+  } else {
+    Wipe(&text);
+  }
+  FinishAmbient(std::move(pending->draft), pending->flight);
+}
+
+void EmTabHelper::CancelVideoCaption() {
+  video_caption_deadline_.Stop();
+  if (!pending_video_caption_) {
+    return;
+  }
+  if (service_) {
+    service_->ReleaseAmbient(pending_video_caption_->flight);
+  }
+  pending_video_caption_.reset();
+}
+
+void EmTabHelper::FinishAmbient(MomentDraft draft, uint64_t flight) {
+  if (!Send(std::move(draft), flight) && service_ &&
+      service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }
 }
@@ -1106,6 +1320,8 @@ void EmTabHelper::DidFinishNavigation(
   }
   RetireSelection();
   if (navigation_handle->IsSameDocument()) {
+    excerpt_document_verified_ = false;
+    caption_document_verified_ = false;
     // The cross-document commit still describes this document, and only
     // while that document is the primary frame.
     ExpireNetworkEvidence();
@@ -1126,6 +1342,16 @@ void EmTabHelper::DidFinishNavigation(
       committed_document_ = committed->GetWeakDocumentPtr();
       committed_public_network_ =
           committed_document_.AsRenderFrameHostIfValid() == committed;
+      const auto* headers = navigation_handle->GetResponseHeaders();
+      excerpt_document_verified_ =
+          committed_public_network_ && headers &&
+          navigation_handle->HasAnonymousDirectNetworkResponse() &&
+          IsPublicStaticArticleResponse(navigation_handle->GetURL(), *headers);
+      caption_document_verified_ =
+          committed_public_network_ && headers &&
+          IsPublicCaptionDocumentResponse(
+              navigation_handle->GetURL(), *headers,
+              navigation_handle->HasAnonymousDirectNetworkResponse());
     }
     if (has_identity_) {
       Revoke("navigated");

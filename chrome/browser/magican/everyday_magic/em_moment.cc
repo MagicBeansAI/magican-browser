@@ -68,9 +68,15 @@ std::optional<Loudness> ParseLoudness(std::string_view name) {
   return std::nullopt;
 }
 
+bool IsValidVisibleExcerpt(std::string_view text) {
+  return text.size() <= kMaxVisibleExcerptBytes &&
+         TextOk(text, kMaxVisibleExcerptBytes, /*allow_empty=*/false);
+}
+
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
-      draft.generation < 0) {
+      draft.generation < 0 ||
+      (draft.kind != MomentKind::kVideoEnded && draft.video_position_ms != 0)) {
     return std::nullopt;
   }
   const GURL url(draft.url);
@@ -80,7 +86,19 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!TextOk(draft.title, kMaxTitleScalars, /*allow_empty=*/true)) {
     return std::nullopt;
   }
+  const bool allows_excerpt = draft.kind == MomentKind::kDwell ||
+                              draft.kind == MomentKind::kArticleDone ||
+                              draft.kind == MomentKind::kVideoEnded;
+  if (!draft.excerpt.empty() &&
+      (!allows_excerpt || !url.SchemeIs("https") || url.has_query() ||
+       url.has_username() || url.has_password() ||
+       !IsValidVisibleExcerpt(draft.excerpt))) {
+    return std::nullopt;
+  }
   base::DictValue body;
+  if (!draft.excerpt.empty()) {
+    body.Set("excerpt", draft.excerpt);
+  }
   body.Set("moment_id", draft.moment_id);
   body.Set("tab_id", draft.tab_id);
   body.Set("generation", draft.generation);
@@ -137,6 +155,15 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
         return std::nullopt;
       }
       body.Set("kind", "article_done");
+      break;
+    case MomentKind::kVideoEnded:
+      if (!draft.selection.empty() || draft.dwell_ms != 0 ||
+          draft.video_position_ms <= 0 ||
+          draft.video_position_ms > kMaxVideoPositionMs) {
+        return std::nullopt;
+      }
+      body.Set("kind", "video_ended");
+      body.Set("video_position_ms", draft.video_position_ms);
       break;
   }
   return base::WriteJson(body);

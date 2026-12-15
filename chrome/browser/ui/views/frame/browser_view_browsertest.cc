@@ -18,6 +18,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/time/time.h"
 #include "build/branding_buildflags.h"
@@ -158,6 +159,13 @@
 #include "ui/views/view_utils.h"
 #include "ui/views/window/dialog_client_view.h"
 #include "url/url_constants.h"
+
+#if BUILDFLAG(IS_LINUX) && BUILDFLAG(SUPPORTS_OZONE_X11)
+#include "base/numerics/safe_conversions.h"
+#include "ui/display/screen.h"
+#include "ui/gfx/x/connection.h"
+#include "ui/ozone/public/ozone_platform.h"
+#endif
 
 #if defined(USE_AURA)
 #include "ui/aura/client/focus_client.h"
@@ -478,6 +486,92 @@ class TestTabModalConfirmDialogDelegate : public TabModalConfirmDialogDelegate {
   std::u16string GetDialogMessage() override { return std::u16string(); }
 };
 }  // namespace
+
+#if BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       BrowserOwnedScrimRefusesExcerptOnVisibleTab) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  auto* container = active_contents_container_view();
+  auto* scrim = active_contents_scrim_view();
+  ASSERT_FALSE(scrim->GetVisible());
+
+  base::test::TestFuture<base::RepeatingCallback<bool()>> clear_future;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  clear_future.GetCallback());
+  auto clear = clear_future.Take();
+  ASSERT_TRUE(clear);
+  EXPECT_TRUE(clear.Run());
+
+  // Unlike renderer occlusion, this scrim leaves the tab marked visible
+  // and deliberately does not intercept page hit testing.
+  scrim->SetBoundsRect(container->GetContentsViewBounds());
+  scrim->SetVisible(true);
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> covered_future;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  covered_future.GetCallback());
+  EXPECT_FALSE(covered_future.Take());
+  EXPECT_FALSE(clear.Run());
+}
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       NoDesktopCoverageProofForVisibleLinuxTab) {
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> result;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  result.GetCallback());
+  EXPECT_FALSE(result.Take());
+}
+#if BUILDFLAG(SUPPORTS_OZONE_X11)
+IN_PROC_BROWSER_TEST_F(BrowserViewTest,
+                       X11WindowOutsideAuraCannotExposeAnExcerpt) {
+  if (ui::OzonePlatform::GetPlatformNameForTest() != "x11") {
+    GTEST_SKIP() << "requires the X11 browser backend";
+  }
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), GURL("about:blank")));
+  auto* contents = active_web_contents();
+  auto foreign_connection = x11::Connection::Get()->Clone();
+  ASSERT_TRUE(foreign_connection->Ready());
+
+  // An override-redirect window from an independent connection can cover
+  // the browser without activating or entering Chrome's Aura inventory.
+  const gfx::Rect window_bounds = contents->GetContainerBounds();
+  const float scale = display::Screen::Get()
+                          ->GetDisplayMatching(window_bounds)
+                          .device_scale_factor();
+  const gfx::Rect pixels = gfx::ScaleToEnclosingRect(window_bounds, scale);
+  const auto window = foreign_connection->GenerateId<x11::Window>();
+  ASSERT_FALSE(
+      foreign_connection
+          ->CreateWindow({
+              .depth = foreign_connection->default_root_depth().depth,
+              .wid = window,
+              .parent = foreign_connection->default_root(),
+              .x = base::checked_cast<int16_t>(pixels.CenterPoint().x() - 40),
+              .y = base::checked_cast<int16_t>(pixels.CenterPoint().y() - 40),
+              .width = 80,
+              .height = 80,
+              .background_pixel =
+                  foreign_connection->default_screen().black_pixel,
+              .override_redirect = x11::Bool32(true),
+          })
+          .Sync()
+          .error);
+  ASSERT_FALSE(foreign_connection->MapWindow(window).Sync().error);
+  EXPECT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> result;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  result.GetCallback());
+  EXPECT_FALSE(result.Take());
+}
+#endif
+#endif
 
 // Verifies don't crash when CloseNow() is invoked with two tabs in a browser.
 // Additionally when one of the tabs is destroyed NotifyNavigationStateChanged()

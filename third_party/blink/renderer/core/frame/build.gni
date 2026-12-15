@@ -235,6 +235,7 @@ blink_core_sources_frame = [
   "web_frame_widget_impl.cc",
   "web_frame_widget_impl.h",
   "web_local_frame_client.cc",
+  "visible_reading_excerpt.cc",
   "web_local_frame_impl.cc",
   "web_local_frame_impl.h",
   "web_local_frame_observer.cc",

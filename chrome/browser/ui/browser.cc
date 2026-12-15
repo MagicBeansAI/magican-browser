@@ -532,6 +532,18 @@ const ui::BaseWindow* Browser::GetWindow() const {
   return window_.get();
 }
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+void Browser::RequestVisiblePageCoverageCheck(
+    content::WebContents& contents,
+    base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
+  if (!window_) {
+    std::move(reply).Run({});
+    return;
+  }
+  window_->RequestVisiblePageCoverageCheck(contents, std::move(reply));
+}
+#endif
+
 DesktopBrowserWindowCapabilities* Browser::capabilities() {
   return DesktopBrowserWindowCapabilities::From(this);
 }

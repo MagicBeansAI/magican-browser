@@ -45,6 +45,11 @@ class DataProtectionOverlayView : public views::View {
   // views::View
   void OnPaint(gfx::Canvas* canvas) override;
 
+  bool HasVisibleWatermark() const {
+    return !watermark_block_.record.empty() ||
+           SkColorGetA(background_color_) != SK_AlphaTRANSPARENT;
+  }
+
   bool has_text_for_testing() const { return !watermark_block_.record.empty(); }
 
   const std::string& watermark_text_for_testing() const {

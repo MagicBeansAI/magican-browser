@@ -512,6 +512,10 @@ class CONTENT_EXPORT WebContentsImpl
   void WasHidden() override;
   void WasOccluded() override;
   Visibility GetVisibility() override;
+  void ReadPublicVideoCaptions(
+      const MediaPlayerId& player,
+      base::TimeDelta ended_at,
+      base::OnceCallback<void(std::string)> reply) override;
   bool NeedToFireBeforeUnloadOrUnloadEvents() override;
   bool NeedToFireBeforeUnload() override;
   void DispatchBeforeUnload(bool auto_cancel) override;
@@ -1407,6 +1411,8 @@ class CONTENT_EXPORT WebContentsImpl
       const WebContentsObserver::MediaPlayerInfo& media_info,
       const MediaPlayerId& id,
       WebContentsObserver::MediaStoppedReason reason);
+
+  void VideoPlaybackEnded(const MediaPlayerId& id, base::TimeDelta ended_at);
 
   // Called when the set of tracks changes.
   void MediaMetadataChanged(

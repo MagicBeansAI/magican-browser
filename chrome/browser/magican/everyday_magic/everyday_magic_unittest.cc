@@ -564,6 +564,74 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   EXPECT_FALSE(BuildMomentJson(over));
 }
 
+TEST(EmMomentTest, VisibleExcerptIsBoundedAndAmbientOnly) {
+  MomentDraft draft = SelectDraft();
+  draft.excerpt = "visible words";
+  EXPECT_FALSE(BuildMomentJson(draft));
+
+  draft.kind = MomentKind::kArticleDone;
+  draft.selection.clear();
+  const auto sample = BuildMomentJson(draft);
+  ASSERT_TRUE(sample);
+  const auto body = Parse(*sample);
+  ASSERT_TRUE(body.FindString("excerpt"));
+  EXPECT_EQ(*body.FindString("excerpt"), "visible words");
+
+  draft.excerpt = std::string(4001, 'a');
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "line\nmarker";
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "visible words";
+  draft.url = "https://example.com/article?session=private";
+  EXPECT_FALSE(BuildMomentJson(draft));
+}
+
+TEST(EmMomentTest, TerminalVideoPositionIsRequiredAndKindSpecific) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("kind"), "video_ended");
+  EXPECT_EQ(body.FindInt("video_position_ms"), 107400);
+  EXPECT_FALSE(body.Find("selection"));
+  EXPECT_FALSE(body.Find("excerpt"));
+
+  video.video_position_ms = kMaxVideoPositionMs + 1;
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  video.kind = MomentKind::kArticleDone;
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
+TEST(EmMomentTest, VideoCaptionIsOptionalGenericContent) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  video.video_position_ms = 12000;
+  video.url = "https://example.org/watch";
+  video.excerpt = "Welcome to the planetarium.";
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("excerpt"), video.excerpt);
+  EXPECT_EQ(body.FindInt("video_position_ms"), 12000);
+  EXPECT_FALSE(body.Find("video_captions"));
+
+  video.excerpt = Repeat('x', kMaxVisibleExcerptBytes + 1);
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "bad\ncaption";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "Public captions";
+  video.url = "https://example.org/watch?private=42";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.url = "http://example.org/watch";
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
 TEST(EmMomentTest, CorrespondenceOpenCarriesOnlyTheExactOrigin) {
   MomentDraft notice = SelectDraft();
   notice.title.clear();
@@ -718,6 +786,34 @@ TEST(EmPageTest, ExcerptRequiresAnExplicitStaticPublicArticleResponse) {
   EXPECT_FALSE(IsPublicStaticArticleResponse(
       GURL("https://www.rfc-editor.org/rfc/rfc9110.html?view=preview"),
       *headers(kPublic, kStatic, "Accept-Encoding")));
+}
+
+TEST(EmPageTest, CaptionCannotAuthorizeASignedInEmbeddingDocument) {
+  const GURL player("https://example.org/public-video.html");
+  const auto public_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_TRUE(
+      IsPublicCaptionDocumentResponse(player, *public_document, true));
+  // Identical URL, public response directives and a separately eligible VTT
+  // track cannot override a credentialed top-level navigation.
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *public_document, false));
+
+  const auto personalized_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Vary", "Cookie")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *personalized_document, true));
 }
 
 TEST(EmTextTest, RefusesInvalidUtf8) {

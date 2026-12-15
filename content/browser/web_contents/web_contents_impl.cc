@@ -159,6 +159,7 @@
 #include "content/public/browser/invalidate_type.h"
 #include "content/public/browser/javascript_dialog_manager.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/navigation_details.h"
 #include "content/public/browser/navigation_throttle_registry.h"
 #include "content/public/browser/permission_descriptor_util.h"
@@ -12470,6 +12471,32 @@ void WebContentsImpl::MediaStoppedPlaying(
   OPTIONAL_TRACE_EVENT0("content", "WebContentsImpl::MediaStoppedPlaying");
   observers_.NotifyObservers(&WebContentsObserver::MediaStoppedPlaying,
                              media_info, id, reason);
+}
+
+void WebContentsImpl::ReadPublicVideoCaptions(
+    const MediaPlayerId& player,
+    base::TimeDelta ended_at,
+    base::OnceCallback<void(std::string)> reply) {
+  if (!GetPrimaryMainFrame() ||
+      player.frame_routing_id != GetPrimaryMainFrame()->GetGlobalId() ||
+      GetVisibility() != Visibility::VISIBLE ||
+      !media_web_contents_observer_->IsMediaPlayerRemoteAvailable(player)) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+  media_web_contents_observer_->GetMediaPlayerRemote(player)
+      ->ReadPublicVideoCaptions(
+          ended_at,
+          base::BindOnce(
+              [](base::OnceCallback<void(std::string)> reply,
+                 const std::string& text) { std::move(reply).Run(text); },
+              std::move(reply)));
+}
+
+void WebContentsImpl::VideoPlaybackEnded(const MediaPlayerId& id,
+                                          base::TimeDelta ended_at) {
+  observers_.NotifyObservers(&WebContentsObserver::VideoPlaybackEnded, id,
+                             ended_at);
 }
 
 void WebContentsImpl::MediaMetadataChanged(

@@ -66,6 +66,11 @@ class CORE_EXPORT CharacterData : public Node {
 
   void ParserAppendData(const String&);
 
+  void MarkDocumentParserText() { is_document_parser_text_ = true; }
+  bool IsUnmodifiedDocumentParserText() const {
+    return is_document_parser_text_;
+  }
+
  protected:
   CharacterData(TreeScope& tree_scope,
                 const String& text,
@@ -94,6 +99,7 @@ class CORE_EXPORT CharacterData : public Node {
   }
 
   void SetDataWithoutUpdate(const String& data) {
+    is_document_parser_text_ = false;
     DCHECK(!data.IsNull());
     if (!IsParkableCharacterData()) {
       data_ = data;
@@ -121,6 +127,9 @@ class CORE_EXPORT CharacterData : public Node {
   String nodeValue() const final;
   void setNodeValue(const String&, ExceptionState&) final;
   bool IsCharacterDataNode() const final { return true; }
+  void DidMoveToNewDocument(Document& old_document) override;
+  bool is_document_parser_text_ = false;
+
   void SetDataAndUpdate(const String&,
                         const TextDiffRange&,
                         UpdateSource = kUpdateFromNonParser);

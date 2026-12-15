@@ -263,6 +263,10 @@ void HTMLConstructionSite::FlushPendingText() {
   Text* child = Text::Create(
       location.parent->GetDocument(),
       TryCanonicalizeString(string, pending_text_.whitespace_mode));
+  if (!is_parsing_fragment_ &&
+      !location.parent->GetDocument().HasScriptInsertedMarkup()) {
+    child->MarkDocumentParserText();
+  }
   Node* previous_child = location.next_child
                              ? location.next_child->previousSibling()
                              : location.parent->lastChild();

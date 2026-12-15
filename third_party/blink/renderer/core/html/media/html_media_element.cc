@@ -27,6 +27,7 @@
 #include "third_party/blink/renderer/core/html/media/html_media_element.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 #include <variant>
@@ -97,6 +98,7 @@
 #include "third_party/blink/renderer/core/html/track/text_track_list.h"
 #include "third_party/blink/renderer/core/html/track/video_track.h"
 #include "third_party/blink/renderer/core/html/track/video_track_list.h"
+#include "third_party/blink/renderer/core/html/track/vtt/vtt_cue.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/intersection_observer/intersection_observer.h"
@@ -128,6 +130,7 @@
 #include "third_party/blink/renderer/platform/wtf/functional.h"
 #include "third_party/blink/renderer/platform/wtf/text/format.h"
 #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+#include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
 #include "third_party/blink/renderer/platform/wtf/vector.h"
 #include "ui/accessibility/accessibility_features.h"
 #include "ui/display/screen_info.h"
@@ -4848,6 +4851,7 @@ void HTMLMediaElement::BindMediaPlayerReceiver(
 
 
 void HTMLMediaElement::Trace(Visitor* visitor) const {
+  visitor->Trace(public_caption_track_);
   visitor->Trace(audio_source_node_);
   visitor->Trace(load_timer_);
   visitor->Trace(audio_tracks_timer_);
@@ -5195,13 +5199,84 @@ void HTMLMediaElement::PausePlayback(WebMediaPlayer::PauseReason pause_reason) {
 }
 
 void HTMLMediaElement::DidPlayerStartPlaying() {
+  public_caption_track_.Clear();
+  public_caption_ended_at_ = {};
+  if (IsHTMLVideoElement() && !IsEncrypted() &&
+      currentSrc().ProtocolIs("https") && !currentSrc().HasQuery() &&
+      currentSrc().User().empty() && currentSrc().Pass().empty()) {
+    for (auto& track : Traversal<HTMLTrackElement>::ChildrenOf(*this)) {
+      const auto* text_track = track.track();
+      if (!text_track->IsRendered() || !track.HasPublicCaptionResponse()) {
+        continue;
+      }
+      if (public_caption_track_) {
+        // A playback with competing tracks has no unambiguous source.
+        public_caption_track_.Clear();
+        break;
+      }
+      public_caption_track_ = &track;
+      public_caption_generation_ = track.PublicCaptionGeneration();
+      public_caption_media_source_ = currentSrc();
+    }
+  }
   for (auto& observer : media_player_observer_remote_set_->Value())
     observer->OnMediaPlaying();
 }
 
 void HTMLMediaElement::DidPlayerPaused(bool stream_ended) {
+  base::TimeDelta ended_at;
+  if (stream_ended && IsHTMLVideoElement() && GetWebMediaPlayer()) {
+    const double seconds = GetWebMediaPlayer()->CurrentTime();
+    if (std::isfinite(seconds) && seconds > 0) {
+      ended_at = base::Seconds(seconds);
+    }
+  }
+  public_caption_ended_at_ = ended_at;
   for (auto& observer : media_player_observer_remote_set_->Value())
-    observer->OnMediaPaused(stream_ended);
+    observer->OnMediaPaused(stream_ended, ended_at);
+}
+
+void HTMLMediaElement::ReadPublicVideoCaptions(
+    base::TimeDelta ended_at,
+    ReadPublicVideoCaptionsCallback callback) {
+  auto* track = public_caption_track_.Get();
+  if (!track || !IsHTMLVideoElement() || !ended_at.is_positive() ||
+      ended_at != public_caption_ended_at_ || !GetWebMediaPlayer() ||
+      !ended() || IsEncrypted() || track->parentElement() != this ||
+      !track->HasPublicCaptionResponse() || !track->track()->IsRendered() ||
+      track->PublicCaptionGeneration() != public_caption_generation_ ||
+      currentSrc() != public_caption_media_source_) {
+    std::move(callback).Run(g_empty_string);
+    return;
+  }
+  public_caption_ended_at_ = {};
+  // The native broker validates the exact source and limits again. Do not
+  // use cue text that scripts created, moved or edited after the track loaded.
+  size_t bytes = 0;
+  StringBuilder result;
+  for (const auto& weak_cue : track->PublicCaptionCues()) {
+    const auto* cue = DynamicTo<VTTCue>(weak_cue.Get());
+    if (!cue || cue->track() != track->track() ||
+        !cue->IsUnmodifiedTrackFileCue() || cue->text().length() > 4000 ||
+        !std::isfinite(cue->startTime()) || cue->startTime() < 0 ||
+        cue->startTime() > ended_at.InSecondsF()) {
+      continue;
+    }
+    const String line = cue->text().SimplifyWhiteSpace();
+    if (line.empty() || line.Contains('<') || line.Contains('>')) {
+      continue;
+    }
+    const size_t size = line.Utf8().size() + (bytes == 0 ? 0 : 1);
+    if (size > 4000 - bytes) {
+      break;
+    }
+    if (bytes != 0) {
+      result.Append(' ');
+    }
+    result.Append(line);
+    bytes += size;
+  }
+  std::move(callback).Run(result.ToString());
 }
 
 void HTMLMediaElement::DidPlayerMutedStatusChange(bool muted) {

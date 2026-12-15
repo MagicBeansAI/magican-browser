@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
@@ -29,10 +30,10 @@
 #include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
+#include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
-#include "base/memory/ref_counted.h"
 #include "base/metrics/user_metrics.h"
 #include "base/notreached.h"
 #include "base/scoped_observation.h"
@@ -406,8 +407,11 @@
 #include "ui/base/window_open_disposition.h"
 #include "ui/base/window_open_disposition_utils.h"
 #include "ui/color/color_id.h"
+#include "ui/compositor/compositor.h"
+#include "ui/compositor/compositor_observer.h"
 #include "ui/compositor/debug_utils.h"
 #include "ui/compositor/layer.h"
+#include "ui/compositor/layer_animator.h"
 #include "ui/compositor/paint_recorder.h"
 #include "ui/content_accelerators/accelerator_util.h"
 #include "ui/display/display.h"
@@ -443,6 +447,7 @@
 #include "ui/views/controls/button/menu_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/controls/native/native_view_host.h"
 #include "ui/views/controls/resize_area.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
@@ -1932,6 +1937,255 @@ BrowserView* BrowserView::GetBrowserViewForNativeWindow(
 }
 
 // static
+#if BUILDFLAG(IS_MAC)
+namespace {
+
+// Abort if the browser UI submits new paint while the renderer is sampling.
+// Renderer child surfaces submit to Viz independently of this Views tree.
+class VisiblePageCommitFence final : public ui::CompositorObserver {
+ public:
+  VisiblePageCommitFence(ui::Compositor& compositor,
+                         base::RepeatingCallback<bool()> coverage)
+      : coverage_(std::move(coverage)) {
+    observation_.Observe(&compositor);
+  }
+
+  bool IsCurrent() const {
+    return committed_clear_frame_ && !invalidated_ && coverage_.Run();
+  }
+
+ private:
+  void OnCompositingDidCommit(ui::Compositor* compositor) override {
+    if (committed_clear_frame_ || !coverage_.Run()) {
+      invalidated_ = true;
+      return;
+    }
+    committed_clear_frame_ = true;
+  }
+
+  void OnCompositingShuttingDown(ui::Compositor* compositor) override {
+    invalidated_ = true;
+    observation_.Reset();
+  }
+
+  base::RepeatingCallback<bool()> coverage_;
+  bool committed_clear_frame_ = false;
+  bool invalidated_ = false;
+  base::ScopedObservation<ui::Compositor, ui::CompositorObserver> observation_{
+      this};
+};
+
+bool ViewCoversPage(views::View& view,
+                    const gfx::Rect& screen_bounds,
+                    const std::vector<const views::View*>& empty_overlays) {
+  if (!view.IsDrawn() || std::ranges::contains(empty_overlays, &view)) {
+    return false;
+  }
+  if (view.GetBoundsInScreen().Intersects(screen_bounds)) {
+    return true;
+  }
+  return std::ranges::any_of(view.children(), [&](views::View* child) {
+    return ViewCoversPage(*child, screen_bounds, empty_overlays);
+  });
+}
+
+bool LayerCoversPage(ui::Layer& layer,
+                     const ui::Layer& root,
+                     const gfx::RectF& layer_bounds,
+                     const std::vector<const views::View*>& empty_overlays) {
+  if (!layer.visible() && !layer.GetTargetVisibility()) {
+    return false;
+  }
+  if (layer.GetAnimator()->is_animating()) {
+    return true;
+  }
+  if (layer.opacity() == 0.f ||
+      std::ranges::any_of(empty_overlays, [&](const views::View* overlay) {
+        return overlay->layer() == &layer && layer.children().empty();
+      })) {
+    return false;
+  }
+  gfx::Transform to_root;
+  if (!layer.GetTransformRelativeTo(&root, &to_root)) {
+    return true;
+  }
+  if (layer.type() != ui::LAYER_NOT_DRAWN &&
+      to_root.MapRect(gfx::RectF(gfx::SizeF(layer.bounds().size())))
+          .Intersects(layer_bounds)) {
+    return true;
+  }
+  return std::ranges::any_of(layer.children(), [&](ui::Layer* child) {
+    return LayerCoversPage(*child, root, layer_bounds, empty_overlays);
+  });
+}
+
+}  // namespace
+
+void BrowserView::RequestVisiblePageCoverageCheck(
+    content::WebContents& contents,
+    base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
+  if (!HasClearVisiblePageArea(contents)) {
+    std::move(reply).Run({});
+    return;
+  }
+  auto coverage = base::BindRepeating(
+      [](base::WeakPtr<BrowserView> host,
+         base::WeakPtr<content::WebContents> contents,
+         const gfx::Rect& original_bounds) {
+        return host && contents &&
+               contents->GetContainerBounds() == original_bounds &&
+               host->HasClearVisiblePageArea(*contents);
+      },
+      GetAsWeakPtr(), contents.GetWeakPtr(), contents.GetContainerBounds());
+
+  auto* compositor = GetWidget()->GetCompositor();
+  compositor->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
+      [](std::unique_ptr<VisiblePageCommitFence> fence,
+         base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply,
+         const viz::FrameTimingDetails&) {
+        if (!fence->IsCurrent()) {
+          std::move(reply).Run({});
+          return;
+        }
+        std::move(reply).Run(base::BindRepeating(
+            &VisiblePageCommitFence::IsCurrent, base::Owned(fence.release())));
+      },
+      std::make_unique<VisiblePageCommitFence>(*compositor,
+                                               std::move(coverage)),
+      std::move(reply)));
+  compositor->ScheduleFullRedraw();
+}
+
+bool BrowserView::HasClearVisiblePageArea(content::WebContents& contents) {
+  auto* widget = GetWidget();
+  auto* container = multi_contents_view_
+                        ? multi_contents_view_->GetActiveContentsContainerView()
+                        : nullptr;
+  auto* page = container ? container->contents_view() : nullptr;
+  if (!widget || !widget->IsVisible() || !widget->IsActive() ||
+      !widget->GetCompositor() || !page || page->web_contents() != &contents ||
+      !page->IsDrawn() || page->GetVisibleBounds() != page->GetLocalBounds() ||
+      !page->holder() || !page->holder()->IsDrawn() ||
+      page->holder()->native_view() != contents.GetNativeView() ||
+      page->holder()->GetBoundsInScreen() != page->GetBoundsInScreen() ||
+      contents.GetContainerBounds() != page->GetBoundsInScreen() ||
+      contents.GetVisibility() != content::Visibility::VISIBLE) {
+    return false;
+  }
+  gfx::Rect screen_bounds = page->GetBoundsInScreen();
+  if (screen_bounds.width() < 320 || screen_bounds.height() < 320) {
+    return false;
+  }
+
+  // The renderer samples only the central half. The larger central region
+  // checked here leaves room for scrollbars and integer coordinate rounding.
+  screen_bounds.Inset(
+      gfx::Insets::VH(screen_bounds.height() / 8, screen_bounds.width() / 8));
+  const auto empty_overlays = container->EmptyPageOverlaysForExcerpt();
+  if (std::ranges::any_of(page->children(), [&](views::View* child) {
+        return child != page->holder() &&
+               ViewCoversPage(*child, screen_bounds, empty_overlays);
+      })) {
+    return false;
+  }
+
+  // Walk the displayed Views tree as well as the compositor stack. A sibling
+  // can paint real pixels while refusing all pointer events.
+  for (views::View* branch = page; branch->parent();
+       branch = branch->parent()) {
+    if (!branch->GetTransform().IsIdentityOrTranslation() ||
+        !branch->clip_path().isEmpty()) {
+      return false;
+    }
+    const auto siblings = branch->parent()->GetChildrenInZOrder();
+    auto here = std::ranges::find(siblings, branch);
+    if (here == siblings.end() ||
+        std::ranges::any_of(
+            std::next(here), siblings.end(), [&](views::View* view) {
+              return ViewCoversPage(*view, screen_bounds, empty_overlays);
+            })) {
+      return false;
+    }
+  }
+
+  auto* root_layer = widget->GetLayer();
+  auto* page_layer = page->layer();
+  if (!root_layer || !page_layer || !root_layer->Contains(page_layer) ||
+      page_layer->bounds().size() != page->size()) {
+    return false;
+  }
+  gfx::Rect local_bounds(page->size());
+  local_bounds.Inset(
+      gfx::Insets::VH(local_bounds.height() / 8, local_bounds.width() / 8));
+  gfx::Transform page_to_root;
+  if (!page_layer->GetTransformRelativeTo(root_layer, &page_to_root) ||
+      !page_to_root.IsIdentityOrTranslation()) {
+    return false;
+  }
+  const gfx::RectF layer_bounds =
+      page_to_root.MapRect(gfx::RectF(local_bounds));
+  const auto* content_layer = page->holder()->GetUILayer();
+  if (std::ranges::any_of(page_layer->children(), [&](ui::Layer* child) {
+        return child != content_layer &&
+               LayerCoversPage(*child, *root_layer, layer_bounds,
+                               empty_overlays);
+      })) {
+    return false;
+  }
+  for (auto* layer = page_layer; layer != root_layer; layer = layer->parent()) {
+    auto* parent = layer->parent();
+    if (!layer->visible() || layer->opacity() != 1.f ||
+        layer->layer_mask_layer() || layer->HasGradientMask() ||
+        layer->GetAnimator()->is_animating()) {
+      return false;
+    }
+    gfx::Transform to_root;
+    if (!layer->GetTransformRelativeTo(root_layer, &to_root) ||
+        !to_root.IsIdentityOrTranslation()) {
+      return false;
+    }
+    // Keep the accepted region away from all rounded clipping, including a
+    // rounded parent rather than just the page WebView's own layer.
+    const auto& radii = layer->rounded_corner_radii();
+    gfx::RectF inside(gfx::SizeF(layer->bounds().size()));
+    if (!radii.IsEmpty()) {
+      inside.Inset(std::max({radii.upper_left(), radii.upper_right(),
+                             radii.lower_left(), radii.lower_right()}));
+    }
+    if ((layer == page_layer || layer->GetMasksToBounds() ||
+         !radii.IsEmpty()) &&
+        !to_root.MapRect(inside).Contains(layer_bounds)) {
+      return false;
+    }
+    const auto& siblings = parent->children();
+    auto here = std::ranges::find_if(
+        siblings, [layer](ui::Layer* sibling) { return sibling == layer; });
+    if (here == siblings.end() ||
+        std::ranges::any_of(
+            std::next(here), siblings.end(), [&](ui::Layer* above) {
+              return LayerCoversPage(*above, *root_layer, layer_bounds,
+                                     empty_overlays);
+            })) {
+      return false;
+    }
+  }
+
+  auto native_view = widget->GetNativeView();
+  if (!native_view) {
+    return false;
+  }
+  auto widgets = views::Widget::GetAllChildWidgets(native_view);
+  widgets.merge(views::Widget::GetAllOwnedWidgets(native_view));
+  if (std::ranges::any_of(widgets, [&](const views::Widget* child) {
+        return child != widget && child->IsVisible() &&
+               child->GetWindowBoundsInScreen().Intersects(screen_bounds);
+      })) {
+    return false;
+  }
+  return HasClearNativePageArea(screen_bounds);
+}
+#endif
+
 BrowserView* BrowserView::GetBrowserViewForBrowser(
     const BrowserWindowInterface* browser) {
   // In unit tests, the BrowserWindow may not be a BrowserView even

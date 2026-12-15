@@ -406,6 +406,8 @@ class CORE_EXPORT WebFrameWidgetImpl
       const ApplyViewportChangesArgs& args) override;
   void ApplyViewportIntersectionForTesting(
       mojom::blink::ViewportIntersectionStatePtr intersection_state);
+  void RequestVisibleExcerptPresentation(
+      base::OnceCallback<void(const viz::FrameTimingDetails&)> callback);
   void NotifyPresentationTime(
       base::OnceCallback<void(const viz::FrameTimingDetails&)>
           presentation_callback) override;

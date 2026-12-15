@@ -54,6 +54,8 @@ class EmPageAgent final : public content::RenderFrameObserver,
            bool reading_enabled) override;
   void Disarm() override;
   void SelectionIsPrivate(SelectionIsPrivateCallback callback) override;
+  void ReadVisibleExcerpt(ReadVisibleExcerptCallback callback) override;
+  void CancelVisibleExcerpt() override;
 
   bool armed_ = false;
   // Set by DidChangeScrollOffset when the type is kUser, then consumed by
@@ -63,6 +65,7 @@ class EmPageAgent final : public content::RenderFrameObserver,
   mojo::AssociatedRemote<mojom::EmPageHost> host_;
   base::RepeatingTimer poll_timer_;
   base::WeakPtrFactory<EmPageAgent> weak_factory_{this};
+  base::WeakPtrFactory<EmPageAgent> excerpt_authority_{this};
 };
 
 }  // namespace magican
