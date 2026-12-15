@@ -937,6 +937,9 @@ enum class FirstDropStep {
   kFinishReconcile,
 };
 
+constexpr char kFirstDropNotesQuizText[] =
+    "Quiz me on the notes in the selected tab";
+
 class WelcomeMessageHandler : public content::WebUIMessageHandler {
  public:
   WelcomeMessageHandler();
@@ -3503,6 +3506,23 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current Drop request.");
       return;
     }
+    const auto* submit_text = args.FindString("text");
+    if (submit && submit_text && *submit_text == kFirstDropNotesQuizText) {
+      const auto* offer_id = args.FindString("page_offer_id");
+      if (!offer_id || args.Find("page_offer_ids")) {
+        ReplyError(callback_id, "page_denied",
+                   "Choose one selected tab for the notes quiz.");
+        return;
+      }
+      const uint64_t route_revision = settings::EngineRouteRevision();
+      pending = true;
+      tab_offers_.ReadSelectedNote(
+          profile, *offer_id,
+          base::BindOnce(&WelcomeMessageHandler::FinishNoteQuizCapture,
+                         weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                         callback_id.Clone(), args.Clone(), route_revision));
+      return;
+    }
     // Open re-admits the receipt through a status read for its request.
     FirstDropStep step = operation == first_drop::kOpen
                              ? FirstDropStep::kOpen
@@ -3571,6 +3591,61 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::BindOnce(&WelcomeMessageHandler::FinishFirstDrop,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
                        callback_id.Clone(), step, args.Clone(),
+                       std::move(refusal), route_revision, std::nullopt));
+  }
+
+  void FinishNoteQuizCapture(
+      content::WeakDocumentPtr welcome_document,
+      base::Value callback_id,
+      base::DictValue args,
+      uint64_t route_revision,
+      base::expected<WelcomeTabOffers::SelectedNote, std::string> selected) {
+    auto* welcome_frame = welcome_document.AsRenderFrameHostIfValid();
+    auto* welcome_contents = web_ui() ? web_ui()->GetWebContents() : nullptr;
+    auto* profile = welcome_contents
+                        ? Profile::FromBrowserContext(
+                              welcome_contents->GetBrowserContext())
+                        : nullptr;
+    if (!welcome_frame || !welcome_contents || !profile ||
+        welcome_contents->GetPrimaryMainFrame() != welcome_frame ||
+        !IsJavascriptAllowed() || !IsPackagedWelcomeWindow(*welcome_contents) ||
+        !IsRegularProfile(welcome_contents->GetBrowserContext())) {
+      first_drop_write_pending_ = false;
+      return;
+    }
+    std::string refusal;
+    std::optional<std::string> body;
+    FirstDropStep step = FirstDropStep::kSubmit;
+    if (!selected) {
+      refusal = selected.error();
+      step = FirstDropStep::kRefusedSubmit;
+    } else {
+      auto note_input = first_drop::BuildNoteQuizInput(
+          *profile, args, selected->document, std::move(selected->text));
+      if (!note_input) {
+        refusal = note_input.error();
+        step = FirstDropStep::kRefusedSubmit;
+      } else {
+        body = base::WriteJson(first_drop::NoteQuizSubmitBody(
+            args, std::move(note_input).value()));
+        if (!body) {
+          refusal = "unavailable";
+          step = FirstDropStep::kRefusedSubmit;
+        }
+      }
+    }
+    const std::string path = step == FirstDropStep::kSubmit
+                                 ? first_drop::SubmitPath(args)
+                                 : first_drop::StatusPath(args);
+    const FirstDropStep reply_step = step;
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE,
+        {base::MayBlock(), base::WithBaseSyncPrimitives(),
+         base::TaskPriority::USER_VISIBLE},
+        base::BindOnce(&FetchFirstDrop, path, std::move(body), route_revision),
+        base::BindOnce(&WelcomeMessageHandler::FinishFirstDrop,
+                       weak_factory_.GetWeakPtr(), welcome_document,
+                       std::move(callback_id), reply_step, std::move(args),
                        std::move(refusal), route_revision, std::nullopt));
   }
 

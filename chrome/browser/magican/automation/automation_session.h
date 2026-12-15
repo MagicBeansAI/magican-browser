@@ -238,6 +238,7 @@ class AutomationHost {
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
   virtual bool TabManagementAvailable();
+  virtual bool CheckFirstDropNoteSource(const base::DictValue& params);
   virtual void HandleTabManagementRequest(AutomationSession* session,
                                           BrowserLevelAction action,
                                           const base::DictValue& params,

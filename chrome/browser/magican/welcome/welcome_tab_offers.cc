@@ -15,6 +15,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_isolated_world_ids.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
@@ -157,6 +158,74 @@ base::expected<base::ListValue, std::string> WelcomeTabOffers::Bind(
 
 void WelcomeTabOffers::Reset() {
   offers_.clear();
+}
+
+void WelcomeTabOffers::ReadSelectedNote(Profile& profile,
+                                        std::string_view id,
+                                        SelectedNoteCallback callback) const {
+  const auto found = offers_.find(std::string(id));
+  auto* frame = found != offers_.end()
+                    ? found->second.document.AsRenderFrameHostIfValid()
+                    : nullptr;
+  auto* contents =
+      frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  if (!contents || contents->GetPrimaryMainFrame() != frame ||
+      contents->GetBrowserContext() != &profile ||
+      frame->GetLastCommittedURL() != found->second.url ||
+      !CanOffer(*contents) || !frame->IsRenderFrameLive()) {
+    std::move(callback).Run(base::unexpected(std::string("page_changed")));
+    return;
+  }
+
+  const content::WeakDocumentPtr document = frame->GetWeakDocumentPtr();
+  frame->ExecuteJavaScriptInIsolatedWorld(
+      u"(() => { const s = window.getSelection?.(); "
+      u"if (!s || s.isCollapsed || !s.rangeCount) return null; "
+      u"for (let i = 0; i < s.rangeCount; ++i) { "
+      u"const r = s.getRangeAt(i); "
+      u"for (const n of [r.startContainer, r.endContainer]) { "
+      u"const e = n instanceof Element ? n : n.parentElement; "
+      u"if (e?.closest?.('[data-private],[data-sensitive],[data-secret],"
+      u"[data-contextual-assist-private],[data-contextual-assist-exclude]')) "
+      u"return null; } } "
+      u"const text = s.toString(); "
+      u"return text && new TextEncoder().encode(text).length <= 4096 "
+      u"? text : null; })()",
+      base::BindOnce(
+          [](Profile* profile, GURL offered_url,
+             content::WeakDocumentPtr document,
+             SelectedNoteCallback callback, base::Value value) {
+            auto* current = document.AsRenderFrameHostIfValid();
+            auto* contents = current
+                                 ? content::WebContents::FromRenderFrameHost(
+                                       current)
+                                 : nullptr;
+            if (!profile || !current || !contents ||
+                contents->GetPrimaryMainFrame() != current ||
+                contents->GetBrowserContext() != profile ||
+                current->GetLastCommittedURL() != offered_url ||
+                !CanOffer(*contents) || !current->IsRenderFrameLive()) {
+              std::move(callback).Run(
+                  base::unexpected(std::string("page_changed")));
+              return;
+            }
+            if (!value.is_string()) {
+              std::move(callback).Run(
+                  base::unexpected(std::string("page_denied")));
+              return;
+            }
+            const std::string& text = value.GetString();
+            if (text.empty() || text.size() > 4096 ||
+                !base::IsStringUTF8(text) || text.find('\0') != std::string::npos ||
+                base::TrimWhitespaceASCII(text, base::TRIM_ALL).empty()) {
+              std::move(callback).Run(
+                  base::unexpected(std::string("page_denied")));
+              return;
+            }
+            std::move(callback).Run(SelectedNote{document, text});
+          },
+          &profile, found->second.url, document, std::move(callback)),
+      ISOLATED_WORLD_ID_CHROME_INTERNAL);
 }
 
 }  // namespace magican::welcome

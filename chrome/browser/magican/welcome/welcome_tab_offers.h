@@ -7,8 +7,10 @@
 
 #include <map>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
 #include "base/values.h"
 #include "content/public/browser/weak_document_ptr.h"
@@ -28,6 +30,13 @@ namespace magican::welcome {
 // unchanged and lapses when the tab navigates or closes.
 class WelcomeTabOffers {
  public:
+  struct SelectedNote {
+    content::WeakDocumentPtr document;
+    std::string text;
+  };
+  using SelectedNoteCallback =
+      base::OnceCallback<void(base::expected<SelectedNote, std::string>)>;
+
   struct Offers {
     Offers();
     Offers(Offers&&);
@@ -55,6 +64,11 @@ class WelcomeTabOffers {
   base::expected<base::ListValue, std::string> Bind(
       Profile& profile,
       const std::vector<std::string>& ids) const;
+
+  // Reads only the current user selection from one exact live offer.
+  void ReadSelectedNote(Profile& profile,
+                        std::string_view id,
+                        SelectedNoteCallback callback) const;
 
   void Reset();
 

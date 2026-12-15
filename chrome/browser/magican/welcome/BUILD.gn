@@ -37,8 +37,10 @@ source_set("first_drop") {
   ]
   public_deps = [
     "//base",
+    "//content/public/browser",
     "//url",
   ]
+  deps = [ "//chrome/browser/magican/common:first_drop_note_source" ]
 }
 
 # Pure checks for the packaged Welcome plan-piece and plan-reset ports.
@@ -118,6 +120,7 @@ source_set("welcome") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
+    "//chrome/common:chrome_isolated_world_ids",
     "//chrome/browser/sync",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",

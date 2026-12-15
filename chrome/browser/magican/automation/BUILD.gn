@@ -221,6 +221,7 @@ source_set("automation") {
     "//chrome/browser/magican/sync:endpoint",
     "//chrome/browser/magican/wheel",
     "//chrome/browser/magican/wheel:controller",
+    "//chrome/browser/magican/common:first_drop_note_source",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui:browser_init_state",
