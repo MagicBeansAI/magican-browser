@@ -62,6 +62,7 @@ namespace magican::shell {
 class DrawOverlayAcquisition;
 class DrawTutorEngine;
 class DrawTutorSession;
+struct DrawRect;
 struct LessonStepTarget;
 class HudSession;
 class HudWindowAcquisition;
@@ -178,11 +179,24 @@ class MagicanShellController : public ProfileManagerObserver,
 
   // Lesson-step ingress for the engine lesson stream: captures the exact
   // producer tab and live primary document before drawing the step and
-  // arming redacted Tape clicks. Dormant until the stream adapter lands.
+  // arming redacted Tape clicks. Fed by the Tutor page-coach publisher;
+  // a missing target with an accessible name is resolved in the producer
+  // before the held card upgrades.
   bool PresentLessonStep(content::WebContents* producer,
                          LessonStepTarget step);
 
  private:
+  // Asks the producing tab to resolve `step.target_name` (accessible name,
+  // #id, or "the <name> <role>" phrase) and upgrades the held
+  // missing-target card when exactly one visible element matches and the
+  // exact requested presentation is still current in the same document.
+  void ResolveLessonTargetByName(content::WebContents* producer,
+                                 const LessonStepTarget& step);
+  void OnLessonTargetResolved(content::WeakDocumentPtr producer_document,
+                              uint64_t generation,
+                              const LessonStepTarget& requested,
+                              std::optional<DrawRect> rect);
+
   class HotkeyRegistrar;
 #if BUILDFLAG(IS_MAC)
   void ApplySavedComposerShortcut(std::optional<ui::Accelerator> accelerator,
@@ -315,6 +329,7 @@ class MagicanShellController : public ProfileManagerObserver,
   std::unique_ptr<DrawTutorSession> draw_tutor_;
   int lesson_producer_tab_ = 0;
   content::WeakDocumentPtr lesson_producer_document_;
+  uint64_t lesson_target_resolve_generation_ = 0;
   std::unique_ptr<NotchOrbAcquisition> orb_window_;
   std::unique_ptr<NotchGeometrySource> orb_geometry_;
   std::unique_ptr<OrbSession> orb_session_;

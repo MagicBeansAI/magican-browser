@@ -292,7 +292,7 @@ namespace {
 const char kOsOverrideForTabletSite[] = "Linux; Android 9; Chrome tablet";
 const char kChPlatformOverrideForTabletSite[] = "Android";
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 void CopyWorkspaceFenceForNewWindow(const BrowserWindowInterface& source,
                                     BrowserWindowCreateParams& destination) {
   const auto* init = BrowserInitState::From(&source);
@@ -327,7 +327,7 @@ void CreateAndShowNewWindowWithContents(
         BrowserInitState::From(original_browser)->create_params().app_name,
         is_trusted_source, gfx::Rect(), original_browser->GetProfile(), true);
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   CopyWorkspaceFenceForNewWindow(*original_browser, params);
 #endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));
@@ -591,7 +591,7 @@ BrowserWindowInterface* CreateNewBrowser(BrowserWindowInterface* browser,
                                          bool user_gesture) {
   base::TimeTicks now = base::TimeTicks::Now();
   auto params = BrowserWindowCreateParams(browser->GetProfile(), user_gesture);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   CopyWorkspaceFenceForNewWindow(*browser, params);
 #endif
   BrowserWindowInterface* new_browser = CreateBrowserWindow(std::move(params));

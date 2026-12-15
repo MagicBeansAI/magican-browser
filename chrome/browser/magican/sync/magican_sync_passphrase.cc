@@ -79,6 +79,9 @@ class PassphraseGlue : public syncer::SyncServiceObserver,
         syncer::prefs::kMagicanSyncHistory,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     pref_registrar_.Add(
+        syncer::prefs::kMagicanSyncExtensions,
+        base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
+    pref_registrar_.Add(
         syncer::prefs::kMagicanSyncPasswords,
         base::BindRepeating(&PassphraseGlue::Apply, base::Unretained(this)));
     Apply();

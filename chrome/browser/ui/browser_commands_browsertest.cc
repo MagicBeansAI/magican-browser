@@ -60,13 +60,16 @@
 #include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_ui.h"
 #include "chrome/browser/magican/welcome/welcome_window.h"
-#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/chrome_switches.h"
+#include "content/public/common/content_switches.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
-#include "content/public/common/content_switches.h"
 #endif
 
 #if BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_CHROMEOS)
@@ -177,6 +180,63 @@ IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
   EXPECT_EQ("invalid_request,invalid_request,interaction_required",
             content::EvalJs(welcome, kScript,
                             content::EXECUTE_SCRIPT_NO_USER_GESTURE));
+}
+
+// AU3.first-days.25/.26: the packaged Welcome exposes Finish as
+// `finishWelcome.complete` and `.reconcile`, admits only the Drop scope, a
+// request id and an optional task id, and refuses both without a user
+// activation, before any request reaches the engine.
+IN_PROC_BROWSER_TEST_F(PendingWelcomeBrowserTest,
+                       FinishWelcomeRequiresDropScopeAndActivation) {
+  if (!magican::welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Requires a bundled Welcome page";
+  }
+  base::test::ScopedCommandLine scoped_command_line;
+  scoped_command_line.GetProcessCommandLine()->RemoveSwitch(
+      switches::kTestType);
+  Profile& profile = *browser()->GetProfile();
+  ASSERT_TRUE(magican::welcome::ResumePackagedWelcomeWindow(profile));
+
+  content::WebContents* welcome = nullptr;
+  for (auto* contents : content::GetAllWebContents()) {
+    if (magican::welcome::IsPackagedWelcomeWindow(*contents)) {
+      welcome = contents;
+    }
+  }
+  ASSERT_TRUE(welcome);
+  ASSERT_TRUE(content::WaitForLoadStop(welcome));
+
+  constexpr char kScript[] = R"((async () => {
+    const finish = window.magicanWelcome?.finishWelcome;
+    if (typeof finish?.complete !== 'function' ||
+        typeof finish?.reconcile !== 'function') {
+      return 'missing';
+    }
+    const request = {
+      scope: {engine_id: 'eng-1', setup_id: 'setup_1', scope_id: 'abc123'},
+      request_id: 'finish-1',
+    };
+    const outcome = async (call, args) => {
+      try {
+        await call(args);
+        return 'resolved';
+      } catch (error) {
+        return error.code;
+      }
+    };
+    return [
+      await outcome(finish.complete, {...request, task_id: '7'}),
+      await outcome(finish.complete, {...request, request_id: null}),
+      await outcome(finish.complete, request),
+      await outcome(finish.complete, {...request, task_id: 'task_7'}),
+      await outcome(finish.reconcile, {...request, task_id: 'task_7'}),
+    ].join(',');
+  })())";
+  EXPECT_EQ(
+      "invalid_request,invalid_request,interaction_required,"
+      "interaction_required,interaction_required",
+      content::EvalJs(welcome, kScript,
+                      content::EXECUTE_SCRIPT_NO_USER_GESTURE));
 }
 #endif
 
@@ -428,7 +488,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, CloseAllTabsInSelectionModel) {
   EXPECT_EQ(1, browser()->tab_strip_model()->count());
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
                        PendingPackagedTabKeepsWorkspaceCustody) {
   auto* personal = browser()->GetTabStripModel()->GetActiveWebContents();
@@ -517,7 +577,7 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
     EXPECT_TRUE(state->magican_workspace_session_key().is_empty());
   }
 }
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsToNewWindow) {
   // Single Tab Move to New Window.

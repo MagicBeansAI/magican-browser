@@ -27,7 +27,8 @@ class ThreadAskHandler {
       content::WebContents&,
       content::RenderFrameHost*,
       bool,
-      const std::string&)>;
+      const std::string&,
+      bool)>;
 
   ThreadAskHandler(BrowserWindowInterface& browser, Handler handler);
   ~ThreadAskHandler();
@@ -35,7 +36,8 @@ class ThreadAskHandler {
   static bool TryOpen(content::WebContents* contents,
                       content::RenderFrameHost* selection_frame,
                       bool require_selection,
-                      const std::string& draft_prompt = {});
+                      const std::string& draft_prompt = {},
+                      bool report_refusal = false);
 
   DECLARE_USER_DATA(ThreadAskHandler);
 

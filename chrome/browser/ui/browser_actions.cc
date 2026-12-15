@@ -117,6 +117,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_select_file_dialog_controller.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -259,6 +260,7 @@
 #include "ui/actions/actions.h"
 #include "ui/base/accelerators/menu_label_accelerator_util.h"
 #include "ui/base/l10n/l10n_util.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_provider.h"
@@ -269,6 +271,7 @@
 #include "ui/menus/simple_menu_model.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
+#include "url/gurl.h"
 
 #if !BUILDFLAG(IS_CHROMEOS)
 #include "chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.h"
@@ -865,16 +868,36 @@ void BrowserActions::InitializeSidePanelActions() {
   }
 
   if (profile->IsRegularProfile() &&
+      bwi->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
       base::FeatureList::IsEnabled(
           chrome::features::kMagicanNativeAutomation)) {
     const bool floor_owns_chat =
         chrome::MagicanFloorOwnsChat(chrome::GetMagicanUiOrigin());
     root_action_item_->AddChild(
-        SidePanelAction(SidePanelEntryId::kMagican, IDS_MAGICAN_TOOLS_PANEL_TITLE,
-                        IDS_MAGICAN_TOOLS_PANEL_TOOLTIP,
-                        magican::MakeFrameBrandMark(),
-                        kActionSidePanelShowMagican, bwi,
-                        /*is_pinnable=*/!floor_owns_chat)
+        ChromeMenuAction(
+            base::BindRepeating(
+                [](BrowserWindowInterface* window, actions::ActionItem*,
+                   actions::ActionInvocationContext) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+                  if (auto* view =
+                          BrowserView::GetBrowserViewForBrowser(window);
+                      view && view->OpenRunsNotifier()) {
+                    return;
+                  }
+#endif
+                  const GURL ui_origin = chrome::GetMagicanUiOrigin();
+                  if (ui_origin.is_valid() && !ui_origin.has_username() &&
+                      !ui_origin.has_password()) {
+                    chrome::AddSelectedTabWithURL(
+                        window, ui_origin.Resolve("/live-work"),
+                        ui::PAGE_TRANSITION_LINK);
+                  }
+                },
+                bwi),
+            // Keep the stored action ID so an existing pin opens Live work.
+            kActionSidePanelShowMagican, IDS_MAGICAN_LIVE_WORK_TITLE,
+            IDS_MAGICAN_LIVE_WORK_TITLE, magican::MakeFrameBrandMark(),
+            /*is_pinnable=*/!floor_owns_chat)
             .SetVisible(!floor_owns_chat)
             .SetEnabled(!floor_owns_chat)
             .Build());

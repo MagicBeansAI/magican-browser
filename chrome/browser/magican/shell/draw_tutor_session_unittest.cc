@@ -900,5 +900,84 @@ TEST(DrawTutorSessionTest, LessonStepCallbackTracksOverlayLifetime) {
   EXPECT_FALSE(events.back().has_value());
 }
 
+TEST(DrawTutorSessionTest, CoachCardCarriesWhyNameAndExpandedFlag) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  auto step = SampleStep();
+  step.why = "Alerts live under Billing, not Team.";
+  step.target_name = "New alert button";
+  step.why_expanded = true;
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(std::move(step)));
+  const auto shapes = session.TakeDrawShapes();
+  ASSERT_EQ(3u, shapes.size());
+  EXPECT_EQ("Alerts live under Billing, not Team.",
+            *shapes[2].FindString("why"));
+  EXPECT_EQ("New alert button", *shapes[2].FindString("name"));
+  EXPECT_TRUE(*shapes[2].FindBool("why_expanded"));
+  EXPECT_TRUE(session.active_lesson_step()->why_expanded);
+}
+
+TEST(DrawTutorSessionTest, MissingTargetPaintsTopCardWithoutMark) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  auto missing = SampleStep();
+  missing.target_missing = true;
+  missing.element_rect = DrawRect{};
+  missing.cursor_x = 0;
+  missing.cursor_y = 0;
+  missing.target_name = "Save alert";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(missing));
+  const auto shapes = session.TakeDrawShapes();
+  ASSERT_EQ(1u, shapes.size());
+  EXPECT_EQ("coach_card", *shapes[0].FindString("type"));
+  EXPECT_TRUE(*shapes[0].FindBool("missing"));
+  EXPECT_FALSE(shapes[0].contains("anchor"));
+  EXPECT_EQ("Save alert", *shapes[0].FindString("name"));
+  EXPECT_TRUE(session.active_lesson_step()->target_missing);
+
+  // Clearing needs the same ids as any other step.
+  EXPECT_EQ(DrawTutorResult::kRefused,
+            session.ClearLessonStep("run-1", "rev-old"));
+  EXPECT_EQ(DrawTutorResult::kOk, session.ClearLessonStep("run-1", "rev-7"));
+}
+
+TEST(DrawTutorSessionTest, ResolvedNameUpgradesMissingTargetToAnchoredCard) {
+  StubDrawOverlayAcquisition window;
+  DecliningDrawTutorEngine engine;
+  DrawTutorSession session(&window, &engine);
+
+  auto missing = SampleStep();
+  missing.target_missing = true;
+  missing.element_rect = DrawRect{};
+  missing.cursor_x = 0;
+  missing.cursor_y = 0;
+  missing.target_name = "Save alert";
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(missing));
+  ASSERT_TRUE(session.TakeDrawShapes()[0].FindBool("missing").value_or(false));
+
+  // The controller's name-resolution reply re-presents the same step with
+  // a resolved rect: the missing card gives way to the full anchored
+  // presentation.
+  auto resolved = missing;
+  resolved.target_missing = false;
+  resolved.element_rect = DrawRect{100, 80, 200, 40};
+  resolved.cursor_x = 200;
+  resolved.cursor_y = 100;
+  ASSERT_EQ(DrawTutorResult::kOk, session.ShowLessonStep(resolved));
+  ASSERT_FALSE(session.active_lesson_step()->target_missing);
+  const auto shapes = session.TakeDrawShapes();
+  ASSERT_EQ(4u, shapes.size());
+  EXPECT_EQ("clear_lesson_overlay", *shapes[0].FindString("type"));
+  EXPECT_EQ("element_highlight", *shapes[1].FindString("type"));
+  EXPECT_EQ("ghost_cursor", *shapes[2].FindString("type"));
+  EXPECT_EQ("coach_card", *shapes[3].FindString("type"));
+  EXPECT_FALSE(shapes[3].contains("missing"));
+  EXPECT_TRUE(shapes[3].contains("anchor"));
+}
+
 }  // namespace
 }  // namespace magican::shell

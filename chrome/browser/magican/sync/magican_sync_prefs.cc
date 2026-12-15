@@ -56,6 +56,9 @@ syncer::UserSelectableTypeSet SelectedMagicanSyncTypes(
   if (prefs.GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
     types.Put(syncer::UserSelectableType::kPasswords);
   }
+  if (prefs.GetBoolean(syncer::prefs::kMagicanSyncExtensions)) {
+    types.Put(syncer::UserSelectableType::kExtensions);
+  }
   return types;
 }
 

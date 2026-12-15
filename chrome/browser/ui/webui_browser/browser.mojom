@@ -8,6 +8,7 @@ import "components/browser_apis/tab_strip/tab_strip_api_types.mojom";
 import "mojo/public/mojom/base/unguessable_token.mojom";
 import "mojo/public/mojom/base/values.mojom";
 import "url/mojom/url.mojom";
+import "ui/gfx/geometry/mojom/geometry.mojom";
 
 // Used by the WebUI page to bootstrap communication to/from the browser
 // process.
@@ -39,7 +40,10 @@ interface Page {
   // Shows the side panel UI. The side panel contents is hosted by a guest
   // contents.
   ShowSidePanel(mojo_base.mojom.UnguessableToken guest_contents_id,
-                string title);
+                string title,
+                gfx.mojom.Rect? source_bounds,
+                int32 target_width,
+                int32 duration_ms);
 
   // Closes the side panel, destroys the webview.
   CloseSidePanel();

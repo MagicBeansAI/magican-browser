@@ -93,6 +93,7 @@ class StartupSession {
   void SetOfflineGrantsForTesting(bool enabled);
   bool offline_grants_enabled() const;
   bool TryStartExchange(uintptr_t profile_key);
+  bool TryStartWorkspaceParentExchange(uintptr_t profile_key);
   void FinishExchange(uintptr_t profile_key);
   // Clears the in-flight bit only when `attempt_id` is still current.
   void FinishExchangeAttempt(uintptr_t profile_key, uint64_t attempt_id);
@@ -108,7 +109,8 @@ class StartupSession {
       std::optional<int> status,
       std::string body,
       std::optional<std::array<uint8_t, 32>> bearer_tag,
-      base::Time now);
+      base::Time now,
+      const std::optional<Scope>& required_scope = std::nullopt);
 
   struct ExchangeTicket {
     bool started = false;
@@ -163,6 +165,10 @@ class StartupSession {
   // The live grant's scope. Missing, unreadable, invalid, or a restored
   // record with no current grant is nullopt. This does not load a key.
   std::optional<Scope> VerifiedScope(uintptr_t profile_key) const;
+  // Native-only proof for a worker that must read the same login before
+  // asking the engine for an independent Workspace session.
+  std::optional<std::array<uint8_t, 32>> VerifiedSessionBearerTag(
+      uintptr_t profile_key) const;
   // Checks a native credential against the live grant without exposing the
   // grant's bearer tag or accepting the tag of an unfinished exchange.
   bool MatchesSessionBearerTag(uintptr_t profile_key,
@@ -341,6 +347,9 @@ class StartupSession {
     uint64_t attempt_id = 0;
     bool probe_armed = false;
     bool pending_retire = false;
+    // A restored window cannot silently undo a local retirement in this
+    // browser process after the pending retirement POST settles.
+    bool workspace_parent_exchange_fenced = false;
     bool retire_in_flight = false;
     uint64_t retire_post_id = 0;
     std::string retire_process_nonce;

@@ -207,7 +207,7 @@ base::DictValue ImportPlan::ToValue() const {
   value.Set("imports_passwords", passwords);
   // C1 ruling on M10: imported passwords stay on this Mac until Magican
   // profile sync with passwords (F3/F6) lands; then this reports it.
-  value.Set("passwords_sync_enabled", false);
+  value.Set("passwords_sync_enabled", passwords_sync_enabled);
   return value;
 }
 

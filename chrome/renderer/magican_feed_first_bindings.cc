@@ -53,7 +53,10 @@ bool AllowDevOrigin() {
 
 // Leave an extensible host for SettingsBindings to finish and freeze.
 bool SettingsOwnsHost(const GURL& url) {
-#if !BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_LINUX)
+  return chrome::IsPackagedMagicanUiUrl(url) ||
+         chrome::IsMagicanDropBridgeUrl(url);
+#elif !BUILDFLAG(IS_MAC)
   return chrome::IsMagicanDropBridgeUrl(url);
 #else
   const auto path = url.path();
@@ -339,6 +342,12 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   v8::Local<v8::Function> focus_composer_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusComposerBar, weak));
+  v8::Local<v8::Function> open_floor_draft = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::OpenFloorDraft, weak));
+  v8::Local<v8::Function> open_floor_link_draft = NativeFunction(
+      isolate, context,
+      base::BindRepeating(&FeedFirstBindings::OpenFloorLinkDraft, weak));
   v8::Local<v8::Function> focus_run_bar = NativeFunction(
       isolate, context,
       base::BindRepeating(&FeedFirstBindings::FocusRunBar, weak));
@@ -383,6 +392,7 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
       base::BindRepeating(&FeedFirstBindings::QueueFinish, weak));
   if (read.IsEmpty() || allows.IsEmpty() || claim.IsEmpty() ||
       focus_address_bar.IsEmpty() || focus_composer_bar.IsEmpty() ||
+      open_floor_draft.IsEmpty() || open_floor_link_draft.IsEmpty() ||
       focus_run_bar.IsEmpty() || browse_welcome_tab.IsEmpty() ||
       return_to_welcome_stage.IsEmpty() || retry.IsEmpty() ||
       sign_out.IsEmpty() || retire_for_workspace.IsEmpty() ||
@@ -407,9 +417,25 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
   // AU1.shell.F7: every packaged page may ask its window's floor bar to take
   // focus ("Start in the bar"). The Mac /vibe studio binding below replaces
   // this on that one page with its draft-aware studio focus.
+  // The draft-bearing /chat link hands its words to the same floor
+  // (openFloorDraft); the browser admits the same pages as focusBar. It is
+  // published only where the draft lease can be granted (Mac): on Linux the
+  // live authority always refuses a page source, so the method is absent and
+  // the page keeps the words.
   if (!SetProperty(context, host_object, "focusBar", focus_composer_bar) ||
       !SetProperty(context, host_object, "focusRunBar", focus_run_bar)) {
     return false;
+  }
+  if constexpr (chrome::MagicanFloorDraftAdvertised()) {
+    if (!SetProperty(context, host_object, "openFloorDraft", open_floor_draft)) {
+      return false;
+    }
+  }
+  if constexpr (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)) {
+    if (!SetProperty(context, host_object, "openFloorLinkDraft",
+                     open_floor_link_draft)) {
+      return false;
+    }
   }
 #if BUILDFLAG(IS_MAC)
   const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
@@ -737,6 +763,52 @@ void FeedFirstBindings::FocusComposerBar(gin::Arguments* arguments) {
     return;
   }
   remote_->FocusComposerBar(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                     weak_factory_.GetWeakPtr(),
+                     v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+      false));
+}
+
+void FeedFirstBindings::OpenFloorDraft(gin::Arguments* arguments) {
+  v8::Isolate* isolate = arguments->isolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  // AU1.shell.F7: exactly one string, the person's words. No mode, session,
+  // destination or send flag is read or forwarded. The browser rechecks the
+  // text, the page, the window and the gesture.
+  std::string text;
+  if (!remote_.is_bound() || !remote_.is_connected() ||
+      arguments->Length() != 1 || !arguments->GetNext(&text) ||
+      !chrome::IsMagicanFloorDraftText(text)) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->OpenFloorDraft(
+      text, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                base::BindOnce(&FeedFirstBindings::ResolveBoolean,
+                               weak_factory_.GetWeakPtr(),
+                               v8::Global<v8::Promise::Resolver>(isolate,
+                                                                 resolver)),
+                false));
+}
+
+void FeedFirstBindings::OpenFloorLinkDraft(gin::Arguments* arguments) {
+  auto* isolate = arguments->isolate();
+  const auto context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  if (!v8::Promise::Resolver::New(context).ToLocal(&resolver)) {
+    return;
+  }
+  arguments->Return(resolver->GetPromise());
+  if (!remote_.is_bound() || !remote_.is_connected() || arguments->Length()) {
+    (void)resolver->Resolve(context, v8::Boolean::New(isolate, false));
+    return;
+  }
+  remote_->OpenFloorLinkDraft(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&FeedFirstBindings::ResolveBoolean,
                      weak_factory_.GetWeakPtr(),
                      v8::Global<v8::Promise::Resolver>(isolate, resolver)),

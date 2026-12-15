@@ -38,6 +38,7 @@
 #include "chrome/browser/profiles/profiles_state.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/profiles/magican_peer_signin.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_menu.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "chrome/common/magican_features.h"
@@ -176,6 +177,11 @@ void ProfileMenuCoordinator::Show(
               }
               add_page(u"You · settings", SettingsSection::kYou);
               add_page(u"Devices & sync", SettingsSection::kDevices);
+              if (magican::CanShowPeerSignInInvitations(*browser)) {
+                add_button(u"Paired sign-in invitations",
+                           base::BindRepeating(
+                               &magican::ShowPeerSignInInvitations, window));
+              }
               if (roster) {
                 add_page(u"Circle · people and installs",
                          SettingsSection::kCircle);
@@ -350,7 +356,19 @@ void ProfileMenuCoordinator::ShowPackagedWorkspaceMenu(
   bubble_tracker_.SetView(web_view);
   bubble_tracker_.SetIsDeletingCallback(
       base::DoNothingWithBoundArgs(std::move(keep_anchor)));
-  bubble->SetContentsView(std::move(view));
+  if (magican::CanShowPeerSignInInvitations(*GetBrowser())) {
+    auto container = std::make_unique<views::View>();
+    container->SetLayoutManager(std::make_unique<views::BoxLayout>(
+        views::BoxLayout::Orientation::kVertical));
+    container->AddChildView(std::make_unique<views::LabelButton>(
+        base::BindRepeating(&magican::ShowPeerSignInInvitations,
+                            GetBrowser()->GetWeakPtr()),
+        u"Paired sign-in invitations"));
+    container->AddChildView(std::move(view));
+    bubble->SetContentsView(std::move(container));
+  } else {
+    bubble->SetContentsView(std::move(view));
+  }
   bubble->SetInitiallyFocusedView(web_view);
   workspace_delegate_ = std::move(bubble);
   auto* browser_view = BrowserView::GetBrowserViewForBrowser(GetBrowser());

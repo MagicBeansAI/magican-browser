@@ -5,9 +5,12 @@
 #ifndef CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
 #define CHROME_COMMON_MAGICAN_FEED_FIRST_URL_H_
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
+#include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "url/gurl.h"
@@ -154,6 +157,54 @@ inline bool IsMagicanFloorFocusPath(const GURL& url) {
     return !team.empty() && team.find('/') == std::string_view::npos;
   }
   return false;
+}
+
+// AU1.shell.F7 (openFloorDraft): the most a packaged floor-focus page may
+// hand to its window's floor Composer as a draft. Same bound as the Feed's
+// feedOpenDraft.
+inline constexpr size_t kMaxMagicanFloorDraftBytes = 8 * 1024;
+
+// The person's words only: nonempty, within the bound, valid UTF-8, no NUL,
+// and not only whitespace. No mode, destination, session or send flag rides
+// along; the floor fills its draft and the person presses Send.
+inline bool IsMagicanFloorDraftText(std::string_view text) {
+  return !text.empty() && text.size() <= kMaxMagicanFloorDraftBytes &&
+         text.find('\0') == std::string_view::npos &&
+         base::IsStringUTF8(text) &&
+         !base::TrimWhitespace(base::UTF8ToUTF16(text), base::TRIM_ALL)
+              .empty();
+}
+
+// The platforms the floor draft decision is made for. Tests name each one,
+// so a Mac-only test binary still checks the Linux answer.
+enum class MagicanFloorPlatform { kMac, kLinux, kOther };
+
+inline constexpr MagicanFloorPlatform kCurrentMagicanFloorPlatform =
+#if BUILDFLAG(IS_MAC)
+    MagicanFloorPlatform::kMac;
+#elif BUILDFLAG(IS_LINUX)
+    MagicanFloorPlatform::kLinux;
+#else
+    MagicanFloorPlatform::kOther;
+#endif
+
+// Whether the window's live Feed-draft lease (the composer's
+// LiveFeedAuthority) can be granted to a page-sourced request, one with no
+// browser-chrome capture behind it. Mac grants the window's own authority.
+// Linux admits its verified profile grant only to native browser-chrome
+// callers, so a page source is always refused there. Other platforms have no
+// floor.
+inline constexpr bool MagicanFloorLeaseAdmitsPageSource(
+    MagicanFloorPlatform platform) {
+  return platform == MagicanFloorPlatform::kMac;
+}
+
+// openFloorDraft is advertised (the renderer binding, the feed-first
+// admission and the composer resolver) only where its lease can be granted.
+// Elsewhere the method is absent and the page keeps the words.
+inline constexpr bool MagicanFloorDraftAdvertised(
+    MagicanFloorPlatform platform = kCurrentMagicanFloorPlatform) {
+  return MagicanFloorLeaseAdmitsPageSource(platform);
 }
 
 }  // namespace chrome

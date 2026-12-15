@@ -17,6 +17,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "base/mac/mac_util.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/ui/views/frame/glass_frame_service.h"
 #include "chrome/test/base/interactive_test_utils.h"
@@ -126,6 +127,32 @@ constexpr char kConnectComposer[] = R"JS(
     return true;
   })()
 )JS";
+
+IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest,
+                       FloorLinkLandingIsOneUseAndRejectsHistoryEdits) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<DockContractDocument>());
+  auto* tab = browser()->tab_strip_model()->GetActiveWebContents();
+  const GURL origin(chrome::kPackagedMagicanUiOrigin);
+  const GURL original = origin.Resolve("/chat?q=original");
+  ASSERT_TRUE(content::NavigateToURL(tab, original));
+  EXPECT_EQ(original,
+            startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+
+  const GURL pending = origin.Resolve("/chat?q=pending");
+  ASSERT_TRUE(content::NavigateToURL(tab, pending));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.replaceState(null, '', '?q=edited');"));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.replaceState(null, '', '?q=pending');"));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+
+  ASSERT_TRUE(content::NavigateToURL(tab, origin.Resolve("/chat")));
+  ASSERT_TRUE(
+      content::ExecJs(tab, "history.pushState(null, '', '?q=fabricated');"));
+  EXPECT_FALSE(startup::TakeFloorLinkLanding(*tab->GetPrimaryMainFrame()));
+}
 
 IN_PROC_BROWSER_TEST_F(ComposerBarBrowserTest, DockWaitsForTheOwnedDocument) {
   content::URLDataSource::Add(browser()->GetProfile(),
@@ -256,7 +283,7 @@ class RetiredHostLayoutBrowserTest : public InProcessBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(RetiredHostLayoutBrowserTest,
-                       RetiredHostRestoresLoomAndComposerPageAxis) {
+                       RetiredHostCannotReserveLoomOrComposerWidth) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* profile = browser()->GetProfile();
@@ -294,8 +321,7 @@ IN_PROC_BROWSER_TEST_F(RetiredHostLayoutBrowserTest,
   auto* registry = SidePanelRegistry::From(browser()->GetActiveTabInterface());
   ASSERT_TRUE(registry);
   constexpr int kPanelWidth = 360;
-  // Register stand-ins so the test can exercise a retired selection without
-  // relaunching the production host. Both entries have the same saved width.
+  // Simulate a stale cached entry with the same saved width as Bookmarks.
   {
     ScopedDictPrefUpdate widths(prefs, prefs::kSidePanelIdToWidth);
     for (auto id : {SidePanelEntryId::kBookmarks, SidePanelEntryId::kMagican}) {
@@ -348,28 +374,24 @@ IN_PROC_BROWSER_TEST_F(RetiredHostLayoutBrowserTest,
   EXPECT_EQ(booked_page.CenterPoint().x(), composer_axis());
 
   panel->Show(SidePanelEntryId::kMagican);
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return panel->GetCurrentEntryId() == SidePanelEntryId::kMagican &&
-           panel_view->bounds().IsEmpty();
-  }));
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican),
+                SidePanelOpenTrigger::kToolbarButton);
   RunScheduledLayouts();
-  EXPECT_TRUE(panel_view->GetVisible());
-  EXPECT_TRUE(panel_view->DropsRetiredMagicanHostColumn());
-  EXPECT_FALSE(panel_view->IsRightAligned());
-  EXPECT_EQ(kPanelWidth, panel_view->GetPreferredSize().width());
+  EXPECT_EQ(SidePanelEntryId::kBookmarks, panel->GetCurrentEntryId());
+  EXPECT_EQ(booked_page, page_bounds());
+  EXPECT_EQ(booked_page.CenterPoint().x(), composer_axis());
+
+  panel->Close();
+  ASSERT_TRUE(base::test::RunUntil([&] { return !panel_view->GetVisible(); }));
+  panel->Show(SidePanelEntryId::kMagican);
+  panel->Toggle(SidePanelEntryKey(SidePanelEntryId::kMagican),
+                SidePanelOpenTrigger::kToolbarButton);
+  RunScheduledLayouts();
+  EXPECT_FALSE(panel->IsSidePanelShowing());
   EXPECT_EQ(full_loom_width, loom->width());
   EXPECT_EQ(full_page, page_bounds());
   EXPECT_EQ(full_page.CenterPoint().x(), composer_axis());
   EXPECT_EQ(full_minimum, view->GetWidget()->GetMinimumSize());
-
-  panel->Show(SidePanelEntryId::kBookmarks);
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return panel->GetCurrentEntryId() == SidePanelEntryId::kBookmarks &&
-           !panel_view->bounds().IsEmpty();
-  }));
-  RunScheduledLayouts();
-  EXPECT_EQ(booked_page, page_bounds());
-  EXPECT_EQ(booked_page.CenterPoint().x(), composer_axis());
 }
 
 class LeftLoomBrowserTest : public InProcessBrowserTest {
@@ -421,16 +443,14 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
         expanded ? "true" : "false")));
   }
 
-  void ShowRightThread() {
+  void ShowRightBookmarks() {
     browser()->GetProfile()->GetPrefs()->SetBoolean(
         prefs::kSidePanelHorizontalAlignment, true);
     auto* panel = SidePanelUI::From(browser());
     ASSERT_TRUE(panel);
-    panel->Show(SidePanelEntryId::kMagican);
+    panel->Show(SidePanelEntryId::kBookmarks);
     ASSERT_TRUE(base::test::RunUntil([&] {
-      auto* coordinator = MagicanSidePanelCoordinator::From(browser());
-      return coordinator && chrome::IsPackagedMagicanUiUrl(
-                                coordinator->CommittedPanelUrlForTesting());
+      return panel->GetCurrentEntryId() == SidePanelEntryId::kBookmarks;
     }));
     browser_view()->side_panel()->SetPanelWidth(360);
     browser_view()->side_panel()->InvalidateLayout();
@@ -440,7 +460,7 @@ class LeftLoomBrowserTest : public InProcessBrowserTest {
     ASSERT_FALSE(browser_view()->side_panel()->bounds().IsEmpty());
   }
 
-  auto PageAndThreadBounds() {
+  auto PageAndBookmarksBounds() {
     return std::pair(browser_view()->GetContentsView()->GetBoundsInScreen(),
                      browser_view()->side_panel()->GetBoundsInScreen());
   }
@@ -1457,7 +1477,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, OffTheRecordWindowHasNoLoomHost) {
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       BothPeeksPreservePageAndThreadAndRestoreFocus) {
+                       BothPeeksPreservePageAndBookmarksAndRestoreFocus) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
@@ -1466,7 +1486,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       tabs::VerticalTabStripStateController::From(browser());
   ASSERT_TRUE(tabs_controller);
   tabs_controller->SetVerticalTabsEnabled(true);
-  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  ASSERT_NO_FATAL_FAILURE(ShowRightBookmarks());
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   tabs_controller->RequestCollapse(true);
   auto* tabs_view = view->vertical_tab_strip_region_view_for_testing();
@@ -1480,7 +1500,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   auto* focus_manager = view->GetFocusManager();
   auto* trigger_focus = focus_manager->GetFocusedView();
   ASSERT_TRUE(trigger_focus);
-  const auto before = PageAndThreadBounds();
+  const auto before = PageAndBookmarksBounds();
   const ui::Accelerator escape(ui::VKEY_ESCAPE, ui::EF_NONE);
   ShadowFrameView* shadow = nullptr;
   for (views::View* child : loom()->children()) {
@@ -1497,7 +1517,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return loom()->width() > LeftLoomCoordinator::kFoldedWidth; }));
   EXPECT_TRUE(shadow->layer());
-  EXPECT_EQ(before, PageAndThreadBounds());
+  EXPECT_EQ(before, PageAndBookmarksBounds());
   {
     // Requesting a Tabs peek while Loom owns the preview cannot start one.
     auto blocked_peek =
@@ -1511,7 +1531,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
   EXPECT_FALSE(shadow->layer());
-  EXPECT_EQ(before, PageAndThreadBounds());
+  EXPECT_EQ(before, PageAndBookmarksBounds());
   EXPECT_EQ(trigger_focus, focus_manager->GetFocusedView());
 
   auto tabs_peek =
@@ -1522,7 +1542,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }));
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return tabs_view->shadow_frame()->layer() != nullptr; }));
-  EXPECT_EQ(before, PageAndThreadBounds());
+  EXPECT_EQ(before, PageAndBookmarksBounds());
   auto* tab_focus = tabs_view->GetDefaultFocusableChild();
   ASSERT_TRUE(tab_focus);
   tab_focus->RequestFocus();
@@ -1534,7 +1554,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }));
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return tabs_view->shadow_frame()->layer() == nullptr; }));
-  EXPECT_EQ(before, PageAndThreadBounds());
+  EXPECT_EQ(before, PageAndBookmarksBounds());
   EXPECT_EQ(trigger_focus, focus_manager->GetFocusedView());
 }
 
@@ -1584,7 +1604,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
   view->GetWidget()->SetBounds(gfx::Rect(10, 10, 1440, 850));
-  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  ASSERT_NO_FATAL_FAILURE(ShowRightBookmarks());
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
 
   DoorsHost::Show(browser());
@@ -1600,10 +1620,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
            loom()->Contains(view->GetFocusManager()->GetFocusedView());
   }));
   EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
-            SidePanelEntryId::kMagican);
-  EXPECT_NE("/loom", MagicanSidePanelCoordinator::From(browser())
-                         ->CommittedPanelUrlForTesting()
-                         .path());
+            SidePanelEntryId::kBookmarks);
 
   auto* manager = view->GetFocusManager();
   EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
@@ -1623,15 +1640,12 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   auto* view = browser_view();
   view->GetWidget()->SetBounds(gfx::Rect(10, 10, 960, 850));
-  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  ASSERT_NO_FATAL_FAILURE(ShowRightBookmarks());
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_LT(view->width() - view->side_panel()->GetPreferredSize().width(),
             LeftLoomCoordinator::kPreferredPageWidth +
                 LeftLoomCoordinator::kMinOpenWidth);
-  auto* panel = MagicanSidePanelCoordinator::From(browser());
-  ASSERT_TRUE(panel);
-  const GURL panel_url = panel->CommittedPanelUrlForTesting();
-  const auto bounds = PageAndThreadBounds();
+  const auto bounds = PageAndBookmarksBounds();
 
   DoorsHost::Show(browser());
   auto* doors = DoorsHost::GetForTesting(browser());
@@ -1649,7 +1663,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return loom()->width() > LeftLoomCoordinator::kFoldedWidth &&
            loom()->Contains(focus_manager->GetFocusedView());
   }));
-  EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_EQ(PageAndBookmarksBounds(), bounds);
   EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return loom()->width() == LeftLoomCoordinator::kFoldedWidth; }));
@@ -1663,8 +1677,9 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
            loom()->Contains(focus_manager->GetFocusedView());
   }));
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
-  EXPECT_EQ(panel->CommittedPanelUrlForTesting(), panel_url);
-  EXPECT_EQ(PageAndThreadBounds(), bounds);
+  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
+            SidePanelEntryId::kBookmarks);
+  EXPECT_EQ(PageAndBookmarksBounds(), bounds);
   EXPECT_TRUE(focus_manager->ProcessAccelerator(escape));
   EXPECT_EQ(focus_manager->GetFocusedView(), original_focus);
 }
@@ -1714,20 +1729,20 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(tabs_controller);
   tabs_controller->SetVerticalTabsEnabled(true);
   tabs_controller->RequestCollapse(true);
-  ASSERT_NO_FATAL_FAILURE(ShowRightThread());
+  ASSERT_NO_FATAL_FAILURE(ShowRightBookmarks());
   view->side_panel()->SetPanelWidth(720);
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(
       base::test::RunUntil([&] { return !doors_button->GetVisible(); }));
 
-  // The large Thread panel leaves room for the folded rail at the wide size
+  // The large Bookmarks panel leaves room for the folded rail at the wide size
   // but can consume the rail budget alongside the tabs when the window narrows.
   widget->SetBounds(gfx::Rect(10, 10, 850, 850));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return !view->IsLeftLoomRailReserved() && !doors_button->GetVisible();
   }));
   auto* focus_manager = view->GetFocusManager();
-  const auto narrow_bounds = PageAndThreadBounds();
+  const auto narrow_bounds = PageAndBookmarksBounds();
   EXPECT_TRUE(focus_manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
   ASSERT_TRUE(base::test::RunUntil([&] {
     return loom()->GetVisible() &&
@@ -1735,7 +1750,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   }));
   EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
   EXPECT_FALSE(view->IsLeftLoomRailReserved());
-  EXPECT_EQ(narrow_bounds, PageAndThreadBounds());
+  EXPECT_EQ(narrow_bounds, PageAndBookmarksBounds());
   EXPECT_TRUE(focus_manager->ProcessAccelerator(
       ui::Accelerator(ui::VKEY_ESCAPE, ui::EF_NONE)));
   ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
@@ -1751,22 +1766,17 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
     return !view->IsLeftLoomRailReserved() && doors_button->GetVisible();
   }));
 
-  // A live non-Loom panel keeps custody: the old popup is the fallback rather
-  // than navigating that panel and retiring its pending Thread work.
-  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
-  ASSERT_TRUE(coordinator);
-  const GURL panel_before = coordinator->CommittedPanelUrlForTesting();
+  // The Home popover leaves the open Chromium tools panel alone.
   views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
   auto* doors = DoorsHost::GetForTesting(browser());
   ASSERT_TRUE(doors);
-  EXPECT_EQ(coordinator->CommittedPanelUrlForTesting(), panel_before);
+  EXPECT_EQ(SidePanelUI::From(browser())->GetCurrentEntryId(),
+            SidePanelEntryId::kBookmarks);
   doors->CloseForTesting();
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !DoorsHost::GetForTesting(browser()); }));
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ToolbarOpensLoomPanelWithoutExistingPanel) {
+                       ToolbarOpensHomeWithoutExistingPanel) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
@@ -1776,19 +1786,13 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(doors_button);
   ASSERT_TRUE(doors_button->GetVisible());
 
-  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
-  ASSERT_TRUE(coordinator);
   views::test::ButtonTestApi(doors_button).NotifyDefaultMouseClick();
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
-  }));
-  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
-      coordinator->CommittedPanelUrlForTesting()));
-  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+  ASSERT_TRUE(DoorsHost::GetForTesting(browser()));
+  EXPECT_FALSE(SidePanelUI::From(browser())->IsSidePanelShowing());
 }
 
 IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
-                       ShortcutTogglesLoomPanelWithoutLeftLoom) {
+                       ShortcutOpensLoomTabWithoutLeftLoom) {
   auto* view = browser_view();
   ASSERT_NO_FATAL_FAILURE(SetUpFoldedLoom());
   ASSERT_TRUE(content::ExecJs(loom()->web_contents(),
@@ -1796,24 +1800,15 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest,
   ASSERT_TRUE(base::test::RunUntil([&] { return !loom()->GetVisible(); }));
 
   view->SetFocusToLocationBar(/*is_user_initiated=*/true);
-  auto* manager = view->GetFocusManager();
-  auto* origin_focus = manager->GetFocusedView();
-  ASSERT_TRUE(origin_focus);
-  auto* coordinator = MagicanSidePanelCoordinator::From(browser());
-  ASSERT_TRUE(coordinator);
-  EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  ASSERT_TRUE(base::test::RunUntil([&] {
-    return coordinator->CommittedPanelUrlForTesting().path() == "/loom";
-  }));
-  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(
-      coordinator->CommittedPanelUrlForTesting()));
-  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
-
-  EXPECT_TRUE(manager->ProcessAccelerator(DoorsHost::LoomShortcut()));
-  ASSERT_TRUE(base::test::RunUntil(
-      [&] { return !SidePanelUI::From(browser())->IsSidePanelShowing(); }));
-  EXPECT_EQ(origin_focus, manager->GetFocusedView());
-  EXPECT_FALSE(DoorsHost::GetForTesting(browser()));
+  ui_test_utils::TabAddedWaiter fallback(browser());
+  EXPECT_TRUE(
+      view->GetFocusManager()->ProcessAccelerator(DoorsHost::LoomShortcut()));
+  auto* tab = fallback.Wait();
+  ASSERT_TRUE(tab);
+  ASSERT_TRUE(content::WaitForLoadStop(tab));
+  EXPECT_TRUE(chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL()));
+  EXPECT_EQ("/loom", tab->GetLastCommittedURL().path());
+  EXPECT_FALSE(SidePanelUI::From(browser())->IsSidePanelShowing());
 }
 
 class DoorsFallbackWithoutCoordinatorBrowserTest : public InProcessBrowserTest {

@@ -20,10 +20,20 @@ class CommandLine;
 namespace magican::welcome {
 
 void RegisterWelcomePrefs(PrefRegistrySimple& registry);
-// Record a version baseline and retain a later upgrade until acknowledged.
-void PrepareBrandUpdate(PrefService& prefs, std::string_view version);
+void RegisterWelcomeLocalStatePrefs(PrefRegistrySimple& registry);
+// Record a version/build baseline and retain a later update until acknowledged.
+void PrepareBrandUpdate(PrefService& prefs,
+                        std::string_view version,
+                        std::string_view build_id);
+void PrepareBrandUpdate(PrefService& prefs,
+                        PrefService& local_state,
+                        std::string_view version,
+                        std::string_view build_id);
 bool HasPendingBrandUpdate(const PrefService& prefs);
 void CompleteBrandUpdate(PrefService& prefs);
+// Admits the launch reveal once in this browser process. The latch resets on
+// the next app launch; packaged Welcome surfaces call this before playing it.
+bool ClaimBrandLaunchReveal();
 bool AllowsWelcomeOnStartup(const base::CommandLine& command_line);
 bool HasPendingWelcomeImportRelaunch(const PrefService& prefs);
 void SetPendingWelcomeImportRelaunch(PrefService& prefs, bool pending);

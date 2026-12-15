@@ -129,6 +129,7 @@ chromium-metrics-reviews@google.com.
   <int value="67" label="Magican Ask unavailable"/>
   <int value="68" label="Magican fresh workspace sign-ins"/>
   <int value="69" label="Magican workspace command search unavailable"/>
+  <int value="70" label="Magican Ask retry"/>
 </enum>
 
 <!-- LINT.ThenChange(/chrome/browser/ui/toasts/api/toast_id.h:ToastId) -->

@@ -27,6 +27,9 @@
 #include "chrome/browser/sync/glue/sync_start_util.h"
 #include "chrome/common/extensions/extension_constants.h"
 #include "chrome/common/extensions/sync_helper.h"
+#include "components/crx_file/id_util.h"
+#include "components/prefs/pref_service.h"
+#include "components/sync/base/pref_names.h"
 #include "components/sync/model/sync_change.h"
 #include "components/sync/model/sync_data.h"
 #include "components/sync/protocol/entity_data.h"
@@ -81,6 +84,13 @@ syncer::SyncData MagicanCatalogData(const extensions::ExtensionId& id) {
   entry->set_version("0");
   entry->set_enabled(true);
   return syncer::SyncData::CreateLocalData(id, id, specifics);
+}
+
+bool IsMagicanCatalogStoreExtension(const Extension& extension) {
+  return extension.is_extension() && extension.from_webstore() &&
+         extension.location() ==
+             extensions::mojom::ManifestLocation::kInternal &&
+         extensions::ManifestURL::UpdatesFromGallery(&extension);
 }
 
 // Returns true if the sync type of |extension| matches |type|.
@@ -258,7 +268,9 @@ ExtensionSyncService::MergeDataAndStartSyncing(
   ApplySyncDataList(sync_data_list);
 
   if (magican_list_only_sync_) {
-    // Keep local account state and upload behavior out of the receiver.
+    if (type == syncer::EXTENSIONS) {
+      return ReconcileMagicanCatalog();
+    }
     return std::nullopt;
   }
 
@@ -284,8 +296,72 @@ ExtensionSyncService::MergeDataAndStartSyncing(
   return std::nullopt;
 }
 
+std::optional<syncer::ModelError> ExtensionSyncService::ReconcileMagicanCatalog(
+    const extensions::ExtensionId* uninstalling) {
+  auto* prefs = profile_->GetPrefs();
+  auto* registry = ExtensionRegistry::Get(profile_);
+  if (!registry || !extension_sync_bundle_.IsSyncing() ||
+      !prefs->GetBoolean(syncer::prefs::kMagicanSyncExtensions)) {
+    return std::nullopt;
+  }
+
+  // Remember local membership, not remote membership. A remote deletion
+  // therefore stays deleted on reconnect even if this Mac keeps its install.
+  base::flat_set<extensions::ExtensionId> previous;
+  for (const auto& id :
+       prefs->GetList(syncer::prefs::kMagicanExtensionCatalogInventory)) {
+    if (id.is_string() && crx_file::id_util::IdIsValid(id.GetString())) {
+      previous.insert(id.GetString());
+    }
+  }
+
+  base::ListValue inventory;
+  std::map<extensions::ExtensionId, syncer::SyncData> added;
+  const auto installed = registry->GenerateInstalledExtensionsSet();
+  for (const auto& extension : installed) {
+    const auto& id = extension->id();
+    if ((uninstalling && id == *uninstalling) ||
+        !IsMagicanCatalogStoreExtension(*extension) ||
+        !ShouldReceiveSyncData(*extension)) {
+      continue;
+    }
+    inventory.Append(id);
+    if (!previous.erase(id)) {
+      added.emplace(id, MagicanCatalogData(id));
+    }
+  }
+  std::map<extensions::ExtensionId, syncer::SyncData> removed;
+  for (const auto& id : previous) {
+    removed.emplace(id, MagicanCatalogData(id));
+  }
+  if (auto error =
+          extension_sync_bundle_.ReconcileMagicanCatalog(added, removed)) {
+    return error;
+  }
+  prefs->SetList(syncer::prefs::kMagicanExtensionCatalogInventory,
+                 std::move(inventory));
+  return std::nullopt;
+}
+
 void ExtensionSyncService::StopSyncing(syncer::DataType type) {
   GetSyncBundle(type)->Reset();
+}
+
+std::optional<std::vector<ExtensionSyncService::MagicanCatalogEntry>>
+ExtensionSyncService::ReadMagicanCatalog() const {
+  if (!magican_list_only_sync_ || !extension_sync_bundle_.IsSyncing()) {
+    return std::nullopt;
+  }
+  auto* registry = ExtensionRegistry::Get(profile_);
+  if (!registry) {
+    return std::nullopt;
+  }
+  std::vector<MagicanCatalogEntry> items;
+  for (const auto& entry : extension_sync_bundle_.GetSyncedExtensionData()) {
+    items.push_back({entry.id(),
+                     registry->GetInstalledExtension(entry.id()) != nullptr});
+  }
+  return items;
 }
 
 syncer::SyncDataList ExtensionSyncService::GetAllSyncDataForTesting(
@@ -846,18 +922,8 @@ void ExtensionSyncService::OnExtensionInstalled(
   }
 
   if (magican_list_only_sync_) {
-    // Only a new, local Web Store install publishes a catalog entry. In
-    // particular, local changes to the enabled state or permissions never
-    // reach this producer.
-    if (!is_update && extension_sync_bundle_.IsSyncing() &&
-        extension->is_extension() && extension->from_webstore() &&
-        extension->location() ==
-            extensions::mojom::ManifestLocation::kInternal &&
-        extensions::ManifestURL::UpdatesFromGallery(extension) &&
-        ShouldReceiveSyncData(*extension) &&
-        !extension_sync_bundle_.HasSyncedExtension(extension->id())) {
-      extension_sync_bundle_.PushSyncAddOrUpdate(
-          extension->id(), MagicanCatalogData(extension->id()));
+    if (!is_update && IsMagicanCatalogStoreExtension(*extension)) {
+      ReconcileMagicanCatalog();
     }
     return;
   }
@@ -880,6 +946,15 @@ void ExtensionSyncService::OnExtensionUninstalled(
     const Extension* extension,
     extensions::UninstallReason reason) {
   CHECK_EQ(profile_, browser_context, base::NotFatalUntil::M161);
+  if (magican_list_only_sync_) {
+    if (reason != extensions::UNINSTALL_REASON_REINSTALL &&
+        reason != extensions::UNINSTALL_REASON_INTERNAL_MANAGEMENT &&
+        IsMagicanCatalogStoreExtension(*extension)) {
+      const auto& id = extension->id();
+      ReconcileMagicanCatalog(&id);
+    }
+    return;
+  }
   // Don't bother syncing if the extension will be re-installed momentarily.
   // Don't sync extension removals enforced by policy.
   if (reason == extensions::UNINSTALL_REASON_REINSTALL ||

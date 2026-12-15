@@ -127,12 +127,11 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
       const std::string& user_title,
       const std::map<std::string, std::string>& extra_data);
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   static sessions::LiveTabContext* ResolveWorkspaceTabRestore(
       Profile* profile,
       sessions::LiveTabContext* candidate,
-      const sessions::tab_restore::Tab& tab,
-      const sessions::tab_restore::Tab* companion);
+      const std::vector<const sessions::tab_restore::Tab*>& tabs);
 #endif
 
   // see browser::FindBrowserForWebContents
@@ -151,9 +150,13 @@ class BrowserLiveTabContext : public sessions::LiveTabContext {
       Profile* profile);
 
  private:
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   std::optional<tab_groups::TabGroupId> GetLocalRestoredGroup(
       const sessions::tab_restore::Tab& tab) const;
+  tab_groups::TabGroupId LocalWorkspaceRestoreGroup(
+      tab_groups::TabGroupId historical_group);
+  std::map<tab_groups::TabGroupId, tab_groups::TabGroupId>
+      workspace_restore_groups_;
 #endif
 
   ui::ScopedUnownedUserData<BrowserLiveTabContext> scoped_unowned_user_data_;

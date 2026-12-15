@@ -4,6 +4,8 @@
 
 #include "chrome/browser/magican/startup/startup_session.h"
 
+#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
+
 #include <array>
 #include <string>
 #include <vector>
@@ -1362,6 +1364,64 @@ QueueClaimDecision ClaimRow(StartupSession* session,
                                   "studio", navigation_at_send);
 }
 
+TEST(WorkspaceSignInPathTest, RequiresAnExactUniqueDirectoryComponent) {
+  const base::FilePath root(FILE_PATH_LITERAL("profiles"));
+  auto mappings = base::DictValue()
+                      .Set("owner/personal", "Default")
+                      .Set("owner/work", "Profile 1");
+  EXPECT_EQ(MappedSignInProfile(mappings, "owner/personal", root),
+            root.AppendASCII("Default"));
+  EXPECT_EQ(MappedSignInProfile(mappings, "owner/work", root),
+            root.AppendASCII("Profile 1"));
+  EXPECT_FALSE(MappedSignInProfile(mappings, "foreign/work", root));
+
+  mappings.Set("foreign/work", "Profile 1");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
+  mappings.Set("owner/work", "../Profile 2");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
+  mappings.Set("owner/work", ".");
+  EXPECT_FALSE(MappedSignInProfile(mappings, "owner/work", root));
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceParentRequiresTheExpectedScope) {
+  const auto now = base::Time::Now();
+  auto wire = WireGrant(session_.get(), ProjectionJson(kTitle), Hex64('a'),
+                        "gen-a", "install-1");
+  wire.expiry = now + base::Hours(1);
+  wire.scope = Scope{"ada", "default"};
+  const auto required = wire.scope;
+
+  ASSERT_TRUE(session_->TryStartWorkspaceParentExchange(kProfile));
+  const auto first = session_->attempt_id_for_testing(kProfile);
+  const auto generation = session_->publish_generation_for_testing(kProfile);
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, first, generation, 200, CamelHttp(wire),
+                Tag("parent-token"), now, Scope{"other", "default"}),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_FALSE(session_->VerifiedScope(kProfile));
+  EXPECT_FALSE(session_->VerifiedSessionBearerTag(kProfile));
+
+  // The failed candidate did not publish or hold the profile's shared slot.
+  ASSERT_TRUE(session_->TryStartWorkspaceParentExchange(kProfile));
+  EXPECT_EQ(session_->CompleteGrantFetch(
+                kProfile, session_->attempt_id_for_testing(kProfile),
+                generation, 200, CamelHttp(wire), Tag("parent-token"), now,
+                required),
+            StartupSession::GrantFetchEffect::kNone);
+  EXPECT_EQ(session_->VerifiedScope(kProfile), required);
+  EXPECT_TRUE(session_->MatchesSessionBearerTag(kProfile, Tag("parent-token")));
+}
+
+TEST_F(FeedFirstSessionTest, SettledRetirementStillFencesWorkspaceParent) {
+  ASSERT_TRUE(session_->SignOut(Doc(), true));
+  const auto retire = session_->BeginRetirePost(kProfile);
+  ASSERT_TRUE(retire.started);
+  session_->CompleteRetireFetch(kProfile, retire.retire_post_id, 200);
+  EXPECT_FALSE(session_->pending_retire_for_testing(kProfile));
+  EXPECT_FALSE(session_->TryStartWorkspaceParentExchange(kProfile));
+  EXPECT_TRUE(session_->TryStartExchange(kProfile));
+}
+
 TEST_F(FeedFirstSessionTest, BearerTagFollowsTheAttemptThatSentIt) {
   // This retire is about the tag, not the authority post.
   session_->SetOfflineGrantsForTesting(false);
@@ -1802,6 +1862,35 @@ TEST_F(FeedFirstSessionTest, LateReplyAfterFailedSignOutDoesNotPublish) {
   EXPECT_EQ(json.find(kTitle), std::string::npos);
   EXPECT_EQ(json.find("OTHER_TITLE"), std::string::npos);
   EXPECT_EQ(cipher.decrypts, 0);
+}
+
+TEST_F(FeedFirstSessionTest, SavedConnectionClaimsNeverReturnAsCheckingWork) {
+  session_->SetOfflineGrantsForTesting(true);
+  session_->NoteBearer(kProfile, std::string("sekret-token"));
+  ASSERT_TRUE(PublishGrant(session_.get()));
+  const Scope scope{"ada", "studio"};
+  const std::string handle = Handle();
+  const StartupDocument home = Doc();
+  EXPECT_FALSE(session_->EnqueueStartupRequest(
+      home, false, "connect", "fd3-resume:whatsapp:old-drop", handle,
+      std::nullopt));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      home, false, "connect", "fd3-resume:whatsapp:old-drop", handle, scope));
+  const auto rows = SeenRows(session_.get(), home);
+  ASSERT_EQ(rows.size(), 1u);
+  const auto sent = ClaimRow(session_.get(), home, rows[0].id, "queued", handle,
+                             home.navigation_id);
+  ASSERT_EQ(sent.send, QueueClaimSend::kPost);
+  const auto wire = base::JSONReader::ReadDict(sent.wire_json,
+                                               base::JSON_PARSE_RFC);
+  ASSERT_TRUE(wire);
+  const std::string* operation = wire->FindString("operation");
+  ASSERT_TRUE(operation);
+  EXPECT_EQ(*operation, "connect");
+  session_->DemoteSendingQueueClaims(kProfile, home.navigation_id);
+  const auto retired = SeenRows(session_.get(), home);
+  ASSERT_EQ(retired.size(), 1u);
+  EXPECT_EQ(retired[0].stage, "canceled");
 }
 
 TEST_F(FeedFirstSessionTest, DevClaimPinsProjectAndOriginalSource) {

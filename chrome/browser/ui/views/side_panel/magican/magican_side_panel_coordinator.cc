@@ -32,10 +32,8 @@
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican_url.h"
 #if BUILDFLAG(IS_MAC)
-#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
 #endif
-#include "chrome/browser/performance_manager/public/side_panel_loading_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -43,19 +41,15 @@
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
-#include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/window_feature_controller/window_feature_controller.h"
-#include "chrome/browser/ui/views/side_panel/magican/magican_panel_document_path.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
-#include "components/performance_manager/public/graph/page_node.h"
-#include "components/performance_manager/public/performance_manager.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/message_port_provider.h"
-#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -69,17 +63,15 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/messaging/string_message_codec.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
-#include "ui/base/metadata/metadata_header_macros.h"
-#include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
-#include "ui/views/controls/webview/webview.h"
 #include "url/origin.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
+#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
@@ -106,8 +98,10 @@ bool IsLeftLoomFocusRef(std::string_view ref) {
   return ref == "focus-left-loom" || ref == "focus-left-loom-again";
 }
 
-bool IsRightPanelLoom(const GURL& url) {
-  return url.path() == "/loom" && url.query() != "left-loom=1";
+bool IsPanelLoomRoute(const GURL& url) {
+  const std::string path =
+      base::UnescapeURLComponent(url.path(), base::UnescapeRule::NORMAL);
+  return path == "/loom" || path == "/loom/";
 }
 static_assert(magican::kMagicanSidePanelPath ==
               std::string_view(kSidePanelPath));
@@ -143,7 +137,9 @@ bool IsLegacyThreadDocumentPath(std::string_view escaped_path) {
 }
 
 bool IsPanelSearchRoute(const GURL& url) {
-  return url.path() == "/search" || url.path() == "/search/";
+  const std::string path =
+      base::UnescapeURLComponent(url.path(), base::UnescapeRule::NORMAL);
+  return path == "/search" || path == "/search/";
 }
 
 bool IsPanelChatRoute(std::string_view escaped_path) {
@@ -193,91 +189,6 @@ class MagicanSidePanelTag
 };
 
 WEB_CONTENTS_USER_DATA_KEY_IMPL(MagicanSidePanelTag);
-
-// Subclasses views::WebView so standard WebView delegate behavior
-// (accelerators, auto-resize, focus) stays intact while confining link opens
-// and popups to normal browser tabs.
-class MagicanSidePanelWebView : public views::WebView {
-  METADATA_HEADER(MagicanSidePanelWebView, views::WebView)
-
- public:
-  MagicanSidePanelWebView(
-      content::BrowserContext* browser_context,
-      base::WeakPtr<MagicanSidePanelCoordinator> coordinator)
-      : views::WebView(browser_context), coordinator_(std::move(coordinator)) {
-    SetAcceleratorHandling(views::WebContentsAcceleratorHandling::kEnabled);
-  }
-
-  MagicanSidePanelWebView(const MagicanSidePanelWebView&) = delete;
-  MagicanSidePanelWebView& operator=(const MagicanSidePanelWebView&) = delete;
-  ~MagicanSidePanelWebView() override = default;
-
-  // views::WebView (WebContentsDelegateViews):
-  content::WebContents* OpenURLFromTab(
-      content::WebContents* source,
-      const content::OpenURLParams& params,
-      base::OnceCallback<void(content::NavigationHandle&)>
-          navigation_handle_callback) override {
-    return coordinator_ ? coordinator_->HandleOpenURLFromTab(source, params)
-                        : nullptr;
-  }
-
-  bool IsWebContentsCreationOverridden(
-      content::RenderFrameHost* opener,
-      content::SiteInstance* source_site_instance,
-      content::mojom::WindowContainerType window_container_type,
-      const GURL& opener_url,
-      const std::string& frame_name,
-      const GURL& target_url) override {
-    return ThreadBindingEnabled();
-  }
-
-  content::WebContents* CreateCustomWebContents(
-      content::RenderFrameHost* opener,
-      content::SiteInstance* source_site_instance,
-      bool is_new_browsing_instance,
-      const GURL& opener_url,
-      const std::string& frame_name,
-      const GURL& target_url,
-      WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& window_features,
-      const content::StoragePartitionConfig& partition_config,
-      content::SessionStorageNamespaceHandle* session_storage_namespace)
-      override {
-    // The browser opens an independent tab. Returning no FrameTree here
-    // prevents the renderer from getting a script-related popup to the panel.
-    if (coordinator_) {
-      coordinator_->HandleIsolatedPopup(target_url);
-    }
-    return nullptr;
-  }
-
-  content::WebContents* AddNewContents(
-      content::WebContents* source,
-      std::unique_ptr<content::WebContents> new_contents,
-      const GURL& target_url,
-      WindowOpenDisposition disposition,
-      const blink::mojom::WindowFeatures& window_features,
-      bool user_gesture,
-      bool* was_blocked) override {
-    return coordinator_
-               ? coordinator_->HandleAddNewContents(std::move(new_contents),
-                                                    target_url, user_gesture)
-               : nullptr;
-  }
-
-  void CloseContents(content::WebContents* source) override {
-    if (coordinator_) {
-      coordinator_->HandleCloseContents();
-    }
-  }
-
- private:
-  base::WeakPtr<MagicanSidePanelCoordinator> coordinator_;
-};
-
-BEGIN_METADATA(MagicanSidePanelWebView)
-END_METADATA
 
 class MagicanSidePanelNavigationThrottle : public content::NavigationThrottle {
  public:
@@ -395,12 +306,12 @@ bool MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
   // the full Chat page in a normal tab owns it (AllowNavigation and
   // HandleOpenURLFromTab fall refused HTTP(S) URLs to OpenInBrowserTab, and
   // hand a refused packaged chat URL to PackagedChatTabDestination).
-  if (IsPanelChatRoute(path) || IsLegacyThreadDocumentPath(path)) {
+  if (IsPanelChatRoute(path) || IsLegacyThreadDocumentPath(path) ||
+      IsPanelLoomRoute(url)) {
     return false;
   }
-  // The panel search surface retires with the floor; on hosts the floor
-  // does not reach, search stays an in-panel tools route.
-  if (chrome::MagicanFloorOwnsChat(ui_origin) && IsPanelSearchRoute(url)) {
+  // Search belongs to the Composer or a full-page tab on every host.
+  if (IsPanelSearchRoute(url)) {
     return false;
   }
   if (IsAllowedNavigationUrl(ui_origin, url)) {
@@ -461,7 +372,7 @@ MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
       !IsAllowedNavigationUrl(ui_origin, url)) {
     return RetiredPanelSurface::kNone;
   }
-  if (url.path() == "/loom") {
+  if (IsPanelLoomRoute(url) || IsLeftLoomFocusRef(url.ref())) {
     return RetiredPanelSurface::kLoom;
   }
   if (url.path() == magican::browser_ui::kEverydayMagicEarPath &&
@@ -652,43 +563,26 @@ MagicanSidePanelCoordinator::MagicanSidePanelCoordinator(
     BrowserWindowInterface* browser)
     : browser_(browser),
       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this) {
-  auto* registry = SidePanelRegistry::From(browser);
-  const bool register_entry = ShouldRegisterPanelEntry(UsesFloorChat());
-  if (register_entry) {
-    registry->Register(std::make_unique<SidePanelEntry>(
-        SidePanelEntry::Key(SidePanelEntry::Id::kMagican),
-        base::BindRepeating(&MagicanSidePanelCoordinator::CreateMagicanWebView,
-                            base::Unretained(this)),
-        /*default_content_width_callback=*/base::NullCallback()));
-  }
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (ThreadBindingEnabled()) {
-    if (register_entry) {
-      entry_observation_.Observe(registry->GetEntryForKey(
-          SidePanelEntry::Key(SidePanelEntry::Id::kMagican)));
-    }
-    thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
-        *browser_,
-        base::BindRepeating(
-            [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
-               content::WebContents& source,
-               content::RenderFrameHost* selection_frame,
-               bool require_selection,
-               const std::string& draft_prompt) {
-              return coordinator &&
-                     coordinator->MaybeOpenThreadFromAsk(
-                         source, selection_frame, require_selection,
-                         draft_prompt);
-            },
-            weak_factory_.GetWeakPtr()));
-  }
+  // A floor menu Ask reports refusal even when Thread capture is disabled.
+  thread_ask_handler_ = std::make_unique<magican::menus::ThreadAskHandler>(
+      *browser_,
+      base::BindRepeating(
+          [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
+             content::WebContents& source,
+             content::RenderFrameHost* selection_frame, bool require_selection,
+             const std::string& draft_prompt, bool report_refusal) {
+            return coordinator && coordinator->MaybeOpenThreadFromAsk(
+                                      source, selection_frame, require_selection,
+                                      draft_prompt, report_refusal);
+          },
+          weak_factory_.GetWeakPtr()));
 #endif
   browser_->GetTabStripModel()->AddObserver(this);
 }
 
 MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  entry_observation_.Reset();
   thread_ask_handler_.reset();
 #endif
   if (TabStripModel* tab_strip_model = browser_->GetTabStripModel()) {
@@ -700,6 +594,12 @@ MagicanSidePanelCoordinator::~MagicanSidePanelCoordinator() {
 bool MagicanSidePanelCoordinator::AllowNavigation(
     content::NavigationHandle& handle,
     bool is_start) {
+  if (handle.IsInPrimaryMainFrame() &&
+      HandleRetiredPanelLoom(handle.GetWebContents(), handle.GetURL(),
+                             handle.IsRendererInitiated() &&
+                                 handle.HasUserGesture())) {
+    return false;
+  }
   if (handle.IsInPrimaryMainFrame() &&
       HandleRetiredPanelSearch(handle.GetWebContents(), handle.GetURL(),
                                handle.IsRendererInitiated() &&
@@ -823,15 +723,10 @@ void MagicanSidePanelCoordinator::OnTabStripModelChanged(
     }
     if (selection.active_tab_changed()) {
       ++thread_capture_request_;
-      // An explicit Ask keeps its original document across activation changes.
-      // An offered floor lease, however, cannot follow the newly active tab.
-      if (offered_floor_ask_) {
-        base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-            FROM_HERE,
-            base::BindOnce(
-                &MagicanSidePanelCoordinator::ShowCapturedAskFallback,
-                weak_factory_.GetWeakPtr(), *offered_floor_ask_,
-                /*accepted=*/false));
+      // An outstanding floor offer and its Retry belong to the original
+      // active tab. The newly active tab has no right to either.
+      if (offered_floor_ask_ || retry_ask_timer_.IsRunning()) {
+        ClearPendingCapturedAsk();
       }
       CancelOmniboxThreadEdit();
       pending_thread_action_.reset();
@@ -857,6 +752,9 @@ void MagicanSidePanelCoordinator::OnTabChangedAt(tabs::TabInterface* tab,
 content::WebContents* MagicanSidePanelCoordinator::HandleOpenURLFromTab(
     content::WebContents* source,
     const content::OpenURLParams& params) {
+  if (HandleRetiredPanelLoom(source, params.url, params.user_gesture)) {
+    return nullptr;
+  }
   if (HandleRetiredPanelSearch(source, params.url, params.user_gesture)) {
     return nullptr;
   }
@@ -948,10 +846,9 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
             magican::em::EmProfileService::Get(browser_->GetProfile())) {
       if (magican::browser_ui::IsEverydayMagicEarDocument(*web_contents())) {
         click_.reset();
-        if (explicit_ear_open_ || (!navigation_handle->IsSameDocument() &&
-                                   navigation_handle->IsRendererInitiated() &&
-                                   navigation_handle->HasUserGesture())) {
-          explicit_ear_open_ = false;
+        if (!navigation_handle->IsSameDocument() &&
+            navigation_handle->IsRendererInitiated() &&
+            navigation_handle->HasUserGesture()) {
           service->NoteEarOpened();
         }
         const auto& url = navigation_handle->GetURL();
@@ -1007,10 +904,20 @@ void MagicanSidePanelCoordinator::DidFinishNavigation(
                        committed_entry ? committed_entry->GetUniqueID() : 0,
                        committed_url, navigation_handle->HasUserGesture()));
   }
-  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE,
-      base::BindOnce(&MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail,
-                     weak_factory_.GetWeakPtr()));
+  if (navigation_handle->HasCommitted() &&
+      navigation_handle->IsSameDocument() &&
+      IsLeftLoomFocusRef(navigation_handle->GetURL().ref())) {
+    auto* frame = navigation_handle->GetRenderFrameHost();
+    if (frame && (navigation_handle->HasUserGesture() ||
+                  frame->HasTransientUserActivation()) &&
+        IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(
+              &MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel,
+              weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
+    }
+  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&MagicanSidePanelCoordinator::UpdateTabFragment,
                                 weak_factory_.GetWeakPtr()));
@@ -1023,69 +930,6 @@ void MagicanSidePanelCoordinator::WebContentsDestroyed() {
   ClearPendingPush();
   click_.reset();
   Observe(nullptr);
-}
-
-std::unique_ptr<views::View>
-MagicanSidePanelCoordinator::CreateMagicanWebView(
-    SidePanelEntryScope& scope) {
-  DetachObservedWebContents();
-  GURL initial_url = focus_search_ ? SearchUrl()
-                    : focus_loom_ ? LoomUrl()
-                                  : BuildSidePanelUrl(CurrentTabFragment());
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  if (explicit_ear_open_) {
-    initial_url = GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath);
-  }
-#endif
-  focus_search_ = false;
-  focus_loom_ = false;
-
-  auto web_view = std::make_unique<MagicanSidePanelWebView>(
-      browser_->GetProfile(), weak_factory_.GetWeakPtr());
-  content::WebContents* contents = web_view->GetWebContents(initial_url);
-#if BUILDFLAG(IS_MAC)
-  magican::theme::AssociateThemeWindow(*contents, *browser_);
-  magican::startup::RegisterWorkspaceHostedView(*contents, *browser_);
-  magican::composer::RegisterPanelSearchConversationHost(
-      *contents, *browser_,
-      base::BindRepeating(
-          [](base::WeakPtr<MagicanSidePanelCoordinator> coordinator,
-             base::WeakPtr<content::WebContents> registered_contents) {
-            if (!coordinator || !registered_contents ||
-                coordinator->web_contents() != registered_contents.get()) {
-              return false;
-            }
-            auto* panel = SidePanelUI::From(coordinator->browser_);
-            return panel && panel->IsSidePanelEntryShowing(
-                                SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-          },
-          weak_factory_.GetWeakPtr(), contents->GetWeakPtr()));
-#endif
-  MagicanSidePanelTag::CreateForWebContents(contents,
-                                            weak_factory_.GetWeakPtr());
-  Observe(contents);
-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  magican::browser_ui::SetEverydayMagicPanel(*contents, true);
-#endif
-  web_view->LoadInitialURL(initial_url,
-                           views::WebView::HttpsUpgradePolicy::kNoUpgrade);
-  MaybeMarkSidePanel(contents);
-  return web_view;
-}
-
-void MagicanSidePanelCoordinator::MaybeMarkSidePanel(
-    content::WebContents* contents) {
-  if (side_panel_marked_ || !contents) {
-    return;
-  }
-  base::WeakPtr<performance_manager::PageNode> page =
-      performance_manager::PerformanceManager::
-          GetPrimaryPageNodeForWebContents(contents);
-  if (!page || !page->GetPrimaryMainFrameNode()) {
-    return;
-  }
-  performance_manager::priority::MarkAsSidePanel(contents);
-  side_panel_marked_ = true;
 }
 
 GURL MagicanSidePanelCoordinator::GetUiOrigin() {
@@ -1106,85 +950,54 @@ GURL MagicanSidePanelCoordinator::LoomUrl() const {
 }
 
 bool MagicanSidePanelCoordinator::FocusLoom() {
-  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (!BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
-      focus_loom_ = false;
-      return true;
-    }
+  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && !BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom())) {
+    return true;
   }
-  // On the packaged floor, a missing left-Loom host must not recreate the
-  // retired duplicate in the right panel. Open the same validated Loom in a
-  // tab instead; leave any existing panel and its unfinished work untouched.
-  if (UsesFloorChat()) {
-    const GURL loom = LoomUrl();
-    if (!IsAllowedNavigationUrl(GetUiOrigin(), loom)) {
-      return false;
-    }
-    return chrome::AddSelectedTabWithURL(browser_, loom,
-                                         ui::PAGE_TRANSITION_LINK) != nullptr;
-  }
-  content::WebContents* contents = web_contents();
-  if (contents) {
-    const GURL& visible = contents->GetVisibleURL();
-    if (visible.is_valid() &&
-        (visible.path() != "/loom" ||
-         !IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
-      return false;
-    }
-  }
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel) {
+  // Keep the tools panel and any pending action in place. A normal tab is
+  // the Loom fallback on every host when the left rail declines the focus.
+  const GURL loom = LoomUrl();
+  return IsAllowedNavigationUrl(GetUiOrigin(), loom) &&
+         chrome::AddSelectedTabWithURL(browser_, loom,
+                                      ui::PAGE_TRANSITION_LINK) != nullptr;
+}
+
+bool MagicanSidePanelCoordinator::HandleRetiredPanelLoom(
+    content::WebContents* source,
+    const GURL& target,
+    bool user_gesture) {
+  if (!IsPanelLoomRoute(target) ||
+      !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
     return false;
   }
-  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (auto* widget = view->GetWidget()) {
-      if (auto* focus = widget->GetFocusManager()) {
-        loom_fallback_focus_.SetView(focus->GetFocusedView());
-      }
-    }
+  auto* frame = source ? source->GetPrimaryMainFrame() : nullptr;
+  if (user_gesture && source == web_contents() && frame && frame->IsActive() &&
+      !frame->IsErrorDocument() &&
+      IsAllowedNavigationUrl(GetUiOrigin(), frame->GetLastCommittedURL())) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE,
+        base::BindOnce(&MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel,
+                       weak_factory_.GetWeakPtr(), frame->GetWeakDocumentPtr()));
   }
-  focus_loom_ = true;
-  focus_search_ = false;
-  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  LoadLoom();
   return true;
 }
 
-bool MagicanSidePanelCoordinator::CloseLoom() {
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel || !panel->IsSidePanelEntryShowing(
-                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
-    return false;
+void MagicanSidePanelCoordinator::OpenLoomFromCurrentPanel(
+    content::WeakDocumentPtr document) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* panel = SidePanelUI::From(browser_);
+  if (!frame || !frame->IsActive() || frame->IsErrorDocument() ||
+      !web_contents() || web_contents()->GetPrimaryMainFrame() != frame ||
+      !panel || !panel->IsSidePanelEntryShowing(
+                    SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
+    return;
   }
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return false;
-  }
-  const GURL& visible = contents->GetVisibleURL();
-  if (visible.path() != "/loom" ||
-      !IsAllowedNavigationUrl(GetUiOrigin(), visible)) {
-    return false;
-  }
-  panel->Close();
-  focus_loom_ = false;
-  if (BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
-    if (auto* widget = view->GetWidget()) {
-      widget->Activate();
-    }
-    views::View* focused = loom_fallback_focus_.view();
-    if (focused && focused->IsDrawn()) {
-      focused->RequestFocus();
-    } else {
-      view->SetFocusToLocationBar(/*is_user_initiated=*/false);
-    }
-  }
-  loom_fallback_focus_.SetView(nullptr);
-  return true;
+  FocusLoom();
 }
 
 bool MagicanSidePanelCoordinator::HandleRetiredPanelSearch(
     content::WebContents* source, const GURL& target, bool user_gesture) {
-  if (!UsesFloorChat() || !IsPanelSearchRoute(target) ||
+  if (!IsPanelSearchRoute(target) ||
       !IsAllowedNavigationUrl(GetUiOrigin(), target)) {
     return false;
   }
@@ -1220,29 +1033,17 @@ void MagicanSidePanelCoordinator::ShowConversationSearch() {
       view && view->FocusComposerCommand()) {
     return;
   }
-  if (UsesFloorChat()) {
-    // Keep Search reachable without opening a right panel when the composer
-    // cannot accept focus. This is the same validated UI route the legacy
-    // panel used; it carries no search text or page data in the URL.
-    const GURL search = SearchUrl();
-    if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
-        chrome::AddSelectedTabWithURL(browser_, search,
-                                      ui::PAGE_TRANSITION_LINK)) {
-      return;
-    }
-    if (auto* toasts = ToastController::From(browser_)) {
-      toasts->MaybeShowToast(
-          ToastParams(ToastId::kMagicanCommandSearchUnavailable));
-    }
+#endif
+  const GURL search = SearchUrl();
+  if (IsAllowedNavigationUrl(GetUiOrigin(), search) &&
+      chrome::AddSelectedTabWithURL(browser_, search,
+                                   ui::PAGE_TRANSITION_LINK)) {
     return;
   }
-#endif
-  focus_search_ = true;
-  focus_loom_ = false;
-  if (SidePanelUI* panel = SidePanelUI::From(browser_)) {
-    panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
+  if (auto* toasts = ToastController::From(browser_)) {
+    toasts->MaybeShowToast(
+        ToastParams(ToastId::kMagicanCommandSearchUnavailable));
   }
-  LoadSearch();
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -1296,44 +1097,30 @@ bool MagicanSidePanelCoordinator::ShowEverydayMagicEar() {
       !magican::everyday_magic::IsEnabled(browser_->GetProfile())) {
     return false;
   }
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+      view && view->OpenEarNotifier()) {
+    return true;
+  }
+  const GURL origin = GetUiOrigin();
   if (UsesFloorChat()) {
-    // On the packaged floor, Ear lives in the floating Ear notifier. Never
-    // allocate right-panel width for it; when Ear is idle or the overlay is
-    // unavailable, open the full-page Ear fallback in a tab instead.
-    if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
-        view && view->OpenEarNotifier()) {
-      return true;
-    }
-    const GURL settings = EarSettingsUrlForOrigin(GetUiOrigin());
+    // An idle or unavailable floor Ear uses its established settings link.
+    const GURL settings = EarSettingsUrlForOrigin(origin);
     return settings.is_valid() &&
            chrome::AddSelectedTabWithURL(browser_, settings,
                                          ui::PAGE_TRANSITION_LINK);
   }
-  SidePanelUI* panel = SidePanelUI::From(browser_);
-  if (!panel) {
+  // The non-floor button still reaches its offers without reserving the
+  // page's right edge. The full page owns its own authenticated offer feed.
+  const GURL offers = origin.Resolve("/everyday-magic");
+  if (!IsAllowedNavigationUrl(origin, offers) ||
+      !chrome::AddSelectedTabWithURL(browser_, offers,
+                                     ui::PAGE_TRANSITION_LINK)) {
     return false;
   }
-  explicit_ear_open_ = true;
-  focus_loom_ = false;
-  focus_search_ = false;
-  auto* existing = web_contents();
-  panel->Show(SidePanelEntry::Key(SidePanelEntry::Id::kMagican));
-  // A newly created view already loads the Ear as its initial document.
-  if (!existing || existing != web_contents()) {
-    return web_contents() != nullptr;
+  if (auto* service =
+          magican::em::EmProfileService::Get(browser_->GetProfile())) {
+    service->NoteEarOpened();
   }
-  if (magican::browser_ui::IsEverydayMagicEarDocument(*existing)) {
-    explicit_ear_open_ = false;
-    if (auto* service =
-            magican::em::EmProfileService::Get(browser_->GetProfile())) {
-      service->NoteEarOpened();
-    }
-    return true;
-  }
-  content::NavigationController::LoadURLParams params(
-      GetUiOrigin().Resolve(magican::browser_ui::kEverydayMagicEarPath));
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  existing->GetController().LoadURLWithParams(params);
   return true;
 }
 #endif
@@ -1344,30 +1131,6 @@ GURL MagicanSidePanelCoordinator::SearchUrl() const {
   replacements.ClearQuery();
   replacements.ClearRef();
   return GetUiOrigin().ReplaceComponents(replacements);
-}
-
-void MagicanSidePanelCoordinator::LoadSearch() {
-  if (!focus_search_) {
-    return;
-  }
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL search = SearchUrl();
-  focus_search_ = false;
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), search)) {
-    return;
-  }
-  const GURL& committed = contents->GetLastCommittedURL();
-  if (committed.path() == "/search" &&
-      IsAllowedNavigationUrl(GetUiOrigin(), committed)) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(search);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
 }
 
 bool MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
@@ -1415,7 +1178,6 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
                     SidePanelEntry::Key(SidePanelEntry::Id::kMagican))) {
     return;
   }
-  explicit_ear_open_ = false;
   // A restored or programmatically opened floor panel gives its width back
   // without popping a notifier or tab at startup; the toolbar pills stay
   // available.
@@ -1449,105 +1211,6 @@ void MagicanSidePanelCoordinator::SteerRetiredPanelSurface(
                                     ui::PAGE_TRANSITION_LINK)) {
     panel->Close();
   }
-}
-
-void MagicanSidePanelCoordinator::SteerPanelLoomToLeftRail() {
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL& url = contents->GetLastCommittedURL();
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), url)) {
-    return;
-  }
-  const bool panel_loom = IsRightPanelLoom(url);
-  const bool focus_request = IsLeftLoomFocusRef(url.ref());
-  if (!panel_loom && !focus_request) {
-    return;
-  }
-  BrowserView* view = BrowserView::GetBrowserViewForBrowser(browser_);
-  const bool fallback =
-      !view || BrowserView::ShouldUseLoomFallback(view->FocusLeftLoom());
-  if (!fallback) {
-    if (!panel_loom) {
-      return;
-    }
-    if (UsesFloorChat()) {
-      // Do not retire the duplicate while it still owns an in-flight action.
-      // The Left Loom is already focused; the old panel can close after that
-      // action has been delivered or cancelled.
-      if (pending_ask_capture_ || pending_thread_action_ ||
-          omnibox_thread_draft_) {
-        return;
-      }
-      if (auto* panel = SidePanelUI::From(browser_)) {
-        panel->Close();
-      }
-      return;
-    }
-    const GURL panel = BuildSidePanelUrl(CurrentTabFragment());
-    if (!IsAllowedNavigationUrl(GetUiOrigin(), panel) || panel == url) {
-      return;
-    }
-    content::NavigationController::LoadURLParams params(panel);
-    params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    params.should_replace_current_entry = true;
-    params.force_no_https_upgrade = true;
-    contents->GetController().LoadURLWithParams(params);
-    return;
-  }
-  if (!focus_request || panel_loom) {
-    return;
-  }
-  GURL::Replacements replacements;
-  replacements.SetPathStr("/loom");
-  replacements.ClearRef();
-  const GURL loom = url.ReplaceComponents(replacements);
-  if (!IsAllowedNavigationUrl(GetUiOrigin(), loom) || loom == url) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(loom);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.should_replace_current_entry = true;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
-}
-
-void MagicanSidePanelCoordinator::LoadLoom() {
-  if (!focus_loom_) {
-    return;
-  }
-  content::WebContents* contents = web_contents();
-  if (!contents) {
-    return;
-  }
-  const GURL loom = LoomUrl();
-  const GURL& committed = contents->GetLastCommittedURL();
-  const GURL& visible = contents->GetVisibleURL();
-  focus_loom_ = false;
-  if ((committed.path() == "/loom" &&
-       IsAllowedNavigationUrl(GetUiOrigin(), committed)) ||
-      (visible.path() == "/loom" &&
-       IsAllowedNavigationUrl(GetUiOrigin(), visible))) {
-    return;
-  }
-  content::NavigationController::LoadURLParams params(loom);
-  params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-  params.force_no_https_upgrade = true;
-  contents->GetController().LoadURLWithParams(params);
-}
-
-GURL MagicanSidePanelCoordinator::CommittedPanelUrlForTesting() const {
-  content::WebContents* contents = web_contents();
-  return contents ? contents->GetLastCommittedURL() : GURL();
-}
-
-GURL MagicanSidePanelCoordinator::BuildSidePanelUrl(
-    std::string_view fragment) const {
-  GURL::Replacements replacements;
-  replacements.SetPathStr(magican::MagicanPanelDocumentPath());
-  replacements.SetRefStr(fragment);
-  return GetUiOrigin().ReplaceComponents(replacements);
 }
 
 std::string MagicanSidePanelCoordinator::CurrentTabFragment() const {
@@ -1644,11 +1307,6 @@ void MagicanSidePanelCoordinator::DidGetUserInteraction(
 
 void MagicanSidePanelCoordinator::RenderFrameCreated(
     content::RenderFrameHost* render_frame_host) {
-  if (render_frame_host &&
-      render_frame_host == render_frame_host->GetOutermostMainFrame()) {
-    MaybeMarkSidePanel(
-        content::WebContents::FromRenderFrameHost(render_frame_host));
-  }
   // A change in the panel's frame tree cancels the armed approval (re-check,
   // Important): a child that took input and then went away must not leave
   // it behind.
@@ -1812,7 +1470,6 @@ void MagicanSidePanelCoordinator::OpenChatTab(const GURL& url,
 }
 
 void MagicanSidePanelCoordinator::DetachObservedWebContents() {
-  side_panel_marked_ = false;
   if (content::WebContents* contents = web_contents()) {
     contents->RemoveUserData(MagicanSidePanelTag::UserDataKey());
 #if BUILDFLAG(IS_MAC)
@@ -1880,7 +1537,10 @@ bool MagicanSidePanelCoordinator::MatchesFloorAskSource() const {
   auto* source =
       pending_ask_capture_ ? pending_ask_capture_->data->SourceIfCurrent()
                            : nullptr;
-  return source && !source->GetController().GetPendingEntry() &&
+  return source && browser_->IsActive() && pending_ask_authority_ &&
+         pending_ask_authority_.Run() &&
+         magican::CanCaptureThreadBinding(*source) &&
+         !source->GetController().GetPendingEntry() &&
          source == browser_->GetTabStripModel()->GetActiveWebContents();
 }
 
@@ -2060,20 +1720,6 @@ void MagicanSidePanelCoordinator::ClearThreadBindings() {
   NotifyThreadBindingChanged();
 }
 
-void MagicanSidePanelCoordinator::OnEntryShown(SidePanelEntry*) {
-  NotifyThreadBindingChanged();
-}
-
-void MagicanSidePanelCoordinator::OnEntryWillHide(
-    SidePanelEntry*, SidePanelEntryHideReason) {
-  explicit_ear_open_ = false;
-  ClearThreadBindings();
-}
-
-void MagicanSidePanelCoordinator::OnEntryHideCancelled(SidePanelEntry*) {
-  NotifyThreadBindingChanged();
-}
-
 void MagicanSidePanelCoordinator::DidStartNavigation(
     content::NavigationHandle* navigation) {
   if (!ThreadBindingEnabled() || !navigation->IsInPrimaryMainFrame()) {
@@ -2093,17 +1739,24 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
     content::WebContents& source,
     content::RenderFrameHost* selection_frame,
     bool require_selection,
-    const std::string& draft_prompt) {
+    const std::string& draft_prompt,
+    bool report_refusal) {
   // The Ask always routes to the Composer floor, never to the retired
   // side-panel Thread document.
   if (!ThreadBindingEnabled() || draft_prompt.size() > 512 ||
       draft_prompt.find('\0') != std::string::npos ||
       !magican::CanCaptureThreadBinding(source)) {
+    if (report_refusal) {
+      if (auto* toasts = ToastController::From(browser_)) {
+        toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+      }
+    }
     return false;
   }
   ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
   pending_ask_request_ = action;
+  pending_ask_authority_ = magican::composer::PinFloorAskAuthority(*browser_);
   pending_ask_draft_prompt_ = draft_prompt;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
@@ -2136,16 +1789,21 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
       weak_factory_.GetWeakPtr()));
   pending_ask_capture_ =
       base::MakeRefCounted<RetainedThreadCapture>(std::move(capture));
-  offered_floor_ask_ = action;
+  OfferPendingCapturedAsk(action);
+}
+
+void MagicanSidePanelCoordinator::OfferPendingCapturedAsk(
+    uint64_t capture_request) {
+  offered_floor_ask_ = capture_request;
   if (!MatchesFloorAskSource()) {
-    ShowCapturedAskFallback(action, false);
+    ShowCapturedAskFallback(capture_request, false);
     return;
   }
   auto* source = pending_ask_capture_->data->SourceIfCurrent();
   magican::composer::OfferCapturedAsk(
-      *browser_, *source, action, pending_ask_draft_prompt_,
+      *browser_, *source, capture_request, pending_ask_draft_prompt_,
       base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
-                     weak_factory_.GetWeakPtr(), action));
+                     weak_factory_.GetWeakPtr(), capture_request));
   NotifyThreadBindingChanged();
 }
 
@@ -2157,17 +1815,51 @@ void MagicanSidePanelCoordinator::ShowCapturedAskFallback(
     return;
   }
   offered_floor_ask_.reset();
-  // The floor is the only Ask recipient. A decline clears the capture and
-  // surfaces the refusal toast without opening the side panel.
-  ClearPendingCapturedAsk();
-  if (!accepted) {
-    if (auto* toasts = ToastController::From(browser_)) {
-      toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+  auto* toasts = ToastController::From(browser_);
+  if (!accepted && !retried_ask_ && MatchesFloorAskSource() && toasts) {
+    retry_ask_timer_.Start(
+        FROM_HERE, base::Seconds(10),
+        base::BindOnce(&MagicanSidePanelCoordinator::ExpireCapturedAskRetry,
+                       weak_factory_.GetWeakPtr(), capture_request));
+    ToastParams retry(ToastId::kMagicanAskRetry);
+    retry.action_button_callback_data =
+        base::Value(base::NumberToString(capture_request));
+    retry.toast_close_callback = base::ScopedClosureRunner(
+        base::BindOnce(&MagicanSidePanelCoordinator::ExpireCapturedAskRetry,
+                       weak_factory_.GetWeakPtr(), capture_request));
+    if (toasts->MaybeShowToast(std::move(retry))) {
+      return;
     }
+  }
+  ClearPendingCapturedAsk();
+  if (!accepted && toasts) {
+    toasts->MaybeShowToast(ToastParams(ToastId::kMagicanAskUnavailable));
+  }
+}
+
+void MagicanSidePanelCoordinator::RetryCapturedAsk(const std::string& request) {
+  uint64_t id = 0;
+  if (!base::StringToUint64(request, &id) || pending_ask_request_ != id ||
+      !retry_ask_timer_.IsRunning()) {
+    return;
+  }
+  retry_ask_timer_.Stop();
+  retried_ask_ = true;
+  OfferPendingCapturedAsk(id);
+}
+
+void MagicanSidePanelCoordinator::ExpireCapturedAskRetry(
+    uint64_t capture_request) {
+  if (pending_ask_request_ == capture_request && !retried_ask_ &&
+      !offered_floor_ask_) {
+    ClearPendingCapturedAsk();
   }
 }
 
 void MagicanSidePanelCoordinator::ClearPendingCapturedAsk() {
+  retry_ask_timer_.Stop();
+  retried_ask_ = false;
+  pending_ask_authority_.Reset();
   pending_ask_capture_.reset();
   pending_ask_draft_prompt_.clear();
   pending_ask_request_.reset();

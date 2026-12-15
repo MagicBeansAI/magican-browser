@@ -389,6 +389,13 @@ bool StartupSession::TryStartExchange(uintptr_t profile_key) {
   return true;
 }
 
+bool StartupSession::TryStartWorkspaceParentExchange(uintptr_t profile_key) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto* profile = Find(profile_key);
+  return profile && !profile->workspace_parent_exchange_fenced &&
+         TryStartExchange(profile_key);
+}
+
 void StartupSession::FinishExchange(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (Profile* profile = Find(profile_key)) {
@@ -544,6 +551,14 @@ std::optional<Scope> StartupSession::VerifiedScope(
     return std::nullopt;
   }
   return *profile->scope;
+}
+
+std::optional<std::array<uint8_t, 32>> StartupSession::VerifiedSessionBearerTag(
+    uintptr_t profile_key) const {
+  if (!SessionAuthority(profile_key)) {
+    return std::nullopt;
+  }
+  return Find(profile_key)->grant->bearer_tag;
 }
 
 bool StartupSession::MatchesSessionBearerTag(
@@ -1018,6 +1033,9 @@ bool StartupSession::Retire(uintptr_t profile_key,
   profile->epoch++;
   profile->publish_generation++;
   RotateDisplayHandle(profile);
+  if (schedule_authority_post) {
+    profile->workspace_parent_exchange_fenced = true;
+  }
   if (schedule_authority_post && offline_grants_enabled_) {
     profile->pending_retire = true;
     profile->retire_process_nonce = process_nonce_hex_;
@@ -1148,7 +1166,8 @@ StartupSession::GrantFetchEffect StartupSession::CompleteGrantFetch(
     std::optional<int> status,
     std::string body,
     std::optional<std::array<uint8_t, 32>> bearer_tag,
-    base::Time now) {
+    base::Time now,
+    const std::optional<Scope>& required_scope) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Find(profile_key);
   if (!profile || profile->attempt_id != attempt_id) {
@@ -1157,6 +1176,17 @@ StartupSession::GrantFetchEffect StartupSession::CompleteGrantFetch(
   if (observed_publish_generation != profile->publish_generation) {
     FinishExchangeAttempt(profile_key, attempt_id);
     return GrantFetchEffect::kNone;
+  }
+  std::optional<GrantBody> checked_body;
+  if (required_scope) {
+    if (status == 200) {
+      checked_body = ParseGrantBody(body);
+    }
+    if (!checked_body || checked_body->kind != GrantBodyKind::kGrant ||
+        checked_body->envelope.scope != *required_scope) {
+      FinishExchangeAttempt(profile_key, attempt_id);
+      return GrantFetchEffect::kNone;
+    }
   }
   const bool mismatch =
       bearer_tag && profile->grant && profile->grant->bearer_tag &&
@@ -1202,7 +1232,8 @@ StartupSession::GrantFetchEffect StartupSession::CompleteGrantFetch(
     FinishExchangeAttempt(profile_key, attempt_id);
     return GrantFetchEffect::kNone;
   }
-  const GrantBody parsed = ParseGrantBody(body);
+  const GrantBody parsed =
+      checked_body ? std::move(*checked_body) : ParseGrantBody(body);
   if (parsed.kind != GrantBodyKind::kGrant || !bearer_tag) {
     profile->probe_armed = false;
     FinishExchangeAttempt(profile_key, attempt_id);

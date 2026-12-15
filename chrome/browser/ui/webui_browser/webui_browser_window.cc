@@ -1357,8 +1357,12 @@ WebUIBrowserUI* WebUIBrowserWindow::GetWebUIBrowserUI() const {
       ->GetAs<WebUIBrowserUI>();
 }
 
-void WebUIBrowserWindow::ShowSidePanel(SidePanelEntryKey side_panel_entry_key) {
-  GetWebUIBrowserUI()->ShowSidePanel(side_panel_entry_key);
+void WebUIBrowserWindow::ShowSidePanel(SidePanelEntryKey side_panel_entry_key,
+                                       const gfx::Rect& source_bounds,
+                                       int target_width,
+                                       int duration_ms) {
+  GetWebUIBrowserUI()->ShowSidePanel(side_panel_entry_key, source_bounds,
+                                     target_width, duration_ms);
 }
 
 void WebUIBrowserWindow::CloseSidePanel() {

@@ -1738,8 +1738,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   accessibility::AccessibilityPrefsController::RegisterLocalStatePrefs(
       registry);
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   registry->RegisterDictionaryPref(prefs::kMagicanWorkspaceProfiles);
+#endif
+#if BUILDFLAG(IS_MAC)
   registry->RegisterDictionaryPref(prefs::kMagicanLegacyWorkspaceImports);
   registry->RegisterDictionaryPref(prefs::kMagicanSignInMigrationCompletions);
 #endif
@@ -2061,6 +2063,10 @@ void RegisterLocalState(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(
       policy::policy_prefs::kLocalNetworkAccessPermissionsPolicyDefaultEnabled,
       false);
+
+#if BUILDFLAG(IS_MAC)
+  magican::welcome::RegisterWelcomeLocalStatePrefs(*registry);
+#endif
 
   // This is intentionally last.
   RegisterLocalStatePrefsForMigration(registry);

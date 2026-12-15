@@ -14,6 +14,25 @@
 namespace magican::startup {
 namespace {
 
+TEST(WorkspaceCircleTest, ConfiguredMachinesExposeOnlyDisplayFields) {
+  const auto machines = base::JSONReader::ReadList(R"json([
+    {"name":"here","is_self":true,"api_origin":"https://here.example"},
+    {"name":"peer-1","is_self":false,"ui_origin":"https://peer.example",
+     "workspace":"work","status":"online"},
+    {"name":"-invalid","is_self":false},
+    {"name":"unknown-scope"},
+    {"name":"invalid-flag","is_self":"false"}
+  ])json",
+                                                   base::JSON_PARSE_RFC);
+  const auto expected = base::JSONReader::ReadList(R"json([
+    {"name":"here","is_self":true}, {"name":"peer-1","is_self":false}
+  ])json",
+                                                   base::JSON_PARSE_RFC);
+  ASSERT_TRUE(machines);
+  ASSERT_TRUE(expected);
+  EXPECT_EQ(ProjectCircleEngineRows(*machines), *expected);
+}
+
 TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
   auto roster = base::JSONReader::ReadDict(R"json({
     "principal": "owner",
@@ -29,7 +48,8 @@ TEST(WorkspaceCircleTest, DisplaysOnlyOwnDesktopRowsInTheSelectedWorkspace) {
       {"principal":"owner","workspace":"work","device_id":"phone",
        "client_kind":"ios","label":"Phone"},
       {"principal":"owner","workspace":"work","device_id":"quiet",
-       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null}
+       "client_kind":"desktop","label":"Quiet Mac","last_seen_ms":null,
+       "last_synced_ms":-1}
     ]
   })json",
                                            base::JSON_PARSE_RFC);

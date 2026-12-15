@@ -2948,7 +2948,7 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
                       : BrowserInitState::From(from_browser)
                             ->browser_window_create_params()
                             .Clone();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (!create_params.magican_workspace_restore_hint.empty()) {
     // Clone deliberately drops the native key. Treat this new window as
     // unresolved until it acquires its own workspace session.

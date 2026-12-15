@@ -35,11 +35,14 @@ class ChromeTabRestoreServiceClient : public sessions::TabRestoreServiceClient {
       const std::string& workspace,
       const std::string& user_title,
       const std::map<std::string, std::string>& extra_data) override;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   sessions::LiveTabContext* ResolveScopedTabRestoreContext(
       sessions::LiveTabContext* candidate,
       const sessions::tab_restore::Tab& tab,
       const sessions::tab_restore::Tab* companion) override;
+  sessions::LiveTabContext* ResolveScopedTabBundleRestoreContext(
+      sessions::LiveTabContext* candidate,
+      const std::vector<const sessions::tab_restore::Tab*>& tabs) override;
 #endif
   sessions::LiveTabContext* FindLiveTabContextForTab(
       const sessions::LiveTab* tab) override;

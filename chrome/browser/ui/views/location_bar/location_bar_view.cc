@@ -18,7 +18,9 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/memory/raw_ref.h"
 #include "base/metrics/field_trial_params.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
@@ -37,8 +39,11 @@
 #include "chrome/browser/command_updater.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/theme/magican_terminal_look.h"
+#include "chrome/browser/magican/theme/window_motion_lease.h"
 #include "chrome/browser/page_info/merchant_trust_service_factory.h"
+#include "chrome/browser/performance_manager/public/user_tuning/battery_saver_mode_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search_engines/template_url_service_factory.h"
 #include "chrome/browser/themes/theme_service.h"
@@ -133,6 +138,7 @@
 #include "components/omnibox/common/omnibox_feature_configs.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/permissions/permission_request_manager.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/security_state/core/security_state.h"
@@ -143,6 +149,7 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_widget_host_view.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -180,6 +187,8 @@
 #include "ui/gfx/vector_icon_types.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/animation/animation_abort_handle.h"
+#include "ui/views/animation/animation_builder.h"
 #include "ui/views/background.h"
 #include "ui/views/border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -213,6 +222,7 @@
 #include "chrome/browser/web_applications/os_integration/mac/app_shim_registry.h"
 #include "chrome/browser/web_applications/web_app_tab_helper.h"
 #include "chrome/common/chrome_switches.h"
+#include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_features.h"
 #endif
 
@@ -370,6 +380,142 @@ struct LocationBarView::GlanceNoteRead {
   std::unique_ptr<magican::PageContextLease> lease;
 };
 #endif
+
+// The native omnibox Star can own the ambient layer on an ordinary tab. The
+// content document is only a visibility witness. It receives no animation.
+class LocationBarView::AmbientStarView
+    : public views::ImageView,
+      public content::WebContentsObserver,
+      public performance_manager::user_tuning::BatterySaverModeManager::
+          Observer {
+ public:
+  using BatterySaverModeManager =
+      performance_manager::user_tuning::BatterySaverModeManager;
+
+  AmbientStarView(BrowserWindowInterface& browser, PrefService& prefs)
+      : views::ImageView(ui::ImageModel::FromVectorIcon(kMagicanStarIcon,
+                                                        kColorOmniboxTextDimmed,
+                                                        14)),
+        window_(browser.GetWeakPtr()),
+        prefs_(prefs) {
+    SetCanProcessEventsWithinSubtree(false);
+    SetFocusBehavior(View::FocusBehavior::NEVER);
+    motion_pref_.Init(&prefs);
+    if (prefs.FindPreference(magican::theme::kThemeMotionPref)) {
+      motion_pref_.Add(magican::theme::kThemeMotionPref,
+                       base::BindRepeating(&AmbientStarView::Update,
+                                           base::Unretained(this)));
+    }
+    if (BatterySaverModeManager::HasInstance()) {
+      battery_saver_.Observe(BatterySaverModeManager::GetInstance());
+    }
+  }
+
+  ~AmbientStarView() override { Settle(); }
+
+  void UpdateTab(WebContents* contents) {
+    if (contents != web_contents()) {
+      Settle();
+      Observe(contents);
+    }
+    Update();
+  }
+
+  void SetEditing(bool editing) {
+    editing_ = editing;
+    Update();
+  }
+
+ private:
+  static constexpr uint64_t kRequest = uint64_t{1} << 63;
+
+  void Settle() {
+    if (animation_) {
+      animation_.reset();
+      DestroyLayer();
+    }
+    if (auto* frame = owner_.AsRenderFrameHostIfValid(); window_ && frame) {
+      magican::motion::ReleaseWindowMotion(*window_, *frame, kRequest);
+    }
+    owner_ = {};
+  }
+
+  void Update() {
+    auto* contents = web_contents();
+    auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+    const auto* saver = battery_saver_.GetSource();
+    if (!window_ || window_->IsDeleteScheduled() ||
+        !window_->GetTabStripModel() ||
+        window_->GetTabStripModel()->GetActiveWebContents() != contents ||
+        !frame || !frame->IsActive() || editing_ || !IsDrawn() || !GetWidget() ||
+        !GetWidget()->IsVisible() || GetVisibleBounds().IsEmpty() ||
+        magican::NoAiTab(contents) ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        !frame->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+        chrome::IsDevLoopbackMagicanUrl(frame->GetLastCommittedURL()) ||
+        (saver && saver->IsBatterySaverActive()) ||
+        magican::motion::MotionLevelFor(&prefs_.get()) !=
+            magican::motion::Level::kFull) {
+      Settle();
+      return;
+    }
+    if (animation_ && owner_.AsRenderFrameHostIfValid() == frame) {
+      return;
+    }
+    Settle();
+    if (!magican::motion::ReserveWindowMotion(
+            *window_, *frame, magican::motion::WindowMotionKind::kAmbient,
+            kRequest)) {
+      return;
+    }
+    owner_ = frame->GetWeakDocumentPtr();
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    views::AnimationBuilder builder;
+    animation_ = builder.GetAbortHandle();
+    builder.Repeatedly()
+        .SetDuration(magican::motion::kMinAmbientPeriod / 2)
+        .SetOpacity(layer(), 0.82f, gfx::Tween::EASE_IN_OUT)
+        .Then()
+        .SetDuration(magican::motion::kMinAmbientPeriod / 2)
+        .SetOpacity(layer(), 1.0f, gfx::Tween::EASE_IN_OUT);
+  }
+
+  bool GetNeedsNotificationWhenVisibleBoundsChange() const override {
+    return true;
+  }
+  void OnVisibleBoundsChanged() override { Update(); }
+  void VisibilityChanged(views::View*, bool) override { Update(); }
+  void OnThemeChanged() override {
+    views::ImageView::OnThemeChanged();
+    Update();
+  }
+  void RemovedFromWidget() override { Settle(); }
+  void OnVisibilityChanged(content::Visibility) override { Update(); }
+  void PrimaryPageChanged(content::Page&) override {
+    Settle();
+    Update();
+  }
+  void WebContentsDestroyed() override {
+    Observe(nullptr);
+    Settle();
+  }
+  void OnBatterySaverActiveChanged(bool) override { Update(); }
+  void OnBatterySaverModeManagerDestroyed() override {
+    battery_saver_.Reset();
+    Settle();
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> window_;
+  const raw_ref<PrefService> prefs_;
+  PrefChangeRegistrar motion_pref_;
+  base::ScopedObservation<BatterySaverModeManager,
+                          BatterySaverModeManager::Observer>
+      battery_saver_{this};
+  content::WeakDocumentPtr owner_;
+  std::unique_ptr<views::AnimationAbortHandle> animation_;
+  bool editing_ = false;
+};
 
 LocationBarView::LocationBarView(BrowserWindowInterface* browser,
                                  Profile* profile,
@@ -657,14 +803,9 @@ void LocationBarView::Init() {
     magican_verb_chip_ = AddChildView(std::move(trio));
     UpdateMagicanVerbChip(/*verb_index=*/0, /*announce=*/false);
 
-    // The omnibar carries the same native Star shape as the menu-bar item.
-    // Keep it quiet while idle; focus promotes it to the active accent.
-    auto star = std::make_unique<views::ImageView>(
-        ui::ImageModel::FromVectorIcon(kMagicanStarIcon,
-                                       kColorOmniboxTextDimmed, 14));
-    star->SetCanProcessEventsWithinSubtree(false);
-    star->SetFocusBehavior(View::FocusBehavior::NEVER);
-    magican_star_ = AddChildView(std::move(star));
+    magican_star_ = AddChildView(
+        std::make_unique<AmbientStarView>(*browser_, *profile_->GetPrefs()));
+    magican_star_->UpdateTab(GetWebContents());
   }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
@@ -2395,6 +2536,9 @@ bool LocationBarView::HasSecurityStateChanged() {
 
 void LocationBarView::Update(WebContents* contents) {
   TRACE_EVENT("omnibox", "LocationBarView::Update");
+  if (magican_star_) {
+    magican_star_->UpdateTab(GetWebContents());
+  }
 
   RefreshContentSettingViews();
   RefreshPageActionIconViews();
@@ -3686,6 +3830,7 @@ void LocationBarView::OnOmniboxFocused() {
   hover_animation_.Reset();
   RefreshBackground();
   if (magican_star_) {
+    magican_star_->SetEditing(true);
     magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
         kMagicanStarIcon, kColorMagicanDriverAgent, 14));
   }
@@ -3712,6 +3857,7 @@ void LocationBarView::OnOmniboxBlurred() {
   if (magican_star_) {
     magican_star_->SetImage(ui::ImageModel::FromVectorIcon(
         kMagicanStarIcon, kColorOmniboxTextDimmed, 14));
+    magican_star_->SetEditing(false);
   }
 
   // The AI mode page action should only be visible when the omnibox

@@ -56,6 +56,15 @@ struct NotifiersExcerptOrigin {
   int32 y;
 };
 
+// Tapped chip bounds in the Notifiers viewport's DIP space. Used only as
+// the visual origin for the native chip-to-card-to-sheet transition.
+struct NotifiersSourceRect {
+  float x;
+  float y;
+  float width;
+  float height;
+};
+
 // Only returned to the admitted Notifiers document after a user action.
 // Callers must validate the lease before and after any scoped request.
 struct NotifiersPageContext {
@@ -82,6 +91,7 @@ interface NotifiersClient {
 interface NotifiersHost {
   Probe() => (bool admitted);
   Subscribe(pending_remote<NotifiersClient> client);
+  AnimateChipToSheet(uint32 revision, NotifiersSourceRect source) => (uint32 duration_ms);
   SetHitRegions(uint32 revision, array<int32> coordinates, bool sheet_backdrop);
   OpenReader(uint32 revision);
   OpenPageInfo(uint32 revision);

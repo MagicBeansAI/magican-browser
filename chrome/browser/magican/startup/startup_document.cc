@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/startup/startup_document.h"
 
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -33,11 +34,14 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/remote.h"
+#include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
@@ -56,6 +60,75 @@ RunBarFocusResolver& GetRunBarFocusResolver() {
   static base::NoDestructor<RunBarFocusResolver> resolver;
   return *resolver;
 }
+
+FloorDraftResolver& GetFloorDraftResolver() {
+  static base::NoDestructor<FloorDraftResolver> resolver;
+  return *resolver;
+}
+
+FloorLinkDraftResolver& GetFloorLinkDraftResolver() {
+  static base::NoDestructor<FloorLinkDraftResolver> resolver;
+  return *resolver;
+}
+
+bool IsFloorLinkLandingUrl(const GURL& url) {
+  return chrome::IsPackagedMagicanUiUrl(url) &&
+         chrome::IsMagicanFloorFocusPath(url) &&
+         !chrome::IsMagicanFeedPath(url) && url.has_query() &&
+         url.query_piece().size() <= 4 * chrome::kMaxMagicanFloorDraftBytes;
+}
+
+class FloorLinkLandingTracker
+    : public content::WebContentsUserData<FloorLinkLandingTracker>,
+      public content::WebContentsObserver {
+ public:
+  std::optional<GURL> Take(content::RenderFrameHost& frame) {
+    if (!landing_ || landing_->document.AsRenderFrameHostIfValid() != &frame ||
+        landing_->url != frame.GetLastCommittedURL() ||
+        landing_->url != web_contents()->GetVisibleURL()) {
+      return std::nullopt;
+    }
+    auto landing = std::exchange(landing_, std::nullopt);
+    return std::move(landing->url);
+  }
+
+ private:
+  friend class content::WebContentsUserData<FloorLinkLandingTracker>;
+  explicit FloorLinkLandingTracker(content::WebContents* contents)
+      : content::WebContentsUserData<FloorLinkLandingTracker>(*contents),
+        content::WebContentsObserver(contents) {}
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted()) {
+      return;
+    }
+    landing_.reset();
+    if (navigation->IsSameDocument() || navigation->IsErrorPage() ||
+        navigation->IsServedFromBackForwardCache() ||
+        navigation->IsPrerenderedPageActivation() ||
+        (navigation->IsRendererInitiated() && !navigation->HasUserGesture()) ||
+        (navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK) ||
+        ui::PageTransitionCoreTypeIs(navigation->GetPageTransition(),
+                                     ui::PAGE_TRANSITION_RELOAD) ||
+        !IsFloorLinkLandingUrl(navigation->GetURL())) {
+      return;
+    }
+    auto* frame = navigation->GetRenderFrameHost();
+    if (frame && frame->GetWebUI()) {
+      landing_.emplace(frame->GetWeakDocumentPtr(), navigation->GetURL());
+    }
+  }
+
+  struct Landing {
+    content::WeakDocumentPtr document;
+    GURL url;
+  };
+
+  std::optional<Landing> landing_;
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(FloorLinkLandingTracker);
 
 bool AllowDevOrigin() {
 #if defined(OFFICIAL_BUILD)
@@ -396,12 +469,24 @@ class FeedFirstDocument final
                     const std::string& principal,
                     const std::string& workspace,
                     QueueEnqueueCallback reply) override {
+    const auto document = Current();
+    if (kind == "connect") {
+      auto& frame = render_frame_host();
+      const bool initial = text == "fd3-start:whatsapp" ||
+                           text == "fd3-start:telegram";
+      if (!has_scope || !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+          !document.visible || !frame.IsActive() ||
+          (!initial && !frame.ConsumeTransientUserActivation())) {
+        std::move(reply).Run(false);
+        return;
+      }
+    }
     std::optional<Scope> scope;
     if (has_scope) {
       scope = Scope{principal, workspace};
     }
     std::move(reply).Run(GetStartupSession().EnqueueStartupRequest(
-        Current(), AllowDevOrigin(), kind, text, authority, std::move(scope)));
+        document, AllowDevOrigin(), kind, text, authority, std::move(scope)));
   }
 
   void QueueEnqueueDev(const std::string& text,
@@ -583,6 +668,9 @@ class FeedFirstDocument final
 
   void FocusAddressBar(FocusAddressBarCallback reply) override;
   void FocusComposerBar(FocusComposerBarCallback reply) override;
+  void OpenFloorDraft(const std::string& text,
+                      OpenFloorDraftCallback reply) override;
+  void OpenFloorLinkDraft(OpenFloorLinkDraftCallback reply) override;
   void FocusRunBar(chrome::mojom::RunBarMode mode,
                    FocusRunBarCallback reply) override;
   void BrowseWelcomeTab(BrowseWelcomeTabCallback reply) override;
@@ -632,6 +720,53 @@ void FeedFirstDocument::FocusComposerBar(FocusComposerBarCallback reply) {
     return;
   }
   std::move(reply).Run(FocusFloorBarFromPage(frame));
+}
+
+void FeedFirstDocument::OpenFloorDraft(const std::string& text,
+                                       OpenFloorDraftCallback reply) {
+  auto& frame = render_frame_host();
+  const auto document = Current();
+#if BUILDFLAG(IS_MAC)
+  const bool packaged = IsPackaged();
+#else
+  const bool packaged =
+      chrome::IsPackagedMagicanUiUrl(frame.GetLastCommittedURL());
+#endif
+  // The same page admission as FocusComposerBar, plus the words check and a
+  // live gesture. The registered Composer resolves the floor window (origin,
+  // active normal window, active tab, regular profile), consumes the gesture
+  // and fills the draft; it never sends. Where the draft lease cannot be
+  // granted (Linux, see MagicanFloorDraftAdvertised) the composer registers
+  // no resolver, so a stray call is refused here.
+  auto resolver = GetFloorDraftResolver();
+  if (!packaged || !document.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() ||
+      !chrome::IsMagicanFloorFocusPath(frame.GetLastCommittedURL()) ||
+      !chrome::IsMagicanFloorDraftText(text) ||
+      !frame.HasTransientUserActivation() || !resolver) {
+    std::move(reply).Run(false);
+    return;
+  }
+  resolver.Run(frame, text, std::move(reply));
+}
+
+void FeedFirstDocument::OpenFloorLinkDraft(OpenFloorLinkDraftCallback reply) {
+  auto& frame = render_frame_host();
+  const auto current = Current();
+  const auto& url = frame.GetLastCommittedURL();
+  auto resolver = GetFloorLinkDraftResolver();
+  if (!resolver || !current.visible || !frame.IsActive() ||
+      !frame.IsInPrimaryMainFrame() || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !chrome::IsMagicanFloorFocusPath(url)) {
+    std::move(reply).Run(false);
+    return;
+  }
+  auto landing = TakeFloorLinkLanding(frame);
+  if (!landing) {
+    std::move(reply).Run(false);
+    return;
+  }
+  resolver.Run(frame, *landing, std::move(reply));
 }
 
 void FeedFirstDocument::FocusRunBar(chrome::mojom::RunBarMode mode,
@@ -743,6 +878,11 @@ void FeedFirstDocument::ReturnToWelcomeStage(
 
 }  // namespace
 
+void TouchStartupProfile(const Profile& profile) {
+  GetStartupSession().Touch(reinterpret_cast<uintptr_t>(&profile),
+                            ProfileStableId(profile));
+}
+
 void BindFeedFirst(
     content::RenderFrameHost* frame,
     mojo::PendingReceiver<chrome::mojom::MagicanFeedFirst> receiver) {
@@ -753,8 +893,7 @@ void BindFeedFirst(
   if (!profile || !profile->IsRegularProfile() || profile->IsOffTheRecord()) {
     return;
   }
-  GetStartupSession().Touch(reinterpret_cast<uintptr_t>(profile),
-                            ProfileStableId(*profile));
+  TouchStartupProfile(*profile);
   if (!IsStartupSurface(Describe(*frame), AllowDevOrigin())) {
     return;
   }
@@ -780,6 +919,34 @@ void SetFloorBarFocusResolver(
 
 void SetRunBarFocusResolver(RunBarFocusResolver resolver) {
   GetRunBarFocusResolver() = std::move(resolver);
+}
+
+void SetFloorDraftResolver(FloorDraftResolver resolver) {
+  GetFloorDraftResolver() = std::move(resolver);
+}
+
+void ObserveFloorLinkLanding(content::NavigationHandle& navigation) {
+  if (!navigation.IsInPrimaryMainFrame() ||
+      !IsFloorLinkLandingUrl(navigation.GetURL())) {
+    return;
+  }
+  auto* contents = navigation.GetWebContents();
+  const auto* profile =
+      Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (profile && profile->IsRegularProfile() && !profile->IsOffTheRecord()) {
+    FloorLinkLandingTracker::CreateForWebContents(contents);
+  }
+}
+
+std::optional<GURL> TakeFloorLinkLanding(content::RenderFrameHost& source) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&source);
+  auto* tracker =
+      contents ? FloorLinkLandingTracker::FromWebContents(contents) : nullptr;
+  return tracker ? tracker->Take(source) : std::nullopt;
+}
+
+void SetFloorLinkDraftResolver(FloorLinkDraftResolver resolver) {
+  GetFloorLinkDraftResolver() = std::move(resolver);
 }
 
 bool FocusFloorBarFromPage(content::RenderFrameHost& frame) {

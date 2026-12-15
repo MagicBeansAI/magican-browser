@@ -11,6 +11,8 @@
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/test/test_renderer_host.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -576,6 +578,82 @@ TEST_F(WheelControllerTest, PeerOriginDrivesAndNamesTheChip) {
   EXPECT_EQ(Read(kTab).peer_name, "Asha's MacBook");
 }
 
+using WheelPeerDocumentTest = content::RenderViewHostTestHarness;
+
+TEST_F(WheelPeerDocumentTest, PendingSignInPeerReleasesOnlyTheOriginalTab) {
+  automation::LaneRegistry registry;
+  std::string release_id;
+  std::vector<ExecutionControlAction> control_requests;
+  WheelController controller(
+      registry,
+      base::BindLambdaForTesting([&](std::string_view, std::string_view,
+                                     ExecutionControlAction action,
+                                     std::string_view) {
+        control_requests.push_back(action);
+        return true;
+      }),
+      base::BindRepeating([](std::string_view target) -> std::optional<TabKey> {
+        return target == "exact" ? std::optional<TabKey>(kTab) : std::nullopt;
+      }),
+      base::BindLambdaForTesting(
+          [&](std::string_view id, const automation::PeerGrant&) {
+            release_id = id;
+            return true;
+          }));
+  registry.GrantLane(kLane);
+  for (TabKey tab : {kTab, kOtherTab}) {
+    controller.TabAvailable(tab);
+    ASSERT_TRUE(registry.Own(kLane, tab));
+  }
+  std::vector<WheelSnapshot> original;
+  std::vector<WheelSnapshot> sibling;
+  auto watch_original = controller.WatchWheel(kTab, Record(original));
+  auto watch_sibling = controller.WatchWheel(kOtherTab, Record(sibling));
+
+  LaneStatus status;
+  status.lane = kLane;
+  status.execution_id = "execution";
+  status.status = LaneRunStatus::kWaitingUser;
+  status.input_type = "browser_handoff";
+  status.handoff_target_id = "exact";
+  status.peer = "Paired Mac";
+  const automation::PeerGrant grant{.workspace_id = "default",
+                                    .tab_id = kTab,
+                                    .lane = kLane,
+                                    .execution_id = "execution",
+                                    .generation = "original"};
+  status.peer_grant = grant;
+  registry.observers().SetStatus(status);
+  EXPECT_EQ(original.back().driver, WheelDriver::kPeer);
+  EXPECT_TRUE(original.back().peer_release_available);
+  EXPECT_EQ(sibling.back().driver, WheelDriver::kMagican);
+  EXPECT_FALSE(sibling.back().peer_release_available);
+
+  ASSERT_TRUE(controller.RequestPeerTakeover(kTab, kLane, "execution",
+                                             main_rfh()->GetWeakDocumentPtr()));
+  ASSERT_FALSE(release_id.empty());
+  EXPECT_EQ(original.back().peer_takeover_state, PeerTakeoverState::kPending);
+  EXPECT_EQ(sibling.back().peer_takeover_state, PeerTakeoverState::kNone);
+  EXPECT_FALSE(
+      controller.OnPeerGrantReleaseAcknowledged("wrong", grant, "released"));
+  auto wrong_grant = grant;
+  wrong_grant.generation = "other";
+  EXPECT_FALSE(controller.OnPeerGrantReleaseAcknowledged(
+      release_id, wrong_grant, "released"));
+  EXPECT_EQ(original.back().driver, WheelDriver::kPeer);
+
+  EXPECT_TRUE(
+      controller.OnPeerGrantReleaseAcknowledged(release_id, grant, "released"));
+  EXPECT_EQ(original.back().driver, WheelDriver::kYou);
+  EXPECT_TRUE(controller.HasUserHold(kTab));
+  EXPECT_FALSE(controller.HasUserHold(kOtherTab));
+  EXPECT_TRUE(controller.IsSignInHandoffTab(kTab));
+  EXPECT_FALSE(controller.CanRequestResume(kTab, kLane, "execution"));
+  EXPECT_TRUE(control_requests.empty());
+  registry.observers().SetStatus(status);
+  EXPECT_EQ(original.back().driver, WheelDriver::kYou);
+}
+
 TEST_F(WheelControllerTest, EscalatedPausesAndWaitsNeedTheUser) {
   OpenLane();
   connected_ = true;
@@ -635,12 +713,14 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
     LessonTapeScope scope;
     std::string lane;
     std::string request_id;
+    bool user_input_took_wheel = false;
   };
   std::vector<Click> clicks;
   controller_.SetLessonClickCallback(base::BindRepeating(
       [](std::vector<Click>* out, const LessonTapeScope& scope,
-         const std::string& lane, const std::string& request_id) {
-        out->push_back({scope, lane, request_id});
+         const std::string& lane, const std::string& request_id,
+         bool user_input_took_wheel) {
+        out->push_back({scope, lane, request_id, user_input_took_wheel});
       },
       &clicks));
 
@@ -693,6 +773,111 @@ TEST_F(WheelControllerTest, RecordsScopedLessonClicksWithCoalescing) {
   controller_.SetLessonTapeScope(std::nullopt);
   controller_.NotifyLessonUserClick(kTab, start + base::Milliseconds(1100));
   EXPECT_EQ(4u, clicks.size());
+}
+
+TEST_F(WheelControllerTest, OriginalLessonStopsIfTheBoundDocumentRetires) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  controller_.TabAvailable(kOtherTab);
+  ASSERT_TRUE(registry_.Bind(kLane, kTab));
+  Push("execution", LaneRunStatus::kRunning);
+  EXPECT_EQ(std::optional<std::string>("execution"),
+            controller_.ReadOriginalLessonExecution(kTab, kLane));
+  EXPECT_FALSE(Read(kTab).tutor);
+  EXPECT_FALSE(controller_.ReadOriginalLessonExecution(kOtherTab, kLane));
+  EXPECT_FALSE(controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "foreign", "lesson", "rev-1"}, kLane));
+  auto first = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-1"}, kLane);
+  ASSERT_TRUE(first);
+  EXPECT_TRUE(Read(kTab).tutor);
+  controller_.SetLessonTapeScope(std::nullopt);
+  EXPECT_TRUE(Read(kTab).tutor);
+  controller_.TabDocumentChanged(kTab);
+  EXPECT_FALSE(Read(kTab).tutor);
+  auto next = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-2"}, kLane);
+  ASSERT_TRUE(next);
+  first.RunAndReset();
+  EXPECT_TRUE(Read(kTab).tutor);
+  ASSERT_TRUE(registry_.Own(kLane, kOtherTab));
+  EXPECT_FALSE(Read(kTab).tutor);
+  EXPECT_FALSE(controller_.ReadOriginalLessonExecution(kTab, kLane));
+  EXPECT_FALSE(controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-2"}, kLane));
+}
+
+TEST_F(WheelControllerTest, OriginalLessonRejectsClickAfterDeadlineBeforeTimerRuns) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  ASSERT_TRUE(registry_.Bind(kLane, kTab));
+  Push("execution", LaneRunStatus::kRunning);
+  auto lease = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-1"}, kLane);
+  ASSERT_TRUE(lease);
+
+  int clicks = 0;
+  controller_.SetLessonClickCallback(base::BindLambdaForTesting(
+      [&clicks](const LessonTapeScope&, const std::string&,
+                const std::string&, bool) { ++clicks; }));
+  // Pass an expired event time without advancing mock time, leaving the
+  // OneShotTimer callback pending while exercising the click sink deadline.
+  controller_.NotifyLessonUserClick(
+      kTab, task_environment_.NowTicks() + base::Seconds(2));
+  EXPECT_EQ(0, clicks);
+  EXPECT_TRUE(Read(kTab).tutor);
+}
+
+TEST_F(WheelControllerTest, OriginalLessonStopsOnPrivateHandoff) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  ASSERT_TRUE(registry_.Bind(kLane, kTab));
+  Push("execution", LaneRunStatus::kRunning);
+  auto lease = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-1"}, kLane);
+  ASSERT_TRUE(lease);
+
+  int clicks = 0;
+  controller_.SetLessonClickCallback(base::BindLambdaForTesting(
+      [&clicks](const LessonTapeScope&, const std::string&,
+                const std::string&, bool) { ++clicks; }));
+  LaneStatus private_handoff;
+  private_handoff.lane = kLane;
+  private_handoff.execution_id = "execution";
+  private_handoff.status = LaneRunStatus::kWaitingUser;
+  private_handoff.input_type = "browser_handoff";
+  registry_.observers().SetStatus(private_handoff);
+
+  EXPECT_FALSE(Read(kTab).tutor);
+  controller_.NotifyLessonUserClick(kTab, task_environment_.NowTicks());
+  EXPECT_EQ(0, clicks);
+}
+
+TEST_F(WheelControllerTest, OriginalLessonRecordsTheClickThatTakesWheel) {
+  registry_.GrantLane(kLane);
+  controller_.TabAvailable(kTab);
+  ASSERT_TRUE(registry_.Bind(kLane, kTab));
+  Push("execution", LaneRunStatus::kRunning);
+  auto lease = controller_.BindOriginalLessonExecution(
+      LessonTapeScope{kTab, "execution", "lesson", "rev-1"}, kLane);
+  ASSERT_TRUE(lease);
+
+  std::vector<bool> input_edges;
+  controller_.SetLessonClickCallback(base::BindLambdaForTesting(
+      [&input_edges](const LessonTapeScope&, const std::string&,
+                     const std::string&, bool user_input_took_wheel) {
+        input_edges.push_back(user_input_took_wheel);
+      }));
+  const auto now = task_environment_.NowTicks();
+  const bool user_input_took_wheel =
+      controller_.TakeWheelOnUserInput(kTab, /*lesson_click_follows=*/true);
+  ASSERT_TRUE(user_input_took_wheel);
+  controller_.NotifyLessonUserClick(kTab, now, user_input_took_wheel);
+
+  EXPECT_THAT(input_edges, ElementsAre(true));
+  EXPECT_FALSE(Read(kTab).tutor);
+  controller_.NotifyLessonUserClick(kTab, now + base::Milliseconds(300));
+  EXPECT_THAT(input_edges, ElementsAre(true));
 }
 
 TEST_F(WheelControllerTest, NamesOnlyTheAdmittedLessonDriverTutor) {

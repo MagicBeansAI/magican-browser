@@ -22,6 +22,47 @@ bool ValidId(const std::string* id) {
          });
 }
 
+std::optional<MeasurementSource> ReadMeasurementSource(
+    const base::DictValue& source) {
+  const auto* id = source.FindString("source_id");
+  const auto* label = source.FindString("label");
+  const auto* value = source.FindString("value");
+  const auto displayable = [](const std::string* text, size_t cap) {
+    return text && text->size() <= cap &&
+           !base::TrimWhitespaceASCII(*text, base::TRIM_ALL).empty() &&
+           std::ranges::none_of(
+               *text, [](unsigned char ch) { return ch < 0x20 || ch == 0x7f; });
+  };
+  if (source.size() != 3 || !id || id->empty() || id->size() > 80 ||
+      !std::ranges::all_of(*id,
+                           [](char ch) { return ch >= '!' && ch <= '~'; }) ||
+      !displayable(label, 160) || !displayable(value, 96)) {
+    return std::nullopt;
+  }
+  return MeasurementSource{*label, *value};
+}
+
+std::optional<SelectionMeasurements> ReadMeasurements(
+    const base::DictValue& proof) {
+  const auto* hash = proof.FindString("selection_sha256");
+  const auto generation = proof.FindInt("tab_generation");
+  const auto* selected = proof.FindDict("selected");
+  const auto* saved = proof.FindDict("saved");
+  if (proof.size() != 4 || !hash || hash->size() != 64 ||
+      !base::ContainsOnlyChars(*hash, "0123456789abcdef") ||
+      !generation || *generation < 0 || !selected || !saved) {
+    return std::nullopt;
+  }
+  auto selected_source = ReadMeasurementSource(*selected);
+  auto saved_source = ReadMeasurementSource(*saved);
+  if (!selected_source || !saved_source ||
+      *selected->FindString("source_id") == *saved->FindString("source_id")) {
+    return std::nullopt;
+  }
+  return SelectionMeasurements{*hash, *generation, std::move(*selected_source),
+                               std::move(*saved_source)};
+}
+
 std::optional<SelectionOffer> ReadOffer(const base::DictValue& value) {
   const auto* id = value.FindString("id");
   const auto* family = value.FindString("family");
@@ -60,21 +101,26 @@ std::optional<SelectionOffer> ReadOffer(const base::DictValue& value) {
   const bool connection_extra = *family == "connect" && !saved_context.empty() &&
                                 surprise >= 0.9 && relevance >= 0.75 &&
                                 confidence >= 0.75;
+  const auto* render = value.FindString("render");
+  const bool card = render && *render == "card";
+  const auto* proof = value.FindDict("source_measurements");
   return SelectionOffer{
       .id = *id,
       .family = *family,
       .line = *line,
       .thread_id = ValidId(thread_id) ? *thread_id : std::string(),
       .saved_context = std::move(saved_context),
-      .score = 0.3 * surprise + 0.3 * relevance +
-               0.15 * score("variety") + 0.1 * score("doability") +
-               0.15 * confidence,
+      .score = 0.3 * surprise + 0.3 * relevance + 0.15 * score("variety") +
+               0.1 * score("doability") + 0.15 * confidence,
       .rare = surprise >= 0.9,
       .connection_extra = connection_extra,
       .private_offer = private_offer,
-      .card = value.FindString("render") && *value.FindString("render") == "card",
+      .card = card,
       .placement = *placement == "chip" ? SelectionPlacement::kChip
                                         : SelectionPlacement::kEar,
+      .measurements = !private_offer && card && *placement == "chip" && proof
+                          ? ReadMeasurements(*proof)
+                          : std::nullopt,
   };
 }
 

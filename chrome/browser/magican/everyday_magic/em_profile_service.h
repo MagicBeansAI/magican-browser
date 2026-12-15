@@ -143,7 +143,8 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                std::string moment_id,
                bool ambient,
                uint64_t flight,
-               std::string body);
+               std::string body,
+               std::string selection_sha256);
 
   // Claims the profile quiet period for one dwell or article_done. Select
   // does not call this. Zero leaves the caller's detector uncommitted.
@@ -269,7 +270,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   bool ConsumeStream(std::string_view chunk);
   bool FinishStreamFrame();
   void TrackSelection(const QueuedMoment& item, bool started);
-  void DeliverSelectionResult(const SelectionResult& result);
+  void DeliverSelectionResult(SelectionResult result);
   void OnStreamResponse(uint64_t epoch,
                         const GURL& final_url,
                         const network::mojom::URLResponseHead& head);
@@ -310,6 +311,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
     std::string moment_id;
     std::string tab_id;
     int generation;
+    std::string selection_sha256;
     content::WeakDocumentPtr document;
     base::TimeTicks expires;
     std::vector<std::string> offers;

@@ -13,25 +13,23 @@
 #include <string_view>
 
 #include "base/callback_list.h"
-#include "base/functional/callback_forward.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
-#include "base/scoped_observation.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
-#include "chrome/browser/ui/side_panel/side_panel_entry_observer.h"
 #include "chrome/browser/ui/tabs/tab_change_type.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
-#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
 #include "ui/base/window_open_disposition.h"
-#include "ui/views/view_tracker.h"
 #include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "base/memory/ref_counted.h"
+#include "base/timer/timer.h"
 #include "chrome/common/magican_thread_binding.mojom-forward.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
@@ -45,8 +43,6 @@ class ThreadAskHandler;
 
 class BrowserWindowInterface;
 class Profile;
-class SidePanelEntry;
-class SidePanelEntryScope;
 class TabStripModel;
 struct TabStripSelectionChange;
 
@@ -70,12 +66,8 @@ namespace views {
 class View;
 }  // namespace views
 
-// Registers and manages the Magican SidePanelEntry when
-// --magican-native-automation is enabled. Hosts the UI-origin /side-panel page
-// inside an unprivileged views::WebView confined to the UI origin, and syncs
-// the active eligible tab id into the URL fragment (#tab=<int> or #tab=).
+// Routes the browser commands moved out of the old Magican right panel.
 class MagicanSidePanelCoordinator : public TabStripModelObserver,
-                                    public SidePanelEntryObserver,
                                     public content::WebContentsObserver {
  public:
   explicit MagicanSidePanelCoordinator(BrowserWindowInterface* browser);
@@ -108,20 +100,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   // The Composer floor owns chat wherever the bar reaches: the packaged app
   // and the development origin.
   static bool UsesFloorChat();
-
-  // On a floor host no Magican surface opens in the right panel, so the entry
-  // is not registered and a restored session never allocates panel width.
-  // Bar-off and non-floor hosts keep the tools entry.
-  static constexpr bool ShouldRegisterPanelEntry(bool floor_chat) {
-    return !floor_chat;
-  }
-
-  // The retired host column drops only when floor chat is on and the visible
-  // entry is the Magican host. Bookmarks and the other tools keep a column.
-  static constexpr bool RetiredHostDropsColumn(bool floor_chat,
-                                               bool magican_host_showing) {
-    return floor_chat && magican_host_showing;
-  }
 
   // True iff `url` stays on `ui_origin` without userinfo. An HTTP(S) origin
   // accepts only HTTP(S). The packaged chrome-untrusted://magican-app origin
@@ -275,6 +253,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   chrome::mojom::ThreadActionPtr ClaimFloorAsk(
       content::RenderFrameHost& frame,
       uint64_t capture_request);
+  // Native action on the original window's transient Retry toast.
+  void RetryCapturedAsk(const std::string& request);
   void ReportFloorAskPurpose(content::RenderFrameHost& frame,
                              const std::string& generation,
                              const std::string& purpose_id,
@@ -285,10 +265,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
       content::RenderFrameHost& frame,
       const std::string& generation);
 
-  void OnEntryShown(SidePanelEntry* entry) override;
-  void OnEntryWillHide(SidePanelEntry* entry,
-                       SidePanelEntryHideReason reason) override;
-  void OnEntryHideCancelled(SidePanelEntry* entry) override;
   void DidStartNavigation(content::NavigationHandle* navigation) override;
 #endif
 
@@ -300,44 +276,24 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   void RenderFrameDeleted(content::RenderFrameHost* render_frame_host) override;
   void WebContentsDestroyed() override;
 
-  // Focus the shared Loom destination list. When this window's Left Loom can
-  // show, expands that rail and does not load /loom here. Otherwise shows this
-  // panel on /loom, including when the old toolbar fallback calls it. Returns
-  // false when no target can handle it or an existing non-Loom panel owns state.
+  // Focus the left rail, falling back to the full-page Loom in this window.
   bool FocusLoom();
-  // Close only a visible packaged /loom fallback and restore its prior focus.
-  bool CloseLoom();
-
-  // The Left Loom's "Search conversation history" opens this panel on
-  // /search. Posted from that document; never called inside its navigation.
   void ShowConversationSearch();
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   bool ShowEverydayMagicEar();
 #endif
 
-  GURL CommittedPanelUrlForTesting() const;
-
  private:
-  std::unique_ptr<views::View> CreateMagicanWebView(
-      SidePanelEntryScope& scope);
-  // MarkAsSidePanel CHECKs a primary frame node. The page node exists as
-  // soon as the WebContents does; the frame node arrives in
-  // RenderFrameCreated.
-  void MaybeMarkSidePanel(content::WebContents* contents);
-
-  GURL BuildSidePanelUrl(std::string_view fragment) const;
   GURL LoomUrl() const;
   GURL SearchUrl() const;
-  void LoadLoom();
   bool HandleRetiredPanelSearch(content::WebContents* source,
                                 const GURL& target,
                                 bool user_gesture);
   void OpenSearchFromCurrentPanel(content::WeakDocumentPtr document);
-  void LoadSearch();
-  // A committed /loom, or a #focus-left-loom request, opens the Left Loom
-  // when that rail is reserved. Posted, never called from inside
-  // DidFinishNavigation.
-  void SteerPanelLoomToLeftRail();
+  bool HandleRetiredPanelLoom(content::WebContents* source,
+                              const GURL& target,
+                              bool user_gesture);
+  void OpenLoomFromCurrentPanel(content::WeakDocumentPtr document);
   // Closes a committed Ear, Runs/Ambient or other full-page document out of
   // the floor right panel and, for an explicit gesture, hands it to its
   // notifier or tab home.
@@ -388,7 +344,9 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   chrome::mojom::ThreadActionPtr ClaimAskPurpose(
       content::RenderFrameHost& panel_frame,
       bool floor = false);
+  void OfferPendingCapturedAsk(uint64_t capture_request);
   void ShowCapturedAskFallback(uint64_t capture_request, bool accepted);
+  void ExpireCapturedAskRetry(uint64_t capture_request);
   void ClearPendingCapturedAsk();
   bool MatchesFloorAskSource() const;
   void ApplyThreadPurpose(content::RenderFrameHost& frame,
@@ -401,7 +359,8 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   bool MaybeOpenThreadFromAsk(content::WebContents& source,
                               content::RenderFrameHost* selection_frame,
                               bool require_selection,
-                              const std::string& draft_prompt);
+                              const std::string& draft_prompt,
+                              bool report_refusal);
   void AcceptThreadCapture(
       uint64_t action,
       std::unique_ptr<magican::ThreadBindingCapture> capture);
@@ -427,8 +386,6 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   ui::ScopedUnownedUserData<MagicanSidePanelCoordinator>
       scoped_unowned_user_data_;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  base::ScopedObservation<SidePanelEntry, SidePanelEntryObserver>
-      entry_observation_{this};
   std::unique_ptr<magican::menus::ThreadAskHandler> thread_ask_handler_;
   std::unique_ptr<PendingThreadAction> omnibox_thread_draft_;
   std::unique_ptr<PendingThreadAction> pending_thread_action_;
@@ -440,21 +397,17 @@ class MagicanSidePanelCoordinator : public TabStripModelObserver,
   std::string pending_ask_draft_prompt_;
   std::optional<uint64_t> pending_ask_request_;
   std::optional<uint64_t> offered_floor_ask_;
+  base::RepeatingCallback<bool()> pending_ask_authority_;
+  base::OneShotTimer retry_ask_timer_;
+  bool retried_ask_ = false;
   uint64_t thread_action_ = 0;
   uint64_t thread_capture_request_ = 0;
   uint64_t thread_revision_ = 0;
 #endif
-  bool side_panel_marked_ = false;
-  // Set by FocusLoom until the panel document is /loom. CreateMagicanWebView
-  // reads it when the panel is not up yet.
-  bool focus_loom_ = false;
-  views::ViewTracker loom_fallback_focus_;
   // Set by ShowConversationSearch until the panel document is /search.
-  bool focus_search_ = false;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   void PublishPackagedPanelState();
   base::CallbackListSubscription ear_status_subscription_;
-  bool explicit_ear_open_ = false;
 #endif
   base::WeakPtrFactory<MagicanSidePanelCoordinator> weak_factory_{this};
 };

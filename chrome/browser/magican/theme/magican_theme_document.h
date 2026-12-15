@@ -13,8 +13,10 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/common/magican_theme.mojom.h"
+#include "content/public/browser/visibility.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 
+class BrowserWindowInterface;
 class Profile;
 
 namespace content {
@@ -49,11 +51,24 @@ bool SaveAppearance(Profile& profile,
 
 #if BUILDFLAG(IS_MAC)
 void RefreshPrincipalTheme(Profile& profile);
+#elif BUILDFLAG(IS_LINUX)
+void RefreshLinuxPrincipalLook(BrowserWindowInterface& window);
 #endif
 
 // Binds only for an admitted document. The receiver is dropped otherwise.
 void BindTheme(content::RenderFrameHost* frame,
                mojo::PendingReceiver<chrome::mojom::MagicanTheme> receiver);
+
+// The ambient state sent to an admitted document. Only the active tab of an
+// attached tab owns the window's one ambient slot; every other admitted
+// document (a background or detached tab, or contents outside a tab such as
+// Composer) is inactive. The owner runs only while its contents are
+// VISIBLE: a hidden or minimised window reports HIDDEN and a covered one
+// OCCLUDED, and both pause. Battery Saver pauses without changing the level.
+chrome::mojom::MagicanAmbientState AmbientStateFor(
+    bool owns_window_slot,
+    content::Visibility visibility,
+    bool battery_saver_active);
 
 }  // namespace magican::theme
 

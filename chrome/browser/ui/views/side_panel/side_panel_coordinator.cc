@@ -75,6 +75,9 @@ void SidePanelCoordinator::TearDownPreBrowserWindowDestruction() {
 
 void SidePanelCoordinator::Toggle(SidePanelEntryKey key,
                                   SidePanelOpenTrigger open_trigger) {
+  if (key.id() == SidePanelEntryId::kMagican) {
+    return;
+  }
   // If an entry is already showing in the sidepanel, the sidepanel
   // should be closed.
   SidePanel* side_panel = GetSidePanel();
@@ -102,6 +105,9 @@ void SidePanelCoordinator::Toggle(SidePanelEntryKey key,
 void SidePanelCoordinator::ShowFrom(
     SidePanelEntryKey entry_key,
     gfx::Rect starting_bounds_in_browser_coordinates) {
+  if (entry_key.id() == SidePanelEntryId::kMagican) {
+    return;
+  }
   SidePanel* side_panel = GetSidePanel();
   side_panel->set_animation_starting_bounds_for_content(
       starting_bounds_in_browser_coordinates);
@@ -134,6 +140,9 @@ void SidePanelCoordinator::Show(
     const UniqueKey& input,
     std::optional<SidePanelOpenTrigger> open_trigger,
     bool suppress_animations) {
+  if (input.key.id() == SidePanelEntryId::kMagican) {
+    return;
+  }
   // Side panel is not supported for non-normal browsers.
   if (browser_->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
     return;

@@ -4,6 +4,8 @@
 
 #include "chrome/browser/ui/cocoa/status_icons/status_icon_mac.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <memory>
 #include <string>
 
@@ -31,6 +33,35 @@ TEST_F(StatusIconMacTest, Create) {
   gfx::ImageSkia* image = rb.GetImageSkiaNamed(IDR_STATUS_TRAY_ICON);
   icon->SetImage(*image);
   icon->SetToolTip(u"tool tip");
+}
+
+TEST_F(StatusIconMacTest, ReducedMotionSettlesLiveBadges) {
+  auto icon = std::make_unique<StatusIconMac>();
+  icon->SetAttentionBadge(true, true);
+  NSStatusBarButton* button = icon->item().button;
+  CALayer* attention = button.layer.sublayers.lastObject;
+  ASSERT_TRUE(attention);
+  icon->ApplyBadgeMotion(false);
+  EXPECT_TRUE([attention animationForKey:@"magicanAttentionSlow"]);
+
+  icon->SetCompletionBadge(true, 0.0, false);
+  CALayer* completion = button.layer.sublayers.lastObject;
+  ASSERT_TRUE(completion);
+  ASSERT_NE(attention, completion);
+  // Model a completion already in flight without changing the system setting.
+  CABasicAnimation* pop = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+  pop.duration = 1.0;
+  [completion addAnimation:pop forKey:@"magicanCompletionPop"];
+
+  icon->ApplyBadgeMotion(true);
+  EXPECT_FALSE([attention animationForKey:@"magicanAttentionSlow"]);
+  EXPECT_FALSE([completion animationForKey:@"magicanCompletionPop"]);
+  EXPECT_EQ(button.layer, attention.superlayer);
+  EXPECT_EQ(button.layer, completion.superlayer);
+
+  icon->ApplyBadgeMotion(false);
+  EXPECT_TRUE([attention animationForKey:@"magicanAttentionSlow"]);
+  EXPECT_FALSE([completion animationForKey:@"magicanCompletionPop"]);
 }
 
 TEST_F(StatusIconMacTest, CreateMenu) {

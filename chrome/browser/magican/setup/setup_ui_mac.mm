@@ -353,7 +353,8 @@ void SetupUI::Handle(Action action, const base::ListValue& args) {
           [@"x-apple.systempreferences:com.apple.preference.security?"
               stringByAppendingString:row->pane]));
       if (!os::BrowserUrlHandler().Open(url)) {
-        message_ = "Could not open System Settings.";
+        message_ = "System Settings did not open. Open the requested permission "
+                    "pane in System Settings, then retry.";
       }
       if (row->probe == Probe::kMessages) {
         messages_status_ = "unknown";

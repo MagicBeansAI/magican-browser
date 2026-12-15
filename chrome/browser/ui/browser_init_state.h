@@ -131,8 +131,12 @@ class BrowserInitState {
                ? browser_window_create_params_.magican_workspace_restore_hint
                : imported_workspace_hint_;
   }
+  const base::UnguessableToken& magican_paired_product_key() const {
+    return browser_window_create_params_.magican_paired_product_key;
+  }
   bool RequiresMagicanWorkspaceSession() const {
-    return magican_workspace().has_value() ||
+    return !magican_paired_product_key().is_empty() ||
+           magican_workspace().has_value() ||
            !magican_workspace_restore_hint().empty();
   }
 
@@ -157,6 +161,9 @@ class BrowserInitState {
   bool AdoptRestoredMagicanWorkspace(
       BrowserWindowCreateParams::MagicanWorkspaceBinding binding,
       base::UnguessableToken session_key);
+  // Retires only the named native restore binding. Its disk reference stays
+  // as a fence against using the profile's Personal session.
+  void RetireRestoredMagicanWorkspace(const base::UnguessableToken& session_key);
 
   // Number shortcuts read the Workspace roster asynchronously. Keep the
   // latest outstanding shortcut in the source window.

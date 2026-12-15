@@ -56,6 +56,7 @@ struct Registration {
   scoped_refptr<DesktopDutyQueue> queue GUARDED_BY(lock);
   scoped_refptr<DesktopDutyQueue> notch_queue GUARDED_BY(lock);
   ScreenCaptureStager stager GUARDED_BY(lock);
+  FloorScreenAsk floor_screen_ask GUARDED_BY(lock);
   OpenDesktopPath open GUARDED_BY(lock);
   base::RepeatingCallback<void(std::optional<OrbComposerAnchor>)> open_composer
       GUARDED_BY(lock);
@@ -721,7 +722,26 @@ bool EnqueueScreenAction(
 
 }  // namespace
 
+void RegisterFloorScreenAsk(FloorScreenAsk offer) {
+  auto& registration = GetRegistration();
+  base::AutoLock lock(registration.lock);
+  registration.floor_screen_ask = std::move(offer);
+}
+
 bool TriggerDesktopScreenAction(ScreenAction action) {
+  if (action == ScreenAction::kAsk || action == ScreenAction::kRegion) {
+    FloorScreenAsk offer;
+    {
+      auto& registration = GetRegistration();
+      base::AutoLock lock(registration.lock);
+      offer = registration.floor_screen_ask;
+    }
+    if (offer) {
+      if (const auto accepted = offer.Run(action); accepted.has_value()) {
+        return *accepted;
+      }
+    }
+  }
   const auto queue = ScreenQueue();
   return queue && queue->SupportsScreenAction(action) &&
          EnqueueScreenAction(*queue, action);
@@ -736,12 +756,17 @@ bool TriggerScopedDesktopRegion(ScreenCaptureScope scope,
                              std::move(is_current), std::move(scope));
 }
 
-bool RequestDesktopRegionPreview(base::RepeatingCallback<bool()> is_current,
+bool RequestDesktopScreenPreview(ScreenPreview preview,
+                                 base::RepeatingCallback<bool()> is_current,
                                  DesktopRouteCallback reply) {
+  const ScreenAction action = preview == ScreenPreview::kRegion
+                                  ? ScreenAction::kRegion
+                                  : ScreenAction::kAsk;
   const auto queue = ScreenQueue();
-  return queue && queue->SupportsScreenAction(ScreenAction::kRegion) &&
+  return is_current && reply && queue && queue->SupportsScreenAction(action) &&
          queue->Push({.method = "screen.capture.preview",
-                      .body = {},
+                      .body = base::DictValue().Set("action",
+                                                  static_cast<int>(action)),
                       .expires = base::TimeTicks::Now() + base::Seconds(2),
                       .reply = std::move(reply),
                       .authorize_screen_capture = std::move(is_current)});

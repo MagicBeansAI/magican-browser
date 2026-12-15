@@ -127,3 +127,8 @@ scope change revokes. The body is either one tab generation or `{all: true}`.
 At most eight revokes are in flight. When that cap is full the oldest is
 dropped so off and scope-change can still be sent. A failed revoke is not
 retried.
+
+The own-tab audio disclosure's Start listening and Cancel controls apply to
+the disclosure the browser presented for the exact tab and navigation.
+Replacing or clearing that disclosure retires both older controls. A callback
+from the retired presentation cannot start audio or dismiss a newer prompt.

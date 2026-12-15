@@ -353,16 +353,6 @@ TEST(MagicanPanelDocumentPathTest, AlwaysLoadsTheToolDocument) {
             magican::MagicanPanelDocumentPath());
 }
 
-TEST(MagicanSidePanelCoordinatorTest, RetiredHostDropsOnlyTheMagicanColumn) {
-  EXPECT_TRUE(MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, true));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(true, false));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, true));
-  EXPECT_FALSE(
-      MagicanSidePanelCoordinator::RetiredHostDropsColumn(false, false));
-}
-
 TEST(MagicanSidePanelCoordinatorTest, RetiredHostClearsPreviousToolBounds) {
   constexpr gfx::Rect kBookmarks(800, 80, 360, 640);
   constexpr gfx::Size kPanelMinimum(360, 200);
@@ -439,17 +429,21 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRejectsChatInToolPanel) {
       /*allow_offline_ui=*/true));
 }
 
-TEST(MagicanSidePanelCoordinatorTest, PackagedFloorRetiresPanelSearchRoute) {
+TEST(MagicanSidePanelCoordinatorTest, EveryHostRetiresPanelSearchRoute) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor;
-  floor.InitAndEnableFeature(chrome::features::kMagicanComposerBar);
-  const GURL origin(chrome::kPackagedMagicanUiOrigin);
-  for (const auto* path : {"/search", "/search/", "/search?query=notes"}) {
-    EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-        origin, origin.Resolve(path), /*allow_offline_ui=*/true));
+  floor.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  for (const GURL& origin : {GURL(chrome::kPackagedMagicanUiOrigin),
+                            GURL("http://localhost:5173")}) {
+    for (const auto* path :
+         {"/search", "/search/", "/search?query=notes", "/s%65arch"}) {
+      EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+          origin, origin.Resolve(path), /*allow_offline_ui=*/true))
+          << origin << ' ' << path;
+    }
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
   }
-  EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
-      origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredThreadDocumentHasNoPanelTicket) {
@@ -563,6 +557,22 @@ TEST(MagicanSidePanelCoordinatorTest, NonFloorPanelRefusesChatRoutes) {
                    .is_valid());
 }
 
+TEST(MagicanSidePanelCoordinatorTest, LoomCannotMountInTheRightPanel) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor;
+  floor.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  for (const GURL& origin : {GURL(chrome::kPackagedMagicanUiOrigin),
+                            GURL("http://localhost:5173")}) {
+    for (const auto* path : {"/loom", "/loom/", "/l%6fom", "/loom?left-loom=1"}) {
+      EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+          origin, origin.Resolve(path), /*allow_offline_ui=*/true))
+          << origin << ' ' << path;
+    }
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
+  }
+}
+
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
@@ -572,6 +582,12 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   EXPECT_EQ(Surface::kLoom,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 origin, origin.Resolve("/loom")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel#focus-left-loom")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/loom/")));
   EXPECT_EQ(Surface::kEar,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 origin, origin.Resolve("/everyday-magic/ear")));
@@ -588,7 +604,7 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   for (const auto* path :
        {"/everyday-magic/ear?x=1", "/everyday-magic/earnest",
         "/everyday-magic", "/side-panel/thread", "/chat", "/live-work",
-        "/loom/", "/settings"}) {
+        "/settings"}) {
     EXPECT_EQ(Surface::kFullPage,
               MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                   origin, origin.Resolve(path)))
@@ -643,11 +659,6 @@ TEST(MagicanSidePanelCoordinatorTest, RetiredFloorSurfacesSteerUnlessAskPending)
       Surface::kLoom, /*has_pending_action=*/false));
   EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldSteerRetiredPanelSurface(
       Surface::kNone, /*has_pending_action=*/false));
-}
-
-TEST(MagicanSidePanelCoordinatorTest, FloorHostDoesNotRegisterRightPanelEntry) {
-  EXPECT_FALSE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(true));
-  EXPECT_TRUE(MagicanSidePanelCoordinator::ShouldRegisterPanelEntry(false));
 }
 
 TEST(MagicanSidePanelCoordinatorTest, RetiredPanelSteerDropsStaleGestureCommit) {

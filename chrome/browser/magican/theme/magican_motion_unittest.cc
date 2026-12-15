@@ -43,6 +43,17 @@ TEST(MagicanMotionTest, V02DurationsMatchTheDesignTable) {
   EXPECT_EQ(kMinFlashPeriod, base::Seconds(1) / kMaxFlashHz);
 }
 
+TEST(MagicanMotionTest, PanelAssemblyUsesMaterialSpacingAndStillSettles) {
+  EXPECT_EQ(PanelAssemblyDelay(Level::kFull, /*premium=*/false), kStagger);
+  EXPECT_EQ(PanelAssemblyDelay(Level::kCalm, /*premium=*/false), kStagger);
+  EXPECT_EQ(PanelAssemblyDelay(Level::kFull, /*premium=*/true),
+            kStaggerTight);
+  EXPECT_EQ(PanelAssemblyDelay(Level::kCalm, /*premium=*/true),
+            kStaggerTight);
+  EXPECT_TRUE(PanelAssemblyDelay(Level::kStill, /*premium=*/false).is_zero());
+  EXPECT_TRUE(PanelAssemblyDelay(Level::kStill, /*premium=*/true).is_zero());
+}
+
 TEST(MagicanMotionTest, SpringsMatchTheDesignTable) {
   EXPECT_DOUBLE_EQ(kSpringJelly.zeta, 0.42);
   EXPECT_EQ(kSpringJelly.response_ms, 280);

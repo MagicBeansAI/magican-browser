@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -27,6 +26,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/infobars/simple_alert_infobar_creator.h"
 #include "chrome/browser/magican/automation/automation_service.h"
+#include "chrome/browser/magican/automation/client_identity.h"
 #include "chrome/browser/magican/automation/cookie_scope.h"
 #include "chrome/browser/magican/automation/group_color.h"
 #include "chrome/browser/magican/automation/lane_partition.h"
@@ -446,12 +446,15 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
         tab ? tab->GetBrowserWindowInterface() : nullptr;
     if (window && window->IsActive() && tab->IsVisible() &&
         tab->GetContents() == web_contents()) {
-      owner_->wheel_controller_->TakeWheelOnUserInput(tab_);
-      if (SourceOfInput(event) == InputSource::kUser &&
+      const bool click_follows =
+          SourceOfInput(event) == InputSource::kUser &&
           (event.GetType() == blink::WebInputEvent::Type::kMouseDown ||
-           event.GetType() == blink::WebInputEvent::Type::kTouchStart)) {
+           event.GetType() == blink::WebInputEvent::Type::kTouchStart);
+      const bool user_input_took_wheel =
+          owner_->wheel_controller_->TakeWheelOnUserInput(tab_, click_follows);
+      if (click_follows) {
         owner_->wheel_controller_->NotifyLessonUserClick(
-            tab_, base::TimeTicks::Now());
+            tab_, base::TimeTicks::Now(), user_input_took_wheel);
       }
     }
   }
@@ -741,6 +744,8 @@ void BrowserAutomationHost::StartWheel() {
       base::BindRepeating(&BrowserAutomationHost::SendExecutionControl,
                           base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
+                          base::Unretained(this)),
+      base::BindRepeating(&BrowserAutomationHost::SendPeerGrantRelease,
                           base::Unretained(this)));
   wheel_controller_->SetLessonClickCallback(base::BindRepeating(
       &BrowserAutomationHost::RecordLessonClick, base::Unretained(this)));
@@ -1012,67 +1017,6 @@ bool BrowserAutomationHost::KeepWheelHeldTab(TabKey tab) const {
   return wheel_controller_ && wheel_controller_->HasUserHold(tab);
 }
 
-std::optional<base::DictValue> BrowserAutomationHost::PeerPointer(
-    const base::DictValue& params) {
-  const auto* lane = params.FindString("lane");
-  const auto* execution = params.FindString("executionId");
-  const auto* target = params.FindString("targetId");
-  const auto* peer = params.FindString("peer");
-  if (!wheel_controller_ || !HasControlConnection() || !lane ||
-      !execution || !target || !peer ||
-      !registry_.RunIsOpen(*lane) || IsTablessLane(*lane)) {
-    return std::nullopt;
-  }
-  const auto* status = registry_.observers().GetStatus(*lane);
-  if (!status || status->status != LaneRunStatus::kRunning ||
-      status->execution_id != *execution || status->peer != *peer) {
-    return std::nullopt;
-  }
-  const auto owned = FindTarget(*target);
-  if (!owned || !registry_.IsOwned(*lane, owned->tab) ||
-      IsTabPrivate(owned->tab)) {
-    return std::nullopt;
-  }
-  auto* contents = ContentsFor(owned->tab);
-  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  const auto snapshot = wheel::ReadWheelState(owned->tab);
-  if (!frame || !frame->IsActive() ||
-      contents->GetVisibility() != content::Visibility::VISIBLE ||
-      snapshot.driver != wheel::WheelDriver::kPeer ||
-      snapshot.peer_name != *peer) {
-    return std::nullopt;
-  }
-
-  const std::string navigation_id = base::NumberToString(frame->GetNavigationId());
-  const std::string revision = base::NumberToString(snapshot.revision);
-  base::DictValue result;
-  if (params.size() == 4) {
-    result.Set("navigationId", navigation_id);
-    result.Set("wheelRevision", revision);
-    return result;
-  }
-
-  const auto* provided_navigation = params.FindString("navigationId");
-  const auto* provided_revision = params.FindString("wheelRevision");
-  const auto x = params.FindDouble("x");
-  const auto y = params.FindDouble("y");
-  if (params.size() != 8 || !provided_navigation || !provided_revision ||
-      *provided_navigation != navigation_id || *provided_revision != revision ||
-      !x || !y || !std::isfinite(*x) || !std::isfinite(*y) ||
-      *x < 0 || *x >= 1 || *y < 0 || *y >= 1) {
-    return std::nullopt;
-  }
-  PublishPeerPagePointer(
-      contents,
-      PeerPagePointer{.document = frame->GetWeakDocumentPtr(),
-                      .navigation_id = frame->GetNavigationId(),
-                      .wheel_revision = snapshot.revision,
-                      .peer_name = snapshot.peer_name,
-                      .viewport_fraction = gfx::PointF(
-                          static_cast<float>(*x), static_cast<float>(*y))});
-  return result;
-}
-
 bool BrowserAutomationHost::IsUserDrivingLane(
     const std::string& lane,
     std::string_view execution_id) const {
@@ -1146,6 +1090,38 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
                              from_wheel));
 }
 
+bool BrowserAutomationHost::SendPeerGrantRelease(
+    std::string_view request_id,
+    const PeerGrant& grant) {
+  const LaneStatus* status = registry_.observers().GetStatus(grant.lane);
+  if (!base::Uuid::ParseCaseInsensitive(request_id).is_valid() ||
+      grant.lane.empty() || grant.execution_id.empty() ||
+      !HasControlConnection() || !status ||
+      !registry_.IsOwned(grant.lane, grant.tab_id) ||
+      status->execution_id != grant.execution_id || !status->peer_grant ||
+      *status->peer_grant != grant) {
+    return false;
+  }
+  base::DictValue peer_grant;
+  peer_grant.Set("workspaceId", grant.workspace_id);
+  peer_grant.Set("tabId", grant.tab_id);
+  peer_grant.Set("lane", grant.lane);
+  peer_grant.Set("executionId", grant.execution_id);
+  peer_grant.Set("generation", grant.generation);
+  base::DictValue params;
+  params.Set("requestId", std::string(request_id));
+  params.Set("peerGrant", std::move(peer_grant));
+  return SendControlEvent("Magican.peerGrantReleaseRequested", params);
+}
+
+bool BrowserAutomationHost::PeerGrantReleaseAcknowledged(
+    std::string_view request_id,
+    const PeerGrant& grant,
+    std::string_view outcome) {
+  return wheel_controller_ && wheel_controller_->OnPeerGrantReleaseAcknowledged(
+                                  request_id, grant, outcome);
+}
+
 void BrowserAutomationHost::SetLessonTapeScope(
     int producer_tab,
     const content::WeakDocumentPtr& producer_document,
@@ -1168,16 +1144,74 @@ void BrowserAutomationHost::SetLessonTapeScope(
       producer_tab, execution_id, lesson_id, tab_revision});
 }
 
+void BrowserAutomationHost::SetOriginalLessonFrameLookup(
+    OriginalLessonFrameLookup lookup) {
+  if (!original_lesson_frame_lookup_) {
+    original_lesson_frame_lookup_ = std::move(lookup);
+  }
+}
+
+std::optional<OriginalLessonExecution>
+BrowserAutomationHost::ReadOriginalLessonExecution(
+    std::string_view stage_id,
+    std::string_view lesson_id,
+    std::string_view tab_revision,
+    std::string_view scope_key) {
+  if (!wheel_controller_ || !original_lesson_frame_lookup_) {
+    return std::nullopt;
+  }
+  auto* original = original_lesson_frame_lookup_.Run(stage_id, lesson_id,
+                                                     tab_revision, scope_key);
+  auto* contents =
+      original ? content::WebContents::FromRenderFrameHost(original) : nullptr;
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != original || !original->IsActive() ||
+      IsTabPrivate(*tab)) {
+    return std::nullopt;
+  }
+  const auto lane = registry_.LaneOf(*tab);
+  if (!lane || IsEdgeLane(*lane) || lane->starts_with("stage-")) {
+    return std::nullopt;
+  }
+  auto execution = wheel_controller_->ReadOriginalLessonExecution(*tab, *lane);
+  if (!execution) {
+    return std::nullopt;
+  }
+  return OriginalLessonExecution{std::move(*execution), *lane};
+}
+
+base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
+    content::RenderFrameHost& original,
+    const OriginalLessonExecution& execution,
+    const std::string& lesson_id,
+    const std::string& tab_revision) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&original);
+  const auto tab = contents ? KeyFor(contents) : std::nullopt;
+  if (!wheel_controller_ || !tab || ContentsFor(*tab) != contents ||
+      contents->GetPrimaryMainFrame() != &original || !original.IsActive() ||
+      IsTabPrivate(*tab)) {
+    return {};
+  }
+  return wheel_controller_->BindOriginalLessonExecution(
+      wheel::LessonTapeScope{*tab, execution.execution_id, lesson_id,
+                             tab_revision},
+      execution.lane);
+}
+
 bool BrowserAutomationHost::RecordLessonClick(
     const wheel::LessonTapeScope& scope,
     const std::string& lane,
-    const std::string& request_id) {
+    const std::string& request_id,
+    bool user_input_took_wheel) {
   if (!HasControlConnection() || IsTabPrivate(scope.tab) ||
       !registry_.IsOwned(lane, scope.tab) || request_id.empty() ||
       lane.empty() || lane.size() > 128 || scope.execution_id.empty() ||
       scope.execution_id.size() > 256 || scope.lesson_id.empty() ||
       scope.lesson_id.size() > 256 || scope.tab_revision.empty() ||
-      scope.tab_revision.size() > 256) {
+      scope.tab_revision.size() > 256 || !wheel_controller_ ||
+      !wheel_controller_->CanRecordLessonClick(
+          scope, lane, base::TimeTicks::Now(), user_input_took_wheel)) {
     return false;
   }
   base::DictValue params;
@@ -1528,6 +1562,25 @@ bool BrowserAutomationHost::CloseTabUnlessUserKeepsIt(TabKey tab) {
 
 Profile* BrowserAutomationHost::GetAutomationProfile() {
   return AutomationProfile();
+}
+
+std::string BrowserAutomationHost::MintOriginalLessonGrant(
+    base::DictValue expected,
+    OriginalLessonDispatch dispatch) {
+  AutomationSession* connection = nullptr;
+  for (AutomationSession* session : control_sessions_) {
+    if (!session->CanRunOriginalLessonStep()) {
+      continue;
+    }
+    // A grant must have one unambiguous recipient.
+    if (connection) {
+      return {};
+    }
+    connection = session;
+  }
+  return connection ? connection->MintOriginalLessonGrant(std::move(expected),
+                                                          std::move(dispatch))
+                    : std::string();
 }
 
 bool BrowserAutomationHost::HasVerifiedControlConnection() const {
@@ -2179,7 +2232,9 @@ void BrowserAutomationHost::OnLaneStatusChanged(const LaneStatus& status) {
   const bool finished = status.status == LaneRunStatus::kSucceeded;
   for (TabKey key : registry_.OwnedTabs(status.lane)) {
     if (auto* tab = tabs::TabHandle(key).Get()) {
-      tab->MarkMagicanTabFinished(finished);
+      // The run's executionId keys the tab's Done edge: a late, unrelated or
+      // earlier run's completion does not finish the run the tab shows.
+      tab->MarkMagicanRunFinished(finished, status.execution_id);
     }
   }
   TagTaskGroup(status.lane);

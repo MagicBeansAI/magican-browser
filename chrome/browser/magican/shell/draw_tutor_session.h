@@ -64,9 +64,20 @@ struct LessonStepTarget {
   size_t step_count = 0;  // M in "step N of M".
   std::string title;
   std::string instruction;
+  // One line of "why" for this step, painted inline when expanded.
+  std::string why;
+  // Accessible name of the recorded target, resolved in the producer tab
+  // by MagicanShellController when target_missing is set.
+  std::string target_name;
+  // True when the page side reported the recorded element absent. The card
+  // then sits at the top of the page area and element_rect/cursor stay 0.
+  bool target_missing = false;
+  // Producer-supplied expanded state of the inline why line.
+  bool why_expanded = false;
   DrawRect element_rect;
   // Cursor tip in the same overlay coordinate space. Must lie inside
   // element_rect so the ghost cursor can never drift off the target.
+  // Ignored when `target_missing`.
   double cursor_x = 0;
   double cursor_y = 0;
 
@@ -313,6 +324,7 @@ class DrawTutorSession {
   const std::optional<LessonStepTarget>& active_lesson_step() const {
     return lesson_step_;
   }
+
   // "working" asks for the draw overlay. A decline clears that ask.
   // "idle" on a held window updates that presentation and does not
   // ask. With no held window, idle only records the status.

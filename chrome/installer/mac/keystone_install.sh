@@ -747,6 +747,10 @@ main() {
   # is not an error for the installed application to not have a brand code.
   local old_ks_plist="${installed_app_plist}"
   note "old_ks_plist = ${old_ks_plist}"
+  local old_version_ks
+  old_version_ks="$(infoplist_read "${old_ks_plist}" \
+                                   "${KS_VERSION_KEY}" 2> /dev/null || true)"
+  note "old_version_ks = ${old_version_ks}"
   local old_brand
   if ksadmin_supports_print_xattr_tag_brand; then
     old_brand="$(ksadmin --print-xattr-tag-brand "${KS_TICKET_XC_PATH}" \
@@ -964,6 +968,28 @@ main() {
   if [[ "${new_version_ks}" != "${update_version_ks}" ]]; then
     err "new_version_ks and update_version_ks do not match"
     exit 10
+  fi
+
+  # Preserve the install transition outside the signed app bundle. Local
+  # State may not exist until the first browser launch after this update, so
+  # it cannot reconstruct the binary that Keystone just replaced.
+  if [[ -n "${old_version_app}" && -n "${old_version_ks}" && \
+        ( "${old_version_app}" != "${new_version_app}" || \
+          "${old_version_ks}" != "${new_version_ks}" ) ]]; then
+    local install_event_path="${installed_app}.magican-install-event"
+    local install_event_temp=
+    if install_event_temp="$(mktemp "${install_event_path}.tmp.XXXXXX")" &&
+       printf '%s\n' "${old_version_app}" "${old_version_ks}" \
+         "${new_version_app}" "${new_version_ks}" > "${install_event_temp}" &&
+       chmod 644 "${install_event_temp}" &&
+       mv -f "${install_event_temp}" "${install_event_path}"; then
+      note "recorded prior install identity at ${install_event_path}"
+    else
+      if [[ -n "${install_event_temp}" ]]; then
+        rm -f "${install_event_temp}" || true
+      fi
+      note "could not record prior install identity; continuing update"
+    fi
   fi
 
   # Notify LaunchServices.  This is not considered a critical step, and

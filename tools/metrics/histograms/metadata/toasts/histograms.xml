@@ -64,6 +64,8 @@ found in the LICENSE file.
     <variant name="LinkCopied" summary="link copied"/>
     <variant name="LinkToHighlightCopied" summary="link to highlight"/>
     <variant name="MagicanTabsClosed" summary="Magican tabs closed"/>
+    <variant name="MagicanAskRetry"
+        summary="Magican can retry the captured Ask in the owning Composer."/>
     <variant name="MagicanAskUnavailable"
         summary="Magican could not open Ask in its browser composer."/>
     <variant name="MagicanCommandSearchUnavailable"

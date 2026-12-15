@@ -37,7 +37,20 @@ struct SpendConfirmationPublicKey {
 // Only the enrollment flow may create a key. Signing must use the key ID
 // returned for a current challenge by the authenticated approval owner.
 base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError>
-EnrollSpendConfirmationKeyForThisMac();
+EnrollSpendConfirmationKeyForThisMac(bool allow_device_password = false);
+
+struct SpendPaymentPayee {
+  std::string payee_id;
+  std::string display_name;
+  uint32_t amount_scale = 0;
+  bool read_from_page = false;
+  bool operator==(const SpendPaymentPayee&) const = default;
+};
+
+bool IsValidSpendPaymentPayee(const SpendPaymentPayee& payee);
+std::string FormatSpendPaymentAmount(uint64_t amount_minor,
+                                     std::string_view currency,
+                                     uint32_t scale);
 
 // The browser obtains these from the admitted owner, the enrolled key, and
 // the particular approval presented for review. They are not renderer inputs.
@@ -54,6 +67,7 @@ struct SpendConfirmationBinding {
   uint64_t reviewed_amount_minor;
   std::string_view reviewed_currency;
   base::Time expires_at;
+  std::optional<SpendPaymentPayee> payment = std::nullopt;
 };
 
 namespace internal {

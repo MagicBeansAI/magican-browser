@@ -18,7 +18,7 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "ui/base/unowned_user_data/unowned_user_data_host.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/url_constants.h"
 #include "content/public/browser/navigation_controller.h"
@@ -30,7 +30,7 @@
 
 namespace {
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 bool IsMagicanAppNavigationUrl(const GURL& url) {
   return url.SchemeIs(chrome::kMagicanScheme) ||
          chrome::IsPackagedMagicanUiUrl(url);
@@ -195,7 +195,7 @@ bool BrowserInitState::CanTransferMagicanAppTab(
     const BrowserWindowInterface* source,
     const BrowserWindowInterface* target,
     content::WebContents& contents) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (source && source == target) {
     return true;
   }
@@ -297,6 +297,7 @@ bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     base::UnguessableToken session_key) {
   if (browser_window_create_params_.type !=
           BrowserWindowInterface::TYPE_NORMAL ||
+      !magican_paired_product_key().is_empty() ||
       magican_workspace() || session_key.is_empty() ||
       binding.color_rgb > 0xffffff ||
       magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {
@@ -305,6 +306,16 @@ bool BrowserInitState::AdoptRestoredMagicanWorkspace(
   restored_workspace_ = std::move(binding);
   restored_workspace_session_key_ = session_key;
   return true;
+}
+
+void BrowserInitState::RetireRestoredMagicanWorkspace(
+    const base::UnguessableToken& session_key) {
+  if (!restored_workspace_ || restored_workspace_session_key_ != session_key) {
+    return;
+  }
+  restored_workspace_.reset();
+  restored_workspace_session_key_ = {};
+  workspace_fence_changed_.Notify();
 }
 
 void BrowserInitState::SetLeftLoomDock(std::string dock) {

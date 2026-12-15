@@ -424,16 +424,28 @@ void MagicanSelectionControls::PushResult() {
   }
   base::ListValue lines;
   for (const auto& offer : offers_) {
-    lines.Append(base::DictValue()
-                     .Set("id", offer.id)
-                     .Set("family", offer.family)
-                     .Set("line", offer.line)
-                     .Set("score", offer.score)
-                     .Set("rare", offer.rare)
-                     .Set("threadId", offer.thread_id)
-                     .Set("savedContext", offer.saved_context)
-                     .Set("connectionExtra", offer.connection_extra)
-                     .Set("privateOffer", offer.private_offer));
+    auto line = base::DictValue()
+                    .Set("id", offer.id)
+                    .Set("family", offer.family)
+                    .Set("line", offer.line)
+                    .Set("score", offer.score)
+                    .Set("rare", offer.rare)
+                    .Set("threadId", offer.thread_id)
+                    .Set("savedContext", offer.saved_context)
+                    .Set("connectionExtra", offer.connection_extra)
+                    .Set("privateOffer", offer.private_offer);
+    if (offer.measurements) {
+      const auto display = [](const MeasurementSource& source) {
+        return base::DictValue()
+            .Set("label", source.label)
+            .Set("value", source.value);
+      };
+      line.Set("measurements",
+               base::DictValue()
+                   .Set("selected", display(offer.measurements->selected))
+                   .Set("saved", display(offer.measurements->saved)));
+    }
+    lines.Append(std::move(line));
   }
   const auto value = base::WriteJson(
       base::DictValue()

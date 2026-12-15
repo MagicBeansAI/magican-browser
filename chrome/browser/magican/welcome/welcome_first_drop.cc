@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/welcome/welcome_first_drop.h"
 
 #include <algorithm>
+#include <cmath>
 #include <initializer_list>
 #include <set>
 #include <utility>
@@ -98,6 +99,17 @@ bool SameScope(const base::DictValue& payload, const base::DictValue& scope) {
   return replied && *replied == scope;
 }
 
+base::DictValue FinishUnknown() {
+  return Error("finish_outcome_unknown",
+               "Couldn’t confirm Finish on the current engine.");
+}
+
+// Unix milliseconds. JSON integers past 32 bits parse as doubles.
+bool IsTimestamp(const base::Value* value) {
+  const auto ms = value ? value->GetIfDouble() : std::nullopt;
+  return ms && *ms > 0 && *ms <= 9007199254740991.0 && std::trunc(*ms) == *ms;
+}
+
 // A failure shared by every First Drop read. `std::nullopt` lets the caller
 // map a reply that carries a JSON body.
 std::optional<base::DictValue> EngineError(
@@ -140,7 +152,11 @@ base::DictValue Error(std::string_view code, std::string_view message) {
 
 bool IsOperation(std::string_view operation) {
   return operation == kStatus || operation == kSubmit || operation == kOpen ||
-         operation == kConnectedApps;
+         operation == kConnectedApps || IsFinishOperation(operation);
+}
+
+bool IsFinishOperation(std::string_view operation) {
+  return operation == kFinishComplete || operation == kFinishReconcile;
 }
 
 bool IsOfferId(std::string_view id) {
@@ -154,6 +170,13 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   const auto* request_id = args.Find("request_id");
   if (operation == kConnectedApps) {
     return args.size() == 1;
+  }
+  if (IsFinishOperation(operation)) {
+    // `task_id` names the admitted First Drop. Finish without a Drop omits it.
+    const auto* task_id = args.Find("task_id");
+    return args.size() == (task_id ? 3u : 2u) && IsId(request_id) &&
+           (!task_id ||
+            (task_id->is_string() && IsTaskId(task_id->GetString())));
   }
   if (operation == kStatus) {
     return args.size() == (request_id ? 2u : 1u) &&
@@ -212,6 +235,22 @@ std::string ConnectedAppsPath(const base::DictValue& args) {
   return base::StrCat({kSetupPath,
                        *args.FindDict("scope")->FindString("setup_id"),
                        "/first-drop/connected-apps"});
+}
+
+std::string FinishPath(std::string_view operation,
+                       const base::DictValue& args) {
+  const auto& scope = *args.FindDict("scope");
+  std::string path =
+      base::StrCat({kSetupPath, *scope.FindString("setup_id"), "/finish"});
+  if (operation == kFinishReconcile) {
+    // Every query value passed IsId, so none needs escaping.
+    base::StrAppend(&path, {"?scope_id=", *scope.FindString("scope_id"),
+                            "&request_id=", *args.FindString("request_id")});
+    if (const auto* task_id = args.FindString("task_id")) {
+      base::StrAppend(&path, {"&task_id=", *task_id});
+    }
+  }
+  return path;
 }
 
 base::DictValue SubmitBody(const base::DictValue& args, base::ListValue pages) {
@@ -387,6 +426,84 @@ base::DictValue ConnectedAppsReply(const std::optional<EngineReply>& reply,
     }
   }
   return Ok(base::Value(std::move(connected)));
+}
+
+base::DictValue FinishReply(const std::optional<EngineReply>& reply,
+                            std::string_view operation,
+                            const base::DictValue& args) {
+  // A lost or unreadable reply may follow a committed Finish. The page keeps
+  // its request id; the engine replays the same receipt for it.
+  if (!reply) {
+    return FinishUnknown();
+  }
+  if (reply->status == 401 || reply->status == 403) {
+    return Error(reply->status == 401 ? "unauthorized" : "forbidden",
+                 "Sign in as an administrator on the selected engine.");
+  }
+  if (!reply->payload) {
+    return FinishUnknown();
+  }
+  const auto& payload = *reply->payload;
+  if (reply->status == 400) {
+    return Error("invalid_request", "The engine refused that Finish request.");
+  }
+  const auto* code = payload.FindString("error");
+  if (reply->status == 409 && code) {
+    if (OneOf(*code, {"stale_setup", "scope_changed"})) {
+      return Error("scope_changed",
+                   "Your setup workspace changed. Check it before finishing.");
+    }
+    if (*code == "setup_not_ready") {
+      return Error(*code, "Setup isn’t ready to finish yet.");
+    }
+    if (*code == "first_drop_changed") {
+      return Error(*code,
+                   "Your first Drop changed. Check it before finishing.");
+    }
+    if (*code == "idempotency_mismatch") {
+      return Error(*code, "This Finish was sent for another Drop. Check the "
+                          "earlier Finish.");
+    }
+  }
+  const auto& scope = *args.FindDict("scope");
+  const auto& request_id = *args.FindString("request_id");
+  const auto* task_id = args.FindString("task_id");
+  const auto* replied_request = payload.FindString("request_id");
+  const auto* replied_task = payload.Find("task_id");
+  const bool same_task =
+      task_id ? replied_task && replied_task->is_string() &&
+                    replied_task->GetString() == *task_id
+              : !replied_task;
+  if (reply->status != 200 || !SameScope(payload, scope) || !replied_request ||
+      *replied_request != request_id || !same_task) {
+    return FinishUnknown();
+  }
+  base::DictValue receipt = base::DictValue()
+                                .Set("scope", scope.Clone())
+                                .Set("request_id", request_id);
+  if (task_id) {
+    receipt.Set("task_id", *task_id);
+  }
+  const auto* completed_at = payload.Find("completed_at");
+  if (payload.FindBool("completed") == true && !payload.contains("state") &&
+      IsTimestamp(completed_at)) {
+    receipt.Set("completed", true)
+        .Set("completed_at", completed_at->GetDouble());
+    return Ok(base::Value(std::move(receipt)));
+  }
+  const auto* state = payload.FindString("state");
+  if (state && *state == "not_committed" && !payload.contains("completed") &&
+      !payload.contains("completed_at")) {
+    // The engine fenced this request id. Only reconcile reports that as an
+    // answer; the page starts a new Finish with a new request id.
+    if (operation == kFinishReconcile) {
+      receipt.Set("state", "not_committed");
+      return Ok(base::Value(std::move(receipt)));
+    }
+    return Error("not_committed",
+                 "This Finish was stopped earlier. Start Finish again.");
+  }
+  return FinishUnknown();
 }
 
 std::optional<GURL> OpenTarget(const std::optional<EngineReply>& reply,
