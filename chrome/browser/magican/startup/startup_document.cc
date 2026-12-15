@@ -170,7 +170,7 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
         document.workspace_scope = Scope{
             session->roster().login_scope.principal, session->workspace().id};
       }
-      document.off_the_record |= !document.workspace_window_key.has_value();
+      document.off_the_record = true;
     }
 #elif BUILDFLAG(IS_LINUX)
     if (browser) {
@@ -183,7 +183,7 @@ StartupDocument Describe(content::RenderFrameHost& frame) {
               Scope{init->magican_workspace()->principal,
                     init->magican_workspace()->workspace_id};
         }
-        document.off_the_record |= !document.workspace_window_key.has_value();
+        document.off_the_record = true;
       }
     }
 #endif
