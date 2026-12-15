@@ -181,7 +181,7 @@ std::optional<MacSpendFrameReply> ExchangeMacSpendFrame(
     std::optional<std::string_view> expected_launch,
     base::FunctionRef<bool(int)> verify_peer,
     base::FunctionRef<bool()> current,
-    bool payment_review = false);
+    std::optional<int> payment_review_version = std::nullopt);
 
 // Direct path for isolated tests. Production selects its run directory once.
 base::expected<credential::LocalEnrollmentResult, std::string>

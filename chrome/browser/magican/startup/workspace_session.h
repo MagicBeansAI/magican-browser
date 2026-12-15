@@ -276,7 +276,8 @@ void NotifyWorkspaceMetadataChanged(const base::FilePath& login_profile_path,
 enum class MacSpendOutcome { kRefused, kCommitted, kUnconfirmed };
 using ConfirmMacPaymentReview =
     base::FunctionRef<bool(const std::string& amount,
-                           const std::string& payee)>;
+                           const std::string& payee,
+                           bool read_from_page)>;
 
 // Uses the exact verified Personal profile grant. Non-checkout payments
 // require the browser-owned amount/payee review.

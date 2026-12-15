@@ -790,13 +790,13 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
     return refused;
   }
 
-  bool payment_review = false;
+  std::optional<int> payment_review_version;
   const auto exchange = [&](base::DictValue operation,
                             std::optional<std::string_view> launch) {
     return runtime::ExchangeMacSpendFrame(
         origin.Serialize(), session.bearer(), std::move(operation), launch,
         apps_owner::VerifySignedMagicianSocketPeer, still_current,
-        payment_review);
+        payment_review_version);
   };
   const auto read_review =
       [](const std::optional<runtime::MacSpendFrameReply>& reply)
@@ -813,11 +813,16 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   const auto* review = read_review(review_reply);
   const auto* review_error =
       review_reply ? review_reply->body.FindString("error") : nullptr;
-  if (!review && review_error &&
-      *review_error == "payment_review_version_required" && still_current()) {
-    // Old checkout engines do not recognize payment_review_version.
-    // The verified engine explicitly requested it for this launch.
-    payment_review = true;
+  if (!review && review_error && still_current()) {
+    // Old checkout engines do not recognize this field. Only retry when the
+    // verified engine names the required review version for this launch.
+    if (*review_error == "payment_review_version_required") {
+      payment_review_version = 1;
+    } else if (*review_error == "page_payment_review_version_required") {
+      payment_review_version = 2;
+    }
+  }
+  if (payment_review_version) {
     auto versioned = exchange(review_operation(), review_reply->launch);
     review_reply = std::move(versioned);
     review = read_review(review_reply);
@@ -835,29 +840,36 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   if (!review || !amount || !base::StringToUint64(*amount, &amount_minor) ||
       amount_minor == 0 || !currency || !plan_hash || !step_id ||
       !execution_id ||
-      (legacy_checkout_only && !payment_review && live_checkout != true) ||
+      (legacy_checkout_only && !payment_review_version &&
+       live_checkout != true) ||
       !still_current()) {
     return refused;
   }
 
   std::optional<apps_owner::SpendPaymentPayee> payee;
-  if (payment_review) {
+  if (payment_review_version) {
     const auto* payment = review->FindDict("payment");
     const auto* payee_id = payment ? payment->FindString("payee_id") : nullptr;
     const auto* display =
         payment ? payment->FindString("display_name") : nullptr;
     const auto scale =
         payment ? payment->FindInt("amount_scale") : std::nullopt;
-    if (!payment || payment->size() != 3 || live_checkout != false ||
-        !capture || capture->empty() || !payee_id || !display || !scale ||
-        *scale < 0 || *scale > 4) {
+    const bool read_from_page = payment_review_version == 2;
+    const auto* source = payment ? payment->FindString("source") : nullptr;
+    if (!payment || payment->size() != (read_from_page ? 4u : 3u) ||
+        (read_from_page && (!source || *source != "page_read")) ||
+        live_checkout != false || !capture || capture->empty() || !payee_id ||
+        !display || !scale || *scale < 0 || *scale > 4) {
       return refused;
     }
-    payee.emplace(*payee_id, *display, static_cast<uint32_t>(*scale));
+    payee.emplace(*payee_id, *display, static_cast<uint32_t>(*scale),
+                  read_from_page);
     const auto formatted = apps_owner::FormatSpendPaymentAmount(
         amount_minor, *currency, payee->amount_scale);
     if (formatted.empty() || !apps_owner::IsValidSpendPaymentPayee(*payee) ||
-        !confirm_review(formatted, payee->display_name) || !still_current()) {
+        !confirm_review(formatted, payee->display_name,
+                        payee->read_from_page) ||
+        !still_current()) {
       return refused;
     }
   } else if (review->Find("payment")) {
@@ -865,7 +877,7 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   }
 
   const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac(
-      /*allow_device_password=*/payment_review);
+      /*allow_device_password=*/payment_review_version.has_value());
   if (!key.has_value() || !still_current()) {
     return refused;
   }
