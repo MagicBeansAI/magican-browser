@@ -127,7 +127,7 @@ TEST(MagicanFramePalette, NativeFrameRolesReserveDriverHues) {
     for (const SkColor color :
          {native.frame, native.surface, native.text, native.secondary_text,
           native.raised, native.control, native.tab, native.accent,
-          native.accent_ink, native.border}) {
+          native.secondary, native.accent_ink, native.border}) {
       SCOPED_TRACE(color);
       color_utils::HSL role;
       color_utils::SkColorToHSL(color, &role);
