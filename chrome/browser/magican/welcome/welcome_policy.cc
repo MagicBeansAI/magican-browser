@@ -309,6 +309,18 @@ bool HasPendingBrandUpdate(const PrefService& prefs) {
          !prefs.GetString(kBrandPendingBuild).empty();
 }
 
+bool ClaimBrandLaunchReveal() {
+  // WebUI message handlers run on the UI sequence. Keep this process-local:
+  // every app launch gets one claim, while multiple profiles/windows in the
+  // same launch cannot replay the reveal.
+  static bool claimed = false;
+  if (claimed) {
+    return false;
+  }
+  claimed = true;
+  return true;
+}
+
 void CompleteBrandUpdate(PrefService& prefs) {
   const std::string pending = prefs.GetString(kBrandPendingVersion);
   const std::string pending_build = prefs.GetString(kBrandPendingBuild);

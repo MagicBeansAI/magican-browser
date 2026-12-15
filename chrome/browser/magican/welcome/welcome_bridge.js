@@ -245,6 +245,8 @@ Object.defineProperty(window, 'magicanWelcome', {
   value: Object.freeze({
     setup,
     brandUpdateAdmitted: () => sendWithPromise('magicanBrandUpdateCheck'),
+    claimBrandLaunchReveal: () =>
+      sendWithPromise('magicanBrandLaunchRevealClaim'),
     join: joinHost,
     speech,
     voicePreview,
