@@ -265,6 +265,7 @@ source_set("shell") {
       "//chrome/browser/magican/android_observation",
       "//chrome/browser/ui/cocoa",
       "//chrome/browser/magican/helpers:supervisor",
+      "//chrome/browser/magican/helpers:tutor_coach_action",
       # RuntimeLifecycleService asserts is_mac. Linux rows stay disabled.
       "//chrome/browser/magican/runtime:runtime",
     ]

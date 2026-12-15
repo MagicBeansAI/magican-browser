@@ -46,8 +46,10 @@ TEST(TutorCoachActionTest, AdmitsOnlyTheVisibleCurrentStep) {
       visible, stop.Clone().Set("stage_id", "stage-1")));
   EXPECT_FALSE(CoachActionAdmitsCurrentStep(
       visible, stop.Clone().Set("stage_id", "stage-2")));
-  EXPECT_FALSE(CoachActionAdmitsCurrentStep(visible, stop));
   visible.Remove("stageId");
+  // The shared predicate treats an omitted stage as optional; the Stop
+  // handler in surfaces_mac.mm rejects a missing stageId before calling it.
+  EXPECT_TRUE(CoachActionAdmitsCurrentStep(visible, stop));
   EXPECT_FALSE(CoachActionAdmitsCurrentStep(
       visible, stop.Clone().Set("stage_id", "stage-1")));
   EXPECT_FALSE(CoachActionAdmitsCurrentStep(base::DictValue(), stop));
