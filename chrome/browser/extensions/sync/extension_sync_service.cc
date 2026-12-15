@@ -288,6 +288,23 @@ void ExtensionSyncService::StopSyncing(syncer::DataType type) {
   GetSyncBundle(type)->Reset();
 }
 
+std::optional<std::vector<ExtensionSyncService::MagicanCatalogEntry>>
+ExtensionSyncService::ReadMagicanCatalog() const {
+  if (!magican_list_only_sync_ || !extension_sync_bundle_.IsSyncing()) {
+    return std::nullopt;
+  }
+  auto* registry = ExtensionRegistry::Get(profile_);
+  if (!registry) {
+    return std::nullopt;
+  }
+  std::vector<MagicanCatalogEntry> items;
+  for (const auto& entry : extension_sync_bundle_.GetSyncedExtensionData()) {
+    items.push_back({entry.id(),
+                     registry->GetInstalledExtension(entry.id()) != nullptr});
+  }
+  return items;
+}
+
 syncer::SyncDataList ExtensionSyncService::GetAllSyncDataForTesting(
     syncer::DataType type) const {
   const SyncBundle* bundle = GetSyncBundle(type);

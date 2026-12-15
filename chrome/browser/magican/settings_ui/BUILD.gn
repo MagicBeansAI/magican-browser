@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//extensions/buildflags/buildflags.gni")
+
 declare_args() {
   # Absolute path to unified-ui's build-this-mac-settings/ output.
   magican_settings_assets_dir = ""
@@ -169,12 +171,20 @@ source_set("settings_ui") {
     "//components/sync/service",
     "//components/sync_device_info",
     "//crypto",
+    "//extensions/buildflags",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//ui/base",
     "//url",
   ]
+  if (enable_extensions) {
+    deps += [
+      "//chrome/browser/extensions",
+      "//components/crx_file",
+      "//extensions/common",
+    ]
+  }
   if (magican_settings_assets_dir != "") {
     deps += [ ":this_mac_bundle" ]
     defines = [ "MAGICAN_WITH_THIS_MAC_SETTINGS" ]

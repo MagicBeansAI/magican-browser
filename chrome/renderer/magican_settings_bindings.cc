@@ -199,6 +199,12 @@ constexpr char kCreateBridge[] = R"js(
           setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+          async extensions(set) {
+            const reply = await invoke('workspaceSyncExtensions', {set});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply.items;
+          },
+          openStoreItem: (set, id) => invoke('workspaceSyncOpenStoreItem', {set, id}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
           resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
