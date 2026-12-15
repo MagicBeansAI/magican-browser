@@ -348,6 +348,9 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
     const base::DictValue& roster,
     const Scope& scope);
 
+// Display-only registry rows. Configured destinations confer no authority.
+base::ListValue ProjectCircleEngineRows(const base::ListValue& machines);
+
 // Fixed read-only Circle endpoints for this workspace menu. The snapshot
 // carries the verified roster scope; it carries no session credential.
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(

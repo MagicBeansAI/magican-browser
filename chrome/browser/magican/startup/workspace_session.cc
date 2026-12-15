@@ -1098,6 +1098,25 @@ std::optional<base::ListValue> ProjectCircleInstallRows(
   return installs;
 }
 
+base::ListValue ProjectCircleEngineRows(const base::ListValue& machines) {
+  base::ListValue rows;
+  for (const auto& row : machines) {
+    const auto* machine = row.GetIfDict();
+    const auto* name = machine ? machine->FindString("name") : nullptr;
+    const auto self = machine ? machine->FindBool("is_self") : std::nullopt;
+    if (!name || name->empty() || name->size() > 31 || !self ||
+        !(base::IsAsciiLower(name->front()) ||
+          base::IsAsciiDigit(name->front())) ||
+        !std::ranges::all_of(*name, [](char c) {
+          return base::IsAsciiLower(c) || base::IsAsciiDigit(c) || c == '-';
+        })) {
+      continue;
+    }
+    rows.Append(base::DictValue().Set("name", *name).Set("is_self", *self));
+  }
+  return rows;
+}
+
 std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     const WorkspaceRoster& roster,
     scoped_refptr<WorkspaceWindowSession> session) {
@@ -1132,6 +1151,7 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
       {"/api/magician/v2/devices", "devices", false},
   };
   constexpr std::string_view kDevices = "devices";
+  constexpr std::string_view kMachines = "machines";
   const Scope scope{
       session ? session->roster().login_scope.principal
               : roster.login_scope.principal,
@@ -1171,7 +1191,11 @@ std::optional<base::DictValue> ReadCircleFromWorkspaceMenu(
     if (!rows) {
       return std::nullopt;
     }
-    snapshot.Set(list.key, std::move(*rows));
+    if (kMachines == list.key) {
+      snapshot.Set(list.key, ProjectCircleEngineRows(*rows));
+    } else {
+      snapshot.Set(list.key, std::move(*rows));
+    }
   }
   constexpr char kHandoffs[] = "/api/magician/v2/work/circle-handoffs";
   auto handoffs =
