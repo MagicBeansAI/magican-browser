@@ -27,6 +27,8 @@ source_set("ggml_base") {
     "ggml/src",
     "$target_gen_dir",
   ]
+  configs -= [ "//build/config/compiler:no_exceptions" ]
+  configs += [ "//build/config/compiler:exceptions" ]
   public_configs = [ ":whisper_headers" ]
   deps = [ "//base" ]
 }
@@ -74,6 +76,9 @@ source_set("ggml") {
     "ggml/src/ggml-backend-dl.cpp",
     "ggml/src/ggml-backend-reg.cpp",
   ]
+  defines = [ "GGML_USE_CPU" ]
+  configs -= [ "//build/config/compiler:no_exceptions" ]
+  configs += [ "//build/config/compiler:exceptions" ]
   public_deps = [
     ":ggml_base",
     ":ggml_cpu",
@@ -83,6 +88,8 @@ source_set("ggml") {
 source_set("whisper") {
   sources = [ "src/whisper.cpp" ]
   defines = [ "WHISPER_VERSION=\"1.9.6\"" ]
+  configs -= [ "//build/config/compiler:no_exceptions" ]
+  configs += [ "//build/config/compiler:exceptions" ]
   include_dirs = [ "src" ]
   public_configs = [ ":whisper_headers" ]
   public_deps = [
