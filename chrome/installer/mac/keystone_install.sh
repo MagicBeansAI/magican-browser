@@ -977,14 +977,17 @@ main() {
         ( "${old_version_app}" != "${new_version_app}" || \
           "${old_version_ks}" != "${new_version_ks}" ) ]]; then
     local install_event_path="${installed_app}.magican-install-event"
-    local install_event_temp="${install_event_path}.tmp.$$"
-    if printf '%s\n' "${old_version_app}" "${old_version_ks}" \
+    local install_event_temp=
+    if install_event_temp="$(mktemp "${install_event_path}.tmp.XXXXXX")" &&
+       printf '%s\n' "${old_version_app}" "${old_version_ks}" \
          "${new_version_app}" "${new_version_ks}" > "${install_event_temp}" &&
        chmod 644 "${install_event_temp}" &&
        mv -f "${install_event_temp}" "${install_event_path}"; then
       note "recorded prior install identity at ${install_event_path}"
     else
-      rm -f "${install_event_temp}" || true
+      if [[ -n "${install_event_temp}" ]]; then
+        rm -f "${install_event_temp}" || true
+      fi
       note "could not record prior install identity; continuing update"
     fi
   fi

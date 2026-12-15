@@ -75,7 +75,7 @@ std::optional<InstallerEvent> ReadInstallerEvent() {
   InstallerEvent event;
   event.path = bundle.AddExtension(FILE_PATH_LITERAL("magican-install-event"));
   std::string contents;
-  if (!base::ReadFileToString(event.path, &contents)) {
+  if (!base::ReadFileToStringWithMaxSize(event.path, &contents, 1024)) {
     return std::nullopt;
   }
   const std::vector<std::string> fields = base::SplitString(
