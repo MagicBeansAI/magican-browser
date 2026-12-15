@@ -224,6 +224,8 @@ constexpr char kCreateBridge[] = R"js(
           host.workspacePairedProductOpen = () =>
             invoke('workspacePairedProductOpen', {}).then(reply => reply.ok === true);
           host.workspacePairedProductStatus = () => invoke('workspacePairedProductStatus', {});
+          host.workspacePairedProductCreateChat = () =>
+            invoke('workspacePairedProductCreateChat', {});
           host.workspacePairedProductRead = (operation, input) =>
             invoke('workspacePairedProductRead', {operation, input});
           host.workspacePairedProductEvents = (selector, after) =>

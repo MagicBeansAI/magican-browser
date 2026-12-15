@@ -2881,6 +2881,83 @@ class PairedProductWindow {
     }
   }
 
+  void CreateChat(content::RenderFrameHost& frame, SettingsReply reply) {
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    if (!Current() || !CanRead() || !record_.grant->Allows("chat_create") ||
+        !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents) || data_in_flight_ ||
+        Pending().normal >= kMaxPendingOperations ||
+        (pending_create_.is_valid() && create_request_ != record_.request_id) ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+      return;
+    }
+    if (!pending_create_.is_valid()) {
+      pending_create_ = base::Uuid::GenerateRandomV4();
+      create_request_ = record_.request_id;
+    }
+    // Keep the key on an uncertain response. The serving owner can return
+    // the same durable receipt when the person retries.
+    data_in_flight_ = true;
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](edge::EdgeSyncPipeAccess access,
+                   PairedProductBinding binding, base::Uuid window,
+                   base::Uuid request, scoped_refptr<PairedProductGrant> grant,
+                   scoped_refptr<startup::CustodyLiveness> live,
+                   base::Uuid operation) {
+                  return CreatePairedConversation(access, binding, window,
+                                                  request, *grant, *live,
+                                                  operation);
+                },
+                access_, binding_, window_, create_request_, record_.grant,
+                live_, pending_create_),
+            base::BindOnce(
+                [](base::WeakPtr<PairedProductWindow> self,
+                   content::WeakDocumentPtr document,
+                   scoped_refptr<PairedProductGrant> sent, SettingsReply reply,
+                   std::optional<base::DictValue> result) {
+                  if (self) {
+                    self->data_in_flight_ = false;
+                  }
+                  auto* frame = document.AsRenderFrameHostIfValid();
+                  auto* contents =
+                      frame ? content::WebContents::FromRenderFrameHost(frame)
+                            : nullptr;
+                  if (!self || !frame || !contents || !result ||
+                      contents->GetVisibility() !=
+                          content::Visibility::VISIBLE ||
+                      magican::NoAiTab(contents) || !self->Current() ||
+                      !self->CanRead() ||
+                      self->record_.request_id != self->create_request_ ||
+                      self->record_.grant->secret() != sent->secret() ||
+                      self->record_.grant->pairing_revision() !=
+                          sent->pairing_revision() ||
+                      !self->record_.grant->Allows("chat_create") ||
+                      ReadyPackagedWorkspaceWindow(*frame) !=
+                          self->owner_.get() ||
+                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                    Finish(false, std::move(reply),
+                           SettingsUiError("Paired Workspace is unavailable."));
+                    return;
+                  }
+                  self->pending_create_ = base::Uuid();
+                  self->create_request_ = base::Uuid();
+                  result->Set("ok", true);
+                  Finish(false, std::move(reply), std::move(*result));
+                },
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                record_.grant, std::move(done)))) {
+      data_in_flight_ = false;
+      Finish(false, std::move(refused),
+             SettingsUiError("Paired Workspace is unavailable."));
+    }
+  }
+
   void Check(content::RenderFrameHost& frame, SettingsReply reply) {
     if (!Current()) {
       Invalidate();
@@ -2981,6 +3058,8 @@ class PairedProductWindow {
   PairedProductExchange record_;
   base::TimeTicks next_check_;
   bool in_flight_ = false;
+  base::Uuid pending_create_;
+  base::Uuid create_request_;
   bool data_in_flight_ = false;
   base::WeakPtrFactory<PairedProductWindow> weak_factory_{this};
 };
@@ -5766,17 +5845,20 @@ void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
                                    const base::DictValue& args,
                                    SettingsReply reply) {
   const bool status = command == "workspacePairedProductStatus";
-  if (status || command == "workspacePairedProductRead" ||
+  const bool create = command == "workspacePairedProductCreateChat";
+  if (status || create || command == "workspacePairedProductRead" ||
       command == "workspacePairedProductEvents") {
     auto* window = ReadyPackagedWorkspaceWindow(frame);
     auto* paired = window ? PairedProductWindow::For(*window) : nullptr;
     if (!paired || !IsPairedProductLanding(frame.GetLastCommittedURL()) ||
-        (status && !args.empty())) {
+        ((status || create) && !args.empty())) {
       std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
       return;
     }
     if (status) {
       paired->Check(frame, std::move(reply));
+    } else if (create) {
+      paired->CreateChat(frame, std::move(reply));
     } else {
       paired->Read(frame, command, args, std::move(reply));
     }
