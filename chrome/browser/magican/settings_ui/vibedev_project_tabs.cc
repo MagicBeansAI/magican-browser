@@ -354,10 +354,12 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
                            std::string_view task_id,
                            bool show_preview,
                            std::string_view diff_request_id,
-                           std::string_view terminal_thread) {
-  if ((!terminal_thread.empty() &&
-       (show_preview || !diff_request_id.empty() || task_id.empty() ||
-        !IsVibeDevSelector(terminal_thread))) ||
+                           std::string_view terminal_thread,
+                           std::string_view terminal_session) {
+  if ((terminal_thread.empty() != terminal_session.empty()) ||
+      (!terminal_session.empty() &&
+       (terminal_thread != "vibedev" || !IsVibeDevSelector(terminal_session) ||
+        show_preview || !diff_request_id.empty() || task_id.empty())) ||
       (show_preview && task_id.empty()) ||
       (!diff_request_id.empty() &&
        (show_preview || task_id.empty() ||
@@ -385,10 +387,10 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
   base::WeakPtr<content::WebContents> target_contents;
   const auto destination = [&](const GURL& studio) {
     return terminal_thread.empty()
-               ? startup::VibeDevStudioDestination(studio, task_id, show_preview,
-                                                  diff_request_id)
-               : startup::VibeDevTerminalDestination(project_id, task_id,
-                                                     terminal_thread);
+               ? startup::VibeDevStudioDestination(
+                     studio, task_id, show_preview, diff_request_id)
+               : startup::VibeDevTerminalDestination(
+                     project_id, task_id, terminal_thread, terminal_session);
   };
   if (!owner) {
     const GURL url = destination(startup::VibeDevProjectUrl(project_id, {}));
@@ -409,10 +411,9 @@ bool OpenVibeDevProjectTab(BrowserWindowInterface& source,
       return false;
     }
     if (startup::IsVibeDevGoExcursion(*contents, session, project_id)) {
-      if (!startup::ReturnToVerifiedVibeDevTab(*contents, session, project_id,
-                                               task_id, show_preview,
-                                               diff_request_id,
-                                               terminal_thread)) {
+      if (!startup::ReturnToVerifiedVibeDevTab(
+              *contents, session, project_id, task_id, show_preview,
+              diff_request_id, terminal_thread, terminal_session)) {
         return false;
       }
     } else {

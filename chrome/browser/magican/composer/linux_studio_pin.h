@@ -55,7 +55,8 @@ bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
                                  std::string_view task,
                                  bool show_preview,
                                  std::string_view diff_request,
-                                 std::string_view terminal_thread);
+                                 std::string_view terminal_thread,
+                                 std::string_view terminal_session);
 
 // Dispatch only from the native Studio settings document. A current pinned
 // project is required before the worker can issue a revalidated frame.
