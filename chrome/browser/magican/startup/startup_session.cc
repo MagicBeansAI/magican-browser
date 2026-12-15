@@ -571,6 +571,24 @@ bool StartupSession::MatchesSessionBearerTag(
          SessionAuthority(profile_key).has_value();
 }
 
+std::optional<StartupSession::WelcomeProfileProof>
+StartupSession::GetWelcomeProfileProof(uintptr_t profile_key) const {
+  if (!SessionAuthority(profile_key)) {
+    return std::nullopt;
+  }
+  const Profile* profile = Find(profile_key);
+  const Grant& grant = *profile->grant;
+  if (!profile->requires_native_custody || !profile->native_route_revision ||
+      !grant.bearer_tag || grant.profile_nonce.empty() ||
+      grant.process_nonce.empty()) {
+    return std::nullopt;
+  }
+  return WelcomeProfileProof{
+      grant.profile_nonce, grant.process_nonce,
+      grant.epoch,         *profile->native_route_revision,
+      grant.expiry,        *grant.bearer_tag};
+}
+
 bool StartupSession::ConfirmRevocation(uintptr_t profile_key) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   Profile* profile = Ensure(profile_key);

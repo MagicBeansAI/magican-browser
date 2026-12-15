@@ -111,6 +111,7 @@ source_set("welcome") {
     "//chrome/browser/magican/runtime:runtime",
     "//chrome/browser/magican/settings:core",
     "//chrome/browser/magican/settings_ui:cua_driver_setup",
+    "//chrome/browser/magican/startup",
     "//chrome/browser/magican/sync",
     "//chrome/browser/magican/theme",
     "//chrome/browser/profiles",

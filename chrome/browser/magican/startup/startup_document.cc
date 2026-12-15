@@ -4,12 +4,16 @@
 
 #include "chrome/browser/magican/startup/startup_document.h"
 
+#include <cmath>
 #include <optional>
 #include <set>
 #include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/location.h"
 #include "base/memory/self_deleting.h"
 #include "base/memory/weak_ptr.h"
@@ -388,6 +392,80 @@ class FeedFirstDocument final
             },
             weak_factory_.GetWeakPtr(), Current().navigation_id),
         explicit_retry);
+  }
+#endif
+
+  void ReadWelcomeCompletion(ReadWelcomeCompletionCallback reply) override {
+#if BUILDFLAG(IS_MAC)
+    const auto document = Current();
+    if (IsPackaged() && render_frame_host().IsActive() &&
+        IsFeedFirstDocument(document, /*allow_dev=*/false) &&
+        !welcome_completion_pending_) {
+      auto proof = GetStartupSession().GetWelcomeProfileProof(profile_key_);
+      if (!proof) {
+        StartPackaged(false);
+      } else {
+        auto owner = Owner();
+        auto ticket = ObserveCustody(owner);
+        ticket.document = custody_document_;
+        welcome_completion_pending_ = true;
+        auto callbacks = base::SplitOnceCallback(base::BindOnce(
+            &FeedFirstDocument::OnWelcomeCompletion, weak_factory_.GetWeakPtr(),
+            document.navigation_id, *proof, std::move(reply)));
+        if (!base::ThreadPool::PostTaskAndReplyWithResult(
+                FROM_HERE,
+                {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                 base::TaskPriority::USER_VISIBLE},
+                base::BindOnce(&FetchWelcomeProfile, std::move(owner), ticket,
+                               *proof, kWelcomeProfileCompletionPath,
+                               std::nullopt),
+                std::move(callbacks.first))) {
+          std::move(callbacks.second).Run(std::nullopt);
+        }
+        return;
+      }
+    }
+#endif
+    std::move(reply).Run(std::string());
+  }
+
+#if BUILDFLAG(IS_MAC)
+  void OnWelcomeCompletion(int64_t navigation,
+                           StartupSession::WelcomeProfileProof proof,
+                           ReadWelcomeCompletionCallback reply,
+                           std::optional<credential::InboundHttp> response) {
+    welcome_completion_pending_ = false;
+    const auto document = Current();
+    if (!response || response->status != 200 || !IsPackaged() ||
+        !render_frame_host().IsActive() ||
+        document.navigation_id != navigation ||
+        !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+        GetStartupSession().GetWelcomeProfileProof(profile_key_) != proof) {
+      std::move(reply).Run(std::string());
+      return;
+    }
+    const auto payload =
+        base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+    const auto* timestamp = payload ? payload->Find("completed_at") : nullptr;
+    std::string result;
+    if (timestamp && timestamp->is_none() && payload->size() == 1) {
+      result = R"({"completed_at":null})";
+    } else if (payload && timestamp) {
+      const auto at = timestamp->GetIfDouble();
+      const auto* engine = payload->FindString("engine_id");
+      const auto* setup = payload->FindString("setup_id");
+      if (at && *at > 0 && *at <= 9007199254740991.0 &&
+          std::trunc(*at) == *at && engine && !engine->empty() &&
+          engine->size() <= 128 && setup && !setup->empty() &&
+          setup->size() <= 128) {
+        result = base::WriteJson(base::DictValue()
+                                     .Set("completed_at", *at)
+                                     .Set("engine_id", *engine)
+                                     .Set("setup_id", *setup))
+                     .value_or(std::string());
+      }
+    }
+    std::move(reply).Run(result);
   }
 #endif
 
@@ -844,6 +922,7 @@ class FeedFirstDocument final
   const uintptr_t profile_key_;
   const std::optional<base::UnguessableToken> workspace_key_;
 #if BUILDFLAG(IS_MAC)
+  bool welcome_completion_pending_ = false;
   const scoped_refptr<CustodyLiveness> custody_document_ =
       base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
 #endif
