@@ -1867,7 +1867,7 @@ gfx::Rect LocationBarView::ComposerTopRowHostBounds() const {
 }
 
 std::u16string LocationBarView::ComposerAddressForDisplay() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const auto* view =
       browser_ ? BrowserView::GetBrowserViewForBrowser(browser_) : nullptr;
   if (view) {

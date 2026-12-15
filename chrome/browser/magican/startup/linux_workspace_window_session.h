@@ -52,6 +52,16 @@ class LinuxWorkspaceWindowSession {
       const BrowserWindowInterface& window,
       std::string_view project);
 
+  // Both endpoints are bound at capture to one installation and app route.
+  // false reads launch metadata; true reads the corresponding result view.
+  using InstalledAppReader =
+      base::RepeatingCallback<std::optional<credential::InboundHttp>(bool)>;
+  static InstalledAppReader BindInstalledAppReader(
+      const BrowserWindowInterface& window,
+      std::string_view installation,
+      std::string_view app_route,
+      scoped_refptr<CustodyLiveness> document);
+
   // Only the browser can resolve the live child for this exact window. The
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(

@@ -540,6 +540,40 @@ IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
   scoped->Stop();
 }
 
+IN_PROC_BROWSER_TEST_F(BrowserCommandsTest,
+                       PendingIsolatedAppCannotLeaveItsPersonalWindow) {
+  const GURL blank("about:blank");
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(tab);
+  ASSERT_TRUE(content::NavigateToURL(tab, blank));
+
+  BrowserWindowCreateParams params(*browser()->GetProfile(),
+                                   /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  auto* target = CreateBrowserWindow(std::move(params));
+  ASSERT_TRUE(target);
+  ASSERT_FALSE(
+      BrowserInitState::From(target)->RequiresMagicanWorkspaceSession());
+  EXPECT_TRUE(
+      BrowserInitState::CanTransferMagicanAppTab(browser(), target, *tab));
+
+  const GURL app(
+      "chrome-untrusted://"
+      "magican-install-0123456789abcdef0123456789abcdef01234567/results");
+  ASSERT_TRUE(IsMagicanInstalledAppUrl(app));
+  ASSERT_TRUE(tab->GetController().LoadURLWithParams(
+      content::NavigationController::LoadURLParams(app)));
+  ASSERT_EQ(tab->GetLastCommittedURL(), blank);
+  ASSERT_TRUE(tab->GetController().GetPendingEntry());
+  EXPECT_FALSE(
+      BrowserInitState::CanTransferMagicanAppTab(browser(), target, *tab));
+  EXPECT_FALSE(
+      BrowserInitState::CanTransferMagicanAppTab(browser(), nullptr, *tab));
+  EXPECT_TRUE(
+      BrowserInitState::CanTransferMagicanAppTab(browser(), browser(), *tab));
+  tab->Stop();
+}
+
 IN_PROC_BROWSER_TEST_F(BrowserCommandsTest, MoveTabsRetainsWorkspaceHint) {
   auto* profile = browser()->GetProfile();
   constexpr char kReference[] =

@@ -192,6 +192,10 @@
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
 #include "chrome/browser/ui/views/frame/left_loom_coordinator.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
+#endif
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/em_profile_service.h"
 #include "chrome/browser/magican/everyday_magic/em_tab_helper.h"
@@ -258,7 +262,6 @@
 #include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
-#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
 #include "content/public/browser/site_instance.h"
 #endif
@@ -2271,7 +2274,7 @@ WebContents* BrowserView::GetActiveWebContents() {
   return browser_->GetTabStripModel()->GetActiveWebContents();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 std::u16string BrowserView::GetInstalledAppAddressForDisplay() const {
   auto* contents = browser_->GetTabStripModel()->GetActiveWebContents();
   return contents ? magican::InstalledAppAddressForDisplay(*contents)
