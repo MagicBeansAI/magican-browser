@@ -216,8 +216,7 @@ class PeerSignInPipe {
       const auto* site = item ? item->FindString("site") : nullptr;
       const auto expiry = item ? item->FindInt("expires_in") : std::nullopt;
       if (!id || !base::Uuid::ParseLowercase(*id).is_valid() || !site ||
-          (!IsHttpsOrigin(*site) &&
-           (*site == "null" || !IsTransientSignInOrigin(*site))) ||
+          (!IsHttpsOrigin(*site) && !IsTransientSignInOrigin(*site)) ||
           !expiry || *expiry < 0 || *expiry > kInviteLifetimeSeconds ||
           std::ranges::find(invites, *id, &Invite::id) != invites.end()) {
         return std::nullopt;
@@ -457,8 +456,9 @@ class PeerSignInView : public views::View, public views::WidgetObserver {
     auto expires = invites->front().deadline;
     for (const auto& invite : *invites) {
       expires = std::min(expires, invite.deadline);
-      auto* label = list_->AddChildView(
-          std::make_unique<views::Label>(base::UTF8ToUTF16(invite.site)));
+      auto* label = list_->AddChildView(std::make_unique<views::Label>(
+          invite.site == "null" ? u"Sign-in page loading"
+                                : base::UTF8ToUTF16(invite.site)));
       label->SetMultiLine(true);
       auto* actions = list_->AddChildView(std::make_unique<views::View>());
       actions->SetLayoutManager(std::make_unique<views::BoxLayout>(
