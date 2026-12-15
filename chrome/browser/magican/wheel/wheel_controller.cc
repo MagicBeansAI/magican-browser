@@ -470,13 +470,14 @@ void WheelController::SetLessonTapeScope(
 base::ScopedClosureRunner WheelController::BindOriginalLessonExecution(
     LessonTapeScope scope,
     const std::string& lane) {
+  const TabKey tab = scope.tab;
+  const std::string execution_id = scope.execution_id;
   const auto current = [&] {
     const auto run = runs_.find(lane);
-    return registry_->RunIsOpen(lane) &&
-           registry_->BoundTab(lane) == scope.tab &&
+    return registry_->RunIsOpen(lane) && registry_->BoundTab(lane) == tab &&
            registry_->OwnedTabs(lane).size() == 1 && run != runs_.end() &&
-           run->second.execution_id == scope.execution_id &&
-           TapeCaptureRevision(scope.tab, scope.execution_id).has_value();
+           run->second.execution_id == execution_id &&
+           TapeCaptureRevision(tab, execution_id).has_value();
   };
   if (lesson_scope_ || scope.lesson_id.empty() || scope.tab_revision.empty() ||
       !current()) {
