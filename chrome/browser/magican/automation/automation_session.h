@@ -271,6 +271,13 @@ class AutomationHost {
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
   virtual void OnSelectionSaveReceipt(const std::string& capture_id);
+  // Exact peer authority released by the verified main control stream.
+  virtual bool PeerGrantReleaseAcknowledged(
+      std::string_view,
+      const PeerGrant&,
+      std::string_view) {
+    return false;
+  }
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
@@ -542,7 +549,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
-  void PeerGrantReleaseAcknowledged(int id, const base::DictValue& params);
+  bool PeerGrantReleaseAcknowledged(const base::DictValue& params);
   void ReadWheelDriver(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);

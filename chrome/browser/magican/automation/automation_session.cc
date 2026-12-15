@@ -92,15 +92,18 @@ bool ValidWorkActionExecutionId(std::string_view execution) {
 
 std::optional<PeerGrant> ReadPeerGrant(const base::Value& value) {
   const base::Value::Dict* dict = value.GetIfDict();
+  if (!dict || dict->size() != 5) {
+    return std::nullopt;
+  }
   const std::string* workspace = dict ? dict->FindString("workspaceId") : nullptr;
-  const std::string* tab = dict ? dict->FindString("tabId") : nullptr;
+  const std::optional<int> tab = dict->FindInt("tabId");
   const std::string* lane = dict ? dict->FindString("lane") : nullptr;
   const std::string* execution =
       dict ? dict->FindString("executionId") : nullptr;
   const std::string* generation =
       dict ? dict->FindString("generation") : nullptr;
   if (!workspace || workspace->empty() || workspace->size() > 128 || !tab ||
-      tab->empty() || tab->size() > 256 || !lane || lane->empty() ||
+      *tab <= 0 || !lane || lane->empty() ||
       lane->size() > 128 || !execution || execution->empty() ||
       execution->size() > 256 || !generation ||
       !base::Uuid::ParseCaseInsensitive(*generation).is_valid()) {
@@ -607,6 +610,14 @@ void AutomationSession::OnClientMessage(std::string_view message) {
     }
     return;
   }
+  if (!parsed->Find("id") && method &&
+      *method == "Magican.peerGrantReleaseAcknowledged") {
+    const base::DictValue* params = parsed->FindDict("params");
+    if (params) {
+      PeerGrantReleaseAcknowledged(*params);
+    }
+    return;
+  }
   if (!id || !method) {
     SendError(id.value_or(0), kErrorInvalidRequest,
               "a message needs an integer id and a method");
@@ -1025,7 +1036,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     }
     case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
-      PeerGrantReleaseAcknowledged(id, params);
+      if (!PeerGrantReleaseAcknowledged(params)) {
+        SendError(id, kErrorInvalidParams,
+                  "peer grant release acknowledgement is not current");
+      } else {
+        SendResult(id, base::DictValue());
+      }
       return;
     case BrowserLevelAction::kReadWheelDriver:
       ReadWheelDriver(id, params);
@@ -2475,14 +2491,11 @@ void AutomationSession::SetLaneStatus(int id, const base::DictValue& params) {
   SendResult(id, base::DictValue());
 }
 
-void AutomationSession::PeerGrantReleaseAcknowledged(
-    int id,
+bool AutomationSession::PeerGrantReleaseAcknowledged(
     const base::DictValue& params) {
   if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
       edge_control_ || observe_only_) {
-    SendError(id, kErrorMethodNotAllowed,
-              "peer grant release requires verified control");
-    return;
+    return false;
   }
   const std::string* request_id = params.FindString("requestId");
   const base::Value::Dict* grant_dict = params.FindDict("peerGrant");
@@ -2495,16 +2508,9 @@ void AutomationSession::PeerGrantReleaseAcknowledged(
       !outcome || (*outcome != "released" && *outcome != "refused" &&
                    *outcome != "uncertain" && *outcome != "disconnected" &&
                    *outcome != "stale")) {
-    SendError(id, kErrorInvalidParams,
-              "invalid peer grant release acknowledgement");
-    return;
+    return false;
   }
-  if (!host_->PeerGrantReleaseAcknowledged(*request_id, *grant, *outcome)) {
-    SendError(id, kErrorInvalidParams,
-              "peer grant release acknowledgement is not current");
-    return;
-  }
-  SendResult(id, base::DictValue());
+  return host_->PeerGrantReleaseAcknowledged(*request_id, *grant, *outcome);
 }
 
 void AutomationSession::ReadWheelDriver(int id, const base::DictValue& params) {

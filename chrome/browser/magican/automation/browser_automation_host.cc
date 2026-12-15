@@ -1155,6 +1155,7 @@ bool BrowserAutomationHost::SendPeerGrantRelease(
   if (!base::Uuid::ParseCaseInsensitive(request_id).is_valid() ||
       grant.lane.empty() || grant.execution_id.empty() ||
       !HasControlConnection() || !status ||
+      !registry_.IsOwned(grant.lane, grant.tab_id) ||
       status->execution_id != grant.execution_id || !status->peer_grant ||
       *status->peer_grant != grant) {
     return false;

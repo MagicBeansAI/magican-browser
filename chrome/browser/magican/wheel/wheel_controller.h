@@ -171,6 +171,7 @@ class WheelController final : public WheelStateProvider,
       std::string request_id;
       automation::PeerGrant grant;
       PeerTakeoverState state = PeerTakeoverState::kPending;
+      uint8_t retry_count = 0;
     };
     std::optional<PeerTakeover> peer_takeover;
   };

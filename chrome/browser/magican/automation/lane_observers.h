@@ -73,7 +73,7 @@ std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
 // generation is the peer-admission UUID, independent of the local lane grant.
 struct PeerGrant {
   std::string workspace_id;
-  std::string tab_id;
+  TabKey tab_id = 0;
   std::string lane;
   std::string execution_id;
   std::string generation;

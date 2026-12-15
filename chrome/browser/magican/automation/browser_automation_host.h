@@ -218,7 +218,7 @@ class BrowserAutomationHost : public AutomationHost,
   bool AcceptsLaneStatus(const LaneStatus& status) const override;
   bool PeerGrantReleaseAcknowledged(std::string_view request_id,
                                     const PeerGrant& grant,
-                                    std::string_view outcome);
+                                    std::string_view outcome) override;
 
   // Contract v1.3, tab-less lanes (tabless_lanes.h).
   bool TablessAvailable() const override;

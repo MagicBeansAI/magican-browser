@@ -24,6 +24,7 @@ using automation::TabKey;
 
 constexpr auto kResumeTimeout = base::Seconds(10);
 constexpr auto kLessonClickInterval = base::Milliseconds(250);
+constexpr uint8_t kMaxPeerTakeoverRetries = 3;
 
 bool IsActiveExecution(LaneRunStatus status) {
   return status == LaneRunStatus::kRunning ||
@@ -241,6 +242,7 @@ bool WheelController::CanRequestPeerTakeover(
       entry->second->snapshot.driver != WheelDriver::kPeer ||
       !found->second.peer_grant ||
       found->second.peer_grant->lane != lane ||
+      found->second.peer_grant->tab_id != tab ||
       found->second.peer_grant->execution_id != execution_id) {
     return false;
   }
@@ -250,7 +252,10 @@ bool WheelController::CanRequestPeerTakeover(
   const Run::PeerTakeover& request = *found->second.peer_takeover;
   return request.tab == tab && request.grant == *found->second.peer_grant &&
          request.document_generation == entry->second->document_generation &&
+         request.document.IsValid() &&
+         request.retry_count < kMaxPeerTakeoverRetries &&
          (request.state == PeerTakeoverState::kRefused ||
+          request.state == PeerTakeoverState::kUncertain ||
           request.state == PeerTakeoverState::kDisconnected);
 }
 
@@ -278,6 +283,7 @@ bool WheelController::RequestPeerTakeover(TabKey tab,
         .state = PeerTakeoverState::kPending,
     };
   } else {
+    ++run.peer_takeover->retry_count;
     run.peer_takeover->state = PeerTakeoverState::kPending;
   }
   const std::string request_id = run.peer_takeover->request_id;
@@ -316,6 +322,7 @@ bool WheelController::OnPeerGrantReleaseAcknowledged(
   auto entry_it = tabs_.find(request.tab);
   if (entry_it == tabs_.end() || !entry_it->second->available ||
       !registry_->IsOwned(grant.lane, request.tab) ||
+      grant.tab_id != request.tab ||
       !request.document.IsValid() ||
       request.document_generation != entry_it->second->document_generation ||
       (run.peer_grant && *run.peer_grant != grant)) {
@@ -910,9 +917,13 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
               run->second.execution_id.value_or(std::string())) {
         peer_release_available =
             !run->second.peer_takeover ||
-            run->second.peer_takeover->state == PeerTakeoverState::kRefused ||
-            run->second.peer_takeover->state ==
-                PeerTakeoverState::kDisconnected;
+            (run->second.peer_takeover->retry_count <
+                 kMaxPeerTakeoverRetries &&
+             (run->second.peer_takeover->state ==
+                  PeerTakeoverState::kRefused ||
+              run->second.peer_takeover->state == PeerTakeoverState::kUncertain ||
+              run->second.peer_takeover->state ==
+                  PeerTakeoverState::kDisconnected));
       }
     }
   }

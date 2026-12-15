@@ -151,8 +151,10 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
           break;
         case PeerTakeoverState::kUncertain:
           decision.message = kPeerReleaseUncertain;
-          decision.detail = "The request remains pinned while its result is unknown.";
-          decision.disabled_reason = kPeerReleaseUncertain;
+          decision.detail = "Retry the same request; the peer keeps control until release is confirmed.";
+          decision.disabled_reason = input.peer_release_available
+                                         ? std::string()
+                                         : kPeerReleaseUncertain;
           break;
         case PeerTakeoverState::kRefused:
           decision.message = kPeerReleaseRefused;
