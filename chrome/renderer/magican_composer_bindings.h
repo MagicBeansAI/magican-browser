@@ -92,7 +92,8 @@ class ComposerBindings final : public content::RenderFrameObserver,
                    const std::string& tab_revision,
                    const std::string& principal,
                    const std::string& workspace,
-                   int64_t expires_at_ms) override;
+                   int64_t expires_at_ms,
+                   const std::string& group_context_json) override;
 
   void OnStudioDraft(const std::string& request_id,
                      const std::string& text,

@@ -454,6 +454,15 @@ bool BackgroundPurposeCollapsed(std::string_view expanded_purpose_id,
   return group_purpose_id != expanded_purpose_id;
 }
 
+GURL CleanAskAcrossMemberUrl(const GURL& url) {
+  if (!url.is_valid() ||
+      (url.scheme() != "https" && url.scheme() != "http") ||
+      url.has_username() || url.has_password()) {
+    return GURL();
+  }
+  return url.ReplaceComponents(GURL::Replacements().ClearQuery().ClearRef());
+}
+
 GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
                          const LooseFilingOffer& filing,
                          base::span<const AskAcrossGrant> grants) {

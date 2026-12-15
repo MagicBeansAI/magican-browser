@@ -562,6 +562,23 @@ TEST(PurposeStripTest, AskAcrossMintRefusesPastTheMemberCap) {
   EXPECT_EQ(store.outstanding_for_testing(), 0u);
 }
 
+TEST(PurposeStripTest, CleanAskAcrossMemberUrlStripsQueryAndFragmentOnly) {
+  EXPECT_EQ("https://example.com/billing",
+            CleanAskAcrossMemberUrl(
+                GURL("https://example.com/billing?month=nov#total"))
+                .spec());
+  EXPECT_EQ("http://localhost:8080/page",
+            CleanAskAcrossMemberUrl(GURL("http://localhost:8080/page?q=1"))
+                .spec());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(
+                  GURL("https://user:secret@example.com/billing"))
+                  .is_empty());
+  EXPECT_TRUE(
+      CleanAskAcrossMemberUrl(GURL("chrome://settings")).is_empty());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(GURL("javascript:alert(1)")).is_empty());
+  EXPECT_TRUE(CleanAskAcrossMemberUrl(GURL()).is_empty());
+}
+
 TEST(PurposeStripTest, AskAcrossMembershipCurrentAcceptsUnchangedGroup) {
   PurposeTab kyoto = Tab(1, TabGroupPurposeKind::kThread, /*active=*/true);
   kyoto.purpose_id = "conv-kyoto";

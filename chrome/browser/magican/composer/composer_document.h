@@ -185,6 +185,29 @@ struct AskAcrossDraftMember {
   int64_t navigation_id = 0;
 };
 
+// One live member of an accepted Ask-across draft held for Send: an opaque
+// document token bound to the tab's session/navigation pair and its clean
+// committed HTTP(S) address (AU1.shell.SC15).
+struct AskAcrossGroupMember {
+  int32_t session_id = 0;
+  int64_t navigation_id = 0;
+  std::string document_token;
+  std::string url;
+
+  bool operator==(const AskAcrossGroupMember&) const = default;
+};
+
+// The accepted Ask-across lease held by the floor Composer until Send or a
+// membership/document/window change invalidates it (AU1.shell.SC15).
+struct AskAcrossGroupLease {
+  base::UnguessableToken request_id;
+  std::string group_token;
+  std::string principal;
+  std::string workspace;
+  std::vector<AskAcrossGroupMember> members;
+  base::WeakPtr<BrowserWindowInterface> browser;
+};
+
 // At most this many members ride with one Ask-across draft. The rail's
 // ticket store applies the same cap at mint time; the floor entry refuses
 // anything larger so an oversized list can never reach the pending starter.

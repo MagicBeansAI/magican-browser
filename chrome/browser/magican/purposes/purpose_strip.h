@@ -55,6 +55,11 @@ struct LooseFilingOffer {
   std::string reason;
 };
 
+// The clean committed HTTP(S) address sent as an Ask-across group reference
+// (AU1.shell.SC15): strips query and fragment, and refuses non-web schemes
+// or embedded credentials. Returns an empty GURL when not admissible.
+GURL CleanAskAcrossMemberUrl(const GURL& url);
+
 enum class PurposeChipKind {
   kThread,
   kTask,

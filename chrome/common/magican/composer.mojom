@@ -260,9 +260,13 @@ interface ComposerClient {
                   bool blank);
   // The exact First Days draft. An older UI can ignore this event and the
   // originating Feed then retains custody. This event never submits the draft.
+  // group_context_json is non-empty only for an admitted Ask-across group
+  // (AU1.shell.SC15), carrying its group token, Workspace and ordered
+  // {documentToken, url} members; the floor rechecks it at Send via
+  // ValidateAskAcrossGroup.
   OnFeedDraft(string request_id, ComposerMode mode, string text,
               string tab_revision, string principal, string workspace,
-              int64 expires_at_ms);
+              int64 expires_at_ms, string group_context_json);
   // An existing draft from the exact Studio tab in this window. It cannot
   // start a run. The receiver reserves it before acknowledging custody.
   OnStudioDraft(string request_id, string text, string studio_url,
@@ -366,6 +370,10 @@ interface ComposerHost {
   ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
   FinishFeedConversation(string request_id, bool accepted);
+  // Rechecks an accepted Ask-across draft's exact member documents in the
+  // owning window/profile/Workspace immediately before Send (AU1.shell.SC15).
+  ValidateAskAcrossGroup(string request_id, string group_token)
+      => (bool current);
   // The admitted floor can take over the active Lite Drop recorder's control.
   ReportDropMicMounted(string tab_revision, bool mounted);
   // Presentation only. Report the exact Work run shown by the floor in Dev,

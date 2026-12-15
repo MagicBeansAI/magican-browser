@@ -8,6 +8,7 @@
 #include <array>
 #include <limits>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,6 +55,7 @@
 #include "chrome/browser/magican/automation/lane_observers.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
+#include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/menus/contextual_assist_dom.h"
 #include "chrome/browser/magican/menus/host_gateway_client.h"
@@ -726,6 +728,105 @@ bool MatchesDraftCaptureScope(
 #endif
 }
 
+tabs::TabInterface* FindAskAcrossSessionTab(TabStripModel& model,
+                                            int32_t session_id) {
+  for (int i = 0; i < model.count(); ++i) {
+    tabs::TabInterface* tab = model.GetTabAtIndex(i);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    if (contents && sessions::SessionTabHelper::IdForTab(contents).id() ==
+                        session_id) {
+      return tab;
+    }
+  }
+  return nullptr;
+}
+
+std::optional<AskAcrossGroupLease> BuildAskAcrossGroupLease(
+    const base::UnguessableToken& request_id,
+    const FeedAuthority& authority,
+    const std::vector<AskAcrossDraftMember>& members,
+    BrowserWindowInterface* window) {
+  TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
+  if (!window || !model || members.empty() ||
+      members.size() > kMaxAskAcrossDraftMembers) {
+    return std::nullopt;
+  }
+  AskAcrossGroupLease lease;
+  lease.request_id = request_id;
+  lease.group_token = base::UnguessableToken::Create().ToString();
+  lease.principal = authority.principal;
+  lease.workspace = authority.workspace;
+  lease.browser = window->GetWeakPtr();
+  std::set<int32_t> seen_sessions;
+  for (const AskAcrossDraftMember& member : members) {
+    if (!seen_sessions.insert(member.session_id).second) {
+      return std::nullopt;
+    }
+    tabs::TabInterface* tab = FindAskAcrossSessionTab(*model, member.session_id);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    content::RenderFrameHost* frame =
+        contents && !contents->WasDiscarded()
+            ? contents->GetPrimaryMainFrame()
+            : nullptr;
+    if (!frame || frame->GetNavigationId() != member.navigation_id ||
+        NoAiTab(contents)) {
+      return std::nullopt;
+    }
+    const GURL clean =
+        purposes::CleanAskAcrossMemberUrl(frame->GetLastCommittedURL());
+    if (clean.is_empty()) {
+      return std::nullopt;
+    }
+    lease.members.push_back(
+        {member.session_id, member.navigation_id,
+         base::UnguessableToken::Create().ToString(), clean.spec()});
+  }
+  return lease;
+}
+
+bool AskAcrossGroupLeaseIsCurrent(const AskAcrossGroupLease& lease,
+                                  BrowserWindowInterface* window,
+                                  TabStripModel* model) {
+  if (!window || !model || lease.members.empty() ||
+      lease.browser.get() != window) {
+    return false;
+  }
+  const std::optional<FeedAuthority> live = LiveFeedAuthority(*window);
+  if (!live || live->principal != lease.principal ||
+      live->workspace != lease.workspace) {
+    return false;
+  }
+  for (const AskAcrossGroupMember& member : lease.members) {
+    tabs::TabInterface* tab = FindAskAcrossSessionTab(*model, member.session_id);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    content::RenderFrameHost* frame =
+        contents && !contents->WasDiscarded()
+            ? contents->GetPrimaryMainFrame()
+            : nullptr;
+    if (!frame || frame->GetNavigationId() != member.navigation_id ||
+        NoAiTab(contents) ||
+        purposes::CleanAskAcrossMemberUrl(frame->GetLastCommittedURL())
+                .spec() != member.url) {
+      return false;
+    }
+  }
+  return true;
+}
+
+std::string SerializeAskAcrossGroupContext(const AskAcrossGroupLease& lease) {
+  base::ListValue documents;
+  for (const AskAcrossGroupMember& member : lease.members) {
+    documents.Append(base::DictValue()
+                         .Set("documentToken", member.document_token)
+                         .Set("url", member.url));
+  }
+  return base::WriteJson(base::DictValue()
+                             .Set("token", lease.group_token)
+                             .Set("workspace", lease.workspace)
+                             .Set("documents", std::move(documents)))
+      .value_or(std::string());
+}
+
 #if BUILDFLAG(IS_MAC)
 // The floating panel is signed in with its profile's grant. That grant's
 // verified scope is the panel's own identity, whatever window is in front.
@@ -1139,6 +1240,9 @@ class ComposerDocument final
                             CommitFloorLinkDraftCallback reply) override;
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
+  void ValidateAskAcrossGroup(const std::string& request_id,
+                              const std::string& group_token,
+                              ValidateAskAcrossGroupCallback reply) override;
   void PrepareStudioDraft(const std::string& request_id,
                           PrepareStudioDraftCallback reply) override;
   void FinishStudioDraft(const std::string& request_id,
@@ -1421,6 +1525,7 @@ class ComposerDocument final
   };
   std::optional<CapturedAsk> captured_ask_;
   std::optional<PendingFeedConversation> pending_feed_;
+  std::optional<AskAcrossGroupLease> active_ask_across_group_;
   base::OneShotTimer feed_timer_;
   struct PendingRunBarRequest {
     base::UnguessableToken id;
@@ -4131,10 +4236,26 @@ void ComposerDocument::BeginFloorConversationInternal(
         pending.authority.principal, pending.authority.workspace, expiry,
         std::move(screen_capture));
   } else if (starter && starter->draft) {
+    std::string group_context_json;
+    if (pending.ask_across_members) {
+      const auto lease = BuildAskAcrossGroupLease(
+          pending.id, pending.authority, *pending.ask_across_members,
+          session->browser.get());
+      if (!lease) {
+        ResolveFeedConversation(false);
+        return;
+      }
+      group_context_json = SerializeAskAcrossGroupContext(*lease);
+      if (group_context_json.empty()) {
+        ResolveFeedConversation(false);
+        return;
+      }
+      active_ask_across_group_ = *lease;
+    }
     client_->OnFeedDraft(
         pending.id.ToString(), starter->mode, *starter->draft,
         tab_revision_.ToString(), pending.authority.principal,
-        pending.authority.workspace, expiry);
+        pending.authority.workspace, expiry, group_context_json);
   } else if (starter) {
     client_->OnFeedQuickStart(
         pending.id.ToString(), starter->mode, tab_revision_.ToString(),
@@ -4618,11 +4739,34 @@ bool ComposerDocument::FinishFloorConversation(
        IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
+  if (!current || !pending_feed_->ask_across_members ||
+      !active_ask_across_group_ ||
+      active_ask_across_group_->request_id != pending_feed_->id ||
+      !AskAcrossGroupLeaseIsCurrent(*active_ask_across_group_, window,
+                                    window->GetTabStripModel())) {
+    active_ask_across_group_.reset();
+  }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
   }
   return current;
+}
+
+void ComposerDocument::ValidateAskAcrossGroup(
+    const std::string& request_id,
+    const std::string& group_token,
+    ValidateAskAcrossGroupCallback reply) {
+  const base::UnguessableToken parsed =
+      base::UnguessableToken::FromString(request_id);
+  auto* session = CurrentSession();
+  auto* window = session && !session->IsPanel() ? session->browser.get() : nullptr;
+  std::move(reply).Run(
+      parsed && active_ask_across_group_ &&
+      active_ask_across_group_->request_id == parsed &&
+      active_ask_across_group_->group_token == group_token &&
+      window && tabs_ == window->GetTabStripModel() &&
+      AskAcrossGroupLeaseIsCurrent(*active_ask_across_group_, window, tabs_));
 }
 
 void ComposerDocument::RevalidateNativeMeetingQuickChat() {
