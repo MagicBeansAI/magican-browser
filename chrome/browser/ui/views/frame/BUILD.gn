@@ -769,6 +769,34 @@ source_set("left_loom_coordinator") {
   sources = [ "left_loom_coordinator.cc" ]
 }
 
+if (is_mac || is_linux) {
+  source_set("installed_app_origin") {
+    public = [ "installed_app_origin.h" ]
+    sources = [ "installed_app_origin.cc" ]
+    public_deps = [
+      "//base",
+      "//chrome/common:mojo_bindings",
+      "//content/public/browser",
+      "//mojo/public/cpp/bindings",
+    ]
+    deps = [
+      "//chrome/browser/magican/common:no_ai_tab",
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:magican_ui_origin",
+      "//content/public/common",
+      "//net",
+      "//services/network/public/mojom:mojom_content_security_policy",
+      "//ui/base",
+      "//ui/webui",
+      "//url",
+    ]
+  }
+}
+
 source_set("left_loom_web_view") {
   public = [ "left_loom_web_view.h" ]
   sources = [ "left_loom_web_view.cc" ]
@@ -804,19 +832,8 @@ source_set("left_loom_web_view") {
   ]
 
   if (is_mac || is_linux) {
-    public += [ "installed_app_origin.h" ]
-    sources += [ "installed_app_origin.cc" ]
-    public_deps += [
-      "//chrome/common:mojo_bindings",
-      "//mojo/public/cpp/bindings",
-    ]
-    deps += [
-      "//chrome/browser/magican/startup",
-      "//content/public/common",
-      "//net",
-      "//services/network/public/mojom:mojom_content_security_policy",
-      "//ui/webui",
-    ]
+    public_deps += [ ":installed_app_origin" ]
+    deps += [ "//chrome/browser/magican/startup" ]
   }
   if (is_mac) {
     deps += [ "//chrome/browser/magican/composer" ]

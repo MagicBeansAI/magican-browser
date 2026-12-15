@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include "base/functional/callback_forward.h"
+#include "build/build_config.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -29,6 +31,14 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               std::string installation_id,
                               std::string app_route,
                               bool scripted);
+
+#if BUILDFLAG(IS_MAC)
+// Opens fresh destination-owned app documents. Reports success only after
+// every staged app committed and the source tab roster is still current.
+void RelaunchWorkspaceWindowTabs(BrowserWindowInterface& source,
+                                 BrowserWindowInterface& destination,
+                                 base::OnceCallback<void(bool)> done);
+#endif
 
 void MaybeAddInstalledAppNavigationThrottle(
     content::NavigationThrottleRegistry& registry);
