@@ -351,6 +351,10 @@ bool EmProfileService::CaptureEnabled() const {
   return CaptureStatus() == "ready";
 }
 
+bool EmProfileService::CorrespondenceNoticesEnabled() const {
+  return notice_correspondence_ && CaptureEnabled();
+}
+
 std::string_view EmProfileService::CaptureStatus() const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!everyday_magic::IsEnabled(profile_)) {
@@ -511,11 +515,13 @@ bool EmProfileService::Enqueue(std::string tab_id,
                                bool ambient,
                                uint64_t flight,
                                std::string body,
-                               std::string selection_sha256) {
+                               std::string selection_sha256,
+                               bool correspondence_open) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!CaptureEnabled() || tab_id.empty() || document_key.empty() ||
-      moment_id.empty() || generation < 0 ||
-      !document.AsRenderFrameHostIfValid()) {
+  if (!CaptureEnabled() ||
+      (correspondence_open && !CorrespondenceNoticesEnabled()) ||
+      tab_id.empty() || document_key.empty() || moment_id.empty() ||
+      generation < 0 || !document.AsRenderFrameHostIfValid()) {
     Wipe(&body);
     return false;
   }
@@ -525,6 +531,7 @@ bool EmProfileService::Enqueue(std::string tab_id,
   item.document_key = std::move(document_key);
   item.moment_id = std::move(moment_id);
   item.ambient = ambient;
+  item.correspondence_epoch = correspondence_open ? correspondence_epoch_ : 0;
   item.flight = ambient ? flight : 0;
   item.body = std::move(body);
   item.selection_sha256 = std::move(selection_sha256);
@@ -1005,7 +1012,10 @@ void EmProfileService::HoldForPendingRead() {
 
 bool EmProfileService::PageAdmitted(const QueuedMoment& item) const {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!CaptureEnabled() || item.document_key.empty() || item.generation < 0) {
+  if (!CaptureEnabled() || item.document_key.empty() || item.generation < 0 ||
+      (item.correspondence_epoch != 0 &&
+       (!notice_correspondence_ ||
+        item.correspondence_epoch != correspondence_epoch_))) {
     return false;
   }
   const auto it = pages_.find(item.tab_id);
@@ -1289,6 +1299,17 @@ std::unique_ptr<network::ResourceRequest> EmProfileService::Request(
   return request;
 }
 
+void EmProfileService::SetCorrespondenceNotices(bool enabled) {
+  if (std::exchange(notice_correspondence_, enabled) == enabled) {
+    return;
+  }
+  ++correspondence_epoch_;
+  if (!enabled && queue_.Front() && queue_.Front()->correspondence_epoch != 0) {
+    CancelMoment();
+    DiscardFront();
+  }
+}
+
 void EmProfileService::StopStream() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   ++stream_epoch_;
@@ -1297,6 +1318,7 @@ void EmProfileService::StopStream() {
   ear_unread_.clear();
   stream_live_ = false;
   stream_connecting_ = false;
+  SetCorrespondenceNotices(false);
   ClearStreamParse();
 }
 
@@ -1514,13 +1536,19 @@ bool EmProfileService::FinishStreamFrame() {
     NoteOff();
     return false;
   }
+  const bool notice_revoked =
+      notice_correspondence_ && !read.notice_correspondence;
+  SetCorrespondenceNotices(read.notice_correspondence);
   if (!stream_live_) {
     stream_live_ = true;
     stream_connecting_ = false;
     reconnect_attempts_left_ = 0;
     Notify();
   }
-  return true;
+  if (notice_revoked) {
+    Pump();
+  }
+  return stream_loader_ != nullptr;
 }
 
 void EmProfileService::OnStreamResponse(

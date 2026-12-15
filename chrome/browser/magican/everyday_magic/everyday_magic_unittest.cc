@@ -207,6 +207,23 @@ TEST(EmSwitchTest, PositiveReadIsDefaultOrOwner) {
       ParseSettingsBody(200, R"({"enabled":true})")));
 }
 
+TEST(EmSwitchTest, CorrespondenceRequiresPositiveOwnerOptIn) {
+  EXPECT_TRUE(
+      ParseSettingsBody(
+          200,
+          R"({"enabled":true,"set_by":"owner","notice_correspondence":true})")
+          .notice_correspondence);
+  for (
+      const auto* body : {
+          R"({"enabled":true,"set_by":"owner"})",
+          R"({"enabled":true,"set_by":"owner","notice_correspondence":"true"})",
+          R"({"enabled":false,"set_by":"owner","notice_correspondence":true})",
+          R"({"enabled":true,"set_by":"default","notice_correspondence":true})",
+      }) {
+    EXPECT_FALSE(ParseSettingsBody(200, body).notice_correspondence);
+  }
+}
+
 TEST(EmSelectTest, FloorClipDedupAndUtf8) {
   std::string prefix;
   base::TimeTicks last;
@@ -526,6 +543,31 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   MomentDraft over = SelectDraft();
   over.selection = Repeat('b', 1501);
   EXPECT_FALSE(BuildMomentJson(over));
+}
+
+TEST(EmMomentTest, CorrespondenceOpenCarriesOnlyTheExactOrigin) {
+  MomentDraft notice = SelectDraft();
+  notice.title.clear();
+  notice.selection.clear();
+  notice.url = "https://mail.google.com/";
+  notice.kind = MomentKind::kEmailOpened;
+  const auto email = BuildMomentJson(notice);
+  ASSERT_TRUE(email);
+  const auto body = Parse(*email);
+  EXPECT_EQ(*body.FindString("kind"), "email_opened");
+  EXPECT_EQ(*body.FindString("url"), notice.url);
+  EXPECT_FALSE(body.Find("selection"));
+  EXPECT_FALSE(body.Find("excerpt"));
+  notice.url = "https://mail.google.com/mail/u/0/";
+  EXPECT_FALSE(BuildMomentJson(notice));
+  notice.kind = MomentKind::kChatOpened;
+  notice.url = "https://web.whatsapp.com/";
+  ASSERT_TRUE(BuildMomentJson(notice));
+  notice.title = "A private conversation";
+  EXPECT_FALSE(BuildMomentJson(notice));
+  notice.title.clear();
+  notice.selection = "A private message";
+  EXPECT_FALSE(BuildMomentJson(notice));
 }
 
 TEST(EmMomentTest, ClassifyAndQueue) {

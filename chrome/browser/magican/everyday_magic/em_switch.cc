@@ -30,6 +30,9 @@ SettingsRead ParseSettingsBody(int http_status, std::string_view body) {
   read.http_ok = true;
   read.has_enabled = true;
   read.enabled = *enabled;
+  read.notice_correspondence =
+      *enabled && *set_by == "owner" &&
+      dict->FindBool("notice_correspondence").value_or(false);
   read.set_by = *set_by;
   return read;
 }

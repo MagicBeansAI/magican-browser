@@ -39,6 +39,10 @@ bool IsSelectionMoment(MomentKind kind) {
          kind == MomentKind::kChatSelected;
 }
 
+bool IsCorrespondenceOpenMoment(MomentKind kind) {
+  return kind == MomentKind::kEmailOpened || kind == MomentKind::kChatOpened;
+}
+
 std::string_view LoudnessName(Loudness loudness) {
   switch (loudness) {
     case Loudness::kQuiet:
@@ -105,6 +109,19 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
       if (draft.loudness != Loudness::kGraded) {
         body.Set("loudness", LoudnessName(draft.loudness));
       }
+      break;
+    }
+    case MomentKind::kEmailOpened:
+    case MomentKind::kChatOpened: {
+      const bool mail = draft.kind == MomentKind::kEmailOpened;
+      const std::string_view origin =
+          mail ? "https://mail.google.com/" : "https://web.whatsapp.com/";
+      if (draft.url != origin || !draft.title.empty() ||
+          !draft.selection.empty() || draft.dwell_ms != 0 ||
+          draft.loudness != Loudness::kGraded) {
+        return std::nullopt;
+      }
+      body.Set("kind", mail ? "email_opened" : "chat_opened");
       break;
     }
     case MomentKind::kDwell:

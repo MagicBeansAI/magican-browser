@@ -92,6 +92,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   // admitted endpoint, the scope's em_state stream is on, and no settings
   // read is in flight.
   bool CaptureEnabled() const;
+  bool CorrespondenceNoticesEnabled() const;
   std::string_view CaptureStatus() const;
 
   // Verified loopback caller for a consented per-tab audio session. Empty
@@ -144,7 +145,8 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                bool ambient,
                uint64_t flight,
                std::string body,
-               std::string selection_sha256);
+               std::string selection_sha256,
+               bool correspondence_open);
 
   // Claims the profile quiet period for one dwell or article_done. Select
   // does not call this. Zero leaves the caller's detector uncommitted.
@@ -263,6 +265,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                                                     const char* method) const;
 
   void StopStream();
+  void SetCorrespondenceNotices(bool enabled);
   bool StartStream();
   bool StreamScopeCurrent() const;
   void ClearStreamParse();
@@ -304,6 +307,8 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   bool settings_in_flight_ = false;
   bool stream_live_ = false;
   bool stream_connecting_ = false;
+  bool notice_correspondence_ = false;
+  uint64_t correspondence_epoch_ = 0;
   std::map<std::string, LivePage, std::less<>> pages_;
   std::map<std::string, content::WeakDocumentPtr, std::less<>>
       moment_documents_;
