@@ -323,7 +323,8 @@ class BrowserAutomationHost : public AutomationHost,
                             std::string_view request_id);
   bool RecordLessonClick(const wheel::LessonTapeScope& scope,
                          const std::string& lane,
-                         const std::string& request_id);
+                         const std::string& request_id,
+                         bool user_input_took_wheel);
   std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,
