@@ -228,6 +228,7 @@ const joinHost = Object.freeze({
     }
   },
   loadWorkspaces: () => invoke('loadJoinWorkspaces'),
+  pairWorkspace: workspaceId => invoke('pairJoinWorkspace', {workspaceId}),
   bookmarkSets: sets => invoke('bookmarkJoinSets', {sets}),
   bookmarkChoice: async (set, choice) => {
     try {
