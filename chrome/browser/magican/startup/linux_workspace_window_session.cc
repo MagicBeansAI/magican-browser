@@ -26,6 +26,7 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -38,6 +39,7 @@
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/browser/magican/startup/linux_workspace_tape.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
@@ -737,11 +739,12 @@ class LinuxWorkspaceWindowSession::State
         std::move(reply));
   }
 
-  bool Branch(
+  bool RequestTape(
       GURL target,
       std::string body,
       scoped_refptr<CustodyLiveness> source,
-      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+      base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply,
+      bool encode_frame = false) {
     const auto& child = child_->custody();
     CustodySession worker(child.engine(), child.record(), child.expiry(),
                           std::string(child.bearer()));
@@ -752,8 +755,8 @@ class LinuxWorkspaceWindowSession::State
         base::BindOnce(
             [](CustodySession child, GURL url, std::string body,
                uint64_t route_revision, scoped_refptr<CustodyLiveness> attempt,
-               scoped_refptr<CustodyLiveness> source) {
-              return SendScopedRequest(
+               scoped_refptr<CustodyLiveness> source, bool encode_frame) {
+              auto result = SendScopedRequest(
                   child.bearer(), url,
                   [&] {
                     return source->data.load() && attempt->data.load() &&
@@ -761,9 +764,21 @@ class LinuxWorkspaceWindowSession::State
                            NativeRouteMatches(route_revision);
                   },
                   std::move(body));
+              if (result && encode_frame) {
+                auto frame = LinuxWorkspaceTape::Frame(*result);
+                if (frame.empty() || !source->data.load() ||
+                    !attempt->data.load() ||
+                    !NativeRouteMatches(route_revision)) {
+                  return std::optional<credential::InboundHttp>();
+                }
+                result->headers.clear();
+                result->body = std::move(frame);
+              }
+              return result;
             },
             std::move(worker), std::move(target), std::move(body),
-            last_attempt_->route_revision, attempt_, std::move(source)),
+            last_attempt_->route_revision, attempt_, std::move(source),
+            encode_frame),
         std::move(reply));
   }
 
@@ -1089,6 +1104,47 @@ bool LinuxWorkspaceWindowSession::ReadTapePanel(
       std::move(reply));
 }
 
+bool LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
+    const BrowserWindowInterface& window,
+    base::UnguessableToken expected_key,
+    std::string path,
+    std::string body,
+    scoped_refptr<CustodyLiveness> source,
+    base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
+  constexpr std::string_view prefix = "/api/magician/v3/";
+  auto* state = State::Find(window);
+  if (!state || state->key() != expected_key || !source ||
+      !source->data.load() || path.size() > 4096 || body.size() > 8192 ||
+      !path.starts_with(prefix)) {
+    return false;
+  }
+  const GURL engine(chrome::kMagicianEngineOrigin);
+  const GURL target = engine.Resolve(path);
+  const std::string_view target_path = target.path();
+  if (!url::Origin::Create(engine).IsSameOriginWith(target) ||
+      target.has_ref() || target.PathForRequestPiece() != path ||
+      !target_path.starts_with(prefix)) {
+    return false;
+  }
+  const auto parts = base::SplitStringPiece(
+      target_path.substr(prefix.size()), "/",
+      base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  const bool page = parts.size() == 5 && parts[0] == "tasks" &&
+                    IsTapeBranchId(parts[1]) && parts[2] == "executions" &&
+                    IsTapeBranchId(parts[3]) && parts[4] == "tape" &&
+                    body.empty();
+  const bool frame_or_keep = parts.size() == 4 && parts[0] == "executions" &&
+                             IsTapeBranchId(parts[1]) && parts[2] == "tape" &&
+                             IsTapeBranchId(parts[3]) && !target.has_query() &&
+                             (body.empty() || parts[3] == "keep-as-routine");
+  if (!page && !frame_or_keep) {
+    return false;
+  }
+  const bool encode_frame = frame_or_keep && body.empty();
+  return state->RequestTape(target, std::move(body), std::move(source),
+                            std::move(reply), encode_frame);
+}
+
 bool LinuxWorkspaceWindowSession::StartTapeBranch(
     const BrowserWindowInterface& window,
     std::string_view execution,
@@ -1101,8 +1157,9 @@ bool LinuxWorkspaceWindowSession::StartTapeBranch(
   if (path.empty() || body.empty() || body.size() > 8192 || !source || !state) {
     return false;
   }
-  return state->Branch(GURL(chrome::kMagicianEngineOrigin).Resolve(path),
-                       std::move(body), std::move(source), std::move(reply));
+  return state->RequestTape(GURL(chrome::kMagicianEngineOrigin).Resolve(path),
+                            std::move(body), std::move(source),
+                            std::move(reply));
 }
 
 bool StartLinuxPersonalTapeBranch(

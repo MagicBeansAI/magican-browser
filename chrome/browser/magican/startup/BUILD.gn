@@ -46,6 +46,8 @@ source_set("startup") {
   }
   if (is_linux) {
     sources += [
+      "linux_workspace_tape.cc",
+      "linux_workspace_tape.h",
       "linux_workspace_window_session.cc",
       "linux_workspace_window_session.h",
     ]
@@ -117,6 +119,9 @@ source_set("startup") {
 source_set("unit_tests") {
   testonly = true
   sources = [ "startup_session_unittest.cc" ]
+  if (is_linux) {
+    sources += [ "linux_workspace_tape_unittest.cc" ]
+  }
   deps = [
     ":startup",
     "//base",

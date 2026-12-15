@@ -1,0 +1,147 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "chrome/browser/magican/startup/linux_workspace_tape.h"
+
+#include "base/json/json_reader.h"
+#include "testing/gtest/include/gtest/gtest.h"
+
+namespace magican::startup {
+namespace {
+
+using credential::InboundHttp;
+
+TEST(LinuxWorkspaceTapeTest, PageIssuesOnlyTheExactRunCursorAndFrame) {
+  LinuxWorkspaceTape tape("task_one", "run_one");
+  EXPECT_TRUE(tape.FramePath("shot_one", "child_one").empty());
+  constexpr char cursor[] =
+      R"({"run_id":"run_one","execution_id":"child_one","observation_id":"shot_one"})";
+  EXPECT_TRUE(tape.PagePath(cursor).empty());
+  EXPECT_EQ(tape.PagePath(""),
+            "/api/magician/v3/tasks/task_one/executions/run_one/tape");
+
+  InboundHttp page{.status = 200, .body = R"({
+    "execution_id": "another_run",
+    "observations": [
+      {"execution_id":"child_one","observation_id":"shot_one","captured_at":1,"has_tape_preview":true}
+    ],
+    "next_before": null
+  })"};
+  EXPECT_TRUE(tape.Page(page).empty());
+  EXPECT_TRUE(tape.FramePath("shot_one", "child_one").empty());
+
+  page.body = R"({
+    "execution_id": "run_one",
+    "observations": [
+      {"execution_id":"child_one","observation_id":"shot_one","captured_at":1,
+       "has_tape_preview":true,"url":"https://example.test/private"}
+    ],
+    "next_before":
+      {"run_id":"run_one","execution_id":"child_one","observation_id":"shot_one"}
+  })";
+  auto reply =
+      base::JSONReader::ReadDict(tape.Page(page), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reply);
+  ASSERT_TRUE(reply->FindDict("next_before"));
+  ASSERT_TRUE(reply->FindList("observations"));
+  EXPECT_FALSE((*reply->FindList("observations"))[0].GetDict().contains("url"));
+  EXPECT_TRUE(tape.PagePath(cursor).starts_with(
+      "/api/magician/v3/tasks/task_one/executions/run_one/tape?before=%7B"));
+  EXPECT_TRUE(
+      tape.PagePath(
+              R"({"run_id":"run_one","execution_id":"child_one","observation_id":"unseen"})")
+          .empty());
+  EXPECT_EQ(tape.FramePath("shot_one", "child_one"),
+            "/api/magician/v3/executions/child_one/tape/shot_one");
+  EXPECT_TRUE(tape.FramePath("shot_one", "").empty());
+  EXPECT_TRUE(tape.FramePath("shot_other", "child_one").empty());
+}
+
+TEST(LinuxWorkspaceTapeTest, ARedactedDuplicateWithdrawsPreviousFrameProof) {
+  LinuxWorkspaceTape tape("task_one", "run_one");
+  auto clear = base::JSONReader::ReadList(R"([
+    {"execution_id":"run_one","observation_id":"shot_one","captured_at":1,"has_tape_preview":true}
+  ])",
+                                          base::JSON_PARSE_RFC);
+  ASSERT_TRUE(clear);
+  base::DictValue panel;
+  tape.Snapshot(panel, *clear);
+  EXPECT_FALSE(tape.FramePath("shot_one", "").empty());
+
+  InboundHttp page{.status = 200, .body = R"({
+    "execution_id":"run_one",
+    "observations":[
+      {"execution_id":"run_one","observation_id":"shot_one","captured_at":1,"has_tape_preview":true},
+      {"execution_id":"run_one","observation_id":"shot_one","captured_at":1,
+       "has_tape_preview":true,"driver":"you","step_id":"hidden"}
+    ],
+    "next_before":null
+  })"};
+  auto reply =
+      base::JSONReader::ReadDict(tape.Page(page), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reply);
+  const auto* observations = reply->FindList("observations");
+  ASSERT_TRUE(observations);
+  ASSERT_EQ(observations->size(), 2u);
+  for (const auto& row : *observations) {
+    EXPECT_EQ(row.GetDict().FindBool("redacted"), true);
+    EXPECT_EQ(row.GetDict().FindBool("has_tape_preview"), false);
+    EXPECT_FALSE(row.GetDict().contains("step_id"));
+  }
+  tape.Snapshot(panel, *clear);
+  EXPECT_TRUE(tape.FramePath("shot_one", "").empty());
+}
+
+TEST(LinuxWorkspaceTapeTest, FrameRequiresPngContentTypeAndSignature) {
+  InboundHttp frame{.status = 200,
+                    .headers = {{"Content-Type", "image/png"}},
+                    .body = "\x89PNG\r\n\x1a\n"};
+  auto reply = base::JSONReader::ReadDict(LinuxWorkspaceTape::Frame(frame),
+                                          base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reply);
+  ASSERT_TRUE(reply->FindString("base64"));
+  EXPECT_EQ(*reply->FindString("base64"), "iVBORw0KGgo=");
+  frame.headers.front().second = "text/plain";
+  EXPECT_TRUE(LinuxWorkspaceTape::Frame(frame).empty());
+  frame.headers.front().second = "image/png";
+  frame.body = "arbitrary bytes";
+  EXPECT_TRUE(LinuxWorkspaceTape::Frame(frame).empty());
+  frame.body = "\x89PNG\r\n\x1a\n";
+  frame.body.resize(4 * 1024 * 1024 + 1);
+  EXPECT_TRUE(LinuxWorkspaceTape::Frame(frame).empty());
+}
+
+TEST(LinuxWorkspaceTapeTest, KeepNeedsTheCurrentFinishedRunAndExactReceipt) {
+  LinuxWorkspaceTape tape("task_one", "run_one");
+  constexpr char request[] =
+      R"({"task_id":"task_one","title":" Saved ","kind":"exact","request_id":"f81d4fae-7dec-4c37-a765-fca10396ad19"})";
+  EXPECT_FALSE(tape.PrepareKeep(request));
+  auto panel = base::JSONReader::ReadDict(
+      R"({"debug":{"selected_execution":{"execution_id":"run_one","status":"completed"}},
+          "tape_keep":{"exact_available":true}})",
+      base::JSON_PARSE_RFC);
+  ASSERT_TRUE(panel);
+  tape.Snapshot(*panel, base::ListValue());
+  const auto keep = tape.PrepareKeep(request);
+  ASSERT_TRUE(keep);
+  EXPECT_EQ(keep->path,
+            "/api/magician/v3/executions/run_one/tape/keep-as-routine");
+  EXPECT_TRUE(keep->exact);
+  EXPECT_TRUE(keep->body.contains("f81d4fae-7dec-4c37-a765-fca10396ad19"));
+  EXPECT_FALSE(tape.PrepareKeep(
+      R"({"task_id":"another_task","title":"Saved","kind":"way","request_id":"f81d4fae-7dec-4c37-a765-fca10396ad19"})"));
+
+  InboundHttp reply{.status = 201,
+                    .body = R"({"kind":"recipe","id":"recipe_one","revision":1,
+                                "source_execution_id":"run_one","app_source":{"private":"secret"}})"};
+  const auto accepted = LinuxWorkspaceTape::KeepReply(reply, "run_one", true);
+  EXPECT_TRUE(accepted.contains("recipe_one"));
+  EXPECT_FALSE(accepted.contains("secret"));
+  EXPECT_TRUE(
+      LinuxWorkspaceTape::KeepReply(reply, "another_run", true).empty());
+  EXPECT_TRUE(LinuxWorkspaceTape::KeepReply(reply, "run_one", false).empty());
+}
+
+}  // namespace
+}  // namespace magican::startup
