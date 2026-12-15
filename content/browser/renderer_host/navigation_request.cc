@@ -10758,6 +10758,14 @@ NavigationRequest::GetLCPPNavigationHint() {
   return commit_params_->lcpp_hint;
 }
 
+bool NavigationRequest::HasAnonymousDirectNetworkResponse() const {
+  return response_head_ && response_head_->anonymous_direct_document_response &&
+         !response_head_->was_fetched_via_service_worker &&
+         response_head_->navigation_delivery_type ==
+             network::mojom::NavigationDeliveryType::kDefault &&
+         redirect_chain_.size() == 1;
+}
+
 const net::HttpResponseHeaders* NavigationRequest::GetResponseHeaders() {
   return response_head_.get() ? response_head_->headers.get() : nullptr;
 }

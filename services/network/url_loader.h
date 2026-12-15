@@ -669,6 +669,11 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) URLLoader
   size_t raw_request_line_size_ = 0;
   size_t raw_request_headers_size_ = 0;
 
+  // Accumulates across sends, including retries. Request headers supplied by
+  // the client are insufficient, since the network stack can add credentials.
+  bool saw_document_wire_headers_ = false;
+  bool saw_non_anonymous_wire_headers_ = false;
+
   // Handles processing of the ACCEPT_CH frame during connection, if enabled
   // and an observer exists. May be nullptr.
   std::unique_ptr<AcceptCHFrameInterceptor> accept_ch_frame_interceptor_;

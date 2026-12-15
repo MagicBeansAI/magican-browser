@@ -1047,6 +1047,15 @@ mojom::URLResponseHeadPtr URLLoader::BuildResponseHead() const {
       devtools_request_id().value_or(""));
   response->pvt_token_removed_due_to_cookies =
       pvt_token_removed_due_to_cookies_;
+  response->anonymous_direct_document_response =
+      saw_document_wire_headers_ && !saw_non_anonymous_wire_headers_ &&
+      url_request_->method() == "GET" && url_request_->url().SchemeIs("https") &&
+      url_request_->url_chain().size() == 1 && response->network_accessed &&
+      response->proxy_chain.IsValid() && response->proxy_chain.is_direct() &&
+      !response->was_fetched_via_cache && !response->is_validated &&
+      !response->auth_challenge_info && url_request_->ssl_info().is_valid() &&
+      !net::IsCertStatusError(url_request_->ssl_info().cert_status) &&
+      !url_request_->ssl_info().client_cert_sent;
   if (response->load_timing_internal_info) {
     response->load_timing_internal_info->accept_ch_frame_received =
         accept_ch_frame_received_;
@@ -2255,6 +2264,28 @@ void URLLoader::MaybeNotifyEarlyResponseToDevtools(
 
 void URLLoader::SetRawRequestHeadersAndNotify(
     net::HttpRawRequestHeaders headers) {
+  if (request_mode_ == mojom::RequestMode::kNavigate &&
+      request_destination_ == mojom::RequestDestination::kDocument) {
+    saw_document_wire_headers_ |= !headers.headers().empty();
+    // Unknown headers may carry authentication or personalized content
+    // selectors. Only the ordinary anonymous navigation headers are admitted.
+    constexpr std::string_view kAnonymousHeaders[] = {
+        ":authority", ":method", ":path", ":scheme", "accept",
+        "accept-encoding", "accept-language", "cache-control", "connection",
+        "host", "pragma", "priority", "sec-ch-ua", "sec-ch-ua-mobile",
+        "sec-ch-ua-platform", "sec-fetch-dest", "sec-fetch-mode",
+        "sec-fetch-site", "sec-fetch-user", "upgrade-insecure-requests",
+        "user-agent",
+    };
+    for (const auto& header : headers.headers()) {
+      if (!std::ranges::contains(kAnonymousHeaders,
+                                 base::ToLowerASCII(header.first))) {
+        saw_non_anonymous_wire_headers_ = true;
+        break;
+      }
+    }
+  }
+
   // If we have emitted_devtools_raw_request_, don't notify DevTools
   // to prevent duplicate ExtraInfo events.
   if (!emitted_devtools_raw_request_ && devtools_observer_ &&

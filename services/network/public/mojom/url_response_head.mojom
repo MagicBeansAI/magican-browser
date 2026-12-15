@@ -82,6 +82,10 @@ struct URLResponseHead {
   // True if the request accessed the network in the process of retrieving data.
   bool network_accessed = false;
 
+  // Network Service observed a direct HTTPS document GET with anonymous
+  // wire headers and a fresh response. This is transport evidence only.
+  bool anonymous_direct_document_response = false;
+
   // Detailed timing information used by the WebTiming, HAR and Developer
   // Tools.  Includes socket ID and socket reuse information.
   LoadTimingInfo load_timing;
