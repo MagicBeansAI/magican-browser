@@ -18,6 +18,11 @@ constexpr char kTutorMessage[] = "Tutor has the wheel";
 constexpr char kPeerMessage[] = "A peer has the wheel";
 constexpr char kPeerDetail[] = "Another device or person drives this tab.";
 constexpr char kPeerHolds[] = "The peer still holds the wheel";
+constexpr char kPeerReleasePending[] = "Waiting for the peer to release control";
+constexpr char kPeerReleaseUncertain[] = "Peer release is not yet confirmed";
+constexpr char kPeerReleaseRefused[] = "The peer refused takeover";
+constexpr char kPeerReleaseDisconnected[] = "Peer release connection was interrupted";
+constexpr char kPeerReleaseStale[] = "The peer grant changed; refresh before takeover";
 constexpr char kNeedsYouMessage[] = "Needs you";
 constexpr char kWindowInactive[] = "The window is not active";
 constexpr char kTabHidden[] = "The tab is not visible";
@@ -138,8 +143,49 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       decision.detail =
           input.peer_name.empty() ? kPeerDetail : input.peer_name;
       decision.action = WheelStripAction::kTakeOver;
-      decision.disabled_reason = kPeerHolds;
-      decision.action_enabled = false;
+      switch (input.peer_takeover_state) {
+        case PeerTakeoverState::kPending:
+          decision.message = kPeerReleasePending;
+          decision.detail = "The peer keeps control until its exact grant is released.";
+          decision.disabled_reason = kPeerReleasePending;
+          break;
+        case PeerTakeoverState::kUncertain:
+          decision.message = kPeerReleaseUncertain;
+          decision.detail = "Retry the same request; the peer keeps control until release is confirmed.";
+          decision.disabled_reason = input.peer_release_available
+                                         ? std::string()
+                                         : kPeerReleaseUncertain;
+          break;
+        case PeerTakeoverState::kRefused:
+          decision.message = kPeerReleaseRefused;
+          decision.disabled_reason = input.peer_release_available
+                                         ? std::string()
+                                         : kPeerHolds;
+          break;
+        case PeerTakeoverState::kDisconnected:
+          decision.message = kPeerReleaseDisconnected;
+          decision.disabled_reason = input.control_connected &&
+                                             input.peer_release_available
+                                         ? std::string()
+                                         : kDisconnected;
+          break;
+        case PeerTakeoverState::kStale:
+          decision.message = kPeerReleaseStale;
+          decision.disabled_reason = kPeerHolds;
+          break;
+        case PeerTakeoverState::kNone:
+          decision.disabled_reason = input.peer_release_available
+                                         ? std::string()
+                                         : kPeerHolds;
+          break;
+      }
+      if (decision.disabled_reason.empty()) {
+        decision.disabled_reason = InactiveReason(input);
+      }
+      if (decision.disabled_reason.empty() && !input.control_connected) {
+        decision.disabled_reason = kDisconnected;
+      }
+      decision.action_enabled = decision.disabled_reason.empty();
       break;
   }
   return decision;

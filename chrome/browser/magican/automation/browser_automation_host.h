@@ -216,6 +216,9 @@ class BrowserAutomationHost : public AutomationHost,
   void OnScopedSessionClosed(AutomationSession* session) override;
 
   bool AcceptsLaneStatus(const LaneStatus& status) const override;
+  bool PeerGrantReleaseAcknowledged(std::string_view request_id,
+                                    const PeerGrant& grant,
+                                    std::string_view outcome) override;
 
   // Contract v1.3, tab-less lanes (tabless_lanes.h).
   bool TablessAvailable() const override;
@@ -263,6 +266,8 @@ class BrowserAutomationHost : public AutomationHost,
                                std::string_view execution_id,
                                std::string_view action,
                                std::optional<TabKey> source_tab = std::nullopt);
+  bool SendPeerGrantRelease(std::string_view request_id,
+                            const PeerGrant& grant);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
   // Whether a Magician control connection is open (else the overlay shows
