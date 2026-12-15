@@ -450,6 +450,10 @@ class CachingBrowserAnimationProvider : public BrowserAnimationProvider {
       BrowserAnimationGroup group,
       BrowserAnimationMotion motion) const override;
 
+  // Discard specifications that depend on mutable external state before the
+  // next lookup.
+  void ClearAnimationCache() const { cached_infos_.clear(); }
+
   struct Persist {
     explicit Persist(BrowserAnimationSequence sequence_)
         : sequence(sequence_) {}

@@ -10,11 +10,13 @@
 #include "ui/base/identifier/unique_identifier.h"
 #include "ui/base/interaction/safe_castable.h"
 
+class PrefService;
+
 class SidePanelAnimations : public CachingBrowserAnimationProvider {
  public:
   DECLARE_SAFE_CAST_TARGET()
 
-  SidePanelAnimations();
+  explicit SidePanelAnimations(const PrefService* prefs);
   ~SidePanelAnimations() override;
 
   DECLARE_CLASS_BROWSER_ANIMATION_GROUP(kSidePanel);
@@ -26,8 +28,15 @@ class SidePanelAnimations : public CachingBrowserAnimationProvider {
   DECLARE_CLASS_BROWSER_ANIMATION_SEQUENCE(kContentScrimOpacity);
   DECLARE_CLASS_BROWSER_ANIMATION_SEQUENCE(kContentTransitionOffset);
 
+ protected:
   // CachingBrowserAnimationProvider:
+  std::optional<MotionSpecification> GetMotionSpecificationImpl(
+      BrowserAnimationGroup group,
+      BrowserAnimationMotion motion) const override;
   GroupInfos GenerateAnimations() const override;
+
+ private:
+  const PrefService* prefs_;
 };
 
 #endif  // CHROME_BROWSER_UI_VIEWS_ANIMATIONS_SIDE_PANEL_ANIMATIONS_H_
