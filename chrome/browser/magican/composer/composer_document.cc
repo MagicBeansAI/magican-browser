@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/composer/composer_document.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -799,11 +800,14 @@ class ComposerDocument final
                          const std::string& cue_json) override;
   void ReadTutorPageDigest(const std::string& tab_revision,
                            ReadTutorPageDigestCallback reply) override;
+  void MintOriginalLessonGrant(const std::string& approval_json,
+                               MintOriginalLessonGrantCallback reply) override;
   void RevealTutorControl(const std::string& tab_revision,
                           const std::string& stage_id,
                           const std::string& step_id,
                           RevealTutorControlCallback reply) override;
-  content::WebContents* TutorPageCoachSource();
+  content::WebContents* TutorPageCoachSource(
+      bool require_window_authority = false);
   void SampleTutorPageCoach();
   void OnTutorPageCoachSample(uint64_t generation,
                               std::optional<shell::DrawRect> rect);
@@ -2274,12 +2278,82 @@ void ComposerDocument::SetTutorPageCoach(const std::string& tab_revision,
                                  &ComposerDocument::StopTutorPageCoach);
 }
 
+void ComposerDocument::MintOriginalLessonGrant(
+    const std::string& approval_json,
+    MintOriginalLessonGrantCallback reply) {
+  auto* source = TutorPageCoachSource(/*require_window_authority=*/true);
+  auto* host = automation::GetBrowserAutomationHost();
+  if (!source || !host || !tutor_page_coach_->authored_action ||
+      tutor_page_coach_->presentation_generation == 0 ||
+      tutor_page_coach_->lesson_revision == 0 || approval_json.size() > 4096 ||
+      !HasUserAction()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+
+  const auto& coach = *tutor_page_coach_;
+  const auto& action = *coach.authored_action;
+  // Match the engine's integer encoding, including exact positive integers
+  // above the base::Value int range.
+  const auto pin = [](double number) {
+    return number <= std::numeric_limits<int>::max()
+               ? base::Value(static_cast<int>(number))
+               : base::Value(number);
+  };
+  auto expected =
+      base::DictValue()
+          .Set("stageId", coach.step.stage_id)
+          .Set("step", base::DictValue()
+                           .Set("lesson_id", coach.step.lesson_id)
+                           .Set("step_id", coach.step.step_id)
+                           .Set("tab_revision", coach.step.tab_revision)
+                           .Set("presentation_generation",
+                                pin(coach.presentation_generation)))
+          .Set("lessonRevision", pin(coach.lesson_revision))
+          .Set("action", base::DictValue()
+                             .Set("kind", "reveal_control")
+                             .Set("role", action.role)
+                             .Set("name", action.name));
+  auto approval =
+      base::JSONReader::ReadDict(approval_json, base::JSON_PARSE_RFC);
+  if (!approval || *approval != expected ||
+      !render_frame_host().ConsumeTransientUserActivation()) {
+    std::move(reply).Run(std::string());
+    return;
+  }
+
+  auto grant = host->MintOriginalLessonGrant(
+      std::move(expected),
+      base::BindOnce(
+          [](base::WeakPtr<ComposerDocument> document, uint64_t generation,
+             base::OnceCallback<void(bool)> performed) {
+            if (!document ||
+                document->tutor_page_coach_generation_ != generation) {
+              std::move(performed).Run(false);
+              return;
+            }
+            auto* current = document->TutorPageCoachSource(
+                /*require_window_authority=*/true);
+            if (!current) {
+              std::move(performed).Run(false);
+              return;
+            }
+            const auto& coach = *document->tutor_page_coach_;
+            shell::RevealTutorCoachControl(*current->GetPrimaryMainFrame(),
+                                           *coach.authored_action, coach.page,
+                                           std::move(performed));
+          },
+          weak_factory_.GetWeakPtr(), tutor_page_coach_generation_));
+  std::move(reply).Run(std::move(grant));
+}
+
 void ComposerDocument::RevealTutorControl(const std::string& tab_revision,
                                           const std::string& stage_id,
                                           const std::string& step_id,
                                           RevealTutorControlCallback reply) {
   auto* source = TutorPageCoachSource();
   if (!source || !tutor_page_coach_->authored_action ||
+      tutor_page_coach_->lesson_revision != 0 ||
       tab_revision != tab_revision_.ToString() ||
       stage_id != tutor_page_coach_->step.stage_id ||
       step_id != tutor_page_coach_->step.step_id || !HasUserAction() ||
@@ -2292,7 +2366,8 @@ void ComposerDocument::RevealTutorControl(const std::string& tab_revision,
       tutor_page_coach_->page, std::move(reply));
 }
 
-content::WebContents* ComposerDocument::TutorPageCoachSource() {
+content::WebContents* ComposerDocument::TutorPageCoachSource(
+    bool require_window_authority) {
   auto* session = CurrentSession();
   auto* source = ActiveTab();
   if (!tutor_page_coach_ || !session || session->IsPanel() ||
@@ -2304,11 +2379,11 @@ content::WebContents* ComposerDocument::TutorPageCoachSource() {
           tutor_page_coach_document_.AsRenderFrameHostIfValid()) {
     return nullptr;
   }
-  return tutor_page_coach_authority_ &&
-                 LiveTutorPageAuthority(*session->browser) ==
-                     tutor_page_coach_authority_
-             ? source
-             : nullptr;
+  const auto authority = require_window_authority
+                             ? LiveFloorAskAuthority(*session->browser)
+                             : LiveTutorPageAuthority(*session->browser);
+  return authority && authority == tutor_page_coach_authority_ ? source
+                                                                : nullptr;
 }
 
 void ComposerDocument::SampleTutorPageCoach() {
