@@ -14,10 +14,12 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/base64.h"
 #include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
@@ -155,6 +157,8 @@
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/page_transition_types.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
+#include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -3904,6 +3908,702 @@ base::DictValue WorkspaceRequestUnavailable() {
       .Set("error_code", "workspace_request_unavailable");
 }
 
+class WorkspaceShellPollState
+    : public content::DocumentUserData<WorkspaceShellPollState> {
+ public:
+  bool in_flight = false;
+
+ private:
+  friend class content::DocumentUserData<WorkspaceShellPollState>;
+  explicit WorkspaceShellPollState(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceShellPollState);
+
+std::set<base::UnguessableToken>& WorkspaceShellPollsInFlight() {
+  static base::NoDestructor<std::set<base::UnguessableToken>> polls;
+  return *polls;
+}
+
+std::optional<std::string> WorkspaceChatSessionId(
+    const content::RenderFrameHost& frame) {
+  const GURL& document = frame.GetLastCommittedURL();
+  const auto path = document.path();
+  if (path != "/chat" && path != "/chat/" &&
+      !(path.starts_with("/t/") &&
+        (path.ends_with("/chat") || path.ends_with("/chat/")))) {
+    return std::nullopt;
+  }
+  std::optional<std::string> session;
+  bool has_drop = false;
+  for (net::QueryIterator it(document); !it.IsAtEnd(); it.Advance()) {
+    if (it.GetKey() == "session" && !session) {
+      session = it.GetUnescapedValue();
+    } else if (it.GetKey() == "drop" && !has_drop) {
+      const auto drop = it.GetUnescapedValue();
+      if (drop.empty() || drop.size() > 160 ||
+          !std::ranges::all_of(drop, [](char c) {
+            return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+          })) {
+        return std::nullopt;
+      }
+      has_drop = true;
+    } else {
+      return std::nullopt;
+    }
+  }
+  if (!session || session->empty() || session->size() > 256 ||
+      session->front() == '.' || !std::ranges::all_of(*session, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' || c == '.';
+      })) {
+    return std::nullopt;
+  }
+  return session;
+}
+
+struct WorkspaceUploadStage {
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::string session_id;
+  std::string turn_id;
+  std::string upload_id;
+  std::string receipt;
+  std::string display_name;
+  std::string media_type;
+  int byte_count = 0;
+  base::Time expiry;
+};
+
+void CancelWorkspaceUpload(WorkspaceUploadStage stage) {
+  if (!stage.session || !stage.session->current()) {
+    return;
+  }
+  const std::string path = base::StrCat(
+      {"/api/magician/v2/chat/sessions/", stage.session_id, "/turns/",
+       stage.turn_id, "/bound-uploads/", stage.upload_id});
+  base::ThreadPool::PostTask(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(
+          [](scoped_refptr<startup::WorkspaceWindowSession> session,
+             std::string path) { session->Request("DELETE", path, {}); },
+          std::move(stage.session), path));
+}
+
+std::string SafeWorkspaceUploadDisplayName(const base::FilePath& path) {
+  std::string name = path.BaseName().AsUTF8Unsafe();
+  std::string sanitized;
+  sanitized.reserve(name.size());
+  for (unsigned char c : name) {
+    if (c >= 0x20 && c != 0x7f && c != '/' && c != '\\') {
+      sanitized.push_back(static_cast<char>(c));
+    }
+  }
+  std::string truncated;
+  base::TruncateUTF8ToByteSize(sanitized, 120, &truncated);
+  return truncated;
+}
+
+std::optional<int64_t> ReadUnixMilliseconds(const base::DictValue& value,
+                                            std::string_view key) {
+  const base::Value* field = value.Find(key);
+  if (!field) {
+    return std::nullopt;
+  }
+  if (field->is_int()) {
+    return field->GetInt();
+  }
+  if (!field->is_double()) {
+    return std::nullopt;
+  }
+  const double number = field->GetDouble();
+  if (!std::isfinite(number) || number < 0 || number >= 0x1p63 ||
+      std::floor(number) != number) {
+    return std::nullopt;
+  }
+  return static_cast<int64_t>(number);
+}
+
+std::optional<WorkspaceUploadStage> UploadWorkspaceFile(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    std::string session_id,
+    std::string turn_id,
+    base::FilePath path) {
+  constexpr int kMaxFileBytes = 4 * 1024 * 1024;
+  const auto file_size = base::GetFileSize(path);
+  std::string bytes;
+  const std::string display_name = SafeWorkspaceUploadDisplayName(path);
+  if (!session || !session->current() || display_name.empty() || !file_size ||
+      *file_size <= 0 || *file_size > kMaxFileBytes ||
+      !base::ReadFileToStringWithMaxSize(path, &bytes, kMaxFileBytes) ||
+      bytes.size() != static_cast<size_t>(*file_size)) {
+    return std::nullopt;
+  }
+  const std::string upload_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const std::string slot_path =
+      base::StrCat({"/api/magician/v2/chat/sessions/", session_id, "/turns/",
+                    turn_id, "/bound-upload-slots"});
+  auto slot_body =
+      base::WriteJson(base::DictValue()
+                          .Set("upload_id", upload_id)
+                          .Set("display_name", display_name)
+                          .Set("byte_count", static_cast<int>(*file_size)));
+  auto slot = slot_body
+                  ? session->Request("POST", slot_path, std::move(*slot_body))
+                  : std::nullopt;
+  auto slot_reply =
+      slot && (slot->status == 200 || slot->status == 201) &&
+              slot->body.size() <= 4096
+          ? base::JSONReader::ReadDict(slot->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  const std::string* capability =
+      slot_reply ? slot_reply->FindString("upload_capability") : nullptr;
+  const auto slot_expiry_ms =
+      slot_reply ? ReadUnixMilliseconds(*slot_reply, "expires_at_ms")
+                 : std::nullopt;
+  const base::Time now = base::Time::Now();
+  const base::Time slot_expiry =
+      slot_expiry_ms
+          ? base::Time::FromMillisecondsSinceUnixEpoch(*slot_expiry_ms)
+          : base::Time();
+  if (!slot_reply || slot_reply->size() != 2 || !capability ||
+      capability->empty() || capability->size() > 512 || !slot_expiry_ms ||
+      slot_expiry <= now || slot_expiry > now + base::Minutes(15) ||
+      slot_expiry > session->expiry() || !session->current()) {
+    WorkspaceUploadStage cleanup;
+    cleanup.session = session;
+    cleanup.session_id = session_id;
+    cleanup.turn_id = turn_id;
+    cleanup.upload_id = upload_id;
+    CancelWorkspaceUpload(std::move(cleanup));
+    return std::nullopt;
+  }
+  std::string encoded;
+  base::Base64Encode(bytes, &encoded);
+  const std::string upload_path =
+      base::StrCat({"/api/magician/v2/chat/sessions/", session_id, "/turns/",
+                    turn_id, "/bound-uploads/", upload_id});
+  auto upload_body =
+      base::WriteJson(base::DictValue()
+                          .Set("upload_capability", *capability)
+                          .Set("content_base64", std::move(encoded)));
+  auto uploaded = upload_body ? session->Request("PUT", upload_path,
+                                                 std::move(*upload_body))
+                              : std::nullopt;
+  auto upload_reply =
+      uploaded && uploaded->status == 201 && uploaded->body.size() <= 4096
+          ? base::JSONReader::ReadDict(uploaded->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  const std::string* receipt =
+      upload_reply ? upload_reply->FindString("attachment_receipt") : nullptr;
+  const std::string* returned_name =
+      upload_reply ? upload_reply->FindString("display_name") : nullptr;
+  const std::string* media_type =
+      upload_reply ? upload_reply->FindString("media_type") : nullptr;
+  const auto returned_size =
+      upload_reply ? upload_reply->FindInt("byte_count") : std::nullopt;
+  const auto expiry_ms =
+      upload_reply ? ReadUnixMilliseconds(*upload_reply, "expires_at_ms")
+                   : std::nullopt;
+  const base::Time expiry =
+      expiry_ms ? base::Time::FromMillisecondsSinceUnixEpoch(*expiry_ms)
+                : base::Time();
+  const base::Time after_upload = base::Time::Now();
+  if (!upload_reply || upload_reply->size() != 5 || !receipt ||
+      receipt->empty() || receipt->size() > 512 || !returned_name ||
+      *returned_name != display_name || !media_type || media_type->empty() ||
+      media_type->size() > 128 || !returned_size ||
+      *returned_size != static_cast<int>(*file_size) || !expiry_ms ||
+      expiry <= after_upload || expiry > slot_expiry ||
+      expiry > session->expiry() || !session->current()) {
+    WorkspaceUploadStage cleanup;
+    cleanup.session = session;
+    cleanup.session_id = session_id;
+    cleanup.turn_id = turn_id;
+    cleanup.upload_id = upload_id;
+    CancelWorkspaceUpload(std::move(cleanup));
+    return std::nullopt;
+  }
+  return WorkspaceUploadStage{std::move(session),
+                              std::move(session_id),
+                              std::move(turn_id),
+                              upload_id,
+                              *receipt,
+                              *returned_name,
+                              *media_type,
+                              *returned_size,
+                              expiry};
+}
+
+class WorkspaceTurnUploadState
+    : public content::DocumentUserData<WorkspaceTurnUploadState>,
+      private ui::SelectFileDialog::Listener {
+ public:
+  ~WorkspaceTurnUploadState() override {
+    CloseDialog();
+    for (auto& [handle, stage] : stages_) {
+      CancelWorkspaceUpload(std::move(stage));
+    }
+    if (reply_) {
+      --Pending().normal;
+    }
+  }
+
+  void Pick(content::RenderFrameHost& frame,
+            BrowserWindowInterface& window,
+            scoped_refptr<startup::WorkspaceWindowSession> session,
+            std::string session_id,
+            std::string turn_id,
+            SettingsReply reply) {
+    PruneExpired();
+    if (dialog_ || reply_ || queue_in_flight_ ||
+        Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    if ((!session_id_.empty() && session_id_ != session_id) ||
+        (!turn_id_.empty() && turn_id_ != turn_id)) {
+      for (auto& [handle, stage] : stages_) {
+        CancelWorkspaceUpload(std::move(stage));
+      }
+      stages_.clear();
+    }
+    session_ = std::move(session);
+    session_id_ = std::move(session_id);
+    turn_id_ = std::move(turn_id);
+    owner_ = window.GetWeakPtr();
+    document_ = frame.GetWeakDocumentPtr();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    no_ai_ = magican::GetNoAiCancellation(contents);
+    reply_ = std::move(reply);
+    ++Pending().normal;
+    auto weak = weak_factory_.GetWeakPtr();
+    const std::string path =
+        base::StrCat({"/api/magician/v2/chat/sessions/", session_id_});
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                   std::string session_id, std::string path) {
+                  if (!session->current()) {
+                    return false;
+                  }
+                  auto response = session->Request("GET", path, {});
+                  if (!response || response->status != 200 ||
+                      response->body.size() > 512 * 1024) {
+                    return false;
+                  }
+                  auto body = base::JSONReader::ReadDict(response->body,
+                                                         base::JSON_PARSE_RFC);
+                  const auto* row = body ? body->FindDict("session") : nullptr;
+                  const auto* id = row ? row->FindString("id") : nullptr;
+                  const auto* status =
+                      row ? row->FindString("status") : nullptr;
+                  return id && *id == session_id && status &&
+                         *status == "active" && session->current();
+                },
+                session_, session_id_, path),
+            base::BindOnce(
+                [](base::WeakPtr<WorkspaceTurnUploadState> state,
+                   bool writable) {
+                  if (state) {
+                    state->OnConversationVerified(writable);
+                  }
+                },
+                weak))) {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void OnConversationVerified(bool writable) {
+    content::RenderFrameHost* frame = nullptr;
+    if (!writable || !Current(&frame)) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto dialog = ui::SelectFileDialog::Create(this, nullptr);
+    if (!dialog) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    dialog_ = dialog;
+    ui::SelectFileDialog::FileTypeInfo types;
+    auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    dialog->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE, u"",
+                       base::FilePath(), &types, 0, "",
+                       contents->GetTopLevelNativeWindow());
+  }
+
+  void Queue(content::RenderFrameHost& frame,
+             std::string turn_id,
+             std::string text,
+             const base::ListValue& handles,
+             SettingsReply reply) {
+    PruneExpired();
+    const auto turn = base::Uuid::ParseLowercase(turn_id);
+    if (!Current() || queue_in_flight_ || !turn.is_valid() || text.empty() ||
+        text.size() > 4096 || handles.empty() || handles.size() > 3 ||
+        Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    base::ListValue receipts;
+    std::vector<std::string> selected_handles;
+    std::set<std::string> unique_handles;
+    for (const auto& value : handles) {
+      const auto* handle = value.GetIfString();
+      const auto it = handle ? stages_.find(*handle) : stages_.end();
+      if (!handle || !base::Uuid::ParseLowercase(*handle).is_valid() ||
+          !unique_handles.insert(*handle).second || it == stages_.end() ||
+          it->second.session != session_ ||
+          it->second.session_id != session_id_ ||
+          it->second.turn_id != turn_id ||
+          it->second.expiry <= base::Time::Now()) {
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+        return;
+      }
+      receipts.Append(it->second.receipt);
+      selected_handles.push_back(*handle);
+    }
+    auto body =
+        base::WriteJson(base::DictValue()
+                            .Set("text", text)
+                            .Set("chat_turn_id", turn_id)
+                            .Set("attachment_receipts", std::move(receipts)));
+    const std::string path = base::StrCat(
+        {"/api/magician/v2/chat/sessions/", session_id_, "/bound-queue"});
+    if (!body || body->size() > 24576) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    ++Pending().normal;
+    queue_in_flight_ = true;
+    auto replies = base::SplitOnceCallback(std::move(reply));
+    auto weak = weak_factory_.GetWeakPtr();
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                   std::string path, std::string body) {
+                  if (!session->current()) {
+                    return std::optional<credential::InboundHttp>();
+                  }
+                  return session->Request("POST", path, std::move(body));
+                },
+                session_, path, std::move(*body)),
+            base::BindOnce(
+                [](base::WeakPtr<WorkspaceTurnUploadState> state,
+                   std::vector<std::string> handles, SettingsReply reply,
+                   std::optional<credential::InboundHttp> response) {
+                  if (!state) {
+                    Finish(false, std::move(reply),
+                           WorkspaceAuthorityChanged());
+                    return;
+                  }
+                  state->queue_in_flight_ = false;
+                  if (!state->Current()) {
+                    Finish(false, std::move(reply),
+                           WorkspaceAuthorityChanged());
+                    return;
+                  }
+                  if (!response || response->body.size() > 24576 ||
+                      (response->status != 200 && response->status != 201)) {
+                    Finish(false, std::move(reply),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  auto body = base::JSONReader::ReadDict(response->body,
+                                                         base::JSON_PARSE_RFC);
+                  if (!body) {
+                    Finish(false, std::move(reply),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  for (const auto& handle : handles) {
+                    const auto it = state->stages_.find(handle);
+                    if (it != state->stages_.end()) {
+                      state->stages_.erase(it);
+                    }
+                  }
+                  Finish(false, std::move(reply),
+                         base::DictValue()
+                             .Set("ok", true)
+                             .Set("status", response->status)
+                             .Set("body", std::move(response->body)));
+                },
+                weak, std::move(selected_handles), std::move(replies.first)))) {
+      queue_in_flight_ = false;
+      Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
+    }
+  }
+
+ private:
+  friend class content::DocumentUserData<WorkspaceTurnUploadState>;
+  explicit WorkspaceTurnUploadState(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  void PruneExpired() {
+    for (auto it = stages_.begin(); it != stages_.end();) {
+      if (it->second.expiry > base::Time::Now()) {
+        ++it;
+        continue;
+      }
+      CancelWorkspaceUpload(std::move(it->second));
+      it = stages_.erase(it);
+    }
+  }
+
+  bool Current(content::RenderFrameHost** frame_out = nullptr) const {
+    auto* frame = document_.AsRenderFrameHostIfValid();
+    auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+    auto* contents =
+        frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!frame || !window || window != owner_.get() ||
+        startup::WorkspaceSessionForWindow(*window) != session_ || !session_ ||
+        !session_->current() || !contents || !tab || !tab->IsActivated() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        !window->GetWindow() || !window->GetWindow()->IsActive() || !no_ai_ ||
+        no_ai_->data.IsSet() || magican::NoAiTab(contents) ||
+        WorkspaceChatSessionId(*frame) != session_id_) {
+      return false;
+    }
+    if (frame_out) {
+      *frame_out = frame;
+    }
+    return true;
+  }
+
+  void FileSelected(const ui::SelectedFileInfo& file, int index) override {
+    if (index != 0 || !Current() || stages_.size() >= 3) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    const base::FilePath path = file.path();
+    CloseDialog();
+    auto weak = weak_factory_.GetWeakPtr();
+    auto session = session_;
+    const std::string session_id = session_id_;
+    const std::string turn_id = turn_id_;
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(&UploadWorkspaceFile, std::move(session), session_id,
+                           turn_id, path),
+            base::BindOnce(&WorkspaceTurnUploadState::OnUploaded, weak))) {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files,
+                          int index) override {
+    if (files.size() == 1) {
+      FileSelected(files.front(), index);
+    } else {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void FileSelectionCanceled() override {
+    FinishPick(base::DictValue().Set("ok", true).Set("cancelled", true));
+  }
+
+  void OnUploaded(std::optional<WorkspaceUploadStage> stage) {
+    if (!stage || !Current() || stages_.size() >= 3) {
+      if (stage) {
+        CancelWorkspaceUpload(std::move(*stage));
+      }
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    const std::string handle =
+        base::Uuid::GenerateRandomV4().AsLowercaseString();
+    const std::string display_name = stage->display_name;
+    const std::string media_type = stage->media_type;
+    const int byte_count = stage->byte_count;
+    stages_.emplace(handle, std::move(*stage));
+    FinishPick(base::DictValue()
+                   .Set("ok", true)
+                   .Set("handle", handle)
+                   .Set("display_name", display_name)
+                   .Set("media_type", media_type)
+                   .Set("byte_count", byte_count));
+  }
+
+  void CloseDialog() {
+    if (dialog_) {
+      dialog_->ListenerDestroyed();
+      dialog_.reset();
+    }
+  }
+
+  void FinishPick(base::DictValue result) {
+    CloseDialog();
+    if (reply_) {
+      Finish(false, std::move(reply_), std::move(result));
+    }
+  }
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+  scoped_refptr<ui::SelectFileDialog> dialog_;
+  content::WeakDocumentPtr document_;
+  base::WeakPtr<BrowserWindowInterface> owner_;
+  scoped_refptr<startup::WorkspaceWindowSession> session_;
+  scoped_refptr<magican::NoAiCancellation> no_ai_;
+  std::string session_id_;
+  std::string turn_id_;
+  SettingsReply reply_;
+  std::map<std::string, WorkspaceUploadStage> stages_;
+  bool queue_in_flight_ = false;
+  base::WeakPtrFactory<WorkspaceTurnUploadState> weak_factory_{this};
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceTurnUploadState);
+
+bool IsWorkspaceShellCursor(std::string_view cursor) {
+  return cursor.size() <= 512 && std::ranges::all_of(cursor, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
+std::optional<base::DictValue> ParseWorkspaceShellReply(
+    const credential::InboundHttp& response,
+    const startup::WorkspaceWindowSession& session) {
+  if (response.status != 200 || response.body.size() > 8 * 1024) {
+    return std::nullopt;
+  }
+  auto body = base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
+  const auto* generation =
+      body ? body->FindString("workspace_generation") : nullptr;
+  const auto* status = body ? body->FindString("status") : nullptr;
+  const auto* cursor = body ? body->FindString("cursor") : nullptr;
+  const auto* events = body ? body->FindList("events") : nullptr;
+  if (!body || body->size() != 4 || !generation ||
+      *generation != session.workspace().generation || !status ||
+      (*status != "ready" && *status != "reset" && *status != "idle") ||
+      !cursor || cursor->empty() || !IsWorkspaceShellCursor(*cursor) ||
+      !events || events->size() > 32 ||
+      (*status == "reset" && !events->empty())) {
+    return std::nullopt;
+  }
+  for (const auto& event : *events) {
+    const auto* dict = event.GetIfDict();
+    const auto* kind = dict ? dict->FindString("kind") : nullptr;
+    if (!dict || dict->size() != 1 || !kind ||
+        (*kind != "feed_changed" && *kind != "work_changed" &&
+         *kind != "conversations_changed" &&
+         *kind != "workspace_metadata_changed")) {
+      return std::nullopt;
+    }
+  }
+  return body;
+}
+
+void ReadWorkspaceShellUpdates(content::RenderFrameHost& frame,
+                               const base::DictValue& args,
+                               SettingsReply reply) {
+  const auto* cursor = args.FindString("cursor");
+  auto* window = ReadyPackagedWorkspaceWindow(frame);
+  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* poll = WorkspaceShellPollState::GetOrCreateForCurrentDocument(&frame);
+  const auto workspace_key = WorkspaceDocumentKey(frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (args.size() != (cursor ? 1u : 0u) ||
+      (cursor && !IsWorkspaceShellCursor(*cursor)) || !poll ||
+      poll->in_flight || !workspace_key || !window || !session || !contents ||
+      !tab || !tab->IsActivated() ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      magican::NoAiTab(contents) || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  if (!WorkspaceShellPollsInFlight().insert(*workspace_key).second) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  std::string path = "/api/magician/v2/workspace-window/shell-updates";
+  if (cursor && !cursor->empty()) {
+    path +=
+        base::StrCat({"?cursor=", net::EscapeQueryParamValue(*cursor, false)});
+  }
+  poll->in_flight = true;
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::string path) {
+                if (!session->current()) {
+                  return std::optional<credential::InboundHttp>();
+                }
+                return session->Request("GET", path, {});
+              },
+              session, std::move(path)),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 base::UnguessableToken workspace_key, SettingsReply reply,
+                 std::optional<credential::InboundHttp> response) {
+                WorkspaceShellPollsInFlight().erase(workspace_key);
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window =
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+                auto* poll =
+                    frame
+                        ? WorkspaceShellPollState::GetForCurrentDocument(frame)
+                        : nullptr;
+                auto* contents =
+                    frame ? content::WebContents::FromRenderFrameHost(frame)
+                          : nullptr;
+                if (poll) {
+                  poll->in_flight = false;
+                }
+                if (!frame || !window || window != owner.get() || !poll ||
+                    !session->current() ||
+                    startup::WorkspaceSessionForWindow(*window) != session ||
+                    !contents ||
+                    contents->GetVisibility() != content::Visibility::VISIBLE ||
+                    magican::NoAiTab(contents)) {
+                  Finish(false, std::move(reply), WorkspaceAuthorityChanged());
+                  return;
+                }
+                auto result =
+                    response ? ParseWorkspaceShellReply(*response, *session)
+                             : std::nullopt;
+                if (!result) {
+                  Finish(false, std::move(reply),
+                         WorkspaceRequestUnavailable());
+                  return;
+                }
+                result->Set("ok", true);
+                Finish(false, std::move(reply), std::move(*result));
+              },
+              frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
+              *workspace_key, std::move(replies.first)))) {
+    WorkspaceShellPollsInFlight().erase(*workspace_key);
+    poll->in_flight = false;
+    Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
+  }
+}
+
 // Only the packaged Settings document may edit its own workspace metadata.
 // Other workspace mutations stay with their dedicated native commands.
 bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
@@ -4421,8 +5121,56 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
                          SettingsReply reply) {
+  if (command == "workspaceShellUpdates") {
+    ReadWorkspaceShellUpdates(frame, args, std::move(reply));
+    return;
+  }
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  if (command == "workspacePickTurnAttachment") {
+    const auto* session_id = args.FindString("sessionId");
+    const auto* turn_id = args.FindString("turnId");
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!window || !session || args.size() != 2 || !session_id || !turn_id ||
+        !base::Uuid::ParseLowercase(*turn_id).is_valid() ||
+        WorkspaceChatSessionId(frame) != *session_id || !contents || !tab ||
+        !tab->IsActivated() || !window->GetWindow() ||
+        !window->GetWindow()->IsActive() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto* state =
+        WorkspaceTurnUploadState::GetOrCreateForCurrentDocument(&frame);
+    state->Pick(frame, *window, std::move(session), *session_id, *turn_id,
+                std::move(reply));
+    return;
+  }
+  if (command == "workspaceQueueTurn") {
+    const auto* session_id = args.FindString("sessionId");
+    const auto* turn_id = args.FindString("turnId");
+    const auto* text = args.FindString("text");
+    const auto* handles = args.FindList("attachmentHandles");
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    if (!window || !session || args.size() != 4 || !session_id || !turn_id ||
+        !base::Uuid::ParseLowercase(*turn_id).is_valid() || !text || !handles ||
+        WorkspaceChatSessionId(frame) != *session_id || !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto* state = WorkspaceTurnUploadState::GetForCurrentDocument(&frame);
+    if (!state) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    state->Queue(frame, *turn_id, *text, *handles, std::move(reply));
+    return;
+  }
   if (command == "workspaceStopFeedRun") {
     if (!window || !session) {
       std::move(reply).Run(WorkspaceAuthorityChanged());
