@@ -69,6 +69,18 @@ base::DictValue ExecutionControlParams(std::string_view request_id,
 // else.
 std::optional<LaneRunStatus> ParseLaneRunStatus(std::string_view status);
 
+// Exact remote authority projected by Magician for a peer-driven run. The
+// generation is the peer-admission UUID, independent of the local lane grant.
+struct PeerGrant {
+  std::string workspace_id;
+  std::string tab_id;
+  std::string lane;
+  std::string execution_id;
+  std::string generation;
+
+  bool operator==(const PeerGrant&) const = default;
+};
+
 struct LaneStatus {
   LaneStatus();
   LaneStatus(const LaneStatus&);
@@ -99,6 +111,9 @@ struct LaneStatus {
   // v1 §4.5). Absent means this engine drives it, so the wheel shows You,
   // Magican or Needs you as before.
   std::optional<std::string> peer;
+  // Present only when the verified engine projects the exact admitted peer
+  // grant. A display name alone never enables takeover.
+  std::optional<PeerGrant> peer_grant;
 };
 
 // Display-only classification of a pointer command's CDP subtype.

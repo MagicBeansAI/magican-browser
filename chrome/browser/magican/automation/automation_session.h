@@ -542,6 +542,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
+  void PeerGrantReleaseAcknowledged(int id, const base::DictValue& params);
   void ReadWheelDriver(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);

@@ -741,6 +741,8 @@ void BrowserAutomationHost::StartWheel() {
       base::BindRepeating(&BrowserAutomationHost::SendExecutionControl,
                           base::Unretained(this), /*from_wheel=*/true),
       base::BindRepeating(&BrowserAutomationHost::FindWheelHandoffTab,
+                          base::Unretained(this)),
+      base::BindRepeating(&BrowserAutomationHost::SendPeerGrantRelease,
                           base::Unretained(this)));
   wheel_controller_->SetLessonClickCallback(base::BindRepeating(
       &BrowserAutomationHost::RecordLessonClick, base::Unretained(this)));
@@ -1144,6 +1146,37 @@ bool BrowserAutomationHost::SendExecutionControl(bool from_wheel,
       "Magican.executionControlRequested",
       ExecutionControlParams(request_id, lane, execution_id, action,
                              from_wheel));
+}
+
+bool BrowserAutomationHost::SendPeerGrantRelease(
+    std::string_view request_id,
+    const PeerGrant& grant) {
+  const LaneStatus* status = registry_.observers().GetStatus(grant.lane);
+  if (!base::Uuid::ParseCaseInsensitive(request_id).is_valid() ||
+      grant.lane.empty() || grant.execution_id.empty() ||
+      !HasControlConnection() || !status ||
+      status->execution_id != grant.execution_id || !status->peer_grant ||
+      *status->peer_grant != grant) {
+    return false;
+  }
+  base::DictValue peer_grant;
+  peer_grant.Set("workspaceId", grant.workspace_id);
+  peer_grant.Set("tabId", grant.tab_id);
+  peer_grant.Set("lane", grant.lane);
+  peer_grant.Set("executionId", grant.execution_id);
+  peer_grant.Set("generation", grant.generation);
+  base::DictValue params;
+  params.Set("requestId", std::string(request_id));
+  params.Set("peerGrant", std::move(peer_grant));
+  return SendControlEvent("Magican.peerGrantReleaseRequested", params);
+}
+
+bool BrowserAutomationHost::PeerGrantReleaseAcknowledged(
+    std::string_view request_id,
+    const PeerGrant& grant,
+    std::string_view outcome) {
+  return wheel_controller_ && wheel_controller_->OnPeerGrantReleaseAcknowledged(
+                                  request_id, grant, outcome);
 }
 
 void BrowserAutomationHost::SetLessonTapeScope(

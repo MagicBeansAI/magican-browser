@@ -46,6 +46,7 @@ enum class BrowserLevelAction {
   kGrantFill,         // Magican.grantFill (contract v1 §4.3b).
   kSetLaneStatus,     // Magican.setLaneStatus (contract v1 §4.5).
   kPeerPointer,       // Magican.peerPointer (verified control, paint only).
+  kPeerGrantReleaseAcknowledged,  // Exact peer-authority release result.
   kReadWheelDriver,   // Magican.readWheelDriver (read-only, Magician only).
   kBindTab,           // Magican.bindTab (contract v1 §4.6).
   kObserveLane,       // Magican.observeLane (contract v1 §4.8).
