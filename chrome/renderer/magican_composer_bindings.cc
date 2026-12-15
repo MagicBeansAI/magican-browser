@@ -88,9 +88,13 @@ constexpr char kInstall[] = R"js(
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
         return new Promise(resolve => invoke('prepareFloorLinkDraft', requestId, resolve));
       },
-      finishFloorLinkDraft(requestId, delivered) {
+      finishFloorLinkDraft(requestId, ready) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
-        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!delivered, resolve));
+        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!ready, resolve));
+      },
+      commitFloorLinkDraft(requestId) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('commitFloorLinkDraft', requestId, resolve));
       },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
@@ -495,6 +499,8 @@ void ComposerBindings::Reset() {
   client_.reset();
   host_.reset();
   context_.Reset();
+  floor_link_offer_id_.clear();
+  floor_link_delivery_token_.clear();
   installed_ = false;
 }
 
@@ -621,16 +627,32 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     }
   } else if (method == "finishFloorLinkDraft") {
     std::string id;
-    bool delivered;
+    bool ready;
     v8::Local<v8::Function> callback;
-    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&delivered) &&
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&ready) &&
         args->GetNext(&callback)) {
       host_->FinishFloorLinkDraft(
-          id, delivered,
+          id, ready,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveFloorLinkAuthorization,
+                             weak_factory_.GetWeakPtr(), id,
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "commitFloorLinkDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      auto reply = v8::Global<v8::Function>(isolate, callback);
+      if (id != floor_link_offer_id_ || floor_link_delivery_token_.empty()) {
+        ResolveAccept(std::move(reply), false);
+        return;
+      }
+      host_->CommitFloorLinkDraft(
+          id, std::exchange(floor_link_delivery_token_, std::string()),
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveAccept,
-                             weak_factory_.GetWeakPtr(),
-                             v8::Global<v8::Function>(isolate, callback)),
+                             weak_factory_.GetWeakPtr(), std::move(reply)),
               false));
     }
   } else if (method == "prepareStudioDraft") {
@@ -1372,6 +1394,18 @@ void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
   Call(reply, {}, base::Value(accepted));
 }
 
+void ComposerBindings::ResolveFloorLinkAuthorization(
+    const std::string& request_id,
+    v8::Global<v8::Function> reply,
+    const std::string& delivery_token) {
+  const bool authorized =
+      request_id == floor_link_offer_id_ && !delivery_token.empty();
+  if (authorized) {
+    floor_link_delivery_token_ = delivery_token;
+  }
+  ResolveAccept(std::move(reply), authorized);
+}
+
 void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
                                          bool is_scroll) {
   base::DictValue event;
@@ -1445,6 +1479,10 @@ void ComposerBindings::OnFloorLinkDraft(const std::string& request_id,
                                         const std::string& principal,
                                         const std::string& workspace,
                                         int64_t expires_at_ms) {
+  if (floor_link_offer_id_ != request_id) {
+    floor_link_offer_id_ = request_id;
+    floor_link_delivery_token_.clear();
+  }
   Call(listener_, "floorLinkDraft",
        base::Value(base::DictValue()
                        .Set("requestId", request_id)
@@ -1506,6 +1544,10 @@ void ComposerBindings::OnPreviewElementPicked(const std::string& tab_revision) {
 
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
+  if (floor_link_offer_id_ == request_id) {
+    floor_link_offer_id_.clear();
+    floor_link_delivery_token_.clear();
+  }
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
 }
 

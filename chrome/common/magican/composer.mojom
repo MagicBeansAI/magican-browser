@@ -435,10 +435,11 @@ interface ComposerHost {
   // Explicit approval for one saved typed action on the current page.
   // Returns an empty grant when the display or its authority changed.
   MintOriginalLessonGrant(string approval_json) => (string grant);
-  // Reserve delivery without resolving the source. Acknowledge only after
-  // the original floor has promoted the reserved draft.
+  // Reserve and authorize the exact floor without resolving the source.
   PrepareFloorLinkDraft(string request_id) => (bool reserved);
-  FinishFloorLinkDraft(string request_id, bool delivered) => (bool committed);
+  FinishFloorLinkDraft(string request_id, bool ready) => (string delivery_token);
+  // The token proves this renderer received the Finish reply.
+  CommitFloorLinkDraft(string request_id, string delivery_token) => (bool committed);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
