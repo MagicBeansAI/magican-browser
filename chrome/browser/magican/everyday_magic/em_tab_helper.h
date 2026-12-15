@@ -156,7 +156,10 @@ class EmTabHelper : public content::WebContentsObserver,
                    std::string_view url);
   void CommitFinish(base::TimeTicks now);
   void MaybeSendCorrespondenceOpen();
-  void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
+  void SendAmbient(MomentKind kind,
+                   int dwell_ms,
+                   uint64_t flight,
+                   int video_position_ms = 0);
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -171,6 +174,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnTextSelectionChanged(content::RenderFrameHost* render_frame_host,
                               std::u16string_view selected_text) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
+  void VideoPlaybackEnded(const content::MediaPlayerId& id,
+                          base::TimeDelta ended_at) override;
 
   // content::RenderWidgetHost::InputEventObserver:
   void OnInputEvent(const content::RenderWidgetHost& host,
@@ -211,6 +216,7 @@ class EmTabHelper : public content::WebContentsObserver,
   base::RepeatingClosureList listening_observers_;
   bool gesture_since_nav_ = false;
   bool have_sample_ = false;
+  bool video_ended_sent_ = false;
   bool committed_public_network_ = false;
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;

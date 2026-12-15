@@ -28,6 +28,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/magican_features.h"
 #include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
@@ -519,6 +520,27 @@ void EmTabHelper::CommitFinish(base::TimeTicks now) {
   SendAmbient(MomentKind::kArticleDone, 0, flight);
 }
 
+void EmTabHelper::VideoPlaybackEnded(const content::MediaPlayerId& id,
+                                     base::TimeDelta ended_at) {
+  if (video_ended_sent_ || last_input_.is_null() || !AcceptingReports() ||
+      ended_at < base::Milliseconds(1) ||
+      ended_at > base::Milliseconds(kMaxVideoPositionMs)) {
+    return;
+  }
+  auto* frame = web_contents()->GetPrimaryMainFrame();
+  if (!frame || frame->GetGlobalId() != id.frame_routing_id ||
+      frame != committed_document_.AsRenderFrameHostIfValid()) {
+    return;
+  }
+  const uint64_t flight = service_->TryReserveAmbient(base::TimeTicks::Now());
+  if (!flight) {
+    return;
+  }
+  video_ended_sent_ = true;
+  SendAmbient(MomentKind::kVideoEnded, 0, flight,
+              static_cast<int>(ended_at.InMilliseconds()));
+}
+
 void EmTabHelper::Arm() {
   content::RenderFrameHost* frame =
       web_contents() ? web_contents()->GetPrimaryMainFrame() : nullptr;
@@ -588,6 +610,7 @@ void EmTabHelper::ResetDetectors() {
   dwell_.Reset();
   finish_.Reset();
   have_sample_ = false;
+  video_ended_sent_ = false;
   last_sample_ = FinishSample();
   dwell_clock_.Break();
   Wipe(&last_prefix_);
@@ -1040,9 +1063,11 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
                            IsCorrespondenceOpenMoment(draft.kind));
 }
 
-void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
-  // The detector is already committed. A refused send releases the flight
-  // and spends that dwell or finish. No page text is copied.
+void EmTabHelper::SendAmbient(MomentKind kind,
+                              int dwell_ms,
+                              uint64_t flight,
+                              int video_position_ms) {
+  // A refused send releases the flight without rearming the detector.
   if (!service_ || !service_->AmbientFlightOpen(flight)) {
     return;
   }
@@ -1064,6 +1089,7 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.dwell_ms = dwell_ms;
+  draft.video_position_ms = video_position_ms;
   if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }

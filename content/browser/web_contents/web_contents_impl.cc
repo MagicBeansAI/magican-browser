@@ -12472,6 +12472,12 @@ void WebContentsImpl::MediaStoppedPlaying(
                              media_info, id, reason);
 }
 
+void WebContentsImpl::VideoPlaybackEnded(const MediaPlayerId& id,
+                                          base::TimeDelta ended_at) {
+  observers_.NotifyObservers(&WebContentsObserver::VideoPlaybackEnded, id,
+                             ended_at);
+}
+
 void WebContentsImpl::MediaMetadataChanged(
     const WebContentsObserver::MediaPlayerInfo& media_info,
     const MediaPlayerId& id) {

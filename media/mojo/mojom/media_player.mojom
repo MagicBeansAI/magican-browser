@@ -90,7 +90,8 @@ interface MediaPlayerObserver {
 
   // Notifies that the media player stopped playing content,
   // indicating in |stream_ended| if playback has reached the end of the stream.
-  OnMediaPaused(bool stream_ended);
+  // |ended_at| is the same player's terminal position when available.
+  OnMediaPaused(bool stream_ended, mojo_base.mojom.TimeDelta ended_at);
 
   // Notifies that the muted status of the media player has changed.
   OnMutedStatusChanged(bool muted);

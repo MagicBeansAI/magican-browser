@@ -70,7 +70,8 @@ std::optional<Loudness> ParseLoudness(std::string_view name) {
 
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
-      draft.generation < 0) {
+      draft.generation < 0 ||
+      (draft.kind != MomentKind::kVideoEnded && draft.video_position_ms != 0)) {
     return std::nullopt;
   }
   const GURL url(draft.url);
@@ -137,6 +138,15 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
         return std::nullopt;
       }
       body.Set("kind", "article_done");
+      break;
+    case MomentKind::kVideoEnded:
+      if (!draft.selection.empty() || draft.dwell_ms != 0 ||
+          draft.video_position_ms <= 0 ||
+          draft.video_position_ms > kMaxVideoPositionMs) {
+        return std::nullopt;
+      }
+      body.Set("kind", "video_ended");
+      body.Set("video_position_ms", draft.video_position_ms);
       break;
   }
   return base::WriteJson(body);

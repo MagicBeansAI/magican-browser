@@ -1408,6 +1408,8 @@ class CONTENT_EXPORT WebContentsImpl
       const MediaPlayerId& id,
       WebContentsObserver::MediaStoppedReason reason);
 
+  void VideoPlaybackEnded(const MediaPlayerId& id, base::TimeDelta ended_at);
+
   // Called when the set of tracks changes.
   void MediaMetadataChanged(
       const WebContentsObserver::MediaPlayerInfo& media_info,

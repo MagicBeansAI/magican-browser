@@ -589,6 +589,27 @@ TEST(EmMomentTest, CorrespondenceOpenCarriesOnlyTheExactOrigin) {
   EXPECT_FALSE(BuildMomentJson(notice));
 }
 
+TEST(EmMomentTest, TerminalVideoPositionIsRequiredAndKindSpecific) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("kind"), "video_ended");
+  EXPECT_EQ(body.FindInt("video_position_ms"), 107400);
+  EXPECT_FALSE(body.Find("selection"));
+  EXPECT_FALSE(body.Find("excerpt"));
+
+  video.video_position_ms = kMaxVideoPositionMs + 1;
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  video.kind = MomentKind::kArticleDone;
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
 TEST(EmMomentTest, ClassifyAndQueue) {
   EXPECT_EQ(ClassifyIngress(net::OK, 202), IngressDisposition::kAccept);
   EXPECT_EQ(ClassifyIngress(net::ERR_FAILED, 0), IngressDisposition::kRetry);

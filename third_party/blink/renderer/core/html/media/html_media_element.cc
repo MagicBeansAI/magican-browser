@@ -27,6 +27,7 @@
 #include "third_party/blink/renderer/core/html/media/html_media_element.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <utility>
 #include <variant>
@@ -5200,8 +5201,15 @@ void HTMLMediaElement::DidPlayerStartPlaying() {
 }
 
 void HTMLMediaElement::DidPlayerPaused(bool stream_ended) {
+  base::TimeDelta ended_at;
+  if (stream_ended && IsHTMLVideoElement() && GetWebMediaPlayer()) {
+    const double seconds = GetWebMediaPlayer()->CurrentTime();
+    if (std::isfinite(seconds) && seconds > 0) {
+      ended_at = base::Seconds(seconds);
+    }
+  }
   for (auto& observer : media_player_observer_remote_set_->Value())
-    observer->OnMediaPaused(stream_ended);
+    observer->OnMediaPaused(stream_ended, ended_at);
 }
 
 void HTMLMediaElement::DidPlayerMutedStatusChange(bool muted) {
