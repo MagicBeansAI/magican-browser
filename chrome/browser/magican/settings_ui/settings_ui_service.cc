@@ -4007,6 +4007,7 @@ void RunPairedOwnerApproval(content::RenderFrameHost& frame,
     if (!picked || !permitted || args.size() != (approval ? 3u : 2u) ||
         !page->listed_authority ||
         !page->listed_authority->Matches(*authority) ||
+        !page->listed_source || !page->listed_source->live->data.load() ||
         page->listed_until <= base::TimeTicks::Now() ||
         !frame.ConsumeTransientUserActivation()) {
       std::move(reply).Run(
