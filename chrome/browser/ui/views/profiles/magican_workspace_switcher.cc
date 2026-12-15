@@ -738,8 +738,22 @@ void CreateWorkspaceWindow(
           new_sign_in_set, std::move(prepare), std::move(should_activate)));
 }
 
-// Blocking. Read fresh owner status through the exact Workspace window
-// session before applying its roster's sync identity to this Mac.
+// The sync profile the engine bound to this fresh sign-in set, if exactly one.
+// Blocking: called on a worker thread. The roster's rows do not carry the
+// sync-profile identity (the engine roster payload grows it in a sibling
+// slice), so the fresh-create path asks the same owner status the scoped
+// Settings sync page reads (settings_ui_service.cc ReadLocalSyncProfile) and
+// matches the profile whose sign_in_binding names this workspace's set.
+// The comparison is the same two-sided proof the Settings tab applies
+// (settings_ui::HasWorkspaceSyncTabsBinding, sync_settings_state.h):
+// the engine's current binding_target and the row's sign_in_binding must both
+// name this workspace's sign-in set (never a workspace generation, so every
+// window sharing the set agrees). When the authenticated roster already pins
+// a sync_profile_id, only that exact profile may resolve. StageFreshSetSync
+// applies through this Mac's local loopback route, so the chosen row must also list
+// "local" in its members — the membership ReadLocalSyncProfile verifies.
+// Zero or more than one match fails closed: an ambiguous or absent binding
+// is not a sync identity.
 std::string ResolveFreshSetSyncProfile(
     const startup::WorkspaceWindowSession& session) {
   const auto reply = session.Request(
@@ -749,12 +763,44 @@ std::string ResolveFreshSetSyncProfile(
   }
   const auto result =
       base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  auto profile_id =
-      result ? startup::FreshSetRecoveryProfile(session.workspace(), *result)
-             : std::nullopt;
-  return profile_id && sync::IsValidSyncProfileId(*profile_id)
-             ? std::move(*profile_id)
-             : std::string();
+  const auto* profiles = result ? result->FindList("profiles") : nullptr;
+  if (!profiles) {
+    return std::string();
+  }
+  const auto& workspace = session.workspace();
+  const auto binding_matches = [&workspace](const base::DictValue* binding) {
+    if (!binding) {
+      return false;
+    }
+    const auto* set = binding->FindString("sign_in_set");
+    return set && !workspace.sign_in_set.empty() &&
+           *set == workspace.sign_in_set;
+  };
+  if (!binding_matches(result->FindDict("binding_target"))) {
+    return std::string();
+  }
+  std::string resolved;
+  for (const auto& value : *profiles) {
+    const auto* profile = value.GetIfDict();
+    const auto* id = profile ? profile->FindString("id") : nullptr;
+    if (!id || !binding_matches(profile->FindDict("sign_in_binding")) ||
+        (workspace.sync_profile_id && *id != *workspace.sync_profile_id)) {
+      continue;
+    }
+    const auto* members = profile->FindList("members");
+    const bool local_member =
+        members && std::ranges::any_of(*members, [](const base::Value& entry) {
+          const auto* member = entry.GetIfDict();
+          const auto* name = member ? member->FindString("member") : nullptr;
+          return name && *name == "local";
+        });
+    if (!local_member || !resolved.empty() ||
+        !sync::IsValidSyncProfileId(*id)) {
+      return std::string();
+    }
+    resolved = *id;
+  }
+  return resolved;
 }
 
 // Record on a fresh sign-in set that it was created from the engine's synced
@@ -1044,7 +1090,8 @@ bool CanRestoreWorkspace(const PendingWorkspaceRestore& request) {
     return false;
   }
   const auto* init = BrowserInitState::From(window);
-  return init && !init->magican_workspace() &&
+  return init && init->magican_paired_product_key().is_empty() &&
+         !init->magican_workspace() &&
          init->magican_workspace_restore_identity() == request.identity &&
          RestoreLoginProfileFor(*window, request.identity) ==
              request.owner.path;
@@ -1274,7 +1321,8 @@ std::optional<RestoreIdentity> ImportedWorkspaceIdentity(
 void RestoreWorkspaceWindow(BrowserWindowInterface& browser,
                             base::OnceClosure on_restored) {
   auto* init = BrowserInitState::From(&browser);
-  if (!init || init->magican_workspace() || !WorkspaceSwitcherEnabled(browser) ||
+  if (!init || !init->magican_paired_product_key().is_empty() ||
+      init->magican_workspace() || !WorkspaceSwitcherEnabled(browser) ||
       browser.IsDeleteScheduled()) {
     return;
   }

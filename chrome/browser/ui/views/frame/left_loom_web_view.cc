@@ -96,11 +96,13 @@
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
-#include "chrome/browser/ui/views/frame/installed_app_origin.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #endif
 
 namespace magican {
@@ -436,6 +438,11 @@ class LeftLoomWebView : public views::WebView,
                     u"root.dataset.magicanIsolatedScriptedApps='true';"
                   : u"delete root.dataset.magicanIsolatedApps;"
                     u"delete root.dataset.magicanIsolatedScriptedApps;";
+#elif BUILDFLAG(IS_LINUX)
+    script +=
+        magican::startup::LinuxWorkspaceWindowSession::CurrentKey(*browser_)
+            ? u"root.dataset.magicanIsolatedApps='true';"
+            : u"delete root.dataset.magicanIsolatedApps;";
 #endif
     script +=
         u"if((root.dataset.magicanActiveApp??'')===next)return;"
@@ -458,21 +465,38 @@ class LeftLoomWebView : public views::WebView,
         path.find('\\') != std::string::npos) {
       return;
     }
-    const GURL url = chrome::GetMagicanUiOrigin().Resolve(path);
+    GURL url = chrome::GetMagicanUiOrigin().Resolve(path);
     if (!url.is_valid() || url.has_username() || url.has_password() ||
         !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
       return;
     }
     const bool installed_app = IsInstalledAppSurfaceUrl(url);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     // A pinned app opens as its own tab at the app's isolated origin. The
     // packaged /apps/<installation> page stays the management fallback: it
     // still takes links that carry other state (an explicit ?open=managed, a
     // ref, or a query native does not own), and every non-installed path
     // below.
-    if (installed_app && !url.has_ref() &&
-        (url.query().empty() || url.query() == "open=isolated" ||
-         url.query() == "open=scripted")) {
+    bool isolate = !url.has_ref() &&
+                   (url.query().empty() || url.query() == "open=isolated");
+#if BUILDFLAG(IS_MAC)
+    isolate = isolate || (!url.has_ref() && url.query() == "open=scripted");
+#else
+    if (installed_app && url.query() == "open=scripted") {
+      // The packaged app page renders the Mac handoff for this exact route.
+      GURL::Replacements handoff;
+      handoff.SetQueryStr("open=page");
+      url = url.ReplaceComponents(handoff);
+    }
+    if (installed_app && isolate &&
+        !startup::LinuxWorkspaceWindowSession::CurrentKey(*browser_)) {
+      if (url.query() == "open=isolated") {
+        return;
+      }
+      isolate = false;
+    }
+#endif
+    if (installed_app && isolate) {
       const auto path = url.path().substr(std::string_view("/apps/").size());
       const auto slash = path.find('/');
       const auto route = slash == std::string_view::npos

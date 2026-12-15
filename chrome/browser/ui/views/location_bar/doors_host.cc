@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/views/location_bar/doors_host.h"
 
+#include <algorithm>
 #include <map>
 #include <utility>
 
@@ -16,19 +17,16 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
-#include "chrome/browser/ui/views/location_bar/doors_request.h"
-#include "chrome/browser/ui/views/side_panel/magican/magican_side_panel_coordinator.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
-#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/site_instance.h"
-#include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/accelerators/accelerator_manager.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/window_open_disposition.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/size.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/fill_layout.h"
@@ -52,14 +50,16 @@ std::map<BrowserWindowInterface*, std::unique_ptr<DoorsHost>>& Hosts() {
   return *hosts;
 }
 
-gfx::Rect DoorsBounds(BrowserView* browser_view) {
+gfx::Rect LoomPeekBounds(BrowserView& browser_view) {
   constexpr int kWidth = 420;
   constexpr int kHeight = 520;
-  const gfx::Rect window =
-      browser_view->GetWidget()->GetWindowBoundsInScreen();
-  return gfx::Rect(window.x() + (window.width() - kWidth) / 2,
-                   window.y() + (window.height() - kHeight) / 2, kWidth,
-                   kHeight);
+  const auto* contents = browser_view.GetContentsView();
+  if (!contents) {
+    return {};
+  }
+  const gfx::Rect page = contents->GetBoundsInScreen();
+  return gfx::Rect(page.origin(), gfx::Size(std::min(kWidth, page.width()),
+                                            std::min(kHeight, page.height())));
 }
 
 }  // namespace
@@ -78,7 +78,7 @@ bool DoorsHost::CloseIfOpen(BrowserWindowInterface* browser) {
   return true;
 }
 
-void DoorsHost::Show(BrowserWindowInterface* browser) {
+void DoorsHost::ShowLoomPeek(BrowserWindowInterface* browser) {
   if (!browser) {
     return;
   }
@@ -87,7 +87,9 @@ void DoorsHost::Show(BrowserWindowInterface* browser) {
     return;
   }
   BrowserView* browser_view = BrowserView::GetBrowserViewForBrowser(browser);
-  if (!browser_view || !browser_view->GetWidget()) {
+  if (!browser_view || !browser_view->GetWidget() ||
+      !browser_view->CanShowLoomPeekPopup() ||
+      LoomPeekBounds(*browser_view).IsEmpty()) {
     return;
   }
   auto& hosts = Hosts();
@@ -99,7 +101,6 @@ void DoorsHost::Show(BrowserWindowInterface* browser) {
     }
     return;
   }
-  // make_unique cannot call the private constructor. Show can.
   auto host = std::unique_ptr<DoorsHost>(new DoorsHost(browser_view));
   DoorsHost* raw = host.get();
   hosts[browser] = std::move(host);
@@ -126,7 +127,7 @@ DoorsHost::DoorsHost(BrowserView* browser_view)
 DoorsHost::~DoorsHost() = default;
 
 std::u16string DoorsHost::GetWindowTitle() const {
-  return u"Home";
+  return u"Loom";
 }
 
 views::View* DoorsHost::GetContentsView() {
@@ -152,9 +153,10 @@ void DoorsHost::Open() {
       views::Widget::InitParams::TYPE_WINDOW);
   params.delegate = this;
   params.parent = browser_view_->GetWidget()->GetNativeView();
-  params.name = "Home";
-  params.bounds = DoorsBounds(browser_view_);
+  params.name = "Loom";
+  params.bounds = LoomPeekBounds(*browser_view_);
   widget_->Init(std::move(params));
+  peek_widget_observation_.Observe(widget_.get());
   if (browser_view_->HasLeftLoomShortcut()) {
     auto* focus_manager = widget_->GetFocusManager();
     focus_manager->RegisterAccelerator(
@@ -192,8 +194,7 @@ void DoorsHost::LoadDocument() {
     return;
   }
   document_url_ =
-      GURL(std::string(chrome::kPackagedMagicanUiOrigin) + "/home");
-  last_fragment_.clear();
+      GURL(chrome::kPackagedMagicanUiOrigin).Resolve(chrome::kLoomPeekPath);
   if (!web_contents()) {
     Profile* profile = browser_->GetProfile();
     content::WebContents::CreateParams create(profile);
@@ -217,77 +218,39 @@ void DoorsHost::LoadDocument() {
 
 void DoorsHost::DidFinishNavigation(
     content::NavigationHandle* navigation_handle) {
-  if (!navigation_handle->HasCommitted() ||
-      !navigation_handle->IsSameDocument() ||
-      !navigation_handle->IsInPrimaryMainFrame() || closing_) {
+  if (closing_ || !navigation_handle->HasCommitted() ||
+      !navigation_handle->IsInPrimaryMainFrame()) {
     return;
   }
   const GURL& url = navigation_handle->GetURL();
-  if (!chrome::IsPackagedMagicanUiUrl(url) || url.path() != "/doors") {
+  if (url.EqualsIgnoringRef(document_url_)) {
     return;
   }
-  if (url.ref() == last_fragment_) {
-    return;
+
+  // The peek owns just the Loom. A deliberate app link belongs in this
+  // browser's tab strip. Redirects (including sign-in) cannot open tabs.
+  GURL destination;
+  if (navigation_handle->GetPreviousPrimaryMainFrameURL().EqualsIgnoringRef(
+          document_url_) &&
+      navigation_handle->HasUserGesture() &&
+      !navigation_handle->WasServerRedirect() &&
+      chrome::IsPackagedMagicanUiUrl(url)) {
+    destination = url;
   }
-  last_fragment_ = std::string(url.ref());
-  if (auto* frame = navigation_handle->GetRenderFrameHost()) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
-        FROM_HERE,
-        base::BindOnce(&DoorsHost::DispatchRequest, weak_factory_.GetWeakPtr(),
-                       frame->GetWeakDocumentPtr(), url));
-  }
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&DoorsHost::LeaveLoomPeek, weak_factory_.GetWeakPtr(),
+                     std::move(destination)));
 }
 
-void DoorsHost::DispatchRequest(content::WeakDocumentPtr document, GURL url) {
-  auto* frame = document.AsRenderFrameHostIfValid();
-  if (closing_ || !frame || !frame->IsInPrimaryMainFrame() ||
-      frame->GetLastCommittedURL() != url) {
-    return;
+void DoorsHost::LeaveLoomPeek(const GURL& destination) {
+  if (destination.is_valid() && browser_view_ && browser_) {
+    NavigateParams params(browser_, destination, ui::PAGE_TRANSITION_LINK);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.window_action = NavigateParams::WindowAction::kShowWindow;
+    ::Navigate(&params);
   }
-  HandleRequest(url);
-}
-
-void DoorsHost::HandleRequest(const GURL& url) {
-  const DoorsRequest request = ParseDoorsFragment(url.ref());
-  switch (request.kind) {
-    case DoorsRequestKind::kOpen:
-    case DoorsRequestKind::kIgnore:
-      return;
-    case DoorsRequestKind::kFocusLoom:
-      FocusLoomFromDocument();
-      return;
-    case DoorsRequestKind::kOpenRoute:
-      OpenRouteFromDocument(request.route);
-      return;
-    case DoorsRequestKind::kClose:
-      CloseFromDocument();
-      return;
-  }
-}
-
-void DoorsHost::FocusLoomFromDocument() {
-  if (closing_ || !browser_view_) {
-    return;
-  }
-  // The admitted Doors document only requests this in Work or Power. Let
-  // the popup relinquish focus before focusing the selected Loom host.
-  focus_loom_on_close_ = true;
   CloseFromDocument();
-}
-
-void DoorsHost::OpenRouteFromDocument(std::string route) {
-  if (closing_ || !browser_) {
-    return;
-  }
-  const GURL url = DoorsRouteUrl(route);
-  if (!url.is_valid()) {
-    return;
-  }
-  // A new Magican tab. The web tab that was open stays in the strip.
-  NavigateParams params(browser_, url, ui::PAGE_TRANSITION_LINK);
-  params.disposition = WindowOpenDisposition::kNewForegroundTab;
-  params.window_action = NavigateParams::WindowAction::kShowWindow;
-  ::Navigate(&params);
 }
 
 void DoorsHost::CloseFromDocument() {
@@ -323,14 +286,9 @@ void DoorsHost::OnClose(views::Widget::ClosedReason reason) {
 #endif
   BrowserWindowInterface* browser = browser_;
   DoorsHost* self = this;
+  peek_widget_observation_.Reset();
   widget_.reset();
   RestoreFocus();
-  if (focus_loom_on_close_ && browser_view_ &&
-      BrowserView::ShouldUseLoomFallback(browser_view_->FocusLeftLoom())) {
-    if (auto* coordinator = MagicanSidePanelCoordinator::From(browser_)) {
-      coordinator->FocusLoom();
-    }
-  }
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](BrowserWindowInterface* browser, DoorsHost* self) {
@@ -352,6 +310,39 @@ void DoorsHost::OnWidgetDestroying(views::Widget* widget) {
   if (widget_ && !closing_) {
     widget_->Close();
   }
+}
+
+void DoorsHost::OnWidgetActivationChanged(views::Widget* widget, bool active) {
+  if (widget == widget_.get() && !active) {
+    CloseForShortcut();
+  }
+}
+
+void DoorsHost::OnWidgetBoundsChanged(views::Widget* widget,
+                                      const gfx::Rect& new_bounds) {
+  if (!browser_view_ || widget != browser_view_->GetWidget() || !widget_ ||
+      closing_) {
+    return;
+  }
+  // The browser applies the new client width after its widget's bounds event.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<DoorsHost> host) {
+            if (!host || !host->browser_view_) {
+              return;
+            }
+            host->browser_view_->GetWidget()->LayoutRootViewIfNecessary();
+            if (!host->browser_view_->CanShowLoomPeekPopup()) {
+              host->CloseFromDocument();
+              return;
+            }
+            if (const auto bounds = LoomPeekBounds(*host->browser_view_);
+                !bounds.IsEmpty()) {
+              host->widget_->SetBounds(bounds);
+            }
+          },
+          weak_factory_.GetWeakPtr()));
 }
 
 bool DoorsHost::AcceleratorPressed(const ui::Accelerator& accelerator) {

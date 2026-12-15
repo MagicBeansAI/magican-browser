@@ -260,9 +260,13 @@ interface ComposerClient {
                   bool blank);
   // The exact First Days draft. An older UI can ignore this event and the
   // originating Feed then retains custody. This event never submits the draft.
+  // group_context_json is non-empty only for an admitted Ask-across group
+  // (AU1.shell.SC15), carrying its group token, Workspace and ordered
+  // {documentToken, url} members; the floor rechecks it at Send via
+  // ValidateAskAcrossGroup.
   OnFeedDraft(string request_id, ComposerMode mode, string text,
               string tab_revision, string principal, string workspace,
-              int64 expires_at_ms);
+              int64 expires_at_ms, string group_context_json);
   // An existing draft from the exact Studio tab in this window. It cannot
   // start a run. The receiver reserves it before acknowledging custody.
   OnStudioDraft(string request_id, string text, string studio_url,
@@ -275,6 +279,10 @@ interface ComposerClient {
   OnScreenAskDraft(string request_id, string text, string tab_revision,
                    string principal, string workspace, int64 expires_at_ms,
                    ComposerTabCapture capture);
+  // A one-use browser-recorded Chat landing. Keep it provisional until
+  // PrepareFloorLinkDraft reserves this exact offer for the current floor.
+  OnFloorLinkDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -362,6 +370,10 @@ interface ComposerHost {
   ArmSelection(string tab_revision) => (bool armed);
   SubmitGoSplit(string text) => (bool opened);
   FinishFeedConversation(string request_id, bool accepted);
+  // Rechecks an accepted Ask-across draft's exact member documents in the
+  // owning window/profile/Workspace immediately before Send (AU1.shell.SC15).
+  ValidateAskAcrossGroup(string request_id, string group_token)
+      => (bool current);
   // The admitted floor can take over the active Lite Drop recorder's control.
   ReportDropMicMounted(string tab_revision, bool mounted);
   // Presentation only. Report the exact Work run shown by the floor in Dev,
@@ -411,9 +423,10 @@ interface ComposerHost {
   // Reserves the offer while Studio retains its source draft.
   PrepareStudioDraft(string request_id) => (bool reserved);
 
-  // Lands in the CLI Agent drawer for the verified Studio project and run.
-  // Studio checks the requested thread against that project.
-  OpenDevStudioTerminal(string project, string task, string thread)
+  // Opens the exact run-owned terminal in verified Studio. A missing
+  // selector is refused, including calls from older packaged pages.
+  OpenDevStudioTerminal(string project, string task, string thread,
+                       string? terminal_session)
       => (bool opened);
 
   // Read-only Stage cue, resolved locally on the exact Teach document.
@@ -431,6 +444,24 @@ interface ComposerHost {
   // Explicit approval for one saved typed action on the current page.
   // Returns an empty grant when the display or its authority changed.
   MintOriginalLessonGrant(string approval_json) => (string grant);
+  // Reserve and authorize the exact floor without resolving the source.
+  PrepareFloorLinkDraft(string request_id) => (bool reserved);
+  FinishFloorLinkDraft(string request_id, bool ready) => (string delivery_token);
+  // The token proves this renderer received the Finish reply.
+  CommitFloorLinkDraft(string request_id, string delivery_token) => (bool committed);
+  // Read-only execution panel for the selected tab of a bound Linux Workspace.
+  ReadLinuxWorkspaceTape(string tab_revision) => (string panel_json);
+  // Branch in this floor's exact live browser window. The browser adds its
+  // own grant and never returns it to the document.
+  BranchTapeFromWindow(string tab_revision, string execution_id,
+                       string observation_id, string body_json)
+      => (string reply_json);
+  // Fixed operations on the run already admitted by ReadLinuxWorkspaceTape.
+  ReadLinuxWorkspaceTapePage(string tab_revision, string execution_id,
+                             string before_cursor_json) => (string page_json);
+  ReadLinuxWorkspaceTapeFrame(string tab_revision, string execution_id,
+                              string observation_id, string frame_execution_id)
+      => (string png_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

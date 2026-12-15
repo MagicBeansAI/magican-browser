@@ -96,6 +96,8 @@ source_set("vibedev_project_tabs") {
 source_set("settings_ui") {
   assert(is_mac)
   sources = [
+    "paired_product_session.cc",
+    "paired_product_session.h",
     "server_settings_document.cc",
     "server_settings_document.h",
     "settings_local_state.cc",
@@ -132,6 +134,7 @@ source_set("settings_ui") {
     "//chrome/browser/magican/everyday_magic:enabled",
     "//chrome/browser/magican/helpers:supervisor",
     "//chrome/browser/magican/host",
+    "//chrome/browser/magican/iroh:supervisor",
     "//chrome/browser/magican/menus",
     "//chrome/browser/magican/purposes",
     # This Mac's runtime controls: the lifecycle service and its WebUI seam
@@ -160,8 +163,10 @@ source_set("settings_ui") {
     "//chrome/browser/ui:browser_tabstrip",
     "//chrome/browser/ui:chrome_pages",
     "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/browser_window:create_browser_window",
     "//chrome/browser/ui/dialogs:browser_dialogs",
     "//chrome/browser/ui/profiles",
+    "//chrome/browser/ui/views/profiles:magican_workspace_switcher",
     "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/common:magican_features",
     "//chrome/common:constants",
@@ -178,6 +183,7 @@ source_set("settings_ui") {
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//ui/base",
+    "//ui/shell_dialogs",
     "//ui/views",
     "//url",
   ]

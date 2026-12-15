@@ -27,6 +27,18 @@ enum class SelectionStage {
   kOffer,
 };
 
+struct MeasurementSource {
+  std::string label;
+  std::string value;
+};
+
+struct SelectionMeasurements {
+  std::string selection_sha256;
+  int generation;
+  MeasurementSource selected;
+  MeasurementSource saved;
+};
+
 struct SelectionOffer {
   std::string id;
   std::string family;
@@ -39,6 +51,7 @@ struct SelectionOffer {
   bool private_offer = false;
   bool card = false;
   SelectionPlacement placement = SelectionPlacement::kChip;
+  std::optional<SelectionMeasurements> measurements = std::nullopt;
 };
 
 struct SelectionResult {

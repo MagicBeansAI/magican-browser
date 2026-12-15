@@ -27,9 +27,10 @@ constexpr auto kBrowserLevel =
         {"Magican.setLaneStatus", BrowserLevelAction::kSetLaneStatus},
         // Contract v1 §4.6: "use this tab".
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
+        {"Magican.checkTapeBranch", BrowserLevelAction::kCheckTapeBranch},
+        {"Magican.bindTapeBranch", BrowserLevelAction::kBindTapeBranch},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
-        {"Magican.peerPointer", BrowserLevelAction::kPeerPointer},
         {"Magican.peerGrantReleaseAcknowledged",
          BrowserLevelAction::kPeerGrantReleaseAcknowledged},
         {"Magican.readWheelDriver", BrowserLevelAction::kReadWheelDriver},
@@ -49,6 +50,8 @@ constexpr auto kBrowserLevel =
         {"Magican.captureTapeFrame", BrowserLevelAction::kCaptureTapeFrame},
         {"Magican.captureContextualAssistTab",
          BrowserLevelAction::kCaptureContextualAssistTab},
+        {"Magican.readOriginalLessonExecution",
+         BrowserLevelAction::kReadOriginalLessonExecution},
         {"Magican.runOriginalLessonStep",
          BrowserLevelAction::kRunOriginalLessonStep},
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
@@ -67,8 +70,7 @@ constexpr auto kBrowserLevel =
         {"Magican.bookmarkTabs", BrowserLevelAction::kBookmarkTabs},
         // Contract v1.3: tab-less lanes, Magician only.
         {"Magican.promoteTarget", BrowserLevelAction::kPromoteTarget},
-        {"Magican.listTablessTargets",
-         BrowserLevelAction::kListTablessTargets},
+        {"Magican.listTablessTargets", BrowserLevelAction::kListTablessTargets},
         // T1: agent-browser branches on the product string, so the answer
         // is static (agent-browser actions.rs:8214-8221).
         {"Browser.getVersion", BrowserLevelAction::kGetVersion},

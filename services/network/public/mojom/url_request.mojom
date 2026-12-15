@@ -23,6 +23,7 @@ import "services/network/public/mojom/http_raw_headers.mojom";
 import "services/network/public/mojom/http_request_headers.mojom";
 import "services/network/public/mojom/http_response_headers.mojom";
 import "services/network/public/mojom/ip_address_space.mojom";
+import "services/network/public/mojom/ip_endpoint.mojom";
 import "services/network/public/mojom/isolation_info.mojom";
 import "services/network/public/mojom/network_param.mojom";
 import "services/network/public/mojom/permissions_policy/permissions_policy.mojom";
@@ -75,6 +76,16 @@ struct EnabledClientHints {
 // TODO(https://crbug.com/409959475): Make `isolation_info` and
 // `disable_secure_dns` optional, and take precedence over the corresponding
 // URLLoaderFactoryParams value when set, so they behave consistently.
+// Browser-owned, one-use dispatch authority for an exact top-level HTTPS
+// navigation. A cloned pipe shares the original decision, not a new permit.
+interface ExactNavigationDispatchObserver {
+  Clone(pending_receiver<ExactNavigationDispatchObserver> receiver);
+  // The absolute Unix millisecond cutoff from the browser's authority.
+  // Zero declines the request.
+  RequestPermit(url.mojom.Url url, IPEndPoint peer) => (int64 deadline_ms);
+  Settled(bool dispatched);
+};
+
 struct TrustedUrlRequestParams {
   // If non-empty, this value will be used to set the SiteForCookies and
   // NetworkIsolationKey used by the network request.
@@ -181,6 +192,11 @@ struct TrustedUrlRequestParams {
   // TODO(crbug.com/447039330): This is temporary for the SyntheticResponse
   // experiment and will be removed after standardization.
   HttpResponseHeaders? expected_response_headers_for_synthetic_response;
+
+  // A trusted browser-owned request opts in explicitly. If the remote is
+  // absent or lost, the network service cannot dispatch this navigation.
+  bool requires_exact_navigation_dispatch;
+  pending_remote<ExactNavigationDispatchObserver>? exact_navigation_dispatch;
 };
 
 // Options that may only be set on URLRequests which are related to WebBundle.

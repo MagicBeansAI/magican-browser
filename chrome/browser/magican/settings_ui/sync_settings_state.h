@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_SETTINGS_UI_SYNC_SETTINGS_STATE_H_
 #define CHROME_BROWSER_MAGICAN_SETTINGS_UI_SYNC_SETTINGS_STATE_H_
 
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -24,16 +25,24 @@ namespace magican::settings_ui {
 
 bool CanCreateSyncBrowserProfile(const PrefService* local_state);
 
+// Maps (principal, sign_in_set) to its Chromium profile directory in
+// prefs::kMagicanWorkspaceProfiles. Returns nullopt when unmapped or when the
+// stored value is not a safe single path component.
+std::optional<std::string> ResolveSignInSetProfileDirectory(
+    const base::DictValue& mappings,
+    std::string_view principal,
+    std::string_view sign_in_set);
+
 bool HasWorkspaceSyncTabsBinding(const base::DictValue& status,
                                  const base::DictValue& profile,
-                                 std::string_view sign_in_set,
-                                 std::string_view generation);
+                                 std::string_view sign_in_set);
 
+// Matches the paired offer by login owner (principal), sign-in set, and
+// confirmed joined profile. The workspace that created the profile does not
+// own the binding: every window sharing the sign-in set uses it.
 bool HasPairedWorkspaceTabsBinding(const base::DictValue& offer,
                                    std::string_view principal,
-                                   std::string_view workspace,
                                    std::string_view sign_in_set,
-                                   std::string_view generation,
                                    std::string_view profile_id);
 
 struct WorkspaceSyncHistoryState {

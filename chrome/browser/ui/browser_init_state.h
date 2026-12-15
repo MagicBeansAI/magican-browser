@@ -55,8 +55,9 @@ class BrowserInitState {
       const BrowserWindowInterface& candidate);
 
   // A packaged document or pending app navigation stays in its current
-  // Workspace window, or can transfer between Personal windows. A null
-  // destination is a new window whose custody has yet to be established.
+  // Workspace window. Packaged shell documents can transfer between
+  // Personal windows, while an isolated installed app stays in its owner.
+  // A null target denotes a new window.
   static bool CanTransferMagicanAppTab(const BrowserWindowInterface* source,
                                        const BrowserWindowInterface* target,
                                        content::WebContents& contents);
@@ -131,8 +132,12 @@ class BrowserInitState {
                ? browser_window_create_params_.magican_workspace_restore_hint
                : imported_workspace_hint_;
   }
+  const base::UnguessableToken& magican_paired_product_key() const {
+    return browser_window_create_params_.magican_paired_product_key;
+  }
   bool RequiresMagicanWorkspaceSession() const {
-    return magican_workspace().has_value() ||
+    return !magican_paired_product_key().is_empty() ||
+           magican_workspace().has_value() ||
            !magican_workspace_restore_hint().empty();
   }
 

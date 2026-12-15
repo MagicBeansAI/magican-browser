@@ -36,6 +36,7 @@
 #include "net/http/http_connection_info.h"
 #include "net/http/http_log_util.h"
 #include "net/http/http_request_headers.h"
+#include "net/http/http_request_info.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_response_info.h"
 #include "net/http/http_status_code.h"
@@ -439,6 +440,11 @@ int HttpStreamParser::DoLoop(int result) {
   return result;
 }
 
+void HttpStreamParser::SetExactNavigationDispatchPermit(
+    scoped_refptr<ExactNavigationDispatchPermit> permit) {
+  exact_navigation_dispatch_ = std::move(permit);
+}
+
 int HttpStreamParser::DoSendHeaders() {
   int bytes_remaining = request_headers_->BytesRemaining();
   DCHECK_GT(bytes_remaining, 0);
@@ -449,9 +455,28 @@ int HttpStreamParser::DoSendHeaders() {
     response_->request_time = base::Time::Now();
 
   io_state_ = STATE_SEND_HEADERS_COMPLETE;
-  return stream_socket_->Write(
+  base::OnceClosure dispatched;
+  if (exact_navigation_dispatch_) {
+    auto permit = std::move(exact_navigation_dispatch_);
+    IPEndPoint peer;
+    if (stream_socket_->GetPeerAddress(&peer) != OK) {
+      permit->Retire();
+      return ERR_BLOCKED_BY_CLIENT;
+    }
+    dispatched = permit->Claim(url_, peer);
+    if (!dispatched) {
+      return ERR_BLOCKED_BY_CLIENT;
+    }
+  }
+  const int result = stream_socket_->Write(
       request_headers_.get(), bytes_remaining, io_callback_,
       NetworkTrafficAnnotationTag(traffic_annotation_));
+  if (dispatched) {
+    // The request crossed the socket-write boundary. Even a local error
+    // cannot establish that zero bytes reached the peer.
+    std::move(dispatched).Run();
+  }
+  return result;
 }
 
 int HttpStreamParser::DoSendHeadersComplete(int result) {

@@ -48,9 +48,15 @@ credential::OutboundHttp PairedSyncRequest(
 }
 
 bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
-  return access.lease && access.lease->IsLive() &&
+  return !access.workspace.empty() && access.lease && access.lease->IsLive() &&
          access.lease->effective_origin().SchemeIs("http") &&
          access.lease->effective_origin().host() == "127.0.0.1";
+}
+
+bool IsOfferForPipe(const base::DictValue& offer,
+                    const edge::EdgeSyncPipeAccess& access) {
+  const auto* workspace = offer.FindString("workspace_id");
+  return workspace && *workspace == access.workspace;
 }
 
 }  // namespace
@@ -58,7 +64,8 @@ bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
     std::optional<base::DictValue> offered) {
-  if (!HasLivePairedOrigin(access)) {
+  if (!HasLivePairedOrigin(access) ||
+      (offered && !IsOfferForPipe(*offered, access))) {
     return std::nullopt;
   }
   const auto transport =
@@ -98,7 +105,10 @@ std::optional<base::DictValue> FetchPairedSyncOffer(
     return std::nullopt;
   }
   auto current = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
-  if (offered && current) {
+  if (!current || !IsOfferForPipe(*current, access)) {
+    return std::nullopt;
+  }
+  if (offered) {
     const auto* original = offered->FindDict("profile");
     const auto* saved = current->FindDict("profile");
     const auto* original_binding = offered->FindDict("binding");
@@ -204,7 +214,7 @@ bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
   const auto* binding = offered.FindDict("binding");
   if (!id || !sync::IsValidSyncProfileId(*id) || !binding ||
       !profile->FindBool("confirmed").value_or(false) ||
-      !HasLivePairedOrigin(access)) {
+      !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access)) {
     return false;
   }
   auto body = base::WriteJson(*binding);
@@ -356,8 +366,10 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
                  set->find('/') != std::string::npos))) {
       return std::nullopt;
     }
-    auto choice =
-        base::DictValue().Set("workspaceId", *id).Set("displayName", *label);
+    auto choice = base::DictValue()
+                      .Set("workspaceId", *id)
+                      .Set("displayName", *label)
+                      .Set("paired", *id == access.workspace);
     if (set) {
       choice.Set("signInSet", *set);
     } else {

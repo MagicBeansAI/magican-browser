@@ -196,6 +196,13 @@ class MagicanShellController : public ProfileManagerObserver,
                               uint64_t generation,
                               const LessonStepTarget& requested,
                               std::optional<DrawRect> rect);
+#if BUILDFLAG(IS_MAC)
+  void OnTutorCoachHelperAction(const base::DictValue& payload);
+  void PushCoachStepToDrawSurface(const LessonStepTarget& step);
+  void PushCoachStepDismissalToDrawSurface();
+  uint64_t coach_step_sequence_ = 0;
+  uint64_t coach_presentation_generation_ = 0;
+#endif
 
   class HotkeyRegistrar;
 #if BUILDFLAG(IS_MAC)

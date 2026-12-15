@@ -15,6 +15,9 @@
 #include "base/threading/scoped_blocking_call.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/helpers/drop_speech.h"
+#include "chrome/browser/magican/helpers/tutor_coach_action.h"
+#include "content/public/browser/browser_task_traits.h"
+#include "content/public/browser/browser_thread.h"
 #include "chrome/browser/magican/helpers/supervisor.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 
@@ -1325,6 +1328,18 @@ void VoiceCheckpoint::ReceiveNoteChunk(const base::DictValue& payload) {
 }
 
 void VoiceCheckpoint::OnEvent(const Message& message) {
+  if (message.name == "tutor.coach.action") {
+    const std::string* owner = message.payload.FindString("owner");
+    const std::string* draw_lease = message.payload.FindString("lease");
+    if (owner && (*owner == "tutor" || *owner == "stage") && draw_lease &&
+        IsCurrentDrawSurfaceLease(*draw_lease)) {
+      content::GetUIThreadTaskRunner({})->PostTask(
+          FROM_HERE,
+          base::BindOnce(&helpers::DispatchTutorCoachAction,
+                         message.payload.Clone()));
+    }
+    return;
+  }
   if (message.name == "voice.tutor.focus") {
     if (ui_) {
       const std::string* owner = message.payload.FindString("owner");

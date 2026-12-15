@@ -11,6 +11,10 @@
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/composer/composer_document.h"
+#endif
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/purposes/purpose_strip.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -23,6 +27,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/gfx/geometry/rect.h"
@@ -62,6 +67,70 @@ tabs::TabInterface* FindSessionTab(TabStripModel& model, int32_t session_id) {
   }
   return nullptr;
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+mojom::ComposerMode AskAcrossComposerMode(
+    tab_groups::TabGroupPurposeKind kind) {
+  switch (kind) {
+    case tab_groups::TabGroupPurposeKind::kThread:
+      return mojom::ComposerMode::kGo;
+    case tab_groups::TabGroupPurposeKind::kTask:
+      return mojom::ComposerMode::kDo;
+    case tab_groups::TabGroupPurposeKind::kLesson:
+      return mojom::ComposerMode::kTeach;
+    case tab_groups::TabGroupPurposeKind::kLoose:
+      break;
+  }
+  return mojom::ComposerMode::kGo;
+}
+
+// One fresh grant per askable rail group. Tickets minted for an earlier
+// snapshot of this window are revoked first, so a republished snapshot can
+// never be asked across with a stale membership. Groups larger than
+// AskAcrossTicketStore::kMaxMembers mint no ticket, so they publish no grant
+// and the web action stays hidden for them.
+std::vector<purposes::AskAcrossGrant> MintAskAcrossGrants(
+    BrowserWindowInterface& window,
+    base::span<const purposes::PurposeTab> tabs,
+    TabStripModel& model) {
+  std::vector<purposes::AskAcrossGrant> grants;
+  purposes::AskAcrossTicketStore& store = purposes::GetAskAcrossTicketStore();
+  store.RevokeWindow(&window);
+  const purposes::PurposeStripLayout layout =
+      purposes::LayoutPurposeStrip(tabs);
+  for (const purposes::PurposeGroup& group : layout.groups) {
+    const std::optional<tab_groups::TabGroupPurposeKind> kind =
+        purposes::AskablePurposeKind(group.kind);
+    if (!kind) {
+      continue;
+    }
+    std::vector<purposes::AskAcrossMember> members;
+    for (int32_t id : group.session_ids) {
+      tabs::TabInterface* tab = FindSessionTab(model, id);
+      content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+      content::RenderFrameHost* frame =
+          contents ? contents->GetPrimaryMainFrame() : nullptr;
+      if (frame) {
+        members.push_back({id, frame->GetNavigationId()});
+      }
+    }
+    std::string ticket = store.Mint(&window, window.GetProfile(), *kind,
+                                    group.id, std::move(members),
+                                    base::TimeTicks::Now());
+    if (ticket.empty()) {
+      continue;
+    }
+    purposes::AskAcrossGrant grant;
+    grant.kind = *kind;
+    grant.purpose_id = group.id;
+    grant.session_ids = group.session_ids;
+    grant.ticket = std::move(ticket);
+    grants.push_back(std::move(grant));
+  }
+  return grants;
+}
+
+#endif
 
 gfx::Rect OverviewBounds(BrowserView* browser_view) {
   constexpr int kWidth = 760;
@@ -197,7 +266,18 @@ void TabOverviewHost::Publish() {
     return;
   }
   const std::vector<purposes::PurposeTab> tabs = CollectPurposeTabs(*model);
+  // Ask across stages the exact member list into the Composer floor, which
+  // carries it to Send and rechecks every member document before dispatch
+  // (AU1.shell.SC15). Publishing revokes this window's earlier tickets and
+  // mints one fresh single-use grant per askable group.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  const std::vector<purposes::AskAcrossGrant> grants =
+      MintAskAcrossGrants(*browser_, tabs, *model);
+  document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model),
+                                                grants);
+#else
   document_url_ = purposes::OverviewDocumentUrl(tabs, FilingOffer(*model));
+#endif
   last_fragment_ = std::string(document_url_.ref());
   content::WebContents* contents = web_view_->GetWebContents(document_url_);
   if (!contents) {
@@ -256,6 +336,9 @@ void TabOverviewHost::HandleRequest(const GURL& url) {
       } else {
         Publish();
       }
+      return;
+    case purposes::OverviewRequestKind::kAskAcross:
+      ApplyAskAcross(request.ticket);
       return;
     case purposes::OverviewRequestKind::kClose:
       ScheduleCloseFromDocument();
@@ -358,6 +441,85 @@ void TabOverviewHost::ApplyConfirmLoose() {
   // separate action from opening. Linux does not cluster until that helper
   // exists on Linux.
 #endif
+}
+
+void TabOverviewHost::ApplyAskAcross(std::string_view ticket) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  TabStripModel* model = browser_ ? browser_->GetTabStripModel() : nullptr;
+  if (!browser_ || !model) {
+    return;
+  }
+  // Single use and bound to this window and profile; a presented ticket is
+  // burned whatever the revalidation outcome, so it cannot be retried.
+  purposes::AskAcrossTicketEntry entry;
+  if (!purposes::GetAskAcrossTicketStore().Consume(
+          ticket, browser_, browser_->GetProfile(), base::TimeTicks::Now(),
+          entry)) {
+    Publish();
+    return;
+  }
+  // Same-window membership, document revision and AI admission: every
+  // recorded member must still be a live tab in this window showing the
+  // recorded navigation, and none may be marked No AI.
+  for (const purposes::AskAcrossMember& member : entry.members) {
+    tabs::TabInterface* tab = FindSessionTab(*model, member.session_id);
+    content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+    content::RenderFrameHost* frame =
+        contents && !contents->WasDiscarded()
+            ? contents->GetPrimaryMainFrame()
+            : nullptr;
+    if (!frame || frame->GetNavigationId() != member.navigation_id ||
+        NoAiTab(contents)) {
+      Publish();
+      return;
+    }
+  }
+  // Membership drift since mint: the overview observes its own document, so
+  // reassigning a tab's purpose — or joining another tab to the group —
+  // refreshes neither the recorded navigation ids nor the overview. The
+  // complete current group must match the minted set exactly.
+  if (!purposes::AskAcrossMembershipCurrent(entry, CollectPurposeTabs(*model))) {
+    Publish();
+    return;
+  }
+  // One reviewed draft; the user types the ask. Never submits a run. The
+  // purpose id is a record, capped so the prefill stays a bounded draft.
+  std::string purpose = entry.purpose_id;
+  if (purpose.size() > 128) {
+    purpose.resize(128);
+  }
+  const std::string text = "Ask across " + purpose + " (" +
+                           std::to_string(entry.members.size()) + " tabs): ";
+  // The exact admitted group rides with the draft as typed members — the
+  // same {session_id, navigation_id} pairs just revalidated above — not just
+  // the prefill text. The store caps the list at kMaxMembers, so this stays
+  // bounded.
+  std::vector<composer::AskAcrossDraftMember> members;
+  members.reserve(entry.members.size());
+  for (const purposes::AskAcrossMember& member : entry.members) {
+    members.push_back({member.session_id, member.navigation_id});
+  }
+  composer::OpenAskAcrossFloorDraft(
+      *browser_, text, AskAcrossComposerMode(entry.kind), entry.kind,
+      entry.purpose_id, std::move(members),
+      base::BindOnce(&TabOverviewHost::OnAskAcrossDraftReply,
+                     weak_factory_.GetWeakPtr()));
+#else
+  // The composer staging path is Mac/Linux-only (composer/BUILD.gn), so no
+  // grants are minted elsewhere and nothing here can stage a draft.
+  Publish();
+#endif
+}
+
+void TabOverviewHost::OnAskAcrossDraftReply(bool delivered) {
+  if (closing_) {
+    return;
+  }
+  if (delivered) {
+    ScheduleCloseFromDocument();
+  } else {
+    Publish();
+  }
 }
 
 void TabOverviewHost::RestoreFocus() {

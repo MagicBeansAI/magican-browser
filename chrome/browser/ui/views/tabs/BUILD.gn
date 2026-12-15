@@ -651,6 +651,7 @@ source_set("purpose_chips") {
   deps = [
     "//base",
     "//build:buildflag_header_h",
+    "//chrome/browser/magican/common:no_ai_tab",
     "//chrome/browser/magican/purposes",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/tab_list",
@@ -672,6 +673,10 @@ source_set("purpose_chips") {
 
   if (is_mac) {
     deps += [ "//chrome/browser/magican/theme:preview" ]
+  }
+
+  if (is_mac || is_linux) {
+    deps += [ "//chrome/browser/magican/composer" ]
   }
 }
 

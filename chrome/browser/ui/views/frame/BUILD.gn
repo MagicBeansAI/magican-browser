@@ -803,7 +803,7 @@ source_set("left_loom_web_view") {
     "//url",
   ]
 
-  if (is_mac) {
+  if (is_mac || is_linux) {
     public += [ "installed_app_origin.h" ]
     sources += [ "installed_app_origin.cc" ]
     public_deps += [
@@ -811,13 +811,15 @@ source_set("left_loom_web_view") {
       "//mojo/public/cpp/bindings",
     ]
     deps += [
-      "//chrome/browser/magican/composer",
       "//chrome/browser/magican/startup",
       "//content/public/common",
       "//net",
       "//services/network/public/mojom:mojom_content_security_policy",
       "//ui/webui",
     ]
+  }
+  if (is_mac) {
+    deps += [ "//chrome/browser/magican/composer" ]
   }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/theme:preview" ]

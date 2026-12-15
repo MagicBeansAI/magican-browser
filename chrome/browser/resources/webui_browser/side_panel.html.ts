@@ -11,6 +11,7 @@ import type {SidePanelElement} from './side_panel.js';
 export function getHtml(this: SidePanelElement) {
   return html`<!--_html_template_start_-->
 ${this.showing_ ? html`
+  <div id="scrim"></div>
   <div id="frame">
     <div id="header">
       <h2>${this.title_}</h2>

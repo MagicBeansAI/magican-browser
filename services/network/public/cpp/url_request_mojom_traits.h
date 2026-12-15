@@ -202,6 +202,22 @@ struct COMPONENT_EXPORT(NETWORK_CPP_BASE)
     return trusted_params.expected_response_headers_for_synthetic_response;
   }
 
+  static bool requires_exact_navigation_dispatch(
+      const network::ResourceRequest::TrustedParams& params) {
+    return params.requires_exact_navigation_dispatch ||
+           params.exact_navigation_dispatch;
+  }
+  static mojo::PendingRemote<network::mojom::ExactNavigationDispatchObserver>
+  exact_navigation_dispatch(
+      const network::ResourceRequest::TrustedParams& params) {
+    auto& mutable_params =
+        const_cast<network::ResourceRequest::TrustedParams&>(params);
+    if (mutable_params.exact_navigation_dispatch) {
+      mutable_params.requires_exact_navigation_dispatch = true;
+    }
+    return std::move(mutable_params.exact_navigation_dispatch);
+  }
+
   static bool Read(network::mojom::TrustedUrlRequestParamsDataView data,
                    network::ResourceRequest::TrustedParams* out);
 };

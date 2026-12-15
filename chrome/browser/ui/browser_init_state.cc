@@ -201,25 +201,29 @@ bool BrowserInitState::CanTransferMagicanAppTab(
   }
   const auto* source_state = source ? From(source) : nullptr;
   const auto* target_state = target ? From(target) : nullptr;
-  if (source_state && !source_state->RequiresMagicanWorkspaceSession() &&
+  const bool personal_move =
+      source_state && !source_state->RequiresMagicanWorkspaceSession() &&
       (!target ||
-       (target_state && !target_state->RequiresMagicanWorkspaceSession()))) {
-    return true;
-  }
+       (target_state && !target_state->RequiresMagicanWorkspaceSession()));
 
   const auto& controller = contents.GetController();
   const auto& committed_url = contents.GetLastCommittedURL();
   const auto* frame = contents.GetPrimaryMainFrame();
-  // The live renderer may still show an ordinary page while a packaged
-  // navigation is in flight. Keep that navigation in its original window too.
-  const auto is_app_entry = [](const content::NavigationEntry* entry) {
-    return entry && (IsMagicanAppNavigationUrl(entry->GetURL()) ||
-                     IsMagicanAppNavigationUrl(entry->GetVirtualURL()));
+  const auto pins_window = [personal_move](const GURL& url) {
+    // An installed app's native host owns the document in one exact window,
+    // even in Personal. Packaged shell documents also require custody when
+    // the move could change their Workspace.
+    return chrome::IsMagicanInstalledAppUrl(url) ||
+           (!personal_move && IsMagicanAppNavigationUrl(url));
   };
+  const auto is_app_entry =
+      [&pins_window](const content::NavigationEntry* entry) {
+        return entry && (pins_window(entry->GetURL()) ||
+                         pins_window(entry->GetVirtualURL()));
+      };
   if (is_app_entry(controller.GetPendingEntry()) ||
-      IsMagicanAppNavigationUrl(committed_url) ||
-      (frame &&
-       IsMagicanAppNavigationUrl(frame->GetLastCommittedOrigin().GetURL()))) {
+      pins_window(committed_url) ||
+      (frame && pins_window(frame->GetLastCommittedOrigin().GetURL()))) {
     return false;
   }
   // A live Personal document can be restored from the back-forward cache.
@@ -297,6 +301,7 @@ bool BrowserInitState::AdoptRestoredMagicanWorkspace(
     base::UnguessableToken session_key) {
   if (browser_window_create_params_.type !=
           BrowserWindowInterface::TYPE_NORMAL ||
+      !magican_paired_product_key().is_empty() ||
       magican_workspace() || session_key.is_empty() ||
       binding.color_rgb > 0xffffff ||
       magican_workspace_restore_identity() != RestoreIdentityFor(binding)) {

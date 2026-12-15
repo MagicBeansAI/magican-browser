@@ -153,6 +153,8 @@ export const magicanHost = Object.freeze({
       invoke('setShortcutRecording', {recording}),
   getHotkeyMapping: () => invoke('getHotkeyMapping'),
   runVoiceRecordingTest: () => invoke('runVoiceRecordingTest'),
+  pairedOwnerApprovalList: () => invoke('pairedOwnerApprovalList'),
+  pairedOwnerApprovalDecide: args => invoke('pairedOwnerApprovalDecide', args),
   syncGetState: () => invoke('syncGetState'),
   syncListProfiles: route => invoke('syncListProfiles', {route}),
   syncCreateProfile: (label, route) => invoke('syncCreateProfile', {label, route}),

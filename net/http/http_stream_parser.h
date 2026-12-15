@@ -29,6 +29,7 @@
 namespace net {
 
 class DrainableIOBuffer;
+class ExactNavigationDispatchPermit;
 class GrowableIOBuffer;
 class HttpChunkedDecoder;
 class HttpRequestHeaders;
@@ -73,6 +74,9 @@ class NET_EXPORT_PRIVATE HttpStreamParser final {
                   const NetworkTrafficAnnotationTag& traffic_annotation,
                   HttpResponseInfo* response,
                   CompletionOnceCallback callback);
+
+  void SetExactNavigationDispatchPermit(
+      scoped_refptr<ExactNavigationDispatchPermit> permit);
 
   int ConfirmHandshake(CompletionOnceCallback callback);
 
@@ -225,6 +229,7 @@ class NET_EXPORT_PRIVATE HttpStreamParser final {
 
   // The request header data.  May include a merged request body.
   scoped_refptr<DrainableIOBuffer> request_headers_;
+  scoped_refptr<ExactNavigationDispatchPermit> exact_navigation_dispatch_;
 
   // Size of just the request headers.  May be less than the length of
   // |request_headers_| if the body was merged with the headers.

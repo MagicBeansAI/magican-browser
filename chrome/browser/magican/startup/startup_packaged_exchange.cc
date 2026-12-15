@@ -16,6 +16,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/timer/timer.h"
@@ -551,6 +552,109 @@ std::optional<int> PostPackagedClaim(const CustodyOwner& owner,
   return reply && ticket.current() && PackagedRoute(revision)
              ? std::optional(reply->status)
              : std::nullopt;
+}
+
+std::optional<credential::InboundHttp> FetchWelcomeProfile(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const StartupSession::WelcomeProfileProof& proof,
+    std::string_view path,
+    std::optional<std::string> body) {
+  constexpr std::string_view kSetupPrefix = "/api/magician/v2/server/setup/";
+  constexpr std::string_view kFinishSuffix = "/finish";
+  const auto route = edge::ReadSelectedSettingsEngineRoute();
+  if (!ticket.current() || !route || route->revision != proof.route_revision ||
+      proof.expiry <= base::Time::Now() || path.size() > 2048 ||
+      (path != kWelcomeProfileCompletionPath &&
+       !path.starts_with(kSetupPrefix)) ||
+      (body && body->size() > 4096)) {
+    return std::nullopt;
+  }
+  const GURL target = route->url.Resolve(path);
+  const auto origin = credential::ParseApiOrigin(route->url.spec());
+  if (!origin || !credential::IsTrustedApiUrl(target.spec(), *origin) ||
+      (origin->host != "127.0.0.1" && origin->host != "[::1]" &&
+       origin->host != "::1" && origin->host != "localhost") ||
+      target.has_ref() || target.PathForRequestPiece() != path ||
+      (path == kWelcomeProfileCompletionPath
+           ? body.has_value()
+           : (!target.path().ends_with(kFinishSuffix) ||
+              (body ? target.has_query() : !target.has_query())))) {
+    return std::nullopt;
+  }
+
+  if (path != kWelcomeProfileCompletionPath) {
+    const auto path_only = target.path();
+    if (!path_only.starts_with(kSetupPrefix) ||
+        path_only.size() <= kSetupPrefix.size() + kFinishSuffix.size()) {
+      return std::nullopt;
+    }
+    const auto setup = path_only.substr(
+        kSetupPrefix.size(),
+        path_only.size() - kSetupPrefix.size() - kFinishSuffix.size());
+    if (setup.empty() || setup.size() > 128 ||
+        setup.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST"
+                                "UVWXYZ0123456789-_") !=
+            std::string_view::npos) {
+      return std::nullopt;
+    }
+  }
+
+  auto session = ReadCustody(owner, route->url);
+  if (!session || session->expiry() <= base::Time::Now() ||
+      crypto::hash::Sha256(session->bearer()) != proof.bearer_tag) {
+    return std::nullopt;
+  }
+  const auto current = [&] {
+    const auto selected = edge::ReadSelectedSettingsEngineRoute();
+    return ticket.current() && selected &&
+           selected->revision == route->revision &&
+           selected->url == route->url &&
+           session->expiry() > base::Time::Now() &&
+           proof.expiry > base::Time::Now();
+  };
+  if (!current()) {
+    return std::nullopt;
+  }
+
+  credential::OutboundHttp request;
+  request.method = body ? "POST" : "GET";
+  request.url = target.spec();
+  request.headers = {
+      {"authorization", base::StrCat({"Bearer ", session->bearer()})},
+      {"X-Magican-Welcome-Profile", proof.profile_nonce},
+      {"X-Magican-Welcome-Process", proof.process_nonce},
+      {"X-Magican-Welcome-Epoch", base::NumberToString(proof.browser_epoch)}};
+  if (body) {
+    request.headers.emplace_back("content-type", "application/json");
+    request.body = std::move(*body);
+    request.has_body = true;
+  }
+  auto transport = credential::CreateDirectLoopbackUrlSessionTransport();
+  if (!transport) {
+    std::ranges::fill(request.headers.front().second, '\0');
+    return std::nullopt;
+  }
+  auto response = transport->Send(request);
+  std::ranges::fill(request.headers.front().second, '\0');
+  if (!response || !current() || response->body.size() > 64 * 1024) {
+    return std::nullopt;
+  }
+  if (response->status == 200) {
+    // Older engines ignore the proof headers and may return a scope-wide
+    // completion. Only an explicit profile-scoped receipt can be displayed.
+    const auto payload =
+        base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+    const auto* completed = payload ? payload->Find("completed_at") : nullptr;
+    const bool no_completion = path == kWelcomeProfileCompletionPath &&
+                               completed && completed->is_none() &&
+                               payload->size() == 1;
+    if (!payload ||
+        (!no_completion && payload->FindBool("profile_bound") != true)) {
+      return std::nullopt;
+    }
+  }
+  return std::move(*response);
 }
 
 }  // namespace magican::startup

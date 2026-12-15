@@ -471,6 +471,18 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
   }
 
   layout.min_content_width = kContentsContainerMinimumWidth;
+  const auto* loom = views().left_loom_coordinator.get();
+  const bool has_folded_loom =
+      loom && loom->HasFoldedRail() &&
+      IsParentedTo(views().left_loom_rail, views().browser_view) &&
+      layout_data_->window_state != WindowState::kFullscreen;
+  const int loom_gaps = has_folded_loom
+                            ? LeftLoomGapWidth(layout_data_->tab_strip_type ==
+                                               TabStripType::kVertical)
+                            : 0;
+  const int loom_floor =
+      has_folded_loom ? magican::LeftLoomCoordinator::kFoldedWidth + loom_gaps
+                      : 0;
 
   // Get information about the vertical tabstrip, if present.
   const int toolbar_minimum_width = views().toolbar->GetMinimumSize().width();
@@ -573,7 +585,7 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
       if (!layout.force_top_container_to_top) {
         const int remainder =
             params.visual_client_area.width() -
-            (toolbar_minimum_width + layout.side_panel_padding);
+            (toolbar_minimum_width + layout.side_panel_padding + loom_floor);
         layout.force_top_container_to_top = remainder < min_side_panel_width;
 
         // If still allowing toolbar height, clamp the side panel based on
@@ -615,9 +627,11 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
   layout.side_panel_width = min_side_panel_width;
 
   // Determine how much space is left to allocate.
+  // Give the folded Loom its place beside the page minimum before allocating
+  // optional width to the tabs or to the right panel.
   int remaining = params.visual_client_area.width() - layout.min_content_width -
                   layout.side_panel_padding - min_vertical_tab_strip_width -
-                  min_side_panel_width;
+                  min_side_panel_width - loom_floor;
 
   // Keep the width of the tabstrip stable when possible; allocate as much space
   // as possible to it (up to its maximum).
@@ -637,16 +651,12 @@ BrowserViewTabbedLayoutImpl::CalculateHorizontalLayout(
     layout.side_panel_width += toolbar_height_flex_amount;
   }
 
-  if (views().left_loom_coordinator &&
-      IsParentedTo(views().left_loom_rail, views().browser_view) &&
-      layout_data_->window_state != WindowState::kFullscreen) {
+  if (has_folded_loom) {
     const int available = params.visual_client_area.width() -
                           layout.vertical_tab_strip_width -
                           layout.side_panel_width - layout.side_panel_padding;
-    const int gaps = LeftLoomGapWidth(layout_data_->tab_strip_type ==
-                                     TabStripType::kVertical);
-    layout.left_loom_width = views().left_loom_coordinator->ReservedWidth(
-        available - gaps, layout.min_content_width);
+    layout.left_loom_width =
+        loom->ReservedWidth(available - loom_gaps, layout.min_content_width);
   }
 
   return layout;

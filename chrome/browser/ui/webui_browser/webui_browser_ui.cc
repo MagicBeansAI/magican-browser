@@ -314,7 +314,10 @@ void WebUIBrowserUI::BookmarkBarStateChanged(
   }
 }
 
-void WebUIBrowserUI::ShowSidePanel(SidePanelEntryKey side_panel_entry_key) {
+void WebUIBrowserUI::ShowSidePanel(SidePanelEntryKey side_panel_entry_key,
+                                   const gfx::Rect& source_bounds,
+                                   int target_width,
+                                   int duration_ms) {
   // Create side panel contents.
   WebUIBrowserSidePanelUI* side_panel_ui =
       browser_window()->GetWebUIBrowserSidePanelUI();
@@ -327,7 +330,13 @@ void WebUIBrowserUI::ShowSidePanel(SidePanelEntryKey side_panel_entry_key) {
 
   // Notify JS.
   page_->ShowSidePanel(embedded_handle->id(),
-                       SidePanelEntryIdToTitle(side_panel_entry_key.id()));
+                       SidePanelEntryIdToTitle(side_panel_entry_key.id()),
+                       source_bounds.IsEmpty()
+                           ? nullptr
+                           : gfx::mojom::Rect::New(
+                                 source_bounds.x(), source_bounds.y(),
+                                 source_bounds.width(), source_bounds.height()),
+                       target_width, duration_ms);
 }
 
 void WebUIBrowserUI::CloseSidePanel() {

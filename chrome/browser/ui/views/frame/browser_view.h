@@ -318,6 +318,7 @@ class BrowserView : public BrowserWindow,
   bool OpenLoomRoom(const std::string& session,
                     const std::string& thread) override;
   bool HasLeftLoomShortcut() const { return left_loom_coordinator_ != nullptr; }
+  bool CanShowLoomPeekPopup() const;
   void OnLeftRailMouseMoved(const ui::MouseEvent& event);
   void OnVerticalTabsPeekOpened();
   void SetMagicanTabsQuiet(bool quiet);
@@ -460,7 +461,7 @@ class BrowserView : public BrowserWindow,
 
   // Returns the active WebContents.
   content::WebContents* GetActiveWebContents();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   std::u16string GetInstalledAppAddressForDisplay() const;
 #endif
 
@@ -1063,6 +1064,8 @@ class BrowserView : public BrowserWindow,
   bool IsMagicanPanelOnLeft() const;
   void MoveMagicanPanelRight();
   void OnLeftLoomTabCollapseRequested(bool collapse);
+  LeftLoomFocusResult FocusLeftLoomImpl(bool from_shortcut);
+  bool CanFitLoomForShortcut() const;
   int LeftLoomPageBudgetWidth() const;
   void UpdateLeftLoomTabCollapse();
   void OnResize(int resize_amount, bool done_resizing) override;

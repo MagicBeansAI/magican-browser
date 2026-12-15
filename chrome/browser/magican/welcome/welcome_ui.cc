@@ -18,6 +18,7 @@
 
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted_memory.h"
@@ -41,6 +42,8 @@
 #include "chrome/browser/magican/runtime/runtime_lifecycle_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
+#include "chrome/browser/magican/startup/startup_packaged_exchange.h"
+#include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/sync/magican_sync_passphrase.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
@@ -514,6 +517,9 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "loadJoinWorkspaces") {
     return args.empty();
   }
+  if (operation == "pairJoinWorkspace") {
+    return args.size() == 1 && IsShortString(args.Find("workspaceId"), 64);
+  }
   if (operation == "bookmarkJoinSets") {
     const auto* sets = args.FindList("sets");
     return args.size() == 1 && sets && sets->size() <= 16 &&
@@ -728,6 +734,9 @@ base::DictValue FetchSetup(std::string operation,
     path += "/plans/reach/off";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+    // The dedicated, gesture-gated registrar read only needs Zone Read.
+    // The page cannot select this mode on the Reach provisioning request.
+    args.Set("registrar_lookup", true);
   } else if (operation == "verifySecondaryProviderKey") {
     path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
@@ -992,6 +1001,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void OnJavascriptDisallowed() override {
     weak_factory_.InvalidateWeakPtrs();
+    CancelFinishIdentityRead();
+    finish_document_->data.store(false);
+    finish_document_ =
+        base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
     join_approval_pending_ = false;
     join_approval_request_.clear();
     join_approval_access_.reset();
@@ -1002,6 +1015,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     tab_offers_.Reset();
     permission_read_pending_ = false;
     join_workspaces_pending_ = false;
+    join_unpaired_workspaces_.clear();
+    join_roster_access_.reset();
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -1276,8 +1291,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (operation == "readJoinSyncBinding" ||
         operation == "confirmJoinSyncBinding" ||
         operation == "submitJoinCode" || operation == "loadJoinWorkspaces" ||
-        operation == "bookmarkJoinSets" || operation == "bookmarkJoinChoice" ||
-        operation == "finishJoin" || operation == "setUpNew") {
+        operation == "pairJoinWorkspace" || operation == "bookmarkJoinSets" ||
+        operation == "bookmarkJoinChoice" || operation == "finishJoin" ||
+        operation == "setUpNew") {
       HandleJoinHost(values[0], operation, values[2].GetDict(), *profile,
                      *frame, *contents);
       return;
@@ -1457,7 +1473,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   static bool SamePairedAccess(const edge::EdgeSyncPipeAccess& a,
                                const edge::EdgeSyncPipeAccess& b) {
     return a.lease && a.lease == b.lease && a.lease->IsLive() &&
-           a.device_id == b.device_id && a.bearer == b.bearer;
+           a.workspace == b.workspace && a.device_id == b.device_id &&
+           a.bearer == b.bearer;
   }
 
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
@@ -1644,6 +1661,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if (operation == "loadJoinWorkspaces") {
       HandleLoadJoinWorkspaces(callback_id, profile, frame, contents);
+      return;
+    }
+    if (operation == "pairJoinWorkspace") {
+      HandlePairJoinWorkspace(callback_id, *args.FindString("workspaceId"),
+                              profile, frame, contents);
       return;
     }
     if (operation == "bookmarkJoinSets") {
@@ -1877,6 +1899,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the current pairing and try again.");
       return;
     }
+    join_unpaired_workspaces_.clear();
+    join_roster_access_.reset();
     join_workspaces_pending_ = true;
     auto fetch = base::BindOnce(&FetchJoinWorkspaces, *access);
     auto reply =
@@ -1917,9 +1941,47 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Your workspaces could not be loaded.");
       return;
     }
+    for (const auto& row : *rows) {
+      const auto& choice = row.GetDict();
+      if (!choice.FindBool("paired").value_or(false)) {
+        join_unpaired_workspaces_.push_back(*choice.FindString("workspaceId"));
+      }
+    }
+    join_roster_access_ = std::move(current);
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(*rows)));
+  }
+
+  void HandlePairJoinWorkspace(const base::Value& callback_id,
+                               const std::string& workspace,
+                               Profile& profile,
+                               content::RenderFrameHost& frame,
+                               content::WebContents& contents) {
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!IsPairedSyncDocument(&frame, &contents) || !access ||
+        !join_roster_access_ ||
+        !SamePairedAccess(*access, *join_roster_access_) ||
+        std::ranges::find(join_unpaired_workspaces_, workspace) ==
+            join_unpaired_workspaces_.end()) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Pair this workspace in Welcome.");
+      return;
+    }
+    NavigateParams params(&profile, GURL(edge::kEdgeSettingsUrl),
+                          ui::PAGE_TRANSITION_LINK);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.window_action = NavigateParams::WindowAction::kShowWindow;
+    params.user_gesture = true;
+    Navigate(&params);
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", true));
   }
 
   void HandleBookmarkJoinSets(const base::Value& callback_id,
@@ -1935,6 +1997,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* principal = paired_offer_->FindString("principal");
+    const auto* binding = paired_offer_->FindDict("binding");
+    const auto* admitted_set =
+        binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!admitted_set || sets.size() > 1 ||
+        (!sets.empty() && sets.front().GetString() != *admitted_set)) {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
     auto* local_state =
         g_browser_process ? g_browser_process->local_state() : nullptr;
     auto* manager =
@@ -1982,15 +2053,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
       return;
     }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     if (next == directories.size()) {
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", std::move(matches)));
       return;
     }
-    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    auto* manager = g_browser_process->profile_manager();
-    if (!IsCurrentPairedOffer(*owner, offer_id) || !manager) {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sign-in set or pairing changed.");
       return;
@@ -2016,6 +2092,29 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       size_t next,
       base::ListValue matches,
       Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
+    auto* local_state = g_browser_process ? g_browser_process->local_state() : nullptr;
+    const auto* principal = paired_offer_->FindString("principal");
+    const auto* mapped =
+        local_state && principal
+            ? local_state->GetDict(prefs::kMagicanWorkspaceProfiles)
+                  .FindString(*principal + "/" + directories[next].first)
+            : nullptr;
+    if (!mapped || *mapped != directories[next].second ||
+        (target && target->GetPath().BaseName().AsUTF8Unsafe() != *mapped)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     // A null target means the mapped profile failed to load: that is an
     // unknown read, not an empty one, so it must not coerce to "no
     // bookmarks".
@@ -2128,10 +2227,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* workspace = paired_offer_->FindString("workspace_id");
-    const bool chosen =
-        workspace && std::ranges::any_of(workspace_ids, [&](const auto& id) {
-          return id.is_string() && id.GetString() == *workspace;
-        });
+    // Today Edge exposes only its selected live scoped pipe. A mixed or
+    // stale selection must never settle a subset with that pipe's authority.
+    const bool chosen = workspace &&
+                        *workspace == paired_offer_access_->workspace &&
+                        workspace_ids.size() == 1 &&
+                        workspace_ids.front().GetString() == *workspace;
     if (!chosen) {
       ReplyError(callback_id, "wrong_workspaces",
                  "Choose the workspace for this Mac and try again.");
@@ -3241,6 +3342,143 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::DictValue().Set("ok", true).Set("value", base::Value()));
   }
 
+  using WelcomeProfileProof = startup::StartupSession::WelcomeProfileProof;
+  using WelcomeProofReply =
+      base::OnceCallback<void(std::optional<WelcomeProfileProof>)>;
+
+  bool FinishDocumentCurrent(content::WeakDocumentPtr document,
+                             uintptr_t profile_key,
+                             uint64_t route_revision) {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents = web_ui()->GetWebContents();
+    return IsJavascriptAllowed() && frame && contents && frame->IsActive() &&
+           frame == contents->GetPrimaryMainFrame() &&
+           reinterpret_cast<uintptr_t>(Profile::FromBrowserContext(
+               contents->GetBrowserContext())) == profile_key &&
+           IsPackagedWelcomeWindow(*contents) &&
+           settings::EngineRouteRevision() == route_revision &&
+           (frame->GetLastCommittedURL() == GURL(kWelcomeUrl) ||
+            frame->GetLastCommittedURL() == GURL(kWelcomeImportResumeUrl));
+  }
+
+  void StopFinishIdentityObserver() {
+    finish_identity_deadline_.Stop();
+    if (finish_identity_listener_) {
+      startup::GetStartupSession().RemoveListener(finish_identity_listener_);
+      finish_identity_listener_ = 0;
+    }
+  }
+
+  void CancelFinishIdentityRead() {
+    StopFinishIdentityObserver();
+    pending_finish_identity_.Reset();
+  }
+
+  void OnFinishIdentity(uintptr_t profile_key, bool deadline) {
+    if (!pending_finish_identity_) {
+      return;
+    }
+    auto proof =
+        startup::GetStartupSession().GetWelcomeProfileProof(profile_key);
+    if (!proof && !deadline) {
+      return;
+    }
+    StopFinishIdentityObserver();
+    std::move(pending_finish_identity_).Run(std::move(proof));
+  }
+
+  void ReadFinishIdentity(const startup::CustodyOwner& owner,
+                          uintptr_t profile_key,
+                          content::WeakDocumentPtr document,
+                          uint64_t route_revision,
+                          WelcomeProofReply reply) {
+    auto& startup_session = startup::GetStartupSession();
+    startup_session.Touch(profile_key, owner.stable_id);
+    if (auto proof = startup_session.GetWelcomeProfileProof(profile_key)) {
+      std::move(reply).Run(std::move(proof));
+      return;
+    }
+    pending_finish_identity_ = std::move(reply);
+    finish_identity_listener_ = startup_session.AddListener(base::BindRepeating(
+        [](base::WeakPtr<WelcomeMessageHandler> handler, uintptr_t profile_key,
+           uintptr_t changed, bool) {
+          if (handler && profile_key == changed) {
+            handler->OnFinishIdentity(profile_key, /*deadline=*/false);
+          }
+        },
+        weak_factory_.GetWeakPtr(), profile_key));
+    finish_identity_deadline_.Start(
+        FROM_HERE, base::Seconds(8),
+        base::BindOnce(&WelcomeMessageHandler::OnFinishIdentity,
+                       weak_factory_.GetWeakPtr(), profile_key,
+                       /*deadline=*/true));
+    const bool started = startup::StartPackagedAcquisition(
+        owner, profile_key, finish_document_,
+        base::BindRepeating(
+            [](base::WeakPtr<WelcomeMessageHandler> handler,
+               content::WeakDocumentPtr document, uintptr_t profile_key,
+               uint64_t route_revision) {
+              return handler && handler->FinishDocumentCurrent(
+                                    document, profile_key, route_revision);
+            },
+            weak_factory_.GetWeakPtr(), document, profile_key, route_revision),
+        /*explicit_retry=*/true);
+    if (!started &&
+        startup_session.acquisition_state(profile_key) !=
+            startup::StartupSession::AcquisitionState::kConnecting) {
+      OnFinishIdentity(profile_key, /*deadline=*/true);
+    }
+  }
+
+  void DispatchProfileFinish(startup::CustodyOwner owner,
+                             uintptr_t profile_key,
+                             content::WeakDocumentPtr document,
+                             base::Value callback_id,
+                             FirstDropStep step,
+                             base::DictValue args,
+                             std::string path,
+                             std::optional<std::string> body,
+                             uint64_t route_revision,
+                             std::optional<WelcomeProfileProof> proof) {
+    if (!proof || proof->route_revision != route_revision ||
+        !FinishDocumentCurrent(document, profile_key, route_revision)) {
+      FinishFirstDrop(std::move(document), std::move(callback_id), step,
+                      std::move(args), {}, route_revision, std::nullopt,
+                      std::nullopt);
+      return;
+    }
+    auto ticket = startup::ObserveCustody(owner);
+    ticket.document = finish_document_;
+    auto callbacks = base::SplitOnceCallback(base::BindOnce(
+        &WelcomeMessageHandler::FinishFirstDrop, weak_factory_.GetWeakPtr(),
+        document, std::move(callback_id), step, std::move(args), std::string(),
+        route_revision, proof));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](startup::CustodyOwner owner, startup::CustodyTicket ticket,
+                   WelcomeProfileProof proof, std::string path,
+                   std::optional<std::string> body)
+                    -> std::optional<first_drop::EngineReply> {
+                  auto response = startup::FetchWelcomeProfile(
+                      owner, ticket, proof, path, std::move(body));
+                  if (!response) {
+                    return std::nullopt;
+                  }
+                  return first_drop::EngineReply(
+                      response->status,
+                      base::JSONReader::ReadDict(response->body,
+                                                 base::JSON_PARSE_RFC));
+                },
+                std::move(owner), std::move(ticket), *proof, std::move(path),
+                std::move(body)),
+            std::move(callbacks.first))) {
+      std::move(callbacks.second).Run(std::nullopt);
+    }
+  }
+
   void HandleFirstDrop(const base::Value& callback_id,
                        std::string_view operation,
                        const base::DictValue& args,
@@ -3311,6 +3549,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     const uint64_t route_revision = settings::EngineRouteRevision();
     pending = true;
+    if (finish) {
+      auto owner = startup::MakeCustodyOwner(profile.GetPath());
+      const auto profile_key = reinterpret_cast<uintptr_t>(&profile);
+      const auto document = frame.GetWeakDocumentPtr();
+      auto dispatch =
+          base::BindOnce(&WelcomeMessageHandler::DispatchProfileFinish,
+                         weak_factory_.GetWeakPtr(), owner, profile_key,
+                         document, callback_id.Clone(), step, args.Clone(),
+                         std::move(path), std::move(body), route_revision);
+      ReadFinishIdentity(owner, profile_key, document, route_revision,
+                         std::move(dispatch));
+      return;
+    }
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE,
         {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -3320,7 +3571,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::BindOnce(&WelcomeMessageHandler::FinishFirstDrop,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
                        callback_id.Clone(), step, args.Clone(),
-                       std::move(refusal), route_revision));
+                       std::move(refusal), route_revision, std::nullopt));
   }
 
   void FinishFirstDrop(content::WeakDocumentPtr document,
@@ -3329,6 +3580,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        base::DictValue args,
                        std::string refusal,
                        uint64_t route_revision,
+                       std::optional<WelcomeProfileProof> proof,
                        std::optional<first_drop::EngineReply> reply) {
     (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit ||
              step == FirstDropStep::kFinishComplete ||
@@ -3349,6 +3601,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       reply.reset();
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if ((step == FirstDropStep::kFinishComplete ||
+         step == FirstDropStep::kFinishReconcile) &&
+        (!proof || startup::GetStartupSession().GetWelcomeProfileProof(
+                       reinterpret_cast<uintptr_t>(profile)) != proof)) {
+      reply.reset();
+    }
     base::DictValue result;
     switch (step) {
       case FirstDropStep::kStatus:
@@ -3409,6 +3667,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
   bool join_workspaces_pending_ = false;
+  std::vector<std::string> join_unpaired_workspaces_;
+  std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
@@ -3424,6 +3684,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::map<std::string, VerifiedJoinKey> verified_join_keys_;
   base::WeakPtr<Profile> staged_bookmark_profile_;
   base::OneShotTimer paired_bookmark_deadline_;
+  scoped_refptr<startup::CustodyLiveness> finish_document_ =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  WelcomeProofReply pending_finish_identity_;
+  uint64_t finish_identity_listener_ = 0;
+  base::OneShotTimer finish_identity_deadline_;
   scoped_refptr<startup::CustodyLiveness> permission_document_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
   std::unique_ptr<WelcomeSpeech> speech_;
@@ -3439,6 +3704,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
 WelcomeMessageHandler::WelcomeMessageHandler() = default;
 WelcomeMessageHandler::~WelcomeMessageHandler() {
+  CancelFinishIdentityRead();
+  finish_document_->data.store(false);
   CancelPairedBookmarkAttempt();
   permission_document_->data.store(false);
 }

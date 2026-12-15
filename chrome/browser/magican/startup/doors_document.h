@@ -14,7 +14,7 @@ class WebContents;
 
 namespace magican::startup {
 
-// The native Home window uses its actual browser owner for workspace identity.
+// The Loom peek uses its actual browser owner for workspace identity.
 void RegisterDoorsDocument(content::WebContents& contents,
                            BrowserWindowInterface& window);
 BrowserWindowInterface* DoorsOwnerForDocument(content::RenderFrameHost& frame);

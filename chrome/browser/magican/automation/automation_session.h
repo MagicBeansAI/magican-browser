@@ -43,8 +43,13 @@ namespace magican::automation {
 class AutomationSession;
 enum class BrowserLevelAction;
 using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
+struct OriginalLessonExecution {
+  std::string execution_id;
+  std::string lane;
+};
 using OriginalLessonDispatch =
-    base::OnceCallback<void(base::OnceCallback<void(bool)>)>;
+    base::OnceCallback<void(std::optional<OriginalLessonExecution>,
+                            base::OnceCallback<void(bool)>)>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -131,8 +136,6 @@ class AutomationHost {
   virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
-  virtual std::optional<base::DictValue> PeerPointer(
-      const base::DictValue& params);
   virtual bool IsUserDrivingLane(const std::string& lane,
                                  std::string_view execution_id) const;
   // "<product>/<version>" for the hello reply.
@@ -273,6 +276,15 @@ class AutomationHost {
   virtual void CaptureContextualAssistTab(
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply);
+
+  virtual std::optional<TabTarget> BindTapeBranchSource(const std::string& lane,
+                                                        int window_id,
+                                                        int tab_id);
+  virtual std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key);
 
   // Magican.setWhatsAppRing on Magician's control connection (contract
   // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,
@@ -436,6 +448,10 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
 
   // The grant belongs to this exact verified control connection. The
   // native producer owns the live document and final admission check.
+  bool CanContinueTapeBranch() const;
+  std::string MintTapeBranchGrant(
+      base::DictValue source,
+      base::RepeatingCallback<bool()> still_current);
   bool CanRunOriginalLessonStep() const;
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
@@ -530,6 +546,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  void CheckOrBindTapeBranch(int id, const base::DictValue& params, bool bind);
+  void ReadOriginalLessonExecution(int id, const base::DictValue& params);
   void RunOriginalLessonStep(int id, const base::DictValue& params);
   // Gap 5: on a control connection, whether `action` with `params` may run.
   // Magician's control connection never manages an Edge lane; the Edge
@@ -802,6 +820,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     OriginalLessonDispatch dispatch;
   };
   std::optional<OriginalLessonGrant> original_lesson_grant_;
+  struct TapeBranchGrant {
+    base::DictValue source;
+    base::TimeTicks expires;
+    base::RepeatingCallback<bool()> still_current;
+  };
+  std::vector<TapeBranchGrant> tape_branch_grants_;
   // Capture IDs actually sent with receipt opt-in on this connection.
   std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1

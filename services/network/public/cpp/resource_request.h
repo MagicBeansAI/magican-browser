@@ -136,6 +136,9 @@ struct COMPONENT_EXPORT(NETWORK_CPP_BASE) ResourceRequest {
     scoped_refptr<SharedDataPipeProducerHandle> response_body_stream;
     scoped_refptr<net::HttpResponseHeaders>
         expected_response_headers_for_synthetic_response;
+    bool requires_exact_navigation_dispatch = false;
+    mojo::PendingRemote<mojom::ExactNavigationDispatchObserver>
+        exact_navigation_dispatch;
   };
 
   // Typemapped to network.mojom.WebBundleTokenParams, see comments there

@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -17,6 +18,7 @@
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -31,6 +33,8 @@
 #include "chrome/browser/magican/runtime/lifecycle_owner.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/magican/startup/tape_branch_target.h"
+#include "chrome/browser/magican/startup/workspace_shell_socket.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -116,8 +120,8 @@ std::optional<WorkspaceRow> ReadRow(
     return std::nullopt;
   }
   const auto* sync_profile = row.Find("sync_profile_id");
-  if (sync_profile && (!sync_profile->is_string() ||
-                       sync_profile->GetString().size() > 128)) {
+  if (sync_profile &&
+      (!sync_profile->is_string() || sync_profile->GetString().size() > 128)) {
     return std::nullopt;
   }
   WorkspaceRow out{*id, *label, *sign_in_set, static_cast<uint32_t>(*color),
@@ -141,8 +145,8 @@ auto& WindowSessions() {
 
 auto& WorkspaceMetadataObservers() {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
-  static base::NoDestructor<
-      base::RepeatingCallbackList<void(const base::FilePath&, std::string_view)>>
+  static base::NoDestructor<base::RepeatingCallbackList<void(
+      const base::FilePath&, std::string_view)>>
       observers;
   return *observers;
 }
@@ -309,11 +313,10 @@ bool WorkspaceSignInMigrationMatchesRows(
          });
 }
 
-WorkspaceSignInMigration ShareWorkspaceSignIns(
-    const WorkspaceRoster& roster,
-    std::string_view workspace_id,
-    std::string_view share_with,
-    std::string body) {
+WorkspaceSignInMigration ShareWorkspaceSignIns(const WorkspaceRoster& roster,
+                                               std::string_view workspace_id,
+                                               std::string_view share_with,
+                                               std::string body) {
   if (!IsWorkspaceRosterCurrent(roster)) {
     return {};
   }
@@ -334,8 +337,8 @@ WorkspaceSignInMigration ShareWorkspaceSignIns(
   if (!login) {
     return {};
   }
-  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
-      base::Seconds(5));
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   if (VerifyCustodySession(*login, *transport) != roster.login_scope ||
       !IsWorkspaceRosterCurrent(roster)) {
     return {};
@@ -373,8 +376,8 @@ std::vector<WorkspaceSignInMigration> ReadWorkspaceSignInMigrations(
   if (!login) {
     return {};
   }
-  auto transport = credential::CreateDirectLoopbackUrlSessionTransport(
-      base::Seconds(5));
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   if (VerifyCustodySession(*login, *transport) != roster.login_scope) {
     return {};
   }
@@ -747,9 +750,166 @@ WorkspaceWindowSession::~WorkspaceWindowSession() {
       base::BindOnce(&RevokeOnWorker, std::move(session_)));
 }
 
+std::unique_ptr<WorkspaceShellSocket> WorkspaceWindowSession::OpenShellSocket(
+    std::string_view cursor) const {
+  if (!current() || !IsWorkspaceRosterCurrent(roster_) || cursor.size() > 512 ||
+      !std::ranges::all_of(cursor, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+      })) {
+    return nullptr;
+  }
+  return WorkspaceShellSocket::Open(roster_.engine, session_.bearer(), cursor);
+}
+
 bool WorkspaceWindowSession::current() const {
   return IsWorkspaceRosterEpochCurrent(roster_) &&
          session_.expiry() > base::Time::Now();
+}
+
+namespace {
+
+std::optional<credential::InboundHttp> SendPairedProductApproval(
+    const CustodySession& login,
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> current) {
+  constexpr std::string_view kRequests =
+      "/api/magician/v2/settings/paired-product/requests";
+  const bool read = request_id.empty() && decision.empty();
+  if ((!read && (!base::Uuid::ParseLowercase(request_id).is_valid() ||
+                 (decision != "approve" && decision != "deny" &&
+                  decision != "revoke"))) ||
+      !current()) {
+    return std::nullopt;
+  }
+  auto body =
+      read ? std::make_optional(std::string())
+           : base::WriteJson(base::DictValue().Set("decision", decision));
+  if (!body) {
+    return std::nullopt;
+  }
+  const auto target =
+      login.engine().Resolve(read ? std::string(kRequests)
+                                  : base::StrCat({kRequests, "/", request_id}));
+  auto reply = Send(login, read ? "GET" : "POST", target, std::move(*body));
+  return current() ? std::move(reply) : std::nullopt;
+}
+
+}  // namespace
+
+std::optional<credential::InboundHttp> RequestPersonalPairedProductApproval(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    const GURL& engine,
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> document_current) {
+  const auto current = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return ticket.current() && document_current() && route &&
+           route->revision == route_revision && route->url == engine;
+  };
+  if (scope.workspace != "default" ||
+      !chrome::IsDevLoopbackMagicanUrl(engine) || !current()) {
+    return std::nullopt;
+  }
+  const auto login = ReadCustody(owner, engine);
+  if (!login) {
+    return std::nullopt;
+  }
+  const auto actual_tag = crypto::hash::Sha256(login->bearer());
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!crypto::SecureMemEqual(base::as_byte_span(actual_tag),
+                              base::as_byte_span(tag)) ||
+      VerifyCustodySession(*login, *transport) != scope) {
+    return std::nullopt;
+  }
+  return SendPairedProductApproval(*login, request_id, decision, current);
+}
+
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestPairedProductApproval(
+    std::string_view request_id,
+    std::string_view decision,
+    base::FunctionRef<bool()> document_current) const {
+  const auto live = [&] {
+    return document_current() && current() && IsWorkspaceRosterCurrent(roster_);
+  };
+  if (!live() || !chrome::IsDevLoopbackMagicanUrl(session_.engine())) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (!VerifyCustodyWorkspaceBinding(
+          session_, *transport,
+          Scope{roster_.login_scope.principal, workspace_.id},
+          workspace_.sign_in_set, workspace_.generation)) {
+    return std::nullopt;
+  }
+  return SendPairedProductApproval(session_, request_id, decision, live);
+}
+
+std::optional<credential::InboundHttp> RequestPersonalTapeBranch(
+    const CustodyOwner& owner,
+    const CustodyTicket& ticket,
+    const Scope& scope,
+    const BearerTag& tag,
+    uint64_t route_revision,
+    std::string_view execution,
+    std::string_view observation,
+    std::string body) {
+  const auto path = TapeBranchPath(execution, observation);
+  const auto engine = edge::ReadSelectedSettingsEngineRoute();
+  if (path.empty() || body.empty() || body.size() > 8192 || !engine ||
+      !chrome::IsDevLoopbackMagicanUrl(engine->url) ||
+      engine->revision != route_revision || !ticket.current()) {
+    return std::nullopt;
+  }
+  const auto login = ReadCustody(owner, engine->url);
+  if (!login) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  const auto live = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return ticket.current() && route && route->revision == route_revision &&
+           route->url == engine->url;
+  };
+  const auto actual_tag = crypto::hash::Sha256(login->bearer());
+  if (!crypto::SecureMemEqual(base::as_byte_span(actual_tag),
+                              base::as_byte_span(tag)) ||
+      VerifyCustodySession(*login, *transport) != scope || !live()) {
+    return std::nullopt;
+  }
+  auto reply = Send(*login, "POST", engine->url.Resolve(path), std::move(body));
+  return live() ? std::move(reply) : std::nullopt;
+}
+
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestTapeBranch(uint64_t route_revision,
+                                          std::string_view execution,
+                                          std::string_view observation,
+                                          std::string body,
+                                          const CustodyLiveness& source) const {
+  const auto path = TapeBranchPath(execution, observation);
+  const auto live = [&] {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return source.data.load() && current() &&
+           IsWorkspaceRosterCurrent(roster_) && route &&
+           route->revision == route_revision && route->url == roster_.engine;
+  };
+  if (path.empty() || body.empty() || body.size() > 8192 ||
+      !chrome::IsDevLoopbackMagicanUrl(roster_.engine) || !live()) {
+    return std::nullopt;
+  }
+  auto reply =
+      Send(session_, "POST", roster_.engine.Resolve(path), std::move(body));
+  return live() ? std::move(reply) : std::nullopt;
 }
 
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
@@ -790,13 +950,13 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
     return refused;
   }
 
-  bool payment_review = false;
+  std::optional<int> payment_review_version;
   const auto exchange = [&](base::DictValue operation,
                             std::optional<std::string_view> launch) {
     return runtime::ExchangeMacSpendFrame(
         origin.Serialize(), session.bearer(), std::move(operation), launch,
         apps_owner::VerifySignedMagicianSocketPeer, still_current,
-        payment_review);
+        payment_review_version);
   };
   const auto read_review =
       [](const std::optional<runtime::MacSpendFrameReply>& reply)
@@ -813,11 +973,16 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   const auto* review = read_review(review_reply);
   const auto* review_error =
       review_reply ? review_reply->body.FindString("error") : nullptr;
-  if (!review && review_error &&
-      *review_error == "payment_review_version_required" && still_current()) {
-    // Old checkout engines do not recognize payment_review_version.
-    // The verified engine explicitly requested it for this launch.
-    payment_review = true;
+  if (!review && review_error && still_current()) {
+    // Old checkout engines do not recognize this field. Only retry when the
+    // verified engine names the required review version for this launch.
+    if (*review_error == "payment_review_version_required") {
+      payment_review_version = 1;
+    } else if (*review_error == "page_payment_review_version_required") {
+      payment_review_version = 2;
+    }
+  }
+  if (payment_review_version) {
     auto versioned = exchange(review_operation(), review_reply->launch);
     review_reply = std::move(versioned);
     review = read_review(review_reply);
@@ -835,29 +1000,36 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   if (!review || !amount || !base::StringToUint64(*amount, &amount_minor) ||
       amount_minor == 0 || !currency || !plan_hash || !step_id ||
       !execution_id ||
-      (legacy_checkout_only && !payment_review && live_checkout != true) ||
+      (legacy_checkout_only && !payment_review_version &&
+       live_checkout != true) ||
       !still_current()) {
     return refused;
   }
 
   std::optional<apps_owner::SpendPaymentPayee> payee;
-  if (payment_review) {
+  if (payment_review_version) {
     const auto* payment = review->FindDict("payment");
     const auto* payee_id = payment ? payment->FindString("payee_id") : nullptr;
     const auto* display =
         payment ? payment->FindString("display_name") : nullptr;
     const auto scale =
         payment ? payment->FindInt("amount_scale") : std::nullopt;
-    if (!payment || payment->size() != 3 || live_checkout != false ||
-        !capture || capture->empty() || !payee_id || !display || !scale ||
-        *scale < 0 || *scale > 4) {
+    const bool read_from_page = payment_review_version == 2;
+    const auto* source = payment ? payment->FindString("source") : nullptr;
+    if (!payment || payment->size() != (read_from_page ? 4u : 3u) ||
+        (read_from_page && (!source || *source != "page_read")) ||
+        live_checkout != false || !capture || capture->empty() || !payee_id ||
+        !display || !scale || *scale < 0 || *scale > 4) {
       return refused;
     }
-    payee.emplace(*payee_id, *display, static_cast<uint32_t>(*scale));
+    payee.emplace(*payee_id, *display, static_cast<uint32_t>(*scale),
+                  read_from_page);
     const auto formatted = apps_owner::FormatSpendPaymentAmount(
         amount_minor, *currency, payee->amount_scale);
     if (formatted.empty() || !apps_owner::IsValidSpendPaymentPayee(*payee) ||
-        !confirm_review(formatted, payee->display_name) || !still_current()) {
+        !confirm_review(formatted, payee->display_name,
+                        payee->read_from_page) ||
+        !still_current()) {
       return refused;
     }
   } else if (review->Find("payment")) {
@@ -865,7 +1037,7 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   }
 
   const auto key = apps_owner::EnrollSpendConfirmationKeyForThisMac(
-      /*allow_device_password=*/payment_review);
+      /*allow_device_password=*/payment_review_version.has_value());
   if (!key.has_value() || !still_current()) {
     return refused;
   }
@@ -1052,13 +1224,12 @@ std::optional<PrincipalThemePreference> RequestPrincipalTheme(
           : std::nullopt};
 }
 
-base::DictValue ReadPageMemoryForAddress(
-    const WorkspaceRoster& roster,
-    const WorkspaceWindowSession* session,
-    base::DictValue address,
-    base::TimeTicks expiry,
-    const CustodyLiveness& liveness,
-    bool include_note_count) {
+base::DictValue ReadPageMemoryForAddress(const WorkspaceRoster& roster,
+                                         const WorkspaceWindowSession* session,
+                                         base::DictValue address,
+                                         base::TimeTicks expiry,
+                                         const CustodyLiveness& liveness,
+                                         bool include_note_count) {
   const auto current = [&] {
     return liveness.data.load() && base::TimeTicks::Now() < expiry &&
            (!session || session->current()) && IsWorkspaceRosterCurrent(roster);
@@ -1083,17 +1254,17 @@ base::DictValue ReadPageMemoryForAddress(
     personal_login.emplace(std::move(*login));
   }
 
-  const auto request = [&](std::string_view path, const base::DictValue& body,
-                           size_t byte_limit)
-      -> std::optional<base::DictValue> {
+  const auto request =
+      [&](std::string_view path, const base::DictValue& body,
+          size_t byte_limit) -> std::optional<base::DictValue> {
     auto encoded = base::WriteJson(body);
     if (!encoded || !current()) {
       return std::nullopt;
     }
     auto reply = session
                      ? session->Request("POST", path, std::move(*encoded))
-                     : Send(*personal_login, "POST", roster.engine.Resolve(path),
-                            std::move(*encoded));
+                     : Send(*personal_login, "POST",
+                            roster.engine.Resolve(path), std::move(*encoded));
     if (!current() || !reply || reply->status != 200 ||
         reply->body.size() > byte_limit) {
       return std::nullopt;
@@ -1108,7 +1279,8 @@ base::DictValue ReadPageMemoryForAddress(
     projection.Set("notes", std::move(*notes));
   }
   if (include_note_count) {
-    auto count = request(kNotesPath, address.Clone().Set("countOnly", true), 128);
+    auto count =
+        request(kNotesPath, address.Clone().Set("countOnly", true), 128);
     if (count && count->size() == 1) {
       const auto value = count->FindInt("noteCount");
       if (value && *value >= 0) {
@@ -1503,6 +1675,178 @@ std::optional<GURL> LaunchCircleWheel(
   return viewer;
 }
 
+namespace {
+
+constexpr std::string_view kCircleHandoffInvite =
+    "/api/magician/v2/work/circle-handoffs/invite";
+constexpr std::string_view kCircleHandoffInvites =
+    "/api/magician/v2/work/circle-handoffs/invites/";
+
+std::optional<base::DictValue> CircleOwnerRequest(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    size_t response_limit) {
+  const auto current = [&] {
+    return document_live.data.load() && IsWorkspaceRosterCurrent(roster) &&
+           (!session || session->current());
+  };
+  if (!current()) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (session) {
+    reply = session->Request(method, path, std::move(body));
+  } else {
+    if (roster.login_scope.workspace != "default") {
+      return std::nullopt;
+    }
+    auto login = ReadCustody(roster.login_owner, roster.engine);
+    auto transport =
+        credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+    if (!login || !transport ||
+        VerifyCustodySession(*login, *transport) != roster.login_scope ||
+        !current()) {
+      return std::nullopt;
+    }
+    reply = Send(*login, method, roster.engine.Resolve(path), std::move(body));
+  }
+  if (!reply || reply->status != 200 || reply->body.size() > response_limit ||
+      !current()) {
+    return std::nullopt;
+  }
+  return base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+}
+
+bool CircleDisplayField(const std::string* field, size_t limit) {
+  return field && !field->empty() && field->size() <= limit &&
+         base::IsStringUTF8(*field) &&
+         std::ranges::none_of(
+             *field, [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+}  // namespace
+
+std::optional<base::ListValue> ReadCircleHandoffDesktops(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live) {
+  auto devices = CircleOwnerRequest(roster, session, document_live, "GET",
+                                    "/api/magician/v2/devices", {}, 512 * 1024);
+  const Scope scope{
+      session ? session->roster().login_scope.principal
+              : roster.login_scope.principal,
+      session ? session->workspace().id : roster.login_scope.workspace};
+  const auto* rows = devices ? devices->FindList("devices") : nullptr;
+  const auto* principal = devices ? devices->FindString("principal") : nullptr;
+  const auto* workspace = devices ? devices->FindString("workspace") : nullptr;
+  if (!rows || !principal || *principal != scope.principal || !workspace ||
+      *workspace != scope.workspace ||
+      !devices->FindBool("pairing_available").value_or(false)) {
+    return std::nullopt;
+  }
+  base::ListValue projection;
+  base::flat_set<std::string> seen;
+  for (const auto& value : *rows) {
+    const auto* row = value.GetIfDict();
+    if (!row) {
+      return std::nullopt;
+    }
+    const auto* kind = row->FindString("client_kind");
+    const auto* capabilities = row->FindList("capabilities");
+    const auto* peer_key = row->Find("peer_key");
+    const auto* revision = row->FindString("peer_key_revision");
+    if (!kind || *kind != "desktop" || !capabilities ||
+        !std::ranges::any_of(*capabilities,
+                             [](const base::Value& capability) {
+                               const auto* name = capability.GetIfString();
+                               return name && *name == "edge_client";
+                             }) ||
+        !peer_key || peer_key->is_none() || !revision ||
+        !base::Uuid::ParseLowercase(*revision).is_valid()) {
+      continue;
+    }
+    const auto* row_principal = row->FindString("principal");
+    const auto* row_workspace = row->FindString("workspace");
+    const auto* id = row->FindString("device_id");
+    const auto* label = row->FindString("label");
+    if (!row_principal || *row_principal != scope.principal || !row_workspace ||
+        *row_workspace != scope.workspace || !CircleDisplayField(id, 256) ||
+        !CircleDisplayField(label, 640) || !seen.insert(*id).second ||
+        projection.size() == 32) {
+      return std::nullopt;
+    }
+    projection.Append(
+        base::DictValue().Set("peer_device_id", *id).Set("label", *label));
+  }
+  return projection;
+}
+
+std::optional<CircleHandoffInvitation> SendCircleHandoffInvitation(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target) {
+  // The engine independently binds the exact current request, execution,
+  // enrolled peer and pairing revision when it publishes the invitation.
+  auto desktops = ReadCircleHandoffDesktops(roster, session, document_live);
+  if (!desktops ||
+      !std::ranges::any_of(*desktops, [&](const base::Value& desktop) {
+        const auto* id = desktop.GetDict().FindString("peer_device_id");
+        return id && *id == target.peer_device_id;
+      })) {
+    return std::nullopt;
+  }
+  auto body =
+      base::WriteJson(base::DictValue()
+                          .Set("request_id", target.request_id)
+                          .Set("execution_id", target.execution_id)
+                          .Set("peer_device_id", target.peer_device_id));
+  if (!body || body->size() > 4096) {
+    return std::nullopt;
+  }
+  // Starting the clock before dispatch can only shorten the UI's deadline.
+  const auto started = base::TimeTicks::Now();
+  auto result =
+      CircleOwnerRequest(roster, session, document_live, "POST",
+                         kCircleHandoffInvite, std::move(*body), 4096);
+  const auto* id = result ? result->FindString("invite_id") : nullptr;
+  const auto expiry = result ? result->FindInt("expires_in") : std::nullopt;
+  if (!id || result->size() != 2 ||
+      !base::Uuid::ParseLowercase(*id).is_valid() || !expiry || *expiry < 1 ||
+      *expiry > 60) {
+    return std::nullopt;
+  }
+  return CircleHandoffInvitation{*id, started + base::Seconds(*expiry)};
+}
+
+std::optional<std::string> ReadCircleHandoffInviteState(
+    const WorkspaceRoster& roster,
+    WorkspaceWindowSession* session,
+    const CustodyLiveness& document_live,
+    const CircleHandoffTarget& target,
+    const CircleHandoffInvitation& invite) {
+  const auto path = base::StrCat(
+      {kCircleHandoffInvites, invite.id, "/status?request_id=",
+       base::EscapeQueryParamValue(target.request_id, false), "&execution_id=",
+       base::EscapeQueryParamValue(target.execution_id, false),
+       "&peer_device_id=",
+       base::EscapeQueryParamValue(target.peer_device_id, false)});
+  auto result =
+      CircleOwnerRequest(roster, session, document_live, "GET", path, {}, 4096);
+  const auto* state = result ? result->FindString("state") : nullptr;
+  if (!state || result->size() != 2 ||
+      !result->FindBool("ok").value_or(false) ||
+      (*state != "waiting" && *state != "declined" && *state != "expired" &&
+       *state != "accepted")) {
+    return std::nullopt;
+  }
+  return *state;
+}
+
 scoped_refptr<WorkspaceWindowSession> MintWorkspaceWindowSession(
     WorkspaceRoster roster,
     std::string_view workspace_id) {
@@ -1562,6 +1906,7 @@ base::UnguessableToken RegisterWorkspaceWindowSession(
 
 void ForgetWorkspaceWindowSession(const base::UnguessableToken& key) {
   WindowSessions().erase(key);
+  GetStartupSession().ForgetWorkspaceQueue(key);
 }
 
 scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
@@ -1570,8 +1915,7 @@ scoped_refptr<WorkspaceWindowSession> WorkspaceSessionForWindow(
   if (!init || !init->magican_workspace()) {
     return nullptr;
   }
-  const auto it = WindowSessions().find(
-      init->magican_workspace_session_key());
+  const auto it = WindowSessions().find(init->magican_workspace_session_key());
   if (it == WindowSessions().end() ||
       browser.GetProfile()->GetPath() != it->second.profile_path ||
       !it->second.credential->current()) {

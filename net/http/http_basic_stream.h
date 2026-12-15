@@ -48,6 +48,9 @@ class NET_EXPORT_PRIVATE HttpBasicStream : public HttpStream {
   // HttpStream methods:
   void RegisterRequest(const HttpRequestInfo* request_info) override;
 
+  bool SetExactNavigationDispatchPermit(
+      const scoped_refptr<ExactNavigationDispatchPermit>& permit) override;
+
   int InitializeStream(bool can_send_early,
                        RequestPriority priority,
                        const NetLogWithSource& net_log,
@@ -109,6 +112,7 @@ class NET_EXPORT_PRIVATE HttpBasicStream : public HttpStream {
   void OnHandshakeConfirmed(CompletionOnceCallback callback, int rv);
 
   HttpBasicState state_;
+  scoped_refptr<ExactNavigationDispatchPermit> exact_navigation_dispatch_;
   base::TimeTicks confirm_handshake_end_;
   RequestHeadersCallback request_headers_callback_;
   // The request to send.

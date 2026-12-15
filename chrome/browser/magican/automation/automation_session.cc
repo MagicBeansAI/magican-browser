@@ -39,6 +39,8 @@ namespace {
 constexpr int kNativeAssistantVersion = 1;
 constexpr auto kNativeInputRefLifetime = base::Seconds(10);
 constexpr auto kOriginalLessonGrantLifetime = base::Seconds(10);
+constexpr auto kTapeBranchGrantLifetime = base::Minutes(2);
+constexpr size_t kMaxTapeBranchGrants = 32;
 constexpr size_t kMaxNativeSelectorBytes = 512;
 constexpr size_t kMaxNativeEditBytes = 4096;
 
@@ -371,11 +373,6 @@ void AutomationHost::ProbeContextualAssist(ControlReply reply) {
       base::unexpected(std::string("contextual assist is unavailable")));
 }
 
-std::optional<base::DictValue> AutomationHost::PeerPointer(
-    const base::DictValue& params) {
-  return std::nullopt;
-}
-
 bool AutomationHost::IsUserDrivingLane(const std::string& lane,
                                        std::string_view execution_id) const {
   return false;
@@ -395,6 +392,21 @@ void AutomationHost::CaptureContextualAssistTab(
     ControlReply reply) {
   std::move(reply).Run(
       base::unexpected(std::string("contextual assist is unavailable")));
+}
+
+std::optional<TabTarget> AutomationHost::BindTapeBranchSource(
+    const std::string& lane,
+    int window_id,
+    int tab_id) {
+  return std::nullopt;
+}
+
+std::optional<OriginalLessonExecution>
+AutomationHost::ReadOriginalLessonExecution(std::string_view stage_id,
+                                            std::string_view lesson_id,
+                                            std::string_view tab_revision,
+                                            std::string_view scope_key) {
+  return std::nullopt;
 }
 
 bool AutomationHost::SetWhatsAppRing(std::string_view phase,
@@ -953,16 +965,18 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kRevokeLane:
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
-      case BrowserLevelAction::kPeerPointer:
       case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
+      case BrowserLevelAction::kCheckTapeBranch:
+      case BrowserLevelAction::kBindTapeBranch:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kPreparePagePayment:
       case BrowserLevelAction::kCommitPagePayment:
       case BrowserLevelAction::kProbeContextualAssist:
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
+      case BrowserLevelAction::kReadOriginalLessonExecution:
       case BrowserLevelAction::kRunOriginalLessonStep:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
@@ -1051,20 +1065,6 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kSetLaneStatus:
       SetLaneStatus(id, params);
       return;
-    case BrowserLevelAction::kPeerPointer: {
-      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
-          edge_control_ || observe_only_) {
-        SendError(id, kErrorMethodNotAllowed, "peer pointer requires control");
-        return;
-      }
-      auto result = host_->PeerPointer(params);
-      if (!result) {
-        SendError(id, kErrorInvalidParams, "peer pointer is no longer current");
-        return;
-      }
-      SendResult(id, std::move(*result));
-      return;
-    }
     case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
       if (!PeerGrantReleaseAcknowledged(params)) {
         SendError(id, kErrorInvalidParams,
@@ -1078,6 +1078,12 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kBindTab:
       BindTab(id, params);
+      return;
+    case BrowserLevelAction::kCheckTapeBranch:
+      CheckOrBindTapeBranch(id, params, /*bind=*/false);
+      return;
+    case BrowserLevelAction::kBindTapeBranch:
+      CheckOrBindTapeBranch(id, params, /*bind=*/true);
       return;
     case BrowserLevelAction::kObserveLane:
       ObserveLane(id, params);
@@ -1115,6 +1121,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCaptureContextualAssistTab:
       HandleCaptureContextualAssistTab(id, params);
+      return;
+    case BrowserLevelAction::kReadOriginalLessonExecution:
+      ReadOriginalLessonExecution(id, params);
       return;
     case BrowserLevelAction::kRunOriginalLessonStep:
       RunOriginalLessonStep(id, params);
@@ -2625,6 +2634,14 @@ void AutomationSession::BindTab(int id, const base::DictValue& params) {
   }
   base::DictValue result;
   result.Set("targetId", bound->target_id);
+  // Only a verified Magician process on the public Device Pipe can opt the
+  // engine into peer-wheel tracking. Agents, the supervisor channel and
+  // browser-internal endpoints must keep the peer takeover rollout hidden.
+  if (client_ == kClientMagician && peer_.verified &&
+      !peer_.supervisor_channel && peer_.internal_role == InternalRole::kNone &&
+      !edge_control_ && !observe_only_) {
+    result.Set("peerWheelTakeover", 1);
+  }
   SendResult(id, std::move(result));
 }
 
@@ -3595,6 +3612,94 @@ void AutomationSession::HandleSetSyncEndpoint(int id,
   SendResult(id, base::DictValue());
 }
 
+bool AutomationSession::CanContinueTapeBranch() const {
+  return CanRunOriginalLessonStep() && control_only_ &&
+         !peer_.supervisor_channel &&
+         peer_.internal_role == InternalRole::kNone;
+}
+
+std::string AutomationSession::MintTapeBranchGrant(
+    base::DictValue source,
+    base::RepeatingCallback<bool()> still_current) {
+  if (!CanContinueTapeBranch() || !still_current) {
+    return {};
+  }
+  const auto now = base::TimeTicks::Now();
+  std::erase_if(tape_branch_grants_, [now](const TapeBranchGrant& grant) {
+    return grant.expires <= now;
+  });
+  if (tape_branch_grants_.size() >= kMaxTapeBranchGrants) {
+    return {};
+  }
+  std::string ticket;
+  base::RemoveChars(base::Uuid::GenerateRandomV4().AsLowercaseString(), "-",
+                    &ticket);
+  source.Set("ticket", ticket);
+  tape_branch_grants_.push_back({std::move(source),
+                                 now + kTapeBranchGrantLifetime,
+                                 std::move(still_current)});
+  return ticket;
+}
+
+void AutomationSession::CheckOrBindTapeBranch(int id,
+                                              const base::DictValue& params,
+                                              bool bind) {
+  if (!CanContinueTapeBranch()) {
+    SendError(id, kErrorMethodNotAllowed, "Tape continuation unavailable");
+    return;
+  }
+  base::DictValue source = params.Clone();
+  if (bind) {
+    source.Remove("lane");
+    source.Remove("successorExecutionId");
+  }
+  const auto window_id = source.FindInt("windowId");
+  const auto tab_id = source.FindInt("tabId");
+  if (!window_id || *window_id <= 0 || !tab_id || *tab_id <= 0) {
+    SendError(id, kErrorInvalidParams, "invalid Tape continuation");
+    return;
+  }
+  const auto now = base::TimeTicks::Now();
+  auto grant =
+      std::ranges::find_if(tape_branch_grants_, [&](const auto& entry) {
+        return entry.expires > now && entry.source == source;
+      });
+  if (grant == tape_branch_grants_.end()) {
+    SendResult(id, base::DictValue().Set("admitted", false));
+    return;
+  }
+  if (!grant->still_current.Run()) {
+    tape_branch_grants_.erase(grant);
+    SendResult(id, base::DictValue().Set("admitted", false));
+    return;
+  }
+  if (!bind) {
+    SendResult(id, base::DictValue().Set("admitted", true));
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* successor = params.FindString("successorExecutionId");
+  const auto* prior = source.FindString("sourceExecutionId");
+  auto& registry = host_->registry();
+  if (!lane || lane->empty() || lane->size() > 256 || !successor ||
+      !ValidWorkActionExecutionId(*successor) || !prior ||
+      *prior == *successor || !registry.IsGranted(*lane) ||
+      !registry.WorkActionExecutionMatches(*lane, *successor) ||
+      !registry.OwnedTabs(*lane).empty() || host_->IsTablessLane(*lane) ||
+      host_->IsIsolatedLane(*lane)) {
+    SendError(id, kErrorInvalidParams, "Tape successor lane is unavailable");
+    return;
+  }
+  // Even a lost bind reply must not grant a second browser continuation.
+  tape_branch_grants_.erase(grant);
+  const auto target = host_->BindTapeBranchSource(*lane, *window_id, *tab_id);
+  if (!target) {
+    SendError(id, kErrorInvalidParams, "Tape source window is unavailable");
+    return;
+  }
+  SendResult(id, base::DictValue().Set("targetId", target->target_id));
+}
+
 bool AutomationSession::CanRunOriginalLessonStep() const {
   return control_registered_ && client_ == kClientMagician && peer_.verified &&
          !edge_control_ && !observe_only_ && !observed_lane_ && !client_gone_ &&
@@ -3616,6 +3721,39 @@ std::string AutomationSession::MintOriginalLessonGrant(
   return grant;
 }
 
+void AutomationSession::ReadOriginalLessonExecution(
+    int id,
+    const base::DictValue& params) {
+  if (!control_only_ || peer_.supervisor_channel ||
+      !CanRunOriginalLessonStep()) {
+    SendError(id, kErrorMethodNotAllowed,
+              "original lesson execution unavailable");
+    return;
+  }
+  const auto* stage = params.FindString("stageId");
+  const auto* lesson = params.FindString("lessonId");
+  const auto* revision = params.FindString("tabRevision");
+  const auto* scope = params.FindString("scopeKey");
+  const auto valid_id = [](const std::string* value) {
+    return value && !value->empty() && value->size() <= 256;
+  };
+  if (params.size() != 4 || !valid_id(stage) || !valid_id(lesson) ||
+      !valid_id(revision) || !scope || scope->size() != 64 ||
+      !base::ContainsOnlyChars(*scope, "0123456789abcdef")) {
+    SendError(id, kErrorInvalidParams, "invalid original lesson selector");
+    return;
+  }
+  const auto execution =
+      host_->ReadOriginalLessonExecution(*stage, *lesson, *revision, *scope);
+  if (!execution) {
+    SendResult(id, base::DictValue());
+    return;
+  }
+  SendResult(id, base::DictValue()
+                     .Set("executionId", execution->execution_id)
+                     .Set("lane", execution->lane));
+}
+
 void AutomationSession::RunOriginalLessonStep(int id,
                                               const base::DictValue& params) {
   if (!CanRunOriginalLessonStep()) {
@@ -3626,6 +3764,20 @@ void AutomationSession::RunOriginalLessonStep(int id,
     SendError(id, kErrorInvalidRequest,
               "a control request already uses that id");
     return;
+  }
+  std::optional<OriginalLessonExecution> execution;
+  if (const auto* supplied = params.Find("lessonExecution")) {
+    const auto* identity = supplied->GetIfDict();
+    const auto* id_value =
+        identity ? identity->FindString("executionId") : nullptr;
+    const auto* lane = identity ? identity->FindString("lane") : nullptr;
+    if (!identity || identity->size() != 2 || !id_value || id_value->empty() ||
+        id_value->size() > 256 || !lane || lane->empty() ||
+        lane->size() > 128) {
+      SendResult(id, base::DictValue().Set("performed", false));
+      return;
+    }
+    execution.emplace(*id_value, *lane);
   }
   if (!original_lesson_grant_ ||
       base::TimeTicks::Now() >= original_lesson_grant_->expires ||
@@ -3638,18 +3790,20 @@ void AutomationSession::RunOriginalLessonStep(int id,
   auto dispatch = std::move(original_lesson_grant_->dispatch);
   original_lesson_grant_.reset();
   pending_control_replies_.insert(id);
-  std::move(dispatch).Run(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-      base::BindOnce(
-          [](base::WeakPtr<AutomationSession> session, int request,
-             bool performed) {
-            if (session) {
-              base::DictValue result;
-              result.Set("performed", performed);
-              session->ReplyControl(request, std::move(result));
-            }
-          },
-          weak_factory_.GetWeakPtr(), id),
-      false));
+  std::move(dispatch).Run(std::move(execution),
+                          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                              base::BindOnce(
+                                  [](base::WeakPtr<AutomationSession> session,
+                                     int request, bool performed) {
+                                    if (session) {
+                                      base::DictValue result;
+                                      result.Set("performed", performed);
+                                      session->ReplyControl(request,
+                                                            std::move(result));
+                                    }
+                                  },
+                                  weak_factory_.GetWeakPtr(), id),
+                              false));
 }
 
 void AutomationSession::ReplyPrivacySensitiveControl(

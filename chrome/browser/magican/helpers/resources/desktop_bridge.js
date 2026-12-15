@@ -84,6 +84,20 @@
       setDepthRects(rects) {
         void invoke('set_tutor_depth_rects', {rects}).catch(() => {});
       },
+      performStep() {
+        return Promise.resolve({ok: false, error: 'Copilot step execution is not connected in this host.'});
+      },
+      async skipStep(request) {
+        if (!navigator.userActivation?.isActive) return {ok: false, error: 'Click the coach card to continue.'};
+        return invoke('tutor_coach_skip_step', {request});
+      },
+      async stopLesson(request) {
+        if (!navigator.userActivation?.isActive) return {ok: false, error: 'Click the coach card to continue.'};
+        return invoke('tutor_coach_stop_lesson', {request});
+      },
+      notifyShowMe(request) {
+        return invoke('tutor_coach_notify_show_me', {request});
+      },
     };
     const existing = window.magicanHost;
     if (existing && typeof existing === 'object') {
@@ -242,6 +256,9 @@
     },
     __magicanDesktopSurfaceEvent: {
       value(event, payload) {
+        if (event === 'overlay-coach-step') {
+          window.dispatchEvent(new CustomEvent('magican:coach-step', {detail: payload}));
+        }
         for (const [id, name] of listeners) {
           if (name === event) {
             callbacks.get(id)?.({event, id, payload});

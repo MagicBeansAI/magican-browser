@@ -43,6 +43,7 @@ struct SpendPaymentPayee {
   std::string payee_id;
   std::string display_name;
   uint32_t amount_scale = 0;
+  bool read_from_page = false;
   bool operator==(const SpendPaymentPayee&) const = default;
 };
 

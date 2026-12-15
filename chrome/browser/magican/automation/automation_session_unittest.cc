@@ -224,6 +224,17 @@ class FakeHost : public AutomationHost {
     }
     return it->second;
   }
+  std::optional<TabTarget> BindTapeBranchSource(const std::string& lane,
+                                                int window_id,
+                                                int tab_id) override {
+    if (window_id != 81) {
+      return std::nullopt;
+    }
+    auto result = BindTab(lane, tab_id, {});
+    return result.has_value() ? std::optional(std::move(*result))
+                              : std::nullopt;
+  }
+
   void OnSelectionSaveReceipt(const std::string& capture_id) override {
     confirmed_selection_saves.push_back(capture_id);
   }
@@ -1251,7 +1262,9 @@ TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
   const std::string grant = session_->MintOriginalLessonGrant(
       base::DictValue().Set("stageId", "stage"),
       base::BindOnce(
-          [](int* runs, base::OnceCallback<void(bool)> performed) {
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            EXPECT_FALSE(execution);
             ++*runs;
             std::move(performed).Run(true);
           },
@@ -1266,6 +1279,48 @@ TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
   EXPECT_EQ(0, runs);
   EXPECT_EQ(true, run("stage"));
   EXPECT_EQ(false, run("stage"));
+  EXPECT_EQ(1, runs);
+}
+
+TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantPinsExecutionIdentity) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto identity =
+      base::DictValue().Set("executionId", "run").Set("lane", "lane");
+  auto expected = base::DictValue()
+                      .Set("stageId", "stage")
+                      .Set("lessonExecution", identity.Clone());
+  int runs = 0;
+  const auto grant = session_->MintOriginalLessonGrant(
+      std::move(expected),
+      base::BindOnce(
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            ++*runs;
+            ASSERT_TRUE(execution);
+            EXPECT_EQ("run", execution->execution_id);
+            EXPECT_EQ("lane", execution->lane);
+            std::move(performed).Run(true);
+          },
+          &runs));
+  ASSERT_FALSE(grant.empty());
+  auto request =
+      base::DictValue().Set("stageId", "stage").Set("documentGrant", grant);
+  const auto run = [&](const base::DictValue& params) {
+    const auto json =
+        base::WriteJson(base::DictValue()
+                            .Set("id", 1)
+                            .Set("method", "Magican.runOriginalLessonStep")
+                            .Set("params", params.Clone()));
+    return Call(json.value()).FindBoolByDottedPath("result.performed");
+  };
+  EXPECT_EQ(false, run(request));
+  request.Set("lessonExecution", identity.Clone().Set("lane", "different"));
+  EXPECT_EQ(false, run(request));
+  EXPECT_EQ(0, runs);
+  request.Set("lessonExecution", std::move(identity));
+  EXPECT_EQ(true, run(request));
+  EXPECT_EQ(false, run(request));
   EXPECT_EQ(1, runs);
 }
 
@@ -1395,6 +1450,70 @@ TEST_F(MagicanAutomationSessionTest, WhatsAppRingOnTheControlConnection) {
 
 // Profile sync: the local hub's endpoint, on the signed control connection
 // only.
+TEST_F(MagicanAutomationSessionTest,
+       TapeBranchRequiresExactSourceAndSuccessor) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  host_.AddTab(42, "https://example.com/");
+  auto source = base::DictValue()
+                    .Set("windowId", 81)
+                    .Set("tabId", 42)
+                    .Set("requestId", "f81d4fae-7dec-4c37-a765-fca10396ad19")
+                    .Set("sourceExecutionId", "older-run")
+                    .Set("observationId", "frame")
+                    .Set("principal", "owner")
+                    .Set("workspace", "work");
+  bool live = true;
+  const auto mint = [&] {
+    return session_->MintTapeBranchGrant(
+        source.Clone(),
+        base::BindRepeating([](const bool* live) { return *live; }, &live));
+  };
+  const auto query = [&](std::string_view method, base::DictValue params) {
+    return Call(base::WriteJson(base::DictValue()
+                                    .Set("id", 3)
+                                    .Set("method", method)
+                                    .Set("params", std::move(params)))
+                    .value());
+  };
+  auto retired = source.Clone().Set("ticket", mint());
+  live = false;
+  EXPECT_EQ(false, query("Magican.checkTapeBranch", retired.Clone())
+                       .FindBoolByDottedPath("result.admitted"));
+  live = true;
+  EXPECT_EQ(false, query("Magican.checkTapeBranch", std::move(retired))
+                       .FindBoolByDottedPath("result.admitted"));
+
+  auto approved = source.Clone().Set("ticket", mint());
+  EXPECT_EQ(false, query("Magican.checkTapeBranch",
+                         approved.Clone().Set("workspace", "another"))
+                       .FindBoolByDottedPath("result.admitted"));
+  EXPECT_EQ(true, query("Magican.checkTapeBranch", approved.Clone())
+                      .FindBoolByDottedPath("result.admitted"));
+  ASSERT_TRUE(
+      Call(
+          R"({"id":2,"method":"Magican.grantLane","params":{"lane":"new-lane","workActionExecutionId":"new-run"}})")
+          .FindStringByDottedPath("result.token"));
+  auto bind = approved.Clone().Set("lane", "new-lane");
+  EXPECT_EQ(
+      kErrorInvalidParams,
+      ErrorCode(query("Magican.bindTapeBranch",
+                      bind.Clone().Set("successorExecutionId", "other-run"))));
+  bind.Set("successorExecutionId", "new-run");
+  EXPECT_TRUE(query("Magican.bindTapeBranch", bind.Clone())
+                  .FindStringByDottedPath("result.targetId"));
+  EXPECT_EQ(false, query("Magican.bindTapeBranch", std::move(bind))
+                       .FindBoolByDottedPath("result.admitted"));
+}
+
+TEST_F(MagicanAutomationSessionTest, TapeBranchRefusesUnverifiedControl) {
+  Hello("magician", "null");
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":1,"method":"Magican.checkTapeBranch"})")));
+  EXPECT_EQ(kErrorMethodNotAllowed,
+            ErrorCode(Call(R"({"id":2,"method":"Magican.bindTapeBranch"})")));
+}
+
 TEST_F(MagicanAutomationSessionTest, SyncEndpointNeedsAVerifiedControlPeer) {
   host_.sync_available = true;
   // The fixture's peer is unverified: refused, whatever the params.
@@ -2202,6 +2321,17 @@ TEST_F(MagicanAutomationSessionTest,
   EXPECT_EQ("workspace-1", status->peer_grant->workspace_id);
   EXPECT_EQ("123e4567-e89b-42d3-a456-426614174000",
             status->peer_grant->generation);
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       RetiredPeerPointerIsDeniedOnVerifiedControl) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      kErrorMethodNotAllowed,
+      ErrorCode(Call(R"({"id":1,"method":"Magican.peerPointer","params":)"
+                     R"({"lane":"thread-1","executionId":"e1","targetId":"T1",)"
+                     R"("peer":"Remote"}})")));
 }
 
 TEST_F(MagicanAutomationSessionTest,

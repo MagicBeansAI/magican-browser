@@ -97,12 +97,12 @@ TEST(VibeDevProjectTabsTest, PanelStudioFailsWithNoWindowInScope) {
 }
 
 TEST(VibeDevProjectTabsTest, TerminalDestinationSelectsRunAndFreshLanding) {
-  const GURL first =
-      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
-  const GURL second =
-      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
+  const GURL first = startup::VibeDevTerminalDestination(
+      "site", "run-2", "vibedev", "session-2");
+  const GURL second = startup::VibeDevTerminalDestination(
+      "site", "run-2", "vibedev", "session-2");
   constexpr std::string_view kLanding =
-      "project=site&task=run-2&terminal=vibedev&n=";
+      "project=site&task=run-2&terminal=vibedev&terminal_session=session-2&n=";
   EXPECT_TRUE(first.query().starts_with(kLanding));
   EXPECT_GT(first.query().size(), kLanding.size());
   EXPECT_TRUE(second.query().starts_with(kLanding));
@@ -110,8 +110,8 @@ TEST(VibeDevProjectTabsTest, TerminalDestinationSelectsRunAndFreshLanding) {
 }
 
 TEST(VibeDevProjectTabsTest, OtherLandingsClearPreviousTerminalRequest) {
-  const GURL terminal =
-      startup::VibeDevTerminalDestination("site", "run-2", "vibedev");
+  const GURL terminal = startup::VibeDevTerminalDestination(
+      "site", "run-2", "vibedev", "session-2");
   const GURL ordinary = startup::VibeDevStudioDestination(
       terminal, "run-3", /*show_preview=*/false);
   EXPECT_EQ("project=site&task=run-3", ordinary.query());
@@ -123,6 +123,15 @@ TEST(VibeDevProjectTabsTest, OtherLandingsClearPreviousTerminalRequest) {
       terminal, "run-3", /*show_preview=*/false, "change-2");
   EXPECT_TRUE(diff.query().starts_with("project=site&task=run-3&n="));
   EXPECT_TRUE(diff.query().ends_with("&diff=change-2"));
+}
+
+TEST(VibeDevProjectTabsTest, OtherLandingsClearAllTerminalSelectors) {
+  const GURL old(
+      "chrome-untrusted://magican-app/"
+      "vibe?project=site&task=run-2&terminal=vibedev"
+      "&terminal_session=session-2&%74erminal_session=session-3&n=old");
+  EXPECT_EQ("project=site&task=run-3",
+            startup::VibeDevStudioDestination(old, "run-3", false).query());
 }
 
 TEST(VibeDevProjectTabsTest, SelectorsAreBoundedIdentifiers) {

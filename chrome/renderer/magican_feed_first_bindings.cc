@@ -478,6 +478,18 @@ bool FeedFirstBindings::MakeObjects(v8::Local<v8::Context> context,
              .FromMaybe(false)) {
       return false;
     }
+#if BUILDFLAG(IS_MAC)
+    if (chrome::IsPackagedMagicanUiUrl(url)) {
+      auto welcome_completion = NativeFunction(
+          isolate, context,
+          base::BindRepeating(&FeedFirstBindings::ReadWelcomeCompletion, weak));
+      if (welcome_completion.IsEmpty() ||
+          !SetProperty(context, feed, "readWelcomeCompletion",
+                       welcome_completion)) {
+        return false;
+      }
+    }
+#endif
     if (!SetProperty(context, feed, "version", v8::Integer::New(isolate, 1)) ||
         !SetProperty(context, feed, "read", read) ||
         !SetProperty(context, feed, "allowsSaved", allows) ||
@@ -897,6 +909,22 @@ void FeedFirstBindings::ResolveBoolean(
                                       v8::Boolean::New(isolate, accepted));
 }
 
+void FeedFirstBindings::ReadWelcomeCompletion(gin::Arguments* arguments) {
+  auto resolver = StartPromise(arguments);
+  if (resolver.IsEmpty()) {
+    return;
+  }
+  if (!remote_.is_connected()) {
+    ResolveValue(resolver, v8::Null(arguments->isolate()));
+    return;
+  }
+  remote_->ReadWelcomeCompletion(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+      base::BindOnce(
+          &FeedFirstBindings::ResolveJson, weak_factory_.GetWeakPtr(),
+          v8::Global<v8::Promise::Resolver>(arguments->isolate(), resolver)),
+      std::string()));
+}
+
 void FeedFirstBindings::QueueRead(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
@@ -1061,15 +1089,14 @@ void FeedFirstBindings::QueueClaim(gin::Arguments* arguments) {
   remote_->QueueClaim(
       id, stage, authority, principal, workspace,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-          base::BindOnce(&FeedFirstBindings::QueueClaimDone,
+          base::BindOnce(&FeedFirstBindings::ResolveJson,
                          weak_factory_.GetWeakPtr(),
                          v8::Global<v8::Promise::Resolver>(isolate, resolver)),
           std::string()));
 }
 
-void FeedFirstBindings::QueueClaimDone(
-    v8::Global<v8::Promise::Resolver> resolver,
-    const std::string& claim_json) {
+void FeedFirstBindings::ResolveJson(v8::Global<v8::Promise::Resolver> resolver,
+                                    const std::string& json) {
   if (context_.IsEmpty() || !render_frame() || !render_frame()->GetWebFrame()) {
     return;
   }
@@ -1080,9 +1107,9 @@ void FeedFirstBindings::QueueClaimDone(
   v8::MicrotasksScope microtasks(context, v8::MicrotasksScope::kRunMicrotasks);
   v8::Context::Scope entered(context);
   v8::Local<v8::Value> value = v8::Null(isolate);
-  if (!claim_json.empty()) {
+  if (!json.empty()) {
     v8::Local<v8::Value> parsed;
-    if (v8::JSON::Parse(context, gin::StringToV8(isolate, claim_json))
+    if (v8::JSON::Parse(context, gin::StringToV8(isolate, json))
             .ToLocal(&parsed)) {
       value = parsed;
     }

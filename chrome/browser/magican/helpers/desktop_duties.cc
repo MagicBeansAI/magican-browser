@@ -638,6 +638,17 @@ void PublishNotchDutyQueue(scoped_refptr<DesktopDutyQueue> queue) {
   PublishSurfaceDutyQueue(std::move(queue), /*notch_only=*/true);
 }
 
+bool IsCurrentDrawSurfaceLease(std::string_view lease) {
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  return queue && queue->connected() &&
+         queue->SurfaceLease(/*assist=*/false) == lease;
+}
+
 bool QueueHelperAppearance(std::string name,
                            base::flat_map<std::string, std::string> tokens,
                            std::string motion) {
@@ -1413,6 +1424,30 @@ void DispatchDesktopAssistEvent(const Message& event, AssistRun run) {
                      std::move(publish_delta),
                      base::BindOnce(std::move(complete), queue, *presentation,
                                     *id, true)));
+}
+
+bool PushDrawOverlayCoachStep(base::DictValue coach_step) {
+#if BUILDFLAG(IS_MAC)
+  scoped_refptr<DesktopDutyQueue> queue;
+  {
+    auto& registration = GetRegistration();
+    base::AutoLock lock(registration.lock);
+    queue = registration.queue;
+  }
+  if (!queue) {
+    return false;
+  }
+  base::DictValue body;
+  body.Set("coach_step", std::move(coach_step));
+  base::DictValue params;
+  params.Set("lease", queue->SurfaceLease(/*assist=*/false));
+  params.Set("body", std::move(body));
+  return queue->Push({"desktop.coach_step", std::move(params),
+                      base::TimeTicks::Now() + base::Seconds(3),
+                      base::BindOnce([](DesktopRouteReply) {})});
+#else
+  return false;
+#endif
 }
 
 bool IsDesktopHelperRoute(std::string_view method, std::string_view path) {

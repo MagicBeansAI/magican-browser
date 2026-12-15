@@ -121,6 +121,7 @@ source_set("supervisor") {
     "shortcut_suspension.h",
     "supervisor.h",
     "supervisor_mac.mm",
+    "tutor_coach_action.h",
     "voice_broker.cc",
     "voice_broker.h",
     "voice_checkpoint.cc",

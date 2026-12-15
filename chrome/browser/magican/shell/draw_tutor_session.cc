@@ -540,6 +540,32 @@ void DrawTutorSession::ClearPageLessonStep(const LessonStepTarget& step) {
   }
 }
 
+DrawTutorResult DrawTutorSession::ShowMe() {
+  if (!lesson_step_ || lesson_step_->target_missing) {
+    return DrawTutorResult::kRefused;
+  }
+  ++lesson_step_->show_me_pulse;
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  }
+  NotifyLessonStep();
+  return DrawTutorResult::kOk;
+}
+
+DrawTutorResult DrawTutorSession::DismissOverlayLesson() {
+  if (!lesson_step_) {
+    return DrawTutorResult::kRefused;
+  }
+  SetWheelLoan(std::nullopt);
+  PushClearLessonShape(&pending_, *lesson_step_);
+  lesson_step_.reset();
+  NotifyLessonStep();
+  if (window_acquired_) {
+    acquisition_->Update(Presentation());
+  }
+  return DrawTutorResult::kOk;
+}
+
 DrawTutorResult DrawTutorSession::SelectExecution(std::string execution_id) {
   execution_id = Trimmed(execution_id);
   if (execution_id.empty() || !IsTracked(execution_id)) {

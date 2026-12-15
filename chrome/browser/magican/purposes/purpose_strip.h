@@ -7,12 +7,15 @@
 
 #include <stdint.h>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/sequence_checker.h"
+#include "base/time/time.h"
 #include "chrome/browser/magican/wheel/wheel_state.h"
 #include "components/saved_tab_groups/public/saved_tab_group.h"
 #include "url/gurl.h"
@@ -52,6 +55,11 @@ struct LooseFilingOffer {
   std::string reason;
 };
 
+// The clean committed HTTP(S) address sent as an Ask-across group reference
+// (AU1.shell.SC15): strips query and fragment, and refuses non-web schemes
+// or embedded credentials. Returns an empty GURL when not admissible.
+GURL CleanAskAcrossMemberUrl(const GURL& url);
+
 enum class PurposeChipKind {
   kThread,
   kTask,
@@ -77,6 +85,133 @@ struct PurposeGroup {
   bool current = false;
   std::vector<int32_t> session_ids;
 };
+
+// One group-wide Ask grant embedded in the overview snapshot (AU1.shell.SC15;
+// the web half consumes it in ui/unified-ui tabOverview model.ts). `ticket`
+// is native-minted, single use, and bound to the minting window, its profile
+// and the exact live membership; the web UI only echoes it back as
+// #ask-across:<ticket>. Only thread, task and lesson groups are askable.
+struct AskAcrossGrant {
+  tab_groups::TabGroupPurposeKind kind =
+      tab_groups::TabGroupPurposeKind::kLoose;
+  std::string purpose_id;
+  std::vector<int32_t> session_ids;
+  std::string ticket;
+};
+
+// The purpose kind a rail chip names, when the chip's group can be asked
+// across. Loose and Resting groups never grant Ask.
+std::optional<tab_groups::TabGroupPurposeKind> AskablePurposeKind(
+    PurposeChipKind kind);
+
+// One member of an askable group recorded at mint time: the tab's session id
+// and the navigation that committed the document it showed.
+struct AskAcrossMember {
+  int32_t session_id = 0;
+  int64_t navigation_id = 0;
+};
+
+// What a consumed ticket hands back: the group's identity and the recorded
+// membership the caller must revalidate against the live window.
+struct AskAcrossTicketEntry {
+  tab_groups::TabGroupPurposeKind kind =
+      tab_groups::TabGroupPurposeKind::kLoose;
+  std::string purpose_id;
+  std::vector<AskAcrossMember> members;
+  std::string ticket;
+};
+
+// SC15 consume revalidation, kept pure so it is unit-testable: true only
+// when the live strip still holds the recorded group — same askable kind,
+// same purpose id, and exactly the same set of member session ids. A
+// same-document purpose reassignment (the tab never navigates, so the
+// recorded navigation ids stay valid) and a member added or moved out since
+// minting both return false.
+bool AskAcrossMembershipCurrent(const AskAcrossTicketEntry& entry,
+                                base::span<const PurposeTab> current_tabs);
+
+// Live model-backed membership check for the Composer's Send-time fence
+// (AU1.shell.SC15), matching the rail's group identity rules.
+std::vector<PurposeTab> CollectPurposeTabs(TabStripModel& model);
+bool AskAcrossMembershipCurrentInModel(const AskAcrossTicketEntry& entry,
+                                       TabStripModel& model);
+
+// One-time tickets for the group-wide Ask, mirroring BindTicketStore's
+// discipline (swap-X3-C2-bindticket-r1). The rail overview mints one ticket
+// per askable group at every snapshot publication (review r2 follow-up:
+// the action is live again, and it opens the Composer floor with the exact
+// admitted group attached). A ticket is 128 random bits as 32 lowercase hex
+// characters, single use, valid for kLifetime, and bound to one window, one
+// profile and the exact recorded membership: Consume hands the entry back
+// only once, after which it cannot be retried whatever the revalidation
+// outcome. Never logged. UI thread.
+class AskAcrossTicketStore {
+ public:
+  static constexpr base::TimeDelta kLifetime = base::Minutes(10);
+  // At most this many unexpired tickets are outstanding. A ticket already
+  // handed out is never evicted for a new one: Mint refuses instead.
+  static constexpr size_t kMaxOutstanding = 32;
+  static constexpr size_t kTicketLength = 32;
+  // At most this many members one ticket may record; a larger group mints
+  // no ticket, so the action stays hidden for it.
+  static constexpr size_t kMaxMembers = 16;
+
+  AskAcrossTicketStore();
+  AskAcrossTicketStore(const AskAcrossTicketStore&) = delete;
+  AskAcrossTicketStore& operator=(const AskAcrossTicketStore&) = delete;
+  ~AskAcrossTicketStore();
+
+  // A new ticket for `members` in the window identified by `window_key` (the
+  // BrowserWindowInterface's address; compared, never dereferenced) and the
+  // profile identified by `profile_key`. Empty when kMaxOutstanding
+  // unexpired tickets are outstanding, when `members` is empty, or when it
+  // holds more than kMaxMembers entries.
+  std::string Mint(const void* window_key,
+                   const void* profile_key,
+                   tab_groups::TabGroupPurposeKind kind,
+                   std::string purpose_id,
+                   std::vector<AskAcrossMember> members,
+                   base::TimeTicks now);
+
+  // True at most once per ticket: it was minted for `window_key` and
+  // `profile_key`, is unused and unexpired. A presented ticket that matches a
+  // stored one is removed whatever the outcome, so it cannot be retried; on
+  // success `entry` receives the recorded group and membership.
+  bool Consume(std::string_view ticket,
+               const void* window_key,
+               const void* profile_key,
+               base::TimeTicks now,
+               AskAcrossTicketEntry& entry);
+
+  // Drops every ticket minted for `window_key`. Publish calls this before
+  // minting fresh grants, so a republished snapshot cannot be asked across
+  // with a stale membership.
+  void RevokeWindow(const void* window_key);
+
+  size_t outstanding_for_testing() const { return entries_.size(); }
+
+ private:
+  struct Entry {
+    std::string ticket;
+    uintptr_t window_key;
+    uintptr_t profile_key;
+    tab_groups::TabGroupPurposeKind kind;
+    std::string purpose_id;
+    std::vector<AskAcrossMember> members;
+    base::TimeTicks minted;
+  };
+
+  void Purge(base::TimeTicks now);
+  // Index of the stored entry equal to `ticket` (constant-time compare per
+  // entry), or entries_.size().
+  size_t Find(std::string_view ticket) const;
+
+  std::vector<Entry> entries_;
+  SEQUENCE_CHECKER(sequence_checker_);
+};
+
+// The browser's one store. UI thread.
+AskAcrossTicketStore& GetAskAcrossTicketStore();
 
 struct PurposeStripLayout {
   tab_groups::TabGroupPurposeKind expanded =
@@ -121,6 +256,8 @@ enum class OverviewRequestKind {
   kLeaveLoose,
   kRest,
   kFocus,
+  // #ask-across:<ticket>: the group-wide Ask grant echoed from the snapshot.
+  kAskAcross,
   kClose,
   kIgnore,
 };
@@ -128,13 +265,21 @@ enum class OverviewRequestKind {
 struct OverviewRequest {
   OverviewRequestKind kind = OverviewRequestKind::kIgnore;
   int32_t session_id = 0;
+  // kAskAcross only: the grant ticket echoed from the snapshot.
+  std::string ticket;
 };
 
 // `chrome-untrusted://magican-app/tab-overview#snapshot=` plus the tab list.
 // `expanded` in that JSON is the active tab's purpose id, not the kind.
-// Opening this URL is `kOpen` and does not confirm Loose.
-GURL OverviewDocumentUrl(base::span<const PurposeTab> tabs,
-                         const LooseFilingOffer& filing);
+// Opening this URL is `kOpen` and does not confirm Loose. `grants` carries
+// the snapshot's askAcross entries, one per askable group minted with its
+// exact live membership (groups above AskAcrossTicketStore::kMaxMembers
+// publish none); empty on hosts and platforms that do not stage the
+// group-wide Ask, which keeps the action hidden there.
+GURL OverviewDocumentUrl(
+    base::span<const PurposeTab> tabs,
+    const LooseFilingOffer& filing,
+    base::span<const AskAcrossGrant> grants = {});
 
 // The native sheet owns its WebContents independently of the tab strip.
 void RegisterOverviewHost(content::WebContents& contents,

@@ -113,7 +113,15 @@ class MagicanPageMarksView : public views::View,
                              public content::WebContentsObserver {
  public:
   MagicanPageMarksView(ContentsWebView& page, const PrefService* prefs)
-      : page_(page), prefs_(prefs), glide_(this), handoff_(this) {
+      : page_(page),
+        prefs_(prefs),
+        glide_(this),
+        handoff_(this)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+        ,
+        coach_pulse_(this)
+#endif
+  {
     SetCanProcessEventsWithinSubtree(false);
     GetViewAccessibility().SetIsIgnored(true);
     SetPaintToLayer();
@@ -125,8 +133,6 @@ class MagicanPageMarksView : public views::View,
     coach_marks_ = magican::shell::ObserveTutorCoachMarks(base::BindRepeating(
         &MagicanPageMarksView::OnTutorCoachMark, base::Unretained(this)));
 #endif
-    peer_pointers_ = magican::ObservePeerPagePointers(base::BindRepeating(
-        &MagicanPageMarksView::OnPeerPointer, base::Unretained(this)));
     attach_ = page_->AddWebContentsAttachedCallback(base::BindRepeating(
         [](MagicanPageMarksView* view, views::WebView*) { view->BindWheel(); },
         base::Unretained(this)));
@@ -137,7 +143,6 @@ class MagicanPageMarksView : public views::View,
 #endif
           view->wheel_watch_.reset();
           view->Observe(nullptr);
-          view->ClearPeerPointer();
           view->wheel_initialized_ = false;
           view->wheel_driver_.reset();
           view->RefreshHumanMonitor();
@@ -153,7 +158,6 @@ class MagicanPageMarksView : public views::View,
  private:
   void BindWheel() {
     wheel_watch_.reset();
-    ClearPeerPointer();
     wheel_initialized_ = false;
     wheel_driver_.reset();
     RefreshHumanMonitor();
@@ -175,12 +179,6 @@ class MagicanPageMarksView : public views::View,
       RefreshHumanMonitor();
       SchedulePaint();
       return;
-    }
-    if (peer_pointer_ &&
-        (snapshot.driver != magican::wheel::WheelDriver::kPeer ||
-         peer_pointer_->wheel_revision != snapshot.revision ||
-         peer_pointer_->peer_name != snapshot.peer_name)) {
-      ClearPeerPointer();
     }
     if (wheel_driver_ == snapshot.driver) return;
     const auto previous = wheel_driver_;
@@ -204,9 +202,7 @@ class MagicanPageMarksView : public views::View,
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
     auto* contents = page_->web_contents();
-    // Each arriving driver uses the same beat at their admitted pointer.
-    // Clearing the peer sample above retires its position without dropping
-    // the outgoing hue from the new driver's wipe.
+    // Local pointer marks use the shared Wheel handoff beat.
     if (!previous || !snapshot.driver || !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE) {
       return;
@@ -231,87 +227,6 @@ class MagicanPageMarksView : public views::View,
       RefreshHumanMonitor();
       SchedulePaint();
     }
-  }
-
-  void OnPeerPointer(content::WebContents* source,
-                     const magican::PeerPagePointer& pointer) {
-    if (source != page_->web_contents() || !IsDrawn()) {
-      return;
-    }
-    peer_pointer_ = pointer;
-    peer_hide_.Start(FROM_HERE, base::Milliseconds(600), this,
-                     &MagicanPageMarksView::ClearPeerPointer);
-    SchedulePaint();
-  }
-
-  void ClearPeerPointer() {
-    peer_hide_.Stop();
-    peer_pointer_.reset();
-    SchedulePaint();
-  }
-
-  void PaintPeerPointer(gfx::Canvas* canvas, const ui::ColorProvider& colors) {
-    auto* contents = page_->web_contents();
-    if (!peer_pointer_ || !contents || !GetWidget() || !GetWidget()->IsActive() ||
-        contents->GetVisibility() != content::Visibility::VISIBLE) {
-      return;
-    }
-    auto* frame = peer_pointer_->document.AsRenderFrameHostIfValid();
-    auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-    if (!tab || !frame || frame != contents->GetPrimaryMainFrame() ||
-        !frame->IsActive() || frame->GetNavigationId() != peer_pointer_->navigation_id) {
-      return;
-    }
-    const auto snapshot =
-        magican::wheel::ReadWheelState(tab->GetHandle().raw_value());
-    if (snapshot.driver != magican::wheel::WheelDriver::kPeer ||
-        snapshot.revision != peer_pointer_->wheel_revision ||
-        snapshot.peer_name != peer_pointer_->peer_name) {
-      return;
-    }
-    const auto fraction = peer_pointer_->viewport_fraction;
-    const gfx::PointF point(fraction.x() * width(), fraction.y() * height());
-    const SkColor color = colors.GetColor(
-        magican::wheel::DriverHueColorId(magican::wheel::WheelDriver::kPeer));
-    // Use only the peer name admitted by the exact Wheel revision above; an
-    // unnamed peer keeps the localized label instead of exposing a device or
-    // lane key as identity.
-    const std::u16string label =
-        snapshot.peer_name.empty()
-            ? l10n_util::GetStringUTF16(IDS_MAGICAN_WHEEL_PEER)
-            : base::UTF8ToUTF16(snapshot.peer_name);
-    const gfx::FontList font;
-    const gfx::Point badge_origin = gfx::ToRoundedPoint(point);
-    gfx::Rect badge(badge_origin.x() + 14, badge_origin.y() + 17,
-                    gfx::Canvas::GetStringWidth(label, font) + 12,
-                    font.GetHeight() + 6);
-    badge.AdjustToFit(GetLocalBounds());
-    // A peer point is painted only after the exact document and Wheel checks
-    // above. Reveal that real point on the shared handoff beat, without
-    // pretending that the previous driver occupied the peer's position.
-    const float progress = handoff_.is_animating() && outgoing_driver_
-        ? static_cast<float>(magican::motion::EaseSettle(handoff_.GetCurrentValue()))
-        : 1.f;
-    const float left = std::min(point.x() - 13.f, static_cast<float>(badge.x()));
-    const float top = std::min(point.y() - 13.f, static_cast<float>(badge.y()));
-    const float right = std::max(point.x() + 13.f, static_cast<float>(badge.right()));
-    const float bottom = std::max(point.y() + 13.f, static_cast<float>(badge.bottom()));
-    const float span = (right - left) * progress;
-    gfx::ScopedCanvas clip(canvas);
-    canvas->ClipRect(gfx::RectF(base::i18n::IsRTL() ? right - span : left,
-                                top, span, bottom - top));
-    cc::PaintFlags paint;
-    paint.setAntiAlias(true);
-    paint.setColor(color);
-    paint.setStyle(cc::PaintFlags::kStroke_Style);
-    paint.setStrokeWidth(3.f);
-    canvas->DrawCircle(point, 11.f, paint);
-    paint.setStyle(cc::PaintFlags::kFill_Style);
-    canvas->DrawRoundRect(badge, 6, paint);
-    badge.Inset(gfx::Insets::VH(0, 6));
-    canvas->DrawStringRectWithFlags(
-        label, font, color_utils::GetColorWithMaxContrast(color), badge,
-        gfx::Canvas::TEXT_ALIGN_CENTER);
   }
 
   void OnMark(content::WebContents* source,
@@ -431,7 +346,6 @@ class MagicanPageMarksView : public views::View,
     if (visibility != content::Visibility::VISIBLE) {
       StopHandoff();
       human_monitor_.reset();
-      ClearPeerPointer();
     } else {
       RefreshHumanMonitor();
     }
@@ -440,7 +354,6 @@ class MagicanPageMarksView : public views::View,
 
   void WebContentsDestroyed() override {
     StopHandoff();
-    ClearPeerPointer();
     human_monitor_.reset();
     SchedulePaint();
   }
@@ -615,7 +528,6 @@ class MagicanPageMarksView : public views::View,
     if (!colors) return;
     PaintYieldingAgent(canvas, *colors);
     PaintHumanHandoff(canvas, *colors);
-    PaintPeerPointer(canvas, *colors);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
     PaintTutorCoach(canvas, *colors);
 #endif
@@ -690,10 +602,28 @@ class MagicanPageMarksView : public views::View,
       return;
     }
     coach_.reset();
+    coach_pulse_.Stop();
     if (mark && IsDrawn() &&
         wheel_driver_ != magican::wheel::WheelDriver::kMagican) {
       coach_ = *mark;
       coach_zoom_ = content::HostZoomMap::GetZoomLevel(source);
+      if (mark->step.show_me_pulse > 0 &&
+          (mark->step.lesson_id != last_pulse_lesson_ ||
+           mark->step.step_id != last_pulse_step_ ||
+           mark->step.presentation_generation != last_pulse_generation_ ||
+           mark->step.show_me_pulse != last_show_me_pulse_)) {
+        last_pulse_lesson_ = mark->step.lesson_id;
+        last_pulse_step_ = mark->step.step_id;
+        last_pulse_generation_ = mark->step.presentation_generation;
+        last_show_me_pulse_ = mark->step.show_me_pulse;
+        const auto level = magican::motion::MotionLevelFor(prefs_);
+        const base::TimeDelta duration =
+            magican::motion::DurationFor(level, base::Milliseconds(600));
+        if (!duration.is_zero()) {
+          coach_pulse_.SetDuration(duration);
+          coach_pulse_.Start();
+        }
+      }
     }
     SchedulePaint();
   }
@@ -758,6 +688,21 @@ class MagicanPageMarksView : public views::View,
           .close();
       paint.setStyle(cc::PaintFlags::kFill_Style);
       canvas->DrawPath(pointer.detach(), paint);
+      if (coach_pulse_.is_animating()) {
+        // Show me pulses once at the target and never clicks or lends the
+        // wheel (AU1.language.DL40).
+        const float t = static_cast<float>(coach_pulse_.GetCurrentValue());
+        const float radius = 6.0f + 22.0f * t;
+        cc::PaintFlags ring;
+        ring.setAntiAlias(true);
+        ring.setStyle(cc::PaintFlags::kStroke_Style);
+        ring.setStrokeWidth(2.5f);
+        ring.setColor(SkColorSetARGB(static_cast<U8CPU>((1.0f - t) * 220),
+                                     SkColorGetR(accent),
+                                     SkColorGetG(accent),
+                                     SkColorGetB(accent)));
+        canvas->DrawCircle(tip, radius, ring);
+      }
     }
 
     constexpr int padding = 12;
@@ -845,6 +790,11 @@ class MagicanPageMarksView : public views::View,
 
   std::optional<magican::shell::TutorCoachMark> coach_;
   double coach_zoom_ = 0;
+  gfx::LinearAnimation coach_pulse_;
+  uint64_t last_show_me_pulse_ = 0;
+  uint64_t last_pulse_generation_ = 0;
+  std::string last_pulse_lesson_;
+  std::string last_pulse_step_;
   base::CallbackListSubscription coach_marks_;
 #endif
 
@@ -870,9 +820,6 @@ class MagicanPageMarksView : public views::View,
   std::unique_ptr<magican::wheel::WheelStateObservation> wheel_watch_;
   base::OneShotTimer hide_;
   base::CallbackListSubscription marks_;
-  base::CallbackListSubscription peer_pointers_;
-  base::OneShotTimer peer_hide_;
-  std::optional<magican::PeerPagePointer> peer_pointer_;
   base::CallbackListSubscription attach_;
   base::CallbackListSubscription detach_;
 };

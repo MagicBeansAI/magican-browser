@@ -438,6 +438,7 @@ std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
   EdgeSyncPipeAccess access;
   access.lease = configuration_->pipe_lease;
   access.engine_origin = configuration_->origin;
+  access.workspace = profile_->workspace;
   access.device_id = profile_->device_id;
   access.bearer = profile_->bearer;
   return access;

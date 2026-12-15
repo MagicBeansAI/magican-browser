@@ -116,6 +116,9 @@ constexpr char kCreateBridge[] = R"js(
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
         workspaceMenuForgetMac: request => invoke('workspaceMenuForgetMac', request),
         workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
+        workspaceMenuHandoffDesktops: () => invoke('workspaceMenuHandoffDesktops', {}),
+        workspaceMenuSendHandoff: request => invoke('workspaceMenuSendHandoff', request),
+        workspaceMenuHandoffInviteState: request => invoke('workspaceMenuHandoffInviteState', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
@@ -205,6 +208,30 @@ constexpr char kCreateBridge[] = R"js(
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        if (!linuxPackage) {
+          host.workspaceShellUpdates = cursor =>
+            invoke('workspaceShellUpdates', cursor ? {cursor} : {});
+          host.workspaceShellClose = () => invoke('workspaceShellClose', {});
+        }
+        host.workspacePickTurnAttachment = (sessionId, turnId) =>
+          invoke('workspacePickTurnAttachment', {sessionId, turnId});
+        host.workspaceQueueTurn = request =>
+          invoke('workspaceQueueTurn', request);
+        if (!linuxPackage) {
+          host.workspaceStopFeedRun = (taskId, executionId) =>
+            invoke('workspaceStopFeedRun', {taskId, executionId}).then(reply => reply.ok === true);
+          host.workspaceKeepFeedResult = (taskId, executionId) =>
+            invoke('workspaceKeepFeedResult', {taskId, executionId}).then(reply => reply.ok === true);
+          host.workspacePairedProductAvailable = () =>
+            invoke('workspacePairedProductAvailable', {}).then(reply => reply.ok === true);
+          host.workspacePairedProductOpen = () =>
+            invoke('workspacePairedProductOpen', {}).then(reply => reply.ok === true);
+          host.workspacePairedProductStatus = () => invoke('workspacePairedProductStatus', {});
+          host.workspacePairedProductRead = (operation, input) =>
+            invoke('workspacePairedProductRead', {operation, input});
+          host.workspacePairedProductEvents = (selector, after) =>
+            invoke('workspacePairedProductEvents', after === undefined ? {selector} : {selector, after});
+        }
         host.sync = Object.freeze({
           async currentSet() {
             const reply = await invoke('workspaceSyncCurrentSet', {});
@@ -230,6 +257,7 @@ constexpr char kCreateBridge[] = R"js(
           },
           openStoreItem: (set, id) => invoke('workspaceSyncOpenStoreItem', {set, id}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
+          openSet: set => invoke('workspaceSyncOpenSet', {set}),
           resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
         host.confirmWorkspaceSpend = confirmWorkspaceSpend;
