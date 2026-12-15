@@ -41,6 +41,10 @@
 // on; the resting icon then stays.
 - (void)noteAttentionBounce;
 
+// Starts one launch-only Dock tile cycle. It is idempotent for the lifetime
+// of this DockIcon instance and is skipped when reduced motion is enabled.
+- (void)noteLaunchBounce;
+
 // Stops the inner motion as soon as the waiting state clears.
 - (void)cancelAttentionBounce;
 
