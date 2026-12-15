@@ -50,6 +50,16 @@ bool HasSubmissionId(const WheelStripInput& input) {
          !input.submission_request_id->empty();
 }
 
+void SetOpenRunsAction(const WheelStripInput& input,
+                       WheelStripDecision& decision) {
+  decision.action = WheelStripAction::kOpenRuns;
+  decision.disabled_reason = InactiveReason(input);
+  if (decision.disabled_reason.empty() && !input.control_connected) {
+    decision.disabled_reason = kDisconnected;
+  }
+  decision.action_enabled = decision.disabled_reason.empty();
+}
+
 }  // namespace
 
 WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
@@ -94,6 +104,13 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
       break;
     case WheelDriver::kYou:
       decision.message = kYouMessage;
+      if (input.sign_in_handoff) {
+        decision.detail = "Sign in here, then confirm in Attention.";
+        if (input.runs_item_available) {
+          SetOpenRunsAction(input, decision);
+        }
+        break;
+      }
       decision.detail = kYouDetail;
       if (input.user_hold) {
         decision.action = WheelStripAction::kHandBack;
@@ -122,13 +139,8 @@ WheelStripDecision DecideWheelStrip(const WheelStripInput& input) {
         decision.detail = kSignInDetail;
       }
       if (input.runs_item_available) {
-        decision.action = WheelStripAction::kOpenRuns;
         decision.detail = kNobodyIsDriving;
-        decision.disabled_reason = InactiveReason(input);
-        if (decision.disabled_reason.empty() && !input.control_connected) {
-          decision.disabled_reason = kDisconnected;
-        }
-        decision.action_enabled = decision.disabled_reason.empty();
+        SetOpenRunsAction(input, decision);
       } else if (!input.sign_in_handoff) {
         decision.action = WheelStripAction::kTakeOver;
         decision.disabled_reason = kWaiting;

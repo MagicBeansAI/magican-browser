@@ -1486,8 +1486,11 @@ std::optional<GURL> LaunchCircleWheel(
   auto* ticket = result ? result->FindString("ticket") : nullptr;
   const auto* viewer_path =
       result ? result->FindString("viewer_path") : nullptr;
-  if (!ticket || !viewer_path || *viewer_path != kViewer ||
-      ticket->size() != 68 || !ticket->starts_with("bsi_") ||
+  // This is the HTTP viewer. A response selecting a transport must go to
+  // its native consumer and may never become an HTTP viewer navigation.
+  if (!ticket || result->contains("transport") || !viewer_path ||
+      *viewer_path != kViewer || ticket->size() != 68 ||
+      !ticket->starts_with("bsi_") ||
       !std::ranges::all_of(std::string_view(*ticket).substr(4), [](char c) {
         return base::IsAsciiDigit(c) || (c >= 'a' && c <= 'f');
       })) {

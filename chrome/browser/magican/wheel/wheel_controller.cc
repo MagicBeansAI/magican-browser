@@ -67,6 +67,7 @@ void WheelController::Run::RetireExecution() {
   handoff_tab.reset();
   paused = false;
   terminal = false;
+  peer_name.clear();
   peer_grant.reset();
   released_peer_grant.reset();
   peer_takeover.reset();
@@ -235,23 +236,31 @@ bool WheelController::CanRequestPeerTakeover(
   const std::string lane_id(lane);
   const auto found = runs_.find(lane_id);
   const auto entry = tabs_.find(tab);
-  if (send_peer_grant_release_.is_null() || found == runs_.end() ||
-      entry == tabs_.end() || !entry->second->available ||
-      !registry_->RunIsOpen(lane_id) || !registry_->IsOwned(lane_id, tab) ||
+  if (found == runs_.end() || entry == tabs_.end() ||
+      !entry->second->available || !registry_->RunIsOpen(lane_id) ||
+      !registry_->IsOwned(lane_id, tab) ||
       found->second.execution_id != execution_id || found->second.terminal ||
       entry->second->snapshot.driver != WheelDriver::kPeer ||
-      !found->second.peer_grant ||
-      found->second.peer_grant->lane != lane ||
+      !found->second.peer_grant || found->second.peer_grant->lane != lane ||
       found->second.peer_grant->tab_id != tab ||
       found->second.peer_grant->execution_id != execution_id) {
     return false;
   }
-  if (!found->second.peer_takeover) {
+  return CanRequestPeerTakeoverForEntry(tab, found->second, *entry->second);
+}
+
+bool WheelController::CanRequestPeerTakeoverForEntry(TabKey tab,
+                                                     const Run& run,
+                                                     const Entry& entry) const {
+  if (send_peer_grant_release_.is_null() || !run.peer_grant) {
+    return false;
+  }
+  if (!run.peer_takeover) {
     return true;
   }
-  const Run::PeerTakeover& request = *found->second.peer_takeover;
-  return request.tab == tab && request.grant == *found->second.peer_grant &&
-         request.document_generation == entry->second->document_generation &&
+  const Run::PeerTakeover& request = *run.peer_takeover;
+  return request.tab == tab && request.grant == *run.peer_grant &&
+         request.document_generation == entry.document_generation &&
          request.document.IsValid() &&
          request.retry_count < kMaxPeerTakeoverRetries &&
          (request.state == PeerTakeoverState::kRefused ||
@@ -885,45 +894,49 @@ void WheelController::RefreshTab(TabKey tab, bool invalidate_revision) {
         epoch = run->second.epoch;
       }
       if (run != runs_.end() && !run->second.terminal) {
-        resume_pending = run->second.resume.has_value();
-        if (run->second.peer_takeover) {
-          peer_takeover_state = run->second.peer_takeover->state;
-        }
+        const Run& state = run->second;
+        resume_pending = state.resume.has_value();
         const bool holds_this_run =
             entry->user_hold && entry->run_epoch == epoch;
-        if (run->second.needs_user || run->second.handoff_tab == tab) {
+        const auto matches_tab = [&](const automation::PeerGrant& grant) {
+          return grant.tab_id == tab && grant.lane == *lane &&
+                 state.execution_id == grant.execution_id;
+        };
+        const bool current_peer =
+            state.peer_grant && matches_tab(*state.peer_grant);
+        const bool released_peer =
+            holds_this_run && state.handoff && state.released_peer_grant &&
+            (!state.handoff_tab || state.handoff_tab == tab) &&
+            matches_tab(*state.released_peer_grant);
+        if (current_peer) {
+          // During a sign-in handoff, this exact peer owns the original tab.
+          // Attention still owns the pending sign-in request.
+          driver = WheelDriver::kPeer;
+          peer_name = state.peer_name;
+          if (state.peer_takeover && state.peer_takeover->tab == tab) {
+            peer_takeover_state = state.peer_takeover->state;
+          }
+          peer_release_available =
+              CanRequestPeerTakeoverForEntry(tab, state, *entry);
+        } else if (released_peer) {
+          driver = WheelDriver::kYou;
+        } else if (state.needs_user || state.handoff_tab == tab) {
           driver = WheelDriver::kNeedsYou;
         } else if (registry_->GetControl(tab) == Control::kUser ||
-                   holds_this_run || run->second.paused ||
-                   (run->second.handoff && !run->second.handoff_tab)) {
+                   holds_this_run || state.paused ||
+                   (state.handoff && !state.handoff_tab)) {
           driver = WheelDriver::kYou;
-        } else if (!run->second.peer_name.empty()) {
-          // One authority per tab: another device or person holds the wheel
-          // while this engine does not. Taking over still wins above it, and
-          // a run waiting on the owner still shows Needs you first.
+        } else if (!state.peer_grant && !state.peer_name.empty()) {
+          // A legacy peer label has no exact takeover authority.
           driver = WheelDriver::kPeer;
-          peer_name = run->second.peer_name;
+          peer_name = state.peer_name;
         } else {
           driver = WheelDriver::kMagican;
-          tutor = lesson_scope_ && lesson_scope_->tab == tab &&
-                  lesson_scope_->execution_id == run->second.execution_id &&
-                  lesson_scope_->document_generation ==
-                      entry->document_generation;
+          tutor =
+              lesson_scope_ && lesson_scope_->tab == tab &&
+              lesson_scope_->execution_id == state.execution_id &&
+              lesson_scope_->document_generation == entry->document_generation;
         }
-      }
-      if (driver == WheelDriver::kPeer && run != runs_.end() &&
-          run->second.peer_grant &&
-          run->second.peer_grant->execution_id ==
-              run->second.execution_id.value_or(std::string())) {
-        peer_release_available =
-            !run->second.peer_takeover ||
-            (run->second.peer_takeover->retry_count <
-                 kMaxPeerTakeoverRetries &&
-             (run->second.peer_takeover->state ==
-                  PeerTakeoverState::kRefused ||
-              run->second.peer_takeover->state == PeerTakeoverState::kUncertain ||
-              run->second.peer_takeover->state ==
-                  PeerTakeoverState::kDisconnected));
       }
     }
   }
