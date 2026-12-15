@@ -1098,7 +1098,9 @@ void EmTabHelper::SendAmbient(MomentKind kind,
   auto* contents = web_contents();
   const GURL& committed_url =
       contents->GetPrimaryMainFrame()->GetLastCommittedURL();
-  if (!ended_player || !caption_document_verified_ || pending_video_caption_ ||
+  // Ambient text is Mac-only. The terminal timestamp still works on Linux.
+  if (!BUILDFLAG(IS_MAC) || !ended_player || !caption_document_verified_ ||
+      pending_video_caption_ ||
       !committed_url.SchemeIs("https") || committed_url.has_query() ||
       committed_url.has_username() || committed_url.has_password() ||
       contents->IsLoading() || contents->GetController().GetPendingEntry()) {
