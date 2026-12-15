@@ -68,13 +68,12 @@ class LinuxWorkspaceWindowSession {
       std::string_view execution,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
-  // Only fixed Tape page/frame reads and Keep writes emitted by the native
-  // Tape broker. The expected key names the Workspace child that saw the run.
+  // Only fixed Tape page/frame reads emitted by the native Tape broker.
+  // The expected key names the Workspace child that saw the run.
   static bool StartTapeBrokerRequest(
       const BrowserWindowInterface& window,
       base::UnguessableToken expected_key,
       std::string path,
-      std::string body,
       scoped_refptr<CustodyLiveness> source,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 

@@ -112,36 +112,5 @@ TEST(LinuxWorkspaceTapeTest, FrameRequiresPngContentTypeAndSignature) {
   EXPECT_TRUE(LinuxWorkspaceTape::Frame(frame).empty());
 }
 
-TEST(LinuxWorkspaceTapeTest, KeepNeedsTheCurrentFinishedRunAndExactReceipt) {
-  LinuxWorkspaceTape tape("task_one", "run_one");
-  constexpr char request[] =
-      R"({"task_id":"task_one","title":" Saved ","kind":"exact","request_id":"f81d4fae-7dec-4c37-a765-fca10396ad19"})";
-  EXPECT_FALSE(tape.PrepareKeep(request));
-  auto panel = base::JSONReader::ReadDict(
-      R"({"debug":{"selected_execution":{"execution_id":"run_one","status":"completed"}},
-          "tape_keep":{"exact_available":true}})",
-      base::JSON_PARSE_RFC);
-  ASSERT_TRUE(panel);
-  tape.Snapshot(*panel, base::ListValue());
-  const auto keep = tape.PrepareKeep(request);
-  ASSERT_TRUE(keep);
-  EXPECT_EQ(keep->path,
-            "/api/magician/v3/executions/run_one/tape/keep-as-routine");
-  EXPECT_TRUE(keep->exact);
-  EXPECT_TRUE(keep->body.contains("f81d4fae-7dec-4c37-a765-fca10396ad19"));
-  EXPECT_FALSE(tape.PrepareKeep(
-      R"({"task_id":"another_task","title":"Saved","kind":"way","request_id":"f81d4fae-7dec-4c37-a765-fca10396ad19"})"));
-
-  InboundHttp reply{.status = 201,
-                    .body = R"({"kind":"recipe","id":"recipe_one","revision":1,
-                                "source_execution_id":"run_one","app_source":{"private":"secret"}})"};
-  const auto accepted = LinuxWorkspaceTape::KeepReply(reply, "run_one", true);
-  EXPECT_TRUE(accepted.contains("recipe_one"));
-  EXPECT_FALSE(accepted.contains("secret"));
-  EXPECT_TRUE(
-      LinuxWorkspaceTape::KeepReply(reply, "another_run", true).empty());
-  EXPECT_TRUE(LinuxWorkspaceTape::KeepReply(reply, "run_one", false).empty());
-}
-
 }  // namespace
 }  // namespace magican::startup

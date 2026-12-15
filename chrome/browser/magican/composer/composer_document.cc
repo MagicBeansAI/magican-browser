@@ -902,12 +902,6 @@ class ComposerDocument final
       const std::string& observation_id,
       const std::string& frame_execution_id,
       ReadLinuxWorkspaceTapeFrameCallback reply) override;
-  void ActLinuxWorkspaceTapeEnding(
-      const std::string& tab_revision,
-      const std::string& execution_id,
-      const std::string& action,
-      const std::string& body_json,
-      ActLinuxWorkspaceTapeEndingCallback reply) override;
   void ResetTapeRun();
   std::string CurrentTapeExecution(const std::string& tab_revision,
                                    bool use_linux_workspace = false);
@@ -1514,13 +1508,11 @@ class ComposerDocument final
                                     std::string_view execution);
   void RunLinuxTapeRequest(LinuxTapeSource& source,
                            std::string path,
-                           std::string body,
                            LinuxTapeProjection project,
                            LinuxTapeReply reply);
 
   std::unique_ptr<LinuxTapeSource> linux_tape_;
   bool linux_tape_read_pending_ = false;
-  bool linux_tape_keep_pending_ = false;
   size_t linux_tape_requests_pending_ = 0;
 #endif
   bool observing_tape_runs_ = false;
@@ -3558,32 +3550,23 @@ ComposerDocument::LinuxTapeSource* ComposerDocument::CurrentLinuxTape(
 
 void ComposerDocument::RunLinuxTapeRequest(LinuxTapeSource& source,
                                            std::string path,
-                                           std::string body,
                                            LinuxTapeProjection project,
                                            LinuxTapeReply reply) {
-  const bool keep = !body.empty();
-  if (path.empty() || linux_tape_requests_pending_ >= 4 ||
-      (keep && linux_tape_keep_pending_)) {
+  if (path.empty() || linux_tape_requests_pending_ >= 4) {
     std::move(reply).Run(std::string());
     return;
   }
   ++linux_tape_requests_pending_;
-  if (keep) {
-    linux_tape_keep_pending_ = true;
-  }
   auto finish = base::BindOnce(
       [](base::WeakPtr<ComposerDocument> self,
          scoped_refptr<startup::CustodyLiveness> lease, std::string revision,
-         std::string execution, bool keep, LinuxTapeProjection project,
+         std::string execution, LinuxTapeProjection project,
          LinuxTapeReply reply,
          std::optional<credential::InboundHttp> response) {
         if (!self) {
           return;
         }
         --self->linux_tape_requests_pending_;
-        if (keep) {
-          self->linux_tape_keep_pending_ = false;
-        }
         auto* current = self->CurrentLinuxTape(revision, execution);
         std::move(reply).Run(
             response && current && current->live == lease
@@ -3591,12 +3574,12 @@ void ComposerDocument::RunLinuxTapeRequest(LinuxTapeSource& source,
                 : std::string());
       },
       weak_factory_.GetWeakPtr(), source.live, source.revision,
-      source.tape.execution(), keep, std::move(project), std::move(reply));
+      source.tape.execution(), std::move(project), std::move(reply));
   auto [complete, refused] = base::SplitOnceCallback(std::move(finish));
   if (!source.window ||
       !startup::LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
-          *source.window, source.key, std::move(path), std::move(body),
-          source.live, std::move(complete))) {
+          *source.window, source.key, std::move(path), source.live,
+          std::move(complete))) {
     std::move(refused).Run(std::nullopt);
   }
 }
@@ -3610,7 +3593,7 @@ void ComposerDocument::ReadLinuxWorkspaceTapePage(
 #if BUILDFLAG(IS_LINUX)
   if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
     RunLinuxTapeRequest(
-        *source, source->tape.PagePath(before_cursor_json), {},
+        *source, source->tape.PagePath(before_cursor_json),
         base::BindOnce([](startup::LinuxWorkspaceTape& tape,
                           const credential::InboundHttp& response) {
           return tape.Page(response);
@@ -3631,7 +3614,7 @@ void ComposerDocument::ReadLinuxWorkspaceTapeFrame(
 #if BUILDFLAG(IS_LINUX)
   if (auto* source = CurrentLinuxTape(tab_revision, execution_id)) {
     RunLinuxTapeRequest(
-        *source, source->tape.FramePath(observation_id, frame_execution_id), {},
+        *source, source->tape.FramePath(observation_id, frame_execution_id),
         base::BindOnce(
             [](std::string observation, std::string frame_execution,
                startup::LinuxWorkspaceTape& tape,
@@ -3649,38 +3632,6 @@ void ComposerDocument::ReadLinuxWorkspaceTapeFrame(
   }
 #endif
   std::move(reply).Run(std::string());
-}
-
-void ComposerDocument::ActLinuxWorkspaceTapeEnding(
-    const std::string& tab_revision,
-    const std::string& execution_id,
-    const std::string& action,
-    const std::string& body_json,
-    ActLinuxWorkspaceTapeEndingCallback reply) {
-#if BUILDFLAG(IS_LINUX)
-  auto* source = CurrentLinuxTape(tab_revision, execution_id);
-  auto keep = source && action == "keep" ? source->tape.PrepareKeep(body_json)
-                                         : std::nullopt;
-  if (keep && HasUserAction() &&
-      render_frame_host().ConsumeTransientUserActivation()) {
-    RunLinuxTapeRequest(*source, std::move(keep->path), std::move(keep->body),
-                        base::BindOnce(
-                            [](bool exact, startup::LinuxWorkspaceTape& tape,
-                               const credential::InboundHttp& response) {
-                              return startup::LinuxWorkspaceTape::KeepReply(
-                                  response, tape.execution(), exact);
-                            },
-                            keep->exact),
-                        std::move(reply));
-    return;
-  }
-  // A known refusal before dispatch. Missing or stale replies after a
-  // dispatch stay empty so the caller keeps the exact idempotency identity.
-  std::move(reply).Run(
-      R"({"status":409,"body":{"error":"tape_source_unavailable"}})");
-#else
-  std::move(reply).Run(std::string());
-#endif
 }
 
 void ComposerDocument::ResetTapeRun() {

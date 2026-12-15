@@ -454,9 +454,6 @@ interface ComposerHost {
   ReadLinuxWorkspaceTapeFrame(string tab_revision, string execution_id,
                               string observation_id, string frame_execution_id)
       => (string png_json);
-  ActLinuxWorkspaceTapeEnding(string tab_revision, string execution_id,
-                              string action, string body_json)
-      => (string reply_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

@@ -1108,13 +1108,12 @@ bool LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
     const BrowserWindowInterface& window,
     base::UnguessableToken expected_key,
     std::string path,
-    std::string body,
     scoped_refptr<CustodyLiveness> source,
     base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply) {
   constexpr std::string_view prefix = "/api/magician/v3/";
   auto* state = State::Find(window);
   if (!state || state->key() != expected_key || !source ||
-      !source->data.load() || path.size() > 4096 || body.size() > 8192 ||
+      !source->data.load() || path.size() > 4096 ||
       !path.starts_with(prefix)) {
     return false;
   }
@@ -1131,18 +1130,18 @@ bool LinuxWorkspaceWindowSession::StartTapeBrokerRequest(
       base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
   const bool page = parts.size() == 5 && parts[0] == "tasks" &&
                     IsTapeBranchId(parts[1]) && parts[2] == "executions" &&
-                    IsTapeBranchId(parts[3]) && parts[4] == "tape" &&
-                    body.empty();
-  const bool frame_or_keep = parts.size() == 4 && parts[0] == "executions" &&
-                             IsTapeBranchId(parts[1]) && parts[2] == "tape" &&
-                             IsTapeBranchId(parts[3]) && !target.has_query() &&
-                             (body.empty() || parts[3] == "keep-as-routine");
-  if (!page && !frame_or_keep) {
+                    IsTapeBranchId(parts[3]) && parts[4] == "tape";
+  const bool frame = parts.size() == 4 && parts[0] == "executions" &&
+                     IsTapeBranchId(parts[1]) && parts[2] == "tape" &&
+                     IsTapeBranchId(parts[3]) &&
+                     parts[3] != "keep-as-routine" && !target.has_query();
+  if (!page && !frame) {
     return false;
   }
-  const bool encode_frame = frame_or_keep && body.empty();
-  return state->RequestTape(target, std::move(body), std::move(source),
-                            std::move(reply), encode_frame);
+  // Workspace Keep remains unavailable until the engine can fence its save
+  // against retirement of the native child and assignment.
+  return state->RequestTape(target, {}, std::move(source), std::move(reply),
+                            /*encode_frame=*/frame);
 }
 
 bool LinuxWorkspaceWindowSession::StartTapeBranch(
