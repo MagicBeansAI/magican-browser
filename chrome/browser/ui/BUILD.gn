@@ -301,6 +301,7 @@ if (!is_android) {
       ":browser_command_controller",
       ":browser_commands",
       ":browser_select_file_dialog_controller",
+      ":browser_tabstrip",
       ":browser_window_header",
       ":bubble_anchor_util",
       ":chrome_pages",

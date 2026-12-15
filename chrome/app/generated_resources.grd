@@ -750,6 +750,9 @@ are declared in tools/grit/grit_args.gni.
         <message name="IDS_MAGICAN_OMNIBOX_SEND_FAILED" desc="An accessible announcement when the address bar could not send a Do or Teach prompt.">
           Could not send the prompt.
         </message>
+        <message name="IDS_MAGICAN_LIVE_WORK_TITLE" desc="Title of the browser toolbar action that opens the Live work list.">
+          Live work
+        </message>
         <message name="IDS_MAGICAN_TOOLS_PANEL_TITLE" desc="Name of the Magican browser panel where the user opens tools.">
           Magican tools
         </message>
