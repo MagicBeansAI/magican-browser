@@ -94,7 +94,15 @@ constexpr char kInstall[] = R"js(
       },
       commitFloorLinkDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
-        return new Promise(resolve => invoke('commitFloorLinkDraft', requestId, resolve));
+        return new Promise((resolve, reject) => {
+          invoke('commitFloorLinkDraft', requestId, accepted => {
+            if (typeof accepted === 'boolean') {
+              resolve(accepted);
+            } else {
+              reject(new Error('The link draft commit reply was lost.'));
+            }
+          });
+        });
       },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
@@ -650,10 +658,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       }
       host_->CommitFloorLinkDraft(
           id, std::exchange(floor_link_delivery_token_, std::string()),
-          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+          mojo::WrapCallbackWithDropHandler(
               base::BindOnce(&ComposerBindings::ResolveAccept,
                              weak_factory_.GetWeakPtr(), std::move(reply)),
-              false));
+              base::BindOnce(&ComposerBindings::ResolveUnknownFloorLinkCommit,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback))));
     }
   } else if (method == "prepareStudioDraft") {
     std::string id;
@@ -1404,6 +1414,13 @@ void ComposerBindings::ResolveFloorLinkAuthorization(
     floor_link_delivery_token_ = delivery_token;
   }
   ResolveAccept(std::move(reply), authorized);
+}
+
+void ComposerBindings::ResolveUnknownFloorLinkCommit(
+    v8::Global<v8::Function> reply) {
+  // A missing response cannot prove refusal. The source may already have
+  // committed and cleaned its URL, leaving only the floor's scoped copy.
+  Call(reply, {}, base::Value());
 }
 
 void ComposerBindings::OnPageInteraction(const std::string& tab_revision,

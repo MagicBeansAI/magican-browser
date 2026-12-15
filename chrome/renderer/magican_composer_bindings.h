@@ -125,6 +125,7 @@ class ComposerBindings final : public content::RenderFrameObserver,
   void ResolveFloorLinkAuthorization(const std::string& request_id,
                                      v8::Global<v8::Function> reply,
                                      const std::string& delivery_token);
+  void ResolveUnknownFloorLinkCommit(v8::Global<v8::Function> reply);
   void ResolveString(v8::Global<v8::Function> reply, const std::string& value);
   void ResolvePageText(v8::Global<v8::Function> reply,
                        const std::string& text,
