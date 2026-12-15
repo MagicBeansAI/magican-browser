@@ -204,11 +204,10 @@ class MagicanPageMarksView : public views::View,
     if (snapshot.driver != magican::wheel::WheelDriver::kMagican)
       Clear();
     auto* contents = page_->web_contents();
-    // A peer snapshot carries authority and a name, but no pointer location.
-    // Never use its color as the outgoing mark at a local pointer position.
+    // The verified incoming peer pointer uses this clock when its exact
+    // sample arrives. A departing peer has no local pointer position to tint.
     if (!previous || !snapshot.driver ||
         previous == magican::wheel::WheelDriver::kPeer ||
-        snapshot.driver == magican::wheel::WheelDriver::kPeer ||
         !IsDrawn() || !contents ||
         contents->GetVisibility() != content::Visibility::VISIBLE) {
       return;
