@@ -207,6 +207,20 @@ TEST(WheelStripModelTest, SignInDirectsTheUserToTheExistingConfirmation) {
   EXPECT_EQ(CallFor(decision), WheelStripCall::kNone);
 }
 
+TEST(WheelStripModelTest, SignInAfterPeerReleaseKeepsTheRunsLink) {
+  WheelStripInput input = Driving();
+  input.driver = WheelDriver::kYou;
+  input.user_hold = true;
+  input.sign_in_handoff = true;
+  input.control_connected = true;
+  EXPECT_EQ(CallFor(DecideWheelStrip(input)), WheelStripCall::kNone);
+
+  input.runs_item_available = true;
+  const auto decision = DecideWheelStrip(input);
+  EXPECT_EQ(decision.message, "You hold the wheel.");
+  EXPECT_EQ(CallFor(decision), WheelStripCall::kOpenRuns);
+}
+
 TEST(WheelStripModelTest, NeedsYouDoesNotTakeTheWheelOrShowTheGuard) {
   WheelStripInput input = Driving();
   input.driver = WheelDriver::kNeedsYou;

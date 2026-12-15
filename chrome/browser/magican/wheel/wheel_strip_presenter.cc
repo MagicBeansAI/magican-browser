@@ -265,7 +265,9 @@ void WheelStripPresenter::Refresh() {
                 !contents->GetController().GetPendingEntry() && profile &&
                 profile->IsRegularProfile() && !profile->IsOffTheRecord() &&
                 target_->submission_request_id->size() <= 512;
-          } else if (snapshot.driver == WheelDriver::kNeedsYou) {
+          } else if (snapshot.driver == WheelDriver::kNeedsYou ||
+                     (snapshot.driver == WheelDriver::kYou &&
+                      input.sign_in_handoff)) {
             target_->pending_item_id =
                 automation::LaneObservers::ShownPendingItem(status);
             input.runs_item_available =

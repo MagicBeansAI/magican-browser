@@ -176,6 +176,10 @@ class WheelController final : public WheelStateProvider,
     std::optional<PeerTakeover> peer_takeover;
   };
 
+  bool CanRequestPeerTakeoverForEntry(automation::TabKey tab,
+                                      const Run& run,
+                                      const Entry& entry) const;
+
   // automation::LaneStatusObserver:
   void OnLaneStatusChanged(const automation::LaneStatus& status) override;
   void OnLaneRevoked(const std::string& lane) override;
