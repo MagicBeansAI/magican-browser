@@ -4368,6 +4368,9 @@ void NoteAssistMenuOpen(bool open);
 @interface MagicanNeedsYouNotification
     : NSObject <UNUserNotificationCenterDelegate>
 - (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue;
+- (void)publishTarget:
+    (std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget>)
+        target;
 - (void)retryUndeliveredAttempt:(NSString*)attempt
                          queue:(const magican::helpers::NotchAnswerQueue*)queue;
 @end
@@ -4410,9 +4413,14 @@ void NoteAssistMenuOpen(bool open);
 
 - (void)updateFromQueue:(const magican::helpers::NotchAnswerQueue*)queue {
   auto target = queue ? queue->SelectNotificationTarget(_target) : std::nullopt;
-  if (target == _target) {
-    return;
+  if (target != _target) {
+    [self publishTarget:std::move(target)];
   }
+}
+
+- (void)publishTarget:
+    (std::optional<magican::helpers::NotchAnswerQueue::NotificationTarget>)
+        target {
   _target = std::move(target);
   _attempt = nil;
   UNUserNotificationCenter* center =
@@ -4453,8 +4461,7 @@ void NoteAssistMenuOpen(bool open);
   }
   // Use a new OS identifier for the same pending item. The old click can
   // never be reused, and a later snapshot cannot retarget this retry.
-  _target.reset();
-  [self updateFromQueue:queue];
+  [self publishTarget:_target];
 }
 
 - (void)userNotificationCenter:(UNUserNotificationCenter*)center
