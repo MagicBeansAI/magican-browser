@@ -2,7 +2,7 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-assert(is_mac)
+assert(is_mac || is_linux)
 
 config("whisper_headers") {
   include_dirs = [
