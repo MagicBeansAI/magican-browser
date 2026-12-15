@@ -4244,6 +4244,18 @@ std::unique_ptr<network::SimpleURLLoader>& WhisperModelLoader() {
   return *loader;
 }
 
+struct WhisperModelDownloadOperation {
+  content::WeakDocumentPtr document;
+  SettingsReply reply;
+  base::FilePath temporary;
+};
+
+std::unique_ptr<WhisperModelDownloadOperation>& WhisperModelOperation() {
+  static base::NoDestructor<std::unique_ptr<WhisperModelDownloadOperation>>
+      operation;
+  return *operation;
+}
+
 constexpr net::NetworkTrafficAnnotationTag kWhisperModelTraffic =
     net::DefineNetworkTrafficAnnotation("magican_device_whisper_model", R"(
       semantics {
@@ -4259,10 +4271,15 @@ constexpr net::NetworkTrafficAnnotationTag kWhisperModelTraffic =
         policy_exception_justification: "Not implemented."
       })");
 
-void OnWhisperModelDownloaded(content::WeakDocumentPtr document,
-                              SettingsReply reply,
-                              base::FilePath expected_temporary,
-                              base::FilePath temporary) {
+void OnWhisperModelDownloaded(base::FilePath temporary) {
+  if (!WhisperModelOperation()) {
+    if (!temporary.empty()) {
+      base::DeleteFile(temporary);
+    }
+    return;
+  }
+  auto operation = std::move(WhisperModelOperation());
+  const base::FilePath expected_temporary = operation->temporary;
   const bool approved_final_url = WhisperModelLoader() &&
                                   WhisperRedirectsAllowed() &&
                                   IsWhisperArtifactUrl(
@@ -4272,10 +4289,11 @@ void OnWhisperModelDownloaded(content::WeakDocumentPtr document,
   if (temporary.empty() || temporary != expected_temporary ||
       !approved_final_url) {
     base::DeleteFile(expected_temporary);
-    Finish(false, std::move(reply), SettingsUiError("Whisper download failed"));
+    Finish(false, std::move(operation->reply),
+           SettingsUiError("Whisper download failed"));
     return;
   }
-  auto replies = base::SplitOnceCallback(std::move(reply));
+  auto replies = base::SplitOnceCallback(std::move(operation->reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
           base::BindOnce(&InstallVerifiedWhisperModel, expected_temporary),
@@ -4293,7 +4311,7 @@ void OnWhisperModelDownloaded(content::WeakDocumentPtr document,
                          base::DictValue().Set("ok", true));
                 }
               },
-              document, std::move(replies.first)))) {
+              operation->document, std::move(replies.first)))) {
     base::DeleteFile(expected_temporary);
     Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
   }
@@ -4335,23 +4353,37 @@ void DownloadWhisperModel(content::RenderFrameHost& frame,
       [](const GURL&, const net::RedirectInfo& redirect,
          const network::mojom::URLResponseHead&,
          std::vector<std::string>* removed_headers) {
-        if (!IsWhisperArtifactUrl(redirect.new_url)) {
-          WhisperRedirectsAllowed() = false;
-        }
         removed_headers->push_back("Authorization");
         removed_headers->push_back("Cookie");
         removed_headers->push_back("Proxy-Authorization");
+        if (IsWhisperArtifactUrl(redirect.new_url)) {
+          return;
+        }
+        WhisperRedirectsAllowed() = false;
+        if (!WhisperModelOperation()) {
+          return;
+        }
+        auto operation = std::move(WhisperModelOperation());
+        base::FilePath temporary = operation->temporary;
+        SettingsReply reply = std::move(operation->reply);
+        // Deleting the loader in this callback prevents SimpleURLLoader from
+        // following the refused redirect. This callback then owns settlement.
+        WhisperModelLoader().reset();
+        base::DeleteFile(temporary);
+        Finish(false, std::move(reply),
+               SettingsUiError("Whisper download redirect refused"));
       }));
   ++Pending().normal;
   WhisperRedirectsAllowed() = true;
-  auto replies = base::SplitOnceCallback(std::move(reply));
-  auto weak_document = frame.GetWeakDocumentPtr();
+  auto operation = std::make_unique<WhisperModelDownloadOperation>();
+  operation->document = frame.GetWeakDocumentPtr();
+  operation->reply = std::move(reply);
+  operation->temporary = temporary;
+  WhisperModelOperation() = std::move(operation);
   WhisperModelLoader() = std::move(loader);
   WhisperModelLoader()->DownloadToFile(
-      factory.get(),
-      base::BindOnce(&OnWhisperModelDownloaded, weak_document,
-                     std::move(replies.first), temporary),
-      temporary, kWhisperModelMaxBytes);
+      factory.get(), base::BindOnce(&OnWhisperModelDownloaded), temporary,
+      kWhisperModelMaxBytes);
 }
 
 void RunVoiceSettingsVerb(content::RenderFrameHost& frame,
