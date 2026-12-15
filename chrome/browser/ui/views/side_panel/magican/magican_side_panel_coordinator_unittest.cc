@@ -567,6 +567,22 @@ TEST(MagicanSidePanelCoordinatorTest, NonFloorPanelRefusesChatRoutes) {
                    .is_valid());
 }
 
+TEST(MagicanSidePanelCoordinatorTest, LoomCannotMountInTheRightPanel) {
+  [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
+  base::test::ScopedFeatureList floor;
+  floor.InitAndDisableFeature(chrome::features::kMagicanComposerBar);
+  for (const GURL& origin : {GURL(chrome::kPackagedMagicanUiOrigin),
+                            GURL("http://localhost:5173")}) {
+    for (const auto* path : {"/loom", "/loom/", "/l%6fom", "/loom?left-loom=1"}) {
+      EXPECT_FALSE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+          origin, origin.Resolve(path), /*allow_offline_ui=*/true))
+          << origin << ' ' << path;
+    }
+    EXPECT_TRUE(MagicanSidePanelCoordinator::IsAllowedPanelNavigationUrl(
+        origin, origin.Resolve("/side-panel"), /*allow_offline_ui=*/true));
+  }
+}
+
 TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   [[maybe_unused]] magican::ScopedChromeUntrustedAuthorityForTest authority;
   base::test::ScopedFeatureList floor(chrome::features::kMagicanComposerBar);
@@ -576,6 +592,12 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   EXPECT_EQ(Surface::kLoom,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 origin, origin.Resolve("/loom")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/side-panel#focus-left-loom")));
+  EXPECT_EQ(Surface::kLoom,
+            MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
+                origin, origin.Resolve("/loom/")));
   EXPECT_EQ(Surface::kEar,
             MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                 origin, origin.Resolve("/everyday-magic/ear")));
@@ -592,7 +614,7 @@ TEST(MagicanSidePanelCoordinatorTest, PackagedFloorClassifiesRetiredSurfaces) {
   for (const auto* path :
        {"/everyday-magic/ear?x=1", "/everyday-magic/earnest",
         "/everyday-magic", "/side-panel/thread", "/chat", "/live-work",
-        "/loom/", "/settings"}) {
+        "/settings"}) {
     EXPECT_EQ(Surface::kFullPage,
               MagicanSidePanelCoordinator::RetiredPanelSurfaceForUrl(
                   origin, origin.Resolve(path)))
