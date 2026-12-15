@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -129,15 +130,16 @@ class BrowserWindow : public ui::BaseWindow {
   //////////////////////////////////////////////////////////////////////////////
   // Browser specific methods:
 
-  // Returns the browser window currently hosting `web_contents`. If no browser
-  // window exists this returns null.
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  virtual base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
-      content::WebContents& contents) {
-    return {};
+  virtual void RequestVisiblePageCoverageCheck(
+      content::WebContents&,
+      base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
+    std::move(reply).Run({});
   }
 #endif
 
+  // Returns the browser window currently hosting `web_contents`. If no browser
+  // window exists this returns null.
   static BrowserWindow* FindBrowserWindowWithWebContents(
       content::WebContents* web_contents);
 

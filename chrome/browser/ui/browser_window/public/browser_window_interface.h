@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_BROWSER_WINDOW_INTERFACE_H_
 #define CHROME_BROWSER_UI_BROWSER_WINDOW_PUBLIC_BROWSER_WINDOW_INTERFACE_H_
 
+#include <utility>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -89,9 +90,10 @@ class BrowserWindowInterface : public content::PageNavigator {
   // Begin a native coverage proof for one visible page sample. Unsupported
   // hosts return an empty callback. A returned callback can only attest while
   // the same pane and its browser compositor remain clear and unchanged.
-  virtual base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
-      content::WebContents& contents) {
-    return {};
+  virtual void RequestVisiblePageCoverageCheck(
+      content::WebContents&,
+      base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
+    std::move(reply).Run({});
   }
 #endif
 

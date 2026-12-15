@@ -533,10 +533,14 @@ const ui::BaseWindow* Browser::GetWindow() const {
 }
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-base::RepeatingCallback<bool()> Browser::BeginVisiblePageCoverageCheck(
-    content::WebContents& contents) {
-  return window_ ? window_->BeginVisiblePageCoverageCheck(contents)
-                 : base::RepeatingCallback<bool()>();
+void Browser::RequestVisiblePageCoverageCheck(
+    content::WebContents& contents,
+    base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
+  if (!window_) {
+    std::move(reply).Run({});
+    return;
+  }
+  window_->RequestVisiblePageCoverageCheck(contents, std::move(reply));
 }
 #endif
 

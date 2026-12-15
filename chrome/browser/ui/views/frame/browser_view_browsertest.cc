@@ -18,6 +18,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
+#include "base/test/test_future.h"
 #include "base/test/values_test_util.h"
 #include "base/time/time.h"
 #include "build/branding_buildflags.h"
@@ -492,7 +493,10 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest,
   auto* scrim = active_contents_scrim_view();
   ASSERT_FALSE(scrim->GetVisible());
 
-  auto clear = browser_view()->BeginVisiblePageCoverageCheck(*contents);
+  base::test::TestFuture<base::RepeatingCallback<bool()>> clear_future;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  clear_future.GetCallback());
+  auto clear = clear_future.Take();
   ASSERT_TRUE(clear);
   EXPECT_TRUE(clear.Run());
 
@@ -501,7 +505,10 @@ IN_PROC_BROWSER_TEST_F(BrowserViewTest,
   scrim->SetBoundsRect(container->GetContentsViewBounds());
   scrim->SetVisible(true);
   ASSERT_EQ(contents->GetVisibility(), content::Visibility::VISIBLE);
-  EXPECT_FALSE(browser_view()->BeginVisiblePageCoverageCheck(*contents));
+  base::test::TestFuture<base::RepeatingCallback<bool()>> covered_future;
+  browser_view()->RequestVisiblePageCoverageCheck(*contents,
+                                                  covered_future.GetCallback());
+  EXPECT_FALSE(covered_future.Take());
   EXPECT_FALSE(clear.Run());
 }
 #endif

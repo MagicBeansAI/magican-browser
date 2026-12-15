@@ -1945,23 +1945,33 @@ namespace {
 // Renderer child surfaces submit to Viz independently of this Views tree.
 class VisiblePageCommitFence final : public ui::CompositorObserver {
  public:
-  explicit VisiblePageCommitFence(ui::Compositor& compositor) {
+  VisiblePageCommitFence(ui::Compositor& compositor,
+                         base::RepeatingCallback<bool()> coverage)
+      : coverage_(std::move(coverage)) {
     observation_.Observe(&compositor);
   }
 
-  bool current() const { return current_; }
+  bool IsCurrent() const {
+    return committed_clear_frame_ && !invalidated_ && coverage_.Run();
+  }
 
  private:
   void OnCompositingDidCommit(ui::Compositor* compositor) override {
-    current_ = false;
+    if (committed_clear_frame_ || !coverage_.Run()) {
+      invalidated_ = true;
+      return;
+    }
+    committed_clear_frame_ = true;
   }
 
   void OnCompositingShuttingDown(ui::Compositor* compositor) override {
-    current_ = false;
+    invalidated_ = true;
     observation_.Reset();
   }
 
-  bool current_ = true;
+  base::RepeatingCallback<bool()> coverage_;
+  bool committed_clear_frame_ = false;
+  bool invalidated_ = false;
   base::ScopedObservation<ui::Compositor, ui::CompositorObserver> observation_{
       this};
 };
@@ -2012,21 +2022,39 @@ bool LayerCoversPage(ui::Layer& layer,
 
 }  // namespace
 
-base::RepeatingCallback<bool()> BrowserView::BeginVisiblePageCoverageCheck(
-    content::WebContents& contents) {
+void BrowserView::RequestVisiblePageCoverageCheck(
+    content::WebContents& contents,
+    base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) {
   if (!HasClearVisiblePageArea(contents)) {
-    return {};
+    std::move(reply).Run({});
+    return;
   }
-  return base::BindRepeating(
-      [](const VisiblePageCommitFence* fence, base::WeakPtr<BrowserView> host,
+  auto coverage = base::BindRepeating(
+      [](base::WeakPtr<BrowserView> host,
          base::WeakPtr<content::WebContents> contents,
          const gfx::Rect& original_bounds) {
-        return fence->current() && host && contents &&
+        return host && contents &&
                contents->GetContainerBounds() == original_bounds &&
                host->HasClearVisiblePageArea(*contents);
       },
-      base::Owned(new VisiblePageCommitFence(*GetWidget()->GetCompositor())),
       GetAsWeakPtr(), contents.GetWeakPtr(), contents.GetContainerBounds());
+
+  auto* compositor = GetWidget()->GetCompositor();
+  compositor->RequestSuccessfulPresentationTimeForNextFrame(base::BindOnce(
+      [](std::unique_ptr<VisiblePageCommitFence> fence,
+         base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply,
+         const viz::FrameTimingDetails&) {
+        if (!fence->IsCurrent()) {
+          std::move(reply).Run({});
+          return;
+        }
+        std::move(reply).Run(base::BindRepeating(
+            &VisiblePageCommitFence::IsCurrent, base::Owned(fence.release())));
+      },
+      std::make_unique<VisiblePageCommitFence>(*compositor,
+                                               std::move(coverage)),
+      std::move(reply)));
+  compositor->ScheduleFullRedraw();
 }
 
 bool BrowserView::HasClearVisiblePageArea(content::WebContents& contents) {

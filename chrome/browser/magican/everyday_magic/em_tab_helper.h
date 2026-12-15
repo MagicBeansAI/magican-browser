@@ -160,6 +160,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
   void FinishAmbient(MomentDraft draft, uint64_t flight);
   void OnVisibleExcerpt(uint64_t epoch, std::string excerpt);
+  void OnNativeExcerptCoverage(uint64_t epoch,
+                               base::RepeatingCallback<bool()> coverage);
   void CancelVisibleExcerpt();
 
   struct ExcerptFlight {

@@ -214,8 +214,9 @@ class BrowserView : public BrowserWindow,
 
   bool IsLoadingAnimationRunning() const;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-  base::RepeatingCallback<bool()> BeginVisiblePageCoverageCheck(
-      content::WebContents& contents) override;
+  void RequestVisiblePageCoverageCheck(
+      content::WebContents& contents,
+      base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) override;
 #endif
 
   // Returns a BrowserWindowInterface instance of this view.

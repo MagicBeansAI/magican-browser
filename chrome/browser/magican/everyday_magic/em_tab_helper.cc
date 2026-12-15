@@ -1075,19 +1075,38 @@ void EmTabHelper::SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight) {
     return;
   }
   auto* window = tab_ ? tab_->GetBrowserWindowInterface() : nullptr;
-  auto coverage = window ? window->BeginVisiblePageCoverageCheck(*contents)
-                         : base::RepeatingCallback<bool()>();
-  if (!coverage) {
+  if (!window) {
     FinishAmbient(std::move(draft), flight);
     return;
   }
   excerpt_flight_.emplace(flight, committed_document_, std::move(draft),
-                          std::move(coverage));
+                          base::RepeatingCallback<bool()>());
   const uint64_t epoch = ++excerpt_epoch_;
   excerpt_deadline_.Start(
       FROM_HERE, kVisibleExcerptDeadline,
       base::BindOnce(&EmTabHelper::OnVisibleExcerpt,
                      weak_factory_.GetWeakPtr(), epoch, std::string()));
+  window->RequestVisiblePageCoverageCheck(
+      *contents, base::BindOnce(&EmTabHelper::OnNativeExcerptCoverage,
+                                weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::OnNativeExcerptCoverage(
+    uint64_t epoch,
+    base::RepeatingCallback<bool()> coverage) {
+  if (!excerpt_flight_ || excerpt_epoch_ != epoch) {
+    return;
+  }
+  auto* contents = web_contents();
+  if (!coverage || !agent_.is_bound() || !contents || !AcceptingReports() ||
+      !excerpt_document_verified_ || contents->IsLoading() ||
+      contents->GetController().GetPendingEntry() ||
+      excerpt_flight_->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame()) {
+    OnVisibleExcerpt(epoch, {});
+    return;
+  }
+  excerpt_flight_->native_coverage = std::move(coverage);
   agent_->ReadVisibleExcerpt(base::BindOnce(
       &EmTabHelper::OnVisibleExcerpt, weak_factory_.GetWeakPtr(), epoch));
 }
@@ -1116,7 +1135,8 @@ void EmTabHelper::OnVisibleExcerpt(uint64_t epoch, std::string excerpt) {
     }
     return;
   }
-  if (IsValidVisibleExcerpt(excerpt) && pending->native_coverage.Run()) {
+  if (IsValidVisibleExcerpt(excerpt) && pending->native_coverage &&
+      pending->native_coverage.Run()) {
     pending->draft.excerpt = std::move(excerpt);
   } else {
     Wipe(&excerpt);
