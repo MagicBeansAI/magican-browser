@@ -271,6 +271,14 @@ interface ComposerClient {
   // A gesture in the active verified Studio chose an element. Read it
   // through ReadPageContext, which checks the frame again.
   OnPreviewElementPicked(string tab_revision);
+  // Screen data for an unsent Do draft only, bound to the recipient floor.
+  OnScreenAskDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms,
+                   ComposerTabCapture capture);
+  // A one-use browser-recorded Chat landing. Keep it provisional until
+  // PrepareFloorLinkDraft reserves this exact offer for the current floor.
+  OnFloorLinkDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -407,20 +415,34 @@ interface ComposerHost {
   // Reserves the offer while Studio retains its source draft.
   PrepareStudioDraft(string request_id) => (bool reserved);
 
-  // Lands in the CLI Agent drawer for the verified Studio project and run.
-  // Studio checks the requested thread against that project.
-  OpenDevStudioTerminal(string project, string task, string thread)
+  // Opens the exact run-owned terminal in verified Studio. A missing
+  // selector is refused, including calls from older packaged pages.
+  OpenDevStudioTerminal(string project, string task, string thread,
+                       string? terminal_session)
       => (bool opened);
 
   // Read-only Stage cue, resolved locally on the exact Teach document.
   SetTutorPageCoach(string tab_revision, string cue_json);
   ReadTutorPageDigest(string tab_revision) => (string digest);
+  // A single scroll-only action for the current original-page lesson step.
+  RevealTutorControl(string tab_revision, string stage_id, string step_id)
+      => (bool revealed);
   // Presents the Draw overlay surface the Tutor drives. The same path as
   // the Ask menus' Draw row and the settings-side openDrawOverlay command:
   // a working status on the loopback gateway acquires the surface; on macOS
   // the signed helper shows the panel. Best effort, like the menus row: a
   // missing gateway token or a down helper logs and drops there.
   OpenDrawOverlay() => (bool opened);
+  // Explicit approval for one saved typed action on the current page.
+  // Returns an empty grant when the display or its authority changed.
+  MintOriginalLessonGrant(string approval_json) => (string grant);
+  // Reserve and authorize the exact floor without resolving the source.
+  PrepareFloorLinkDraft(string request_id) => (bool reserved);
+  FinishFloorLinkDraft(string request_id, bool ready) => (string delivery_token);
+  // The token proves this renderer received the Finish reply.
+  CommitFloorLinkDraft(string request_id, string delivery_token) => (bool committed);
+  // Read-only execution panel for the selected tab of a bound Linux Workspace.
+  ReadLinuxWorkspaceTape(string tab_revision) => (string panel_json);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.

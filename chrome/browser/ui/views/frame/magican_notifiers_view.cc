@@ -5,6 +5,7 @@
 #include "chrome/browser/ui/views/frame/magican_notifiers_view.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -29,7 +30,9 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "build/build_config.h"
+#include "chrome/browser/magican/theme/magican_motion.h"
 #include "chrome/browser/magican/thread_binding/page_context_lease.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/views/frame/left_loom_web_view.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "chrome/common/magican_ui_origin.h"
@@ -46,9 +49,12 @@
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkPathBuilder.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/compositor/layer.h"
 #include "ui/events/event.h"
 #include "ui/events/event_observer.h"
 #include "ui/gfx/geometry/insets.h"
+#include "ui/gfx/geometry/point3_f.h"
+#include "ui/gfx/geometry/transform.h"
 #include "ui/views/event_monitor.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/views/view_targeter.h"
@@ -337,6 +343,21 @@ class NotifiersDocument
     NotifyGeometry();
   }
 
+  void AnimateChipToSheet(
+      uint32_t revision,
+      mojom::NotifiersSourceRectPtr source,
+      AnimateChipToSheetCallback callback) override {
+    if (!IsCurrent() || !source) {
+      std::move(callback).Run(0);
+      return;
+    }
+    const base::TimeDelta duration = view_->AnimateChipToSheet(
+        render_frame_host(), revision,
+        gfx::RectF(source->x, source->y, source->width, source->height));
+    std::move(callback).Run(
+        static_cast<uint32_t>(duration.InMilliseconds()));
+  }
+
   void SetHitRegions(uint32_t revision,
                      const std::vector<int32_t>& coordinates,
                      bool sheet_backdrop) override {
@@ -473,7 +494,9 @@ class NotifiersDocument
             base::BindOnce(
                 [](scoped_refptr<startup::WorkspaceWindowSession> session) {
                   auto response =
-                      session->Request("GET", "/api/magician/v2/work/live", {});
+                      session->Request("GET",
+                                       "/api/magician/v2/work/live?circle=true",
+                                       {});
                   if (!response || response->status != 200 ||
                       response->body.size() > 512 * 1024) {
                     return WorkspaceRunsSnapshot();
@@ -1040,6 +1063,8 @@ MagicanNotifiersView::MagicanNotifiersView(
     bool profile_publishers_allowed)
     : views::WebView(context),
       profile_publishers_allowed_(profile_publishers_allowed) {
+  SetPaintToLayer();
+  layer()->SetFillsBoundsOpaquely(false);
   SetVisible(false);
   SetEventTargeter(std::make_unique<views::ViewTargeter>(this));
 }
@@ -1457,6 +1482,27 @@ bool MagicanNotifiersView::SetHitRegions(const content::RenderFrameHost& frame,
     RequestFocus();
   }
   return true;
+}
+
+base::TimeDelta MagicanNotifiersView::AnimateChipToSheet(
+    const content::RenderFrameHost& frame,
+    uint32_t revision,
+    const gfx::RectF& source) {
+  const gfx::RectF view_bounds(0, 0, width(), height());
+  if (!CanBind(frame) || revision != revision_ || presentation_ || !IsDrawn() ||
+      source.IsEmpty() || width() <= 0 || height() <= 0 ||
+      !GetWebContents() || !std::isfinite(source.x()) ||
+      !std::isfinite(source.y()) || !std::isfinite(source.width()) ||
+      !std::isfinite(source.height()) || !view_bounds.Contains(source)) {
+    return base::TimeDelta();
+  }
+
+  Profile* profile =
+      Profile::FromBrowserContext(GetWebContents()->GetBrowserContext());
+  return profile ? motion::DurationFor(
+                       motion::MotionLevelFor(profile->GetPrefs()),
+                       motion::kDurSlow)
+                 : base::TimeDelta();
 }
 
 bool MagicanNotifiersView::GetHitTestMask(SkPath* mask) const {

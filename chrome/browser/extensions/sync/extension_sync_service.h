@@ -60,6 +60,14 @@ class ExtensionSyncService : public syncer::SyncableService,
   // Selects Magican's read-only extension catalog before sync starts.
   void EnableMagicanListOnlySync();
 
+  struct MagicanCatalogEntry {
+    std::string id;
+    bool installed_here;
+  };
+  // Present only for a running Magican list-only datatype. These are
+  // catalog members, independent of Chromium's pending-install queue.
+  std::optional<std::vector<MagicanCatalogEntry>> ReadMagicanCatalog() const;
+
   // Notifies Sync (if needed) of a newly-installed extension or a change to
   // an existing extension. Call this when you change an extension setting that
   // is synced as part of ExtensionSyncData (e.g. incognito_enabled).
@@ -172,6 +180,9 @@ class ExtensionSyncService : public syncer::SyncableService,
   // migrated to a pre-installed web app.
   bool IsMigratingPreinstalledWebApp(
       const extensions::ExtensionId& extension_id);
+
+  std::optional<syncer::ModelError> ReconcileMagicanCatalog(
+      const extensions::ExtensionId* uninstalling = nullptr);
 
   // The normal profile associated with this ExtensionSyncService.
   raw_ptr<Profile> profile_;

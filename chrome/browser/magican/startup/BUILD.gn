@@ -6,6 +6,8 @@ assert(is_mac || is_linux)
 
 source_set("startup") {
   sources = [
+    "startup_custody.h",
+    "startup_custody_wire.cc",
     "startup_document.cc",
     "startup_document.h",
     "startup_exchange.cc",
@@ -18,6 +20,7 @@ source_set("startup") {
     "startup_store.h",
     "startup_types.cc",
     "startup_types.h",
+    "workspace_sign_in_path.h",
   ]
   public_deps = [
     "//chrome/browser/magican/credential:core",
@@ -41,11 +44,27 @@ source_set("startup") {
     ]
   }
   if (is_linux) {
+    sources += [
+      "linux_workspace_window_session.cc",
+      "linux_workspace_window_session.h",
+    ]
     deps += [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/magican/edge:selected_engine",
+      "//chrome/browser/magican/settings:core",
+      "//chrome/browser/profiles:profile_manager",
+      "//chrome/browser/profiles:profile_util",
+      "//chrome/browser/profiles",
+      "//chrome/browser/profiles/keep_alive",
       "//chrome/browser/ui:browser_init_state",
+      "//chrome/browser/ui:browser_tabstrip",
       "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/browser_window:create_browser_window",
       "//chrome/browser/ui/tabs:tab_strip",
+      "//chrome/common:constants",
       "//chrome/common:magican_features",
+      "//components/prefs",
+      "//net",
       "//ui/base",
       "//ui/events",
     ]
@@ -55,7 +74,6 @@ source_set("startup") {
       "doors_document.cc",
       "doors_document.h",
       "startup_custody.cc",
-      "startup_custody.h",
       "startup_packaged_exchange.cc",
       "startup_packaged_exchange.h",
       "vibedev_navigation_transition.h",

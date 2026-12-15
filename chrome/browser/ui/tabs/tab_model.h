@@ -7,6 +7,8 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 
 #include "base/auto_reset.h"
 #include "base/callback_list.h"
@@ -170,6 +172,9 @@ class TabModel final : public TabInterface,
   bool AdmitsArrivalRise() const override;
   bool HasEnteredStrip() const;
   void MarkMagicanTabFinished(bool finished) override;
+  void MarkMagicanRunFinished(bool finished,
+                              std::string_view execution_id) override;
+  std::string MagicanFinishedExecutionId() const override;
   base::CallbackListSubscription RegisterMagicanOwnershipChanged(
       base::RepeatingClosure callback) override;
   bool IsPinned() const override;
@@ -255,6 +260,10 @@ class TabModel final : public TabInterface,
   bool reset_opener_on_active_tab_change_ = false;
   bool magican_owned_ = false;
   bool magican_finished_ = false;
+  // The run this tab shows, from its lane's last live status, and the run
+  // whose finish made it Done (empty when it arrived Done).
+  std::string magican_run_execution_id_;
+  std::string magican_finished_execution_id_;
   bool skips_arrival_rise_ = false;
   bool admits_arrival_rise_ = false;
   bool entered_strip_ = false;

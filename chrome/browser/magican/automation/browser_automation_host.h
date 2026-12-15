@@ -16,6 +16,7 @@
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
@@ -176,8 +177,6 @@ class BrowserAutomationHost : public AutomationHost,
   bool CloseTabUnlessUserKeepsIt(TabKey tab) override;
 
   bool KeepWheelHeldTab(TabKey tab) const override;
-  std::optional<base::DictValue> PeerPointer(
-      const base::DictValue& params) override;
   bool IsUserDrivingLane(const std::string& lane,
                          std::string_view execution_id) const override;
   std::unique_ptr<TabChannel> Attach(const TabTarget& target,
@@ -216,6 +215,9 @@ class BrowserAutomationHost : public AutomationHost,
   void OnScopedSessionClosed(AutomationSession* session) override;
 
   bool AcceptsLaneStatus(const LaneStatus& status) const override;
+  bool PeerGrantReleaseAcknowledged(std::string_view request_id,
+                                    const PeerGrant& grant,
+                                    std::string_view outcome) override;
 
   // Contract v1.3, tab-less lanes (tabless_lanes.h).
   bool TablessAvailable() const override;
@@ -263,6 +265,28 @@ class BrowserAutomationHost : public AutomationHost,
                                std::string_view execution_id,
                                std::string_view action,
                                std::optional<TabKey> source_tab = std::nullopt);
+  bool SendPeerGrantRelease(std::string_view request_id,
+                            const PeerGrant& grant);
+  // The Composer installs the UI-sequence lookup of the exact, active
+  // original document. The socket and Wheel gates remain here.
+  using OriginalLessonFrameLookup =
+      base::RepeatingCallback<content::RenderFrameHost*(std::string_view,
+                                                        std::string_view,
+                                                        std::string_view,
+                                                        std::string_view)>;
+  void SetOriginalLessonFrameLookup(OriginalLessonFrameLookup lookup);
+  std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key) override;
+  std::string MintOriginalLessonGrant(base::DictValue expected,
+                                      OriginalLessonDispatch dispatch);
+  base::ScopedClosureRunner BindOriginalLessonExecution(
+      content::RenderFrameHost& original,
+      const OriginalLessonExecution& execution,
+      const std::string& lesson_id,
+      const std::string& tab_revision);
   // Whether a Magician control connection is open (else the overlay shows
   // its controls disabled).
   bool HasControlConnection() const { return !control_sessions_.empty(); }
@@ -310,7 +334,8 @@ class BrowserAutomationHost : public AutomationHost,
                             std::string_view request_id);
   bool RecordLessonClick(const wheel::LessonTapeScope& scope,
                          const std::string& lane,
-                         const std::string& request_id);
+                         const std::string& request_id,
+                         bool user_input_took_wheel);
   std::optional<TabKey> FindWheelHandoffTab(std::string_view target_id) const;
   std::optional<uint64_t> NativeWheelRevision(
       const std::string& lane,
@@ -494,6 +519,7 @@ class BrowserAutomationHost : public AutomationHost,
   base::RepeatingTimer recheck_timer_;
   // Magician control connections that said hello, in order.
   std::vector<raw_ptr<AutomationSession>> control_sessions_;
+  OriginalLessonFrameLookup original_lesson_frame_lookup_;
   // Scoped connections that said hello with a lane. The observer is not
   // here: observeLane never sets the connection's lane, and cutting it
   // would drop traceEnd.

@@ -29,7 +29,8 @@ constexpr auto kBrowserLevel =
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
-        {"Magican.peerPointer", BrowserLevelAction::kPeerPointer},
+        {"Magican.peerGrantReleaseAcknowledged",
+         BrowserLevelAction::kPeerGrantReleaseAcknowledged},
         {"Magican.readWheelDriver", BrowserLevelAction::kReadWheelDriver},
         {"Magican.snapshotStructure", BrowserLevelAction::kSnapshotStructure},
         {"Magican.readNative", BrowserLevelAction::kReadNative},
@@ -45,6 +46,10 @@ constexpr auto kBrowserLevel =
         {"Magican.captureTapeFrame", BrowserLevelAction::kCaptureTapeFrame},
         {"Magican.captureContextualAssistTab",
          BrowserLevelAction::kCaptureContextualAssistTab},
+        {"Magican.readOriginalLessonExecution",
+         BrowserLevelAction::kReadOriginalLessonExecution},
+        {"Magican.runOriginalLessonStep",
+         BrowserLevelAction::kRunOriginalLessonStep},
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,
         // P1-signals).
         {"Magican.setWhatsAppRing", BrowserLevelAction::kSetWhatsAppRing},

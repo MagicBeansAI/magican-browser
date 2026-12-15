@@ -75,6 +75,25 @@ re-reads the receipt and opens its task in Work. `connectedApps` forwards
 `GET /server/setup/{setup_id}/first-drop/connected-apps`. Receipts reach the
 page with their known fields only.
 
+The `finishWelcome` port records Finish on the engine (`AU3.first-days.25`
+and `.26`). `complete` and `reconcile` each take the same Drop `scope`, the
+page's own `request_id` and, after a Drop, its `task_id`; nothing else is
+admitted. Both consume a user activation and share the Drop write guard, so
+one Finish or Drop write is in flight per Welcome document. The browser never
+retries. A retry is the page's next click with the same `request_id`, which
+the engine replays with the first timestamp. `complete` sends the request to
+`POST /server/setup/{setup_id}/finish`. `reconcile` reads
+`GET /server/setup/{setup_id}/finish?scope_id=…&request_id=…[&task_id=…]`,
+which also fences an unfinished request. Both use the First Drop route
+fence, loopback origin and stored administrator session. Only a `200` receipt
+for this exact scope, request and task reaches the page, as
+`{scope, request_id, task_id?, completed: true, completed_at}`.
+`reconcile` may also answer `state: "not_committed"`; `complete` reports that
+as `not_committed`. `scope_changed` (engine `stale_setup` or
+`scope_changed`), `setup_not_ready`, `first_drop_changed`,
+`idempotency_mismatch`, `unauthorized`, `forbidden` and `invalid_request`
+keep their codes. Any other reply, or none, is `finish_outcome_unknown`.
+
 The explicit permission stub returns unavailable. The standalone onboarding
 preview continues to use its fixtures.
 
@@ -106,6 +125,34 @@ and idempotency key through the browser's administrator session to
 `POST /server/setup/plans/reach/off`. The handler requires the same live
 Welcome document, current loopback engine and user activation as other
 setup commands.
+
+The plan's Change and Reset controls (`AU3.onboard.11`) use three setup
+methods. The page feature-detects them and hides the controls without them.
+`welcome_plan_bridge.cc` checks each payload against the engine's input shape
+and rejects extra fields. All three need a current `setup_id` and forward
+through the same administrator session, loopback origin and route fence as
+`plan`.
+
+- `updatePlanPiece` edits one displayed piece. It takes the four `SetupWrite`
+  fields plus `piece` (`ai`, `memory`, `local`, `reach`), `state` (`on`,
+  `off`, `plus`) and an optional `source` (`credits`, `local`, `byok`,
+  `linked`, `magican`, `plus`, `own`, `off`), and posts them to
+  `POST /server/setup/plans/pieces`. Like `plan`, it does not consume a user
+  activation. The engine decides whether the combination is editable and
+  re-validates the revised plan. A `200` snapshot passes the usual snapshot
+  check.
+- A whole-plan reset is destructive, so it stays the engine's two-step
+  contract and the bridge has no one-step reset. `requestPlanReset` sends only
+  `engine_id`, `setup_id` and `expected_revision` to
+  `POST /server/setup/plans/reset/request`. The engine stages a one-use token
+  bound to that revision and changes nothing. Only
+  `{reset_confirmation: {token, setup_id, revision, expires_at}}` for the
+  requested setup and revision reaches the page. `confirmPlanReset` takes the
+  four `SetupWrite` fields plus that `token`, consumes a user activation like
+  other setup commands, and posts to `POST /server/setup/plans/reset/confirm`.
+  The engine redeems the token and resets the plan in one transaction. A
+  missing, expired, used or stale token is `409 stale_revision`, and the
+  accepted plan stays as it was.
 
 The progress sheet's **Empty Magican's download cache** action, shown also
 while the private-memory download is paused on a full disk

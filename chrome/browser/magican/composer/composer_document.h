@@ -161,6 +161,9 @@ bool FocusComposerBarFromPage(content::RenderFrameHost& source);
 void ReplyToFeedConversation(content::RenderFrameHost& source,
                              const std::string& session_id,
                              base::OnceCallback<void(bool)> reply);
+// A native Ask must keep the same window credential from capture to claim.
+base::RepeatingCallback<bool()> PinFloorAskAuthority(
+    BrowserWindowInterface& window);
 void OfferCapturedAsk(BrowserWindowInterface& window,
                       content::WebContents& source,
                       uint64_t capture_request,
@@ -191,6 +194,15 @@ void OpenFeedDraft(content::RenderFrameHost& source,
                    const std::string& text,
                    const std::string& mode,
                    base::OnceCallback<void(bool)> reply);
+// AU1.shell.F7 (openFloorDraft): hand a draft-bearing /chat link's words to
+// the window's floor composer as a Do draft. Admitted on the floor-focus
+// pages (feed and chat family, ForegroundFloorWindow) while the floor owns
+// chat. Words only (chrome::IsMagicanFloorDraftText); consumes the page's
+// gesture; fills the draft under the OpenFeedDraft lease and never sends.
+// A false reply means the page keeps the words.
+void OpenFloorDraft(content::RenderFrameHost& source,
+                    const std::string& text,
+                    base::OnceCallback<void(bool)> reply);
 // AU3.first-days.8: hand a finished dictated ask from the active Drop Lite
 // capture to the window's floor composer as a Do draft. This shares the
 // OpenFeedDraft custody — the floor applies the draft and acknowledges

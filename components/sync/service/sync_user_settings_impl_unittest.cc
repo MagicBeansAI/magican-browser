@@ -974,6 +974,27 @@ TEST_F(SyncUserSettingsImplTest, MagicanSyncPrefersOnlyWhatTheHubStores) {
                   .Has(PRIORITY_PREFERENCES));
 }
 
+TEST_F(SyncUserSettingsImplTest, MagicanPasswordsRequireExplicitOptIn) {
+  pref_service_.SetBoolean(prefs::kEnableLocalSyncBackend, true);
+  sync_prefs_ = std::make_unique<SyncPrefs>(&pref_service_);
+  auto settings = MakeSyncUserSettings(GetUserTypes());
+  settings->RestrictToMagicanSyncTypes();
+  settings->SetSelectedTypes(/*sync_everything=*/false,
+                             {UserSelectableType::kPasswords});
+
+  ON_CALL(sync_service_crypto_delegate_, GetPassphraseType)
+      .WillByDefault(Return(PassphraseType::kCustomPassphrase));
+  EXPECT_FALSE(settings->GetPreferredDataTypes().Has(PASSWORDS));
+
+  pref_service_.SetBoolean(prefs::kMagicanSyncPasswords, true);
+  EXPECT_TRUE(settings->GetPreferredDataTypes().Has(PASSWORDS));
+  EXPECT_FALSE(settings->GetPreferredDataTypes().Has(WEBAUTHN_CREDENTIAL));
+
+  ON_CALL(sync_service_crypto_delegate_, GetPassphraseType)
+      .WillByDefault(Return(PassphraseType::kKeystorePassphrase));
+  EXPECT_FALSE(settings->GetPreferredDataTypes().Has(PASSWORDS));
+}
+
 }  // namespace
 
 }  // namespace syncer

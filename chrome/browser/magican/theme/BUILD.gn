@@ -110,10 +110,12 @@ if (is_mac || is_linux) {
       "magican_theme_document.cc",
       "magican_theme_document.h",
     ]
-    # The public header includes the mojom and the pending receiver.
+    # The public header includes the mojom, the pending receiver and
+    # content::Visibility.
     public_deps = [
       "//base",
       "//chrome/common:mojo_bindings",
+      "//content/public/browser",
       "//mojo/public/cpp/bindings",
     ]
     deps = [
@@ -127,7 +129,6 @@ if (is_mac || is_linux) {
       "//chrome/common:magican_ui_origin",
       "//components/prefs",
       "//components/tabs:public",
-      "//content/public/browser",
       "//ui/native_theme",
       "//url",
     ]
@@ -136,6 +137,12 @@ if (is_mac || is_linux) {
         "//chrome/browser/magican/helpers:supervisor",
         "//chrome/browser/magican/settings:core",
         "//chrome/browser/magican/startup",
+      ]
+    }
+    if (is_linux) {
+      deps += [
+        "//chrome/browser/magican/startup",
+        "//chrome/browser/ui/browser_window",
       ]
     }
   }
@@ -161,7 +168,15 @@ source_set("unit_tests") {
     "//ui/gfx:color_utils",
   ]
   if (is_mac || is_linux) {
-    sources += [ "magican_theme_preview_unittest.cc" ]
-    deps += [ ":preview" ]
+    sources += [
+      "magican_theme_document_unittest.cc",
+      "magican_theme_preview_unittest.cc",
+    ]
+    deps += [
+      ":preview",
+      ":theme",
+      "//chrome/common:mojo_bindings",
+      "//content/public/browser",
+    ]
   }
 }

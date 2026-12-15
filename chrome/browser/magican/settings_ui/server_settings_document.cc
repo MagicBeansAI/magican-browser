@@ -25,7 +25,13 @@
 #include "chrome/browser/magican/settings_ui/settings_ui_service.h"
 #if BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/composer/linux_studio_pin.h"
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
+#include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/weak_document_ptr.h"
 #endif
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/magican/composer/composer_document.h"
@@ -63,11 +69,24 @@ constexpr char kUnavailable[] =
 constexpr char kBadArguments[] =
     R"({"ok":false,"error":"Invalid Magican Settings arguments"})";
 
+#if BUILDFLAG(IS_LINUX)
+BrowserWindowInterface* LinuxPackagedTabWindow(content::RenderFrameHost& frame);
+
+base::WeakPtr<BrowserWindowInterface> LinuxDocumentOwner(
+    content::RenderFrameHost& frame) {
+  auto* window = LinuxPackagedTabWindow(frame);
+  return window ? window->GetWeakPtr() : base::WeakPtr<BrowserWindowInterface>();
+}
+#endif
+
 class AdmittedSettingsDocument final
     : public content::DocumentUserData<AdmittedSettingsDocument> {
  public:
   SettingsSurface surface() const { return surface_; }
 #if BUILDFLAG(IS_MAC)
+  const auto& workspace_key() const { return workspace_key_; }
+#elif BUILDFLAG(IS_LINUX)
+  BrowserWindowInterface* linux_window() const { return linux_window_.get(); }
   const auto& workspace_key() const { return workspace_key_; }
 #endif
 
@@ -80,12 +99,21 @@ class AdmittedSettingsDocument final
 #if BUILDFLAG(IS_MAC)
         ,
         workspace_key_(WorkspaceDocumentKey(*frame))
+#elif BUILDFLAG(IS_LINUX)
+        ,
+        linux_window_(LinuxDocumentOwner(*frame)),
+        workspace_key_(linux_window_
+                           ? startup::LinuxWorkspaceWindowSession::CurrentKey(*linux_window_)
+                           : std::nullopt)
 #endif
   {
   }
 
   const SettingsSurface surface_;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_LINUX)
+  const base::WeakPtr<BrowserWindowInterface> linux_window_;
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   const std::optional<base::UnguessableToken> workspace_key_;
 #endif
   DOCUMENT_USER_DATA_KEY_DECL();
@@ -109,6 +137,57 @@ bool IsLoomHandoffPage(content::RenderFrameHost& frame) {
 bool IsOverviewPresentationFrame(content::RenderFrameHost& frame) {
   return IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
          purposes::IsOwnedOverviewDocument(frame);
+}
+#endif
+
+#if BUILDFLAG(IS_LINUX)
+BrowserWindowInterface* LinuxPackagedTabWindow(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!frame.IsActive() || frame.IsErrorDocument() ||
+      !frame.IsInPrimaryMainFrame() || frame.GetParentOrOuterDocument() ||
+      !frame.GetWebUI() || !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url)) {
+    return nullptr;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* profile = Profile::FromBrowserContext(frame.GetBrowserContext());
+  if (!contents || contents->GetPrimaryMainFrame() != &frame ||
+      !profile || !profile->IsRegularProfile() || profile->IsOffTheRecord() ||
+      contents->GetController().GetPendingEntry()) {
+    return nullptr;
+  }
+  auto* window = GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(contents);
+  return window && window->GetProfile() == profile &&
+                 window->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+                 !window->IsDeleteScheduled() && BrowserInitState::From(window)
+             ? window
+             : nullptr;
+}
+
+base::DictValue LinuxWorkspaceIdentity(content::RenderFrameHost& frame) {
+  auto* window = LinuxPackagedTabWindow(frame);
+  if (!window) {
+    return base::DictValue().Set("ok", false);
+  }
+  const auto* init = BrowserInitState::From(window);
+  const bool required = init->RequiresMagicanWorkspaceSession();
+  const bool bound =
+      startup::LinuxWorkspaceWindowSession::CurrentKey(*window).has_value();
+  auto result =
+      base::DictValue().Set("ok", true).Set("required", required).Set("bound", bound);
+  if (bound) {
+    const auto& binding = *init->magican_workspace();
+    result.Set("principal", binding.principal)
+        .Set("workspace", binding.workspace_id);
+  }
+  return result;
+}
+
+base::DictValue LinuxWorkspaceError(bool authority_changed) {
+  return base::DictValue()
+      .Set("ok", false)
+      .Set("error_code", authority_changed ? "workspace_authority_changed"
+                                          : "workspace_request_unavailable");
 }
 #endif
 
@@ -159,6 +238,10 @@ std::optional<SettingsSurface> GetDocumentSurface(
   return std::nullopt;
 #else
 #if BUILDFLAG(IS_LINUX)
+  auto* window = LinuxPackagedTabWindow(frame);
+  if (window && BrowserInitState::From(window)->RequiresMagicanWorkspaceSession()) {
+    return SettingsSurface::kWorkspace;
+  }
   if (startup::IsVibeDevTerminalDocument(frame)) {
     return SettingsSurface::kVibeDevTerminal;
   }
@@ -171,6 +254,11 @@ std::optional<SettingsSurface> GetDocumentSurface(
        drop_lite::DropLiteDocument::IsTrustedDocument(frame))) {
     return SettingsSurface::kDropLite;
   }
+#if BUILDFLAG(IS_LINUX)
+  if (window) {
+    return SettingsSurface::kWorkspaceIdentityOnly;
+  }
+#endif
   return std::nullopt;
 #endif
 }
@@ -185,6 +273,13 @@ bool CanUseServerSettings(content::RenderFrameHost& frame) {
 #if BUILDFLAG(IS_MAC)
   if (*surface == SettingsSurface::kWorkspace) {
     return document->workspace_key() == WorkspaceDocumentKey(frame);
+  }
+#elif BUILDFLAG(IS_LINUX)
+  if (*surface == SettingsSurface::kWorkspace) {
+    auto* window = LinuxPackagedTabWindow(frame);
+    return window && window == document->linux_window() &&
+           document->workspace_key() ==
+               startup::LinuxWorkspaceWindowSession::CurrentKey(*window);
   }
 #endif
   return true;
@@ -257,6 +352,25 @@ bool CanInvokeSettingsCommand(content::RenderFrameHost& frame,
 }
 
 #if BUILDFLAG(IS_MAC)
+bool CanUsePackagedSpendDocument(content::RenderFrameHost& frame) {
+  const auto* document =
+      AdmittedSettingsDocument::GetForCurrentDocument(&frame);
+  if (!document || !IsPackagedWorkspaceIdentityFrame(frame)) {
+    return false;
+  }
+  const auto current = GetDocumentSurface(frame);
+  if (document->surface() == SettingsSurface::kWorkspace ||
+      current == SettingsSurface::kWorkspace) {
+    return CanUseServerSettings(frame);
+  }
+  // Personal uses one app document as it moves between Feed, Work and
+  // Attention. The dispatcher rechecks the live route and verified profile.
+  return document->surface() == SettingsSurface::kWorkspaceIdentityOnly ||
+         document->surface() == SettingsSurface::kDropLite ||
+         document->surface() == SettingsSurface::kServerSettings ||
+         document->surface() == SettingsSurface::kLocalLogin;
+}
+
 bool ResumeWelcomeFromSetupSurface(content::RenderFrameHost& frame) {
   const GURL& url = frame.GetLastCommittedURL();
   if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
@@ -502,12 +616,28 @@ class ServerSettingsDocument final
   void Invoke(const std::string& command,
               const std::string& arguments_json,
               InvokeCallback reply) override {
-    const bool wake_inventory = command == "getWakeModelInventory";
+    // The wake-inventory admission class also covers the managed install and
+    // uninstall verbs: one voice-only document gate for the whole wake model.
+    const bool wake_inventory =
+        command == "getWakeModelInventory" || command == "installWakeModel" ||
+        command == "uninstallWakeModel";
     const bool admitted = settings_admitted_ ||
                           (wake_inventory && wake_inventory_admitted_);
     bool can_invoke =
         CanInvokeSettingsCommand(render_frame_host(), wake_inventory);
 #if BUILDFLAG(IS_MAC)
+    if (IsPairedProductFrame(render_frame_host()) &&
+        command != "workspaceIdentity" &&
+        command != "workspacePairedProductStatus" &&
+        command != "workspacePairedProductRead" &&
+        command != "workspacePairedProductEvents") {
+      std::move(reply).Run(kUnavailable);
+      return;
+    }
+    const bool confirm_spend = command == "confirmWorkspaceSpend";
+    if (confirm_spend) {
+      can_invoke = CanUsePackagedSpendDocument(render_frame_host());
+    }
     // The same document can release its exact existing claim after a
     // same-document route change. This never admits a new claim.
     can_invoke |= tape_sheet_.has_value() && command == "endTapeSheet";
@@ -527,6 +657,15 @@ class ServerSettingsDocument final
       std::move(reply).Run(kBadArguments);
       return;
     }
+#if BUILDFLAG(IS_MAC)
+    if (confirm_spend) {
+      RunSettingsUiCommand(
+          render_frame_host(), command, std::move(*args),
+          base::BindOnce(&ServerSettingsDocument::ReplyToSpend,
+                         weak_factory_.GetWeakPtr(), std::move(reply)));
+      return;
+    }
+#endif
     auto finish = base::BindOnce(&ServerSettingsDocument::Reply,
                                  weak_factory_.GetWeakPtr(), wake_inventory,
                                  std::move(reply));
@@ -579,6 +718,15 @@ class ServerSettingsDocument final
       } else {
         std::move(finish).Run(ReadPackagedWorkspaceIdentity(frame));
       }
+      return;
+    }
+    if (command == "workspacePairedProductAvailable" ||
+        command == "workspacePairedProductOpen" ||
+        command == "workspacePairedProductStatus" ||
+        command == "workspacePairedProductRead" ||
+        command == "workspacePairedProductEvents") {
+      RunPairedProductWindowCommand(render_frame_host(), command, *args,
+                                    std::move(finish));
       return;
     }
     if (source == SettingsSurface::kWorkspaceIdentityOnly ||
@@ -723,18 +871,32 @@ class ServerSettingsDocument final
     }
 #endif
 #if BUILDFLAG(IS_LINUX)
-    if (GetDocumentSurface(render_frame_host()) ==
-        SettingsSurface::kVibeDevTerminal) {
-      if (command == "readVibeDevPreviewFrame") {
-        const auto* project = args->FindString("project");
-        if (!project || args->size() != 1) {
-          std::move(finish).Run(base::DictValue().Set("ok", false));
-          return;
-        }
-        composer::ReadLinuxStudioPreview(render_frame_host(), *project,
-                                         std::move(finish));
+    if (command == "openLinuxWorkspaceWindow") {
+      OpenLinuxWorkspaceWindow(*args, std::move(finish));
+      return;
+    }
+    if (command == "workspaceIdentity" && args->empty()) {
+      std::move(finish).Run(LinuxWorkspaceIdentity(render_frame_host()));
+      return;
+    }
+    const auto linux_surface = GetDocumentSurface(render_frame_host());
+    if (command == "readVibeDevPreviewFrame" &&
+        (linux_surface == SettingsSurface::kWorkspace ||
+         linux_surface == SettingsSurface::kVibeDevTerminal)) {
+      const auto* project = args->FindString("project");
+      if (!project || args->size() != 1) {
+        std::move(finish).Run(base::DictValue().Set("ok", false));
         return;
       }
+      composer::ReadLinuxStudioPreview(render_frame_host(), *project,
+                                       std::move(finish));
+      return;
+    }
+    if (linux_surface == SettingsSurface::kWorkspace) {
+      ReadLinuxWorkspace(command, *args, std::move(finish));
+      return;
+    }
+    if (linux_surface == SettingsSurface::kVibeDevTerminal) {
       const auto focused = args->FindBool("focused");
       const bool accepted = command == "vibeTerminalFocus" &&
                             args->size() == 1 && focused.has_value() &&
@@ -774,6 +936,111 @@ class ServerSettingsDocument final
 #endif
   }
 
+#if BUILDFLAG(IS_LINUX)
+  void OpenLinuxWorkspaceWindow(const base::DictValue& args,
+                                SettingsReply reply) {
+    auto& frame = render_frame_host();
+    auto* source = LinuxPackagedTabWindow(frame);
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    const auto& address = frame.GetLastCommittedURL();
+    const auto* workspace = args.FindString("workspace");
+    const auto* sign_in_set = args.FindString("signInSet");
+    const auto* generation = args.FindString("generation");
+    if (!source || !source->IsActive() || !contents ||
+        !source->GetTabStripModel() ||
+        source->GetTabStripModel()->GetActiveWebContents() != contents ||
+        address.path() != "/settings" || args.size() != 3 || !workspace ||
+        !sign_in_set || !generation ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/false));
+      return;
+    }
+    startup::LinuxWorkspaceWindowSession::OpenDedicatedWindow(
+        *source, *workspace, *sign_in_set, *generation,
+        base::BindRepeating(
+            [](content::WeakDocumentPtr document,
+               base::WeakPtr<BrowserWindowInterface> source,
+               const GURL& address) {
+              auto* frame = document.AsRenderFrameHostIfValid();
+              if (!source || !frame ||
+                  frame->GetLastCommittedURL() != address ||
+                  LinuxPackagedTabWindow(*frame) != source.get() ||
+                  !source->GetTabStripModel()) {
+                return false;
+              }
+              return source->GetTabStripModel()->GetActiveWebContents() ==
+                     content::WebContents::FromRenderFrameHost(frame);
+            },
+            frame.GetWeakDocumentPtr(), source->GetWeakPtr(), address),
+        base::BindOnce(
+            [](SettingsReply reply, bool opened) {
+              std::move(reply).Run(base::DictValue().Set("ok", opened));
+            },
+            std::move(reply)));
+  }
+
+  void ReadLinuxWorkspace(const std::string& command,
+                          const base::DictValue& args,
+                          SettingsReply reply) {
+    auto& frame = render_frame_host();
+    auto* window = LinuxPackagedTabWindow(frame);
+    const auto key = window
+                         ? startup::LinuxWorkspaceWindowSession::CurrentKey(*window)
+                         : std::nullopt;
+    if (!key) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/true));
+      return;
+    }
+    const auto* method = args.FindString("method");
+    const auto* path = args.FindString("path");
+    if (command != "workspaceFetch" || !method || *method != "GET" || !path ||
+        args.size() != 2 || pending_workspace_reads_ >= 4) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/false));
+      return;
+    }
+
+    ++pending_workspace_reads_;
+    auto [completed, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!startup::LinuxWorkspaceWindowSession::StartRead(
+            *window, *path,
+            base::BindOnce(
+                &ServerSettingsDocument::FinishLinuxWorkspaceRead,
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                frame.GetLastCommittedURL(), window->GetWeakPtr(),
+                *key, std::move(completed)))) {
+      --pending_workspace_reads_;
+      std::move(refused).Run(LinuxWorkspaceError(/*authority_changed=*/false));
+    }
+  }
+
+  void FinishLinuxWorkspaceRead(
+      content::WeakDocumentPtr document,
+      const GURL& address,
+      base::WeakPtr<BrowserWindowInterface> owner,
+      const base::UnguessableToken& key,
+      SettingsReply reply,
+      std::optional<credential::InboundHttp> result) {
+    --pending_workspace_reads_;
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* window = frame ? LinuxPackagedTabWindow(*frame) : nullptr;
+    if (!window || window != owner.get() ||
+        startup::LinuxWorkspaceWindowSession::CurrentKey(*window) != key) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/true));
+      return;
+    }
+    if (!result || frame->GetLastCommittedURL() != address) {
+      std::move(reply).Run(LinuxWorkspaceError(/*authority_changed=*/false));
+      return;
+    }
+    std::move(reply).Run(base::DictValue()
+                             .Set("ok", true)
+                             .Set("status", result->status)
+                             .Set("body", std::move(result->body)));
+  }
+
+  int pending_workspace_reads_ = 0;
+#endif
+
   void Reply(bool wake_inventory,
              InvokeCallback reply,
              base::DictValue result) {
@@ -783,6 +1050,16 @@ class ServerSettingsDocument final
     }
     std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
   }
+
+#if BUILDFLAG(IS_MAC)
+  void ReplyToSpend(InvokeCallback reply, base::DictValue result) {
+    if (!CanUsePackagedSpendDocument(render_frame_host())) {
+      result = SettingsUiError(
+          "The tab changed. Check the original run for the outcome.");
+    }
+    std::move(reply).Run(base::WriteJson(result).value_or(kUnavailable));
+  }
+#endif
 
   bool settings_admitted_ = false;
   bool wake_inventory_admitted_ = false;

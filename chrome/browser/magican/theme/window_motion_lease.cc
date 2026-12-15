@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <utility>
 
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
@@ -19,8 +20,8 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
-#include "content/public/browser/web_contents.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/web_contents.h"
 
 namespace magican::motion {
 namespace {
@@ -34,6 +35,24 @@ struct WebMotionReport {
   int moments;
 };
 
+struct WebMotionReservation {
+  content::WeakDocumentPtr document;
+  WindowMotionKind kind;
+};
+
+using ReservationKey = std::pair<content::GlobalRenderFrameHostId, uint64_t>;
+
+int LimitFor(WindowMotionKind kind) {
+  switch (kind) {
+    case WindowMotionKind::kFlourish:
+      return kMaxFlourishes;
+    case WindowMotionKind::kAmbient:
+      return kMaxAmbientLayers;
+    case WindowMotionKind::kMoment:
+      return kMaxMoments;
+  }
+}
+
 class WindowLease {
  public:
   explicit WindowLease(BrowserWindowInterface& window)
@@ -46,12 +65,8 @@ class WindowLease {
   bool current() const { return !!window_; }
 
   base::ScopedClosureRunner Acquire() {
-    PruneReports();
-    int web_moments = 0;
-    for (const auto& entry : web_reports_) {
-      web_moments += entry.second.moments;
-    }
-    if (web_moments + native_.moments() >= kMaxMoments ||
+    Prune();
+    if (Used(WindowMotionKind::kMoment) >= kMaxMoments ||
         !native_.TryAcquireMoment(Level::kFull)) {
       return {};
     }
@@ -65,7 +80,7 @@ class WindowLease {
   }
 
   int Report(content::RenderFrameHost& frame, std::optional<int> moments) {
-    PruneReports();
+    Prune();
     if (!moments) {
       return native_.moments();
     }
@@ -75,41 +90,89 @@ class WindowLease {
     } else if (web_reports_.size() < kMaximumReports ||
                web_reports_.contains(key)) {
       web_reports_.insert_or_assign(
-          key, WebMotionReport{frame.GetWeakDocumentPtr(),
-                               base::TimeTicks::Now(),
-                               std::clamp(*moments, 0, kMaxMoments)});
+          key,
+          WebMotionReport{frame.GetWeakDocumentPtr(), base::TimeTicks::Now(),
+                          std::clamp(*moments, 0, kMaxMoments)});
     }
     return native_.moments();
   }
 
+  bool Reserve(content::RenderFrameHost& frame,
+               WindowMotionKind kind,
+               uint64_t request_id) {
+    Prune();
+    if (!IsVisibleHere(frame.GetWeakDocumentPtr())) {
+      return false;
+    }
+    const ReservationKey key{frame.GetGlobalId(), request_id};
+    auto existing = reservations_.find(key);
+    if (existing != reservations_.end()) {
+      return existing->second.kind == kind;
+    }
+    if (Used(kind) >= LimitFor(kind)) {
+      return false;
+    }
+    reservations_.emplace(
+        key, WebMotionReservation{frame.GetWeakDocumentPtr(), kind});
+    return true;
+  }
+
+  void Release(content::RenderFrameHost& frame, uint64_t request_id) {
+    Prune();
+    reservations_.erase(ReservationKey{frame.GetGlobalId(), request_id});
+  }
+
  private:
-  void PruneReports() {
+  int Used(WindowMotionKind kind) const {
+    int count = 0;
+    if (kind == WindowMotionKind::kMoment) {
+      count = native_.moments();
+      for (const auto& entry : web_reports_) {
+        count += entry.second.moments;
+      }
+    }
+    for (const auto& entry : reservations_) {
+      count += entry.second.kind == kind;
+    }
+    return count;
+  }
+
+  bool IsVisibleHere(const content::WeakDocumentPtr& document) const {
+    auto* frame = document.AsRenderFrameHostIfValid();
+    auto* contents =
+        frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    return contents && frame->IsActive() &&
+           (!tab || tab->GetBrowserWindowInterface() == window_.get()) &&
+           contents->GetVisibility() == content::Visibility::VISIBLE;
+  }
+
+  void Prune() {
     const auto now = base::TimeTicks::Now();
     std::erase_if(web_reports_, [this, now](const auto& entry) {
-      auto* frame = entry.second.document.AsRenderFrameHostIfValid();
-      auto* contents =
-          frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
-      auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents)
-                           : nullptr;
-      return !contents || !frame->IsActive() ||
-             (tab && tab->GetBrowserWindowInterface() != window_.get()) ||
-             contents->GetVisibility() != content::Visibility::VISIBLE ||
+      return !IsVisibleHere(entry.second.document) ||
              now - entry.second.updated >= kReportLifetime;
+    });
+    // A live one-shot keeps its slot until its renderer releases it. A
+    // delayed browser or renderer reply cannot age out a running effect.
+    std::erase_if(reservations_, [this](const auto& entry) {
+      return !IsVisibleHere(entry.second.document);
     });
   }
 
   const base::WeakPtr<BrowserWindowInterface> window_;
   MotionBudget native_;
   std::map<content::GlobalRenderFrameHostId, WebMotionReport> web_reports_;
+  std::map<ReservationKey, WebMotionReservation> reservations_;
   base::WeakPtrFactory<WindowLease> weak_factory_{this};
 };
 
 WindowLease& LeaseFor(BrowserWindowInterface& window) {
   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
   static base::NoDestructor<std::map<int, std::unique_ptr<WindowLease>>> leases;
-  std::erase_if(*leases, [](const auto& entry) {
-    return !entry.second->current();
-  });
+  std::erase_if(*leases,
+                [](const auto& entry) { return !entry.second->current(); });
   auto& lease = (*leases)[window.GetSessionID().id()];
   if (!lease || !lease->current_for(window)) {
     lease = std::make_unique<WindowLease>(window);
@@ -127,6 +190,19 @@ WindowMotionSnapshot ReportWindowMotion(BrowserWindowInterface& window,
                                         content::RenderFrameHost& frame,
                                         std::optional<int> moments) {
   return {window.GetSessionID().id(), LeaseFor(window).Report(frame, moments)};
+}
+
+bool ReserveWindowMotion(BrowserWindowInterface& window,
+                         content::RenderFrameHost& frame,
+                         WindowMotionKind kind,
+                         uint64_t request_id) {
+  return LeaseFor(window).Reserve(frame, kind, request_id);
+}
+
+void ReleaseWindowMotion(BrowserWindowInterface& window,
+                         content::RenderFrameHost& frame,
+                         uint64_t request_id) {
+  LeaseFor(window).Release(frame, request_id);
 }
 
 }  // namespace magican::motion

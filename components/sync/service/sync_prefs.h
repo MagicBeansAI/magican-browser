@@ -196,6 +196,7 @@ class SyncPrefs {
   bool IsMagicanHistoryEnabled() const;
   // Dark PR35 opt-in: Passwords (never passkeys) on a Magican sync profile.
   bool IsMagicanPasswordsEnabled() const;
+  bool IsMagicanExtensionsEnabled() const;
 
   // The user's passphrase type, determined the first time the engine is
   // successfully initialized.

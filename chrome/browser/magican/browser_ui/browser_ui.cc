@@ -141,22 +141,6 @@ std::optional<std::string> ReadWindowMotion(content::WebContents* contents,
   }
   const std::string document = base::NumberToString(frame->GetNavigationId());
   const auto query = url.query();
-  std::optional<int> moments;
-  if (query != "hello") {
-    constexpr std::string_view kMoments = "moments=";
-    const std::string suffix = base::StrCat({"&document=", document});
-    if (!query.starts_with(kMoments) || !query.ends_with(suffix) ||
-        query.size() != kMoments.size() + 1 + suffix.size()) {
-      return std::nullopt;
-    }
-    const char count = query[kMoments.size()];
-    if (count < '0' || count > '2') {
-      return std::nullopt;
-    }
-    moments = contents->GetVisibility() == content::Visibility::VISIBLE
-                  ? count - '0'
-                  : 0;
-  }
   auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
   BrowserWindowInterface* window =
       tab ? tab->GetBrowserWindowInterface() : nullptr;
@@ -170,11 +154,64 @@ std::optional<std::string> ReadWindowMotion(content::WebContents* contents,
       window->GetProfile() != contents->GetBrowserContext()) {
     return std::nullopt;
   }
+  std::optional<int> moments;
+  std::optional<bool> reserved;
+  if (query != "hello") {
+    constexpr std::string_view kMoments = "moments=";
+    const std::string suffix = base::StrCat({"&document=", document});
+    if (!query.ends_with(suffix)) {
+      return std::nullopt;
+    }
+    const auto action = query.substr(0, query.size() - suffix.size());
+    if (action.starts_with(kMoments) && action.size() == kMoments.size() + 1) {
+      const char count = action.back();
+      if (count < '0' || count > '2') {
+        return std::nullopt;
+      }
+      moments = contents->GetVisibility() == content::Visibility::VISIBLE
+                    ? count - '0'
+                    : 0;
+    } else {
+      const auto split = action.find('=');
+      if (split == std::string_view::npos) {
+        return std::nullopt;
+      }
+      const auto verb = action.substr(0, split);
+      const auto id = action.substr(split + 1);
+      uint64_t request_id;
+      if (id.empty() || id.size() > 19 ||
+          id.find_first_not_of("0123456789") != std::string_view::npos ||
+          !base::StringToUint64(id, &request_id) || request_id == 0) {
+        return std::nullopt;
+      }
+      if (verb == "release") {
+        motion::ReleaseWindowMotion(*window, *frame, request_id);
+        reserved = false;
+      } else {
+        motion::WindowMotionKind kind;
+        if (verb == "flourish") {
+          kind = motion::WindowMotionKind::kFlourish;
+        } else if (verb == "ambient") {
+          kind = motion::WindowMotionKind::kAmbient;
+        } else if (verb == "moment") {
+          kind = motion::WindowMotionKind::kMoment;
+        } else {
+          return std::nullopt;
+        }
+        reserved = motion::ReserveWindowMotion(*window, *frame, kind, request_id);
+      }
+    }
+  }
   const auto snapshot = motion::ReportWindowMotion(*window, *frame, moments);
-  return base::WriteJson(base::DictValue()
-                             .Set("window_id", snapshot.window_id)
-                             .Set("document", document)
-                             .Set("native_moments", snapshot.native_moments));
+  base::DictValue payload;
+  payload.Set("window_id", snapshot.window_id);
+  payload.Set("document", document);
+  payload.Set("native_moments", snapshot.native_moments);
+  payload.Set("reservation_version", 1);
+  if (reserved.has_value()) {
+    payload.Set("reserved", *reserved);
+  }
+  return base::WriteJson(payload);
 }
 
 std::string EverydayMagicHost(content::WebContents* contents) {

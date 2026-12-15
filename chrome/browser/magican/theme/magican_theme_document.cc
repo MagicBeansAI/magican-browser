@@ -57,6 +57,10 @@
 #include "chrome/browser/magican/startup/startup_custody.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#elif BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#include "chrome/browser/magican/startup/startup_session.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #endif
 
 namespace magican::theme {
@@ -178,9 +182,16 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
   explicit PrincipalThemeSync(Profile& profile)
       : profile_(profile),
         owner_(startup::MakeCustodyOwner(profile.GetPath())),
+        look_(ReadLook(*profile.GetPrefs())),
         listener_(startup::GetStartupSession().AddListener(
             base::BindRepeating(&PrincipalThemeSync::OnSessionChanged,
-                                base::Unretained(this)))) {}
+                                base::Unretained(this)))) {
+    pref_changes_.Init(profile.GetPrefs());
+    pref_changes_.Add(
+        kAppearancePref,
+        base::BindRepeating(&PrincipalThemeSync::OnAppearanceChanged,
+                            base::Unretained(this)));
+  }
 
   ~PrincipalThemeSync() override {
     startup::GetStartupSession().RemoveListener(listener_);
@@ -220,7 +231,7 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
     in_flight_ = startup::CustodyTaskRunner(owner_)->PostTaskAndReplyWithResult(
         FROM_HERE, std::move(request),
         base::BindOnce(&PrincipalThemeSync::OnReply, weak_factory_.GetWeakPtr(),
-                       std::move(authority), revision_, local,
+                       std::move(authority), revision_, look_revision_, local,
                        std::move(write)));
   }
 
@@ -262,8 +273,17 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
     Refresh();
   }
 
+  void OnAppearanceChanged() {
+    const auto current = ReadLook(*profile_->GetPrefs());
+    if (look_ != current) {
+      look_ = current;
+      ++look_revision_;
+    }
+  }
+
   void OnReply(Authority authority,
                uint64_t revision,
+               uint64_t look_revision,
                Appearance local,
                std::optional<std::string> write,
                std::optional<startup::PrincipalThemePreference> reply) {
@@ -273,7 +293,14 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
       Refresh();
       return;
     }
-    if (!reply || !reply->saved) {
+    if (!reply) {
+      return;
+    }
+    if (reply->look && look_revision == look_revision_ &&
+        *reply->look != look_) {
+      SaveLook(*profile_->GetPrefs(), *reply->look);
+    }
+    if (!reply->saved) {
       return;
     }
     if (write) {
@@ -309,12 +336,90 @@ class PrincipalThemeSync : public base::SupportsUserData::Data {
 
   const raw_ref<Profile> profile_;
   const startup::CustodyOwner owner_;
+  std::string look_;
+  uint64_t look_revision_ = 0;
   const uint64_t listener_;
+  PrefChangeRegistrar pref_changes_;
   std::optional<Authority> last_authority_;
   std::optional<PendingChoice> pending_;
   uint64_t revision_ = 0;
   bool in_flight_ = false;
   base::WeakPtrFactory<PrincipalThemeSync> weak_factory_{this};
+};
+#elif BUILDFLAG(IS_LINUX)
+class LinuxPrincipalLookSync : public base::SupportsUserData::Data {
+ public:
+  static LinuxPrincipalLookSync& ForProfile(Profile& profile) {
+    static constexpr int kKey = 0;
+    auto* sync =
+        static_cast<LinuxPrincipalLookSync*>(profile.GetUserData(&kKey));
+    if (!sync) {
+      auto instance = std::make_unique<LinuxPrincipalLookSync>(profile);
+      sync = instance.get();
+      profile.SetUserData(&kKey, std::move(instance));
+    }
+    return *sync;
+  }
+
+  explicit LinuxPrincipalLookSync(Profile& profile)
+      : profile_(profile), look_(ReadLook(*profile.GetPrefs())) {
+    pref_changes_.Init(profile.GetPrefs());
+    pref_changes_.Add(
+        kAppearancePref,
+        base::BindRepeating(&LinuxPrincipalLookSync::OnAppearanceChanged,
+                            base::Unretained(this)));
+    listener_ = startup::GetStartupSession().AddListener(base::BindRepeating(
+        &LinuxPrincipalLookSync::OnSessionChanged, base::Unretained(this)));
+  }
+
+  ~LinuxPrincipalLookSync() override {
+    startup::GetStartupSession().RemoveListener(listener_);
+  }
+
+  void Refresh(BrowserWindowInterface& window) {
+    window_ = window.GetWeakPtr();
+    authority_ = startup::GetStartupSession().SessionAuthority(profile_key());
+    startup::ReadLinuxPrincipalLook(
+        window, base::BindOnce(&LinuxPrincipalLookSync::OnReply,
+                               weak_factory_.GetWeakPtr(), ++request_));
+  }
+
+ private:
+  uintptr_t profile_key() const {
+    return reinterpret_cast<uintptr_t>(&*profile_);
+  }
+
+  void OnSessionChanged(uintptr_t key, bool /*auth_lost*/) {
+    auto& session = startup::GetStartupSession();
+    if (key == profile_key() && window_ && window_->IsActive() &&
+        session.SessionAuthority(key) != authority_) {
+      Refresh(*window_);
+    }
+  }
+
+  void OnAppearanceChanged() {
+    const auto look = ReadLook(*profile_->GetPrefs());
+    if (look != look_) {
+      look_ = look;
+      ++request_;
+    }
+  }
+
+  void OnReply(uint64_t request, std::optional<std::string> look) {
+    if (look && *look != look_ && request == request_ && window_ &&
+        window_->IsActive() && !window_->IsDeleteScheduled()) {
+      SaveLook(*profile_->GetPrefs(), *look);
+    }
+  }
+
+  const raw_ref<Profile> profile_;
+  std::string look_;
+  base::WeakPtr<BrowserWindowInterface> window_;
+  std::optional<std::string> authority_;
+  PrefChangeRegistrar pref_changes_;
+  uint64_t listener_ = 0;
+  uint64_t request_ = 0;
+  base::WeakPtrFactory<LinuxPrincipalLookSync> weak_factory_{this};
 };
 #endif
 
@@ -640,15 +745,11 @@ class ThemeDocument final
       return;
     }
     AmbientState state = AmbientState::kInactive;
-    if (!tab_detached_ && tab_active_ && web_contents() &&
-        IsAdmittedThemeDocument(render_frame_host())) {
-      const bool visible =
-          web_contents()->GetVisibility() == content::Visibility::VISIBLE;
+    if (web_contents() && IsAdmittedThemeDocument(render_frame_host())) {
       const auto* battery_saver = battery_saver_.GetSource();
-      state =
-          visible && (!battery_saver || !battery_saver->IsBatterySaverActive())
-              ? AmbientState::kRunning
-              : AmbientState::kPaused;
+      state = AmbientStateFor(
+          !tab_detached_ && tab_active_, web_contents()->GetVisibility(),
+          battery_saver && battery_saver->IsBatterySaverActive());
     }
     if (state != last_ambient_) {
       last_ambient_ = state;
@@ -697,6 +798,17 @@ class ThemeDocument final
 };
 
 }  // namespace
+
+AmbientState AmbientStateFor(bool owns_window_slot,
+                             content::Visibility visibility,
+                             bool battery_saver_active) {
+  if (!owns_window_slot) {
+    return AmbientState::kInactive;
+  }
+  return visibility == content::Visibility::VISIBLE && !battery_saver_active
+             ? AmbientState::kRunning
+             : AmbientState::kPaused;
+}
 
 Appearance ReadAppearance(Profile& profile, bool include_frame) {
   const auto& value = profile.GetPrefs()->GetDict(kAppearancePref);
@@ -782,6 +894,18 @@ bool SaveAppearance(Profile& profile,
 void RefreshPrincipalTheme(Profile& profile) {
   if (auto* sync = PrincipalThemeSync::ForProfile(profile)) {
     sync->Refresh();
+  }
+}
+#elif BUILDFLAG(IS_LINUX)
+void RefreshLinuxPrincipalLook(BrowserWindowInterface& window) {
+  auto* profile = window.GetProfile();
+  if (base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
+      window.GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+      !window.IsDeleteScheduled() && profile && profile->IsRegularProfile() &&
+      !profile->IsOffTheRecord() &&
+      !profile->IsEnterpriseIsolatedModeProfile() &&
+      !profile->ShutdownStarted()) {
+    LinuxPrincipalLookSync::ForProfile(*profile).Refresh(window);
   }
 }
 #endif

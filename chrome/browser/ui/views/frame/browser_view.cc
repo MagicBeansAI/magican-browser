@@ -244,6 +244,10 @@
 #include "chrome/browser/ui/views/page_action/page_action_view.h"
 #include "chrome/browser/ui/views/permissions/chip/permission_dashboard_view.h"
 #include "chrome/browser/ui/views/profiles/avatar_toolbar_button.h"
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/linux_workspace_window_session.h"
+#include "chrome/browser/magican/theme/magican_theme_document.h"
+#endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #endif
@@ -513,6 +517,25 @@ using content::WebContents;
 using input::NativeWebKeyboardEvent;
 using web_modal::WebContentsModalDialogHost;
 
+#if BUILDFLAG(IS_MAC)
+class MagicanTapeSheetPaintObserver : public content::WebContentsObserver {
+ public:
+  MagicanTapeSheetPaintObserver(content::WebContents* contents,
+                                base::OnceClosure on_first_paint)
+      : content::WebContentsObserver(contents),
+        on_first_paint_(std::move(on_first_paint)) {}
+
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (on_first_paint_) {
+      std::move(on_first_paint_).Run();
+    }
+  }
+
+ private:
+  base::OnceClosure on_first_paint_;
+};
+#endif
+
 namespace {
 
 // The visible height of the shadow above the tabs. Clicks in this area are
@@ -762,13 +785,43 @@ class BrowserView::LeftLoomInput : public ui::EventObserver,
     peek_motion_.SetTweenType(browser_animations::kFlyoutTween);
   }
 
-  void AnimateDockFrom(int previous_width) {
+  void AnimateDockFrom(int previous_width, bool opening) {
     dock_start_width_ =
         std::max(previous_width, magican::LeftLoomCoordinator::kFoldedWidth);
     dock_motion_.Reset();
     const base::TimeDelta duration =
         view_->LeftRailAnimationDuration(/*peek=*/false)
             .value_or(base::TimeDelta());
+    if (!opening && view_->left_loom_rail_ &&
+        view_->left_loom_rail_->layer()) {
+      view_->left_loom_rail_->layer()->GetAnimator()->AbortAllAnimations();
+      view_->left_loom_rail_->layer()->SetOpacity(1.f);
+    }
+    if (opening && view_->left_loom_rail_) {
+      namespace motion = magican::motion;
+      auto* rail = view_->left_loom_rail_.get();
+      const auto level =
+          motion::MotionLevelFor(view_->GetProfile()->GetPrefs());
+      const auto assembly_delay =
+          motion::PanelAssemblyDelay(level, /*premium=*/false);
+      if (!rail->layer()) {
+        rail->SetPaintToLayer();
+        rail->layer()->SetFillsBoundsOpaquely(false);
+      }
+      rail->layer()->GetAnimator()->AbortAllAnimations();
+      if (assembly_delay.is_zero() || duration <= assembly_delay) {
+        rail->layer()->SetOpacity(1.f);
+      } else {
+        rail->layer()->SetOpacity(0.f);
+        views::AnimationBuilder content;
+        content.Once()
+            .SetDuration(assembly_delay)
+            .SetOpacity(rail, 0.f)
+            .Then()
+            .SetDuration(duration - assembly_delay)
+            .SetOpacity(rail, 1.f, gfx::Tween::EASE_OUT_3);
+      }
+    }
     dock_motion_.SetSlideDuration(duration);
     view_->left_loom_coordinator_->SetDockProgress(
         dock_start_width_, duration.is_zero() ? 1.0 : 0.0);
@@ -2484,7 +2537,7 @@ void BrowserView::OnLeftLoomDocumentEvent(
       RememberLeftLoomDock();
       if (left_loom_input_ && !left_loom_resize_start_ &&
           left_loom_coordinator_->IsLoomDocked() != was_open) {
-        left_loom_input_->AnimateDockFrom(dock_width);
+        left_loom_input_->AnimateDockFrom(dock_width, /*opening=*/expand);
       }
       break;
     }
@@ -3707,25 +3760,36 @@ bool BrowserView::StartListeningToActiveTab() {
   // First use on this site in this window session: disclose in the native
   // capture strip bound to this exact WebContents and document. The generic
   // notifier entry never starts a first capture by itself.
+  ++pending_tab_audio_generation_;
   pending_tab_audio_origin_ = origin;
   pending_tab_audio_contents_ = contents;
   pending_tab_audio_document_ =
       contents->GetPrimaryMainFrame()->GetWeakDocumentPtr();
   pending_tab_audio_navigation_id_ =
       contents->GetPrimaryMainFrame()->GetNavigationId();
-  if (toolbar_) {
-    toolbar_->SetWheelCaptureDisclosure(
-        u"Listen to this tab?",
-        u"This tab's audio only. Notes go to the conversation, then to Notes",
-        base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
-                            weak_ptr_factory_.GetWeakPtr()),
-        base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
-                            weak_ptr_factory_.GetWeakPtr()));
-  }
+  ShowPendingTabAudioDisclosure();
   return true;
 }
 
-void BrowserView::ConfirmPendingTabAudioDisclosure() {
+void BrowserView::ShowPendingTabAudioDisclosure() {
+  if (!toolbar_) {
+    return;
+  }
+  toolbar_->SetWheelCaptureDisclosure(
+      u"Listen to this tab?",
+      u"This tab's audio only. Notes go to the conversation, then to Notes",
+      base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
+                          weak_ptr_factory_.GetWeakPtr(),
+                          pending_tab_audio_generation_),
+      base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
+                          weak_ptr_factory_.GetWeakPtr(),
+                          pending_tab_audio_generation_));
+}
+
+void BrowserView::ConfirmPendingTabAudioDisclosure(uint64_t generation) {
+  if (generation != pending_tab_audio_generation_) {
+    return;
+  }
   auto* helper = ActiveNotifiersEar();
   auto* contents = GetActiveWebContents();
   const bool matches =
@@ -3738,7 +3802,7 @@ void BrowserView::ConfirmPendingTabAudioDisclosure() {
           pending_tab_audio_navigation_id_ &&
       helper->CanStartTabAudioCapture();
   if (!matches) {
-    CancelPendingTabAudioDisclosure();
+    CancelPendingTabAudioDisclosure(generation);
     return;
   }
   const std::string confirmed = *pending_tab_audio_origin_;
@@ -3748,12 +3812,16 @@ void BrowserView::ConfirmPendingTabAudioDisclosure() {
   UpdateNotifiersCapture();
 }
 
-void BrowserView::CancelPendingTabAudioDisclosure() {
+void BrowserView::CancelPendingTabAudioDisclosure(uint64_t generation) {
+  if (generation != pending_tab_audio_generation_) {
+    return;
+  }
   ClearPendingTabAudioDisclosure();
   UpdateNotifiersCapture();
 }
 
 void BrowserView::ClearPendingTabAudioDisclosure() {
+  ++pending_tab_audio_generation_;
   pending_tab_audio_origin_.reset();
   pending_tab_audio_contents_ = nullptr;
   pending_tab_audio_document_ = {};
@@ -4214,14 +4282,7 @@ void BrowserView::UpdateNotifiersCapture() {
             pending_tab_audio_navigation_id_) {
       ClearPendingTabAudioDisclosure();
     } else if (toolbar_) {
-      toolbar_->SetWheelCaptureDisclosure(
-          u"Listen to this tab?",
-          u"This tab's audio only. Notes go to the conversation, then to "
-          u"Notes",
-          base::BindRepeating(&BrowserView::ConfirmPendingTabAudioDisclosure,
-                              weak_ptr_factory_.GetWeakPtr()),
-          base::BindRepeating(&BrowserView::CancelPendingTabAudioDisclosure,
-                              weak_ptr_factory_.GetWeakPtr()));
+      ShowPendingTabAudioDisclosure();
       return;
     }
   }
@@ -5321,6 +5382,21 @@ bool BrowserView::ShowMagicanTapeSheet(content::WebContents& source,
   magican_tape_sheet_view_ = AddChildView(std::move(view));
   magican_tape_sheet_view_->SetPaintToLayer();
   magican_tape_sheet_view_->layer()->SetFillsBoundsOpaquely(false);
+  namespace motion = magican::motion;
+  const auto level = motion::MotionLevelFor(profile->GetPrefs());
+  const auto assembly_delay =
+      motion::PanelAssemblyDelay(level, /*premium=*/true);
+  const auto panel_duration = motion::DurationFor(level, motion::kDurBase);
+  if (assembly_delay.is_zero() || panel_duration <= assembly_delay) {
+    magican_tape_sheet_view_->layer()->SetOpacity(1.f);
+  } else {
+    magican_tape_sheet_view_->layer()->SetOpacity(0.f);
+    magican_tape_sheet_paint_observer_ =
+        std::make_unique<MagicanTapeSheetPaintObserver>(
+            magican_tape_sheet_view_->web_contents(),
+            base::BindOnce(&BrowserView::StartMagicanTapeSheetReveal,
+                           GetAsWeakPtr(), magican_tape_sheet_generation_));
+  }
   magican_tape_sheet_input_block_.emplace(
       source.IgnoreInputEvents(std::nullopt));
   window_scrim_view_->SetCanProcessEventsWithinSubtree(true);
@@ -5329,6 +5405,30 @@ bool BrowserView::ShowMagicanTapeSheet(content::WebContents& source,
   magican_tape_sheet_view_->LoadInitialURL(url);
   magican_tape_sheet_view_->RequestFocus();
   return true;
+}
+
+void BrowserView::StartMagicanTapeSheetReveal(unsigned generation) {
+  if (generation != magican_tape_sheet_generation_ ||
+      !magican_tape_sheet_view_) {
+    return;
+  }
+  namespace motion = magican::motion;
+  const auto level = motion::MotionLevelFor(browser_->GetProfile()->GetPrefs());
+  const auto assembly_delay =
+      motion::PanelAssemblyDelay(level, /*premium=*/true);
+  const auto panel_duration = motion::DurationFor(level, motion::kDurBase);
+  if (assembly_delay.is_zero() || panel_duration <= assembly_delay) {
+    magican_tape_sheet_view_->layer()->SetOpacity(1.f);
+    return;
+  }
+  views::AnimationBuilder content;
+  content.Once()
+      .SetDuration(assembly_delay)
+      .SetOpacity(magican_tape_sheet_view_.get(), 0.f)
+      .Then()
+      .SetDuration(panel_duration - assembly_delay)
+      .SetOpacity(magican_tape_sheet_view_.get(), 1.f,
+                  gfx::Tween::EASE_OUT_3);
 }
 
 void BrowserView::LayoutMagicanTapeSheet() {
@@ -5341,6 +5441,7 @@ void BrowserView::LayoutMagicanTapeSheet() {
 }
 
 void BrowserView::CloseMagicanTapeSheetView() {
+  magican_tape_sheet_paint_observer_.reset();
   if (magican_tape_sheet_view_) {
     auto* view = magican_tape_sheet_view_.get();
     magican_tape_sheet_view_ = nullptr;
@@ -6691,6 +6792,10 @@ void BrowserView::OnWidgetActivationChanged(views::Widget* widget,
   if (active && toolbar_ && toolbar_->avatar_toolbar_button()) {
     toolbar_->avatar_toolbar_button()->RefreshWorkspaceIdentity();
   }
+#elif BUILDFLAG(IS_LINUX)
+  if (active) {
+    magican::theme::RefreshLinuxPrincipalLook(*browser_);
+  }
 #endif
   if (!active && left_loom_input_) {
     left_loom_input_->Dismiss(/*restore_focus=*/false);
@@ -7571,6 +7676,8 @@ void BrowserView::AddedToWidget() {
   if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
     magican::theme::RefreshPrincipalTheme(*browser_->GetProfile());
   }
+#elif BUILDFLAG(IS_LINUX)
+  magican::theme::RefreshLinuxPrincipalLook(*browser_);
 #endif
 
   auto* browser_elements =
@@ -7790,6 +7897,43 @@ void BrowserView::AddedToWidget() {
                        }
                      },
                      weak_ptr_factory_.GetWeakPtr()));
+#elif BUILDFLAG(IS_LINUX)
+  linux_workspace_session_ =
+      magican::startup::LinuxWorkspaceWindowSession::Restore(
+          *browser_, base::BindRepeating(
+                         [](base::WeakPtr<BrowserView> view) {
+                           if (!view || !view->GetWidget() || !view->GetFrameView()) {
+                             return;
+                           }
+                           view->GetFrameView()->InvalidateLayout();
+                           if (view->browser_->IsActive()) {
+                             magican::theme::RefreshLinuxPrincipalLook(
+                                 *view->browser_);
+                           }
+                           const auto owner = view->browser_->GetWeakPtr();
+                           auto* strip = owner->GetTabStripModel();
+                           std::vector<base::WeakPtr<content::WebContents>> tabs;
+                           for (int index = 0; index < strip->count(); ++index) {
+                             auto* tab = strip->GetWebContentsAt(index);
+                             if (chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL())) {
+                               tabs.push_back(tab->GetWeakPtr());
+                             }
+                           }
+                           // The app reads identity once per document. Renew its
+                           // document stamp when the native binding changes.
+                           for (const auto& tab : tabs) {
+                             if (!owner || owner->IsDeleteScheduled() || !tab ||
+                                 owner->GetTabStripModel()->GetIndexOfWebContents(tab.get()) ==
+                                     TabStripModel::kNoTab ||
+                                 !chrome::IsPackagedMagicanUiUrl(tab->GetLastCommittedURL()) ||
+                                 tab->GetController().GetPendingEntry()) {
+                               continue;
+                             }
+                             tab->GetController().Reload(content::ReloadType::NORMAL,
+                                                         /*check_for_repost=*/true);
+                           }
+                         },
+                         weak_ptr_factory_.GetWeakPtr()));
 #endif
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   if (composer_bar_) {
@@ -8048,9 +8192,6 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       }
     } else {
       auto* coordinator = MagicanSidePanelCoordinator::From(browser_);
-      if (coordinator && coordinator->CloseLoom()) {
-        return true;
-      }
       if (ShouldUseLoomFallback(FocusLeftLoom()) &&
           (!coordinator || !coordinator->FocusLoom())) {
         magican::DoorsHost::Show(browser_);

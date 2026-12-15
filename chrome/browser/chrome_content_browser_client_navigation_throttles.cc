@@ -223,6 +223,7 @@
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/startup/startup_document.h"
 #include "chrome/browser/magican/theme/magican_theme_preview.h"
 #endif
 
@@ -678,6 +679,7 @@ void CreateAndAddChromeThrottlesForNavigation(
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::startup::ObserveFloorLinkLanding(registry.GetNavigationHandle());
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
   magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   // Magican: a window a tab-less lane page opened into another jar never
@@ -732,6 +734,7 @@ void CreateAndAddChromeThrottlesForCommitWithoutUrlLoader(
 #endif
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  magican::startup::ObserveFloorLinkLanding(registry.GetNavigationHandle());
   magican::browser_ui::MaybeAddEverydayMagicSelectionThrottle(registry);
   magican::browser_ui::MaybeAddVibeDevPreviewFrameThrottle(registry);
   magican::automation::MaybeAddLanePopupNavigationThrottle(registry);

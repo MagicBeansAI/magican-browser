@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -227,6 +228,17 @@ class FakeHost : public AutomationHost {
     confirmed_selection_saves.push_back(capture_id);
   }
   std::vector<std::string> confirmed_selection_saves;
+
+  bool PeerGrantReleaseAcknowledged(std::string_view request_id,
+                                    const PeerGrant& grant,
+                                    std::string_view outcome) override {
+    peer_release_acknowledgements.emplace_back(
+        std::string(request_id), grant, std::string(outcome));
+    return peer_release_ack_accepted;
+  }
+  bool peer_release_ack_accepted = true;
+  std::vector<std::tuple<std::string, PeerGrant, std::string>>
+      peer_release_acknowledgements;
 
   bool TabManagementAvailable() override { return tab_management_available; }
   void HandleTabManagementRequest(AutomationSession* session,
@@ -1230,6 +1242,77 @@ TEST_F(MagicanAutomationSessionTest, ControlConnectionSeesNoTabs) {
   EXPECT_TRUE(host_.channels.empty());
 }
 
+TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantRequiresExactOneUse) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  constexpr char kMethod[] =
+      R"({"id":1,"method":"Magican.runOriginalLessonStep",)";
+  int runs = 0;
+  const std::string grant = session_->MintOriginalLessonGrant(
+      base::DictValue().Set("stageId", "stage"),
+      base::BindOnce(
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            EXPECT_FALSE(execution);
+            ++*runs;
+            std::move(performed).Run(true);
+          },
+          &runs));
+  ASSERT_FALSE(grant.empty());
+  const auto run = [&](std::string_view stage) {
+    return Call(base::StrCat({kMethod, R"("params":{"stageId":")", stage,
+                              R"(","documentGrant":")", grant, R"("}})"}))
+        .FindBoolByDottedPath("result.performed");
+  };
+  EXPECT_EQ(false, run("different-stage"));
+  EXPECT_EQ(0, runs);
+  EXPECT_EQ(true, run("stage"));
+  EXPECT_EQ(false, run("stage"));
+  EXPECT_EQ(1, runs);
+}
+
+TEST_F(MagicanAutomationSessionTest, OriginalLessonGrantPinsExecutionIdentity) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  auto identity =
+      base::DictValue().Set("executionId", "run").Set("lane", "lane");
+  auto expected = base::DictValue()
+                      .Set("stageId", "stage")
+                      .Set("lessonExecution", identity.Clone());
+  int runs = 0;
+  const auto grant = session_->MintOriginalLessonGrant(
+      std::move(expected),
+      base::BindOnce(
+          [](int* runs, std::optional<OriginalLessonExecution> execution,
+             base::OnceCallback<void(bool)> performed) {
+            ++*runs;
+            ASSERT_TRUE(execution);
+            EXPECT_EQ("run", execution->execution_id);
+            EXPECT_EQ("lane", execution->lane);
+            std::move(performed).Run(true);
+          },
+          &runs));
+  ASSERT_FALSE(grant.empty());
+  auto request =
+      base::DictValue().Set("stageId", "stage").Set("documentGrant", grant);
+  const auto run = [&](const base::DictValue& params) {
+    const auto json =
+        base::WriteJson(base::DictValue()
+                            .Set("id", 1)
+                            .Set("method", "Magican.runOriginalLessonStep")
+                            .Set("params", params.Clone()));
+    return Call(json.value()).FindBoolByDottedPath("result.performed");
+  };
+  EXPECT_EQ(false, run(request));
+  request.Set("lessonExecution", identity.Clone().Set("lane", "different"));
+  EXPECT_EQ(false, run(request));
+  EXPECT_EQ(0, runs);
+  request.Set("lessonExecution", std::move(identity));
+  EXPECT_EQ(true, run(request));
+  EXPECT_EQ(false, run(request));
+  EXPECT_EQ(1, runs);
+}
+
 // P1-menus: contextual assist on the control connection.
 TEST_F(MagicanAutomationSessionTest, ContextualAssistNeedsAHostThatOffersIt) {
   Hello("magician", "null");
@@ -2146,6 +2229,53 @@ TEST_F(MagicanAutomationSessionTest, SetLaneStatusStoresAGrantedLanesState) {
   EXPECT_EQ(LaneRunStatus::kWaitingUser, status->status);
   EXPECT_EQ("loop_detected", status->escalation.value_or(""));
   EXPECT_EQ("external_action", status->input_type.value_or(""));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       SetLaneStatusParsesEnginePeerGrantPayloadWithNumericTabId) {
+  host_.registry().GrantLane("thread-1");
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  ASSERT_TRUE(Call(
+                  R"({"id":7,"method":"Magican.setLaneStatus","params":{"lane":"thread-1","executionId":"e1","status":"running","peer":"Remote","peerGrant":{"workspaceId":"workspace-1","tabId":42,"lane":"thread-1","executionId":"e1","generation":"123e4567-e89b-42d3-a456-426614174000"}}})")
+                  .FindDict("result"));
+  const LaneStatus* status = host_.registry().observers().GetStatus("thread-1");
+  ASSERT_TRUE(status);
+  ASSERT_TRUE(status->peer_grant);
+  EXPECT_EQ(42, status->peer_grant->tab_id);
+  EXPECT_EQ("workspace-1", status->peer_grant->workspace_id);
+  EXPECT_EQ("123e4567-e89b-42d3-a456-426614174000",
+            status->peer_grant->generation);
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       RetiredPeerPointerIsDeniedOnVerifiedControl) {
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(
+      kErrorMethodNotAllowed,
+      ErrorCode(Call(R"({"id":1,"method":"Magican.peerPointer","params":)"
+                     R"({"lane":"thread-1","executionId":"e1","targetId":"T1",)"
+                     R"("peer":"Remote"}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest,
+       PeerGrantReleaseAcknowledgementIsAcceptedAsVerifiedControlEvent) {
+  Hello("magician", "null");
+  Send(R"({"method":"Magican.peerGrantReleaseAcknowledged","params":{"requestId":"123e4567-e89b-42d3-a456-426614174001","peerGrant":{"workspaceId":"workspace-1","tabId":42,"lane":"thread-1","executionId":"e1","generation":"123e4567-e89b-42d3-a456-426614174000"},"outcome":"released"}})");
+  EXPECT_TRUE(host_.peer_release_acknowledgements.empty());
+
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  received_.clear();
+  Send(R"({"method":"Magican.peerGrantReleaseAcknowledged","params":{"requestId":"123e4567-e89b-42d3-a456-426614174001","peerGrant":{"workspaceId":"workspace-1","tabId":42,"lane":"thread-1","executionId":"e1","generation":"123e4567-e89b-42d3-a456-426614174000"},"outcome":"released"}})");
+  EXPECT_TRUE(received_.empty());
+  ASSERT_EQ(1u, host_.peer_release_acknowledgements.size());
+  const auto& [request_id, grant, outcome] =
+      host_.peer_release_acknowledgements.front();
+  EXPECT_EQ("123e4567-e89b-42d3-a456-426614174001", request_id);
+  EXPECT_EQ(42, grant.tab_id);
+  EXPECT_EQ("released", outcome);
 }
 
 TEST_F(MagicanAutomationSessionTest, ParsesWheelStatusMetadata) {

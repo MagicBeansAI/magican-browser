@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "base/functional/callback_forward.h"
 #include "base/memory/weak_ptr.h"
@@ -328,6 +329,16 @@ class TabInterface : public SupportsTabHandles {
   virtual bool IsMagicanTabFinished() const;
   virtual bool IsMagicanTabHandOffShowing() const;
   virtual void MarkMagicanTabFinished(bool finished) {}
+  // The lane's run status for this owned tab, with the executionId from
+  // Magican.setLaneStatus. A live status names the run this tab shows. A
+  // finish counts only for that run (or the first run the tab hears of): a
+  // finish with no id, for another run, or for a run already Done changes
+  // nothing.
+  virtual void MarkMagicanRunFinished(bool finished,
+                                      std::string_view execution_id) {}
+  // The executionId whose finish made this tab Done. Empty when the tab is
+  // not Done or arrived Done (restore), so no Run finished edge is owed.
+  virtual std::string MagicanFinishedExecutionId() const;
   const char* MagicanOwnershipSessionValue() const {
     if (!IsMagicanOwned()) {
       return "0";

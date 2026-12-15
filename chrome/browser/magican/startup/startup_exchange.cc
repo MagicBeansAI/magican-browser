@@ -26,6 +26,11 @@
 #include "crypto/random.h"
 #include "url/origin.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "chrome/browser/magican/edge/selected_engine.h"
+#include "chrome/browser/magican/settings/settings_store.h"
+#endif
+
 namespace magican::startup {
 namespace {
 
@@ -168,25 +173,34 @@ std::optional<LoopbackResult> BlockingFetch(std::string request_json,
                                transport.get(), feed_first_header);
 }
 
-void ContinueAfterKey(uintptr_t profile_key,
-                      uint64_t attempt_id,
-                      PlatformKeyMaterial material) {
+StartupSession::OfflineGrantAttempt PrepareAfterKey(
+    uintptr_t profile_key,
+    uint64_t attempt_id,
+    PlatformKeyMaterial material) {
   if (GetStartupSession().exchange_attempt_id(profile_key) != attempt_id) {
-    return;
+    return {};
   }
   if (!material.ok) {
     GetStartupSession().FinishExchangeAttempt(profile_key, attempt_id);
-    return;
+    return {};
   }
   GetProcessSealingCipher().Install(material.kind, std::move(material.key_id),
                                     std::move(material.key));
   if (GetStartupSession().exchange_attempt_id(profile_key) != attempt_id) {
-    return;
+    return {};
   }
-  StartupSession::OfflineGrantAttempt attempt =
-      GetStartupSession().PrepareOfflineGrantAttempt(profile_key);
+  auto attempt = GetStartupSession().PrepareOfflineGrantAttempt(profile_key);
   if (!attempt.ready) {
     GetStartupSession().FinishExchangeAttempt(profile_key, attempt_id);
+  }
+  return attempt;
+}
+
+void ContinueAfterKey(uintptr_t profile_key,
+                      uint64_t attempt_id,
+                      PlatformKeyMaterial material) {
+  auto attempt = PrepareAfterKey(profile_key, attempt_id, std::move(material));
+  if (!attempt.ready) {
     return;
   }
   const uint64_t observed = attempt.observed_publish_generation;
@@ -200,6 +214,93 @@ void ContinueAfterKey(uintptr_t profile_key,
                      feed_first_header),
       base::BindOnce(&OnGrantBody, profile_key, attempt_id, observed));
 }
+
+#if BUILDFLAG(IS_LINUX)
+struct WorkspaceGrantFence {
+  Scope parent;
+  uint64_t route_revision;
+  scoped_refptr<CustodyLiveness> window;
+
+  bool current() const {
+    return window && window->data.load() &&
+           settings::EngineRouteRevision() == route_revision;
+  }
+
+  bool selected_route_matches() const {
+    const auto route = edge::ReadSelectedSettingsEngineRoute();
+    return current() && route && route->revision == route_revision &&
+           route->url == GURL(chrome::kMagicianEngineOrigin);
+  }
+};
+
+std::optional<LoopbackResult> FetchWorkspaceParentGrant(
+    WorkspaceGrantFence fence,
+    std::string request,
+    bool feed_first_header) {
+  if (!fence.selected_route_matches()) {
+    return std::nullopt;
+  }
+  auto reply = BlockingFetch(std::move(request), feed_first_header);
+  return fence.selected_route_matches() ? std::move(reply) : std::nullopt;
+}
+
+void FinishWorkspaceParentGrant(uintptr_t profile_key,
+                                uint64_t attempt_id,
+                                uint64_t observed,
+                                WorkspaceGrantFence fence,
+                                std::optional<LoopbackResult> reply) {
+  auto& startup = GetStartupSession();
+  if (startup.exchange_attempt_id(profile_key) != attempt_id) {
+    return;
+  }
+  if (fence.current() && reply && reply->status == 200) {
+    // A recorded scope selects the required answer. It never becomes an
+    // authority itself. The grant must pass the normal authenticated
+    // envelope, nonce, epoch and profile checks as well.
+    startup.CompleteGrantFetch(profile_key, attempt_id, observed, reply->status,
+                               std::move(reply->body), reply->bearer_tag,
+                               base::Time::Now(), fence.parent);
+  } else {
+    startup.FinishExchangeAttempt(profile_key, attempt_id);
+  }
+  // Another restored window might have arrived while the shared slot was
+  // busy. It can try its own still-live request if no grant was published.
+  startup.NotifyNativeAcquisitionSettled(profile_key);
+}
+
+void ContinueWorkspaceParentAfterKey(uintptr_t profile_key,
+                                     uint64_t attempt_id,
+                                     WorkspaceGrantFence fence,
+                                     PlatformKeyMaterial material) {
+  auto& startup = GetStartupSession();
+  if (startup.exchange_attempt_id(profile_key) != attempt_id) {
+    return;
+  }
+  if (!fence.current()) {
+    std::ranges::fill(material.key, 0);
+    startup.FinishExchangeAttempt(profile_key, attempt_id);
+    startup.NotifyNativeAcquisitionSettled(profile_key);
+    return;
+  }
+  auto attempt = PrepareAfterKey(profile_key, attempt_id, std::move(material));
+  if (!attempt.ready) {
+    startup.NotifyNativeAcquisitionSettled(profile_key);
+    return;
+  }
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&FetchWorkspaceParentGrant, fence,
+                         std::move(attempt.body),
+                         startup.offline_grants_enabled()),
+          base::BindOnce(&FinishWorkspaceParentGrant, profile_key, attempt_id,
+                         attempt.observed_publish_generation, fence))) {
+    startup.FinishExchangeAttempt(profile_key, attempt_id);
+    startup.NotifyNativeAcquisitionSettled(profile_key);
+  }
+}
+#endif
 
 void OnRetireBody(uintptr_t profile_key,
                   uint64_t retire_post_id,
@@ -306,6 +407,34 @@ void StartOfflineGrantExchange(uintptr_t profile_key) {
       base::BindOnce(&LoadPlatformKeyBlocking),
       base::BindOnce(&ContinueAfterKey, profile_key, attempt_id));
 }
+
+#if BUILDFLAG(IS_LINUX)
+bool StartWorkspaceColdParentGrant(uintptr_t profile_key,
+                                   Scope expected,
+                                   uint64_t route_revision,
+                                   scoped_refptr<CustodyLiveness> window) {
+  WorkspaceGrantFence fence{std::move(expected), route_revision,
+                            std::move(window)};
+  auto& startup = GetStartupSession();
+  if (!fence.current() || !IsValidScope(fence.parent) ||
+      fence.parent.workspace != "default" ||
+      !startup.TryStartWorkspaceParentExchange(profile_key)) {
+    return false;
+  }
+  const auto attempt_id = startup.exchange_attempt_id(profile_key);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&LoadPlatformKeyBlocking),
+          base::BindOnce(&ContinueWorkspaceParentAfterKey, profile_key,
+                         attempt_id, std::move(fence)))) {
+    startup.FinishExchangeAttempt(profile_key, attempt_id);
+    return false;
+  }
+  return true;
+}
+#endif
 
 void StartOfflineGrantRevalidate(uintptr_t profile_key,
                                  int64_t navigation_id) {

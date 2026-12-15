@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include "base/functional/callback_forward.h"
+#include "base/unguessable_token.h"
 #include "base/values.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
@@ -28,6 +29,7 @@ struct LinuxStudioAdmission {
 };
 
 bool IsLinuxStudioSelector(std::string_view value);
+bool IsLinuxStudioDiffSelector(std::string_view value);
 
 // Worker-only. Obtains an origin-bound tag, then verifies a project against
 // the same credential after the UI matches that tag to its live grant.
@@ -45,6 +47,16 @@ bool OpenLinuxStudioPin(BrowserWindowInterface& source,
                         std::string_view project,
                         std::string_view task,
                         bool show_preview);
+
+// A Workspace pin is window-local and uses the exact verified child key.
+bool OpenLinuxWorkspaceStudioPin(BrowserWindowInterface& source,
+                                 const base::UnguessableToken& workspace_key,
+                                 std::string_view project,
+                                 std::string_view task,
+                                 bool show_preview,
+                                 std::string_view diff_request,
+                                 std::string_view terminal_thread,
+                                 std::string_view terminal_session);
 
 // Dispatch only from the native Studio settings document. A current pinned
 // project is required before the worker can issue a revalidated frame.

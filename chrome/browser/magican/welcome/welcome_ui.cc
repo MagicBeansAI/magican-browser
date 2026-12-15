@@ -49,6 +49,8 @@
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_first_drop.h"
+#include "chrome/browser/magican/welcome/welcome_plan_bridge.h"
+#include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_tab_offers.h"
@@ -265,12 +267,19 @@ bool IsPlan(const base::Value* value) {
   const auto* harnesses = choices.FindList("harnesses");
   const auto* infra = choices.Find("infra");
   const auto* reach = choices.Find("reach");
-  if (choices.size() != 5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) ||
+  const auto* source = choices.Find("source");
+  const auto* secondary = choices.Find("secondary_provider");
+  if (choices.size() !=
+          5u + (infra ? 1u : 0u) + (reach ? 1u : 0u) +
+              (secondary ? 1u : 0u) ||
       (infra && !IsOneOf(infra, {"magican", "own"})) ||
       (reach && !IsOneOf(reach, {"magican", "plus", "own", "off"})) ||
       !models || models->size() > 3 || !harnesses || harnesses->size() > 32 ||
-      !IsOneOf(choices.Find("source"),
-               {"credits", "local", "byok", "linked"}) ||
+      !IsOneOf(source, {"credits", "local", "byok", "linked"}) ||
+      (secondary && !secondary->is_none() &&
+       (source->GetString() != "byok" ||
+        !IsOneOf(secondary, {"openai", "anthropic", "google", "openrouter",
+                             "xai", "deepseek"}))) ||
       !choices.FindBool("remote_embeddings").has_value() ||
       !choices.FindBool("decision_optimization").has_value()) {
     return false;
@@ -412,6 +421,9 @@ std::optional<bool> ProfileHasBookmarks(Profile& profile) {
 bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (first_drop::IsOperation(operation)) {
     return first_drop::IsValidRequest(operation, args);
+  }
+  if (plan_bridge::IsOperation(operation)) {
+    return plan_bridge::IsValidRequest(operation, args);
   }
   if (operation == "enableReach") {
     return IsReachRequest(args);
@@ -716,10 +728,15 @@ base::DictValue FetchSetup(std::string operation,
     path += "/plans/reach/off";
   } else if (operation == "readRegistrarZone") {
     path = "/api/magician/v2/server/reach/cloudflare/verify-token";
+    // The dedicated, gesture-gated registrar read only needs Zone Read.
+    // The page cannot select this mode on the Reach provisioning request.
+    args.Set("registrar_lookup", true);
   } else if (operation == "verifySecondaryProviderKey") {
     path = "/api/magician/v2/server/setup/secondary-provider/verify-key";
   } else if (operation == "plan") {
     path += "/plans";
+  } else if (plan_bridge::IsOperation(operation)) {
+    path += plan_bridge::Path(operation);
   } else if (operation == "command") {
     path += "/" + *args.FindString("setup_id") + "/commands";
   } else if (operation == "cancelAccountApproval") {
@@ -800,6 +817,15 @@ base::DictValue FetchSetup(std::string operation,
     }
     return SetupError("provider_unreachable",
                       "Couldn’t verify the secondary provider key.");
+  }
+  if (operation == plan_bridge::kRequestPlanReset && status == 200) {
+    // A staged reset changes nothing; only its confirmation reaches the page.
+    auto staged = plan_bridge::AdmitResetConfirmation(
+        payload ? &*payload : nullptr, args);
+    return staged ? base::DictValue().Set("ok", true).Set("value",
+                                                          std::move(*staged))
+                  : SetupError("setup_outcome_unknown",
+                               "Couldn’t confirm setup on the current engine.");
   }
   if (status == 200 && payload &&
       IsSetupIdentifier(payload->Find("engine_id")) &&
@@ -901,6 +927,8 @@ enum class FirstDropStep {
   kRefusedSubmit,
   kOpen,
   kConnectedApps,
+  kFinishComplete,
+  kFinishReconcile,
 };
 
 class WelcomeMessageHandler : public content::WebUIMessageHandler {
@@ -916,6 +944,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     web_ui()->RegisterMessageCallback(
         "magicanBrandUpdateDone",
         base::BindRepeating(&WelcomeMessageHandler::BrandUpdateDone,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
+        "magicanBrandLaunchRevealClaim",
+        base::BindRepeating(&WelcomeMessageHandler::BrandLaunchRevealClaim,
                             base::Unretained(this)));
     web_ui()->RegisterMessageCallback(
         "magicanWelcomeInvoke",
@@ -940,6 +972,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!args.empty() || !contents || !frame ||
         frame != contents->GetPrimaryMainFrame() || !frame->IsActive()) return;
     CompleteBrandUpdateWindow(*contents);
+  }
+
+  void BrandLaunchRevealClaim(const base::Value::List& args) {
+    if (args.size() != 1 || !IsShortString(&args[0])) return;
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
+        !frame->IsActive() || !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    AllowJavascript();
+    ResolveJavascriptCallback(args[0], base::Value(ClaimBrandLaunchReveal()));
   }
 
   // The plan key that owns the click consumed for this credits sign-in.
@@ -1376,6 +1421,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
          operation == "command" || operation == "cancelAccountApproval" ||
          operation == "reclaimCache" || operation == "enableReach" ||
          operation == "setOwnReachOff" ||
+         operation == plan_bridge::kConfirmPlanReset ||
          operation == "readRegistrarZone") &&
         !frame->ConsumeTransientUserActivation()) {
       ReplyError(values[0], "interaction_required",
@@ -2348,6 +2394,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
@@ -2735,6 +2785,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped->pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped->sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
@@ -3196,15 +3250,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        content::RenderFrameHost& frame,
                        Profile& profile) {
     const bool submit = operation == first_drop::kSubmit;
-    // Starting or opening a Drop takes a fresh click in this document.
-    if ((submit || operation == first_drop::kOpen) &&
+    const bool finish = first_drop::IsFinishOperation(operation);
+    // Starting or opening a Drop, and finishing Welcome, take a fresh click
+    // in this document.
+    if ((submit || finish || operation == first_drop::kOpen) &&
         !frame.ConsumeTransientUserActivation()) {
       ReplyError(callback_id, "interaction_required",
                  "Select that action in Welcome to continue.");
       return;
     }
-    bool& pending =
-        submit ? first_drop_write_pending_ : first_drop_read_pending_;
+    // Finish shares the Drop write guard. Reconcile can fence its request on
+    // the engine, so it is a write too. The browser never retries either.
+    bool& pending = submit || finish ? first_drop_write_pending_
+                                     : first_drop_read_pending_;
     if (pending) {
       ReplyError(callback_id, "setup_busy",
                  "Wait for the current Drop request.");
@@ -3220,6 +3278,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (operation == first_drop::kConnectedApps) {
       step = FirstDropStep::kConnectedApps;
       path = first_drop::ConnectedAppsPath(args);
+    } else if (finish) {
+      path = first_drop::FinishPath(operation, args);
+      step = FirstDropStep::kFinishReconcile;
+      if (operation == first_drop::kFinishComplete) {
+        // The body is the validated request: scope, request_id, task_id?.
+        auto json = base::WriteJson(args);
+        if (!json) {
+          ReplyError(callback_id, "invalid_request",
+                     "Invalid Welcome request.");
+          return;
+        }
+        step = FirstDropStep::kFinishComplete;
+        body = std::move(*json);
+      }
     } else if (submit) {
       // Page data leaves the browser only for the exact offered documents.
       auto pages =
@@ -3261,7 +3333,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        std::string refusal,
                        uint64_t route_revision,
                        std::optional<first_drop::EngineReply> reply) {
-    (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit
+    (step == FirstDropStep::kSubmit || step == FirstDropStep::kRefusedSubmit ||
+             step == FirstDropStep::kFinishComplete ||
+             step == FirstDropStep::kFinishReconcile
          ? first_drop_write_pending_
          : first_drop_read_pending_) = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -3300,6 +3374,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         break;
       case FirstDropStep::kConnectedApps:
         result = first_drop::ConnectedAppsReply(reply, args);
+        break;
+      case FirstDropStep::kFinishComplete:
+        result = first_drop::FinishReply(reply, first_drop::kFinishComplete,
+                                         args);
+        break;
+      case FirstDropStep::kFinishReconcile:
+        result = first_drop::FinishReply(reply, first_drop::kFinishReconcile,
+                                         args);
         break;
       case FirstDropStep::kOpen: {
         const auto target = first_drop::OpenTarget(reply, args);

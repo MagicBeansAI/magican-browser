@@ -70,6 +70,8 @@ TEST(MagicanSyncPrefsTest, PasswordsTypeFollowsExplicitPasswordsOptIn) {
                                         false);
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
                                         false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncExtensions,
+                                        false);
   // Default off: a join stages no website logins (design profile.html §5).
   EXPECT_FALSE(SelectedMagicanSyncTypes(prefs, /*history_encrypted=*/true)
                    .Has(syncer::UserSelectableType::kPasswords));
@@ -94,6 +96,8 @@ TEST(MagicanSyncPrefsTest, DefaultStagedSelectionIsExactlyTheAllowlist) {
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
                                         false);
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncExtensions,
                                         false);
   // A fresh stock selection defaults to Sync Everything (sync's
   // kSyncKeepEverythingSynced registers true), which expands to every
@@ -125,6 +129,8 @@ TEST(MagicanSyncPrefsTest, SettingsToggleCoversThemeAndLookSyncTypes) {
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncHistory,
                                         false);
   prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncPasswords,
+                                        false);
+  prefs.registry()->RegisterBooleanPref(syncer::prefs::kMagicanSyncExtensions,
                                         false);
   prefs.registry()->SetSyncableRegistrationCallback({});
 

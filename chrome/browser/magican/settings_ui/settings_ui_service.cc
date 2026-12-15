@@ -11,12 +11,16 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "base/base64.h"
+#include "base/callback_list.h"
 #include "base/command_line.h"
 #include "base/containers/span.h"
 #include "base/environment.h"
@@ -31,9 +35,14 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/ref_counted.h"
+#include "base/no_destructor.h"
+#include "base/path_service.h"
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
@@ -48,10 +57,10 @@
 #include "chrome/browser/magican/apps_owner/closed_object_json.h"
 #include "chrome/browser/magican/apps_owner/macos_pairing_dispatch.h"
 #include "chrome/browser/magican/browser_ui/vibedev_preview_frame.h"
+#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
-#include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
@@ -77,6 +86,7 @@
 #include "chrome/browser/magican/settings/settings_service.h"
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/settings_ui/cua_driver_setup.h"
+#include "chrome/browser/magican/settings_ui/paired_product_session.h"
 #include "chrome/browser/magican/settings_ui/settings_local_state.h"
 #include "chrome/browser/magican/settings_ui/shared_settings_page.h"
 #include "chrome/browser/magican/settings_ui/sync_settings_handler.h"
@@ -104,34 +114,64 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/sync/sync_service_factory.h"
 #include "chrome/browser/ui/browser_init_state.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/dialogs/browser_dialogs.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/profiles/magican_workspace_switcher.h"
+#include "chrome/common/chrome_paths.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_feed_first_url.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
 #include "components/qr_code_generator/qr_code_generator.h"
 #include "components/sync/base/passphrase_enums.h"
 #include "components/sync/base/pref_names.h"
 #include "components/sync/service/sync_service.h"
 #include "components/sync/service/sync_user_settings.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page_navigator.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/url_constants.h"
+#include "crypto/secure_hash.h"
+#include "crypto/sha2.h"
+#include "extensions/buildflags/buildflags.h"
 #include "net/base/url_util.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
 #include "ui/base/base_window.h"
+#include "ui/base/models/dialog_model.h"
+#include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/page_transition_types.h"
+#include "ui/shell_dialogs/select_file_dialog.h"
+#include "ui/shell_dialogs/selected_file_info.h"
+#include "ui/views/widget/widget.h"
 #include "url/gurl.h"
 #include "url/origin.h"
 #include "url/url_constants.h"
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+#include "chrome/browser/extensions/sync/extension_sync_service.h"
+#include "components/crx_file/id_util.h"
+#include "extensions/browser/cws_item_service.pb.h"
+#include "extensions/common/extension_urls.h"
+#include "net/http/http_response_headers.h"
+#include "net/http/http_status_code.h"
+#endif
 
 namespace magican::settings_ui {
 namespace {
@@ -2140,6 +2180,10 @@ constexpr WorkspaceSyncType kWorkspaceSyncTypes[] = {
     {"tabs", sync::kSyncTabsPref, "tabs"},
     {"settings", sync::kSyncPreferencesPref, "preferences"},
     {"history", syncer::prefs::kMagicanSyncHistory, "history"},
+    {"passwords", syncer::prefs::kMagicanSyncPasswords, "passwords"},
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    {"extensions", syncer::prefs::kMagicanSyncExtensions, "extensions"},
+#endif
 };
 
 bool WorkspaceSyncUnlocked(Profile& profile,
@@ -2150,6 +2194,65 @@ bool WorkspaceSyncUnlocked(Profile& profile,
              syncer::PassphraseType::kCustomPassphrase &&
          !settings->IsPassphraseRequired() &&
          sync::GetSyncStatus(profile).state == sync::SyncStatus::State::kOk;
+}
+
+bool CanEnableWorkspacePasswords(bool unlocked,
+                                 const syncer::SyncService* service) {
+  const auto* settings = service ? service->GetUserSettings() : nullptr;
+  return unlocked && settings &&
+         settings->GetAllEncryptedDataTypes().Has(syncer::PASSWORDS);
+}
+
+void SetWorkspacePasswords(Profile& profile,
+                           const syncer::SyncService* service,
+                           bool unlocked,
+                           bool enabled,
+                           SettingsReply reply) {
+  if (enabled && !CanEnableWorkspacePasswords(unlocked, service)) {
+    std::move(reply).Run(
+        SettingsUiError("Unlock encrypted sync before turning on Passwords."));
+    return;
+  }
+  profile.GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncPasswords, enabled);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
+}
+
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+bool CanEnableWorkspaceExtensions(bool unlocked,
+                                  const syncer::SyncService* service) {
+  const auto* settings = service ? service->GetUserSettings() : nullptr;
+  return unlocked && settings &&
+         settings->GetAllEncryptedDataTypes().Has(syncer::EXTENSIONS);
+}
+
+void SetWorkspaceExtensions(Profile& profile,
+                            const syncer::SyncService* service,
+                            bool unlocked,
+                            bool enabled,
+                            SettingsReply reply) {
+  if (enabled && !CanEnableWorkspaceExtensions(unlocked, service)) {
+    std::move(reply).Run(SettingsUiError(
+        "Unlock encrypted sync before turning on the Extensions list."));
+    return;
+  }
+  profile.GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncExtensions,
+                                 enabled);
+  std::move(reply).Run(base::DictValue().Set("ok", true));
+}
+
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
+                                 std::optional<std::string> selected,
+                                 SettingsReply reply);
+#endif
+
+bool IsVerifiedSyncType(std::string_view type) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (type == "extensions") {
+    return true;
+  }
+#endif
+  return type == "tabs" || type == "passwords";
 }
 
 std::optional<sync::SyncRotationCheckpoint> ReadWorkspaceResetCheckpoint(
@@ -2406,26 +2509,48 @@ std::optional<startup::WorkspaceRoster> VerifyPersonalSyncTabs(
   return roster;
 }
 
-void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
-                              BrowserWindowInterface& window,
-                              std::string_view set,
-                              bool read,
-                              std::optional<bool> enabled,
-                              SettingsReply reply) {
+void ApplyVerifiedWorkspaceSyncAction(content::RenderFrameHost& frame,
+                                      BrowserWindowInterface& window,
+                                      std::string_view set,
+                                      bool read,
+                                      std::string_view type,
+                                      std::optional<bool> enabled,
+                                      std::optional<std::string> catalog_item,
+                                      SettingsReply reply) {
   auto& profile = *window.GetProfile();
-  const bool unlocked = WorkspaceSyncUnlocked(
-      profile, SyncServiceFactory::GetForProfile(&profile));
+  const auto* service = SyncServiceFactory::GetForProfile(&profile);
+  const bool unlocked = WorkspaceSyncUnlocked(profile, service);
   const bool tabs_enabled =
       unlocked && profile.GetPrefs()->GetBoolean(sync::kSyncTabsPref);
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (type == "catalog") {
+    RunVerifiedWorkspaceCatalog(frame, window, std::move(catalog_item),
+                                 std::move(reply));
+    return;
+  }
+#endif
   if (read) {
+    base::ListValue supported;
+    supported.Append("tabs").Append("passwords");
     base::ListValue visible_types;
     if (tabs_enabled) {
       visible_types.Append("tabs");
     }
+    if (CanEnableWorkspacePasswords(unlocked, service) &&
+        profile.GetPrefs()->GetBoolean(syncer::prefs::kMagicanSyncPasswords)) {
+      visible_types.Append("passwords");
+    }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+    supported.Append("extensions");
+    if (CanEnableWorkspaceExtensions(unlocked, service) &&
+        profile.GetPrefs()->GetBoolean(syncer::prefs::kMagicanSyncExtensions)) {
+      visible_types.Append("extensions");
+    }
+#endif
     std::move(reply).Run(base::DictValue()
                              .Set("ok", true)
                              .Set("set", set)
-                             .Set("supported", base::ListValue().Append("tabs"))
+                             .Set("supported", std::move(supported))
                              .Set("enabled", std::move(visible_types))
                              .Set("locked", !unlocked)
                              .Set("preferencesOnly", true)
@@ -2433,6 +2558,18 @@ void ApplyWorkspaceTabsAction(content::RenderFrameHost& frame,
                              .Set("historyIntoMemorySupported", false));
     return;
   }
+  if (enabled && type == "passwords") {
+    SetWorkspacePasswords(profile, service, unlocked, *enabled,
+                          std::move(reply));
+    return;
+  }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (enabled && type == "extensions") {
+    SetWorkspaceExtensions(profile, service, unlocked, *enabled,
+                           std::move(reply));
+    return;
+  }
+#endif
   if (!unlocked || (!enabled && !tabs_enabled)) {
     std::move(reply).Run(SettingsUiError(
         "This sync control is unavailable while sync is locked or off."));
@@ -2454,7 +2591,9 @@ void FinishPersonalSyncTabs(
     std::string profile_id,
     uint64_t endpoint_generation,
     bool read,
+    std::string type,
     std::optional<bool> enabled,
+    std::optional<std::string> catalog_item,
     SettingsReply reply,
     std::optional<startup::WorkspaceRoster> roster) {
   --Pending().normal;
@@ -2471,8 +2610,9 @@ void FinishPersonalSyncTabs(
         "This sign-in set's sync profile could not be verified."));
     return;
   }
-  ApplyWorkspaceTabsAction(*frame, *window, "personal", read, enabled,
-                           std::move(reply));
+  ApplyVerifiedWorkspaceSyncAction(*frame, *window, "personal", read, type,
+                                   enabled, std::move(catalog_item),
+                                   std::move(reply));
 }
 
 scoped_refptr<sync::MagicanSyncRoutes> ActivePairedTabsRoutes(
@@ -2584,6 +2724,355 @@ struct PairedTabsWindow {
   }
 };
 
+bool IsPairedProductLanding(const GURL& url) {
+  return url.path() == "/paired-product" && !url.has_query() && !url.has_ref();
+}
+
+class PairedProductWindow;
+using PairedProductWindows =
+    std::map<base::UnguessableToken, std::unique_ptr<PairedProductWindow>>;
+PairedProductWindows& ProductWindows();
+
+class PairedProductWindow {
+ public:
+  PairedProductWindow(BrowserWindowInterface& owner,
+                      base::UnguessableToken key,
+                      PairedProductBinding binding,
+                      edge::EdgeSyncPipeAccess access,
+                      scoped_refptr<sync::MagicanSyncRoutes> routes)
+      : owner_(owner.GetWeakPtr()),
+        binding_(std::move(binding)),
+        access_(std::move(access)),
+        routes_(std::move(routes)),
+        sync_revision_(routes_->route_revision()),
+        close_(owner.RegisterBrowserDidClose(base::BindRepeating(
+            [](base::UnguessableToken key, BrowserWindowInterface*) {
+              ProductWindows().erase(key);
+            },
+            key))) {}
+
+  ~PairedProductWindow() { live_->data.store(false); }
+
+  static PairedProductWindow* For(BrowserWindowInterface& window) {
+    const auto* init = BrowserInitState::From(&window);
+    if (!init || init->magican_paired_product_key().is_empty()) {
+      return nullptr;
+    }
+    const auto found =
+        ProductWindows().find(init->magican_paired_product_key());
+    return found != ProductWindows().end() &&
+                   found->second->owner_.get() == &window
+               ? found->second.get()
+               : nullptr;
+  }
+
+  bool Current() const {
+    if (!owner_ || owner_->IsDeleteScheduled() ||
+        !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
+        settings::EngineRouteRevision() != binding_.engine_route_revision ||
+        ActivePairedTabsRoutes(*owner_->GetProfile()) != routes_) {
+      return false;
+    }
+    const auto access = edge::GetSyncPipeAccess();
+    if (!access || !SamePairedProductPipe(access_, *access)) {
+      return false;
+    }
+    routes_->Refresh();
+    return routes_->route_revision() == sync_revision_;
+  }
+
+  void Invalidate() {
+    live_->data.store(false);
+    record_.grant.reset();
+    record_.state = PairedProductState::kUnavailable;
+  }
+
+  base::DictValue Projection() const {
+    const bool ready = CanRead() && record_.grant->HasRoutes();
+    auto result = base::DictValue()
+                      .Set("ok", true)
+                      .Set("state", PairedProductStateName(record_.state))
+                      .Set("ready", ready);
+    if (ready) {
+      result.Set("routes", record_.grant->ProjectRoutes());
+    }
+    if (record_.request_id.is_valid()) {
+      result.Set("comparisonCode",
+                 base::ToUpperASCII(
+                     record_.request_id.AsLowercaseString().substr(0, 8)));
+    }
+    return result;
+  }
+
+  void Read(content::RenderFrameHost& frame,
+            std::string_view command,
+            const base::DictValue& args,
+            SettingsReply reply) {
+    const bool events = command == "workspacePairedProductEvents";
+    const auto* operation = events ? nullptr : args.FindString("operation");
+    const auto* input = args.FindDict(events ? "selector" : "input");
+    const auto* after = events ? args.FindString("after") : nullptr;
+    const std::string route = events      ? "events_page"
+                              : operation ? *operation
+                                          : std::string();
+    if (!Current()) {
+      Invalidate();
+    }
+    if (!CanRead() || !record_.grant->Allows(route) || !input ||
+        args.size() != (events && !after ? 1u : 2u) || data_in_flight_ ||
+        Pending().normal >= kMaxPendingOperations) {
+      std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+      return;
+    }
+
+    auto read = base::BindOnce(
+        [](edge::EdgeSyncPipeAccess access, PairedProductBinding binding,
+           base::Uuid window, base::Uuid request_id,
+           scoped_refptr<PairedProductGrant> grant,
+           scoped_refptr<startup::CustodyLiveness> live, bool events,
+           std::string route, base::DictValue input,
+           std::optional<std::string> cursor) {
+          return events ? ReadPairedProductEvents(
+                              access, binding, window, request_id, *grant,
+                              *live, std::move(input), std::move(cursor))
+                        : ReadPairedProduct(access, binding, window, request_id,
+                                            *grant, *live, route,
+                                            std::move(input));
+        },
+        access_, binding_, window_, record_.request_id, record_.grant, live_,
+        events, route, input->Clone(),
+        after ? std::make_optional(*after) : std::nullopt);
+    data_in_flight_ = true;
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            std::move(read),
+            base::BindOnce(
+                [](base::WeakPtr<PairedProductWindow> self,
+                   content::WeakDocumentPtr document,
+                   scoped_refptr<PairedProductGrant> sent, std::string route,
+                   SettingsReply reply, std::optional<base::DictValue> result) {
+                  if (self) {
+                    self->data_in_flight_ = false;
+                  }
+                  auto* frame = document.AsRenderFrameHostIfValid();
+                  if (!self || !frame || !result || !self->Current() ||
+                      !self->CanRead() ||
+                      self->record_.grant->secret() != sent->secret() ||
+                      self->record_.grant->pairing_revision() !=
+                          sent->pairing_revision() ||
+                      !self->record_.grant->Allows(route) ||
+                      ReadyPackagedWorkspaceWindow(*frame) !=
+                          self->owner_.get() ||
+                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                    Finish(false, std::move(reply),
+                           SettingsUiError("Paired Workspace is unavailable."));
+                    return;
+                  }
+                  result->Set("ok", true);
+                  Finish(false, std::move(reply), std::move(*result));
+                },
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                record_.grant, route, std::move(done)))) {
+      data_in_flight_ = false;
+      Finish(false, std::move(refused),
+             SettingsUiError("Paired Workspace is unavailable."));
+    }
+  }
+
+  void Check(content::RenderFrameHost& frame, SettingsReply reply) {
+    if (!Current()) {
+      Invalidate();
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (in_flight_ || base::TimeTicks::Now() < next_check_) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (record_.state == PairedProductState::kDenied ||
+        record_.state == PairedProductState::kRevoked ||
+        record_.state == PairedProductState::kExpired || !live_->data.load()) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    if (Pending().normal >= kMaxPendingOperations) {
+      std::move(reply).Run(Projection());
+      return;
+    }
+    in_flight_ = true;
+    next_check_ = base::TimeTicks::Now() + base::Seconds(3);
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](edge::EdgeSyncPipeAccess access,
+                   PairedProductBinding binding, base::Uuid window,
+                   PairedProductExchange previous,
+                   scoped_refptr<startup::CustodyLiveness> live) {
+                  if (!previous.request_id.is_valid()) {
+                    return PreparePairedProductSession(access, binding, window,
+                                                       *live);
+                  }
+                  return CheckPairedProductSession(
+                      access, binding, window, previous.request_id,
+                      std::move(previous.grant), previous.deadline, *live);
+                },
+                access_, binding_, window_, record_, live_),
+            base::BindOnce(
+                [](base::WeakPtr<PairedProductWindow> self,
+                   content::WeakDocumentPtr document, SettingsReply reply,
+                   PairedProductExchange next) {
+                  if (self) {
+                    self->in_flight_ = false;
+                  }
+                  auto* frame = document.AsRenderFrameHostIfValid();
+                  const bool current = self && self->Current();
+                  if (!current || !frame ||
+                      ReadyPackagedWorkspaceWindow(*frame) !=
+                          self->owner_.get() ||
+                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                    if (self && !current) {
+                      self->Invalidate();
+                    }
+                    Finish(false, std::move(reply),
+                           SettingsUiError("Paired Workspace is unavailable."));
+                    return;
+                  }
+                  // A lost reply keeps the exact request available for a
+                  // later status check, without authorizing product traffic.
+                  if (next.request_id.is_valid()) {
+                    self->record_ = std::move(next);
+                  } else {
+                    self->record_.state = next.state;
+                    if (next.state == PairedProductState::kDenied ||
+                        next.state == PairedProductState::kRevoked ||
+                        next.state == PairedProductState::kExpired) {
+                      self->record_.grant.reset();
+                    }
+                  }
+                  Finish(false, std::move(reply), self->Projection());
+                },
+                weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+                std::move(done)))) {
+      in_flight_ = false;
+      Finish(false, std::move(refused), Projection());
+    }
+  }
+
+ private:
+  bool CanRead() const {
+    return live_->data.load() &&
+           record_.state == PairedProductState::kApproved && record_.grant &&
+           record_.grant->deadline() > base::TimeTicks::Now();
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> owner_;
+  const PairedProductBinding binding_;
+  const edge::EdgeSyncPipeAccess access_;
+  const scoped_refptr<sync::MagicanSyncRoutes> routes_;
+  const uint64_t sync_revision_;
+  const base::Uuid window_ = base::Uuid::GenerateRandomV4();
+  const scoped_refptr<startup::CustodyLiveness> live_ =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  const base::CallbackListSubscription close_;
+  PairedProductExchange record_;
+  base::TimeTicks next_check_;
+  bool in_flight_ = false;
+  bool data_in_flight_ = false;
+  base::WeakPtrFactory<PairedProductWindow> weak_factory_{this};
+};
+
+PairedProductWindows& ProductWindows() {
+  static base::NoDestructor<PairedProductWindows> windows;
+  return *windows;
+}
+
+void FinishOpenPairedProduct(PairedTabsWindow source,
+                             scoped_refptr<sync::MagicanSyncRoutes> routes,
+                             SettingsReply reply,
+                             std::optional<base::DictValue> offer) {
+  auto* frame = source.CurrentFrame(*routes);
+  const auto& sync_profile = routes->settings().sync_profile_id;
+  const auto set =
+      frame && offer ? source.VerifyOffer(*offer, sync_profile) : std::nullopt;
+  if (!set) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Confirm this Mac’s paired sign-in set first."));
+    return;
+  }
+  const auto* binding = offer->FindDict("binding");
+  const auto* generation =
+      binding ? binding->FindString("workspace_generation") : nullptr;
+  const auto* principal = offer->FindString("principal");
+  const auto* workspace = offer->FindString("workspace_id");
+  if (!generation || !principal || !workspace) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  auto& profile = *source.window->GetProfile();
+  if (GetBrowserWindowCreationStatusForProfile(profile) !=
+      BrowserWindowInterface::CreationStatus::kOk) {
+    Finish(false, std::move(reply),
+           SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  BrowserWindowCreateParams params(profile, /*from_user_gesture=*/true);
+  params.should_trigger_session_restore = false;
+  params.omit_from_session_restore = true;
+  const auto key = base::UnguessableToken::Create();
+  params.magican_paired_product_key = key;
+  PairedProductBinding pinned{*principal,   *workspace,
+                              *set,         *generation,
+                              sync_profile, source.engine_revision};
+  CreateBrowserWindow(
+      std::move(params),
+      base::BindOnce(
+          [](PairedTabsWindow source,
+             scoped_refptr<sync::MagicanSyncRoutes> routes,
+             PairedProductBinding binding, base::UnguessableToken key,
+             SettingsReply reply, BrowserWindowInterface* window) {
+            const auto* init =
+                window ? BrowserInitState::From(window) : nullptr;
+            if (!window || !window->GetWindow() || !init ||
+                init->magican_paired_product_key() != key ||
+                !source.CurrentFrame(*routes)) {
+              if (window && window->GetWindow()) {
+                window->GetWindow()->Close();
+              }
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            auto paired = std::make_unique<PairedProductWindow>(
+                *window, key, std::move(binding), std::move(source.access),
+                std::move(routes));
+            if (!paired->Current()) {
+              window->GetWindow()->Close();
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            ProductWindows().emplace(key, std::move(paired));
+            const GURL landing = GURL(chrome::kPackagedMagicanUiOrigin)
+                                     .Resolve("/paired-product");
+            if (!chrome::AddSelectedTabWithURL(
+                    window, landing, ui::PAGE_TRANSITION_AUTO_BOOKMARK)) {
+              window->GetWindow()->Close();
+              Finish(false, std::move(reply),
+                     SettingsUiError("Paired Workspace is unavailable."));
+              return;
+            }
+            window->GetWindow()->Show();
+            Finish(false, std::move(reply), base::DictValue().Set("ok", true));
+          },
+          std::move(source), std::move(routes), std::move(pinned), key,
+          std::move(reply)));
+}
+
 class PendingPairedTabs : public base::RefCounted<PendingPairedTabs> {
  public:
   std::unique_ptr<sync::HubRequest> request;
@@ -2601,7 +3090,9 @@ void ReadPairedTabs(PairedTabsWindow binding,
                     bool current_set,
                     bool read,
                     std::optional<std::string> requested_set,
+                    std::string type,
                     std::optional<bool> enabled,
+                    std::optional<std::string> catalog_item,
                     SettingsReply reply,
                     std::optional<edge::SelectedEngineRoute> engine) {
   if (!engine || engine->revision != binding.engine_revision ||
@@ -2619,7 +3110,8 @@ void ReadPairedTabs(PairedTabsWindow binding,
           [](scoped_refptr<PendingPairedTabs> pending, PairedTabsWindow binding,
              scoped_refptr<sync::MagicanSyncRoutes> routes, bool current_set,
              bool read, std::optional<std::string> requested_set,
-             std::optional<bool> enabled, SettingsReply reply,
+             std::string type, std::optional<bool> enabled,
+             std::optional<std::string> catalog_item, SettingsReply reply,
              sync::HubResponse result) {
             pending->request.reset();
             auto* frame = binding.CurrentFrame(*routes);
@@ -2654,11 +3146,13 @@ void ReadPairedTabs(PairedTabsWindow binding,
               return;
             }
             --Pending().normal;
-            ApplyWorkspaceTabsAction(*frame, *binding.window, *set, read,
-                                     enabled, std::move(reply));
+            ApplyVerifiedWorkspaceSyncAction(*frame, *binding.window, *set, read,
+                                             type, enabled, std::move(catalog_item),
+                                             std::move(reply));
           },
           pending, std::move(binding), routes, current_set, read,
-          std::move(requested_set), enabled, std::move(reply)),
+          std::move(requested_set), std::move(type), enabled,
+          std::move(catalog_item), std::move(reply)),
       /*update_route_status=*/false, revision);
 }
 
@@ -2670,25 +3164,30 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
                           const base::DictValue& args,
                           SettingsReply reply) {
   const bool current_set = command == "workspaceSyncCurrentSet";
+  const bool catalog_open = command == "workspaceSyncOpenStoreItem";
+  const bool catalog = catalog_open || command == "workspaceSyncExtensions";
+  const auto* catalog_item = catalog_open ? args.FindString("id") : nullptr;
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
   const bool open = command == "workspaceSyncOpenTabs";
   const auto* type = args.FindString("type");
   const auto* set = args.FindString("set");
   const auto enabled = write ? args.FindBool("on") : std::nullopt;
+  const std::string action = catalog ? "catalog" : type ? *type : std::string();
   auto access = edge::GetSyncPipeAccess();
   auto workspace = tagged ? PairedWorkspaceForTabs(window) : std::nullopt;
   if (!access || access->owner_profile_path.empty() || (tagged && !workspace) ||
       (!tagged &&
        window.GetProfile()->GetPath() != access->owner_profile_path) ||
-      (!current_set && !read && !write && !open) ||
-      args.size() != (current_set ? 0u
-                      : write     ? 3u
-                                  : 1u) ||
+      (!current_set && !read && !write && !open && !catalog) ||
+      args.size() != (current_set     ? 0u
+                      : write        ? 3u
+                      : catalog_open ? 2u
+                                     : 1u) ||
       (!current_set && (!set || set->empty())) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (write && (!type || !IsVerifiedSyncType(*type) || !enabled)) ||
       Pending().normal >= kMaxPendingOperations ||
-      ((write || open) && !frame.ConsumeTransientUserActivation())) {
+      ((write || open || catalog_open) && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(kPairedTabsUnverified));
     return;
   }
@@ -2706,7 +3205,10 @@ void RunPairedTabsCommand(content::RenderFrameHost& frame,
           base::BindOnce(&edge::ReadSelectedSettingsEngineRoute),
           base::BindOnce(&ReadPairedTabs, std::move(binding), std::move(routes),
                          current_set, read,
-                         set ? std::make_optional(*set) : std::nullopt, enabled,
+                         set ? std::make_optional(*set) : std::nullopt,
+                         action, enabled,
+                         catalog_item ? std::make_optional(*catalog_item)
+                                      : std::nullopt,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError(kPairedTabsUnverified));
@@ -2794,15 +3296,19 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
     ReadPersonalSyncCurrentSet(frame, *window, *scope, std::move(reply));
     return;
   }
+  const bool catalog_open = command == "workspaceSyncOpenStoreItem";
+  const bool catalog = catalog_open || command == "workspaceSyncExtensions";
+  const auto* catalog_item = catalog_open ? args.FindString("id") : nullptr;
   const bool read = command == "workspaceSyncStatus";
   const bool write = command == "workspaceSyncSetType";
   const auto* set = args.FindString("set");
   const auto* type = args.FindString("type");
   const auto enabled = write ? args.FindBool("on") : std::nullopt;
+  const std::string action = catalog ? "catalog" : type ? *type : std::string();
   if (!scope || !set || *set != "personal" ||
-      (!read && !write && command != "workspaceSyncOpenTabs") ||
-      args.size() != (write ? 3u : 1u) ||
-      (write && (!type || *type != "tabs" || !enabled)) ||
+      (!read && !write && !catalog && command != "workspaceSyncOpenTabs") ||
+      args.size() != (write ? 3u : catalog_open ? 2u : 1u) ||
+      (write && (!type || !IsVerifiedSyncType(*type) || !enabled)) ||
       Pending().normal >= kMaxPendingOperations) {
     std::move(reply).Run(
         SettingsUiError("This sync control is unavailable in this workspace."));
@@ -2812,7 +3318,8 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
   const auto active_profile =
       endpoint ? ActiveLocalSyncProfile(*window->GetProfile(), endpoint->origin)
                : std::nullopt;
-  if (!active_profile || (!read && !frame.ConsumeTransientUserActivation())) {
+  if (!active_profile || ((write || catalog_open || (!read && !catalog)) &&
+                          !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(
         "This Mac has no active local sync for this sign-in set."));
     return;
@@ -2827,17 +3334,271 @@ void RunPersonalSyncTabsCommand(content::RenderFrameHost& frame,
                          std::move(ticket), std::move(*scope), *active_profile),
           base::BindOnce(&FinishPersonalSyncTabs, frame.GetWeakDocumentPtr(),
                          window->GetWeakPtr(), *active_profile,
-                         sync::GetLocalSyncEndpointGeneration(), read, enabled,
+                         sync::GetLocalSyncEndpointGeneration(), read,
+                         action, enabled,
+                         catalog_item ? std::make_optional(*catalog_item)
+                                      : std::nullopt,
                          std::move(task_reply)))) {
     Finish(false, std::move(refused_reply),
            SettingsUiError("Local sync status could not be checked."));
   }
 }
 
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+void FinishWorkspaceCatalogCommand(
+    content::WeakDocumentPtr document,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const std::string& profile_id,
+    uint64_t endpoint_generation,
+    std::optional<std::string> selected,
+    SettingsReply reply,
+    std::optional<LocalWorkspaceSyncProfile> verified) {
+  auto* frame = document.AsRenderFrameHostIfValid();
+  auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+  if (!window || !verified || !verified->tabs_binding_matches ||
+      startup::WorkspaceSessionForWindow(*window) != session ||
+      sync::GetLocalSyncEndpointGeneration() != endpoint_generation ||
+      ActiveLocalSyncProfile(*window->GetProfile(), session->roster().engine) !=
+          profile_id) {
+    Finish(
+        false, std::move(reply),
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+
+  --Pending().normal;
+  RunVerifiedWorkspaceCatalog(*frame, *window, std::move(selected), std::move(reply));
+}
+
+constexpr net::NetworkTrafficAnnotationTag kCatalogStoreAvailability =
+    net::DefineNetworkTrafficAnnotation("magican_extension_store_availability", R"(
+      semantics {
+        sender: "Magican Devices and sync"
+        description: "Checks whether a synced extension is still listed in the Chrome Web Store."
+        trigger: "The user clicks Open in store for one extension in the encrypted synced list."
+        data: "The selected public Chrome Web Store extension ID."
+        destination: GOOGLE_OWNED_SERVICE
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Extensions sync is off by default. This request requires an explicit click."
+        policy_exception_justification: "Not implemented."
+      })");
+
+void CheckExtensionStoreListing(content::RenderFrameHost& frame,
+                                BrowserWindowInterface& window,
+                                const std::string& selected,
+                                SettingsReply reply) {
+  if (Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(SettingsUiError("Wait for the current store check."));
+    return;
+  }
+
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = extension_urls::GetWebstoreItemSnippetURL(selected);
+  request->method = "POST";
+  request->headers.SetHeader("X-HTTP-Method-Override", "GET");
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  auto loader = network::SimpleURLLoader::Create(std::move(request),
+                                                kCatalogStoreAvailability);
+  extensions::FetchItemSnippetRequest body;
+  body.set_name(selected);
+  loader->AttachStringForUpload(body.SerializeAsString(), "application/x-protobuf");
+  loader->SetAllowHttpErrorResults(true);
+  loader->SetTimeoutDuration(base::Seconds(4));
+  auto factory =
+      frame.GetStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  auto* request_loader = loader.get();
+  auto routes = ActivePairedTabsRoutes(*window.GetProfile());
+  const uint64_t sync_revision = routes ? routes->route_revision() : 0;
+  ++Pending().normal;
+  request_loader->DownloadHeadersOnly(
+      factory.get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader>,
+             content::WeakDocumentPtr document,
+             base::WeakPtr<BrowserWindowInterface> expected,
+             scoped_refptr<startup::WorkspaceWindowSession> session,
+             scoped_refptr<sync::MagicanSyncRoutes> routes,
+             uint64_t sync_revision,
+             uint64_t engine_revision,
+             uint64_t endpoint_generation,
+             std::string id,
+             SettingsReply reply,
+             scoped_refptr<net::HttpResponseHeaders> headers) {
+            --Pending().normal;
+            auto* frame = document.AsRenderFrameHostIfValid();
+            auto* window = frame ? WorkspaceSyncWindow(*frame) : nullptr;
+            if (!window && frame) {
+              window = PersonalSyncWindow(*frame);
+            }
+            if (!window || window != expected.get() ||
+                engine_revision != settings::EngineRouteRevision() ||
+                endpoint_generation != sync::GetLocalSyncEndpointGeneration() ||
+                startup::WorkspaceSessionForWindow(*window) != session ||
+                ActivePairedTabsRoutes(*window->GetProfile()) != routes) {
+              std::move(reply).Run(SettingsUiError("The sign-in set changed."));
+              return;
+            }
+            if (routes) {
+              routes->Refresh();
+              if (routes->route_revision() != sync_revision) {
+                std::move(reply).Run(
+                    SettingsUiError("The sign-in set changed."));
+                return;
+              }
+            }
+            Profile& profile = *window->GetProfile();
+            auto* service = ExtensionSyncService::Get(&profile);
+            const auto catalog =
+                service && profile.GetPrefs()->GetBoolean(
+                               syncer::prefs::kMagicanSyncExtensions) &&
+                    WorkspaceSyncUnlocked(
+                        profile, SyncServiceFactory::GetForProfile(&profile))
+                    ? service->ReadMagicanCatalog()
+                    : std::nullopt;
+            if (!catalog || !std::ranges::contains(
+                                *catalog, id,
+                                &ExtensionSyncService::MagicanCatalogEntry::id)) {
+              std::move(reply).Run(
+                  SettingsUiError("This extension left the synced list."));
+              return;
+            }
+            if (headers &&
+                (headers->response_code() == net::HTTP_NOT_FOUND ||
+                 headers->response_code() == net::HTTP_GONE)) {
+              std::move(reply).Run(
+                  base::DictValue().Set("ok", false).Set("unavailable", true));
+              return;
+            }
+            // A failed metadata lookup is not evidence of retirement. Let the
+            // store's normal listing and permission flow handle it.
+            const GURL store_url(
+                extension_urls::GetWebstoreItemDetailURLPrefix() + id);
+            const bool opened = store_url.is_valid() &&
+                                chrome::AddSelectedTabWithURL(
+                                    window, store_url, ui::PAGE_TRANSITION_LINK);
+            std::move(reply).Run(base::DictValue().Set("ok", opened));
+          },
+          std::move(loader), frame.GetWeakDocumentPtr(), window.GetWeakPtr(),
+          startup::WorkspaceSessionForWindow(window),
+          std::move(routes), sync_revision,
+          settings::EngineRouteRevision(), sync::GetLocalSyncEndpointGeneration(),
+          selected, std::move(reply)));
+}
+
+void RunVerifiedWorkspaceCatalog(content::RenderFrameHost& frame,
+                                 BrowserWindowInterface& window,
+                                 std::optional<std::string> selected,
+                                 SettingsReply reply) {
+  auto& profile = *window.GetProfile();
+  auto* service = ExtensionSyncService::Get(&profile);
+  const auto items =
+      service && profile.GetPrefs()->GetBoolean(
+                     syncer::prefs::kMagicanSyncExtensions) &&
+                 WorkspaceSyncUnlocked(
+                     profile, SyncServiceFactory::GetForProfile(&profile))
+          ? service->ReadMagicanCatalog()
+          : std::nullopt;
+  if (!items) {
+    std::move(reply).Run(
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+  if (selected) {
+    if (!std::ranges::contains(
+            *items, *selected,
+            &ExtensionSyncService::MagicanCatalogEntry::id)) {
+      std::move(reply).Run(
+          SettingsUiError("This extension is no longer in the synced list."));
+      return;
+    }
+    CheckExtensionStoreListing(frame, window, *selected, std::move(reply));
+    return;
+  }
+
+  base::ListValue list;
+  for (const auto& item : *items) {
+    if (crx_file::id_util::IdIsValid(item.id)) {
+      list.Append(base::DictValue()
+                      .Set("id", item.id)
+                      .Set("here", item.installed_here));
+    }
+  }
+  std::move(reply).Run(
+      base::DictValue().Set("ok", true).Set("items", std::move(list)));
+}
+
+void RunWorkspaceCatalogCommand(content::RenderFrameHost& frame,
+                                bool open_store,
+                                const base::DictValue& args,
+                                SettingsReply reply) {
+  auto* window = WorkspaceSyncWindow(frame);
+  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  const auto* set = args.FindString("set");
+  const auto* selected = args.FindString("id");
+  if (open_store && (!selected || !crx_file::id_util::IdIsValid(*selected))) {
+    std::move(reply).Run(SettingsUiError("This extension ID is invalid."));
+    return;
+  }
+  const std::string_view command =
+      open_store ? "workspaceSyncOpenStoreItem" : "workspaceSyncExtensions";
+  if (!window) {
+    RunPersonalSyncTabsCommand(frame, command, args, std::move(reply));
+    return;
+  }
+  if (auto routes = ActivePairedTabsRoutes(*window->GetProfile())) {
+    RunPairedTabsCommand(frame, *window, /*tagged=*/true, std::move(routes),
+                         command, args, std::move(reply));
+    return;
+  }
+  if (!session || !set || *set != session->workspace().sign_in_set ||
+      args.size() != (open_store ? 2u : 1u) ||
+      (open_store && (!selected || !crx_file::id_util::IdIsValid(*selected))) ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+    return;
+  }
+  const auto id =
+      ActiveLocalSyncProfile(*window->GetProfile(), session->roster().engine);
+  if (!id || session->workspace().sync_profile_id != id ||
+      (open_store && !frame.ConsumeTransientUserActivation())) {
+    std::move(reply).Run(
+        SettingsUiError("Open Settings in this sign-in set's workspace."));
+    return;
+  }
+
+  ++Pending().normal;
+  auto [completed, refused] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&ReadLocalSyncProfile, session, *id),
+          base::BindOnce(
+              &FinishWorkspaceCatalogCommand, frame.GetWeakDocumentPtr(),
+              session, *id, sync::GetLocalSyncEndpointGeneration(),
+              selected ? std::make_optional(*selected) : std::nullopt,
+              std::move(completed)))) {
+    Finish(
+        false, std::move(refused),
+        SettingsUiError("This sign-in set's extension list is unavailable."));
+  }
+}
+#endif
+
 void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                              std::string_view command,
                              base::DictValue args,
                              SettingsReply reply) {
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+  if (command == "workspaceSyncExtensions" ||
+      command == "workspaceSyncOpenStoreItem") {
+    RunWorkspaceCatalogCommand(frame, command == "workspaceSyncOpenStoreItem",
+                               args, std::move(reply));
+    return;
+  }
+#endif
   auto* window = WorkspaceSyncWindow(frame);
   if (window) {
     if (auto routes = ActivePairedTabsRoutes(*window->GetProfile())) {
@@ -3094,7 +3855,9 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                 const bool tabs_binding_matches =
                     local_profile->tabs_binding_matches;
                 if (!tabs_binding_matches &&
-                    (open_tabs || change.FindBool("tabs").value_or(false))) {
+                    (open_tabs || change.FindBool("tabs").value_or(false) ||
+                     change.FindBool("passwords").has_value() ||
+                     change.FindBool("extensions").has_value())) {
                   std::move(reply).Run(
                       SettingsUiError("This sign-in set's sync profile could "
                                       "not be verified."));
@@ -3170,15 +3933,26 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                   base::ListValue supported;
                   base::ListValue enabled;
                   for (const auto& type : kWorkspaceSyncTypes) {
-                    if (type.name == "tabs" && !tabs_binding_matches) {
+                    if (!tabs_binding_matches &&
+                        (type.name == "tabs" || type.name == "passwords" ||
+                         type.name == "extensions")) {
                       continue;
                     }
                     const bool is_history = type.name == "history";
                     if (!is_history || history.supported) {
                       supported.Append(type.name);
                     }
+                    bool type_unlocked = type.name == "passwords"
+                                                   ? CanEnableWorkspacePasswords(
+                                                         unlocked, sync_service)
+                                                   : unlocked;
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+                    if (type.name == "extensions") {
+                      type_unlocked = CanEnableWorkspaceExtensions(unlocked, sync_service);
+                    }
+#endif
                     if (is_history ? history.enabled
-                                   : unlocked && prefs.GetBoolean(type.pref)) {
+                                   : type_unlocked && prefs.GetBoolean(type.pref)) {
                       enabled.Append(type.name);
                     }
                   }
@@ -3202,6 +3976,18 @@ void RunWorkspaceSyncCommand(content::RenderFrameHost& frame,
                                    profile_row.FindBool("history_into_memory")
                                        .value_or(false))
                           .Set("historyIntoMemorySupported", memory_supported));
+                  return;
+                }
+#if BUILDFLAG(ENABLE_EXTENSIONS)
+                if (const auto extensions = change.FindBool("extensions")) {
+                  SetWorkspaceExtensions(profile, sync_service, unlocked,
+                                         *extensions, std::move(reply));
+                  return;
+                }
+#endif
+                if (const auto passwords = change.FindBool("passwords")) {
+                  SetWorkspacePasswords(profile, sync_service, unlocked,
+                                        *passwords, std::move(reply));
                   return;
                 }
                 if (const auto history_enabled = change.FindBool("history")) {
@@ -3261,6 +4047,702 @@ base::DictValue WorkspaceRequestUnavailable() {
       .Set("error_code", "workspace_request_unavailable");
 }
 
+class WorkspaceShellPollState
+    : public content::DocumentUserData<WorkspaceShellPollState> {
+ public:
+  bool in_flight = false;
+
+ private:
+  friend class content::DocumentUserData<WorkspaceShellPollState>;
+  explicit WorkspaceShellPollState(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceShellPollState);
+
+std::set<base::UnguessableToken>& WorkspaceShellPollsInFlight() {
+  static base::NoDestructor<std::set<base::UnguessableToken>> polls;
+  return *polls;
+}
+
+std::optional<std::string> WorkspaceChatSessionId(
+    const content::RenderFrameHost& frame) {
+  const GURL& document = frame.GetLastCommittedURL();
+  const auto path = document.path();
+  if (path != "/chat" && path != "/chat/" &&
+      !(path.starts_with("/t/") &&
+        (path.ends_with("/chat") || path.ends_with("/chat/")))) {
+    return std::nullopt;
+  }
+  std::optional<std::string> session;
+  bool has_drop = false;
+  for (net::QueryIterator it(document); !it.IsAtEnd(); it.Advance()) {
+    if (it.GetKey() == "session" && !session) {
+      session = it.GetUnescapedValue();
+    } else if (it.GetKey() == "drop" && !has_drop) {
+      const auto drop = it.GetUnescapedValue();
+      if (drop.empty() || drop.size() > 160 ||
+          !std::ranges::all_of(drop, [](char c) {
+            return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+          })) {
+        return std::nullopt;
+      }
+      has_drop = true;
+    } else {
+      return std::nullopt;
+    }
+  }
+  if (!session || session->empty() || session->size() > 256 ||
+      session->front() == '.' || !std::ranges::all_of(*session, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_' || c == '.';
+      })) {
+    return std::nullopt;
+  }
+  return session;
+}
+
+struct WorkspaceUploadStage {
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::string session_id;
+  std::string turn_id;
+  std::string upload_id;
+  std::string receipt;
+  std::string display_name;
+  std::string media_type;
+  int byte_count = 0;
+  base::Time expiry;
+};
+
+void CancelWorkspaceUpload(WorkspaceUploadStage stage) {
+  if (!stage.session || !stage.session->current()) {
+    return;
+  }
+  const std::string path = base::StrCat(
+      {"/api/magician/v2/chat/sessions/", stage.session_id, "/turns/",
+       stage.turn_id, "/bound-uploads/", stage.upload_id});
+  base::ThreadPool::PostTask(
+      FROM_HERE,
+      {base::MayBlock(), base::WithBaseSyncPrimitives(),
+       base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
+      base::BindOnce(
+          [](scoped_refptr<startup::WorkspaceWindowSession> session,
+             std::string path) { session->Request("DELETE", path, {}); },
+          std::move(stage.session), path));
+}
+
+std::string SafeWorkspaceUploadDisplayName(const base::FilePath& path) {
+  std::string name = path.BaseName().AsUTF8Unsafe();
+  std::string sanitized;
+  sanitized.reserve(name.size());
+  for (unsigned char c : name) {
+    if (c >= 0x20 && c != 0x7f && c != '/' && c != '\\') {
+      sanitized.push_back(static_cast<char>(c));
+    }
+  }
+  std::string truncated;
+  base::TruncateUTF8ToByteSize(sanitized, 120, &truncated);
+  return truncated;
+}
+
+std::optional<int64_t> ReadUnixMilliseconds(const base::DictValue& value,
+                                            std::string_view key) {
+  const base::Value* field = value.Find(key);
+  if (!field) {
+    return std::nullopt;
+  }
+  if (field->is_int()) {
+    return field->GetInt();
+  }
+  if (!field->is_double()) {
+    return std::nullopt;
+  }
+  const double number = field->GetDouble();
+  if (!std::isfinite(number) || number < 0 || number >= 0x1p63 ||
+      std::floor(number) != number) {
+    return std::nullopt;
+  }
+  return static_cast<int64_t>(number);
+}
+
+std::optional<WorkspaceUploadStage> UploadWorkspaceFile(
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    std::string session_id,
+    std::string turn_id,
+    base::FilePath path) {
+  constexpr int kMaxFileBytes = 4 * 1024 * 1024;
+  const auto file_size = base::GetFileSize(path);
+  std::string bytes;
+  const std::string display_name = SafeWorkspaceUploadDisplayName(path);
+  if (!session || !session->current() || display_name.empty() || !file_size ||
+      *file_size <= 0 || *file_size > kMaxFileBytes ||
+      !base::ReadFileToStringWithMaxSize(path, &bytes, kMaxFileBytes) ||
+      bytes.size() != static_cast<size_t>(*file_size)) {
+    return std::nullopt;
+  }
+  const std::string upload_id =
+      base::Uuid::GenerateRandomV4().AsLowercaseString();
+  const std::string slot_path =
+      base::StrCat({"/api/magician/v2/chat/sessions/", session_id, "/turns/",
+                    turn_id, "/bound-upload-slots"});
+  auto slot_body =
+      base::WriteJson(base::DictValue()
+                          .Set("upload_id", upload_id)
+                          .Set("display_name", display_name)
+                          .Set("byte_count", static_cast<int>(*file_size)));
+  auto slot = slot_body
+                  ? session->Request("POST", slot_path, std::move(*slot_body))
+                  : std::nullopt;
+  auto slot_reply =
+      slot && (slot->status == 200 || slot->status == 201) &&
+              slot->body.size() <= 4096
+          ? base::JSONReader::ReadDict(slot->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  const std::string* capability =
+      slot_reply ? slot_reply->FindString("upload_capability") : nullptr;
+  const auto slot_expiry_ms =
+      slot_reply ? ReadUnixMilliseconds(*slot_reply, "expires_at_ms")
+                 : std::nullopt;
+  const base::Time now = base::Time::Now();
+  const base::Time slot_expiry =
+      slot_expiry_ms
+          ? base::Time::FromMillisecondsSinceUnixEpoch(*slot_expiry_ms)
+          : base::Time();
+  if (!slot_reply || slot_reply->size() != 2 || !capability ||
+      capability->empty() || capability->size() > 512 || !slot_expiry_ms ||
+      slot_expiry <= now || slot_expiry > now + base::Minutes(15) ||
+      slot_expiry > session->expiry() || !session->current()) {
+    WorkspaceUploadStage cleanup;
+    cleanup.session = session;
+    cleanup.session_id = session_id;
+    cleanup.turn_id = turn_id;
+    cleanup.upload_id = upload_id;
+    CancelWorkspaceUpload(std::move(cleanup));
+    return std::nullopt;
+  }
+  std::string encoded;
+  base::Base64Encode(bytes, &encoded);
+  const std::string upload_path =
+      base::StrCat({"/api/magician/v2/chat/sessions/", session_id, "/turns/",
+                    turn_id, "/bound-uploads/", upload_id});
+  auto upload_body =
+      base::WriteJson(base::DictValue()
+                          .Set("upload_capability", *capability)
+                          .Set("content_base64", std::move(encoded)));
+  auto uploaded = upload_body ? session->Request("PUT", upload_path,
+                                                 std::move(*upload_body))
+                              : std::nullopt;
+  auto upload_reply =
+      uploaded && uploaded->status == 201 && uploaded->body.size() <= 4096
+          ? base::JSONReader::ReadDict(uploaded->body, base::JSON_PARSE_RFC)
+          : std::nullopt;
+  const std::string* receipt =
+      upload_reply ? upload_reply->FindString("attachment_receipt") : nullptr;
+  const std::string* returned_name =
+      upload_reply ? upload_reply->FindString("display_name") : nullptr;
+  const std::string* media_type =
+      upload_reply ? upload_reply->FindString("media_type") : nullptr;
+  const auto returned_size =
+      upload_reply ? upload_reply->FindInt("byte_count") : std::nullopt;
+  const auto expiry_ms =
+      upload_reply ? ReadUnixMilliseconds(*upload_reply, "expires_at_ms")
+                   : std::nullopt;
+  const base::Time expiry =
+      expiry_ms ? base::Time::FromMillisecondsSinceUnixEpoch(*expiry_ms)
+                : base::Time();
+  const base::Time after_upload = base::Time::Now();
+  if (!upload_reply || upload_reply->size() != 5 || !receipt ||
+      receipt->empty() || receipt->size() > 512 || !returned_name ||
+      *returned_name != display_name || !media_type || media_type->empty() ||
+      media_type->size() > 128 || !returned_size ||
+      *returned_size != static_cast<int>(*file_size) || !expiry_ms ||
+      expiry <= after_upload || expiry > slot_expiry ||
+      expiry > session->expiry() || !session->current()) {
+    WorkspaceUploadStage cleanup;
+    cleanup.session = session;
+    cleanup.session_id = session_id;
+    cleanup.turn_id = turn_id;
+    cleanup.upload_id = upload_id;
+    CancelWorkspaceUpload(std::move(cleanup));
+    return std::nullopt;
+  }
+  return WorkspaceUploadStage{std::move(session),
+                              std::move(session_id),
+                              std::move(turn_id),
+                              upload_id,
+                              *receipt,
+                              *returned_name,
+                              *media_type,
+                              *returned_size,
+                              expiry};
+}
+
+class WorkspaceTurnUploadState
+    : public content::DocumentUserData<WorkspaceTurnUploadState>,
+      private ui::SelectFileDialog::Listener {
+ public:
+  ~WorkspaceTurnUploadState() override {
+    CloseDialog();
+    for (auto& [handle, stage] : stages_) {
+      CancelWorkspaceUpload(std::move(stage));
+    }
+    if (reply_) {
+      --Pending().normal;
+    }
+  }
+
+  void Pick(content::RenderFrameHost& frame,
+            BrowserWindowInterface& window,
+            scoped_refptr<startup::WorkspaceWindowSession> session,
+            std::string session_id,
+            std::string turn_id,
+            SettingsReply reply) {
+    PruneExpired();
+    if (dialog_ || reply_ || queue_in_flight_ ||
+        Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    if ((!session_id_.empty() && session_id_ != session_id) ||
+        (!turn_id_.empty() && turn_id_ != turn_id)) {
+      for (auto& [handle, stage] : stages_) {
+        CancelWorkspaceUpload(std::move(stage));
+      }
+      stages_.clear();
+    }
+    session_ = std::move(session);
+    session_id_ = std::move(session_id);
+    turn_id_ = std::move(turn_id);
+    owner_ = window.GetWeakPtr();
+    document_ = frame.GetWeakDocumentPtr();
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    no_ai_ = magican::GetNoAiCancellation(contents);
+    reply_ = std::move(reply);
+    ++Pending().normal;
+    auto weak = weak_factory_.GetWeakPtr();
+    const std::string path =
+        base::StrCat({"/api/magician/v2/chat/sessions/", session_id_});
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                   std::string session_id, std::string path) {
+                  if (!session->current()) {
+                    return false;
+                  }
+                  auto response = session->Request("GET", path, {});
+                  if (!response || response->status != 200 ||
+                      response->body.size() > 512 * 1024) {
+                    return false;
+                  }
+                  auto body = base::JSONReader::ReadDict(response->body,
+                                                         base::JSON_PARSE_RFC);
+                  const auto* row = body ? body->FindDict("session") : nullptr;
+                  const auto* id = row ? row->FindString("id") : nullptr;
+                  const auto* status =
+                      row ? row->FindString("status") : nullptr;
+                  return id && *id == session_id && status &&
+                         *status == "active" && session->current();
+                },
+                session_, session_id_, path),
+            base::BindOnce(
+                [](base::WeakPtr<WorkspaceTurnUploadState> state,
+                   bool writable) {
+                  if (state) {
+                    state->OnConversationVerified(writable);
+                  }
+                },
+                weak))) {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void OnConversationVerified(bool writable) {
+    content::RenderFrameHost* frame = nullptr;
+    if (!writable || !Current(&frame)) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto dialog = ui::SelectFileDialog::Create(this, nullptr);
+    if (!dialog) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    dialog_ = dialog;
+    ui::SelectFileDialog::FileTypeInfo types;
+    auto* contents = content::WebContents::FromRenderFrameHost(frame);
+    dialog->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE, u"",
+                       base::FilePath(), &types, 0, "",
+                       contents->GetTopLevelNativeWindow());
+  }
+
+  void Queue(content::RenderFrameHost& frame,
+             std::string turn_id,
+             std::string text,
+             const base::ListValue& handles,
+             SettingsReply reply) {
+    PruneExpired();
+    const auto turn = base::Uuid::ParseLowercase(turn_id);
+    if (!Current() || queue_in_flight_ || !turn.is_valid() || text.empty() ||
+        text.size() > 4096 || handles.empty() || handles.size() > 3 ||
+        Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    base::ListValue receipts;
+    std::vector<std::string> selected_handles;
+    std::set<std::string> unique_handles;
+    for (const auto& value : handles) {
+      const auto* handle = value.GetIfString();
+      const auto it = handle ? stages_.find(*handle) : stages_.end();
+      if (!handle || !base::Uuid::ParseLowercase(*handle).is_valid() ||
+          !unique_handles.insert(*handle).second || it == stages_.end() ||
+          it->second.session != session_ ||
+          it->second.session_id != session_id_ ||
+          it->second.turn_id != turn_id ||
+          it->second.expiry <= base::Time::Now()) {
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+        return;
+      }
+      receipts.Append(it->second.receipt);
+      selected_handles.push_back(*handle);
+    }
+    auto body =
+        base::WriteJson(base::DictValue()
+                            .Set("text", text)
+                            .Set("chat_turn_id", turn_id)
+                            .Set("attachment_receipts", std::move(receipts)));
+    const std::string path = base::StrCat(
+        {"/api/magician/v2/chat/sessions/", session_id_, "/bound-queue"});
+    if (!body || body->size() > 24576) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    ++Pending().normal;
+    queue_in_flight_ = true;
+    auto replies = base::SplitOnceCallback(std::move(reply));
+    auto weak = weak_factory_.GetWeakPtr();
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(
+                [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                   std::string path, std::string body) {
+                  if (!session->current()) {
+                    return std::optional<credential::InboundHttp>();
+                  }
+                  return session->Request("POST", path, std::move(body));
+                },
+                session_, path, std::move(*body)),
+            base::BindOnce(
+                [](base::WeakPtr<WorkspaceTurnUploadState> state,
+                   std::vector<std::string> handles, SettingsReply reply,
+                   std::optional<credential::InboundHttp> response) {
+                  if (!state) {
+                    Finish(false, std::move(reply),
+                           WorkspaceAuthorityChanged());
+                    return;
+                  }
+                  state->queue_in_flight_ = false;
+                  if (!state->Current()) {
+                    Finish(false, std::move(reply),
+                           WorkspaceAuthorityChanged());
+                    return;
+                  }
+                  if (!response || response->body.size() > 24576 ||
+                      (response->status != 200 && response->status != 201)) {
+                    Finish(false, std::move(reply),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  auto body = base::JSONReader::ReadDict(response->body,
+                                                         base::JSON_PARSE_RFC);
+                  if (!body) {
+                    Finish(false, std::move(reply),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  for (const auto& handle : handles) {
+                    const auto it = state->stages_.find(handle);
+                    if (it != state->stages_.end()) {
+                      state->stages_.erase(it);
+                    }
+                  }
+                  Finish(false, std::move(reply),
+                         base::DictValue()
+                             .Set("ok", true)
+                             .Set("status", response->status)
+                             .Set("body", std::move(response->body)));
+                },
+                weak, std::move(selected_handles), std::move(replies.first)))) {
+      queue_in_flight_ = false;
+      Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
+    }
+  }
+
+ private:
+  friend class content::DocumentUserData<WorkspaceTurnUploadState>;
+  explicit WorkspaceTurnUploadState(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  void PruneExpired() {
+    for (auto it = stages_.begin(); it != stages_.end();) {
+      if (it->second.expiry > base::Time::Now()) {
+        ++it;
+        continue;
+      }
+      CancelWorkspaceUpload(std::move(it->second));
+      it = stages_.erase(it);
+    }
+  }
+
+  bool Current(content::RenderFrameHost** frame_out = nullptr) const {
+    auto* frame = document_.AsRenderFrameHostIfValid();
+    auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+    auto* contents =
+        frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!frame || !window || window != owner_.get() ||
+        startup::WorkspaceSessionForWindow(*window) != session_ || !session_ ||
+        !session_->current() || !contents || !tab || !tab->IsActivated() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        !window->GetWindow() || !window->GetWindow()->IsActive() || !no_ai_ ||
+        no_ai_->data.IsSet() || magican::NoAiTab(contents) ||
+        WorkspaceChatSessionId(*frame) != session_id_) {
+      return false;
+    }
+    if (frame_out) {
+      *frame_out = frame;
+    }
+    return true;
+  }
+
+  void FileSelected(const ui::SelectedFileInfo& file, int index) override {
+    if (index != 0 || !Current() || stages_.size() >= 3) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    const base::FilePath path = file.path();
+    CloseDialog();
+    auto weak = weak_factory_.GetWeakPtr();
+    auto session = session_;
+    const std::string session_id = session_id_;
+    const std::string turn_id = turn_id_;
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(&UploadWorkspaceFile, std::move(session), session_id,
+                           turn_id, path),
+            base::BindOnce(&WorkspaceTurnUploadState::OnUploaded, weak))) {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files,
+                          int index) override {
+    if (files.size() == 1) {
+      FileSelected(files.front(), index);
+    } else {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void FileSelectionCanceled() override {
+    FinishPick(base::DictValue().Set("ok", true).Set("cancelled", true));
+  }
+
+  void OnUploaded(std::optional<WorkspaceUploadStage> stage) {
+    if (!stage || !Current() || stages_.size() >= 3) {
+      if (stage) {
+        CancelWorkspaceUpload(std::move(*stage));
+      }
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    const std::string handle =
+        base::Uuid::GenerateRandomV4().AsLowercaseString();
+    const std::string display_name = stage->display_name;
+    const std::string media_type = stage->media_type;
+    const int byte_count = stage->byte_count;
+    stages_.emplace(handle, std::move(*stage));
+    FinishPick(base::DictValue()
+                   .Set("ok", true)
+                   .Set("handle", handle)
+                   .Set("display_name", display_name)
+                   .Set("media_type", media_type)
+                   .Set("byte_count", byte_count));
+  }
+
+  void CloseDialog() {
+    if (dialog_) {
+      dialog_->ListenerDestroyed();
+      dialog_.reset();
+    }
+  }
+
+  void FinishPick(base::DictValue result) {
+    CloseDialog();
+    if (reply_) {
+      Finish(false, std::move(reply_), std::move(result));
+    }
+  }
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+  scoped_refptr<ui::SelectFileDialog> dialog_;
+  content::WeakDocumentPtr document_;
+  base::WeakPtr<BrowserWindowInterface> owner_;
+  scoped_refptr<startup::WorkspaceWindowSession> session_;
+  scoped_refptr<magican::NoAiCancellation> no_ai_;
+  std::string session_id_;
+  std::string turn_id_;
+  SettingsReply reply_;
+  std::map<std::string, WorkspaceUploadStage> stages_;
+  bool queue_in_flight_ = false;
+  base::WeakPtrFactory<WorkspaceTurnUploadState> weak_factory_{this};
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceTurnUploadState);
+
+bool IsWorkspaceShellCursor(std::string_view cursor) {
+  return cursor.size() <= 512 && std::ranges::all_of(cursor, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
+std::optional<base::DictValue> ParseWorkspaceShellReply(
+    const credential::InboundHttp& response,
+    const startup::WorkspaceWindowSession& session) {
+  if (response.status != 200 || response.body.size() > 8 * 1024) {
+    return std::nullopt;
+  }
+  auto body = base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
+  const auto* generation =
+      body ? body->FindString("workspace_generation") : nullptr;
+  const auto* status = body ? body->FindString("status") : nullptr;
+  const auto* cursor = body ? body->FindString("cursor") : nullptr;
+  const auto* events = body ? body->FindList("events") : nullptr;
+  if (!body || body->size() != 4 || !generation ||
+      *generation != session.workspace().generation || !status ||
+      (*status != "ready" && *status != "reset" && *status != "idle") ||
+      !cursor || cursor->empty() || !IsWorkspaceShellCursor(*cursor) ||
+      !events || events->size() > 32 ||
+      (*status == "reset" && !events->empty())) {
+    return std::nullopt;
+  }
+  for (const auto& event : *events) {
+    const auto* dict = event.GetIfDict();
+    const auto* kind = dict ? dict->FindString("kind") : nullptr;
+    if (!dict || dict->size() != 1 || !kind ||
+        (*kind != "feed_changed" && *kind != "work_changed" &&
+         *kind != "conversations_changed" &&
+         *kind != "workspace_metadata_changed")) {
+      return std::nullopt;
+    }
+  }
+  return body;
+}
+
+void ReadWorkspaceShellUpdates(content::RenderFrameHost& frame,
+                               const base::DictValue& args,
+                               SettingsReply reply) {
+  const auto* cursor = args.FindString("cursor");
+  auto* window = ReadyPackagedWorkspaceWindow(frame);
+  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* poll = WorkspaceShellPollState::GetOrCreateForCurrentDocument(&frame);
+  const auto workspace_key = WorkspaceDocumentKey(frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (args.size() != (cursor ? 1u : 0u) ||
+      (cursor && !IsWorkspaceShellCursor(*cursor)) || !poll ||
+      poll->in_flight || !workspace_key || !window || !session || !contents ||
+      !tab || !tab->IsActivated() ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      magican::NoAiTab(contents) || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  if (!WorkspaceShellPollsInFlight().insert(*workspace_key).second) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  std::string path = "/api/magician/v2/workspace-window/shell-updates";
+  if (cursor && !cursor->empty()) {
+    path +=
+        base::StrCat({"?cursor=", net::EscapeQueryParamValue(*cursor, false)});
+  }
+  poll->in_flight = true;
+  ++Pending().normal;
+  auto replies = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::string path) {
+                if (!session->current()) {
+                  return std::optional<credential::InboundHttp>();
+                }
+                return session->Request("GET", path, {});
+              },
+              session, std::move(path)),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 base::UnguessableToken workspace_key, SettingsReply reply,
+                 std::optional<credential::InboundHttp> response) {
+                WorkspaceShellPollsInFlight().erase(workspace_key);
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window =
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+                auto* poll =
+                    frame
+                        ? WorkspaceShellPollState::GetForCurrentDocument(frame)
+                        : nullptr;
+                auto* contents =
+                    frame ? content::WebContents::FromRenderFrameHost(frame)
+                          : nullptr;
+                if (poll) {
+                  poll->in_flight = false;
+                }
+                if (!frame || !window || window != owner.get() || !poll ||
+                    !session->current() ||
+                    startup::WorkspaceSessionForWindow(*window) != session ||
+                    !contents ||
+                    contents->GetVisibility() != content::Visibility::VISIBLE ||
+                    magican::NoAiTab(contents)) {
+                  Finish(false, std::move(reply), WorkspaceAuthorityChanged());
+                  return;
+                }
+                auto result =
+                    response ? ParseWorkspaceShellReply(*response, *session)
+                             : std::nullopt;
+                if (!result) {
+                  Finish(false, std::move(reply),
+                         WorkspaceRequestUnavailable());
+                  return;
+                }
+                result->Set("ok", true);
+                Finish(false, std::move(reply), std::move(*result));
+              },
+              frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
+              *workspace_key, std::move(replies.first)))) {
+    WorkspaceShellPollsInFlight().erase(*workspace_key);
+    poll->in_flight = false;
+    Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
+  }
+}
+
 // Only the packaged Settings document may edit its own workspace metadata.
 // Other workspace mutations stay with their dedicated native commands.
 bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
@@ -3284,23 +4766,567 @@ bool IsWorkspaceMetadataEdit(content::RenderFrameHost& frame,
          });
 }
 
-void ConfirmWorkspaceSpend(
-    content::RenderFrameHost& frame,
-    scoped_refptr<startup::WorkspaceWindowSession> session,
-    const base::DictValue& args,
-    SettingsReply reply) {
-  auto* window = ReadyPackagedWorkspaceWindow(frame);
+// A bound transcript can enqueue text in the exact conversation displayed by
+// its packaged document. No channel, workspace override or tool arguments
+// can be supplied through this native path.
+bool IsWorkspaceChatSend(content::RenderFrameHost& frame,
+                         std::string_view path,
+                         std::string_view body) {
+  const GURL& document = frame.GetLastCommittedURL();
+  const auto document_path = document.path();
+  if (document_path != "/chat" && document_path != "/chat/" &&
+      !(document_path.starts_with("/t/") &&
+        (document_path.ends_with("/chat") || document_path.ends_with("/chat/")))) {
+    return false;
+  }
+  std::optional<std::string> session;
+  bool has_drop = false;
+  for (net::QueryIterator it(document); !it.IsAtEnd(); it.Advance()) {
+    if (it.GetKey() == "session" && !session) {
+      session = it.GetUnescapedValue();
+    } else if (it.GetKey() == "drop" && !has_drop) {
+      has_drop = true;
+    } else {
+      return false;
+    }
+  }
+  if (!session || session->empty() || session->size() > 256 || session->front() == '.' ||
+      !std::ranges::all_of(*session, [](char ch) {
+        return base::IsAsciiAlphaNumeric(ch) || ch == '-' || ch == '_' ||
+               ch == '.';
+      }) ||
+      path != base::StrCat(
+                  {"/api/magician/v2/chat/sessions/", *session, "/bound-queue"}) ||
+      body.size() > 24576) {
+    return false;
+  }
+  const auto payload = base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
+  const auto* text = payload ? payload->FindString("text") : nullptr;
+  const auto* turn = payload ? payload->FindString("chat_turn_id") : nullptr;
+  return payload && payload->size() == 2 && text && !text->empty() &&
+         text->size() <= 4096 && turn &&
+         base::Uuid::ParseLowercase(*turn).is_valid();
+}
+
+// Retire a pending mutation when its source tab or document changes, even
+// when a tab move or app-router navigation preserves the RenderFrameHost.
+// A payment prompt may move native focus while the source stays selected.
+class WorkspaceMutationSourceTab : public content::WebContentsObserver,
+                                   public ProfileAttributesStorage::Observer {
+ public:
+  WorkspaceMutationSourceTab(content::WebContents& contents,
+                             tabs::TabInterface& tab)
+      : content::WebContentsObserver(&contents),
+        deactivation_(tab.RegisterWillDeactivate(
+            base::BindRepeating([](WorkspaceMutationSourceTab* source,
+                                   tabs::TabInterface*) { source->Retire(); },
+                                base::Unretained(this)))),
+        detachment_(tab.RegisterWillDetach(base::BindRepeating(
+            [](WorkspaceMutationSourceTab* source,
+               tabs::TabInterface*,
+               tabs::TabInterface::DetachReason) { source->Retire(); },
+            base::Unretained(this)))) {}
+
+  ~WorkspaceMutationSourceTab() override { Retire(); }
+
+  void WatchPersonalProfile(Profile& profile) {
+    personal_path_ = profile.GetPath();
+    prefs_.Init(g_browser_process->local_state());
+    const auto retire = base::BindRepeating(&WorkspaceMutationSourceTab::Retire,
+                                            base::Unretained(this));
+    prefs_.Add(prefs::kMagicanWorkspaceProfiles, retire);
+    prefs_.Add(prefs::kMagicanLegacyWorkspaceImports, retire);
+    attributes_.Observe(
+        &g_browser_process->profile_manager()->GetProfileAttributesStorage());
+  }
+
+  base::WeakPtr<WorkspaceMutationSourceTab> GetWeakPtr() {
+    return weak_factory_.GetWeakPtr();
+  }
+
+  void SetReviewWidget(base::WeakPtr<views::Widget> widget) {
+    review_widget_ = std::move(widget);
+  }
+
+  const scoped_refptr<startup::CustodyLiveness> live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+
+ private:
+  void Retire() {
+    live->data.store(false);
+    if (review_widget_ && !review_widget_->IsClosed()) {
+      review_widget_->Close();
+    }
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      Retire();
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) {
+      Retire();
+    }
+  }
+
+  void WebContentsDestroyed() override {
+    Retire();
+    attributes_.Reset();
+    prefs_.Reset();
+  }
+
+  void OnProfileWillBeRemoved(const base::FilePath& path) override {
+    if (path == personal_path_) {
+      Retire();
+    }
+  }
+
+  void OnProfileSigninRequiredChanged(const base::FilePath& path) override {
+    OnProfileWillBeRemoved(path);
+  }
+
+  void OnProfileIsOmittedChanged(const base::FilePath& path) override {
+    OnProfileWillBeRemoved(path);
+  }
+
+  base::CallbackListSubscription deactivation_;
+  base::CallbackListSubscription detachment_;
+  base::FilePath personal_path_;
+  PrefChangeRegistrar prefs_;
+  base::ScopedObservation<ProfileAttributesStorage,
+                          ProfileAttributesStorage::Observer>
+      attributes_{this};
+  base::WeakPtr<views::Widget> review_widget_;
+  base::WeakPtrFactory<WorkspaceMutationSourceTab> weak_factory_{this};
+};
+
+struct SpendReviewAnswer {
+  base::WaitableEvent done;
+  bool accepted = false;
+};
+
+void ShowMacPaymentReview(
+    base::WeakPtr<WorkspaceMutationSourceTab> source,
+    base::WeakPtr<BrowserWindowInterface> window,
+    scoped_refptr<base::RefCountedData<SpendReviewAnswer>> answer,
+    base::TimeTicks deadline,
+    std::string amount,
+    std::string payee,
+    bool read_from_page) {
+  if (!source || !source->live->data.load() || !window || !window->IsActive() ||
+      window->IsDeleteScheduled() || base::TimeTicks::Now() >= deadline) {
+    answer->data.done.Signal();
+    return;
+  }
+  ui::DialogModel::Builder builder;
+  builder.SetTitle(u"Confirm this payment")
+      .AddParagraph(
+          ui::DialogModelLabel(u"Amount  " + base::UTF8ToUTF16(amount)))
+      .AddParagraph(
+          ui::DialogModelLabel(u"Payee  " + base::UTF8ToUTF16(payee)));
+  if (read_from_page) {
+    builder.AddParagraph(ui::DialogModelLabel(
+        u"Read from this page. No payment provider verified these terms."));
+  }
+  auto dialog =
+      builder
+          .AddParagraph(ui::DialogModelLabel(
+              u"Use Touch ID or your Mac password to authorize this payment."))
+          .AddOkButton(
+              base::BindOnce(
+                  [](base::WeakPtr<WorkspaceMutationSourceTab> source,
+                     scoped_refptr<base::RefCountedData<SpendReviewAnswer>>
+                         answer,
+                     base::TimeTicks deadline) {
+                    answer->data.accepted = source &&
+                                            source->live->data.load() &&
+                                            base::TimeTicks::Now() < deadline;
+                  },
+                  source, answer, deadline),
+              ui::DialogModel::Button::Params().SetLabel(u"Continue"))
+          .AddCancelButton(base::DoNothing())
+          .OverrideDefaultButton(ui::mojom::DialogButton::kCancel)
+          .SetEnableInputProtection(true)
+          .SetDialogDestroyingCallback(base::BindOnce(
+              [](scoped_refptr<base::RefCountedData<SpendReviewAnswer>>
+                     answer) { answer->data.done.Signal(); },
+              answer))
+          .Build();
+  auto* widget = chrome::ShowBrowserModal(window.get(), std::move(dialog));
+  if (widget && source && source->live->data.load()) {
+    auto weak_widget = widget->GetWeakPtr();
+    source->SetReviewWidget(weak_widget);
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::WeakPtr<views::Widget> widget) {
+              if (widget && !widget->IsClosed()) {
+                widget->Close();
+              }
+            },
+            std::move(weak_widget)),
+        std::max(deadline - base::TimeTicks::Now(), base::TimeDelta()));
+  } else if (widget) {
+    widget->Close();
+  }
+}
+
+struct PersonalSpendGrant {
+  startup::CustodyOwner owner;
+  startup::CustodyTicket ticket;
+  startup::Scope scope;
+  startup::BearerTag tag;
+  uint64_t route_revision;
+};
+
+std::optional<PersonalSpendGrant> ReadPersonalSpendGrant(Profile& profile) {
+  auto scope = PersonalSyncScope(profile);
+  const auto tag = startup::GetStartupSession().VerifiedSessionBearerTag(
+      reinterpret_cast<uintptr_t>(&profile));
+  if (!scope || !tag) {
+    return std::nullopt;
+  }
+  const auto* attributes = g_browser_process->profile_manager()
+                               ->GetProfileAttributesStorage()
+                               .GetProfileAttributesWithPath(profile.GetPath());
+  if (!attributes || attributes->IsOmitted()) {
+    return std::nullopt;
+  }
+  auto owner = startup::MakeCustodyOwner(profile.GetPath());
+  auto ticket = startup::ObserveCustody(owner);
+  return PersonalSpendGrant{std::move(owner), std::move(ticket),
+                            std::move(*scope), *tag,
+                            settings::EngineRouteRevision()};
+}
+
+struct PairedApprovalAuthority {
+  base::WeakPtr<BrowserWindowInterface> window;
+  scoped_refptr<startup::WorkspaceWindowSession> session;
+  std::optional<PersonalSpendGrant> personal;
+  GURL engine;
+  uint64_t endpoint_generation;
+
+  bool Matches(const PairedApprovalAuthority& other) const {
+    return window && window.get() == other.window.get() &&
+           engine == other.engine &&
+           endpoint_generation == other.endpoint_generation &&
+           session == other.session &&
+           (session
+                ? session->current()
+                : personal && other.personal && personal->ticket.current() &&
+                      personal->scope == other.personal->scope &&
+                      personal->tag == other.personal->tag &&
+                      personal->route_revision ==
+                          other.personal->route_revision);
+  }
+};
+
+std::optional<PairedApprovalAuthority> PairedApprovalOwner(
+    content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      !IsLocalSettingsUrl(url) || url.path() != "/sync" || url.has_ref() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return std::nullopt;
+  }
   auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* collection = GlobalBrowserCollection::GetInstance();
+  auto* window =
+      collection ? collection->FindBrowserWithTab(contents) : nullptr;
+  auto endpoint = sync::GetLocalSyncEndpoint();
+  if (!window || !window->GetTabStripModel() || !window->IsActive() ||
+      window->IsDeleteScheduled() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      window->GetTabStripModel()->GetActiveWebContents() != contents ||
+      contents->GetController().GetPendingEntry() ||
+      window->GetProfile()->ShutdownStarted() ||
+      window->GetProfile()->IsEnterpriseIsolatedModeProfile() || !endpoint) {
+    return std::nullopt;
+  }
+  const bool bound = startup::RequiresWorkspaceWindowSession(*window);
+  auto session = bound ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto personal =
+      bound ? std::nullopt : ReadPersonalSpendGrant(*window->GetProfile());
+  if ((!session && !personal) ||
+      (session && (!session->current() ||
+                   !url::Origin::Create(endpoint->origin)
+                        .IsSameOriginWith(session->roster().engine)))) {
+    return std::nullopt;
+  }
+  return PairedApprovalAuthority{
+      window->GetWeakPtr(), std::move(session), std::move(personal),
+      std::move(endpoint->origin), sync::GetLocalSyncEndpointGeneration()};
+}
+
+class PairedApprovalDocument
+    : public content::DocumentUserData<PairedApprovalDocument> {
+ public:
+  ~PairedApprovalDocument() override = default;
+
+  bool in_flight = false;
+  std::optional<PairedApprovalAuthority> listed_authority;
+  std::unique_ptr<WorkspaceMutationSourceTab> listed_source;
+  base::DictValue listed;
+  base::TimeTicks listed_until;
+
+ private:
+  friend class content::DocumentUserData<PairedApprovalDocument>;
+  explicit PairedApprovalDocument(content::RenderFrameHost* frame)
+      : DocumentUserData(frame) {}
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(PairedApprovalDocument);
+
+std::optional<base::DictValue> ReadPairedApprovalRows(
+    const base::ListValue& rows) {
+  if (rows.size() > 256) {
+    return std::nullopt;
+  }
+  base::DictValue indexed;
+  for (const auto& item : rows) {
+    const auto* row = item.GetIfDict();
+    const auto* id = row ? row->FindString("request_id") : nullptr;
+    const auto* code = row ? row->FindString("comparison_code") : nullptr;
+    const auto* device = row ? row->FindString("device_label") : nullptr;
+    const auto* workspace = row ? row->FindString("workspace_label") : nullptr;
+    const auto* state = row ? row->FindString("state") : nullptr;
+    if (!id || !base::Uuid::ParseLowercase(*id).is_valid() ||
+        indexed.contains(*id) || !code ||
+        *code != base::ToUpperASCII(std::string_view(*id).substr(0, 8)) ||
+        !device || device->size() > 256 || !workspace ||
+        workspace->size() > 1024 || !state ||
+        (*state != "pending" && *state != "approved" && *state != "denied" &&
+         *state != "revoked")) {
+      return std::nullopt;
+    }
+    indexed.Set(*id, base::DictValue()
+                         .Set("requestId", *id)
+                         .Set("comparisonCode", *code)
+                         .Set("deviceLabel", *device)
+                         .Set("workspaceLabel", *workspace)
+                         .Set("state", *state));
+  }
+  return indexed;
+}
+
+std::optional<base::DictValue> FetchPairedApproval(
+    const PairedApprovalAuthority& authority,
+    const startup::CustodyLiveness& source,
+    const startup::CustodyLiveness& endpoint_live,
+    std::string_view id,
+    std::string_view decision) {
+  const auto live = [&] {
+    return source.data.load() && endpoint_live.data.load();
+  };
+  if (!live()) {
+    return std::nullopt;
+  }
+  std::optional<credential::InboundHttp> reply;
+  if (authority.session) {
+    reply = authority.session->RequestPairedProductApproval(id, decision, live);
+  } else if (authority.personal) {
+    const auto& personal = *authority.personal;
+    reply = startup::RequestPersonalPairedProductApproval(
+        personal.owner, personal.ticket, personal.scope, personal.tag,
+        personal.route_revision, authority.engine, id, decision, live);
+  }
+  if (!live() || !reply || reply->status != 200 ||
+      reply->body.size() > 512 * 1024) {
+    return std::nullopt;
+  }
+  auto parsed = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  if (id.empty()) {
+    const auto* rows = parsed->FindList("requests");
+    return rows ? ReadPairedApprovalRows(*rows) : std::nullopt;
+  }
+  const auto* returned_id = parsed->FindString("request_id");
+  const auto* code = parsed->FindString("comparison_code");
+  const auto* state = parsed->FindString("state");
+  const auto expected = decision == "approve" ? "approved"
+                        : decision == "deny"  ? "denied"
+                                              : "revoked";
+  if (!returned_id || *returned_id != id || !code ||
+      *code != base::ToUpperASCII(id.substr(0, 8)) || !state ||
+      *state != expected) {
+    return std::nullopt;
+  }
+  return base::DictValue().Set("state", *state);
+}
+
+void RunPairedOwnerApproval(content::RenderFrameHost& frame,
+                            bool decide,
+                            const base::DictValue& args,
+                            SettingsReply reply) {
+  auto authority = PairedApprovalOwner(frame);
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  if (!authority || !tab || Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(
+        SettingsUiError("Open Sync on the Mac that serves this Workspace."));
+    return;
+  }
+  auto* page = PairedApprovalDocument::GetOrCreateForCurrentDocument(&frame);
+  if (page->in_flight) {
+    std::move(reply).Run(
+        SettingsUiError("A request is already being checked."));
+    return;
+  }
+  std::string id;
+  std::string decision;
+  if (decide) {
+    const auto* picked = args.FindString("requestId");
+    const auto* action = args.FindString("decision");
+    const auto* typed = args.FindString("comparisonCode");
+    const auto* row = picked ? page->listed.FindDict(*picked) : nullptr;
+    const auto* state = row ? row->FindString("state") : nullptr;
+    const auto* expected = row ? row->FindString("comparisonCode") : nullptr;
+    const bool pending = state && *state == "pending";
+    const bool approval = action && *action == "approve";
+    const bool permitted =
+        action && expected &&
+        ((approval && pending && typed && *typed == *expected) ||
+         (*action == "deny" && pending && !typed) ||
+         (*action == "revoke" && state && *state == "approved" && !typed));
+    if (!picked || !permitted || args.size() != (approval ? 3u : 2u) ||
+        !page->listed_authority ||
+        !page->listed_authority->Matches(*authority) ||
+        !page->listed_source || !page->listed_source->live->data.load() ||
+        page->listed_until <= base::TimeTicks::Now() ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(
+          SettingsUiError("Refresh requests and review the comparison code."));
+      return;
+    }
+    id = *picked;
+    decision = *action;
+  } else if (!args.empty()) {
+    std::move(reply).Run(SettingsUiError("Invalid approval request."));
+    return;
+  }
+
+  page->listed.clear();
+  page->listed_authority.reset();
+  page->listed_source.reset();
+  page->in_flight = true;
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
+  if (authority->personal) {
+    source->WatchPersonalProfile(*authority->window->GetProfile());
+  }
+  auto source_live = source->live;
+  auto endpoint_live =
+      base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+  auto endpoint_change = sync::AddLocalSyncEndpointObserver(base::BindRepeating(
+      [](scoped_refptr<startup::CustodyLiveness> live) {
+        live->data.store(false);
+      },
+      endpoint_live));
+  ++Pending().normal;
+  auto [finish, unavailable] = base::SplitOnceCallback(std::move(reply));
+  auto request = base::BindOnce(
+      [](PairedApprovalAuthority authority,
+         scoped_refptr<startup::CustodyLiveness> source_live,
+         scoped_refptr<startup::CustodyLiveness> endpoint_live, std::string id,
+         std::string decision) {
+        return FetchPairedApproval(authority, *source_live, *endpoint_live, id,
+                                   decision);
+      },
+      *authority, std::move(source_live), endpoint_live, std::move(id),
+      std::move(decision));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          std::move(request),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document,
+                 PairedApprovalAuthority admitted,
+                 std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 base::CallbackListSubscription endpoint_change,
+                 scoped_refptr<startup::CustodyLiveness> endpoint_live,
+                 bool decide, SettingsReply reply,
+                 std::optional<base::DictValue> result) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* page =
+                    frame ? PairedApprovalDocument::GetForCurrentDocument(frame)
+                          : nullptr;
+                if (page) {
+                  page->in_flight = false;
+                }
+                auto authority =
+                    page ? PairedApprovalOwner(*frame) : std::nullopt;
+                if (!result || !authority || !admitted.Matches(*authority) ||
+                    !source->live->data.load() || !endpoint_live->data.load()) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Request status is unavailable. "
+                                         "Refresh before making a decision."));
+                  return;
+                }
+                if (decide) {
+                  result->Set("ok", true);
+                  Finish(false, std::move(reply), std::move(*result));
+                  return;
+                }
+                base::ListValue rows;
+                for (const auto item : *result) {
+                  rows.Append(item.second.Clone());
+                }
+                page->listed = std::move(*result);
+                page->listed_authority = std::move(authority);
+                page->listed_source = std::move(source);
+                page->listed_until = base::TimeTicks::Now() + base::Minutes(2);
+                Finish(false, std::move(reply),
+                       base::DictValue()
+                           .Set("ok", true)
+                           .Set("requests", std::move(rows)));
+              },
+              frame.GetWeakDocumentPtr(), std::move(*authority),
+              std::move(source), std::move(endpoint_change),
+              std::move(endpoint_live), decide, std::move(finish)))) {
+    page->in_flight = false;
+    Finish(false, std::move(unavailable),
+           SettingsUiError("Request status is unavailable."));
+  }
+}
+
+void ConfirmWorkspaceSpend(content::RenderFrameHost& frame,
+                           const base::DictValue& args,
+                           SettingsReply reply) {
+  auto* window = PackagedAppTabWindow(frame);
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
   const auto* approval = args.FindString("approval");
   const auto path = frame.GetLastCommittedURL().path();
-  if (!window || !session || !window->IsActive() || !contents ||
+  if (!window || window->IsDeleteScheduled() || !window->IsActive() ||
+      window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !BrowserInitState::From(window) || !window->GetTabStripModel() || !tab ||
+      window->GetProfile()->IsEnterpriseIsolatedModeProfile() ||
+      window->GetProfile()->ShutdownStarted() ||
+      contents->GetController().GetPendingEntry() ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces) ||
       window->GetTabStripModel()->GetActiveWebContents() != contents ||
       magican::NoAiTab(contents) ||
       (path != "/attention" && path != "/work" &&
        !chrome::IsMagicanFeedPath(frame.GetLastCommittedURL())) ||
       args.size() != 1 || !approval ||
       !base::Uuid::ParseLowercase(*approval).is_valid() ||
-      Pending().authorization || !frame.ConsumeTransientUserActivation()) {
+      Pending().authorization) {
+    std::move(reply).Run(
+        SettingsUiError("Select a spending approval to continue."));
+    return;
+  }
+
+  const bool tagged = startup::RequiresWorkspaceWindowSession(*window);
+  auto session = tagged ? startup::WorkspaceSessionForWindow(*window) : nullptr;
+  auto personal =
+      tagged ? std::nullopt : ReadPersonalSpendGrant(*window->GetProfile());
+  if ((!session && !personal) || !frame.ConsumeTransientUserActivation()) {
     std::move(reply).Run(
         SettingsUiError("Select a spending approval to continue."));
     return;
@@ -3308,7 +5334,31 @@ void ConfirmWorkspaceSpend(
 
   auto live =
       PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
+  if (personal) {
+    source->WatchPersonalProfile(*window->GetProfile());
+  }
+  auto tab_live = source->live;
   auto no_ai = magican::GetNoAiCancellation(contents);
+  auto request_review = base::BindRepeating(
+      [](scoped_refptr<base::SequencedTaskRunner> ui_runner,
+         base::WeakPtr<WorkspaceMutationSourceTab> source,
+         base::WeakPtr<BrowserWindowInterface> window,
+         const std::string& amount, const std::string& payee,
+         bool read_from_page) {
+        constexpr auto kReviewTimeout = base::Seconds(45);
+        auto answer =
+            base::MakeRefCounted<base::RefCountedData<SpendReviewAnswer>>();
+        return ui_runner->PostTask(
+                   FROM_HERE,
+                   base::BindOnce(&ShowMacPaymentReview, source, window, answer,
+                                  base::TimeTicks::Now() + kReviewTimeout,
+                                  amount, payee, read_from_page)) &&
+               answer->data.done.TimedWait(kReviewTimeout) &&
+               answer->data.accepted;
+      },
+      base::SequencedTaskRunner::GetCurrentDefault(), source->GetWeakPtr(),
+      window->GetWeakPtr());
   auto [settled, unavailable] = base::SplitOnceCallback(std::move(reply));
   Pending().authorization = true;
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
@@ -3317,16 +5367,43 @@ void ConfirmWorkspaceSpend(
            base::TaskPriority::USER_VISIBLE},
           base::BindOnce(
               [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 std::optional<PersonalSpendGrant> personal,
                  scoped_refptr<startup::CustodyLiveness> live,
+                 scoped_refptr<startup::CustodyLiveness> tab_live,
                  scoped_refptr<magican::NoAiCancellation> no_ai,
+                 base::RepeatingCallback<bool(const std::string&,
+                                              const std::string&, bool)>
+                     request_review,
                  const std::string& approval) {
-                return session->ConfirmSpendWithTouchId(approval, [&] {
-                  return live->data.load() && no_ai && !no_ai->data.IsSet();
-                });
+                const auto current = [&] {
+                  return live->data.load() && tab_live->data.load() && no_ai &&
+                         !no_ai->data.IsSet();
+                };
+                const auto confirm_review = [&](const std::string& amount,
+                                                const std::string& payee,
+                                                bool read_from_page) {
+                  return current() &&
+                         request_review.Run(amount, payee, read_from_page) &&
+                         current();
+                };
+                if (session) {
+                  return session->ConfirmSpendWithTouchId(approval, current,
+                                                          confirm_review);
+                }
+                return personal ? startup::ConfirmPersonalSpendWithTouchId(
+                                      personal->owner, personal->ticket,
+                                      personal->scope, personal->tag,
+                                      personal->route_revision, approval,
+                                      current, confirm_review)
+                                : startup::MacSpendOutcome::kRefused;
               },
-              std::move(session), std::move(live), std::move(no_ai), *approval),
+              std::move(session), std::move(personal), std::move(live),
+              std::move(tab_live), std::move(no_ai), std::move(request_review),
+              *approval),
           base::BindOnce(
-              [](SettingsReply reply, startup::MacSpendOutcome outcome) {
+              [](std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 SettingsReply reply, startup::MacSpendOutcome outcome) {
+                source.reset();
                 switch (outcome) {
                   case startup::MacSpendOutcome::kCommitted:
                     Finish(true, std::move(reply),
@@ -3345,9 +5422,157 @@ void ConfirmWorkspaceSpend(
                     return;
                 }
               },
-              std::move(settled)))) {
+              std::move(source), std::move(settled)))) {
     Finish(true, std::move(unavailable),
-           SettingsUiError("Touch ID is unavailable."));
+           SettingsUiError("Mac payment confirmation is unavailable."));
+  }
+}
+
+bool IsWorkspaceRunSelector(const std::string* id) {
+  return id && !id->empty() && id->size() <= 160 &&
+         std::ranges::all_of(*id, [](char c) {
+           return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+         });
+}
+
+enum class WorkspaceFeedAction { kStop, kKeep };
+
+bool ScopedFeedRunAllows(const startup::WorkspaceWindowSession& session,
+                         std::string_view path,
+                         std::string_view task,
+                         std::string_view execution,
+                         WorkspaceFeedAction action) {
+  const auto response =
+      session.Request("GET", base::StrCat({path, "/execution-panel"}), {});
+  if (!response || response->status != 200 ||
+      response->body.size() > 512 * 1024) {
+    return false;
+  }
+  const auto panel =
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
+  const auto* overview = panel ? panel->FindDict("overview") : nullptr;
+  const auto* debug = panel ? panel->FindDict("debug") : nullptr;
+  const auto* selected =
+      debug ? debug->FindDict("selected_execution") : nullptr;
+  const auto matches = [](const base::DictValue* row, std::string_view field,
+                          std::string_view expected) {
+    const auto* value = row ? row->FindString(field) : nullptr;
+    return value && *value == expected;
+  };
+  return matches(overview, "principal",
+                 session.roster().login_scope.principal) &&
+         matches(overview, "workspace", session.workspace().id) &&
+         matches(overview, "task_id", task) &&
+         matches(overview, "execution_id", execution) &&
+         matches(selected, "execution_id", execution) &&
+         (action == WorkspaceFeedAction::kKeep
+              ? matches(selected, "status", "completed")
+              : matches(selected, "status", "running") ||
+                    matches(selected, "status", "paused"));
+}
+
+void ApplyWorkspaceFeedAction(
+    content::RenderFrameHost& frame,
+    BrowserWindowInterface& window,
+    scoped_refptr<startup::WorkspaceWindowSession> session,
+    const base::DictValue& args,
+    WorkspaceFeedAction action,
+    SettingsReply reply) {
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  auto* tab =
+      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  const auto* task = args.FindString("taskId");
+  const auto* execution = args.FindString("executionId");
+  const auto feed_path = frame.GetLastCommittedURL().path();
+  if (!session || !tab || !tab->IsActivated() || !window.IsActive() ||
+      window.GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      magican::NoAiTab(contents) ||
+      (feed_path != "/feed" && feed_path != "/feed/") || args.size() != 2 ||
+      !IsWorkspaceRunSelector(task) || !IsWorkspaceRunSelector(execution) ||
+      Pending().normal >= kMaxPendingOperations ||
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  auto source = std::make_unique<WorkspaceMutationSourceTab>(*contents, *tab);
+  auto tab_live = source->live;
+  auto no_ai = magican::GetNoAiCancellation(contents);
+  ++Pending().normal;
+  auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+  auto task_on_worker = base::BindOnce(
+      [](scoped_refptr<startup::WorkspaceWindowSession> session,
+         scoped_refptr<startup::CustodyLiveness> live,
+         scoped_refptr<magican::NoAiCancellation> no_ai, std::string task,
+         std::string execution, WorkspaceFeedAction action) {
+        const auto current = [&] {
+          return live->data.load() && no_ai && !no_ai->data.IsSet() &&
+                 session->current();
+        };
+        const auto path =
+            base::StrCat({"/api/magician/v2/executions/", execution});
+        if (!current() ||
+            !ScopedFeedRunAllows(*session, path, task, execution, action) ||
+            !current()) {
+          return false;
+        }
+        std::optional<credential::InboundHttp> result;
+        if (action == WorkspaceFeedAction::kKeep) {
+          auto input = base::WriteJson(
+              base::DictValue().Set("expected_execution_id", execution));
+          if (!input || !current()) {
+            return false;
+          }
+          result = session->Request(
+              "POST", base::StrCat({"/api/magician/v2/notes/keep/task/", task}),
+              std::move(*input));
+        } else {
+          result =
+              session->Request("POST", base::StrCat({path, "/cancel"}), {});
+        }
+        const size_t limit =
+            action == WorkspaceFeedAction::kKeep ? 512 * 1024 : 4096;
+        if (!result || result->status != 200 || result->body.size() > limit) {
+          return false;
+        }
+        const auto body =
+            base::JSONReader::ReadDict(result->body, base::JSON_PARSE_RFC);
+        const auto* returned =
+            body ? body->FindString("execution_id") : nullptr;
+        if (!returned || *returned != execution) {
+          return false;
+        }
+        if (action == WorkspaceFeedAction::kStop) {
+          return body->FindBool("cancelled").value_or(false);
+        }
+        const auto* kept_task = body->FindString("task_id");
+        return kept_task && *kept_task == task;
+      },
+      session, std::move(tab_live), std::move(no_ai), *task, *execution,
+      action);
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          std::move(task_on_worker),
+          base::BindOnce(
+              [](std::unique_ptr<WorkspaceMutationSourceTab> source,
+                 content::WeakDocumentPtr document,
+                 base::WeakPtr<BrowserWindowInterface> owner,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 SettingsReply reply, bool acknowledged) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                auto* window =
+                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+                const bool settled =
+                    acknowledged && source->live->data.load() && window &&
+                    window == owner.get() &&
+                    startup::WorkspaceSessionForWindow(*window) == session;
+                Finish(false, std::move(reply),
+                       base::DictValue().Set("ok", settled));
+              },
+              std::move(source), frame.GetWeakDocumentPtr(),
+              window.GetWeakPtr(), std::move(session), std::move(done)))) {
+    Finish(false, std::move(refused), WorkspaceRequestUnavailable());
   }
 }
 
@@ -3355,10 +5580,67 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          std::string_view command,
                          base::DictValue args,
                          SettingsReply reply) {
+  if (command == "workspaceShellUpdates") {
+    ReadWorkspaceShellUpdates(frame, args, std::move(reply));
+    return;
+  }
   auto* window = ReadyPackagedWorkspaceWindow(frame);
   auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
-  if (command == "confirmWorkspaceSpend") {
-    ConfirmWorkspaceSpend(frame, std::move(session), args, std::move(reply));
+  if (command == "workspacePickTurnAttachment") {
+    const auto* session_id = args.FindString("sessionId");
+    const auto* turn_id = args.FindString("turnId");
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!window || !session || args.size() != 2 || !session_id || !turn_id ||
+        !base::Uuid::ParseLowercase(*turn_id).is_valid() ||
+        WorkspaceChatSessionId(frame) != *session_id || !contents || !tab ||
+        !tab->IsActivated() || !window->GetWindow() ||
+        !window->GetWindow()->IsActive() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto* state =
+        WorkspaceTurnUploadState::GetOrCreateForCurrentDocument(&frame);
+    state->Pick(frame, *window, std::move(session), *session_id, *turn_id,
+                std::move(reply));
+    return;
+  }
+  if (command == "workspaceQueueTurn") {
+    const auto* session_id = args.FindString("sessionId");
+    const auto* turn_id = args.FindString("turnId");
+    const auto* text = args.FindString("text");
+    const auto* handles = args.FindList("attachmentHandles");
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    if (!window || !session || args.size() != 4 || !session_id || !turn_id ||
+        !base::Uuid::ParseLowercase(*turn_id).is_valid() || !text || !handles ||
+        WorkspaceChatSessionId(frame) != *session_id || !contents ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto* state = WorkspaceTurnUploadState::GetForCurrentDocument(&frame);
+    if (!state) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    state->Queue(frame, *turn_id, *text, *handles, std::move(reply));
+    return;
+  }
+  if (command == "workspaceStopFeedRun" ||
+      command == "workspaceKeepFeedResult") {
+    if (!window || !session) {
+      std::move(reply).Run(WorkspaceAuthorityChanged());
+      return;
+    }
+    const auto action = command == "workspaceKeepFeedResult"
+                            ? WorkspaceFeedAction::kKeep
+                            : WorkspaceFeedAction::kStop;
+    ApplyWorkspaceFeedAction(frame, *window, std::move(session), args, action,
+                             std::move(reply));
     return;
   }
   if (command == "vibeOpenProject") {
@@ -3406,9 +5688,18 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
   const bool metadata_edit =
       *method == "PATCH" && body &&
       IsWorkspaceMetadataEdit(frame, session->workspace(), *path, *body);
-  if ((!read && !metadata_edit) || Pending().normal >= kMaxPendingOperations) {
+  const bool chat_send =
+      *method == "POST" && body && IsWorkspaceChatSend(frame, *path, *body);
+  if ((!read && !metadata_edit && !chat_send) ||
+      Pending().normal >= kMaxPendingOperations ||
+      (chat_send && (!window->GetWindow() || !window->GetWindow()->IsActive() ||
+                     !frame.ConsumeTransientUserActivation()))) {
     std::move(reply).Run(WorkspaceRequestUnavailable());
     return;
+  }
+  scoped_refptr<startup::CustodyLiveness> live;
+  if (chat_send) {
+    live = PackagedLoginDocument::GetOrCreateForCurrentDocument(&frame)->live;
   }
   ++Pending().normal;
   auto replies = base::SplitOnceCallback(std::move(reply));
@@ -3416,9 +5707,18 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
           FROM_HERE,
           {base::MayBlock(), base::WithBaseSyncPrimitives(),
            base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&startup::WorkspaceWindowSession::Request, session,
-                         std::string(*method), std::string(*path),
-                         body ? std::string(*body) : std::string()),
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 scoped_refptr<startup::CustodyLiveness> live,
+                 std::string method, std::string path, std::string body)
+                  -> std::optional<credential::InboundHttp> {
+                if (live && !live->data.load()) {
+                  return std::nullopt;
+                }
+                return session->Request(method, path, std::move(body));
+              },
+              session, std::move(live), std::string(*method), std::string(*path),
+              body ? std::string(*body) : std::string()),
           base::BindOnce(
               [](content::WeakDocumentPtr document,
                  base::WeakPtr<BrowserWindowInterface> owner,
@@ -3455,10 +5755,89 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
 
 }  // namespace
 
+bool IsPairedProductFrame(content::RenderFrameHost& frame) {
+  auto* window = PackagedWorkspaceWindow(frame);
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  return init && !init->magican_paired_product_key().is_empty();
+}
+
+void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
+                                   std::string_view command,
+                                   const base::DictValue& args,
+                                   SettingsReply reply) {
+  const bool status = command == "workspacePairedProductStatus";
+  if (status || command == "workspacePairedProductRead" ||
+      command == "workspacePairedProductEvents") {
+    auto* window = ReadyPackagedWorkspaceWindow(frame);
+    auto* paired = window ? PairedProductWindow::For(*window) : nullptr;
+    if (!paired || !IsPairedProductLanding(frame.GetLastCommittedURL()) ||
+        (status && !args.empty())) {
+      std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+      return;
+    }
+    if (status) {
+      paired->Check(frame, std::move(reply));
+    } else {
+      paired->Read(frame, command, args, std::move(reply));
+    }
+    return;
+  }
+  if (!args.empty()) {
+    std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  auto* window = WorkspaceSyncWindow(frame);
+  const auto workspace =
+      window ? PairedWorkspaceForTabs(*window) : std::nullopt;
+  if (!window) {
+    window = PersonalSyncWindow(frame);
+  }
+  auto access = edge::GetSyncPipeAccess();
+  auto routes =
+      window ? ActivePairedTabsRoutes(*window->GetProfile()) : nullptr;
+  const bool available =
+      window && !IsPairedProductFrame(frame) && access && routes &&
+      !access->owner_profile_path.empty() &&
+      (workspace ||
+       (!startup::RequiresWorkspaceWindowSession(*window) &&
+        window->GetProfile()->GetPath() == access->owner_profile_path));
+  if (command == "workspacePairedProductAvailable") {
+    std::move(reply).Run(base::DictValue().Set("ok", available));
+    return;
+  }
+  if (command != "workspacePairedProductOpen" || !available ||
+      Pending().normal >= kMaxPendingOperations ||
+      !frame.ConsumeTransientUserActivation()) {
+    std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
+    return;
+  }
+  routes->Refresh();
+  PairedTabsWindow source{frame.GetWeakDocumentPtr(),
+                          window->GetWeakPtr(),
+                          workspace,
+                          *access,
+                          settings::EngineRouteRevision(),
+                          routes->route_revision()};
+  ++Pending().normal;
+  auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(&welcome::FetchPairedSyncOffer, std::move(*access),
+                         std::nullopt),
+          base::BindOnce(&FinishOpenPairedProduct, std::move(source),
+                         std::move(routes), std::move(done)))) {
+    Finish(false, std::move(refused),
+           SettingsUiError("Paired Workspace is unavailable."));
+  }
+}
+
 std::optional<base::UnguessableToken> WorkspaceDocumentKey(
     content::RenderFrameHost& frame) {
   if (const auto* window = PackagedWorkspaceWindow(frame)) {
     if (const auto* init = BrowserInitState::From(window)) {
+      if (!init->magican_paired_product_key().is_empty()) {
+        return init->magican_paired_product_key();
+      }
       return init->magican_workspace_session_key();
     }
   }
@@ -3499,6 +5878,13 @@ base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
       !BrowserInitState::From(window)) {
     return SettingsUiError("Workspace authority is unavailable");
+  }
+  if (!BrowserInitState::From(window)->magican_paired_product_key().is_empty()) {
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("required", true)
+        .Set("bound", false)
+        .Set("nativeView", "paired-product");
   }
   if (!startup::RequiresWorkspaceWindowSession(*window)) {
     return base::DictValue()
@@ -3541,12 +5927,19 @@ bool IsPackagedVoiceSettingsFrame(content::RenderFrameHost& frame) {
 namespace {
 
 base::DictValue ReadWakeModelInventory() {
-  const base::FilePath model = helpers::Supervisor::PackagedWakeModelDirectory();
+  const base::FilePath managed =
+      helpers::Supervisor::DeviceWakeModelDirectory();
+  // The managed device-local copy is the install the user keeps or removes;
+  // the packaged bundle directory is the source and the fallback. The
+  // effective pick matches the directory the wake detector runs.
+  const base::FilePath model =
+      helpers::Supervisor::EffectiveWakeModelDirectory();
+  const bool managed_source = model == managed && !managed.empty();
   if (model.empty()) {
     return SettingsUiError("Wake model inventory unavailable");
   }
-  // The directory and its browser-owned ancestors are from the packaged
-  // helper path. Refuse linked assets instead of counting another directory.
+  // The directory and its browser-owned ancestors come from a fixed browser
+  // path. Refuse linked assets instead of counting another directory.
   for (base::FilePath parent = model; parent != parent.DirName();
        parent = parent.DirName()) {
     if (base::IsLink(parent)) {
@@ -3554,7 +5947,10 @@ base::DictValue ReadWakeModelInventory() {
     }
   }
   if (!base::PathExists(model)) {
-    return base::DictValue().Set("ok", true).Set("installed", false);
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("installed", false)
+        .Set("source", managed_source ? "managed" : "bundled");
   }
 
   const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
@@ -3592,19 +5988,314 @@ base::DictValue ReadWakeModelInventory() {
     return SettingsUiError("Wake model inventory unavailable");
   }
   if (!has_acoustic_model || !has_model_config) {
-    return base::DictValue().Set("ok", true).Set("installed", false);
+    return base::DictValue()
+        .Set("ok", true)
+        .Set("installed", false)
+        .Set("source", managed_source ? "managed" : "bundled");
   }
   return base::DictValue()
       .Set("ok", true)
       .Set("installed", true)
-      .Set("bytes", static_cast<double>(bytes));
+      .Set("bytes", static_cast<double>(bytes))
+      .Set("source", managed_source ? "managed" : "bundled");
 }
 
-void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
-                                base::DictValue args,
-                                SettingsReply reply) {
+base::DictValue InstallWakeModel() {
+  if (!helpers::Supervisor::InstallDeviceWakeModel()) {
+    return SettingsUiError("Wake model install failed");
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", true)
+      .Set("source", "managed");
+}
+
+base::DictValue UninstallWakeModel() {
+  if (!helpers::Supervisor::UninstallDeviceWakeModel()) {
+    return SettingsUiError("Wake model uninstall failed");
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", false)
+      .Set("source", "bundled");
+}
+
+constexpr char kWhisperModelUrl[] =
+    "https://huggingface.co/ggerganov/whisper.cpp/resolve/"
+    "fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-base.en.bin";
+constexpr char kWhisperModelSha256[] =
+    "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+constexpr int64_t kWhisperModelMaxBytes = 160 * 1024 * 1024;
+
+base::FilePath WhisperModelPath() {
+  base::FilePath user_data;
+  if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data) ||
+      user_data.empty()) {
+    return {};
+  }
+  return user_data.Append("Whisper").Append("ggml-base.en.bin");
+}
+
+bool IsWhisperArtifactUrl(const GURL& url) {
+  return url.SchemeIs("https") && !url.has_username() &&
+         !url.has_password() &&
+         (url.host() == "huggingface.co" ||
+          url.host() == "us.aws.cdn.hf.co");
+}
+
+bool& WhisperRedirectsAllowed() {
+  static bool allowed = false;
+  return allowed;
+}
+
+bool WhisperPathHasNoLinks(const base::FilePath& path) {
+  if (path.empty()) {
+    return false;
+  }
+  for (base::FilePath parent = path; !parent.empty();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+    if (parent == parent.DirName()) {
+      break;
+    }
+  }
+  return true;
+}
+
+bool HasPinnedWhisperModel(const base::FilePath& path, int64_t* size_out) {
+  base::File::Info info;
+  if (!WhisperPathHasNoLinks(path) || !base::GetFileInfo(path, &info) ||
+      info.is_directory || info.size <= 0 ||
+      info.size > kWhisperModelMaxBytes) {
+    return false;
+  }
+  base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+  if (!file.IsValid() || file.GetLength() != info.size) {
+    return false;
+  }
+  auto hash = crypto::SecureHash::Create(crypto::SecureHash::SHA256);
+  std::array<uint8_t, 64 * 1024> buffer;
+  int64_t remaining = info.size;
+  while (remaining > 0) {
+    const int read = file.ReadAtCurrentPos(
+        reinterpret_cast<char*>(buffer.data()),
+        static_cast<int>(std::min<int64_t>(remaining, buffer.size())));
+    if (read <= 0) {
+      return false;
+    }
+    hash->Update(base::span(buffer).first(static_cast<size_t>(read)));
+    remaining -= read;
+  }
+  std::array<uint8_t, crypto::kSHA256Length> digest;
+  hash->Finish(digest);
+  if (base::ToLowerASCII(base::HexEncode(digest)) != kWhisperModelSha256) {
+    return false;
+  }
+  *size_out = info.size;
+  return true;
+}
+
+base::DictValue ReadWhisperModelInventory() {
+  const base::FilePath path = WhisperModelPath();
+  if (path.empty() || !WhisperPathHasNoLinks(path)) {
+    return SettingsUiError("Whisper model inventory unavailable");
+  }
+  int64_t size = 0;
+  const bool installed = HasPinnedWhisperModel(path, &size);
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("installed", installed)
+      .Set("usable", false)
+      .Set("bytes", installed ? base::Value(static_cast<double>(size))
+                               : base::Value())
+      .Set("detail", installed
+                          ? "Stored on this device; the transcription runtime "
+                            "is not linked in this build."
+                          : "Not downloaded on this device; the transcription "
+                            "runtime is not linked in this build.");
+}
+
+bool InstallVerifiedWhisperModel(const base::FilePath& temporary) {
+  const base::FilePath destination = WhisperModelPath();
+  int64_t ignored_size = 0;
+  if (!HasPinnedWhisperModel(temporary, &ignored_size) ||
+      destination.empty() || !WhisperPathHasNoLinks(destination) ||
+      !base::CreateDirectory(destination.DirName()) ||
+      !WhisperPathHasNoLinks(destination.DirName()) ||
+      !base::ReplaceFile(temporary, destination, nullptr)) {
+    base::DeleteFile(temporary);
+    return false;
+  }
+  return HasPinnedWhisperModel(destination, &ignored_size);
+}
+
+bool RemoveWhisperModel() {
+  const base::FilePath path = WhisperModelPath();
+  base::File::Info info;
+  if (path.empty() || !WhisperPathHasNoLinks(path) ||
+      !base::GetFileInfo(path, &info) || info.is_directory) {
+    return false;
+  }
+  return base::DeleteFile(path) && !base::PathExists(path);
+}
+
+std::unique_ptr<network::SimpleURLLoader>& WhisperModelLoader() {
+  static base::NoDestructor<std::unique_ptr<network::SimpleURLLoader>> loader;
+  return *loader;
+}
+
+struct WhisperModelDownloadOperation {
+  content::WeakDocumentPtr document;
+  SettingsReply reply;
+  base::FilePath temporary;
+};
+
+std::unique_ptr<WhisperModelDownloadOperation>& WhisperModelOperation() {
+  static base::NoDestructor<std::unique_ptr<WhisperModelDownloadOperation>>
+      operation;
+  return *operation;
+}
+
+constexpr net::NetworkTrafficAnnotationTag kWhisperModelTraffic =
+    net::DefineNetworkTrafficAnnotation("magican_device_whisper_model", R"(
+      semantics {
+        sender: "Magican device-local Whisper model"
+        description: "Downloads the user-requested, pinned English Whisper model."
+        trigger: "The user selects Download in Settings > Voice."
+        data: "No user data is sent; the request fetches a public model artifact."
+        destination: OTHER
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "The model is optional and is downloaded only after an explicit user action."
+        policy_exception_justification: "Not implemented."
+      })");
+
+void OnWhisperModelDownloaded(base::FilePath temporary) {
+  if (!WhisperModelOperation()) {
+    if (!temporary.empty()) {
+      base::DeleteFile(temporary);
+    }
+    return;
+  }
+  auto operation = std::move(WhisperModelOperation());
+  const base::FilePath expected_temporary = operation->temporary;
+  const bool approved_final_url = WhisperModelLoader() &&
+                                  WhisperRedirectsAllowed() &&
+                                  IsWhisperArtifactUrl(
+                                      WhisperModelLoader()->GetFinalURL());
+  WhisperModelLoader().reset();
+  WhisperRedirectsAllowed() = false;
+  if (temporary.empty() || temporary != expected_temporary ||
+      !approved_final_url) {
+    base::DeleteFile(expected_temporary);
+    Finish(false, std::move(operation->reply),
+           SettingsUiError("Whisper download failed"));
+    return;
+  }
+  auto replies = base::SplitOnceCallback(std::move(operation->reply));
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(&InstallVerifiedWhisperModel, expected_temporary),
+          base::BindOnce(
+              [](content::WeakDocumentPtr document, SettingsReply reply,
+                 bool installed) {
+                auto* frame = document.AsRenderFrameHostIfValid();
+                if (!frame || !IsPackagedVoiceSettingsFrame(*frame)) {
+                  Finish(false, std::move(reply), SettingsUiError(kUnavailable));
+                } else if (!installed) {
+                  Finish(false, std::move(reply),
+                         SettingsUiError("Whisper model integrity check failed"));
+                } else {
+                  Finish(false, std::move(reply),
+                         base::DictValue().Set("ok", true));
+                }
+              },
+              operation->document, std::move(replies.first)))) {
+    base::DeleteFile(expected_temporary);
+    Finish(false, std::move(replies.second), SettingsUiError(kUnavailable));
+  }
+}
+
+void DownloadWhisperModel(content::RenderFrameHost& frame,
+                          base::DictValue args,
+                          SettingsReply reply) {
+  auto* context = frame.GetBrowserContext();
+  const base::FilePath path = WhisperModelPath();
   if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
-      Pending().normal >= kMaxPendingOperations) {
+      !frame.ConsumeTransientUserActivation() ||
+      Pending().normal >= kMaxPendingOperations || WhisperModelLoader() ||
+      !context || path.empty() || !WhisperPathHasNoLinks(path) ||
+      !base::CreateDirectory(path.DirName())) {
+    std::move(reply).Run(SettingsUiError(kUnavailable));
+    return;
+  }
+  auto* partition = context->GetDefaultStoragePartition();
+  auto factory = partition ? partition->GetURLLoaderFactory() : nullptr;
+  if (!factory) {
+    std::move(reply).Run(SettingsUiError("Whisper download is unavailable"));
+    return;
+  }
+  base::FilePath temporary;
+  if (!base::CreateTemporaryFileInDir(path.DirName(), &temporary)) {
+    std::move(reply).Run(SettingsUiError("Whisper download is unavailable"));
+    return;
+  }
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = GURL(kWhisperModelUrl);
+  request->method = "GET";
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->load_flags = net::LOAD_DISABLE_CACHE;
+  auto loader = network::SimpleURLLoader::Create(std::move(request),
+                                                  kWhisperModelTraffic);
+  loader->SetTimeoutDuration(base::Minutes(10));
+  loader->SetOnRedirectCallback(base::BindRepeating(
+      [](const GURL&, const net::RedirectInfo& redirect,
+         const network::mojom::URLResponseHead&,
+         std::vector<std::string>* removed_headers) {
+        removed_headers->push_back("Authorization");
+        removed_headers->push_back("Cookie");
+        removed_headers->push_back("Proxy-Authorization");
+        if (IsWhisperArtifactUrl(redirect.new_url)) {
+          return;
+        }
+        WhisperRedirectsAllowed() = false;
+        if (!WhisperModelOperation()) {
+          return;
+        }
+        auto operation = std::move(WhisperModelOperation());
+        base::FilePath temporary = operation->temporary;
+        SettingsReply reply = std::move(operation->reply);
+        // Deleting the loader in this callback prevents SimpleURLLoader from
+        // following the refused redirect. This callback then owns settlement.
+        WhisperModelLoader().reset();
+        base::DeleteFile(temporary);
+        Finish(false, std::move(reply),
+               SettingsUiError("Whisper download redirect refused"));
+      }));
+  ++Pending().normal;
+  WhisperRedirectsAllowed() = true;
+  auto operation = std::make_unique<WhisperModelDownloadOperation>();
+  operation->document = frame.GetWeakDocumentPtr();
+  operation->reply = std::move(reply);
+  operation->temporary = temporary;
+  WhisperModelOperation() = std::move(operation);
+  WhisperModelLoader() = std::move(loader);
+  WhisperModelLoader()->DownloadToFile(
+      factory.get(), base::BindOnce(&OnWhisperModelDownloaded), temporary,
+      kWhisperModelMaxBytes);
+}
+
+void RunVoiceSettingsVerb(content::RenderFrameHost& frame,
+                          base::DictValue args,
+                          bool require_activation,
+                          base::OnceCallback<base::DictValue()> verb,
+                          SettingsReply reply) {
+  if (!IsPackagedVoiceSettingsFrame(frame) || !args.empty() ||
+      Pending().normal >= kMaxPendingOperations ||
+      (require_activation && !frame.ConsumeTransientUserActivation())) {
     std::move(reply).Run(SettingsUiError(kUnavailable));
     return;
   }
@@ -3612,7 +6303,7 @@ void ReadVoiceSettingsInventory(content::RenderFrameHost& frame,
   auto replies = base::SplitOnceCallback(std::move(reply));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(&ReadWakeModelInventory),
+          std::move(verb),
           base::BindOnce(
               [](content::WeakDocumentPtr document, SettingsReply reply,
                  base::DictValue result) {
@@ -3785,8 +6476,53 @@ void RunSettingsUiCommand(content::RenderFrameHost& frame,
                           std::string_view name,
                           base::DictValue args,
                           SettingsReply reply) {
+  if (name == "pairedOwnerApprovalList" ||
+      name == "pairedOwnerApprovalDecide") {
+    RunPairedOwnerApproval(frame, name == "pairedOwnerApprovalDecide", args,
+                           std::move(reply));
+    return;
+  }
+  if (name == "confirmWorkspaceSpend") {
+    ConfirmWorkspaceSpend(frame, args, std::move(reply));
+    return;
+  }
   if (name == "getWakeModelInventory") {
-    ReadVoiceSettingsInventory(frame, std::move(args), std::move(reply));
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/false,
+                         base::BindOnce(&ReadWakeModelInventory),
+                         std::move(reply));
+    return;
+  }
+  if (name == "installWakeModel") {
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/true,
+                         base::BindOnce(&InstallWakeModel),
+                         std::move(reply));
+    return;
+  }
+  if (name == "uninstallWakeModel") {
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/true,
+                         base::BindOnce(&UninstallWakeModel),
+                         std::move(reply));
+    return;
+  }
+  if (name == "getWhisperModelInventory") {
+    RunVoiceSettingsVerb(frame, std::move(args), /*require_activation=*/false,
+                         base::BindOnce(&ReadWhisperModelInventory),
+                         std::move(reply));
+    return;
+  }
+  if (name == "downloadWhisperModel") {
+    DownloadWhisperModel(frame, std::move(args), std::move(reply));
+    return;
+  }
+  if (name == "removeWhisperModel") {
+    RunVoiceSettingsVerb(
+        frame, std::move(args), /*require_activation=*/true,
+        base::BindOnce([] {
+          return base::DictValue()
+              .Set("ok", true)
+              .Set("removed", RemoveWhisperModel());
+        }),
+        std::move(reply));
     return;
   }
   if (name == "workspaceMetadataChanged") {

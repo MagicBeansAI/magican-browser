@@ -26,6 +26,7 @@
 #include "base/apple/foundation_util.h"
 #include "base/base64.h"
 #include "base/command_line.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
@@ -36,6 +37,7 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/process/process.h"
 #include "base/strings/strcat.h"
@@ -70,6 +72,7 @@
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/runtime/runtime_paths.h"
 #include "chrome/browser/magican/settings/settings_store.h"
+#include "chrome/common/chrome_paths.h"
 #include "content/public/common/content_switches.h"
 #include "ui/base/accelerators/command.h"
 #include "ui/base/accelerators/global_accelerator_listener/global_accelerator_listener.h"
@@ -842,11 +845,11 @@ bool Supervise(Channel& channel,
                                               authorize_region = {},
                                           std::optional<ScreenCaptureScope>
                                               region_scope = std::nullopt) {
-    const auto choice =
-        preview ? std::make_optional(static_cast<int>(ScreenAction::kRegion))
-                : body.FindInt("action");
+    const auto choice = body.FindInt("action");
     if (!screen_action || !choice || *choice < 0 ||
-        *choice > static_cast<int>(ScreenAction::kWatch)) {
+        *choice > static_cast<int>(ScreenAction::kWatch) ||
+        (preview && *choice != static_cast<int>(ScreenAction::kRegion) &&
+         *choice != static_cast<int>(ScreenAction::kAsk))) {
       if (preview) {
         std::move(preview).Run(
             {503,
@@ -865,10 +868,11 @@ bool Supervise(Channel& channel,
         return true;
       }
       const auto capture_id = base::Uuid::GenerateRandomV4().AsLowercaseString();
-      const bool await_browser_selection = preview || region_scope;
+      const bool local_capture = preview || region_scope;
       capture.ArmScreenCapture(capture_id, std::move(preview),
                                std::move(authorize_region),
-                               std::move(region_scope));
+                               std::move(region_scope),
+                               action == ScreenAction::kRegion);
       const auto reply = request_voice.Run(
           action == ScreenAction::kRegion ? "desktop.screen_picker_open"
                                           : "desktop.screen_capture_ask",
@@ -878,7 +882,7 @@ bool Supervise(Channel& channel,
                                 : capture_lease)
               .Set("capture_lease", capture_lease)
               .Set("capture_id", capture_id)
-              .Set("local_preview", await_browser_selection));
+              .Set("local_preview", local_capture));
       if (reply && reply->kind == Message::Kind::kError) {
         capture.TakeScreenCaptureResult(capture_id);
         const auto* code = reply->payload.FindString("code");
@@ -2168,6 +2172,120 @@ base::FilePath Supervisor::PackagedWakeModelDirectory() {
       .Append("Contents")
       .Append("Resources")
       .Append("vosk-model");
+}
+
+namespace {
+
+// A complete model tree has its acoustic model and config, and no link
+// inside or on the path to it. Shared by the effective-directory pick and
+// the managed install check.
+bool WakeModelTreeUsable(const base::FilePath& model) {
+  if (model.empty()) {
+    return false;
+  }
+  for (base::FilePath parent = model; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+  }
+  const base::FilePath acoustic_model = model.Append("am").Append("final.mdl");
+  const base::FilePath model_config = model.Append("conf").Append("model.conf");
+  bool has_acoustic_model = false;
+  bool has_model_config = false;
+  constexpr size_t kMaxEntries = 2048;
+  base::FileEnumerator entries(
+      model, true,
+      base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES |
+          base::FileEnumerator::SHOW_SYM_LINKS,
+      base::FilePath::StringType(), base::FileEnumerator::FolderSearchPolicy::ALL,
+      base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
+  size_t count = 0;
+  for (base::FilePath item = entries.Next(); !item.empty();
+       item = entries.Next()) {
+    const auto info = entries.GetInfo();
+    if (++count > kMaxEntries || S_ISLNK(info.stat().st_mode)) {
+      return false;
+    }
+    if (info.IsDirectory()) {
+      continue;
+    }
+    has_acoustic_model |= item == acoustic_model && info.GetSize() > 0;
+    has_model_config |= item == model_config && info.GetSize() > 0;
+  }
+  return entries.GetError() == base::File::FILE_OK && has_acoustic_model &&
+         has_model_config;
+}
+
+}  // namespace
+
+base::FilePath Supervisor::DeviceWakeModelDirectory() {
+  base::FilePath user_data;
+  if (!base::apple::AmIBundled() ||
+      !base::PathService::Get(chrome::DIR_USER_DATA, &user_data) ||
+      user_data.empty()) {
+    return {};
+  }
+  return user_data.Append("WakeModel");
+}
+
+bool Supervisor::IsUsableWakeModelDirectory(const base::FilePath& model) {
+  return WakeModelTreeUsable(model);
+}
+
+base::FilePath Supervisor::EffectiveWakeModelDirectory() {
+  const base::FilePath managed = DeviceWakeModelDirectory();
+  if (!managed.empty() && WakeModelTreeUsable(managed)) {
+    return managed;
+  }
+  return PackagedWakeModelDirectory();
+}
+
+bool Supervisor::InstallDeviceWakeModel() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath source = PackagedWakeModelDirectory();
+  const base::FilePath destination = DeviceWakeModelDirectory();
+  if (source.empty() || destination.empty() ||
+      !WakeModelTreeUsable(source) || base::PathExists(destination) ||
+      base::IsLink(destination)) {
+    return false;
+  }
+  // The managed directory and its browser-owned ancestors must be plain
+  // directories, so the copy cannot follow a link outside the user data dir.
+  for (base::FilePath parent = destination.DirName();
+       parent != parent.DirName(); parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+  }
+  if (!base::CreateDirectory(destination) ||
+      !base::CopyDirectory(source, destination, /*recursive=*/true)) {
+    base::DeletePathRecursively(destination);
+    return false;
+  }
+  if (!WakeModelTreeUsable(destination)) {
+    base::DeletePathRecursively(destination);
+    return false;
+  }
+  return true;
+}
+
+bool Supervisor::UninstallDeviceWakeModel() {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const base::FilePath managed = DeviceWakeModelDirectory();
+  // Only remove the validated plain managed directory, never a linked leaf
+  // or a tree reached through a linked ancestor.
+  if (managed.empty() || !base::DirectoryExists(managed)) {
+    return false;
+  }
+  for (base::FilePath parent = managed; parent != parent.DirName();
+       parent = parent.DirName()) {
+    if (base::IsLink(parent)) {
+      return false;
+    }
+  }
+  return base::DeletePathRecursively(managed) &&
+         !base::PathExists(managed);
 }
 
 std::unique_ptr<Supervisor> Supervisor::MaybeStart() {

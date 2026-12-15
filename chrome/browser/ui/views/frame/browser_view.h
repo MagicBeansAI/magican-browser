@@ -125,6 +125,7 @@ class MagicanSelectionControls;
 struct TabCaptureSnapshot;
 }
 namespace startup {
+class LinuxWorkspaceWindowSession;
 struct WindowScopeAuthority;
 }
 }
@@ -149,6 +150,10 @@ class NativeViewHost;
 class ResizeArea;
 class WebView;
 }  // namespace views
+
+#if BUILDFLAG(IS_MAC)
+class MagicanTapeSheetPaintObserver;
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // BrowserView
@@ -328,8 +333,9 @@ class BrowserView : public BrowserWindow,
   void FocusComposerForNewTab(content::WebContents& contents);
   void OpenEverydayMagicEar();
   bool StartListeningToActiveTab();
-  void ConfirmPendingTabAudioDisclosure();
-  void CancelPendingTabAudioDisclosure();
+  void ShowPendingTabAudioDisclosure();
+  void ConfirmPendingTabAudioDisclosure(uint64_t generation);
+  void CancelPendingTabAudioDisclosure(uint64_t generation);
   void ClearPendingTabAudioDisclosure();
   bool OpenEarNotifier();
   bool OpenRunsNotifier();
@@ -1386,6 +1392,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<content::WebContents> pending_tab_audio_contents_ = nullptr;
   content::WeakDocumentPtr pending_tab_audio_document_;
   int64_t pending_tab_audio_navigation_id_ = 0;
+  uint64_t pending_tab_audio_generation_ = 0;
   base::CallbackListSubscription notifiers_excerpt_subscription_;
   std::unique_ptr<magican::em::MagicanSelectionControls> selection_controls_;
   class ComposerSplitMotion;
@@ -1405,6 +1412,10 @@ class BrowserView : public BrowserWindow,
   int composer_address_travel_revision_ = 0;
 #endif
   class LeftLoomInput;
+#if BUILDFLAG(IS_LINUX)
+  std::unique_ptr<magican::startup::LinuxWorkspaceWindowSession>
+      linux_workspace_session_;
+#endif
   std::unique_ptr<magican::LeftLoomCoordinator> left_loom_coordinator_;
   std::unique_ptr<LeftLoomInput> left_loom_input_;
   raw_ptr<views::WebView> left_loom_rail_ = nullptr;
@@ -1451,8 +1462,11 @@ class BrowserView : public BrowserWindow,
   void RevokeMagicanTapeSheetIfCurrent(unsigned generation);
   void CloseMagicanTapeSheetView();
   void LayoutMagicanTapeSheet();
+  void StartMagicanTapeSheetReveal(unsigned generation);
 
   raw_ptr<views::WebView> magican_tape_sheet_view_ = nullptr;
+  std::unique_ptr<MagicanTapeSheetPaintObserver>
+      magican_tape_sheet_paint_observer_;
   std::optional<content::WebContents::ScopedIgnoreInputEvents>
       magican_tape_sheet_input_block_;
   base::OnceClosure revoke_magican_tape_sheet_;

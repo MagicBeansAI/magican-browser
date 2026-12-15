@@ -89,6 +89,7 @@ source_set("import") {
     "//chrome/browser/profiles/keep_alive",
     "//chrome/common/importer",
     "//components/prefs",
+    "//components/sync/base",
     "//content/public/common",
     "//services/network/public/mojom:mojom_content_security_policy",
     "//ui/base",

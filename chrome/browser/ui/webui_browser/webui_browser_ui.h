@@ -90,7 +90,10 @@ class WebUIBrowserUI : public ui::MojoWebUIController,
       mojo::PendingReceiver<tabs_api::mojom::TabStripUIController> receiver);
 
   void BookmarkBarStateChanged(BookmarkBar::AnimateChangeType change_type);
-  void ShowSidePanel(SidePanelEntryKey side_panel_entry_key);
+  void ShowSidePanel(SidePanelEntryKey side_panel_entry_key,
+                     const gfx::Rect& source_bounds,
+                     int target_width,
+                     int duration_ms);
   void CloseSidePanel();
 
   BrowserWindowInterface* browser() { return browser_; }

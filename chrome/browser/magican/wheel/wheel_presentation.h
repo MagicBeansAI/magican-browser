@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/functional/function_ref.h"
@@ -121,6 +122,15 @@ class TabTrayButton : public views::LabelButton {
 // window leaves the screen, or Still comes on, it skips to Done settled; it
 // does not resume when the tab comes back. A new driver ends it, and the
 // driver's hue wins. Only stroke sweep, stroke dash and opacity change.
+//
+// It plays only for the run the tab shows (AU3.motion.6): the finish must
+// carry that run's executionId (TabInterface::MarkMagicanRunFinished), and it
+// plays once per executionId. A Done with no id paints settled, as does a
+// second finish of a run it already played or settled for. A late, unrelated
+// or earlier run's completion never makes the tab Done. The finish may draw
+// only at its first edge into Done, from the finish itself or from the last
+// driver clearing after it. That edge spends it even when it paints settled,
+// so a driver attaching and clearing again later paints Done settled.
 class WheelChipView : public views::View,
                       public gfx::AnimationDelegate,
                       public views::WidgetObserver {
@@ -150,11 +160,12 @@ class WheelChipView : public views::View,
   void SetDriver(std::optional<WheelDriver> driver);
   const std::optional<WheelDriver>& driver() const { return driver_; }
 
-  // `finished` is the tab's IsMagicanOwned() && IsMagicanTabFinished(). With
-  // `animate`, a not-Done to Done edge draws the Run finished moment. The
-  // host passes false for the first observation, so a tab that arrives Done
-  // paints it settled.
-  void SetFinished(bool finished, bool animate);
+  // `finished` is the tab's IsMagicanOwned() && IsMagicanTabFinished(), and
+  // `execution_id` its MagicanFinishedExecutionId(). With `animate`, a
+  // not-Done to Done edge draws the Run finished moment, once per non-empty
+  // `execution_id`. The host passes false for the first observation, so a
+  // tab that arrives Done paints it settled.
+  void SetFinished(bool finished, std::string_view execution_id, bool animate);
   bool IsDrawingDoneForTesting() const { return done_draw_.is_animating(); }
   gfx::LinearAnimation* GetDoneDrawForTesting() { return &done_draw_; }
 
@@ -281,9 +292,10 @@ class WheelChipView : public views::View,
   // Finished with nobody driving: the ring paints Done.
   bool IsDone() const { return finished_ && !driver_; }
 
-  // Starts the Run finished draw on a seen edge into Done, or ends it when
-  // the tab is no longer Done.
-  void UpdateDoneDraw(bool was_done, bool animate);
+  // On the first edge into Done after a live finish of a new run, spends
+  // that finish and starts the Run finished draw if it can be seen. Ends the
+  // draw when the tab is no longer Done.
+  void UpdateDoneDraw(bool was_done);
 
   // The eased progress of the Run finished phase that runs from `start` to
   // `end` of the draw (fractions of it). 1 when nothing is drawing.
@@ -326,6 +338,13 @@ class WheelChipView : public views::View,
 
   // From the host's last SetFinished(). False until the host seeds it.
   bool finished_ = false;
+  // The run of a live, identified finish that has not yet reached Done (a
+  // driver may still own the chip). One-shot: the first edge into Done moves
+  // it to `drawn_execution_id_`, whether that edge draws or paints settled.
+  std::string pending_execution_id_;
+  // The run whose finish this chip last drew, settled or was seeded with. Its
+  // next finish is a repeat and paints settled.
+  std::string drawn_execution_id_;
   // The Run finished draw: the ring closes, then the check draws. It shares
   // the handoff clock.
   gfx::LinearAnimation done_draw_{this};

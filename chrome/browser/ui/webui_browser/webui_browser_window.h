@@ -219,7 +219,10 @@ class WebUIBrowserWindow : public BrowserWindow,
   void OnWidgetBoundsChanged(views::Widget* widget,
                              const gfx::Rect& new_bounds) override;
 
-  void ShowSidePanel(SidePanelEntryKey side_panel_entry_key);
+  void ShowSidePanel(SidePanelEntryKey side_panel_entry_key,
+                     const gfx::Rect& source_bounds,
+                     int target_width,
+                     int duration_ms);
   void CloseSidePanel();
 
   WebUIBrowserUI* GetWebUIBrowserUI() const;

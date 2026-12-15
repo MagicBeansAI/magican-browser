@@ -46,7 +46,7 @@ bool IsLinuxStudioTerminalUrl(const GURL& url) {
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity, linuxPackage) => {
     if (globalThis.location.protocol === 'chrome-untrusted:' &&
         globalThis.location.hostname === 'magican-app' &&
         globalThis.location.pathname === '/tape-keep-sheet') {
@@ -68,14 +68,40 @@ constexpr char kCreateBridge[] = R"js(
         invoke('endTapeSheet', {ticket, task, execution}).then(() => {}),
     }) : null;
     const getWakeModelInventory = () => invoke('getWakeModelInventory', {});
+    const installWakeModel = () => invoke('installWakeModel', {});
+    const uninstallWakeModel = () => invoke('uninstallWakeModel', {});
+    const whisperModel = Object.freeze({
+      getInventory: () => invoke('getWhisperModelInventory', {}),
+      download: () => invoke('downloadWhisperModel', {}).then(reply => {
+        if (!reply?.ok) throw new Error(reply?.error || 'Whisper download failed');
+      }),
+      remove: () => invoke('removeWhisperModel', {}).then(reply => {
+        if (!reply?.ok) throw new Error(reply?.error || 'Whisper model removal failed');
+        return reply.removed === true;
+      }),
+    });
+    const confirmWorkspaceSpend = approval =>
+      invoke('confirmWorkspaceSpend', {approval});
+    const openLinuxWorkspaceWindow = request =>
+      invoke('openLinuxWorkspaceWindow', request).then(reply => reply.ok === true);
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
+      if (linuxPackage) host.openLinuxWorkspaceWindow = openLinuxWorkspaceWindow;
+      if (workspaceCandidate) host.confirmWorkspaceSpend = confirmWorkspaceSpend;
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
-      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (hasVoiceInventory) {
+        host.getWakeModelInventory = getWakeModelInventory;
+        host.installWakeModel = installWakeModel;
+        host.uninstallWakeModel = uninstallWakeModel;
+        host.whisperModel = whisperModel;
+      }
       return Object.freeze(host);
     }
     if (voiceOnly) {
-      return Object.freeze({getWakeModelInventory});
+      return Object.freeze({
+        getWakeModelInventory, installWakeModel, uninstallWakeModel,
+        whisperModel,
+      });
     }
     if (welcomeResumeOnly) {
       return Object.freeze({
@@ -88,7 +114,11 @@ constexpr char kCreateBridge[] = R"js(
         workspaceIdentity: () => invoke('workspaceIdentity', {}),
         workspaceMenuSnapshot: () => invoke('workspaceMenuSnapshot', {}),
         workspaceMenuCircle: () => invoke('workspaceMenuCircle', {}),
+        workspaceMenuForgetMac: request => invoke('workspaceMenuForgetMac', request),
         workspaceMenuTakeWheel: request => invoke('workspaceMenuTakeWheel', request),
+        workspaceMenuHandoffDesktops: () => invoke('workspaceMenuHandoffDesktops', {}),
+        workspaceMenuSendHandoff: request => invoke('workspaceMenuSendHandoff', request),
+        workspaceMenuHandoffInviteState: request => invoke('workspaceMenuHandoffInviteState', request),
         workspaceMenuSheet: visible => invoke('workspaceMenuSheet', {visible}),
         workspaceMenuAction: request => invoke('workspaceMenuAction', request),
         workspaceMenuCreate: request => invoke('workspaceMenuCreate', request),
@@ -107,6 +137,11 @@ constexpr char kCreateBridge[] = R"js(
     const readVibeDevPreviewFrame =
         project => invoke('readVibeDevPreviewFrame', {project});
     if (terminalOnly) {
+      if (linuxPackage) return Object.freeze({
+        vibeTerminalFocus, readVibeDevPreviewFrame,
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+        workspaceFetch: request => invoke('workspaceFetch', request),
+      });
       if (dropLite) return Object.freeze({vibeTerminalFocus});
       return Object.freeze({
         vibeTerminalFocus, readVibeDevLocalPreview, readVibeDevPreviewFrame,
@@ -115,8 +150,17 @@ constexpr char kCreateBridge[] = R"js(
     }
     function withStartup(host) {
       if (tapeKeepSheet) host.tapeKeepSheet = tapeKeepSheet;
-      if (hasVoiceInventory) host.getWakeModelInventory = getWakeModelInventory;
+      if (hasVoiceInventory) {
+        host.getWakeModelInventory = getWakeModelInventory;
+        host.installWakeModel = installWakeModel;
+        host.uninstallWakeModel = uninstallWakeModel;
+        host.whisperModel = whisperModel;
+      }
       if (packagedIdentity) host.workspaceIdentity = () => invoke('workspaceIdentity', {});
+      if (linuxPackage) {
+        host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.openLinuxWorkspaceWindow = openLinuxWorkspaceWindow;
+      }
       if (terminalHost) {
         host.vibeTerminalFocus = vibeTerminalFocus;
         host.readVibeDevLocalPreview = readVibeDevLocalPreview;
@@ -164,6 +208,27 @@ constexpr char kCreateBridge[] = R"js(
         host.workspaceMetadataChanged = workspace =>
           invoke('workspaceMetadataChanged', {workspace});
         host.workspaceFetch = request => invoke('workspaceFetch', request);
+        host.workspaceShellUpdates = cursor =>
+          invoke('workspaceShellUpdates', cursor ? {cursor} : {});
+        host.workspacePickTurnAttachment = (sessionId, turnId) =>
+          invoke('workspacePickTurnAttachment', {sessionId, turnId});
+        host.workspaceQueueTurn = request =>
+          invoke('workspaceQueueTurn', request);
+        if (!linuxPackage) {
+          host.workspaceStopFeedRun = (taskId, executionId) =>
+            invoke('workspaceStopFeedRun', {taskId, executionId}).then(reply => reply.ok === true);
+          host.workspaceKeepFeedResult = (taskId, executionId) =>
+            invoke('workspaceKeepFeedResult', {taskId, executionId}).then(reply => reply.ok === true);
+          host.workspacePairedProductAvailable = () =>
+            invoke('workspacePairedProductAvailable', {}).then(reply => reply.ok === true);
+          host.workspacePairedProductOpen = () =>
+            invoke('workspacePairedProductOpen', {}).then(reply => reply.ok === true);
+          host.workspacePairedProductStatus = () => invoke('workspacePairedProductStatus', {});
+          host.workspacePairedProductRead = (operation, input) =>
+            invoke('workspacePairedProductRead', {operation, input});
+          host.workspacePairedProductEvents = (selector, after) =>
+            invoke('workspacePairedProductEvents', after === undefined ? {selector} : {selector, after});
+        }
         host.sync = Object.freeze({
           async currentSet() {
             const reply = await invoke('workspaceSyncCurrentSet', {});
@@ -182,12 +247,17 @@ constexpr char kCreateBridge[] = R"js(
           setType: (set, type, on) => invoke('workspaceSyncSetType', {set, type, on}),
           setHistoryIntoMemory: (set, on) => invoke('workspaceSyncSetHistoryMemory', {set, on}),
           openTabs: set => invoke('workspaceSyncOpenTabs', {set}),
+          async extensions(set) {
+            const reply = await invoke('workspaceSyncExtensions', {set});
+            if (!reply.ok) throw new Error(reply.error);
+            return reply.items;
+          },
+          openStoreItem: (set, id) => invoke('workspaceSyncOpenStoreItem', {set, id}),
           showCode: set => invoke('workspaceSyncShowCode', {set}),
           openSet: set => invoke('workspaceSyncOpenSet', {set}),
           resetCode: set => invoke('workspaceSyncResetCode', {set}),
         });
-        host.confirmWorkspaceSpend = approval =>
-          invoke('confirmWorkspaceSpend', {approval});
+        host.confirmWorkspaceSpend = confirmWorkspaceSpend;
         host.vibeOpenProject = (project, task) =>
           invoke('vibeOpenProject', task === undefined ? {project} : {project, task});
       }
@@ -209,6 +279,7 @@ constexpr char kCreateBridge[] = R"js(
         }),
       });
     }
+    if (linuxPackage) return withStartup({});
     async function openSettings(command, section) {
       const reply = await invoke(
           command, section === undefined ? {} : {section});
@@ -346,7 +417,8 @@ void SettingsBindings::DidCreateScriptContext(v8::Local<v8::Context> context,
     return;
   }
 #else
-  if (!chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
+  if (!chrome::IsPackagedMagicanUiUrl(url) &&
+      !chrome::IsMagicanDropBridgeUrl(url) && !IsLinuxStudioTerminalUrl(url)) {
     return;
   }
 #endif
@@ -446,6 +518,7 @@ void SettingsBindings::Install(bool settings_admitted,
       chrome::IsPackagedMagicanUiUrl(url);
   const bool terminal_only =
       terminal_host && url.path() == "/vibe" && !workspace_candidate;
+  const bool linux_package = false;
   const bool has_voice_inventory =
       wake_inventory_admitted ||
       (!workspace_identity_only &&
@@ -453,9 +526,10 @@ void SettingsBindings::Install(bool settings_admitted,
         (packaged_identity &&
          (url.path() == "/settings" || url.path() == "/settings/"))));
 #else
-  // Linux admits Drop or the Studio terminal focus method. Neither grants
-  // the Settings API.
-  const bool drop_only = true;
+  const GURL url(render_frame()->GetWebFrame()->GetDocument().Url());
+  // Linux's packaged Workspace reads use their own native command gate.
+  const bool linux_package = chrome::IsPackagedMagicanUiUrl(url);
+  const bool drop_only = chrome::IsMagicanDropBridgeUrl(url);
   const bool workspace_candidate = false;
   const bool workspace_menu = false;
   const bool welcome_candidate = false;
@@ -464,10 +538,10 @@ void SettingsBindings::Install(bool settings_admitted,
       GURL(render_frame()->GetWebFrame()->GetDocument().Url()));
   const bool terminal_only = terminal_host;
   const bool has_voice_inventory = false;
-  const bool packaged_identity = false;
+  const bool packaged_identity = linux_package;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 15> args = {
+  std::array<v8::Local<v8::Value>, 16> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -482,7 +556,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, has_voice_inventory),
       v8::Boolean::New(isolate, workspace_identity_only),
       v8::Boolean::New(isolate, panel_search),
-      v8::Boolean::New(isolate, packaged_identity)};
+      v8::Boolean::New(isolate, packaged_identity),
+      v8::Boolean::New(isolate, linux_package)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

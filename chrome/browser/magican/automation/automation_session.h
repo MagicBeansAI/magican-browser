@@ -43,6 +43,13 @@ namespace magican::automation {
 class AutomationSession;
 enum class BrowserLevelAction;
 using TabOutputCancellation = base::RefCountedData<base::AtomicFlag>;
+struct OriginalLessonExecution {
+  std::string execution_id;
+  std::string lane;
+};
+using OriginalLessonDispatch =
+    base::OnceCallback<void(std::optional<OriginalLessonExecution>,
+                            base::OnceCallback<void(bool)>)>;
 
 // One restricted DevTools client on one tab. Destroying it detaches.
 class TabChannel {
@@ -129,8 +136,6 @@ class AutomationHost {
   virtual int ComposerBottomInset(TabKey tab) const;
   // Closing a run hands tabs actually taken by the user back to them.
   virtual bool KeepWheelHeldTab(TabKey tab) const;
-  virtual std::optional<base::DictValue> PeerPointer(
-      const base::DictValue& params);
   virtual bool IsUserDrivingLane(const std::string& lane,
                                  std::string_view execution_id) const;
   // "<product>/<version>" for the hello reply.
@@ -251,6 +256,12 @@ class AutomationHost {
       std::optional<ContextualAssistCaptureTarget> target,
       ControlReply reply);
 
+  virtual std::optional<OriginalLessonExecution> ReadOriginalLessonExecution(
+      std::string_view stage_id,
+      std::string_view lesson_id,
+      std::string_view tab_revision,
+      std::string_view scope_key);
+
   // Magican.setWhatsAppRing on Magician's control connection (contract
   // v1.1 §14, P1-signals): Magician's WhatsApp ring view changed to `phase`,
   // for the browser's call `call_id`, with a refusal's `reason` (each empty
@@ -271,6 +282,13 @@ class AutomationHost {
   virtual void OnControlSessionOpened(AutomationSession* session);
   virtual void OnControlSessionClosed(AutomationSession* session);
   virtual void OnSelectionSaveReceipt(const std::string& capture_id);
+  // Exact peer authority released by the verified main control stream.
+  virtual bool PeerGrantReleaseAcknowledged(
+      std::string_view,
+      const PeerGrant&,
+      std::string_view) {
+    return false;
+  }
 
   // Gap 4's late-popup boundary. A control closeLane calls this after the
   // registry classifies tabs and before any detach, session teardown or
@@ -404,6 +422,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
       const base::DictValue& params,
       scoped_refptr<TabOutputCancellation> cancellation = nullptr);
 
+  // The grant belongs to this exact verified control connection. The
+  // native producer owns the live document and final admission check.
+  bool CanRunOriginalLessonStep() const;
+  std::string MintOriginalLessonGrant(base::DictValue expected,
+                                      OriginalLessonDispatch dispatch);
+
   // Contract v1.3: a tab-less target became a tab. The same WebContents
   // and DevTools target, so attachments stay; only the browser-side key
   // changes. Prepared native actions on the old key are dropped.
@@ -494,6 +518,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   };
 
   void HandleHello(int id, const base::DictValue& params);
+  void ReadOriginalLessonExecution(int id, const base::DictValue& params);
+  void RunOriginalLessonStep(int id, const base::DictValue& params);
   // Gap 5: on a control connection, whether `action` with `params` may run.
   // Magician's control connection never manages an Edge lane; the Edge
   // worker's private control connection manages only the Edge lanes it
@@ -542,6 +568,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void GrantFill(int id, const base::DictValue& params);
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
+  bool PeerGrantReleaseAcknowledged(const base::DictValue& params);
   void ReadWheelDriver(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);
@@ -747,6 +774,12 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // tabs. Also set on an observe-only connection (observe_only_), which the
   // dispatch gate limits to Magican.observeLane before any handler runs.
   bool control_only_ = false;
+  struct OriginalLessonGrant {
+    base::DictValue expected;
+    base::TimeTicks expires;
+    OriginalLessonDispatch dispatch;
+  };
+  std::optional<OriginalLessonGrant> original_lesson_grant_;
   // Capture IDs actually sent with receipt opt-in on this connection.
   std::deque<std::string> pending_selection_save_receipts_;
   // MagicVault presented a grantFill token with no target (contract v1

@@ -840,10 +840,13 @@ if (is_mac || is_linux) {
       "//ui/views/controls/webview",
     ]
     deps = [
+      "//chrome/browser/magican/theme:motion",
       "//chrome/browser/magican/thread_binding",
+      "//chrome/browser/profiles:profile",
       "//chrome/common:magican_ui_origin",
       "//content/public/browser",
       "//skia",
+      "//ui/compositor",
       "//ui/events",
       "//url",
     ]
@@ -869,7 +872,10 @@ source_set("browser_view") {
     deps = []
   }
   if (is_linux) {
-    deps += [ "//chrome/browser/magican/startup" ]
+    deps += [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/magican/theme",
+    ]
   }
   if (is_mac || is_linux) {
     sources += [
@@ -3391,6 +3397,7 @@ source_set("contents_container_view_impl") {
     "//chrome/browser/magican/wheel",
     "//chrome/browser/magican/wheel:presentation",
     "//chrome/browser/magican/theme:motion",
+    "//chrome/browser/magican/theme:window_motion_lease",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/ui/color:color_headers",
     "//chrome/browser/ui:browser_element_identifiers",

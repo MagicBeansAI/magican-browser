@@ -17,11 +17,13 @@
 #include "base/containers/span.h"
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "base/time/time.h"
 #include "chrome/common/magican/notifiers.mojom.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/masked_targeter_delegate.h"
 #include "ui/views/view_tracker.h"
@@ -128,6 +130,9 @@ class MagicanNotifiersView : public views::WebView,
                      uint32_t revision,
                      base::span<const gfx::Rect> regions,
                      bool sheet_backdrop = false);
+  base::TimeDelta AnimateChipToSheet(const content::RenderFrameHost& frame,
+                                     uint32_t revision,
+                                     const gfx::RectF& source);
 
  private:
   friend class MagicanNotifiersViewTestApi;

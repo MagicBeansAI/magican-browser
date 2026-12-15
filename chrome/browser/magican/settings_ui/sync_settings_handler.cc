@@ -237,6 +237,8 @@ void EnableSync(PrefService& prefs, const magican::sync::SyncSettings& settings)
           RouteName(settings.route)) {
     prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
     prefs.ClearPref(syncer::prefs::kMagicanSyncPasswords);
+    prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+    prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
   }
   prefs.SetString(magican::sync::kSyncProfileIdPref, settings.sync_profile_id);
   prefs.SetString(magican::sync::kSyncRoutePref, RouteName(settings.route));
@@ -251,6 +253,8 @@ void DisableSync(PrefService& prefs) {
   prefs.ClearPref(magican::sync::kSyncRoutePref);
   prefs.ClearPref(syncer::prefs::kMagicanSyncHistory);
   prefs.ClearPref(syncer::prefs::kMagicanSyncPasswords);
+  prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+  prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
   // Sync off abandons any owed fresh-set apply; the notice must not survive.
   prefs.ClearPref(magican::sync::kFreshSetApplyPendingPref);
 }

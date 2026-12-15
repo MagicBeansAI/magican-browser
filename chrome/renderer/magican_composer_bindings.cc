@@ -35,7 +35,7 @@ namespace magican {
 namespace {
 
 constexpr char kInstall[] = R"js(
-  (invoke, panel, verifiedStudio) => {
+  (invoke, panel, verifiedStudio, linux) => {
     const root = window.magican ?? {};
     if (window.magican == null) {
       Object.defineProperty(window, 'magican', { value: root });
@@ -83,6 +83,26 @@ constexpr char kInstall[] = R"js(
       },
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
+      },
+      prepareFloorLinkDraft(requestId) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('prepareFloorLinkDraft', requestId, resolve));
+      },
+      finishFloorLinkDraft(requestId, ready) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!ready, resolve));
+      },
+      commitFloorLinkDraft(requestId) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise((resolve, reject) => {
+          invoke('commitFloorLinkDraft', requestId, accepted => {
+            if (typeof accepted === 'boolean') {
+              resolve(accepted);
+            } else {
+              reject(new Error('The link draft commit reply was lost.'));
+            }
+          });
+        });
       },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
@@ -161,6 +181,12 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('readTapeExecution', String(tabRevision), resolve));
         },
+        ...(linux ? {
+          readLinuxWorkspaceTape(tabRevision) {
+            return new Promise(resolve =>
+              invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
+          },
+        } : {}),
         reportDisplayedRun(tabRevision, runId) {
           if (typeof tabRevision === 'string' && tabRevision.length <= 64 &&
               typeof runId === 'string' && runId.length <= 128) {
@@ -177,6 +203,22 @@ constexpr char kInstall[] = R"js(
         readTutorPageDigest(tabRevision) {
           return new Promise(resolve =>
             invoke('readTutorPageDigest', String(tabRevision), resolve));
+        },
+        revealTutorControl(tabRevision, stageId, stepId) {
+          if (![tabRevision, stageId, stepId].every(value =>
+              typeof value === 'string' && value.length > 0 && value.length <= 256)) {
+            return Promise.resolve(false);
+          }
+          return new Promise(resolve =>
+            invoke('revealTutorControl', tabRevision, stageId, stepId, resolve));
+        },
+        mintOriginalLessonGrant(approval) {
+          const request = JSON.stringify(approval);
+          if (typeof request !== 'string' || request.length > 4096) {
+            return Promise.resolve('');
+          }
+          return new Promise(resolve =>
+            invoke('mintOriginalLessonGrant', request, resolve));
         },
         reportDropMicMounted(tabRevision, mounted) {
           invoke('reportDropMicMounted', String(tabRevision), !!mounted);
@@ -211,9 +253,13 @@ constexpr char kInstall[] = R"js(
           return new Promise(resolve =>
             invoke('openDevStudioDiff', project, task ?? '', requestId ?? '', resolve));
         },
-        openDevStudioTerminal(project, task, thread) {
+        openDevStudioTerminal(project, task, thread, session) {
+          if (typeof session !== 'string' || session.length === 0) {
+            return Promise.resolve(false);
+          }
           return new Promise(resolve =>
-            invoke('openDevStudioTerminal', project, task ?? '', thread, resolve));
+            invoke('openDevStudioTerminal', project, task ?? '', thread,
+                   session, resolve));
         },
       } : {}),
       setGoKeyword(keyword) { invoke('setGoKeyword', keyword); },
@@ -471,6 +517,8 @@ void ComposerBindings::Reset() {
   client_.reset();
   host_.reset();
   context_.Reset();
+  floor_link_offer_id_.clear();
+  floor_link_delivery_token_.clear();
   installed_ = false;
 }
 
@@ -512,10 +560,11 @@ void ComposerBindings::Install(bool admitted, bool panel) {
   }
   v8::Local<v8::Value> args[] = {
       native, v8::Boolean::New(isolate, panel),
-      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC))};
+      v8::Boolean::New(isolate, BUILDFLAG(IS_MAC)),
+      v8::Boolean::New(isolate, BUILDFLAG(IS_LINUX))};
   v8::Local<v8::Value> result;
   installed_ = factory.As<v8::Function>()
-                   ->Call(context, v8::Undefined(isolate), 3, args)
+                   ->Call(context, v8::Undefined(isolate), 4, args)
                    .ToLocal(&result) &&
                result->IsTrue();
 }
@@ -583,6 +632,49 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     bool accepted;
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
+    }
+  } else if (method == "prepareFloorLinkDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      host_->PrepareFloorLinkDraft(
+          id, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                  base::BindOnce(&ComposerBindings::ResolveAccept,
+                                 weak_factory_.GetWeakPtr(),
+                                 v8::Global<v8::Function>(isolate, callback)),
+                  false));
+    }
+  } else if (method == "finishFloorLinkDraft") {
+    std::string id;
+    bool ready;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&ready) &&
+        args->GetNext(&callback)) {
+      host_->FinishFloorLinkDraft(
+          id, ready,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveFloorLinkAuthorization,
+                             weak_factory_.GetWeakPtr(), id,
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "commitFloorLinkDraft") {
+    std::string id;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&callback)) {
+      auto reply = v8::Global<v8::Function>(isolate, callback);
+      if (id != floor_link_offer_id_ || floor_link_delivery_token_.empty()) {
+        ResolveAccept(std::move(reply), false);
+        return;
+      }
+      host_->CommitFloorLinkDraft(
+          id, std::exchange(floor_link_delivery_token_, std::string()),
+          mojo::WrapCallbackWithDropHandler(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(), std::move(reply)),
+              base::BindOnce(&ComposerBindings::ResolveUnknownFloorLinkCommit,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback))));
     }
   } else if (method == "prepareStudioDraft") {
     std::string id;
@@ -671,11 +763,24 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     v8::Local<v8::Function> callback;
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
       host_->ReadTapeExecution(
-          revision, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
-                        base::BindOnce(&ComposerBindings::ResolveString,
-                                       weak_factory_.GetWeakPtr(),
-                                       v8::Global<v8::Function>(isolate, callback)),
-                        std::string()));
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "readLinuxWorkspaceTape") {
+    std::string revision;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&callback)) {
+      host_->ReadLinuxWorkspaceTape(
+          revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
     }
   } else if (method == "reportDisplayedRun") {
     std::string revision;
@@ -695,6 +800,33 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     if (args->GetNext(&revision) && args->GetNext(&callback)) {
       host_->ReadTutorPageDigest(
           revision,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveString,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              std::string()));
+    }
+  } else if (method == "revealTutorControl") {
+    std::string revision;
+    std::string stage;
+    std::string step;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&revision) && args->GetNext(&stage) &&
+        args->GetNext(&step) && args->GetNext(&callback)) {
+      host_->RevealTutorControl(
+          revision, stage, step,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
+    }
+  } else if (method == "mintOriginalLessonGrant") {
+    std::string approval;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&approval) && args->GetNext(&callback)) {
+      host_->MintOriginalLessonGrant(
+          approval,
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(
               base::BindOnce(&ComposerBindings::ResolveString,
                              weak_factory_.GetWeakPtr(),
@@ -898,11 +1030,13 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     std::string project;
     std::string task;
     std::string selector;
+    std::string terminal_session;
     v8::Local<v8::Function> callback;
     const bool open_diff = method == "openDevStudioDiff";
     const bool open_terminal = method == "openDevStudioTerminal";
     if (args->GetNext(&project) && args->GetNext(&task) &&
         (!(open_diff || open_terminal) || args->GetNext(&selector)) &&
+        (!open_terminal || args->GetNext(&terminal_session)) &&
         args->GetNext(&callback)) {
       auto reply = mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindOnce(&ComposerBindings::ResolveAccept,
@@ -912,7 +1046,12 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       if (open_diff) {
         host_->OpenDevStudioDiff(project, task, selector, std::move(reply));
       } else if (open_terminal) {
-        host_->OpenDevStudioTerminal(project, task, selector, std::move(reply));
+        host_->OpenDevStudioTerminal(
+            project, task, selector,
+            terminal_session.empty()
+                ? std::nullopt
+                : std::make_optional(std::move(terminal_session)),
+            std::move(reply));
       } else if (method == "openDevStudioPreview") {
         host_->OpenDevStudioPreview(project, task, std::move(reply));
       } else {
@@ -1214,19 +1353,23 @@ void ComposerBindings::ResolvePageContext(
   Call(reply, {}, base::Value(std::move(value)));
 }
 
+namespace {
+
+base::DictValue TabCaptureValue(const mojom::ComposerTabCapture& capture) {
+  return base::DictValue()
+      .Set("mimeType", capture.mime_type)
+      .Set("data", capture.data_base64)
+      .Set("width", static_cast<int>(capture.width))
+      .Set("height", static_cast<int>(capture.height))
+      .Set("tabRevision", capture.tab_revision);
+}
+
+}  // namespace
+
 void ComposerBindings::ResolveTabCapture(v8::Global<v8::Function> reply,
                                          mojom::ComposerTabCapturePtr capture) {
-  if (!capture) {
-    Call(reply, {}, base::Value());
-    return;
-  }
-  base::DictValue value;
-  value.Set("mimeType", capture->mime_type);
-  value.Set("data", capture->data_base64);
-  value.Set("width", static_cast<int>(capture->width));
-  value.Set("height", static_cast<int>(capture->height));
-  value.Set("tabRevision", capture->tab_revision);
-  Call(reply, {}, base::Value(std::move(value)));
+  Call(reply, {},
+       capture ? base::Value(TabCaptureValue(*capture)) : base::Value());
 }
 
 void ComposerBindings::ResolveThreadFollow(v8::Global<v8::Function> reply,
@@ -1290,6 +1433,25 @@ void ComposerBindings::ResolveSuggestions(
 void ComposerBindings::ResolveAccept(v8::Global<v8::Function> reply,
                                      bool accepted) {
   Call(reply, {}, base::Value(accepted));
+}
+
+void ComposerBindings::ResolveFloorLinkAuthorization(
+    const std::string& request_id,
+    v8::Global<v8::Function> reply,
+    const std::string& delivery_token) {
+  const bool authorized =
+      request_id == floor_link_offer_id_ && !delivery_token.empty();
+  if (authorized) {
+    floor_link_delivery_token_ = delivery_token;
+  }
+  ResolveAccept(std::move(reply), authorized);
+}
+
+void ComposerBindings::ResolveUnknownFloorLinkCommit(
+    v8::Global<v8::Function> reply) {
+  // A missing response cannot prove refusal. The source may already have
+  // committed and cleaned its URL, leaving only the floor's scoped copy.
+  Call(reply, {}, base::Value());
 }
 
 void ComposerBindings::OnPageInteraction(const std::string& tab_revision,
@@ -1359,6 +1521,50 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
                        .Set("expiresAt", static_cast<double>(expires_at_ms))));
 }
 
+void ComposerBindings::OnFloorLinkDraft(const std::string& request_id,
+                                        const std::string& text,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms) {
+  if (floor_link_offer_id_ != request_id) {
+    floor_link_offer_id_ = request_id;
+    floor_link_delivery_token_.clear();
+  }
+  Call(listener_, "floorLinkDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnScreenAskDraft(const std::string& request_id,
+                                        const std::string& text,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms,
+                                        mojom::ComposerTabCapturePtr capture) {
+  if (!capture) {
+    return;
+  }
+  Call(listener_, "screenAskDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
+                       .Set("mode", "do")
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))
+                       .Set("capture", TabCaptureValue(*capture))));
+}
+
 void ComposerBindings::OnStudioDraft(const std::string& request_id,
                                      const std::string& text,
                                      const std::string& studio_url,
@@ -1386,6 +1592,10 @@ void ComposerBindings::OnPreviewElementPicked(const std::string& tab_revision) {
 
 void ComposerBindings::OnFeedConversationCancelled(
     const std::string& request_id) {
+  if (floor_link_offer_id_ == request_id) {
+    floor_link_offer_id_.clear();
+    floor_link_delivery_token_.clear();
+  }
   Call(listener_, "feedConversationCancelled", base::Value(request_id));
 }
 

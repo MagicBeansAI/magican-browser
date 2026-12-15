@@ -540,7 +540,8 @@ std::optional<DocumentClaim> MintDocumentClaim(
       document.navigation_id <= 0 || !ClaimOrigin(document.origin, allow_dev) ||
       chrome::MagicanQueryBlocksFeedFirst(query) || !IsNonce(process_nonce) ||
       !IsNonce(profile_nonce) || !IsToken(request_id) ||
-      (operation != "do" && operation != "teach" && operation != "drop") ||
+      (operation != "do" && operation != "teach" && operation != "drop" &&
+       operation != "connect") ||
       !IsValidScope(Scope{std::string(principal), std::string(workspace)})) {
     return std::nullopt;
   }
