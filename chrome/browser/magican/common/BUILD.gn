@@ -113,6 +113,23 @@ source_set("composer_page_viewport") {
   ]
 }
 
+source_set("first_drop_note_source") {
+  sources = [
+    "first_drop_note_source.cc",
+    "first_drop_note_source.h",
+  ]
+  public_deps = [
+    "//base",
+    "//content/public/browser",
+  ]
+  deps = [
+    ":no_ai_tab",
+    "//chrome/browser/profiles:profile",
+    "//chrome/common:magican_ui_origin",
+    "//url",
+  ]
+}
+
 source_set("no_ai_tab") {
   sources = [
     "no_ai_tab.cc",

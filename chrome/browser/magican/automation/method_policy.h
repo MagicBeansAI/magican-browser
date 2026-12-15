@@ -48,6 +48,7 @@ enum class BrowserLevelAction {
   kPeerGrantReleaseAcknowledged,  // Exact peer-authority release result.
   kReadWheelDriver,  // Magican.readWheelDriver (read-only, Magician only).
   kCheckTapeBranch,
+  kCheckFirstDropNote,
   kBindTapeBranch,
   kBindTab,            // Magican.bindTab (contract v1 §4.6).
   kObserveLane,        // Magican.observeLane (contract v1 §4.8).

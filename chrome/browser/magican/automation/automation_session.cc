@@ -407,6 +407,10 @@ void AutomationHost::HandleTabManagementRequest(AutomationSession* session,
   std::move(reply).Run(base::unexpected("tab management unavailable"));
 }
 
+bool AutomationHost::CheckFirstDropNoteSource(const base::DictValue&) {
+  return false;
+}
+
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 void AutomationHost::OnSelectionSaveReceipt(const std::string& capture_id) {}
 
@@ -943,6 +947,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kCheckTapeBranch:
+      case BrowserLevelAction::kCheckFirstDropNote:
       case BrowserLevelAction::kBindTapeBranch:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kProbeContextualAssist:
@@ -1056,6 +1061,21 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kCheckTapeBranch:
       CheckOrBindTapeBranch(id, params, /*bind=*/false);
+      return;
+    case BrowserLevelAction::kCheckFirstDropNote:
+      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
+          edge_control_ || observe_only_ || peer_.supervisor_channel ||
+          peer_.internal_role != InternalRole::kNone) {
+        SendError(id, kErrorMethodNotAllowed,
+                  "method not allowed: Magican.checkFirstDropNote");
+        return;
+      }
+      if (!host_->CheckFirstDropNoteSource(params)) {
+        SendError(id, kErrorInvalidParams,
+                  "First Drop note source is not current");
+        return;
+      }
+      SendResult(id, base::DictValue().Set("admitted", true));
       return;
     case BrowserLevelAction::kBindTapeBranch:
       CheckOrBindTapeBranch(id, params, /*bind=*/true);

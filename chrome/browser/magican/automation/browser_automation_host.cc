@@ -40,6 +40,7 @@
 #include "chrome/browser/magican/automation/user_input.h"
 #include "chrome/browser/magican/bind_ticket/bind_ticket_store.h"
 #include "chrome/browser/magican/common/composer_page_viewport.h"
+#include "chrome/browser/magican/common/first_drop_note_source.h"
 #include "chrome/browser/magican/common/no_ai_tab.h"
 #include "chrome/browser/magican/menus/contextual_assist_control.h"
 #include "chrome/browser/magican/menus/visible_tab_capture.h"
@@ -1295,6 +1296,12 @@ bool BrowserAutomationHost::ContextualAssistAvailable() {
 bool BrowserAutomationHost::TabManagementAvailable() {
   return base::FeatureList::IsEnabled(chrome::features::kMagicanPhase3) &&
          magican::menus::IsNativeAutomationEnabled();
+}
+
+bool BrowserAutomationHost::CheckFirstDropNoteSource(
+    const base::DictValue& params) {
+  return profile_ &&
+         magican::welcome::first_drop::CheckNoteQuizSource(*profile_, params);
 }
 
 void BrowserAutomationHost::HandleTabManagementRequest(

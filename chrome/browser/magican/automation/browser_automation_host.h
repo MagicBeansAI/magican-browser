@@ -189,6 +189,7 @@ class BrowserAutomationHost : public AutomationHost,
   void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
   bool ContextualAssistAvailable() override;
   bool TabManagementAvailable() override;
+  bool CheckFirstDropNoteSource(const base::DictValue& params) override;
   void HandleTabManagementRequest(AutomationSession* session,
                                   BrowserLevelAction action,
                                   const base::DictValue& params,
