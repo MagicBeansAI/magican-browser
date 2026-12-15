@@ -148,7 +148,9 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
     NSDictionary* signed_payment =
         base::apple::ObjCCast<NSDictionary>(terms[@"payment"]);
     if (!IsValidSpendPaymentPayee(payment) || !signed_payment ||
-        signed_payment.count != 3 ||
+        signed_payment.count != (payment.read_from_page ? 4u : 3u) ||
+        (payment.read_from_page &&
+         JsonString(signed_payment, @"source") != "page_read") ||
         JsonString(signed_payment, @"payee_id") != payment.payee_id ||
         JsonString(signed_payment, @"display_name") != payment.display_name ||
         JsonUnsigned(signed_payment, @"amount_scale") != payment.amount_scale) {

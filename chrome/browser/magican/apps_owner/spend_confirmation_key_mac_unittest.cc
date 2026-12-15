@@ -107,6 +107,29 @@ TEST(SpendConfirmationKeyMacTest, RefusesChangedTermsWithoutTouchId) {
   auto changed_scale = paid.Clone();
   changed_scale.FindDict("payment")->Set("amount_scale", 3);
   rejects_changed_payment(changed_scale);
+
+  auto page_read_binding = payment_binding;
+  page_read_binding.payment->read_from_page = true;
+  auto page_read_terms = paid.Clone();
+  page_read_terms.FindDict("payment")->Set("source", "page_read");
+  const auto page_read_json = encode(page_read_terms);
+  const auto page_read_reason = internal::SpendConfirmationReason(
+      base::as_byte_span(page_read_json), page_read_binding, now);
+  ASSERT_TRUE(page_read_reason.has_value());
+  EXPECT_EQ(*page_read_reason, *pay_reason);
+  rejects_changed_payment(page_read_terms);
+  EXPECT_FALSE(internal::SpendConfirmationReason(base::as_byte_span(paid_json),
+                                                 page_read_binding, now)
+                   .has_value());
+  for (const auto* source : {"provider", "unknown"}) {
+    auto changed = page_read_terms.Clone();
+    changed.FindDict("payment")->Set("source", source);
+    const auto changed_json = encode(changed);
+    EXPECT_FALSE(internal::SpendConfirmationReason(
+                     base::as_byte_span(changed_json), page_read_binding, now)
+                     .has_value());
+  }
+
   EXPECT_EQ(FormatSpendPaymentAmount(5, "USD", 2), "USD 0.05");
   EXPECT_EQ(FormatSpendPaymentAmount(UINT64_MAX, "JPY", 0),
             "JPY 18446744073709551615");
