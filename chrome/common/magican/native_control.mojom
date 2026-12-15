@@ -33,6 +33,9 @@ struct NativePagePaymentTerms {
   string amount_minor;
   int32 scale;
   string action_name;
+  // Stable site-owned order identity. Kept on the browser/renderer pipe only;
+  // browser.sock exposes only the origin-bound opaque payment key.
+  string payable_id;
 };
 
 // Browser-owned associated interface on the primary frame. Neither the

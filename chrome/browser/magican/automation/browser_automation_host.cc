@@ -957,7 +957,10 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                     terms->payee.size() > 160 || terms->currency.size() != 3 ||
                     terms->amount_minor.empty() ||
                     terms->amount_minor.size() > 20 || terms->scale < 0 ||
-                    terms->scale > 4 || terms->action_name.empty() ||
+                    terms->scale > 4 || terms->payable_id.empty() ||
+                    terms->payable_id.size() > 256 ||
+                    !base::IsStringASCII(terms->payable_id) ||
+                    terms->action_name.empty() ||
                     terms->action_name.size() > 160) {
                   if (host) {
                     host->page_payment_blocked_tabs_.erase(tab);
@@ -972,12 +975,9 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                 const std::string action_revision =
                     base::ToLowerASCII(base::HexEncode(crypto::SHA256HashString(
                         base::StrCat({selector, "\n", terms->action_name}))));
-                const std::string payment_key = base::ToLowerASCII(
-                    base::HexEncode(crypto::SHA256HashString(base::StrCat(
-                        {origin, "\n", terms->payee, "\n", terms->currency,
-                         "\n", terms->amount_minor, "\n",
-                         base::NumberToString(terms->scale), "\n",
-                         terms->action_name}))));
+                const std::string payment_key =
+                    base::ToLowerASCII(base::HexEncode(crypto::SHA256HashString(
+                        base::StrCat({origin, "\n", terms->payable_id}))));
                 std::erase_if(
                     host->prepared_page_payments_, [](const auto& item) {
                       return base::TimeTicks::Now() >= item.second.expiry;
@@ -1117,6 +1117,22 @@ bool BrowserAutomationHost::IsPagePaymentBlocked(TabKey tab) const {
   const auto blocked = page_payment_blocked_tabs_.find(tab);
   return blocked != page_payment_blocked_tabs_.end() &&
          base::TimeTicks::Now() < blocked->second;
+}
+
+void BrowserAutomationHost::RetirePagePayment(const std::string& payment_ref) {
+  auto prepared = prepared_page_payments_.find(payment_ref);
+  if (prepared == prepared_page_payments_.end() ||
+      base::TimeTicks::Now() < prepared->second.expiry) {
+    return;
+  }
+  const TabKey tab = prepared->second.tab;
+  prepared_page_payments_.erase(prepared);
+  const bool another_preparation = std::ranges::any_of(
+      prepared_page_payments_,
+      [tab](const auto& item) { return item.second.tab == tab; });
+  if (!another_preparation) {
+    page_payment_blocked_tabs_.erase(tab);
+  }
 }
 
 void BrowserAutomationHost::PrepareNativeControl(

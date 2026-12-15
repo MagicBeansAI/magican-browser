@@ -334,6 +334,8 @@ void AutomationHost::CommitPagePayment(const std::string& lane,
   std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
 }
 
+void AutomationHost::RetirePagePayment(const std::string&) {}
+
 bool AutomationHost::IsPagePaymentBlocked(TabKey tab) const {
   return false;
 }
@@ -3262,6 +3264,11 @@ void AutomationSession::PreparePagePayment(int id,
   if (!host_->registry().RunIsOpen(*lane)) {
     SendError(id, kErrorMethodNotAllowed, "page payment unavailable");
     return;
+  }
+  if (prepared_page_payment_ &&
+      base::TimeTicks::Now() >= prepared_page_payment_->expiry) {
+    host_->RetirePagePayment(prepared_page_payment_->ref);
+    prepared_page_payment_.reset();
   }
   if (prepared_page_payment_ || pending_control_replies_.contains(id)) {
     SendError(id, kErrorInvalidRequest,

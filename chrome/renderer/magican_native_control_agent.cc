@@ -225,23 +225,60 @@ bool IsRenderedPaymentTerm(const blink::WebElement& element) {
          base::EqualsCaseInsensitiveASCII(
              ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
          ancestor.GetComputedValue("display") == "none" ||
-         ancestor.GetComputedValue("visibility") != "visible")) {
+         ancestor.GetComputedValue("visibility") != "visible" ||
+         ancestor.GetComputedValue("opacity") == "0")) {
       return false;
     }
   }
   return true;
 }
 
+blink::WebElement FindPaymentOrderContext(const blink::WebElement& element) {
+  // Support only an explicit visible Schema.org Order. Its orderNumber is a
+  // stable payable identity; generic product IDs can be reused for purchases.
+  int depth = 0;
+  for (blink::WebNode node = element; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    if (++depth > 128) {
+      return {};
+    }
+    const auto ancestor = node.DynamicTo<blink::WebElement>();
+    if (ancestor.IsNull()) {
+      continue;
+    }
+    const std::string type = ancestor.GetAttribute("itemtype").Utf8();
+    if (type == "https://schema.org/Order" ||
+        type == "http://schema.org/Order") {
+      return ancestor;
+    }
+  }
+  return {};
+}
+
 std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
-    blink::WebDocument& document) {
-  const auto prices = document.QuerySelectorAll("[itemprop='price']");
+    const blink::WebElement& target) {
+  const auto context = FindPaymentOrderContext(target);
+  if (context.IsNull()) {
+    return std::nullopt;
+  }
+  const auto prices = context.QuerySelectorAll("[itemprop='price']");
   const auto currencies =
-      document.QuerySelectorAll("[itemprop='priceCurrency']");
-  const auto payees = document.QuerySelectorAll("[itemprop='seller']");
+      context.QuerySelectorAll("[itemprop='priceCurrency']");
+  const auto payees = context.QuerySelectorAll("[itemprop='seller']");
+  const auto payable_ids = context.QuerySelectorAll("[itemprop='orderNumber']");
   if (prices.size() != 1 || currencies.size() != 1 || payees.size() != 1 ||
-      !IsRenderedPaymentTerm(prices[0]) ||
+      payable_ids.size() != 1 || !IsRenderedPaymentTerm(prices[0]) ||
       !IsRenderedPaymentTerm(currencies[0]) ||
-      !IsRenderedPaymentTerm(payees[0])) {
+      !IsRenderedPaymentTerm(payees[0]) ||
+      !IsRenderedPaymentTerm(payable_ids[0]) ||
+      FindPaymentOrderContext(prices[0]).GetDomNodeId() !=
+          context.GetDomNodeId() ||
+      FindPaymentOrderContext(currencies[0]).GetDomNodeId() !=
+          context.GetDomNodeId() ||
+      FindPaymentOrderContext(payees[0]).GetDomNodeId() !=
+          context.GetDomNodeId() ||
+      FindPaymentOrderContext(payable_ids[0]).GetDomNodeId() !=
+          context.GetDomNodeId()) {
     return std::nullopt;
   }
 
@@ -251,8 +288,12 @@ std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
       currencies[0].TextContent().Utf8(), base::TRIM_ALL));
   const std::string payee =
       base::TrimWhitespaceASCII(payees[0].TextContent().Utf8(), base::TRIM_ALL);
+  const std::string payable_id = base::TrimWhitespaceASCII(
+      payable_ids[0].TextContent().Utf8(), base::TRIM_ALL);
   if (price.empty() || price.size() > 32 || payee.empty() ||
-      payee.size() > 160 || currency.size() != 3) {
+      payee.size() > 160 || currency.size() != 3 || payable_id.empty() ||
+      payable_id.size() > 256 || !base::IsStringASCII(payable_id) ||
+      payable_id.find_first_of("\r\n\t") != std::string::npos) {
     return std::nullopt;
   }
 
@@ -291,7 +332,7 @@ std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
     return std::nullopt;
   }
   return mojom::NativePagePaymentTerms::New(payee, currency, amount_minor,
-                                            scale, std::string());
+                                            scale, std::string(), payable_id);
 }
 
 class NativeControlAgent final : public content::RenderFrameObserver,
@@ -417,7 +458,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
       std::move(callback).Run(nullptr, nullptr);
       return;
     }
-    auto terms = ReadRenderedPaymentTerms(document);
+    auto terms = ReadRenderedPaymentTerms(matches[0]);
     const auto action_name = TapeButtonName(matches[0]);
     if (!terms || !action_name) {
       std::move(callback).Run(nullptr, nullptr);
@@ -443,7 +484,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
-    auto current_terms = ReadRenderedPaymentTerms(document);
+    auto current_terms = ReadRenderedPaymentTerms(element);
     const auto action_name = TapeButtonName(element);
     if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
         !current_terms || !action_name ||
@@ -451,6 +492,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         (*current_terms)->currency != expected_terms->currency ||
         (*current_terms)->amount_minor != expected_terms->amount_minor ||
         (*current_terms)->scale != expected_terms->scale ||
+        (*current_terms)->payable_id != expected_terms->payable_id ||
         *action_name != expected_terms->action_name ||
         base::TimeTicks::Now() >= deadline) {
       std::move(callback).Run(NativeControlDispatch::kRejected);

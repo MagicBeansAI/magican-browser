@@ -218,6 +218,7 @@ class AutomationHost {
                                  const std::string& action_revision,
                                  int64_t permit_expires_at_ms,
                                  PagePaymentCommitReply reply);
+  virtual void RetirePagePayment(const std::string& payment_ref);
   virtual bool IsPagePaymentBlocked(TabKey tab) const;
   enum class NativeInputCompletion {
     kDispatched,
