@@ -34,6 +34,7 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/tape_branch_target.h"
+#include "chrome/browser/magican/startup/workspace_shell_socket.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -747,6 +748,17 @@ WorkspaceWindowSession::~WorkspaceWindowSession() {
       {base::MayBlock(), base::WithBaseSyncPrimitives(),
        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
       base::BindOnce(&RevokeOnWorker, std::move(session_)));
+}
+
+std::unique_ptr<WorkspaceShellSocket> WorkspaceWindowSession::OpenShellSocket(
+    std::string_view cursor) const {
+  if (!current() || !IsWorkspaceRosterCurrent(roster_) || cursor.size() > 512 ||
+      !std::ranges::all_of(cursor, [](char c) {
+        return base::IsAsciiAlphaNumeric(c) || c == '-' || c == '_';
+      })) {
+    return nullptr;
+  }
+  return WorkspaceShellSocket::Open(roster_.engine, session_.bearer(), cursor);
 }
 
 bool WorkspaceWindowSession::current() const {

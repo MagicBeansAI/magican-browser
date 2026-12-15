@@ -87,6 +87,8 @@ source_set("startup") {
       "workspace_menu_document.h",
       "workspace_session.cc",
       "workspace_session.h",
+      "workspace_shell_socket.h",
+      "workspace_shell_socket.mm",
     ]
     deps += [
       "//chrome/browser/magican/apps_owner",
@@ -111,6 +113,8 @@ source_set("startup") {
     ]
     frameworks = [
       "AppKit.framework",
+      "CFNetwork.framework",
+      "Foundation.framework",
       "QuartzCore.framework",
     ]
   }

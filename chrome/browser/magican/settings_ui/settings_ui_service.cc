@@ -101,6 +101,7 @@
 #include "chrome/browser/magican/startup/vibedev_tab_history.h"
 #include "chrome/browser/magican/startup/vibedev_terminal_focus.h"
 #include "chrome/browser/magican/startup/workspace_session.h"
+#include "chrome/browser/magican/startup/workspace_shell_socket.h"
 #include "chrome/browser/magican/sync/magican_sync_endpoint.h"
 #include "chrome/browser/magican/sync/magican_sync_hub.h"
 #include "chrome/browser/magican/sync/magican_sync_key_store.h"
@@ -4057,26 +4058,6 @@ base::DictValue WorkspaceRequestUnavailable() {
       .Set("error_code", "workspace_request_unavailable");
 }
 
-class WorkspaceShellPollState
-    : public content::DocumentUserData<WorkspaceShellPollState> {
- public:
-  bool in_flight = false;
-
- private:
-  friend class content::DocumentUserData<WorkspaceShellPollState>;
-  explicit WorkspaceShellPollState(content::RenderFrameHost* frame)
-      : DocumentUserData(frame) {}
-
-  DOCUMENT_USER_DATA_KEY_DECL();
-};
-
-DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceShellPollState);
-
-std::set<base::UnguessableToken>& WorkspaceShellPollsInFlight() {
-  static base::NoDestructor<std::set<base::UnguessableToken>> polls;
-  return *polls;
-}
-
 std::optional<std::string> WorkspaceChatSessionId(
     const content::RenderFrameHost& frame) {
   const GURL& document = frame.GetLastCommittedURL();
@@ -4628,12 +4609,12 @@ bool IsWorkspaceShellCursor(std::string_view cursor) {
 }
 
 std::optional<base::DictValue> ParseWorkspaceShellReply(
-    const credential::InboundHttp& response,
+    std::string_view text,
     const startup::WorkspaceWindowSession& session) {
-  if (response.status != 200 || response.body.size() > 8 * 1024) {
+  if (text.size() > 8 * 1024) {
     return std::nullopt;
   }
-  auto body = base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
+  auto body = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
   const auto* generation =
       body ? body->FindString("workspace_generation") : nullptr;
   const auto* status = body ? body->FindString("status") : nullptr;
@@ -4660,97 +4641,203 @@ std::optional<base::DictValue> ParseWorkspaceShellReply(
   return body;
 }
 
+// One credit per document request and one socket per Workspace child.
+std::set<base::UnguessableToken>& WorkspaceShellSockets() {
+  static base::NoDestructor<std::set<base::UnguessableToken>> sockets;
+  return *sockets;
+}
+
+class WorkspaceShellSubscription final
+    : public content::DocumentUserData<WorkspaceShellSubscription>,
+      public content::WebContentsObserver {
+ public:
+  void Read(const base::DictValue& args, SettingsReply reply) {
+    const auto* cursor = args.FindString("cursor");
+    const std::string requested = cursor ? *cursor : std::string();
+    if (args.size() != (cursor ? 1u : 0u) ||
+        !IsWorkspaceShellCursor(requested) || reply_) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    if (requested != last_cursor_) {
+      Retire();
+      std::move(reply).Run(WorkspaceAuthorityChanged());
+      return;
+    }
+    auto* frame = document_.AsRenderFrameHostIfValid();
+    auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+    auto* contents = web_contents();
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!window || !tab || !tab->IsActivated() ||
+        contents->GetVisibility() != content::Visibility::VISIBLE ||
+        magican::NoAiTab(contents)) {
+      Retire();
+      std::move(reply).Run(WorkspaceAuthorityChanged());
+      return;
+    }
+    if (session_ && !Current()) {
+      Retire();
+      std::move(reply).Run(WorkspaceAuthorityChanged());
+      return;
+    }
+    const bool first_frame = !socket_;
+    if (first_frame) {
+      auto session = startup::WorkspaceSessionForWindow(*window);
+      const auto key = WorkspaceDocumentKey(*frame);
+      if (!session || !key ||
+          WorkspaceShellSockets().size() >= kMaxPendingOperations ||
+          !WorkspaceShellSockets().insert(*key).second) {
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+        return;
+      }
+      socket_key_ = *key;
+      socket_reserved_ = true;
+      owner_ = window->GetWeakPtr();
+      session_ = std::move(session);
+      socket_ = session_->OpenShellSocket(requested);
+      if (!socket_) {
+        Retire();
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+        return;
+      }
+      deactivation_ = tab->RegisterWillDeactivate(
+          base::BindRepeating([](WorkspaceShellSubscription* self,
+                                 tabs::TabInterface*) { self->Retire(); },
+                              base::Unretained(this)));
+      detachment_ = tab->RegisterWillDetach(base::BindRepeating(
+          [](WorkspaceShellSubscription* self, tabs::TabInterface*,
+             tabs::TabInterface::DetachReason) { self->Retire(); },
+          base::Unretained(this)));
+    }
+    std::string ack;
+    if (!first_frame) {
+      auto json = base::WriteJson(base::DictValue().Set("cursor", requested));
+      if (!json) {
+        Retire();
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+        return;
+      }
+      ack = std::move(*json);
+    }
+    reply_ = std::move(reply);
+    socket_->Read(std::move(ack),
+                  base::BindOnce(&WorkspaceShellSubscription::OnMessage,
+                                 weak_factory_.GetWeakPtr()));
+  }
+
+  void Retire() {
+    last_cursor_.clear();
+    CloseSocket();
+    if (reply_) {
+      std::move(reply_).Run(WorkspaceAuthorityChanged());
+    }
+  }
+
+ private:
+  friend class content::DocumentUserData<WorkspaceShellSubscription>;
+  explicit WorkspaceShellSubscription(content::RenderFrameHost* frame)
+      : DocumentUserData(frame),
+        WebContentsObserver(content::WebContents::FromRenderFrameHost(frame)),
+        document_(frame->GetWeakDocumentPtr()),
+        no_ai_(magican::ObserveNoAiTabChanges(base::BindRepeating(
+            [](WorkspaceShellSubscription* self,
+               base::WeakPtr<content::WebContents> contents) {
+              if (contents && contents.get() == self->web_contents() &&
+                  magican::NoAiTab(contents.get())) {
+                self->Retire();
+              }
+            },
+            base::Unretained(this)))) {}
+
+  ~WorkspaceShellSubscription() override { Retire(); }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      Retire();
+    }
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() && !navigation->IsSameDocument()) {
+      Retire();
+    }
+  }
+
+  bool Current() const {
+    auto* frame = document_.AsRenderFrameHostIfValid();
+    auto* window = frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
+    auto* contents = web_contents();
+    auto* tab =
+        contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    return window && window == owner_.get() && session_ &&
+           session_->current() && WorkspaceDocumentKey(*frame) == socket_key_ &&
+           startup::WorkspaceSessionForWindow(*window) == session_ && tab &&
+           tab->IsActivated() &&
+           contents->GetVisibility() == content::Visibility::VISIBLE &&
+           !magican::NoAiTab(contents);
+  }
+
+  void OnMessage(std::optional<std::string> text) {
+    if (!Current()) {
+      Retire();
+      return;
+    }
+    auto message =
+        text ? ParseWorkspaceShellReply(*text, *session_) : std::nullopt;
+    if (!message) {
+      // Only a reconnect in the same live document may resume last_cursor_.
+      // Keeping the window/session proof prevents a different child from
+      // borrowing it after a connection failure.
+      CloseTransport();
+      std::move(reply_).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    last_cursor_ = *message->FindString("cursor");
+    message->Set("ok", true);
+    std::move(reply_).Run(std::move(*message));
+  }
+
+  void CloseTransport() {
+    weak_factory_.InvalidateWeakPtrs();
+    socket_.reset();
+    if (std::exchange(socket_reserved_, false)) {
+      WorkspaceShellSockets().erase(*socket_key_);
+    }
+  }
+
+  void CloseSocket() {
+    CloseTransport();
+    socket_key_.reset();
+    owner_.reset();
+    session_.reset();
+    deactivation_ = {};
+    detachment_ = {};
+  }
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+  const content::WeakDocumentPtr document_;
+  const base::CallbackListSubscription no_ai_;
+  base::CallbackListSubscription deactivation_;
+  base::CallbackListSubscription detachment_;
+  base::WeakPtr<BrowserWindowInterface> owner_;
+  scoped_refptr<startup::WorkspaceWindowSession> session_;
+  std::optional<base::UnguessableToken> socket_key_;
+  bool socket_reserved_ = false;
+  std::unique_ptr<startup::WorkspaceShellSocket> socket_;
+  std::string last_cursor_;
+  SettingsReply reply_;
+  base::WeakPtrFactory<WorkspaceShellSubscription> weak_factory_{this};
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(WorkspaceShellSubscription);
+
 void ReadWorkspaceShellUpdates(content::RenderFrameHost& frame,
                                const base::DictValue& args,
                                SettingsReply reply) {
-  const auto* cursor = args.FindString("cursor");
-  auto* window = ReadyPackagedWorkspaceWindow(frame);
-  auto session = window ? startup::WorkspaceSessionForWindow(*window) : nullptr;
-  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
-  auto* poll = WorkspaceShellPollState::GetOrCreateForCurrentDocument(&frame);
-  const auto workspace_key = WorkspaceDocumentKey(frame);
-  auto* tab =
-      contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
-  if (args.size() != (cursor ? 1u : 0u) ||
-      (cursor && !IsWorkspaceShellCursor(*cursor)) || !poll ||
-      poll->in_flight || !workspace_key || !window || !session || !contents ||
-      !tab || !tab->IsActivated() ||
-      contents->GetVisibility() != content::Visibility::VISIBLE ||
-      magican::NoAiTab(contents) || Pending().normal >= kMaxPendingOperations) {
-    std::move(reply).Run(WorkspaceRequestUnavailable());
-    return;
-  }
-  if (!WorkspaceShellPollsInFlight().insert(*workspace_key).second) {
-    std::move(reply).Run(WorkspaceRequestUnavailable());
-    return;
-  }
-  std::string path = "/api/magician/v2/workspace-window/shell-updates";
-  if (cursor && !cursor->empty()) {
-    path +=
-        base::StrCat({"?cursor=", net::EscapeQueryParamValue(*cursor, false)});
-  }
-  poll->in_flight = true;
-  ++Pending().normal;
-  auto replies = base::SplitOnceCallback(std::move(reply));
-  if (!base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE,
-          {base::MayBlock(), base::WithBaseSyncPrimitives(),
-           base::TaskPriority::USER_VISIBLE},
-          base::BindOnce(
-              [](scoped_refptr<startup::WorkspaceWindowSession> session,
-                 std::string path) {
-                if (!session->current()) {
-                  return std::optional<credential::InboundHttp>();
-                }
-                return session->Request("GET", path, {});
-              },
-              session, std::move(path)),
-          base::BindOnce(
-              [](content::WeakDocumentPtr document,
-                 base::WeakPtr<BrowserWindowInterface> owner,
-                 scoped_refptr<startup::WorkspaceWindowSession> session,
-                 base::UnguessableToken workspace_key, SettingsReply reply,
-                 std::optional<credential::InboundHttp> response) {
-                WorkspaceShellPollsInFlight().erase(workspace_key);
-                auto* frame = document.AsRenderFrameHostIfValid();
-                auto* window =
-                    frame ? ReadyPackagedWorkspaceWindow(*frame) : nullptr;
-                auto* poll =
-                    frame
-                        ? WorkspaceShellPollState::GetForCurrentDocument(frame)
-                        : nullptr;
-                auto* contents =
-                    frame ? content::WebContents::FromRenderFrameHost(frame)
-                          : nullptr;
-                if (poll) {
-                  poll->in_flight = false;
-                }
-                if (!frame || !window || window != owner.get() || !poll ||
-                    !session->current() ||
-                    startup::WorkspaceSessionForWindow(*window) != session ||
-                    !contents ||
-                    contents->GetVisibility() != content::Visibility::VISIBLE ||
-                    magican::NoAiTab(contents)) {
-                  Finish(false, std::move(reply), WorkspaceAuthorityChanged());
-                  return;
-                }
-                auto result =
-                    response ? ParseWorkspaceShellReply(*response, *session)
-                             : std::nullopt;
-                if (!result) {
-                  Finish(false, std::move(reply),
-                         WorkspaceRequestUnavailable());
-                  return;
-                }
-                result->Set("ok", true);
-                Finish(false, std::move(reply), std::move(*result));
-              },
-              frame.GetWeakDocumentPtr(), window->GetWeakPtr(), session,
-              *workspace_key, std::move(replies.first)))) {
-    WorkspaceShellPollsInFlight().erase(*workspace_key);
-    poll->in_flight = false;
-    Finish(false, std::move(replies.second), WorkspaceRequestUnavailable());
-  }
+  auto* subscription =
+      WorkspaceShellSubscription::GetOrCreateForCurrentDocument(&frame);
+  subscription->Read(args, std::move(reply));
 }
 
 // Only the packaged Settings document may edit its own workspace metadata.
@@ -5592,6 +5679,14 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
                          SettingsReply reply) {
   if (command == "workspaceShellUpdates") {
     ReadWorkspaceShellUpdates(frame, args, std::move(reply));
+    return;
+  }
+  if (command == "workspaceShellClose" && args.empty()) {
+    if (auto* subscription =
+            WorkspaceShellSubscription::GetForCurrentDocument(&frame)) {
+      subscription->Retire();
+    }
+    std::move(reply).Run(base::DictValue().Set("ok", true));
     return;
   }
   auto* window = ReadyPackagedWorkspaceWindow(frame);

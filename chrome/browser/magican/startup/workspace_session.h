@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,8 +16,8 @@
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
-#include "base/memory/ref_counted.h"
 #include "base/functional/function_ref.h"
+#include "base/memory/ref_counted.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "base/unguessable_token.h"
@@ -36,6 +37,8 @@ class EmProfileService;
 }
 
 namespace magican::startup {
+
+class WorkspaceShellSocket;
 
 struct WorkspaceRow {
   std::string id;
@@ -332,6 +335,9 @@ class WorkspaceWindowSession
   std::optional<credential::InboundHttp> Request(std::string_view method,
                                                  std::string_view path,
                                                  std::string body) const;
+
+  std::unique_ptr<WorkspaceShellSocket> OpenShellSocket(
+      std::string_view cursor) const;
 
   std::optional<credential::InboundHttp> RequestTapeBranch(
       uint64_t route_revision,
