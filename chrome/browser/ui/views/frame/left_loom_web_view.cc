@@ -465,7 +465,7 @@ class LeftLoomWebView : public views::WebView,
         path.find('\\') != std::string::npos) {
       return;
     }
-    const GURL url = chrome::GetMagicanUiOrigin().Resolve(path);
+    GURL url = chrome::GetMagicanUiOrigin().Resolve(path);
     if (!url.is_valid() || url.has_username() || url.has_password() ||
         !chrome::IsPackagedMagicanUiUrl(url) || IsLoomDocument(url)) {
       return;
@@ -482,6 +482,12 @@ class LeftLoomWebView : public views::WebView,
 #if BUILDFLAG(IS_MAC)
     isolate = isolate || (!url.has_ref() && url.query() == "open=scripted");
 #else
+    if (installed_app && url.query() == "open=scripted") {
+      // The packaged app page renders the Mac handoff for this exact route.
+      GURL::Replacements handoff;
+      handoff.SetQueryStr("open=page");
+      url = url.ReplaceComponents(handoff);
+    }
     if (installed_app && isolate &&
         !startup::LinuxWorkspaceWindowSession::CurrentKey(*browser_)) {
       if (url.query() == "open=isolated") {

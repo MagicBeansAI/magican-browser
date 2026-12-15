@@ -376,12 +376,22 @@ std::optional<GURL> WorkspaceReadUrl(std::string_view path) {
   }
   const GURL engine(chrome::kMagicianEngineOrigin);
   const GURL target = engine.Resolve(path);
+  constexpr std::string_view kInstallation =
+      "/api/magician/v2/apps/installations/";
+  const std::string_view target_path = target.path();
+  const auto app_path = target_path.starts_with(kInstallation)
+                            ? target_path.substr(kInstallation.size())
+                            : std::string_view();
+  const auto app_segment = app_path.find('/');
+  const bool scripted =
+      app_segment != std::string_view::npos &&
+      app_path.substr(app_segment).starts_with("/custom-surface-v1/");
   if (!url::Origin::Create(engine).IsSameOriginWith(target) ||
       target.has_username() || target.has_password() || target.has_ref() ||
       target.PathForRequestPiece() != path ||
       !target.path().starts_with(kPrefix) ||
       target.path().find_first_of("%\\") != std::string_view::npos ||
-      target.path().find("//") != std::string_view::npos ||
+      target.path().find("//") != std::string_view::npos || scripted ||
       target.path().starts_with("/api/magician/v2/resource-authority/") ||
       (target.path().starts_with("/api/magician/v2/auth/") &&
        target.path() != "/api/magician/v2/auth/session")) {
