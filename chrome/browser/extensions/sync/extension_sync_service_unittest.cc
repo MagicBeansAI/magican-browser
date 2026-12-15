@@ -42,7 +42,9 @@
 #include "chrome/common/extensions/sync_helper.h"
 #include "chrome/test/base/testing_profile.h"
 #include "components/crx_file/id_util.h"
+#include "components/prefs/pref_service.h"
 #include "components/signin/public/base/signin_pref_names.h"
+#include "components/sync/base/pref_names.h"
 #include "components/signin/public/identity_manager/identity_test_environment.h"
 #include "components/sync/base/features.h"
 #include "components/sync/base/user_selectable_type.h"
@@ -1301,23 +1303,17 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncLeavesLocalExtensionUnchanged) {
   EXPECT_TRUE(changes->changes().empty());
 }
 
-TEST_F(ExtensionSyncServiceTest, MagicanListSyncPublishesOnlyNewStoreItems) {
+TEST_F(ExtensionSyncServiceTest, MagicanListSyncSeedsExistingStoreItemsAndRemovesUninstalls) {
   InitializeEmptyExtensionService();
   service()->Init();
   auto* sync_service = extension_sync_service();
   sync_service->EnableMagicanListOnlySync();
-  auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
-  auto* changes = processor.get();
-  sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {},
-                                        std::move(processor));
-
   const auto sideloaded =
       extensions::ExtensionBuilder("sideloaded")
           .SetManifestKey("update_url", extension_urls::kChromeWebstoreUpdateURL)
           .SetLocation(ManifestLocation::kInternal)
           .Build();
   registrar()->OnExtensionInstalled(sideloaded.get(), syncer::StringOrdinal());
-  EXPECT_TRUE(changes->changes().empty());
 
   const auto store_extension =
       extensions::ExtensionBuilder("store extension")
@@ -1327,6 +1323,11 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncPublishesOnlyNewStoreItems) {
           .AddFlags(Extension::FROM_WEBSTORE)
           .Build();
   registrar()->OnExtensionInstalled(store_extension.get(), syncer::StringOrdinal());
+  profile()->GetPrefs()->SetBoolean(syncer::prefs::kMagicanSyncExtensions, true);
+  auto processor = std::make_unique<syncer::FakeSyncChangeProcessor>();
+  auto* changes = processor.get();
+  EXPECT_FALSE(sync_service->MergeDataAndStartSyncing(syncer::EXTENSIONS, {},
+                                                      std::move(processor)));
   ASSERT_EQ(1u, changes->changes().size());
   const auto& change = changes->changes().front();
   EXPECT_EQ(SyncChange::ACTION_ADD, change.change_type());
@@ -1344,6 +1345,9 @@ TEST_F(ExtensionSyncServiceTest, MagicanListSyncPublishesOnlyNewStoreItems) {
   registrar()->DisableExtension(
       store_extension->id(), {extensions::disable_reason::DISABLE_USER_ACTION});
   EXPECT_EQ(1u, changes->changes().size());
+  UninstallExtension(store_extension->id());
+  ASSERT_EQ(2u, changes->changes().size());
+  EXPECT_EQ(SyncChange::ACTION_DELETE, changes->changes().back().change_type());
 }
 
 TEST_F(ExtensionSyncServiceTest, ProcessSyncDataSettings) {

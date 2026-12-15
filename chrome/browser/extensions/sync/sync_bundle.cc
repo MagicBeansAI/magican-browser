@@ -71,6 +71,37 @@ void SyncBundle::PushSyncAddOrUpdate(const ExtensionId& extension_id,
   pending_sync_data_.erase(extension_id);
 }
 
+std::optional<syncer::ModelError> SyncBundle::ReconcileMagicanCatalog(
+    const std::map<ExtensionId, syncer::SyncData>& added,
+    const std::map<ExtensionId, syncer::SyncData>& removed) {
+  syncer::SyncChangeList changes;
+  for (const auto& [id, data] : added) {
+    if (!HasSyncedExtension(id)) {
+      changes.push_back(CreateSyncChange(id, data));
+    }
+  }
+  for (const auto& [id, data] : removed) {
+    if (HasSyncedExtension(id)) {
+      changes.emplace_back(FROM_HERE, syncer::SyncChange::ACTION_DELETE, data);
+    }
+  }
+  if (changes.empty()) {
+    return std::nullopt;
+  }
+  if (auto error = sync_processor_->ProcessSyncChanges(FROM_HERE, changes)) {
+    return error;
+  }
+  for (const auto& [id, data] : added) {
+    if (!HasSyncedExtension(id)) {
+      AddSyncedExtension(data);
+    }
+  }
+  for (const auto& entry : removed) {
+    RemoveSyncedExtension(entry.first);
+  }
+  return std::nullopt;
+}
+
 void SyncBundle::ApplySyncData(const ExtensionSyncData& extension_sync_data) {
   if (extension_sync_data.uninstalled()) {
     RemoveSyncedExtension(extension_sync_data.id());

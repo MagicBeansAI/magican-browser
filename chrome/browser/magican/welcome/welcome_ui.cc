@@ -50,6 +50,7 @@
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_first_drop.h"
 #include "chrome/browser/magican/welcome/welcome_plan_bridge.h"
+#include "chrome/browser/magican/welcome/welcome_policy.h"
 #include "chrome/browser/magican/welcome/welcome_resources.h"
 #include "chrome/browser/magican/welcome/welcome_speech_mac.h"
 #include "chrome/browser/magican/welcome/welcome_tab_offers.h"
@@ -942,6 +943,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         base::BindRepeating(&WelcomeMessageHandler::BrandUpdateDone,
                             base::Unretained(this)));
     web_ui()->RegisterMessageCallback(
+        "magicanBrandLaunchRevealClaim",
+        base::BindRepeating(&WelcomeMessageHandler::BrandLaunchRevealClaim,
+                            base::Unretained(this)));
+    web_ui()->RegisterMessageCallback(
         "magicanWelcomeInvoke",
         base::BindRepeating(&WelcomeMessageHandler::Invoke,
                             base::Unretained(this)));
@@ -964,6 +969,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!args.empty() || !contents || !frame ||
         frame != contents->GetPrimaryMainFrame() || !frame->IsActive()) return;
     CompleteBrandUpdateWindow(*contents);
+  }
+
+  void BrandLaunchRevealClaim(const base::Value::List& args) {
+    if (args.size() != 1 || !IsShortString(&args[0])) return;
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = web_ui()->GetRenderFrameHost();
+    if (!contents || !frame || frame != contents->GetPrimaryMainFrame() ||
+        !frame->IsActive() || !IsPackagedWelcomeWindow(*contents) ||
+        !IsRegularProfile(contents->GetBrowserContext())) {
+      return;
+    }
+    AllowJavascript();
+    ResolveJavascriptCallback(args[0], base::Value(ClaimBrandLaunchReveal()));
   }
 
   // The plan key that owns the click consumed for this credits sign-in.
@@ -2373,6 +2391,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
@@ -2760,6 +2782,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped->pending.Clone());
     }
     if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
       prefs.SetString(sync::kSyncProfileIdPref, scoped->sync_id);
       prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
       prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);

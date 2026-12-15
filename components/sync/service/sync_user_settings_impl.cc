@@ -414,6 +414,12 @@ DataTypeSet SyncUserSettingsImpl::GetPreferredDataTypes() const {
       // selectable group also includes dictionary and search engine data.
       allowed.Remove(DICTIONARY);
       allowed.Remove(SEARCH_ENGINES);
+      if (!prefs_->IsMagicanExtensionsEnabled() || IsPassphraseRequired() ||
+          !GetAllEncryptedDataTypes().Has(EXTENSIONS)) {
+        allowed.Remove(EXTENSIONS);
+      }
+      // The opt-in is a catalog. Never include extension-owned settings.
+      allowed.Remove(EXTENSION_SETTINGS);
       // Magican credentials are a separate, default-off opt-in (PR35;
       // design profile.html §5). The kPasswords selectable group would also
       // pull in passkeys and password sharing invitations, so the Magican
