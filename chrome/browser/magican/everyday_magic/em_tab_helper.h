@@ -159,7 +159,11 @@ class EmTabHelper : public content::WebContentsObserver,
   void SendAmbient(MomentKind kind,
                    int dwell_ms,
                    uint64_t flight,
-                   int video_position_ms = 0);
+                   const content::MediaPlayerId* ended_player = nullptr,
+                   base::TimeDelta ended_at = {});
+  void FinishVideoCaption(uint64_t epoch, std::string text);
+  void CancelVideoCaption();
+  void FinishAmbientSend(MomentDraft draft, uint64_t flight);
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -192,6 +196,15 @@ class EmTabHelper : public content::WebContentsObserver,
                int32_t view_h,
                bool article,
                bool user_operation) override;
+
+  struct PendingVideoCaption {
+    uint64_t flight;
+    content::WeakDocumentPtr document;
+    MomentDraft draft;
+  };
+  std::optional<PendingVideoCaption> pending_video_caption_;
+  base::OneShotTimer video_caption_deadline_;
+  uint64_t video_caption_epoch_ = 0;
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;

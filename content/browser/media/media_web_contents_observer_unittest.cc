@@ -6,6 +6,8 @@
 
 #include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
 #include "base/run_loop.h"
 #include "base/time/time.h"
@@ -45,6 +47,11 @@ class TestMediaPlayer final : public media::mojom::MediaPlayer {
   void SetAudioSinkId(const std::string& sink_id) override {}
   void SuspendForFrameClosed() override {}
   void RequestMediaRemoting() override {}
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override {
+    std::move(callback).Run(std::string());
+  }
   void RequestVisibility(
       RequestVisibilityCallback request_visibility_callback) override {}
   void RecordAutoPictureInPictureInfo(

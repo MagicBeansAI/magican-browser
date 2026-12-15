@@ -610,6 +610,31 @@ TEST(EmMomentTest, TerminalVideoPositionIsRequiredAndKindSpecific) {
   EXPECT_FALSE(BuildMomentJson(video));
 }
 
+TEST(EmMomentTest, VideoCaptionIsOptionalGenericContent) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  video.video_position_ms = 12000;
+  video.url = "https://example.org/watch";
+  video.excerpt = "Welcome to the planetarium.";
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("excerpt"), video.excerpt);
+  EXPECT_EQ(body.FindInt("video_position_ms"), 12000);
+  EXPECT_FALSE(body.Find("video_captions"));
+
+  video.excerpt = Repeat('x', kMaxVisibleExcerptBytes + 1);
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "bad\ncaption";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "Public captions";
+  video.url = "https://example.org/watch?private=42";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.url = "http://example.org/watch";
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
 TEST(EmMomentTest, ClassifyAndQueue) {
   EXPECT_EQ(ClassifyIngress(net::OK, 202), IngressDisposition::kAccept);
   EXPECT_EQ(ClassifyIngress(net::ERR_FAILED, 0), IngressDisposition::kRetry);

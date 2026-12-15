@@ -512,6 +512,10 @@ class CONTENT_EXPORT WebContentsImpl
   void WasHidden() override;
   void WasOccluded() override;
   Visibility GetVisibility() override;
+  void ReadPublicVideoCaptions(
+      const MediaPlayerId& player,
+      base::TimeDelta ended_at,
+      base::OnceCallback<void(std::string)> reply) override;
   bool NeedToFireBeforeUnloadOrUnloadEvents() override;
   bool NeedToFireBeforeUnload() override;
   void DispatchBeforeUnload(bool auto_cancel) override;

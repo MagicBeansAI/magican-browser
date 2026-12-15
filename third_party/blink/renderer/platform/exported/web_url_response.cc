@@ -151,6 +151,9 @@ WebURLResponse WebURLResponse::Create(
   response.SetConnectionReused(head.load_timing.socket_reused);
   response.SetWasFetchedViaSPDY(head.was_fetched_via_spdy);
   response.SetWasFetchedViaServiceWorker(head.was_fetched_via_service_worker);
+  response.resource_response_->SetAnonymousPublicCaptionResponse(
+      head.anonymous_public_caption_response &&
+      !head.was_fetched_via_service_worker);
   response.SetFromSyntheticResponse(head.from_synthetic_response);
   response.SetInterceptedByPlugin(head.intercepted_by_plugin);
   response.SetDidUseSharedDictionary(head.did_use_shared_dictionary);

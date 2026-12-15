@@ -56,6 +56,7 @@ class TextTrackLoader final : public GarbageCollected<TextTrackLoader>,
 
   enum State { kLoading, kFinished, kFailed };
   State LoadState() { return state_; }
+  bool IsAnonymousPublicTrack() const { return anonymous_public_track_; }
 
   void GetNewCues(HeapVector<Member<TextTrackCue>>& output_cues);
   void GetNewStyleSheets(HeapVector<Member<CSSStyleSheet>>& output_sheets);
@@ -85,6 +86,7 @@ class TextTrackLoader final : public GarbageCollected<TextTrackLoader>,
   HeapTaskRunnerTimer<TextTrackLoader> cue_load_timer_;
   State state_;
   bool new_cues_available_;
+  bool anonymous_public_track_ = false;
 };
 
 }  // namespace blink

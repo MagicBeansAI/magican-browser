@@ -73,6 +73,11 @@ interface MediaPlayer {
 
   // Request the media player to save the current video frame.
   RequestSaveVideoFrame();
+
+  // Returns a bounded sample from a verified WebVTT track that was attached
+  // when this exact player started and is unchanged at this end position.
+  ReadPublicVideoCaptions(mojo_base.mojom.TimeDelta ended_at)
+      => (string text);
 };
 
 // Implemented by the MediaWebContentsObserver. The remote lives in the renderer

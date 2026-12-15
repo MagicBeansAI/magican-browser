@@ -31,8 +31,10 @@
 #include "base/numerics/safe_conversions.h"
 #include "base/sequence_checker.h"
 #include "base/strings/strcat.h"
-#include "base/strings/string_view_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
+#include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -143,6 +145,46 @@
 namespace network {
 
 namespace {
+
+bool IsSharedPublicCaptionResponse(const net::HttpResponseHeaders& headers) {
+  if (headers.response_code() != 200 || headers.HasHeader("set-cookie") ||
+      headers.HasHeader("www-authenticate")) {
+    return false;
+  }
+  const auto vary = headers.GetNormalizedHeader("vary");
+  if (vary && !base::EqualsCaseInsensitiveASCII(*vary, "accept-encoding")) {
+    return false;
+  }
+  const auto control = headers.GetNormalizedHeader("cache-control");
+  if (!control) {
+    return false;
+  }
+  bool is_public = false;
+  std::optional<int> max_age;
+  std::optional<int> shared_max_age;
+  for (std::string_view field : base::SplitStringPiece(
+           *control, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
+    const size_t equals = field.find('=');
+    const auto name = base::ToLowerASCII(
+        base::TrimWhitespaceASCII(field.substr(0, equals), base::TRIM_ALL));
+    if (name == "private" || name == "no-store" || name == "no-cache") {
+      return false;
+    }
+    if (name == "public" && equals == std::string_view::npos) {
+      is_public = true;
+    }
+    if (name == "s-maxage" || name == "max-age") {
+      auto& age = name == "s-maxage" ? shared_max_age : max_age;
+      int value = 0;
+      if (age || equals == std::string_view::npos ||
+          !base::StringToInt(field.substr(equals + 1), &value) || value < 0) {
+        return false;
+      }
+      age = value;
+    }
+  }
+  return is_public && shared_max_age.value_or(max_age.value_or(0)) > 0;
+}
 
 BASE_FEATURE(kDelayedCookieNotification, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1048,15 +1090,28 @@ mojom::URLResponseHeadPtr URLLoader::BuildResponseHead() const {
       devtools_request_id().value_or(""));
   response->pvt_token_removed_due_to_cookies =
       pvt_token_removed_due_to_cookies_;
-  response->anonymous_direct_document_response =
-      saw_document_wire_headers_ && !saw_non_anonymous_wire_headers_ &&
-      url_request_->method() == "GET" && url_request_->url().SchemeIs("https") &&
+  const bool anonymous_direct_response =
+      saw_candidate_wire_headers_ && !saw_non_anonymous_wire_headers_ &&
+      url_request_->method() == "GET" &&
+      url_request_->url().SchemeIs("https") &&
       url_request_->url_chain().size() == 1 && response->network_accessed &&
       response->proxy_chain.IsValid() && response->proxy_chain.is_direct() &&
       !response->was_fetched_via_cache && !response->is_validated &&
       !response->auth_challenge_info && url_request_->ssl_info().is_valid() &&
       !net::IsCertStatusError(url_request_->ssl_info().cert_status) &&
       !url_request_->ssl_info().client_cert_sent;
+  response->anonymous_direct_document_response =
+      anonymous_direct_response &&
+      request_mode_ == mojom::RequestMode::kNavigate &&
+      request_destination_ == mojom::RequestDestination::kDocument;
+  const auto* headers = response->headers.get();
+  response->anonymous_public_caption_response =
+      anonymous_direct_response &&
+      request_destination_ == mojom::RequestDestination::kTrack &&
+      response->response_address_space == mojom::IPAddressSpace::kPublic &&
+      response->remote_endpoint.address().IsPubliclyRoutable() &&
+      response->mime_type == "text/vtt" && headers &&
+      IsSharedPublicCaptionResponse(*headers);
   if (response->load_timing_internal_info) {
     response->load_timing_internal_info->accept_ch_frame_received =
         accept_ch_frame_received_;
@@ -2265,9 +2320,10 @@ void URLLoader::MaybeNotifyEarlyResponseToDevtools(
 
 void URLLoader::SetRawRequestHeadersAndNotify(
     net::HttpRawRequestHeaders headers) {
-  if (request_mode_ == mojom::RequestMode::kNavigate &&
-      request_destination_ == mojom::RequestDestination::kDocument) {
-    saw_document_wire_headers_ |= !headers.headers().empty();
+  if ((request_mode_ == mojom::RequestMode::kNavigate &&
+       request_destination_ == mojom::RequestDestination::kDocument) ||
+      request_destination_ == mojom::RequestDestination::kTrack) {
+    saw_candidate_wire_headers_ |= !headers.headers().empty();
     // Unknown headers may carry authentication or personalized content
     // selectors. Only the ordinary anonymous navigation headers are admitted.
     constexpr std::string_view kAnonymousHeaders[] = {
@@ -2279,8 +2335,14 @@ void URLLoader::SetRawRequestHeadersAndNotify(
         "user-agent",
     };
     for (const auto& header : headers.headers()) {
-      if (!std::ranges::contains(kAnonymousHeaders,
-                                 base::ToLowerASCII(header.first))) {
+      const std::string name = base::ToLowerASCII(header.first);
+      if (request_destination_ == mojom::RequestDestination::kTrack &&
+          name == "referer" &&
+          header.second ==
+              url::Origin::Create(url_request_->url()).GetURL().spec()) {
+        continue;
+      }
+      if (!std::ranges::contains(kAnonymousHeaders, name)) {
         saw_non_anonymous_wire_headers_ = true;
         break;
       }

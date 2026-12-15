@@ -32,6 +32,9 @@ enum class MomentKind {
 
 bool IsSelectionMoment(MomentKind kind);
 bool IsCorrespondenceOpenMoment(MomentKind kind);
+inline constexpr size_t kMaxVisibleExcerptBytes = 4000;
+bool IsValidVisibleExcerpt(std::string_view text);
+
 inline constexpr int kMaxVideoPositionMs = 24 * 60 * 60 * 1000;
 
 enum class Loudness { kQuiet, kGraded, kBold };
@@ -46,6 +49,7 @@ struct MomentDraft {
   std::string url;
   std::string title;
   std::string selection;
+  std::string excerpt;
   int dwell_ms = 0;
   int video_position_ms = 0;
   Loudness loudness = Loudness::kGraded;

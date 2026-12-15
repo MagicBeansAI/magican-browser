@@ -686,6 +686,14 @@ class CORE_EXPORT HTMLMediaElement
       const media::PictureInPictureEventsInfo::AutoPipInfo&
           auto_picture_in_picture_info) override;
   void RequestSaveVideoFrame() override;
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override;
+
+  WeakMember<HTMLTrackElement> public_caption_track_;
+  KURL public_caption_media_source_;
+  uint64_t public_caption_generation_ = 0;
+  base::TimeDelta public_caption_ended_at_;
 
   void LoadTimerFired(TimerBase*);
   void ProgressEventTimerFired();

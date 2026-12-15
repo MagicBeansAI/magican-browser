@@ -67,6 +67,7 @@ std::string DocumentKey(const content::RenderFrameHost* frame) {
 // different event.
 constexpr base::TimeDelta kActionCredit = base::Milliseconds(1500);
 constexpr base::TimeDelta kSelectionSettle = base::Milliseconds(450);
+constexpr base::TimeDelta kVideoCaptionDeadline = base::Milliseconds(150);
 
 // Process attribution is not user intent. DevTools forwards input as
 // kBrowser and sets kFromDebugger. Magican synthesis, cursor-relative
@@ -537,8 +538,7 @@ void EmTabHelper::VideoPlaybackEnded(const content::MediaPlayerId& id,
     return;
   }
   video_ended_sent_ = true;
-  SendAmbient(MomentKind::kVideoEnded, 0, flight,
-              static_cast<int>(ended_at.InMilliseconds()));
+  SendAmbient(MomentKind::kVideoEnded, 0, flight, &id, ended_at);
 }
 
 void EmTabHelper::Arm() {
@@ -566,6 +566,7 @@ void EmTabHelper::Arm() {
 }
 
 void EmTabHelper::OnAgentDisconnected() {
+  CancelVideoCaption();
   const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
@@ -580,6 +581,7 @@ void EmTabHelper::Disarm() {
   // Capture off, a hide, or leaving the pane lands here. The gap until the
   // next admitted tick does not count.
   dwell_clock_.Break();
+  CancelVideoCaption();
   const bool was_listening = std::exchange(armed_, false);
   CloseSelectCredit();
   CloseScrollCredit();
@@ -1045,6 +1047,7 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
           ? base::HexEncodeLower(crypto::hash::Sha256(draft.selection))
           : std::string();
   Wipe(&draft.selection);
+  Wipe(&draft.excerpt);
   Wipe(&draft.title);
   Wipe(&draft.url);
   if (!json || !service_) {
@@ -1066,7 +1069,8 @@ bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
 void EmTabHelper::SendAmbient(MomentKind kind,
                               int dwell_ms,
                               uint64_t flight,
-                              int video_position_ms) {
+                              const content::MediaPlayerId* ended_player,
+                              base::TimeDelta ended_at) {
   // A refused send releases the flight without rearming the detector.
   if (!service_ || !service_->AmbientFlightOpen(flight)) {
     return;
@@ -1089,7 +1093,85 @@ void EmTabHelper::SendAmbient(MomentKind kind,
   draft.url = std::move(*url);
   draft.title = PageTitle();
   draft.dwell_ms = dwell_ms;
-  draft.video_position_ms = video_position_ms;
+  draft.video_position_ms = static_cast<int>(ended_at.InMilliseconds());
+  auto* contents = web_contents();
+  const GURL& committed_url =
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL();
+  if (!ended_player || pending_video_caption_ ||
+      !committed_url.SchemeIs("https") || committed_url.has_query() ||
+      committed_url.has_username() || committed_url.has_password() ||
+      contents->IsLoading() || contents->GetController().GetPendingEntry()) {
+    FinishAmbientSend(std::move(draft), flight);
+    return;
+  }
+  const uint64_t epoch = ++video_caption_epoch_;
+  pending_video_caption_.emplace(flight, committed_document_, std::move(draft));
+  video_caption_deadline_.Start(
+      FROM_HERE, kVideoCaptionDeadline,
+      base::BindOnce(&EmTabHelper::FinishVideoCaption,
+                     weak_factory_.GetWeakPtr(), epoch, std::string()));
+  contents->ReadPublicVideoCaptions(
+      *ended_player, ended_at,
+      base::BindOnce(
+          [](base::WeakPtr<EmTabHelper> helper, uint64_t epoch,
+             std::string text) {
+            if (helper) {
+              helper->FinishVideoCaption(epoch, std::move(text));
+            } else {
+              Wipe(&text);
+            }
+          },
+          weak_factory_.GetWeakPtr(), epoch));
+}
+
+void EmTabHelper::FinishVideoCaption(uint64_t epoch, std::string text) {
+  if (!pending_video_caption_ || video_caption_epoch_ != epoch) {
+    Wipe(&text);
+    return;
+  }
+  video_caption_deadline_.Stop();
+  auto pending = std::exchange(pending_video_caption_, std::nullopt);
+  auto* contents = web_contents();
+  if (!service_ || !service_->AmbientFlightOpen(pending->flight) ||
+      !AcceptingReports() ||
+      pending->document.AsRenderFrameHostIfValid() !=
+          contents->GetPrimaryMainFrame() ||
+      pending->draft.generation != generation_ ||
+      contents->GetController().GetPendingEntry()) {
+    Wipe(&text);
+    if (service_) {
+      service_->ReleaseAmbient(pending->flight);
+    }
+    return;
+  }
+  // In-document URL changes must not attach the caption to an older route.
+  const std::optional<std::string> url = CurrentSanitized();
+  if (!url || *url != pending->draft.url ||
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL().has_query()) {
+    Wipe(&text);
+    service_->ReleaseAmbient(pending->flight);
+    return;
+  }
+  if (IsValidVisibleExcerpt(text)) {
+    pending->draft.excerpt = std::move(text);
+  } else {
+    Wipe(&text);
+  }
+  FinishAmbientSend(std::move(pending->draft), pending->flight);
+}
+
+void EmTabHelper::CancelVideoCaption() {
+  video_caption_deadline_.Stop();
+  if (!pending_video_caption_) {
+    return;
+  }
+  if (service_) {
+    service_->ReleaseAmbient(pending_video_caption_->flight);
+  }
+  pending_video_caption_.reset();
+}
+
+void EmTabHelper::FinishAmbientSend(MomentDraft draft, uint64_t flight) {
   if (!Send(std::move(draft), flight) && service_->AmbientFlightOpen(flight)) {
     service_->ReleaseAmbient(flight);
   }
