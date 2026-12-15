@@ -6,8 +6,14 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
+#include "base/apple/foundation_util.h"
+#include "base/base_paths.h"
 #include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/path_service.h"
+#include "base/strings/string_split.h"
 #include "base/version.h"
 #include "chrome/browser/magican/import/import_constants.h"
 #include "chrome/browser/magican/setup/setup_constants.h"
@@ -30,6 +36,14 @@ constexpr char kPreviousInstalledVersion[] =
     "magican.welcome.previous_installed_version";
 constexpr char kPreviousInstalledBuild[] =
     "magican.welcome.previous_installed_build";
+constexpr char kInstallerEventPreviousVersion[] =
+    "magican.welcome.installer_event_previous_version";
+constexpr char kInstallerEventPreviousBuild[] =
+    "magican.welcome.installer_event_previous_build";
+constexpr char kInstallerEventCurrentVersion[] =
+    "magican.welcome.installer_event_current_version";
+constexpr char kInstallerEventCurrentBuild[] =
+    "magican.welcome.installer_event_current_build";
 constexpr char kWelcomeDisplayState[] = "magican.welcome.display_state";
 constexpr char kNewDesktopLite[] = "magican.welcome.new_desktop_lite";
 constexpr char kWelcomeImportRelaunchPending[] =
@@ -39,6 +53,44 @@ enum class DisplayState { kUnscheduled = 0, kPending = 1, kShown = 2 };
 
 int Stored(DisplayState state) {
   return static_cast<int>(state);
+}
+
+struct InstallerEvent {
+  base::FilePath path;
+  std::string previous_version;
+  std::string previous_build;
+  std::string current_version;
+  std::string current_build;
+};
+
+std::optional<InstallerEvent> ReadInstallerEvent() {
+  base::FilePath executable;
+  if (!base::PathService::Get(base::FILE_EXE, &executable)) {
+    return std::nullopt;
+  }
+  const base::FilePath bundle = base::apple::GetAppBundlePath(executable);
+  if (bundle.empty()) {
+    return std::nullopt;
+  }
+  InstallerEvent event;
+  event.path = bundle.AddExtension(FILE_PATH_LITERAL("magican-install-event"));
+  std::string contents;
+  if (!base::ReadFileToStringWithMaxSize(event.path, &contents, 1024)) {
+    return std::nullopt;
+  }
+  const std::vector<std::string> fields = base::SplitString(
+      contents, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+  if (fields.size() != 4 || !base::Version(fields[0]).IsValid() ||
+      !base::Version(fields[1]).IsValid() ||
+      !base::Version(fields[2]).IsValid() ||
+      !base::Version(fields[3]).IsValid()) {
+    return std::nullopt;
+  }
+  event.previous_version = fields[0];
+  event.previous_build = fields[1];
+  event.current_version = fields[2];
+  event.current_build = fields[3];
+  return event;
 }
 
 }  // namespace
@@ -59,6 +111,10 @@ void RegisterWelcomeLocalStatePrefs(PrefRegistrySimple& registry) {
   registry.RegisterStringPref(kLastInstalledBuild, "");
   registry.RegisterStringPref(kPreviousInstalledVersion, "");
   registry.RegisterStringPref(kPreviousInstalledBuild, "");
+  registry.RegisterStringPref(kInstallerEventPreviousVersion, "");
+  registry.RegisterStringPref(kInstallerEventPreviousBuild, "");
+  registry.RegisterStringPref(kInstallerEventCurrentVersion, "");
+  registry.RegisterStringPref(kInstallerEventCurrentBuild, "");
 }
 
 void PrepareBrandUpdate(PrefService& prefs,
@@ -134,6 +190,33 @@ void PrepareBrandUpdate(PrefService& prefs,
     return;
   }
 
+  if (auto event = ReadInstallerEvent()) {
+    const base::Version event_current(event->current_version);
+    if (event_current == current) {
+      local_state.SetString(kInstallerEventPreviousVersion,
+                            event->previous_version);
+      local_state.SetString(kInstallerEventPreviousBuild,
+                            event->previous_build);
+      local_state.SetString(kInstallerEventCurrentVersion,
+                            event->current_version);
+      local_state.SetString(kInstallerEventCurrentBuild,
+                            event->current_build);
+      local_state.CommitPendingWrite();
+      base::DeleteFile(event->path);
+    }
+  }
+  const base::Version installer_previous(
+      local_state.GetString(kInstallerEventPreviousVersion));
+  const base::Version installer_current(
+      local_state.GetString(kInstallerEventCurrentVersion));
+  const bool installer_update =
+      installer_previous.IsValid() && installer_current.IsValid() &&
+      installer_current == current &&
+      installer_current.CompareTo(installer_previous) >= 0 &&
+      (installer_current.CompareTo(installer_previous) != 0 ||
+       local_state.GetString(kInstallerEventPreviousBuild) !=
+           local_state.GetString(kInstallerEventCurrentBuild));
+
   std::string previous_version = local_state.GetString(kLastInstalledVersion);
   std::string previous_build = local_state.GetString(kLastInstalledBuild);
   const base::Version last_installed(previous_version);
@@ -208,7 +291,7 @@ void PrepareBrandUpdate(PrefService& prefs,
       (prior_recorded.CompareTo(base::Version(current_local_version)) != 0 ||
        (!prior_build.empty() && !current_local_build.empty() &&
         prior_build != current_local_build));
-  if (retained_change) {
+  if (retained_change || installer_update) {
     prefs.SetString(kBrandPendingVersion, std::string(version));
     if (!build_id.empty()) {
       prefs.SetString(kBrandPendingBuild, std::string(build_id));
