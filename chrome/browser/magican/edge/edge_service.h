@@ -97,6 +97,8 @@ struct EdgeSyncPipeAccess {
   GURL engine_origin;
   // Filled by the browser owner when this access is shared across profiles.
   base::FilePath owner_profile_path;
+  // Scope of the enrollment credential carried by this exact pipe.
+  std::string workspace;
   std::string device_id;
   std::string bearer;
 };

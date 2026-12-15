@@ -517,6 +517,9 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   if (operation == "loadJoinWorkspaces") {
     return args.empty();
   }
+  if (operation == "pairJoinWorkspace") {
+    return args.size() == 1 && IsShortString(args.Find("workspaceId"), 64);
+  }
   if (operation == "bookmarkJoinSets") {
     const auto* sets = args.FindList("sets");
     return args.size() == 1 && sets && sets->size() <= 16 &&
@@ -1012,6 +1015,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     tab_offers_.Reset();
     permission_read_pending_ = false;
     join_workspaces_pending_ = false;
+    join_unpaired_workspaces_.clear();
+    join_roster_access_.reset();
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -1286,8 +1291,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (operation == "readJoinSyncBinding" ||
         operation == "confirmJoinSyncBinding" ||
         operation == "submitJoinCode" || operation == "loadJoinWorkspaces" ||
-        operation == "bookmarkJoinSets" || operation == "bookmarkJoinChoice" ||
-        operation == "finishJoin" || operation == "setUpNew") {
+        operation == "pairJoinWorkspace" || operation == "bookmarkJoinSets" ||
+        operation == "bookmarkJoinChoice" || operation == "finishJoin" ||
+        operation == "setUpNew") {
       HandleJoinHost(values[0], operation, values[2].GetDict(), *profile,
                      *frame, *contents);
       return;
@@ -1467,7 +1473,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   static bool SamePairedAccess(const edge::EdgeSyncPipeAccess& a,
                                const edge::EdgeSyncPipeAccess& b) {
     return a.lease && a.lease == b.lease && a.lease->IsLive() &&
-           a.device_id == b.device_id && a.bearer == b.bearer;
+           a.workspace == b.workspace && a.device_id == b.device_id &&
+           a.bearer == b.bearer;
   }
 
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
@@ -1654,6 +1661,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     if (operation == "loadJoinWorkspaces") {
       HandleLoadJoinWorkspaces(callback_id, profile, frame, contents);
+      return;
+    }
+    if (operation == "pairJoinWorkspace") {
+      HandlePairJoinWorkspace(callback_id, *args.FindString("workspaceId"),
+                              profile, frame, contents);
       return;
     }
     if (operation == "bookmarkJoinSets") {
@@ -1887,6 +1899,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the current pairing and try again.");
       return;
     }
+    join_unpaired_workspaces_.clear();
+    join_roster_access_.reset();
     join_workspaces_pending_ = true;
     auto fetch = base::BindOnce(&FetchJoinWorkspaces, *access);
     auto reply =
@@ -1927,9 +1941,47 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Your workspaces could not be loaded.");
       return;
     }
+    for (const auto& row : *rows) {
+      const auto& choice = row.GetDict();
+      if (!choice.FindBool("paired").value_or(false)) {
+        join_unpaired_workspaces_.push_back(*choice.FindString("workspaceId"));
+      }
+    }
+    join_roster_access_ = std::move(current);
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(*rows)));
+  }
+
+  void HandlePairJoinWorkspace(const base::Value& callback_id,
+                               const std::string& workspace,
+                               Profile& profile,
+                               content::RenderFrameHost& frame,
+                               content::WebContents& contents) {
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!IsPairedSyncDocument(&frame, &contents) || !access ||
+        !join_roster_access_ ||
+        !SamePairedAccess(*access, *join_roster_access_) ||
+        std::ranges::find(join_unpaired_workspaces_, workspace) ==
+            join_unpaired_workspaces_.end()) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required",
+                 "Select Pair this workspace in Welcome.");
+      return;
+    }
+    NavigateParams params(&profile, GURL(edge::kEdgeSettingsUrl),
+                          ui::PAGE_TRANSITION_LINK);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    params.window_action = NavigateParams::WindowAction::kShowWindow;
+    params.user_gesture = true;
+    Navigate(&params);
+    ResolveJavascriptCallback(
+        callback_id, base::DictValue().Set("ok", true).Set("value", true));
   }
 
   void HandleBookmarkJoinSets(const base::Value& callback_id,
@@ -1945,6 +1997,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* principal = paired_offer_->FindString("principal");
+    const auto* binding = paired_offer_->FindDict("binding");
+    const auto* admitted_set =
+        binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!admitted_set || sets.size() > 1 ||
+        (!sets.empty() && sets.front().GetString() != *admitted_set)) {
+      ReplyError(callback_id, "binding_changed",
+                 "The sync profile changed. Check it and try again.");
+      return;
+    }
     auto* local_state =
         g_browser_process ? g_browser_process->local_state() : nullptr;
     auto* manager =
@@ -1992,15 +2053,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
       return;
     }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     if (next == directories.size()) {
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", std::move(matches)));
       return;
     }
-    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    auto* manager = g_browser_process->profile_manager();
-    if (!IsCurrentPairedOffer(*owner, offer_id) || !manager) {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sign-in set or pairing changed.");
       return;
@@ -2026,6 +2092,29 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       size_t next,
       base::ListValue matches,
       Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
+    auto* local_state = g_browser_process ? g_browser_process->local_state() : nullptr;
+    const auto* principal = paired_offer_->FindString("principal");
+    const auto* mapped =
+        local_state && principal
+            ? local_state->GetDict(prefs::kMagicanWorkspaceProfiles)
+                  .FindString(*principal + "/" + directories[next].first)
+            : nullptr;
+    if (!mapped || *mapped != directories[next].second ||
+        (target && target->GetPath().BaseName().AsUTF8Unsafe() != *mapped)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set or pairing changed.");
+      return;
+    }
     // A null target means the mapped profile failed to load: that is an
     // unknown read, not an empty one, so it must not coerce to "no
     // bookmarks".
@@ -2138,10 +2227,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* workspace = paired_offer_->FindString("workspace_id");
-    const bool chosen =
-        workspace && std::ranges::any_of(workspace_ids, [&](const auto& id) {
-          return id.is_string() && id.GetString() == *workspace;
-        });
+    // Today Edge exposes only its selected live scoped pipe. A mixed or
+    // stale selection must never settle a subset with that pipe's authority.
+    const bool chosen = workspace &&
+                        *workspace == paired_offer_access_->workspace &&
+                        workspace_ids.size() == 1 &&
+                        workspace_ids.front().GetString() == *workspace;
     if (!chosen) {
       ReplyError(callback_id, "wrong_workspaces",
                  "Choose the workspace for this Mac and try again.");
@@ -3576,6 +3667,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool setup_write_pending_ = false;
   bool permission_read_pending_ = false;
   bool join_workspaces_pending_ = false;
+  std::vector<std::string> join_unpaired_workspaces_;
+  std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
