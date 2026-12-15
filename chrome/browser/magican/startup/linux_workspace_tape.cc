@@ -14,6 +14,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/startup/tape_branch_target.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -26,6 +27,7 @@ constexpr size_t kMaxRememberedFrames = 4096;
 constexpr size_t kMaxPageRows = 128;
 constexpr size_t kMaxPageBytes = 128 * 1024;
 constexpr size_t kMaxPngBytes = 4 * 1024 * 1024;
+constexpr size_t kMaxKeepBytes = 8192;
 
 using Key = std::pair<std::string, std::string>;
 
@@ -190,7 +192,8 @@ base::ListValue LinuxWorkspaceTape::ProjectObservations(
 
 std::string LinuxWorkspaceTape::Snapshot(const base::DictValue& panel,
                                          const base::ListValue& observations) {
-  bool finished = false;
+  finished_ = false;
+  exact_available_ = false;
   if (observations.size() > kMaxPageRows) {
     return "null";
   }
@@ -200,7 +203,7 @@ std::string LinuxWorkspaceTape::Snapshot(const base::DictValue& panel,
   auto debug =
       base::DictValue().Set("observations", ProjectObservations(observations));
   if (run && *run == execution_) {
-    finished = IsOneOf(status, {"completed", "failed", "cancelled"});
+    finished_ = IsOneOf(status, {"completed", "failed", "cancelled"});
     auto summary = base::DictValue().Set("execution_id", execution_);
     CopyDisplayString(*selected, summary, "status", 32);
     if (const auto* steps = selected->FindList("step_statuses");
@@ -225,12 +228,12 @@ std::string LinuxWorkspaceTape::Snapshot(const base::DictValue& panel,
                                          .Set("task_id", task_)
                                          .Set("execution_id", execution_))
                     .Set("debug", std::move(debug));
-  if (const auto* keep = panel.FindDict("tape_keep"); keep && finished) {
+  if (const auto* keep = panel.FindDict("tape_keep"); keep && finished_) {
     auto projected = ProjectKeep(*keep);
-    const bool exact_available = projected.FindBool("exact_available").value_or(false);
+    exact_available_ = projected.FindBool("exact_available").value_or(false);
     result.Set("tape_keep", std::move(projected));
     if (const auto* steps = panel.FindList("tape_recipe_steps");
-        exact_available && steps && steps->size() <= 256) {
+        exact_available_ && steps && steps->size() <= 256) {
       base::ListValue recipe_steps;
       for (const auto& step : *steps) {
         const auto* row = step.GetIfDict();
@@ -349,6 +352,81 @@ std::string LinuxWorkspaceTape::Frame(const credential::InboundHttp& response) {
   return base::WriteJson(base::DictValue()
                              .Set("content_type", "image/png")
                              .Set("base64", base::Base64Encode(response.body)))
+      .value_or(std::string());
+}
+
+std::optional<LinuxWorkspaceTape::KeepRequest> LinuxWorkspaceTape::PrepareKeep(
+    std::string_view json) const {
+  if (!finished_ || json.size() > kMaxKeepBytes) {
+    return std::nullopt;
+  }
+  auto body = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  const auto* task = body ? body->FindString("task_id") : nullptr;
+  const auto* title = body ? body->FindString("title") : nullptr;
+  const auto* kind = body ? body->FindString("kind") : nullptr;
+  const auto* request = body ? body->FindString("request_id") : nullptr;
+  const auto id =
+      request ? base::Uuid::ParseCaseInsensitive(*request) : base::Uuid();
+  constexpr std::string_view kNil = "00000000-0000-0000-0000-000000000000";
+  if (!task || *task != task_ || body->size() != 4 || !title ||
+      title->size() > 160 || title->find('\0') != std::string::npos ||
+      base::TrimWhitespaceASCII(*title, base::TRIM_ALL).empty() ||
+      !IsOneOf(kind, {"exact", "way"}) ||
+      (*kind == "exact" && !exact_available_) || !id.is_valid() ||
+      id.AsLowercaseString() == kNil) {
+    return std::nullopt;
+  }
+  const bool exact = *kind == "exact";
+  const std::string trimmed(base::TrimWhitespaceASCII(*title, base::TRIM_ALL));
+  body->Set("request_id", id.AsLowercaseString());
+  body->Set("title", trimmed);
+  auto canonical = base::WriteJson(*body);
+  if (!canonical) {
+    return std::nullopt;
+  }
+  return KeepRequest{
+      base::StrCat({kV3, "executions/", execution_, "/tape/keep-as-routine"}),
+      std::move(*canonical), exact};
+}
+
+std::string LinuxWorkspaceTape::KeepReply(
+    const credential::InboundHttp& response,
+    std::string_view execution,
+    bool exact) {
+  if (response.body.size() > kMaxKeepBytes) {
+    return {};
+  }
+  auto payload =
+      base::JSONReader::ReadDict(response.body, base::JSON_PARSE_RFC);
+  base::DictValue body;
+  if (response.status == 200 || response.status == 201) {
+    const auto* source =
+        payload ? payload->FindString("source_execution_id") : nullptr;
+    const auto* kind = payload ? payload->FindString("kind") : nullptr;
+    const auto* id = payload ? payload->FindString("id") : nullptr;
+    const auto revision =
+        payload ? payload->FindDouble("revision") : std::nullopt;
+    if (!source || *source != execution || !kind ||
+        *kind != (exact ? "recipe" : "procedure") || !id ||
+        !IsTapeBranchId(*id) || !revision || *revision < 0 ||
+        *revision > 9007199254740991.0 || std::trunc(*revision) != *revision) {
+      return {};
+    }
+    body.Set("source_execution_id", *source);
+    body.Set("kind", *kind);
+    body.Set("id", *id);
+    body.Set("revision", *revision);
+  } else if (response.status >= 400 && response.status < 500) {
+    const auto* error = payload ? payload->FindString("error") : nullptr;
+    if (error && IsTapeBranchId(*error)) {
+      body.Set("error", *error);
+    }
+  } else {
+    return {};
+  }
+  return base::WriteJson(base::DictValue()
+                             .Set("status", response.status)
+                             .Set("body", std::move(body)))
       .value_or(std::string());
 }
 
