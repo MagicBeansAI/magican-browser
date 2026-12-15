@@ -4261,6 +4261,7 @@ magican::em::EmTabHelper* BrowserView::BackgroundNotifiersEar() const {
 
 void BrowserView::WatchNotifiersCapture() {
   notifiers_capture_subscriptions_.clear();
+  notifiers_ear_unread_subscription_ = {};
   auto* active = ActiveNotifiersEar();
   auto* background = BackgroundNotifiersEar();
   if (background) {
@@ -4270,6 +4271,12 @@ void BrowserView::WatchNotifiersCapture() {
   }
   if (!notifiers_) {
     return;
+  }
+  if (active && active->capture_service()) {
+    notifiers_ear_unread_subscription_ =
+        active->capture_service()->AddListener(base::BindRepeating(
+            &BrowserView::UpdateNotifiersCapture,
+            weak_ptr_factory_.GetWeakPtr()));
   }
   auto watch = [this](magican::em::EmTabHelper* helper) {
     if (helper) {
@@ -4296,6 +4303,7 @@ void BrowserView::UpdateNotifiersCapture() {
   }
   auto* helper = ActiveNotifiersEar();
   auto* owner = helper ? helper->capture_service() : nullptr;
+  notifiers_->SetEarUnread(owner ? owner->EarUnread() : 0);
   notifiers_->SetEarAvailable(helper && helper->CanStartTabAudioCapture());
   if (pending_tab_audio_origin_) {
     auto* contents = GetActiveWebContents();
