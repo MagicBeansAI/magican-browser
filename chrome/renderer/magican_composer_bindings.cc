@@ -84,6 +84,10 @@ constexpr char kInstall[] = R"js(
       finishFeedConversation(requestId, accepted) {
         if (!panel) invoke('finishFeedConversation', requestId, accepted);
       },
+      finishFloorLinkDraft(requestId, ready) {
+        if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
+        return new Promise(resolve => invoke('finishFloorLinkDraft', requestId, !!ready, resolve));
+      },
       prepareStudioDraft(requestId) {
         if (panel || typeof requestId !== 'string' || requestId.length !== 32) return Promise.resolve(false);
         return new Promise(resolve => invoke('prepareStudioDraft', requestId, resolve));
@@ -591,6 +595,20 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
     bool accepted;
     if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&accepted)) {
       host_->FinishFeedConversation(id, accepted);
+    }
+  } else if (method == "finishFloorLinkDraft") {
+    std::string id;
+    bool ready;
+    v8::Local<v8::Function> callback;
+    if (args->GetNext(&id) && id.size() == 32 && args->GetNext(&ready) &&
+        args->GetNext(&callback)) {
+      host_->FinishFloorLinkDraft(
+          id, ready,
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+              base::BindOnce(&ComposerBindings::ResolveAccept,
+                             weak_factory_.GetWeakPtr(),
+                             v8::Global<v8::Function>(isolate, callback)),
+              false));
     }
   } else if (method == "prepareStudioDraft") {
     std::string id;
@@ -1378,6 +1396,23 @@ void ComposerBindings::OnFeedDraft(const std::string& request_id,
        base::Value(base::DictValue()
                        .Set("requestId", request_id)
                        .Set("mode", ModeName(mode))
+                       .Set("text", text)
+                       .Set("tabRevision", tab_revision)
+                       .Set("scope", base::DictValue()
+                                         .Set("principal", principal)
+                                         .Set("workspace", workspace))
+                       .Set("expiresAt", static_cast<double>(expires_at_ms))));
+}
+
+void ComposerBindings::OnFloorLinkDraft(const std::string& request_id,
+                                        const std::string& text,
+                                        const std::string& tab_revision,
+                                        const std::string& principal,
+                                        const std::string& workspace,
+                                        int64_t expires_at_ms) {
+  Call(listener_, "floorLinkDraft",
+       base::Value(base::DictValue()
+                       .Set("requestId", request_id)
                        .Set("text", text)
                        .Set("tabRevision", tab_revision)
                        .Set("scope", base::DictValue()

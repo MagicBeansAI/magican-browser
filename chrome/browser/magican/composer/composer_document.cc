@@ -155,6 +155,7 @@ constexpr size_t kMaxSuggestions = 12;
 constexpr size_t kMaxRecentPlaces = 3;
 
 void OpenFloorLinkDraft(content::RenderFrameHost& source,
+                        const GURL& landing,
                         base::OnceCallback<void(bool)> reply);
 
 struct FeedStarter {
@@ -995,6 +996,12 @@ class ComposerDocument final
                              base::RepeatingCallback<bool()> capture_current,
                              base::OnceCallback<void(bool)> reply);
   void RevalidateNativeMeetingQuickChat();
+  bool FinishFloorConversation(const std::string& request_id,
+                               bool accepted,
+                               bool link_draft);
+  void FinishFloorLinkDraft(const std::string& request_id,
+                            bool ready,
+                            FinishFloorLinkDraftCallback reply) override;
   void FinishFeedConversation(const std::string& request_id,
                               bool accepted) override;
   void PrepareStudioDraft(const std::string& request_id,
@@ -3685,6 +3692,11 @@ void ComposerDocument::BeginFloorConversationInternal(
     client_->OnLoomConversation(
         pending.id.ToString(), loom_kind, id, tab_revision_.ToString(),
         pending.authority.principal, pending.authority.workspace, expiry);
+  } else if (pending.landing_url && starter) {
+    client_->OnFloorLinkDraft(
+        pending.id.ToString(), starter->draft.value_or(std::string()),
+        tab_revision_.ToString(), pending.authority.principal,
+        pending.authority.workspace, expiry);
   } else if (screen_capture && starter && starter->draft) {
     client_->OnScreenAskDraft(
         pending.id.ToString(), *starter->draft, tab_revision_.ToString(),
@@ -4034,15 +4046,30 @@ void ComposerDocument::ReleaseCapturedAsk() {
 
 void ComposerDocument::FinishFeedConversation(const std::string& request_id,
                                               bool accepted) {
+  FinishFloorConversation(request_id, accepted, /*link_draft=*/false);
+}
+
+void ComposerDocument::FinishFloorLinkDraft(
+    const std::string& request_id,
+    bool ready,
+    FinishFloorLinkDraftCallback reply) {
+  std::move(reply).Run(
+      FinishFloorConversation(request_id, ready, /*link_draft=*/true));
+}
+
+bool ComposerDocument::FinishFloorConversation(const std::string& request_id,
+                                               bool accepted,
+                                               bool link_draft) {
   if (!pending_feed_ || pending_feed_->studio_draft_url ||
-      request_id != pending_feed_->id.ToString()) {
-    return;
+      request_id != pending_feed_->id.ToString() ||
+      link_draft != pending_feed_->landing_url.has_value()) {
+    return false;
   }
   if (pending_feed_->ask_capture_request) {
     if (!accepted) {
       ResolveFeedConversation(false);
     }
-    return;
+    return false;
   }
   auto* session = CurrentSession();
   auto* source = pending_feed_->source.AsRenderFrameHostIfValid();
@@ -4080,14 +4107,16 @@ void ComposerDocument::FinishFeedConversation(const std::string& request_id,
       (!pending_feed_->blank_starter ||
        (active_tab && FeedComposerIsVisible(*active_tab)));
   base::RepeatingCallback<bool()> focus;
-  if (current && (pending_feed_->is_starter || pending_feed_->capture_current ||
-                  IsPanelSearchConversationHost(*source))) {
+  if (current && !link_draft &&
+      (pending_feed_->is_starter || pending_feed_->capture_current ||
+       IsPanelSearchConversationHost(*source))) {
     focus = session->focus_dock;
   }
   ResolveFeedConversation(current);
   if (focus) {
     focus.Run();
   }
+  return current;
 }
 
 void ComposerDocument::RevalidateNativeMeetingQuickChat() {
@@ -6086,8 +6115,8 @@ void OpenFloorDraft(content::RenderFrameHost& source,
 namespace {
 
 void OpenFloorLinkDraft(content::RenderFrameHost& source,
+                        const GURL& landing,
                         base::OnceCallback<void(bool)> reply) {
-  const GURL landing = source.GetLastCommittedURL();
   auto* window = ForegroundFloorWindow(source);
   if (!window || chrome::IsMagicanFeedPath(landing) ||
       !chrome::PackagedMagicanFloorOwnsChat(chrome::GetMagicanUiOrigin()) ||
@@ -6118,6 +6147,9 @@ void OpenFloorLinkDraft(content::RenderFrameHost& source,
     }
     *parameter = base::UnescapeBinaryURLComponent(
         query.GetValue(), base::UnescapeRule::REPLACE_PLUS_WITH_SPACE);
+  }
+  if (words && words->empty()) {
+    words.reset();
   }
   if (words && !chrome::IsMagicanFloorDraftText(*words)) {
     std::move(reply).Run(false);

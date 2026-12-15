@@ -275,6 +275,10 @@ interface ComposerClient {
   OnScreenAskDraft(string request_id, string text, string tab_revision,
                    string principal, string workspace, int64 expires_at_ms,
                    ComposerTabCapture capture);
+  // A one-use browser-recorded Chat landing. Keep it provisional until
+  // FinishFloorLinkDraft returns committed.
+  OnFloorLinkDraft(string request_id, string text, string tab_revision,
+                   string principal, string workspace, int64 expires_at_ms);
 };
 
 // Available only in the browser-owned Composer WebContents at the packaged
@@ -428,6 +432,7 @@ interface ComposerHost {
   // the signed helper shows the panel. Best effort, like the menus row: a
   // missing gateway token or a down helper logs and drops there.
   OpenDrawOverlay() => (bool opened);
+  FinishFloorLinkDraft(string request_id, bool ready) => (bool committed);
 };
 
 // Presentation and gesture-bound handoff for the admitted Studio tab.
