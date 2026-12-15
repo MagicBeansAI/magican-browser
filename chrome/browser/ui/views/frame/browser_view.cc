@@ -8181,9 +8181,6 @@ bool BrowserView::AcceleratorPressed(const ui::Accelerator& accelerator) {
       }
     } else {
       auto* coordinator = MagicanSidePanelCoordinator::From(browser_);
-      if (coordinator && coordinator->CloseLoom()) {
-        return true;
-      }
       if (ShouldUseLoomFallback(FocusLeftLoom()) &&
           (!coordinator || !coordinator->FocusLoom())) {
         magican::DoorsHost::Show(browser_);
