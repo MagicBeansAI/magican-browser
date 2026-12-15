@@ -165,6 +165,7 @@ class BrowserAutomationHost : public AutomationHost,
                          const std::string& payment_ref,
                          const std::string& document_revision,
                          const std::string& action_revision,
+                         int64_t permit_expires_at_ms,
                          PagePaymentCommitReply reply) override;
   bool IsPagePaymentBlocked(TabKey tab) const override;
   std::string BrowserProduct() override;

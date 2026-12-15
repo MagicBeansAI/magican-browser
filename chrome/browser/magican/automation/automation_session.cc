@@ -5,6 +5,8 @@
 #include "chrome/browser/magican/automation/automation_session.h"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <utility>
 
 #include "base/auto_reset.h"
@@ -327,6 +329,7 @@ void AutomationHost::CommitPagePayment(const std::string& lane,
                                        const std::string& payment_ref,
                                        const std::string& document_revision,
                                        const std::string& action_revision,
+                                       int64_t permit_expires_at_ms,
                                        PagePaymentCommitReply reply) {
   std::move(reply).Run(base::unexpected(NativeInputError::kUnavailable));
 }
@@ -3324,14 +3327,19 @@ void AutomationSession::CommitPagePayment(int id,
   const std::string* payment_ref = params.FindString("paymentRef");
   const std::string* document_revision = params.FindString("documentRevision");
   const std::string* action_revision = params.FindString("actionRevision");
-  if (params.size() != 6 ||
+  const std::optional<double> permit_expiry_ms =
+      params.FindDouble("permitExpiresAtMs");
+  if (params.size() != 7 ||
       params.FindInt("version") != kNativeAssistantVersion || !lane ||
       lane->empty() || lane->size() > 128 || IsEdgeLane(*lane) || !execution ||
       !ValidWorkActionExecutionId(*execution) || !payment_ref ||
       !base::Uuid::ParseCaseInsensitive(*payment_ref).is_valid() ||
       !document_revision || document_revision->empty() ||
       document_revision->size() > 128 || !action_revision ||
-      action_revision->empty() || action_revision->size() > 128) {
+      action_revision->empty() || action_revision->size() > 128 ||
+      !permit_expiry_ms || !std::isfinite(*permit_expiry_ms) ||
+      std::trunc(*permit_expiry_ms) != *permit_expiry_ms ||
+      *permit_expiry_ms <= 0 || *permit_expiry_ms > 9007199254740991.0) {
     SendError(id, kErrorInvalidParams, "invalid page payment commit");
     return;
   }
@@ -3357,6 +3365,7 @@ void AutomationSession::CommitPagePayment(int id,
   host_->CommitPagePayment(
       prepared.lane, prepared.execution_id, prepared.ref,
       prepared.document_revision, prepared.action_revision,
+      static_cast<int64_t>(*permit_expiry_ms),
       base::BindOnce(
           [](base::WeakPtr<AutomationSession> session, int id,
              base::expected<std::string, AutomationHost::NativeInputError>

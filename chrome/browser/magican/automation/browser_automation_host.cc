@@ -1034,6 +1034,7 @@ void BrowserAutomationHost::CommitPagePayment(
     const std::string& payment_ref,
     const std::string& document_revision,
     const std::string& action_revision,
+    int64_t permit_expires_at_ms,
     PagePaymentCommitReply reply) {
   auto prepared = prepared_page_payments_.find(payment_ref);
   if (prepared == prepared_page_payments_.end()) {
@@ -1071,6 +1072,15 @@ void BrowserAutomationHost::CommitPagePayment(
     std::move(reply).Run(std::string("changed"));
     return;
   }
+  const int64_t now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  if (permit_expires_at_ms <= now_ms || permit_expires_at_ms - now_ms > 2000) {
+    page_payment_blocked_tabs_.erase(payment.tab);
+    std::move(reply).Run(std::string("changed"));
+    return;
+  }
+  const base::TimeTicks click_deadline =
+      base::TimeTicks::Now() +
+      base::Milliseconds(permit_expires_at_ms - now_ms);
   page_payment_blocked_tabs_[payment.tab] = base::TimeTicks::Max();
   auto& remote =
       NativeControlDocument::GetOrCreateForCurrentDocument(frame)->remote();
@@ -1080,8 +1090,7 @@ void BrowserAutomationHost::CommitPagePayment(
     return;
   }
   remote->CommitPagePayment(
-      std::move(payment.target), std::move(payment.terms),
-      base::TimeTicks::Now() + base::Seconds(2),
+      std::move(payment.target), std::move(payment.terms), click_deadline,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(base::BindOnce(
               [](base::WeakPtr<BrowserAutomationHost> host, TabKey tab,
