@@ -649,7 +649,8 @@ std::optional<MacSpendFrameReply> ExchangeMacSpendFrame(
     base::DictValue operation,
     std::optional<std::string_view> expected_launch,
     base::FunctionRef<bool(int)> verify_peer,
-    base::FunctionRef<bool()> current) {
+    base::FunctionRef<bool()> current,
+    bool payment_review) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const auto run_path = GetPrivateRunDirectory();
   if (!run_path || bearer.empty() || bearer.size() > 2048 || !current()) {
@@ -673,6 +674,9 @@ std::optional<MacSpendFrameReply> ExchangeMacSpendFrame(
   payload.Set("origin", origin);
   payload.Set("bearer", bearer);
   payload.Set("mac_spend", std::move(operation));
+  if (payment_review) {
+    payload.Set("payment_review_version", 1);
+  }
   auto encoded = base::WriteJson(payload);
   std::ranges::fill(*payload.FindString("bearer"), '\0');
   if (!encoded || !current()) {
