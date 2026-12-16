@@ -2794,6 +2794,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         target->GetPath() != path || next > offers.size() || !paired_offer_ ||
         !paired_offer_access_ || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
       paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+        ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
     }
     const auto& pipe = next == offers.size() ? *paired_offer_access_ : offers[next].first;
@@ -2870,6 +2872,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) ||
         !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
       paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+        ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
     }
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
@@ -3095,6 +3099,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
         (multi_pipe_retirement_ && multi_pipe_retirement_->retired())) {
       paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+        ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
     }
     const auto& current_entry = enrolled[next];
@@ -3430,6 +3436,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (!joined || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_unavailable",
                  "The join could not be confirmed on the engine.");
       return;
@@ -3486,6 +3493,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!manager || !local_state || !profile || !profile->IsRegularProfile() ||
         profile->GetPath() != path || !entry || entry->IsSigninRequired() ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "wrong_sign_in_set",
                  "The local sign-in set could not be created.");
       return;
@@ -3532,6 +3540,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                                     *paired_offer_access_)
                       : std::nullopt;
     if (!scoped || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "wrong_sign_in_set",
                  "The local sign-in set changed.");
       return;
@@ -3577,6 +3586,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!owner || !target || !IsRegularProfile(target) ||
         target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "wrong_sign_in_set",
                  "The local sign-in set changed.");
       return;
@@ -4142,8 +4152,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* target = staged_bookmark_profile_.get();
     auto* model = target ? BookmarkModelFactory::GetForBrowserContextIfExists(target) : nullptr;
-    if (!target || !model || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+      return;
+    if (!target || !model) {
       paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The bookmark model is unavailable. Try again.");
       return;
     }
     auto expected = multi_pipe_settlement_index_ < multi_pipe_settlements_.size()
