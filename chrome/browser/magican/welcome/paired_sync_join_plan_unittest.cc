@@ -81,6 +81,7 @@ TEST(PairedSyncJoinPlanTest, RecoveryIgnoresMutableOfferDisplayState) {
 
 TEST(PairedSyncJoinPlanTest, RestartRequiresOriginalSelectionAndCode) {
   auto primary = Offer("ws_a", "work", "sp_11111111111111111111111111111111");
+  primary.Set("pipe_stamp", std::string(64, 'a'));
   base::ListValue selected;
   selected.Append("ws_a");
   selected.Append("ws_b");
@@ -93,6 +94,9 @@ TEST(PairedSyncJoinPlanTest, RestartRequiresOriginalSelectionAndCode) {
   auto other_selection = selected.Clone();
   other_selection.Append("ws_c");
   EXPECT_FALSE(CanResumePairedPlan(plan, other_selection, primary, true));
+  primary.Set("pipe_stamp", std::string(64, 'b'));
+  EXPECT_FALSE(CanResumePairedPlan(plan, selected, primary, true));
+  primary.Set("pipe_stamp", std::string(64, 'a'));
   primary.FindDict("profile")->Set("joined", true);
   EXPECT_TRUE(CanResumePairedPlan(plan, selected, primary, true));
 }
