@@ -4485,7 +4485,15 @@ void WebFrameWidgetImpl::CommitText(
     return;
   }
 
-  if (!tape_witness.is_empty()) {
+  const bool committed = controller->CommitText(
+      text, base::ToVector(ime_text_spans),
+      replacement_range.IsValid()
+          ? WebRange(base::checked_cast<int>(replacement_range.start()),
+                     base::checked_cast<int>(replacement_range.length()))
+          : WebRange(),
+      relative_cursor_pos);
+
+  if (committed && !tape_witness.is_empty()) {
     if (LocalFrame* focused_frame = FocusedLocalFrameInWidget();
         focused_frame && focused_frame->IsOutermostMainFrame()) {
       if (Element* focused = focused_frame->GetDocument()->FocusedElement()) {
@@ -4497,14 +4505,6 @@ void WebFrameWidgetImpl::CommitText(
       }
     }
   }
-
-  controller->CommitText(
-      text, base::ToVector(ime_text_spans),
-      replacement_range.IsValid()
-          ? WebRange(base::checked_cast<int>(replacement_range.start()),
-                     base::checked_cast<int>(replacement_range.length()))
-          : WebRange(),
-      relative_cursor_pos);
 }
 
 void WebFrameWidgetImpl::PasteIntoNode(const String& text,

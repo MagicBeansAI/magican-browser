@@ -4141,10 +4141,13 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   if (!command.work_receipt_epoch.empty() && !command.child_session) {
     registry.BeginTapeWorkAction(command, attachment.target.target_id);
   }
-  if (work_action == "navigate" && !command.work_receipt_epoch.empty() &&
-      !command.child_session) {
-    const auto* url = params.FindString("url");
-    host_->PrepareTapeNavigation(command, url ? GURL(*url) : GURL());
+  if (!command.work_receipt_epoch.empty() && !command.child_session) {
+    if (work_action == "navigate") {
+      const auto* url = params.FindString("url");
+      host_->PrepareTapeNavigation(command, url ? GURL(*url) : GURL());
+    } else if (work_action == "capture") {
+      host_->PrepareTapeDocumentWitness(command);
+    }
   }
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
@@ -4202,7 +4205,7 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
     if (!error && result &&
         (!navigation_error || navigation_error->empty())) {
       if (command.work_action == "capture") {
-        host_->NoteTapeDocumentWitness(command);
+        host_->ConfirmTapeDocumentWitness(command);
       } else if (command.work_action == "navigate") {
         host_->ConfirmTapeNavigation(command);
       }

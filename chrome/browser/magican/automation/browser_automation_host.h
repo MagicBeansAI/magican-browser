@@ -142,7 +142,8 @@ class BrowserAutomationHost : public AutomationHost,
       const LaneCommand& command) override;
   base::UnguessableToken PrepareTapeInputWitness(
       const LaneCommand& command) override;
-  void NoteTapeDocumentWitness(const LaneCommand& command) override;
+  void PrepareTapeDocumentWitness(const LaneCommand& command) override;
+  void ConfirmTapeDocumentWitness(const LaneCommand& command) override;
   void NoteTapeNativeScroll(const LaneCommand& command);
   void PrepareTapeNavigation(const LaneCommand& command,
                              const GURL& expected_url) override;
@@ -516,7 +517,11 @@ class BrowserAutomationHost : public AutomationHost,
   // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
   // site to the lane.
   void OnNavigationCommitted(TabKey tab, const GURL& url);
-  bool ConfirmTapeNavigationForTab(TabKey tab);
+  void OnPrimaryNavigationStarted(TabKey tab, int64_t navigation_id);
+  void OnPrimaryNavigationCommitted(TabKey tab,
+                                    int64_t navigation_id,
+                                    bool succeeded);
+  bool ConfirmTapeNavigationForTab(const LaneCommand& command);
   // Adds the sites every frame of `contents`' primary page shows now, for a
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).

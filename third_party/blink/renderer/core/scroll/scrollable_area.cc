@@ -47,6 +47,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_result.h"
 #include "third_party/blink/renderer/core/animation/scroll_timeline.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
+#include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/scroll_marker_group_pseudo_element.h"
 #include "third_party/blink/renderer/core/editing/frame_selection.h"
 #include "third_party/blink/renderer/core/editing/markers/document_marker_controller.h"
@@ -333,6 +334,30 @@ bool ScrollableArea::SetScrollOffsetInternal(
   if (ScrollOffsetIsNoop(clamped_offset) &&
       scroll_type != mojom::blink::ScrollType::kProgrammatic) {
     return false;
+  }
+
+  if (scroll_type == mojom::blink::ScrollType::kUser) {
+    if (Node* node = GetLayoutBox() ? EventTargetNode() : nullptr) {
+      Document& doc = node->GetDocument();
+      if (auto token = doc.TakePendingTapeWheelWitness()) {
+        if (LocalFrame* frame = doc.GetFrame()) {
+          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame)) {
+            const bool is_document = node->IsDocumentNode() || !GetLayoutBox();
+            Element* target = DynamicTo<Element>(node);
+            if (!target && is_document) {
+              target = doc.documentElement();
+            }
+            if (target && target->isConnected()) {
+              web_frame->NotifyInputWitness(
+                  *token, *target,
+                  is_document
+                      ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
+                      : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
+            }
+          }
+        }
+      }
+    }
   }
 
   TRACE_EVENT("blink", "ScrollableArea::SetScrollOffset", "offset",

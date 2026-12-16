@@ -463,6 +463,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       contents, embedded_test_server()->GetURL("/title1.html")));
   ASSERT_TRUE(content::ExecJs(contents, R"(
     document.body.innerHTML =
+      '<div style="height:2000px"></div>' +
       '<button id="focused" style="position:fixed;left:0;top:0;width:100px;height:100px">Save draft</button>' +
       '<input id="entry" type="text" style="position:fixed;left:0;top:150px;width:150px">';
   )"));
@@ -536,10 +537,9 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     "type":"mouseWheel","x":50,"y":50,"deltaX":0,"deltaY":120
   }})", wheel_token);
   const auto wheel_description = take(wheel_token);
-  if (wheel_description) {
-    EXPECT_EQ("document", wheel_description->role);
-    EXPECT_FALSE(wheel_description->name.has_value());
-  }
+  ASSERT_TRUE(wheel_description);
+  EXPECT_EQ("document", wheel_description->role);
+  EXPECT_FALSE(wheel_description->name.has_value());
 
   command.work_action = "touch";
   command.command_id = 23;
@@ -554,9 +554,8 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     "type":"touchEnd","touchPoints":[]
   }})", touch_token);
   const auto touch_description = take(touch_token);
-  if (touch_description) {
-    EXPECT_EQ("button", touch_description->role);
-  }
+  ASSERT_TRUE(touch_description);
+  EXPECT_EQ("button", touch_description->role);
 
   ASSERT_TRUE(content::ExecJs(contents, "document.querySelector('#entry').focus(); true;"));
   command.work_action = "type";
@@ -576,7 +575,8 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   command.work_action = "capture";
   command.command_id = 25;
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
-  host.NoteTapeDocumentWitness(command);
+  host.PrepareTapeDocumentWitness(command);
+  host.ConfirmTapeDocumentWitness(command);
   registry.SendWorkActionReceipt(command);
   const auto* captured_doc =
       registry.ReadTapeWitness("lane", "execution", key, target, 25);
@@ -584,14 +584,28 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   EXPECT_EQ("document", captured_doc->role);
   EXPECT_FALSE(captured_doc->name.has_value());
 
-  channel->SendWithPointerReleaseWitness(
-      R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
-        "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
-      }})",
-      7, captured);
-  ASSERT_TRUE(client.received.Take());
-  EXPECT_FALSE(take(captured));
-
+  const GURL destination = embedded_test_server()->GetURL("/title2.html");
+  const int64_t prior_nav = contents->GetPrimaryMainFrame()->GetNavigationId();
+  command.work_action = "navigate";
+  command.command_id = 26;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  host.PrepareTapeNavigation(command, destination);
+  host.ConfirmTapeNavigation(command);
+  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
+  registry.NoteTapeNavigationStarted(key, prior_nav + 1);
+  registry.NoteTapeNavigationCommitted(key, prior_nav + 1,
+                                       destination, /*succeeded=*/false);
+  host.ConfirmTapeNavigation(command);
+  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
+  registry.NoteTapeNavigationStarted(key, prior_nav + 1);
+  registry.NoteTapeNavigationCommitted(key, prior_nav + 1, destination,
+                                       /*succeeded=*/true);
+  host.ConfirmTapeNavigation(command);
+  registry.SendWorkActionReceipt(command);
+  const auto* nav_doc =
+      registry.ReadTapeWitness("lane", "execution", key, target, 26);
+  ASSERT_TRUE(nav_doc);
+  EXPECT_EQ("document", nav_doc->role);
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,

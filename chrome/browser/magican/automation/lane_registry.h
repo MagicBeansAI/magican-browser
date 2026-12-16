@@ -225,15 +225,24 @@ class LaneRegistry {
                                           TabKey tab,
                                           std::string_view target_id,
                                           int64_t receipt_id) const;
+  void NoteTapeAdmissionPin(
+      const LaneCommand& command,
+      base::RepeatingCallback<bool()> document_current);
+  void ConfirmTapeAdmissionWitness(const LaneCommand& command);
   void NoteTapeNavigation(const LaneCommand& command,
                           const GURL& expected_url,
                           int64_t prior_navigation_id);
-  // Returns true when |committed_url| confirms the pending navigation
-  // witness, in which case the receipt survives the commit.
-  bool ConfirmTapeNavigation(TabKey tab,
-                             int64_t committed_navigation_id,
-                             const GURL& committed_url,
-                             base::RepeatingCallback<bool()> document_current);
+  void NoteTapeNavigationStarted(TabKey tab,
+                                 int64_t navigation_id,
+                                 const GURL& url);
+  void NoteTapeNavigationCommitted(TabKey tab,
+                                   int64_t navigation_id,
+                                   const GURL& url,
+                                   bool succeeded);
+  bool HasTapeNavigationCommitted(const LaneCommand& command) const;
+  bool ConfirmTapeNavigation(
+      const LaneCommand& command,
+      base::RepeatingCallback<bool()> document_current);
   void CancelTapeNavigation(const LaneCommand& command);
 
   // Drops the lane's token and moves the grant generation. Until the lane
@@ -376,6 +385,10 @@ class LaneRegistry {
   struct TapePendingNavigation {
     GURL expected_url;
     int64_t prior_navigation_id;
+    std::optional<int64_t> attempted_navigation_id;
+    std::optional<int64_t> committed_navigation_id;
+    GURL committed_url;
+    bool commit_succeeded = false;
   };
   struct TapeWorkAction {
     int64_t receipt_id;
@@ -387,6 +400,7 @@ class LaneRegistry {
     std::optional<TapePointerRelease> pointer_release;
     std::optional<TapeWitness> witness;
     std::optional<TapePendingNavigation> pending_navigation;
+    base::RepeatingCallback<bool()> admission_pin;
   };
   struct WorkActionReceiptSink {
     std::string execution_id;

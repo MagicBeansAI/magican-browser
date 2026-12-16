@@ -539,10 +539,21 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     }
   }
 
+  void DidStartNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame()) {
+      owner_->OnPrimaryNavigationStarted(tab_, handle->GetNavigationId());
+    }
+  }
+
   // Cookie scope B2: every document a frame of the tab commits, main frame
   // and iframes alike, as content's own Network.getCookies counts every
   // frame's URL.
   void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (handle->IsInPrimaryMainFrame()) {
+      owner_->OnPrimaryNavigationCommitted(
+          tab_, handle->GetNavigationId(),
+          handle->HasCommitted() && !handle->IsErrorPage());
+    }
     if (handle->HasCommitted() && !handle->IsErrorPage()) {
       owner_->OnNavigationCommitted(tab_, handle->GetURL());
     }
@@ -1413,7 +1424,7 @@ base::UnguessableToken BrowserAutomationHost::PrepareTapeInputWitness(
              : base::UnguessableToken();
 }
 
-void BrowserAutomationHost::NoteTapeDocumentWitness(
+void BrowserAutomationHost::PrepareTapeDocumentWitness(
     const LaneCommand& command) {
   auto* contents = ContentsFor(command.tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
@@ -1437,12 +1448,17 @@ void BrowserAutomationHost::NoteTapeDocumentWitness(
       NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
                              frame->GetNavigationId()},
       *revision);
-  registry_.NoteTapeWitness(command.lane, command.tab, command.command_id,
-                            "document", std::nullopt, std::move(current));
+  registry_.NoteTapeAdmissionPin(command, std::move(current));
+}
+
+void BrowserAutomationHost::ConfirmTapeDocumentWitness(
+    const LaneCommand& command) {
+  registry_.ConfirmTapeAdmissionWitness(command);
 }
 
 void BrowserAutomationHost::NoteTapeNativeScroll(const LaneCommand& command) {
-  NoteTapeDocumentWitness(command);
+  PrepareTapeDocumentWitness(command);
+  ConfirmTapeDocumentWitness(command);
 }
 
 void BrowserAutomationHost::PrepareTapeNavigation(
@@ -1458,15 +1474,18 @@ void BrowserAutomationHost::PrepareTapeNavigation(
                                frame->GetNavigationId());
 }
 
-bool BrowserAutomationHost::ConfirmTapeNavigationForTab(TabKey tab) {
-  auto* contents = ContentsFor(tab);
-  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  const auto lane = registry_.LaneOf(tab);
-  if (!frame || !InLanePartition(tab) || !lane ||
-      NativeInputTargetError(*lane, tab, frame)) {
+bool BrowserAutomationHost::ConfirmTapeNavigationForTab(
+    const LaneCommand& command) {
+  if (!registry_.HasTapeNavigationCommitted(command)) {
     return false;
   }
-  const auto revision = WheelMutationRevision(tab);
+  auto* contents = ContentsFor(command.tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !InLanePartition(command.tab) ||
+      NativeInputTargetError(command.lane, command.tab, frame)) {
+    return false;
+  }
+  const auto revision = WheelMutationRevision(command.tab);
   if (!revision) {
     return false;
   }
@@ -1478,18 +1497,31 @@ bool BrowserAutomationHost::ConfirmTapeNavigationForTab(TabKey tab) {
                !host->NativeInputTargetError(lane, tab, frame) &&
                host->WheelMutationRevision(tab) == revision;
       },
-      weak_factory_.GetWeakPtr(), *lane, tab,
+      weak_factory_.GetWeakPtr(), command.lane, command.tab,
       NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
                              frame->GetNavigationId()},
       *revision);
-  return registry_.ConfirmTapeNavigation(
-      tab, frame->GetNavigationId(), frame->GetLastCommittedURL(),
-      std::move(current));
+  return registry_.ConfirmTapeNavigation(command, std::move(current));
+}
+
+void BrowserAutomationHost::OnPrimaryNavigationStarted(TabKey tab,
+                                                       int64_t navigation_id) {
+  registry_.NoteTapeNavigationStarted(tab, navigation_id);
+}
+
+void BrowserAutomationHost::OnPrimaryNavigationCommitted(TabKey tab,
+                                                         int64_t navigation_id,
+                                                         bool succeeded) {
+  auto* contents = ContentsFor(tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  registry_.NoteTapeNavigationCommitted(
+      tab, navigation_id,
+      frame ? frame->GetLastCommittedURL() : GURL(), succeeded);
 }
 
 void BrowserAutomationHost::ConfirmTapeNavigation(
     const LaneCommand& command) {
-  ConfirmTapeNavigationForTab(command.tab);
+  ConfirmTapeNavigationForTab(command);
 }
 
 void BrowserAutomationHost::CancelTapeNavigation(
@@ -3274,9 +3306,7 @@ std::vector<std::unique_ptr<BrowserAutomationHost::PendingPopupWatcher>>::
 
 void BrowserAutomationHost::OnNavigationCommitted(TabKey tab,
                                                   const GURL& url) {
-  if (!ConfirmTapeNavigationForTab(tab)) {
-    registry_.InvalidateTapeWorkActionForTab(tab);
-  }
+  registry_.InvalidateTapeWorkActionForTab(tab);
   if (IsTabPrivate(tab)) {
     return;
   }

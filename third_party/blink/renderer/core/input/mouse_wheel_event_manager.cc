@@ -54,6 +54,7 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
 
   if ((event.phase & kWheelEventPhaseEndedEventMask) ||
       (event.momentum_phase & kWheelEventPhaseEndedEventMask)) {
+    doc->SetPendingTapeWheelWitness({});
     UpdateWheelTarget(/*wheel_target=*/nullptr);
     return WebInputEventResult::kNotHandled;
   }
@@ -102,26 +103,6 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
   FadeOutScrollbarsIfNeeded();
 
   if (wheel_target_) {
-    if (!event.tape_witness.is_empty() && frame_->IsOutermostMainFrame()) {
-      if (auto* element = DynamicTo<Element>(wheel_target_.Get());
-          element && element->isConnected() && !element->IsInShadowTree() &&
-          &element->GetDocument() == frame_->GetDocument()) {
-        for (ScrollableArea& scrollable : ScrollableAreaTraversal(element)) {
-          if (scrollable.MinimumScrollOffset() ==
-              scrollable.MaximumScrollOffset()) {
-            continue;
-          }
-          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
-            web_frame->NotifyInputWitness(
-                event.tape_witness, *element,
-                scrollable.GetLayoutBox() == nullptr
-                    ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
-                    : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
-          }
-          break;
-        }
-      }
-    }
     WheelEvent* dom_event =
         WheelEvent::Create(event, *wheel_target_->GetDocument().domWindow());
 
@@ -131,7 +112,15 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
         wheel_target_->GetDocument().IsVerticalScrollEnforced();
     DispatchEventResult dom_event_result =
         wheel_target_->DispatchEvent(*dom_event);
+    if (dom_event_result == DispatchEventResult::kNotCanceled &&
+        !event.tape_witness.is_empty() && frame_->IsOutermostMainFrame() &&
+        frame_->GetDocument()) {
+      // ScrollableArea::SetScrollOffsetInternal attributes the witness only
+      // if a real user scroll offset change follows before the timeout.
+      frame_->GetDocument()->SetPendingTapeWheelWitness(event.tape_witness);
+    }
     if (dom_event_result != DispatchEventResult::kNotCanceled) {
+      doc->SetPendingTapeWheelWitness({});
       // Reset the target if the dom event is cancelled to make sure that new
       // targeting happens for the next wheel event.
       UpdateWheelTarget(nullptr);

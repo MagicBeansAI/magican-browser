@@ -503,17 +503,21 @@ class NativeControlAgent final : public content::RenderFrameObserver,
       case NativeControlAction::kFocus:
         element.Focus();
         break;
-      case NativeControlAction::kEdit:
+      case NativeControlAction::kEdit: {
+        // Read the role before input/change handlers can mutate the control.
+        auto tape_role = describe_for_tape
+                             ? std::optional<std::string>(
+                                   TapePointerRole(element))
+                             : std::nullopt;
         element.To<blink::WebFormControlElement>().SetValue(
             blink::WebString::FromUtf8(text), /*send_events=*/true);
-        break;
+        std::move(callback).Run(NativeControlDispatch::kDispatched,
+                                std::nullopt, std::move(tape_role));
+        return;
+      }
     }
-    auto tape_role =
-        describe_for_tape && action == NativeControlAction::kEdit
-            ? std::optional<std::string>(TapePointerRole(element))
-            : std::nullopt;
     std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt,
-                            std::move(tape_role));
+                            std::nullopt);
   }
 
   struct PointerRelease {

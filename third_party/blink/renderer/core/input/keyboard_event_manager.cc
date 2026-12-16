@@ -248,20 +248,7 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
   if (!node)
     return WebInputEventResult::kNotHandled;
 
-  if ((initial_key_event.GetType() == WebInputEvent::Type::kKeyDown ||
-       initial_key_event.GetType() == WebInputEvent::Type::kRawKeyDown) &&
-      !initial_key_event.tape_witness.is_empty() &&
-      frame_->IsOutermostMainFrame()) {
-    if (auto* element = DynamicTo<Element>(node);
-        element && element->isConnected() && !element->IsInShadowTree() &&
-        element == frame_->GetDocument()->FocusedElement()) {
-      if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
-        web_frame->NotifyInputWitness(
-            initial_key_event.tape_witness, *element,
-            WebLocalFrame::TapeInputWitnessType::kKey);
-      }
-    }
-  }
+
 
   // To be meaningful enough to indicate user intention, a keyboard event needs
   // - not to be a modifier event
@@ -371,6 +358,19 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
       // event state and trigger :focus-visible matching if necessary.
       if (!event->ctrlKey() && !event->altKey() && !event->metaKey()) {
         node->UpdateHadKeyboardEvent(*event);
+      }
+
+      if (send_key_event && !initial_key_event.tape_witness.is_empty() &&
+          frame_->IsOutermostMainFrame()) {
+        if (auto* element = DynamicTo<Element>(node);
+            element && element->isConnected() && !element->IsInShadowTree() &&
+            element == frame_->GetDocument()->FocusedElement()) {
+          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+            web_frame->NotifyInputWitness(
+                initial_key_event.tape_witness, *element,
+                WebLocalFrame::TapeInputWitnessType::kKey);
+          }
+        }
       }
 
       if (dispatch_result = node->DispatchEvent(*event);

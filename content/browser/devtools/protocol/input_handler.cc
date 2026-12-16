@@ -1415,15 +1415,22 @@ void InputHandler::DispatchMouseEvent(
   }
 
   auto event = std::move(maybe_event).value();
-  if (event->GetType() == blink::WebInputEvent::Type::kMouseUp && session()) {
-    event->pointer_release_witness =
-        session()->TakePointerReleaseWitnessToken();
+  base::UnguessableToken tape_witness;
+  if (session()) {
+    if (event->GetType() == blink::WebInputEvent::Type::kMouseUp) {
+      event->pointer_release_witness =
+          session()->TakePointerReleaseWitnessToken();
+    } else if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
+      tape_witness = session()->TakeTapeInputWitnessToken();
+    }
   }
-  HandleMouseEvent(std::move(event), std::move(callback));
+  HandleMouseEvent(std::move(event), std::move(tape_witness),
+                   std::move(callback));
 }
 
 void InputHandler::HandleMouseEvent(
     std::unique_ptr<blink::WebMouseEvent> event,
+    base::UnguessableToken tape_witness,
     std::unique_ptr<DispatchMouseEventCallback> callback) {
   bool is_wheel_event =
       event->GetType() == blink::WebInputEvent::Type::kMouseWheel;
@@ -1440,6 +1447,7 @@ void InputHandler::HandleMouseEvent(
       [](base::WeakPtr<InputHandler> self,
          base::WeakPtr<RenderWidgetHostImpl> widget_host,
          std::unique_ptr<blink::WebMouseEvent> event,
+         base::UnguessableToken tape_witness,
          std::unique_ptr<DispatchMouseEventCallback> callback, bool success) {
         if (!self || !widget_host)
           return;
@@ -1448,10 +1456,11 @@ void InputHandler::HandleMouseEvent(
             ->GetRenderWidgetHostAtPointAsynchronously(
                 widget_host->GetView(), position,
                 base::BindOnce(&InputHandler::OnWidgetForDispatchMouseEvent,
-                               self, std::move(callback), std::move(event)));
+                               self, std::move(callback), std::move(event),
+                               std::move(tape_witness)));
       },
       weak_factory_.GetWeakPtr(), widget_host->GetWeakPtr(), std::move(event),
-      std::move(callback));
+      std::move(tape_witness), std::move(callback));
   // We make sure the compositor is up to date before sending a wheel event.
   // Otherwise it wont be picked up by newly added event listeners on the main
   // thread.
@@ -1659,6 +1668,7 @@ Response InputHandler::SetInterceptDrags(bool enabled) {
 void InputHandler::OnWidgetForDispatchMouseEvent(
     std::unique_ptr<DispatchMouseEventCallback> callback,
     std::unique_ptr<blink::WebMouseEvent> event,
+    base::UnguessableToken tape_witness,
     base::WeakPtr<RenderWidgetHostViewBase> target,
     std::optional<gfx::PointF> point) {
   if (!target || !point.has_value()) {
@@ -1673,9 +1683,8 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
   if (!host_ || widget_host != host_->GetRenderWidgetHost()) {
     event->pointer_release_witness = {};
-  } else if (session() &&
-             event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
-    event->tape_witness = session()->TakeTapeInputWitnessToken();
+  } else if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
+    event->tape_witness = std::move(tape_witness);
   }
   if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
     EnsureInjector(widget_host)
@@ -1747,37 +1756,34 @@ void InputHandler::DispatchWebTouchEvent(
   // We make sure the compositor is up to date before
   // sending a touch event. Otherwise it wont be
   // picked up by newly added event listeners on the main thread.
+  const auto tape_witness =
+      session() ? session()->TakeTapeInputWitnessToken()
+                : base::UnguessableToken();
   widget_host->InsertVisualStateCallback(base::BindOnce(
       [](base::WeakPtr<InputHandler> self,
          base::WeakPtr<RenderWidgetHostImpl> widget_host,
          std::vector<blink::WebTouchEvent> events,
+         base::UnguessableToken tape_witness,
          std::unique_ptr<DispatchTouchEventCallback> callback, bool success) {
         if (!self || !widget_host) {
           return;
-        }
-        if (self->session() &&
-            widget_host == self->host_->GetRenderWidgetHost()) {
-          const auto witness = self->session()->TakeTapeInputWitnessToken();
-          for (auto& event : events) {
-            if (event.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
-              event.tape_witness = witness;
-            }
-          }
         }
         gfx::PointF point(events[0].touches[0].PositionInWidget());
         widget_host->delegate()
             ->GetRenderWidgetHostAtPointAsynchronously(
                 widget_host->GetView(), point,
                 base::BindOnce(&InputHandler::OnWidgetForDispatchWebTouchEvent,
-                               self, std::move(callback), std::move(events)));
+                               self, std::move(callback), std::move(events),
+                               std::move(tape_witness)));
       },
       weak_factory_.GetWeakPtr(), widget_host->GetWeakPtr(), std::move(events),
-      std::move(callback)));
+      std::move(tape_witness), std::move(callback)));
 }
 
 void InputHandler::OnWidgetForDispatchWebTouchEvent(
     std::unique_ptr<DispatchTouchEventCallback> callback,
     std::vector<blink::WebTouchEvent> events,
+    base::UnguessableToken tape_witness,
     base::WeakPtr<RenderWidgetHostViewBase> target,
     std::optional<gfx::PointF> transformed) {
   if (!target || !transformed.has_value()) {
@@ -1786,6 +1792,13 @@ void InputHandler::OnWidgetForDispatchWebTouchEvent(
   }
   RenderWidgetHostImpl* widget_host =
       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
+  if (host_ && widget_host == host_->GetRenderWidgetHost()) {
+    for (auto& event : events) {
+      if (event.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
+        event.tape_witness = tape_witness;
+      }
+    }
+  }
 
   RenderWidgetHostViewBase* root_view = target->GetRootView();
   if (!root_view) {

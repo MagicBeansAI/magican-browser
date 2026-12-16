@@ -629,8 +629,9 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
             : nullptr);
 
     if (pointer_event) {
-      result = SendTouchPointerEvent(pointer_event_target.target_element,
-                                     pointer_event, web_pointer_event.hovering);
+      result = SendTouchPointerEvent(
+          pointer_event_target.target_element, pointer_event,
+          web_pointer_event.hovering, web_pointer_event.tape_witness);
     } else {
       result = WebInputEventResult::kNotHandled;
     }
@@ -655,7 +656,8 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
 WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     Element* target,
     PointerEvent* pointer_event,
-    bool hovering) {
+    bool hovering,
+    const base::UnguessableToken& tape_witness) {
   if (non_hovering_pointers_canceled_)
     return WebInputEventResult::kNotHandled;
 
@@ -672,6 +674,21 @@ WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     // `ProcessCaptureAndPositionOfPointerEvent` below to immediately settle the
     // capture release.
     SetPointerCapture(pointer_event->pointerId(), target);
+  }
+
+  if (pointer_event->type() == event_type_names::kPointerup &&
+      pointer_event->pointer_type() ==
+          WebPointerProperties::PointerType::kTouch &&
+      !tape_witness.is_empty() &&
+      pointer_event_factory_->GetPointerIdsOfNonHoveringPointers().size() ==
+          1 &&
+      frame_->IsOutermostMainFrame() && target && target->isConnected() &&
+      !target->IsInShadowTree() &&
+      &target->GetDocument() == frame_->GetDocument()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+      web_frame->NotifyInputWitness(
+          tape_witness, *target, WebLocalFrame::TapeInputWitnessType::kTouch);
+    }
   }
 
   WebInputEventResult result = DispatchPointerEvent(target, pointer_event);
