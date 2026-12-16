@@ -144,6 +144,9 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
                                .Set("set_modes", base::DictValue().Set("work", false))
                                .Set("attempts", std::move(rows));
   ASSERT_TRUE(ValidatePairedRecoveryRows(plan, selected));
+  auto different_installation = plan.Clone();
+  different_installation.FindList("attempts")->back().GetDict().Set("server", "replacement-server");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(different_installation, selected));
   EXPECT_TRUE(IsSelectedPairedOffer(plan, first));
   EXPECT_TRUE(IsSelectedPairedOffer(plan, second));
   auto replacement = second.Clone();
