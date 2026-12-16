@@ -487,7 +487,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
   const auto* saved_selection = data ? data->FindList("selected_workspaces") : nullptr;
   const auto* saved_primary = data ? data->FindDict("primary_offer") : nullptr;
   if (!saved_selection || *saved_selection != selected_workspaces ||
-      !saved_primary || *saved_primary != primary_offer ||
+      !saved_primary || !SameConfirmedPairedOffer(*saved_primary, primary_offer) ||
       !rows || rows->empty() || rows->size() > 64)
     return std::nullopt;
   for (const auto& value : *rows) {

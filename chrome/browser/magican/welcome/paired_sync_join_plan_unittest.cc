@@ -53,6 +53,21 @@ TEST(PairedJoinAttemptTest, PriorAdmissionSurvivesLaterRetirement) {
   EXPECT_FALSE(attempt->TryAdmit());
 }
 
+TEST(PairedSyncJoinPlanTest, RecoveryIgnoresMutableOfferDisplayState) {
+  auto saved = Offer("ws_a", "work", "sp_11111111111111111111111111111111");
+  auto current = saved.Clone();
+  saved.FindDict("profile")->Set("joined", false);
+  current.FindDict("profile")->Set("joined", true);
+  current.FindDict("profile")->Set("label", "New label");
+  current.Set("workspace_label", "Renamed workspace");
+  EXPECT_TRUE(SameConfirmedPairedOffer(saved, current));
+  current.FindDict("profile")->Set("confirmed", false);
+  EXPECT_FALSE(SameConfirmedPairedOffer(saved, current));
+  current.FindDict("profile")->Set("confirmed", true);
+  current.FindDict("binding")->Set("sign_in_set", "other");
+  EXPECT_FALSE(SameConfirmedPairedOffer(saved, current));
+}
+
 TEST(PairedSyncJoinPlanTest, MarksEveryLivePairedWorkspace) {
   auto rows = base::JSONReader::ReadList(
       R"([{"workspaceId":"ws_a","paired":false},)"

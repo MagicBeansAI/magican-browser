@@ -13,6 +13,28 @@
 
 namespace magican::welcome {
 
+bool SameConfirmedPairedOffer(const base::DictValue& saved,
+                              const base::DictValue& current) {
+  const auto* saved_principal = saved.FindString("principal");
+  const auto* current_principal = current.FindString("principal");
+  const auto* saved_workspace = saved.FindString("workspace_id");
+  const auto* current_workspace = current.FindString("workspace_id");
+  const auto* saved_binding = saved.FindDict("binding");
+  const auto* current_binding = current.FindDict("binding");
+  const auto* saved_profile = saved.FindDict("profile");
+  const auto* current_profile = current.FindDict("profile");
+  const auto* saved_id = saved_profile ? saved_profile->FindString("id") : nullptr;
+  const auto* current_id = current_profile ? current_profile->FindString("id") : nullptr;
+  return saved_principal && !saved_principal->empty() && current_principal &&
+         *saved_principal == *current_principal && saved_workspace &&
+         !saved_workspace->empty() && current_workspace &&
+         *saved_workspace == *current_workspace && saved_binding &&
+         current_binding && *saved_binding == *current_binding && saved_id &&
+         sync::IsValidSyncProfileId(*saved_id) && current_id &&
+         *saved_id == *current_id &&
+         current_profile->FindBool("confirmed").value_or(false);
+}
+
 base::ListValue MarkJoinWorkspacesPaired(
     base::ListValue rows,
     const std::vector<std::string>& paired_workspace_ids) {

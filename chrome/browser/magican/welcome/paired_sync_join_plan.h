@@ -13,6 +13,10 @@
 
 namespace magican::welcome {
 
+// Matches only the durable authority tuple; confirmation is checked live.
+bool SameConfirmedPairedOffer(const base::DictValue& saved,
+                              const base::DictValue& current);
+
 // Pure. Marks each row paired iff its workspaceId is in paired_workspace_ids.
 base::ListValue MarkJoinWorkspacesPaired(
     base::ListValue rows,
