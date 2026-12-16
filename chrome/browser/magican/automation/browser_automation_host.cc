@@ -1320,6 +1320,36 @@ void BrowserAutomationHost::ProbeContextualAssist(ControlReply reply) {
   magican::menus::ProbeContextualAssist(AutomationProfile(), std::move(reply));
 }
 
+base::UnguessableToken BrowserAutomationHost::PrepareTapePointerRelease(
+    const LaneCommand& command) {
+  auto* contents = ContentsFor(command.tab);
+  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  if (!frame || !InLanePartition(command.tab) ||
+      NativeInputTargetError(command.lane, command.tab, frame)) {
+    return {};
+  }
+  const auto revision = WheelMutationRevision(command.tab);
+  if (!revision) {
+    return {};
+  }
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+         TabKey tab, NativeInputDocumentPin pin, uint64_t revision) {
+        auto* frame = pin.Resolve();
+        return host && frame && host->InLanePartition(tab) &&
+               !host->NativeInputTargetError(lane, tab, frame) &&
+               host->WheelMutationRevision(tab) == revision;
+      },
+      weak_factory_.GetWeakPtr(), command.lane, command.tab,
+      NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
+                             frame->GetNavigationId()},
+      *revision);
+  const auto token = base::UnguessableToken::Create();
+  return registry_.NoteTapePointerRelease(command, token, std::move(current))
+             ? token
+             : base::UnguessableToken();
+}
+
 void BrowserAutomationHost::CaptureTapeFrame(
     const std::string& lane,
     const std::string& execution_id,
@@ -1395,49 +1425,114 @@ void BrowserAutomationHost::CaptureTapeFrame(
       },
       weak_factory_.GetWeakPtr(), lane, execution_id, tab, document, *revision,
       capture_target, tape_receipt_id);
-  menus::CaptureVisibleTabPng(
-      contents, std::move(still_valid),
-      base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
-      base::BindOnce(
-          [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
-             const std::string& execution_id, TabKey tab, ControlReply reply,
-             std::optional<std::string> capture_target,
-             std::optional<int64_t> tape_receipt_id,
-             base::expected<std::string, std::string> png) {
-            constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
-            if (!png || png->empty() || png->size() > kMaxEncodedTapePng) {
-              std::move(reply).Run(
-                  base::unexpected(std::string("tape frame unavailable")));
-              return;
-            }
-            base::DictValue result;
-            result.Set("png", std::move(*png));
-            // The guarded capture proves custody at snapshot time.
-            result.Set("captureDriver", "agent");
-            if (tape_receipt_id) {
-              const auto receipt = base::NumberToString(*tape_receipt_id);
-              result.Set("tapeReceiptId", receipt);
-              const auto* button = host && capture_target
-                                       ? host->registry().ReadTapeButton(
-                                             lane, execution_id, tab,
+  auto capture = base::BindOnce(
+      [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+         const std::string& execution_id, TabKey tab, ControlReply reply,
+         std::optional<std::string> target, std::optional<int64_t> receipt_id,
+         base::RepeatingCallback<bool()> still_valid,
+         mojom::TapePointerReleaseDescriptionPtr description) {
+        if (!still_valid.Run()) {
+          std::move(reply).Run(
+              base::unexpected(std::string("tape frame unavailable")));
+          return;
+        }
+        menus::CaptureVisibleTabPng(
+            host->ContentsFor(tab), std::move(still_valid),
+            base::MakeRefCounted<menus::VisibleTabCaptureCancellation>(),
+            base::BindOnce(
+                [](base::WeakPtr<BrowserAutomationHost> host,
+                   const std::string& lane, const std::string& execution_id,
+                   TabKey tab, ControlReply reply,
+                   std::optional<std::string> target,
+                   std::optional<int64_t> receipt_id,
+                   mojom::TapePointerReleaseDescriptionPtr description,
+                   base::expected<std::string, std::string> png) {
+                  constexpr size_t kMaxEncodedTapePng = 3 * 1024 * 1024;
+                  if (!png || png->empty() ||
+                      png->size() > kMaxEncodedTapePng) {
+                    std::move(reply).Run(base::unexpected(
+                        std::string("tape frame unavailable")));
+                    return;
+                  }
+                  base::DictValue result;
+                  result.Set("png", std::move(*png));
+                  result.Set("captureDriver", "agent");
+                  if (receipt_id) {
+                    const auto receipt = base::NumberToString(*receipt_id);
+                    result.Set("tapeReceiptId", receipt);
+                    if (host && target) {
+                      auto& registry = host->registry();
+                      const auto* button = registry.ReadTapeButton(
+                          lane, execution_id, tab, *target, *receipt_id);
+                      std::string_view role = button ? "button" : "";
+                      if (!button && description &&
+                          !registry
+                               .ReadTapePointerRelease(lane, execution_id, tab,
+                                                       *target, *receipt_id)
+                               .is_empty()) {
+                        constexpr auto kTapeRoles =
+                            std::to_array<std::string_view>(
+                                {"button", "link", "checkbox", "radio",
+                                 "menuitem", "tab", "textbox", "combobox"});
+                        if (std::ranges::contains(kTapeRoles,
+                                                  description->role)) {
+                          role = description->role;
+                        }
+                      }
+                      if (!role.empty()) {
+                        result.Set("controlReceiptId", receipt);
+                        result.Set("controlRole", role);
+                        const auto& name =
+                            button ? button->name : description->name;
+                        if (role != "textbox" && role != "combobox" && name &&
+                            name->size() <= 640) {
+                          result.Set("controlNameSource", "accessible_name");
+                          result.Set("controlName", *name);
+                        }
+                      }
+                    }
+                  }
+                  if (target) {
+                    result.Set("targetId", std::move(*target));
+                  }
+                  std::move(reply).Run(std::move(result));
+                },
+                host, lane, execution_id, tab, std::move(reply),
+                std::move(target), receipt_id, std::move(description)));
+      },
+      weak_factory_.GetWeakPtr(), lane, execution_id, tab, std::move(reply),
+      capture_target, tape_receipt_id, std::move(still_valid));
+  const auto witness =
+      tape_receipt_id && capture_target
+          ? registry_.ReadTapePointerRelease(lane, execution_id, tab,
                                              *capture_target, *tape_receipt_id)
-                                       : nullptr;
-              if (button) {
-                result.Set("controlReceiptId", receipt);
-                result.Set("controlRole", "button");
-                if (button->name) {
-                  result.Set("controlNameSource", "accessible_name");
-                  result.Set("controlName", *button->name);
-                }
-              }
-            }
-            if (capture_target) {
-              result.Set("targetId", std::move(*capture_target));
-            }
-            std::move(reply).Run(std::move(result));
-          },
-          weak_factory_.GetWeakPtr(), lane, execution_id, tab, std::move(reply),
-          capture_target, tape_receipt_id));
+          : base::UnguessableToken();
+  if (witness.is_empty()) {
+    std::move(capture).Run(nullptr);
+    return;
+  }
+  // Description is optional. A renderer that does not answer promptly must
+  // not hold up the ordinary Tape capture.
+  auto pending = base::MakeRefCounted<base::RefCountedData<decltype(capture)>>(
+      std::move(capture));
+  auto finish =
+      [](scoped_refptr<base::RefCountedData<decltype(capture)>> pending,
+         mojom::TapePointerReleaseDescriptionPtr description) {
+        if (pending->data) {
+          std::move(pending->data).Run(std::move(description));
+        }
+      };
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(finish, pending,
+                     mojom::TapePointerReleaseDescriptionPtr()),
+      base::Milliseconds(100));
+  NativeControlDocument::GetOrCreateForCurrentDocument(frame)
+      ->remote()
+      ->TakeTapePointerRelease(witness,
+                               mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                                   base::BindOnce(finish, std::move(pending)),
+                                   mojom::TapePointerReleaseDescriptionPtr()));
 }
 
 void BrowserAutomationHost::CaptureContextualAssistTab(

@@ -1013,6 +1013,19 @@ BrowserInterfaceBrokerProxy& WebLocalFrameImpl::GetBrowserInterfaceBroker() {
   return GetFrame()->GetBrowserInterfaceBroker();
 }
 
+void WebLocalFrameImpl::SetPointerReleaseObserver(
+    PointerReleaseObserver observer) {
+  pointer_release_observer_ = std::move(observer);
+}
+
+void WebLocalFrameImpl::NotifyPointerRelease(
+    const base::UnguessableToken& token,
+    Element& target) {
+  if (pointer_release_observer_) {
+    pointer_release_observer_.Run(token, WebElement(&target));
+  }
+}
+
 WebDocument WebLocalFrameImpl::GetDocument() const {
   if (!GetFrame() || !GetFrame()->GetDocument())
     return WebDocument();

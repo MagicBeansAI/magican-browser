@@ -439,8 +439,9 @@ bool LaneRegistry::BeginTapeWorkAction(const LaneCommand& command,
       binding->second.tape_enabled &&
       binding->second.epoch == command.work_receipt_epoch &&
       !target_id.empty() && target_id.size() <= 128) {
-    binding->second.tape_action = TapeWorkAction{
-        command.command_id, command.tab, target_id, false, std::nullopt};
+    binding->second.tape_action =
+        TapeWorkAction{command.command_id, command.tab, target_id, false,
+                       std::nullopt,       std::nullopt};
     return true;
   }
   return false;
@@ -511,6 +512,43 @@ const LaneRegistry::TapeButton* LaneRegistry::ReadTapeButton(
   }
   const auto& button = work_action_receipt_sinks_.at(lane).tape_action->button;
   return button && button->document_current.Run() ? &*button : nullptr;
+}
+
+bool LaneRegistry::NoteTapePointerRelease(
+    const LaneCommand& command,
+    base::UnguessableToken token,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return false;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed || action->pointer_release ||
+      action->receipt_id != command.command_id || action->tab != command.tab ||
+      !IsOwned(command.lane, command.tab) ||
+      GetControl(command.tab) != Control::kAgent || !document_current.Run()) {
+    return false;
+  }
+  action->pointer_release =
+      TapePointerRelease{token, std::move(document_current)};
+  return true;
+}
+
+base::UnguessableToken LaneRegistry::ReadTapePointerRelease(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return {};
+  }
+  const auto& witness =
+      work_action_receipt_sinks_.at(lane).tape_action->pointer_release;
+  return witness && witness->document_current.Run() ? witness->token
+                                                    : base::UnguessableToken();
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {

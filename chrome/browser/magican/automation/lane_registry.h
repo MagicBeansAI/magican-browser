@@ -15,6 +15,7 @@
 
 #include "base/functional/callback.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/automation/lane_observers.h"
 
 namespace magican::automation {
@@ -193,6 +194,15 @@ class LaneRegistry {
                                    std::string_view target_id,
                                    int64_t receipt_id) const;
 
+  bool NoteTapePointerRelease(const LaneCommand& command,
+                              base::UnguessableToken token,
+                              base::RepeatingCallback<bool()> document_current);
+  base::UnguessableToken ReadTapePointerRelease(const std::string& lane,
+                                                std::string_view execution_id,
+                                                TabKey tab,
+                                                std::string_view target_id,
+                                                int64_t receipt_id) const;
+
   // Drops the lane's token and moves the grant generation. Until the lane
   // is granted again, no hello for it is admitted. A fill or viewer of this
   // grant never regains authority. Returns whether the lane had a token. A
@@ -326,12 +336,17 @@ class LaneRegistry {
   // Kept apart from lanes_: a grant outlives the lane's tabs and
   // connections, and a revocation must outlive the grant.
   std::map<std::string, std::string> lane_tokens_;
+  struct TapePointerRelease {
+    base::UnguessableToken token;
+    base::RepeatingCallback<bool()> document_current;
+  };
   struct TapeWorkAction {
     int64_t receipt_id;
     TabKey tab;
     std::string target_id;
     bool completed = false;
     std::optional<TapeButton> button;
+    std::optional<TapePointerRelease> pointer_release;
   };
   struct WorkActionReceiptSink {
     std::string execution_id;

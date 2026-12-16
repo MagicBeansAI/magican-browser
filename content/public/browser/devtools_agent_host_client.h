@@ -9,6 +9,7 @@
 #include <string>
 
 #include "base/containers/span.h"
+#include "base/unguessable_token.h"
 #include "content/common/content_export.h"
 #include "net/base/ip_endpoint.h"
 #include "url/origin.h"
@@ -80,6 +81,12 @@ class CONTENT_EXPORT DevToolsAgentHostClient {
 
   // Determines protocol message format.
   virtual bool UsesBinaryProtocol();
+
+  // In-process correlation for an exact root mouse command. Protocol
+  // parameters never supply this metadata.
+  virtual base::UnguessableToken TakePointerReleaseWitnessToken(int call_id) {
+    return {};
+  }
 
   // Returns "DevTools" | "Extension" | "RemoteDebugger" | "Other", which is
   // used to emit to the correct UMA histogram.

@@ -1486,9 +1486,24 @@ void AutomationSession::HandleSessionMessage(int id,
     message.Set("sessionId", session_id);
   }
   std::optional<std::string> json = ToJson(message);
-  if (json) {
-    attachment->channel->Send(std::move(*json));
+  if (!json) {
+    return;
   }
+  if (method == "Input.dispatchMouseEvent" &&
+      session_id == attachment->main_session_id) {
+    const auto observed =
+        attachment->observed_commands.find({session_id, wire_id});
+    if (observed != attachment->observed_commands.end() &&
+        observed->second.work_action == "pointer_release") {
+      const auto token = host_->PrepareTapePointerRelease(observed->second);
+      if (!token.is_empty()) {
+        attachment->channel->SendWithPointerReleaseWitness(std::move(*json),
+                                                           wire_id, token);
+        return;
+      }
+    }
+  }
+  attachment->channel->Send(std::move(*json));
 }
 
 bool AutomationSession::ClosedTabLaneAllowed(int id,

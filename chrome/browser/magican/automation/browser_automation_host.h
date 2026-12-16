@@ -138,6 +138,8 @@ class BrowserAutomationHost : public AutomationHost,
 
   // AutomationHost:
   LaneRegistry& registry() override;
+  base::UnguessableToken PrepareTapePointerRelease(
+      const LaneCommand& command) override;
   // The strip calls TakeWheelOnUserInput and RequestResume. It does not
   // release a hold.
   wheel::WheelController* wheel_controller() {

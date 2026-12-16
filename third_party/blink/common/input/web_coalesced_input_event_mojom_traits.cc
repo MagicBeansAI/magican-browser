@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
@@ -351,6 +352,11 @@ bool StructTraits<blink::mojom::EventDataView,
     PointerPropertiesFromPointerData(pointer_data, mouse_event);
     if (pointer_data->mouse_data) {
       mouse_event->click_count = pointer_data->mouse_data->click_count;
+      if (type == blink::WebInputEvent::Type::kMouseUp &&
+          pointer_data->mouse_data->pointer_release_witness) {
+        mouse_event->pointer_release_witness =
+            *pointer_data->mouse_data->pointer_release_witness;
+      }
 
       if (type == blink::WebInputEvent::Type::kMouseWheel &&
           pointer_data->mouse_data->wheel_data) {
@@ -449,8 +455,12 @@ StructTraits<blink::mojom::EventDataView,
   }
 
   return PointerDataFromPointerProperties(
-      *mouse_event, blink::mojom::MouseData::New(mouse_event->click_count,
-                                                 std::move(wheel_data)));
+      *mouse_event,
+      blink::mojom::MouseData::New(
+          mouse_event->click_count, std::move(wheel_data),
+          mouse_event->pointer_release_witness.is_empty()
+              ? std::nullopt
+              : std::make_optional(mouse_event->pointer_release_witness)));
 }
 
 // static

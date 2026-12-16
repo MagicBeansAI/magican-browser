@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/auto_reset.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
 #include "base/task/sequenced_task_runner.h"
@@ -101,6 +102,14 @@ const char kTargetClosedMessage[] = "Inspected target navigated or closed";
 const char kTargetCrashedMessage[] = "Target crashed";
 
 std::atomic<int> g_root_session_count{0};
+
+// The backend is called synchronously. Stack ownership also covers
+// reentrant dispatch and a response that destroys the session.
+struct PointerReleaseDispatch {
+  const DevToolsSession* session;
+  base::UnguessableToken token;
+};
+thread_local PointerReleaseDispatch* g_pointer_release_dispatch = nullptr;
 
 }  // namespace
 
@@ -453,7 +462,23 @@ void DevToolsSession::HandleCommandInternal(crdtp::Dispatchable dispatchable,
       perfetto::Flow::ProcessScoped(dispatchable.CallId()), "method",
       std::string(dispatchable.Method().begin(), dispatchable.Method().end()),
       "call_id", dispatchable.CallId());
+  PointerReleaseDispatch pointer_release{this, {}};
+  if (!root_session_ && dispatchable.HasCallId() &&
+      crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchMouseEvent"),
+                        dispatchable.Method())) {
+    pointer_release.token =
+        client_->TakePointerReleaseWitnessToken(dispatchable.CallId());
+  }
+  base::AutoReset dispatch_scope(&g_pointer_release_dispatch, &pointer_release);
   dispatcher_->Dispatch(dispatchable);
+}
+
+base::UnguessableToken DevToolsSession::TakePointerReleaseWitnessToken() {
+  if (!g_pointer_release_dispatch ||
+      g_pointer_release_dispatch->session != this) {
+    return {};
+  }
+  return std::exchange(g_pointer_release_dispatch->token, {});
 }
 
 void DevToolsSession::FallThrough(int call_id,

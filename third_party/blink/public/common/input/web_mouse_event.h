@@ -7,6 +7,7 @@
 
 #include "base/check_op.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_pointer_properties.h"
 #include "ui/base/mojom/menu_source_type.mojom-shared.h"
@@ -23,6 +24,9 @@ class BLINK_COMMON_EXPORT WebMouseEvent : public WebInputEvent,
   static constexpr PointerId kMousePointerId = std::numeric_limits<int>::max();
 
   int click_count = {};
+
+  // Browser-only correlation for an admitted release. Never a DOM field.
+  base::UnguessableToken pointer_release_witness;
 
   // Only used for contextmenu events.
   ui::mojom::MenuSourceType menu_source_type = ui::mojom::MenuSourceType::kNone;
