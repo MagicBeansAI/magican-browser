@@ -17,7 +17,7 @@ namespace magican::welcome {
 
 // Blocking operations on the owning profile's local-only join journal. A
 // damaged or unreadable journal is an error, never an absent attempt.
-enum class PairedJournalState { kAbsent, kPresent, kError };
+enum class PairedJournalState { kAbsent, kPresent, kCompleted, kError };
 struct PairedJournalRead {
   PairedJournalState state = PairedJournalState::kError;
   std::string record;
@@ -51,6 +51,10 @@ bool VerifyPairedJoinResume(const base::FilePath& owner_profile);
 // compared under the same interprocess lock as publication.
 bool ClearPairedJoinJournal(const base::FilePath& profile,
                             std::string_view expected);
+// Atomically preserves the exact completed attempt while removing the pending
+// name. A retry after an uncertain final reply can recover that same attempt.
+bool CompletePairedJoinJournal(const base::FilePath& profile,
+                               std::string_view expected);
 
 }  // namespace magican::welcome
 #endif  // CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_JOIN_JOURNAL_H_

@@ -1262,7 +1262,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_EQ(hub.receipt_reads(), 5);
   EXPECT_EQ(hub.nigori_reads(), 0);
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).state,
-            welcome::PairedJournalState::kAbsent);
+            welcome::PairedJournalState::kCompleted);
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record, saved.record);
   EXPECT_FALSE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
   EXPECT_TRUE(
       work_prefs->GetDict(sync::kCompletedPairedBookmarkJoinPref).empty());

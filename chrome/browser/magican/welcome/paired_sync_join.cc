@@ -518,7 +518,8 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
   auto journal = ReadPairedJoinJournal(owner_profile);
   if (journal.state == PairedJournalState::kAbsent)
     return RecoveredPairedPlan();
-  if (journal.state != PairedJournalState::kPresent || !attempt)
+  if ((journal.state != PairedJournalState::kPresent &&
+       journal.state != PairedJournalState::kCompleted) || !attempt)
     return std::nullopt;
   auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
   const auto* rows = data ? data->FindList("attempts") : nullptr;
@@ -526,6 +527,13 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
   // still gates the corresponding local stage on the UI thread.
   (void)verified_code_present;
   const auto* recorded_primary = data ? data->FindDict("primary_offer") : nullptr;
+  const auto* recorded_selection = data ? data->FindList("selected_workspaces") : nullptr;
+  if (!data || !recorded_primary || !recorded_selection ||
+      !ValidatePairedRecoveryRows(*data, *recorded_selection))
+    return std::nullopt;
+  if (journal.state == PairedJournalState::kCompleted && data && recorded_primary &&
+      !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary, true))
+    return RecoveredPairedPlan();
   if (!data || !recorded_primary ||
       !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary,
                            /*verified_code_present=*/true) ||
@@ -588,7 +596,8 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
     if (!receipt_stamp || *receipt_stamp != stamp)
       return std::nullopt;
     if (reply->status == 404 && state && *state == "not_found") {
-      if (!allow_replay || AdmitPairedSyncJoin(pipe, offer, attempt, id) != PairedJoinOutcome::kJoined)
+      if (!allow_replay || journal.state == PairedJournalState::kCompleted ||
+          AdmitPairedSyncJoin(pipe, offer, attempt, id) != PairedJoinOutcome::kJoined)
         return std::nullopt;
       continue;
     }

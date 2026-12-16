@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,6 +28,7 @@
 namespace magican::welcome {
 namespace {
 constexpr char kJournal[] = "MagicanPairedJoinPending.json";
+constexpr char kCompletedJournal[] = "MagicanPairedJoinCompleted.json";
 constexpr char kLock[] = ".MagicanPairedJoinPending.lock";
 constexpr size_t kMaxJournalBytes = 64 * 1024;
 
@@ -53,8 +55,9 @@ std::optional<LockedProfile> LockProfile(const base::FilePath& profile) {
   return LockedProfile{std::move(dir), std::move(lock)};
 }
 
-PairedJournalRead ReadLocked(int dir) {
-  base::ScopedFD file(HANDLE_EINTR(openat(dir, kJournal,
+PairedJournalRead ReadLocked(int dir, const char* name = kJournal,
+                             PairedJournalState present = PairedJournalState::kPresent) {
+  base::ScopedFD file(HANDLE_EINTR(openat(dir, name,
       O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
   if (!file.is_valid())
     return {errno == ENOENT ? PairedJournalState::kAbsent
@@ -74,7 +77,7 @@ PairedJournalRead ReadLocked(int dir) {
       return {};
     offset += static_cast<size_t>(n);
   }
-  return {PairedJournalState::kPresent, std::move(data)};
+  return {present, std::move(data)};
 }
 std::optional<base::DictValue> ReadSyncedJson(const base::FilePath& directory,
                                               const char* name) {
@@ -110,7 +113,13 @@ std::optional<base::DictValue> ReadSyncedJson(const base::FilePath& directory,
 PairedJournalRead ReadPairedJoinJournal(const base::FilePath& profile) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   auto locked = LockProfile(profile);
-  return locked ? ReadLocked(locked->directory.get()) : PairedJournalRead{};
+  if (!locked)
+    return {};
+  auto pending = ReadLocked(locked->directory.get());
+  return pending.state == PairedJournalState::kAbsent
+      ? ReadLocked(locked->directory.get(), kCompletedJournal,
+                   PairedJournalState::kCompleted)
+      : std::move(pending);
 }
 
 bool CreatePairedJoinJournal(const base::FilePath& profile,
@@ -252,5 +261,27 @@ bool ClearPairedJoinJournal(const base::FilePath& profile,
       current.record != expected)
     return false;
   return unlinkat(dir, kJournal, 0) == 0 && HANDLE_EINTR(fsync(dir)) == 0;
+}
+
+bool CompletePairedJoinJournal(const base::FilePath& profile,
+                               std::string_view expected) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  auto locked = LockProfile(profile);
+  if (!locked)
+    return false;
+  const int dir = locked->directory.get();
+  const auto current = ReadLocked(dir);
+  if (current.state == PairedJournalState::kAbsent) {
+    const auto completed = ReadLocked(dir, kCompletedJournal,
+                                      PairedJournalState::kCompleted);
+    return completed.state == PairedJournalState::kCompleted &&
+           completed.record == expected && HANDLE_EINTR(fsync(dir)) == 0;
+  }
+  if (current.state != PairedJournalState::kPresent || current.record != expected)
+    return false;
+  // Atomic rename retains the complete attempt on either side of a crash.
+  // Replacing an older completion is safe while this exact pending file exists.
+  return HANDLE_EINTR(renameat(dir, kJournal, dir, kCompletedJournal)) == 0 &&
+         HANDLE_EINTR(fsync(dir)) == 0;
 }
 }  // namespace magican::welcome

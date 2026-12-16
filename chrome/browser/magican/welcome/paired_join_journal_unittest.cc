@@ -29,6 +29,24 @@ TEST(PairedJoinJournalTest, NeverReplacesOrClearsAnotherAttempt) {
             PairedJournalState::kAbsent);
 }
 
+TEST(PairedJoinJournalTest, CompletionRetainsExactAttemptAcrossFinalRemoval) {
+  base::ScopedTempDir profile;
+  ASSERT_TRUE(profile.CreateUniqueTempDir());
+  ASSERT_TRUE(CreatePairedJoinJournal(profile.GetPath(), "attempt-a"));
+  EXPECT_FALSE(CompletePairedJoinJournal(profile.GetPath(), "attempt-b"));
+  EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).state, PairedJournalState::kPresent);
+  ASSERT_TRUE(CompletePairedJoinJournal(profile.GetPath(), "attempt-a"));
+  const auto after_removal = ReadPairedJoinJournal(profile.GetPath());
+  EXPECT_EQ(after_removal.state, PairedJournalState::kCompleted);
+  EXPECT_EQ(after_removal.record, "attempt-a");
+  EXPECT_TRUE(CompletePairedJoinJournal(profile.GetPath(), "attempt-a"));
+  EXPECT_FALSE(CompletePairedJoinJournal(profile.GetPath(), "attempt-b"));
+  ASSERT_TRUE(CreatePairedJoinJournal(profile.GetPath(), "attempt-b"));
+  EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).record, "attempt-b");
+  ASSERT_TRUE(CompletePairedJoinJournal(profile.GetPath(), "attempt-b"));
+  EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).record, "attempt-b");
+}
+
 TEST(PairedJoinJournalTest, RestartRetainsPlanUntilAllProfilesAreDurable) {
   base::ScopedTempDir owner;
   base::ScopedTempDir first;
