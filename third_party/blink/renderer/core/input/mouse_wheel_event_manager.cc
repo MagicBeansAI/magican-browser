@@ -38,7 +38,7 @@ void MouseWheelEventManager::Trace(Visitor* visitor) const {
 
 void MouseWheelEventManager::ClearPendingWheelWitness() {
   if (pending_wheel_scroller_) {
-    pending_wheel_scroller_->SetPendingTapeWheelWitness({});
+    pending_wheel_scroller_->SetPendingTapeWheelWitness({}, {});
     pending_wheel_scroller_ = nullptr;
   }
 }
@@ -121,38 +121,9 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
         wheel_target_->GetDocument().IsVerticalScrollEnforced();
     DispatchEventResult dom_event_result =
         wheel_target_->DispatchEvent(*dom_event);
-    if (dom_event_result == DispatchEventResult::kNotCanceled &&
-        !event.tape_witness.is_empty() && frame_->IsOutermostMainFrame() &&
-        wheel_target_) {
-      // Bind the token to the innermost scroller that can move in the wheel's
-      // direction; SetScrollOffsetInternal consumes it only after the offset
-      // actually changes on that scroller.
-      for (ScrollableArea& scrollable :
-           ScrollableAreaTraversal(wheel_target_.Get())) {
-        const ScrollOffset offset = scrollable.GetScrollOffset();
-        const bool can_vertical =
-            (event.delta_y > 0 &&
-             offset.y() < scrollable.MaximumScrollOffset().y()) ||
-            (event.delta_y < 0 &&
-             offset.y() > scrollable.MinimumScrollOffset().y());
-        const bool can_horizontal =
-            (event.delta_x > 0 &&
-             offset.x() < scrollable.MaximumScrollOffset().x()) ||
-            (event.delta_x < 0 &&
-             offset.x() > scrollable.MinimumScrollOffset().x());
-        if (can_vertical || can_horizontal) {
-          if (pending_wheel_scroller_ &&
-              pending_wheel_scroller_.Get() != &scrollable) {
-            pending_wheel_scroller_->SetPendingTapeWheelWitness({});
-          }
-          pending_wheel_scroller_ = &scrollable;
-          scrollable.SetPendingTapeWheelWitness(
-              event.tape_witness,
-              gfx::Vector2dF(event.delta_x, event.delta_y));
-          break;
-        }
-      }
-    }
+    // A direction and time window do not establish that this event caused a
+    // later offset change. Leave wheel witnesses unset until the compositor
+    // provides an exact scroll-sequence identity.
     if (dom_event_result != DispatchEventResult::kNotCanceled) {
       // Reset the target if the dom event is cancelled to make sure that new
       // targeting happens for the next wheel event.

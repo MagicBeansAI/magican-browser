@@ -626,7 +626,9 @@ bool InputMethodController::CommitText(
     const Vector<ImeTextSpan>& ime_text_spans,
     int relative_caret_position) {
   last_unambiguous_commit_recipient_ = nullptr;
-  commit_recipient_ambiguous_ = false;
+  // Composition callbacks may retarget the edit without leaving a provable
+  // recipient. Ordinary insertions are checked across beforeinput below.
+  commit_recipient_ambiguous_ = HasComposition();
   Element* const initial_focus = GetDocument().FocusedElement();
   Element* const initial_root =
       Selection().ComputeVisibleSelectionInDomTree().RootEditableElement();
@@ -639,7 +641,7 @@ bool InputMethodController::CommitText(
         InsertTextAndMoveCaret(text, relative_caret_position, ime_text_spans);
   }
 
-  if (result && !commit_recipient_ambiguous_ && initial_focus &&
+  if (result && IsAvailable() && !commit_recipient_ambiguous_ && initial_focus &&
       initial_focus->isConnected() &&
       Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() ==
           initial_root) {
@@ -878,13 +880,13 @@ bool InputMethodController::InsertText(const String& text) {
   if (DispatchBeforeInputInsertText(before, text) !=
       DispatchEventResult::kNotCanceled)
     return false;
+  if (!IsAvailable())
+    return false;
   if (GetDocument().FocusedElement() != before ||
       Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() !=
           root_before) {
     commit_recipient_ambiguous_ = true;
   }
-  if (!IsAvailable())
-    return false;
   GetEditor().InsertText(text, nullptr);
   return true;
 }

@@ -4206,13 +4206,16 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
         (!navigation_error || navigation_error->empty())) {
       if (command.work_action == "capture") {
         host_->ConfirmTapeDocumentWitness(command);
-      } else if (command.work_action == "navigate") {
+      } else if (command.work_action == "navigate" &&
+                 command.method == "Page.navigate") {
         std::optional<base::UnguessableToken> loader_id;
         if (const auto* loader = result->FindString("loaderId")) {
           loader_id = base::UnguessableToken::DeserializeFromString(*loader);
         }
-        host_->ConfirmTapeNavigation(
-            command, loader_id, command.method == "Page.navigate");
+        host_->ConfirmTapeNavigation(command, loader_id, true);
+      } else if (command.work_action == "navigate") {
+        // Reload/history replies do not identify the committed loader.
+        host_->CancelTapeNavigation(command);
       }
       host_->registry().SendWorkActionReceipt(command);
     } else {
