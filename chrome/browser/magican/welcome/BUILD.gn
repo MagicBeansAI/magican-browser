@@ -137,7 +137,7 @@ source_set("welcome") {
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/profiles:profile_util",
-    "//chrome/common:chrome_isolated_world_ids",
+    "//chrome/common",
     "//chrome/browser/sync",
     "//chrome/browser/ui/browser_window",
     "//chrome/browser/ui/navigator",
