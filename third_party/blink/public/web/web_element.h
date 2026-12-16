@@ -203,6 +203,11 @@ class BLINK_EXPORT WebElement : public WebNode {
   // function will update the layout if required.
   std::vector<gfx::Rect> ClientRectsInWidget();
 
+  // Conservatively verifies the complete layout range of a single direct text
+  // node in the outermost frame. Refuses clipped or occluded text, uncertain
+  // paint, and any non-opaque resolved color or text fill.
+  bool HasFullyVisiblePlainText() const;
+
   // Returns the image contents of this element or a null SkBitmap
   // if there isn't any.
   SkBitmap ImageContents();

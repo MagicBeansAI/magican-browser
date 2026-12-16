@@ -16,7 +16,6 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
-#include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "base/unguessable_token.h"
 #include "chrome/common/magican/native_control.mojom.h"
@@ -195,68 +194,39 @@ std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
   return name.Utf8();
 }
 
-bool IsRenderedPaymentTerm(blink::WebElement element) {
-  if (element.IsNull()) {
-    return false;
-  }
-  const auto text_node = element.FirstChild();
-  if (!element.IsConnected() ||
+bool IsRenderedPaymentTerm(const blink::WebElement& element) {
+  if (element.IsNull() || !element.IsConnected() ||
       element.InteractionDisallowedReason(/*check_aria=*/true) ||
-      element.IsContentEditable() || text_node.IsNull() ||
-      !text_node.IsTextNode() || !text_node.NextSibling().IsNull() ||
-      !element.QuerySelector("input, textarea, select, [contenteditable]")
-           .IsNull()) {
+      element.IsContentEditable()) {
     return false;
   }
-  const gfx::Rect visible_bounds = element.VisibleBoundsInWidget();
-  const auto client_rects = element.ClientRectsInWidget();
-  if (visible_bounds.IsEmpty() || client_rects.empty()) {
-    return false;
-  }
-  // VisibleBoundsInWidget clips to ancestor and viewport clips. Every client
-  // rect must be wholly contained; an intersecting sliver is not sufficient
-  // evidence for a price or payee the user cannot read in full.
-  for (const gfx::Rect& rect : client_rects) {
-    if (rect.IsEmpty() || !visible_bounds.Contains(rect)) {
+  int depth = 0;
+  for (blink::WebNode node = element; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    if (++depth > 128) {
+      return false;
+    }
+    const auto ancestor = node.DynamicTo<blink::WebElement>();
+    if (!ancestor.IsNull() &&
+        (ancestor.HasAttribute("hidden") || ancestor.HasAttribute("inert") ||
+         ancestor.HasAttribute("data-private") ||
+         ancestor.HasAttribute("data-sensitive") ||
+         ancestor.HasAttribute("data-secret") ||
+         base::EqualsCaseInsensitiveASCII(
+             ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
+         ancestor.GetComputedValue("visibility") != "visible" ||
+         ancestor.GetComputedValue("overflow") != "visible" ||
+         ancestor.GetComputedValue("clip") != "auto" ||
+         ancestor.GetComputedValue("clip-path") != "none" ||
+         ancestor.GetComputedValue("mask-image") != "none" ||
+         ancestor.GetComputedValue("filter") != "none" ||
+         ancestor.GetComputedValue("content-visibility") != "visible" ||
+         ancestor.GetComputedValue("text-overflow") != "clip" ||
+         ancestor.GetComputedValue("-webkit-line-clamp") != "none")) {
       return false;
     }
   }
-  auto is_painted_color = [](const std::string& color) {
-    return color != "transparent" &&
-           !RE2::PartialMatch(
-               color, R"(rgba?\([^)]*,\s*0(?:\.0+)?\s*\))") &&
-           !RE2::PartialMatch(
-               color, R"(rgb\([^)]*/\s*0(?:\.0+)?\s*\))");
-  };
-  if (!is_painted_color(element.GetComputedValue("color").Utf8()) ||
-      !is_painted_color(
-          element.GetComputedValue("-webkit-text-fill-color").Utf8())) {
-    return false;
-  }
-  for (blink::WebNode node = element; !node.IsNull();
-       node = node.ParentOrShadowHostNode()) {
-    const auto ancestor = node.DynamicTo<blink::WebElement>();
-    if (!ancestor.IsNull()) {
-      double opacity = 0;
-      if (!base::StringToDouble(ancestor.GetComputedValue("opacity").Utf8(),
-                                &opacity) ||
-          opacity <= 0 || ancestor.HasAttribute("hidden") ||
-          ancestor.HasAttribute("inert") ||
-          ancestor.HasAttribute("data-private") ||
-          ancestor.HasAttribute("data-sensitive") ||
-          ancestor.HasAttribute("data-secret") ||
-          base::EqualsCaseInsensitiveASCII(
-              ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
-          ancestor.GetComputedValue("display") == "none" ||
-          ancestor.GetComputedValue("visibility") != "visible" ||
-          ancestor.GetComputedValue("overflow") != "visible" ||
-          ancestor.GetComputedValue("clip-path") != "none" ||
-          ancestor.GetComputedValue("mask-image") != "none") {
-        return false;
-      }
-    }
-  }
-  return true;
+  return element.HasFullyVisiblePlainText();
 }
 
 blink::WebElement FindPaymentOrderContext(const blink::WebElement& element) {
@@ -703,7 +673,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     }
     auto terms = ReadRenderedPaymentTerms(matches[0]);
     const auto action_name = TapeButtonName(matches[0]);
-    if (!terms || !action_name) {
+    if (!terms || !action_name || !document.Equals(frame->GetDocument())) {
       std::move(callback).Run(nullptr, nullptr);
       return;
     }
@@ -737,6 +707,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         (*current_terms)->scale != expected_terms->scale ||
         (*current_terms)->payable_id != expected_terms->payable_id ||
         *action_name != expected_terms->action_name ||
+        !document.Equals(frame->GetDocument()) ||
         base::TimeTicks::Now() >= deadline) {
       std::move(callback).Run(NativeControlDispatch::kRejected);
       return;

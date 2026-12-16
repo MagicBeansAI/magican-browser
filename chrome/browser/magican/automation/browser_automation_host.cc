@@ -920,7 +920,7 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
   using Error = NativeInputError;
   const auto* status = registry_.observers().GetStatus(lane);
   const auto bound = registry_.BoundTab(lane);
-  if (!HasNativeControls() || !status ||
+  if (!BUILDFLAG(IS_MAC) || !HasNativeControls() || !status ||
       status->status != LaneRunStatus::kRunning ||
       status->execution_id != execution_id || !bound ||
       !registry_.RunIsOpen(lane) || !registry_.IsOwned(lane, *bound) ||
@@ -1095,7 +1095,7 @@ void BrowserAutomationHost::CommitPagePayment(
     int64_t permit_expires_at_ms,
     PagePaymentCommitReply reply) {
   auto prepared = prepared_page_payments_.find(payment_ref);
-  if (prepared == prepared_page_payments_.end()) {
+  if (!BUILDFLAG(IS_MAC) || prepared == prepared_page_payments_.end()) {
     std::move(reply).Run(std::string("changed"));
     return;
   }
