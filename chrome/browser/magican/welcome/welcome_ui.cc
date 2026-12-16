@@ -2600,6 +2600,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               expected.push_back({std::move(path), std::move(target.sync_id),
                                   std::move(target.pending)});
             }
+            if (!VerifyAllPairedJoinPrefs(expected) || journal.empty() ||
+                (require_resume && !VerifyPairedJoinResume(owner_path)) ||
+                attempt->retired())
+              return false;
             // Secondary stages alone are not the final settlement. Retain
             // the plan until the keyed primary phase is also durable.
             return false;
