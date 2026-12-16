@@ -161,7 +161,7 @@ void WidgetInputHandlerImpl::ImeCommitText(
     const gfx::Range& range,
     int32_t relative_cursor_position,
     mojom::blink::DOMNodeIdPtr target_dom_node_id,
-    std::optional<base::UnguessableToken> tape_witness,
+    const std::optional<base::UnguessableToken>& tape_witness,
     ImeCommitTextCallback callback) {
   // TODO(470910193): Avoid use of GetCurrentDefault() in Blink.
   RunOnMainThread(base::BindOnce(
