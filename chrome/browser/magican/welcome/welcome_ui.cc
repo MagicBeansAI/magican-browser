@@ -2600,9 +2600,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               expected.push_back({std::move(path), std::move(target.sync_id),
                                   std::move(target.pending)});
             }
-            return VerifyAllPairedJoinPrefs(expected) &&
-                   (!require_resume || VerifyPairedJoinResume(owner_path)) &&
-                   !attempt->retired() && ClearPairedJoinJournal(owner_path, journal);
+            // Secondary stages alone are not the final settlement. Retain
+            // the plan until the keyed primary phase is also durable.
+            return false;
           }, owner->GetPath(), manager->user_data_dir(), multi_pipe_journal_,
           multi_pipe_requires_restart_, std::move(multi_pipe_staged_),
           multi_pipe_retirement_);

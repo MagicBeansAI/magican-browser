@@ -528,15 +528,10 @@ std::optional<std::string> ReconcilePairedJoinJournal(
       return std::nullopt;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
-    if (reply->status == 404 && state && *state == "not_found") {
-      // A 404 is not proof of prior admission. Replay only after the current
-      // activation has renewed the exact saved selection and primary offer.
-      if (!IsOfferForPipe(*offer, *it) ||
-          AdmitPairedSyncJoin(*it, *offer, attempt, *id) !=
-              PairedJoinOutcome::kJoined)
-        return std::nullopt;
-      continue;
-    }
+    // A replacement grant can produce the same scoped 404 as the original
+    // pipe. Never replay until the journal carries an authoritative stamp.
+    if (reply->status == 404 && state && *state == "not_found")
+      return std::nullopt;
     const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
