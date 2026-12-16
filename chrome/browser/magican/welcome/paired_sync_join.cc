@@ -508,11 +508,8 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     return std::nullopt;
   auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
   const auto* rows = data ? data->FindList("attempts") : nullptr;
-  const auto* saved_selection = data ? data->FindList("selected_workspaces") : nullptr;
-  const auto* saved_primary = data ? data->FindDict("primary_offer") : nullptr;
-  const auto requires_code = data ? data->FindBool("requires_verified_code") : std::nullopt;
-  if (!requires_code || (*requires_code && !verified_code_present) || !saved_selection || *saved_selection != selected_workspaces ||
-      !saved_primary || !SameConfirmedPairedOffer(*saved_primary, primary_offer) ||
+  if (!data || !CanResumePairedPlan(*data, selected_workspaces, primary_offer,
+                                     verified_code_present) ||
       !rows || rows->empty() || rows->size() > 64)
     return std::nullopt;
   size_t primary_count = 0;
@@ -558,7 +555,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
       return std::nullopt;
     const auto fresh = FetchPairedSyncOffer(*it, std::nullopt);
     const auto* fresh_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
-    if (!fresh || !fresh_stamp || *fresh_stamp != *stamp ||
+    if (!fresh || !fresh_stamp || !SamePairedPipeStamp(*stamp, *fresh_stamp) ||
         !SameConfirmedPairedOffer(*offer, *fresh))
       return std::nullopt;
     auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));

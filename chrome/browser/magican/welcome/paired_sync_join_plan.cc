@@ -19,6 +19,10 @@ bool IsValidPairedPipeStamp(std::string_view stamp) {
          base::ContainsOnlyChars(stamp, "0123456789abcdef");
 }
 
+bool SamePairedPipeStamp(std::string_view saved, std::string_view current) {
+  return IsValidPairedPipeStamp(saved) && saved == current;
+}
+
 bool SameConfirmedPairedOffer(const base::DictValue& saved,
                               const base::DictValue& current) {
   const auto* saved_principal = saved.FindString("principal");
@@ -39,6 +43,18 @@ bool SameConfirmedPairedOffer(const base::DictValue& saved,
          sync::IsValidSyncProfileId(*saved_id) && current_id &&
          *saved_id == *current_id &&
          current_profile->FindBool("confirmed").value_or(false);
+}
+
+bool CanResumePairedPlan(const base::DictValue& plan,
+                         const base::ListValue& selection,
+                         const base::DictValue& current_primary,
+                         bool verified_code_present) {
+  const auto requires_code = plan.FindBool("requires_verified_code");
+  const auto* saved_selection = plan.FindList("selected_workspaces");
+  const auto* saved_primary = plan.FindDict("primary_offer");
+  return requires_code && (!*requires_code || verified_code_present) &&
+         saved_selection && *saved_selection == selection && saved_primary &&
+         SameConfirmedPairedOffer(*saved_primary, current_primary);
 }
 
 base::ListValue MarkJoinWorkspacesPaired(

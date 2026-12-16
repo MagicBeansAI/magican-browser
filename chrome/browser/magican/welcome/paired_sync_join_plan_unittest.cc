@@ -58,6 +58,10 @@ TEST(PairedSyncJoinPlanTest, PipeStampMustBeCanonical) {
   EXPECT_FALSE(IsValidPairedPipeStamp(std::string(63, 'a')));
   EXPECT_FALSE(IsValidPairedPipeStamp(std::string(64, 'A')));
   EXPECT_FALSE(IsValidPairedPipeStamp(std::string(64, 'g')));
+  // A replacement grant, even on the same device and server, must not be
+  // used to interpret a missing receipt or replay the old request.
+  EXPECT_TRUE(SamePairedPipeStamp(std::string(64, 'a'), std::string(64, 'a')));
+  EXPECT_FALSE(SamePairedPipeStamp(std::string(64, 'a'), std::string(64, 'b')));
 }
 
 TEST(PairedSyncJoinPlanTest, RecoveryIgnoresMutableOfferDisplayState) {
@@ -73,6 +77,24 @@ TEST(PairedSyncJoinPlanTest, RecoveryIgnoresMutableOfferDisplayState) {
   current.FindDict("profile")->Set("confirmed", true);
   current.FindDict("binding")->Set("sign_in_set", "other");
   EXPECT_FALSE(SameConfirmedPairedOffer(saved, current));
+}
+
+TEST(PairedSyncJoinPlanTest, RestartRequiresOriginalSelectionAndCode) {
+  auto primary = Offer("ws_a", "work", "sp_11111111111111111111111111111111");
+  base::ListValue selected;
+  selected.Append("ws_a");
+  selected.Append("ws_b");
+  auto plan = base::DictValue()
+                  .Set("selected_workspaces", selected.Clone())
+                  .Set("primary_offer", primary.Clone())
+                  .Set("requires_verified_code", true);
+  EXPECT_FALSE(CanResumePairedPlan(plan, selected, primary, false));
+  EXPECT_TRUE(CanResumePairedPlan(plan, selected, primary, true));
+  auto other_selection = selected.Clone();
+  other_selection.Append("ws_c");
+  EXPECT_FALSE(CanResumePairedPlan(plan, other_selection, primary, true));
+  primary.FindDict("profile")->Set("joined", true);
+  EXPECT_TRUE(CanResumePairedPlan(plan, selected, primary, true));
 }
 
 TEST(PairedSyncJoinPlanTest, MarksEveryLivePairedWorkspace) {

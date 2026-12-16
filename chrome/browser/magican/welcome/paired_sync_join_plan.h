@@ -16,10 +16,15 @@ namespace magican::welcome {
 
 // Hub-issued, non-secret exact pairing and Browser Sync grant stamp.
 bool IsValidPairedPipeStamp(std::string_view stamp);
+bool SamePairedPipeStamp(std::string_view saved, std::string_view current);
 
 // Matches only the durable authority tuple; confirmation is checked live.
 bool SameConfirmedPairedOffer(const base::DictValue& saved,
                               const base::DictValue& current);
+bool CanResumePairedPlan(const base::DictValue& plan,
+                         const base::ListValue& selection,
+                         const base::DictValue& current_primary,
+                         bool verified_code_present);
 
 // Pure. Marks each row paired iff its workspaceId is in paired_workspace_ids.
 base::ListValue MarkJoinWorkspacesPaired(
