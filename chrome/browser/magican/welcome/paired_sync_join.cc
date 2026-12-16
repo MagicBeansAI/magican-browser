@@ -474,7 +474,7 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     offers.push_back(std::move(*offer));
   }
   auto deduplicated =
-      DeduplicatePairedOffersBySignInSet(std::move(offers));
+      ValidatePairedOffersBySignInSet(std::move(offers));
   if (!deduplicated) {
     return std::nullopt;
   }
@@ -494,88 +494,81 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
   return result;
 }
 
-std::optional<std::string> ReconcilePairedJoinJournal(
+std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
     const base::FilePath& owner_profile,
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
     bool verified_code_present,
-    scoped_refptr<PairedJoinAttempt> attempt) {
+    scoped_refptr<PairedJoinAttempt> attempt,
+    bool allow_replay) {
   auto journal = ReadPairedJoinJournal(owner_profile);
   if (journal.state == PairedJournalState::kAbsent)
-    return std::string();
+    return RecoveredPairedPlan();
   if (journal.state != PairedJournalState::kPresent || !attempt)
     return std::nullopt;
   auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
   const auto* rows = data ? data->FindList("attempts") : nullptr;
-  // The user's renewed exact selection authorizes receipt reconciliation.
-  // A missing in-memory code still blocks local staging in the UI; allowing
-  // the exact keyed primary join here lets that code be verified after restart.
+  // Exact renewed selection authorizes remote reconciliation; a missing code
+  // still gates the corresponding local stage on the UI thread.
   (void)verified_code_present;
   if (!data || !CanResumePairedPlan(*data, selected_workspaces, primary_offer,
                                      /*verified_code_present=*/true) ||
-      !rows || rows->empty() || rows->size() > 64)
+      !ValidatePairedRecoveryRows(*data, selected_workspaces) || !rows)
     return std::nullopt;
-  size_t primary_count = 0;
+
+  // Validate every current offer before any row can issue a replay. Keep the
+  // actual captured lease and original offer through the UI handoff.
+  std::vector<PairedWorkspaceEnrollment> validated;
   for (const auto& value : *rows) {
-    const auto* row = value.GetIfDict();
-    const auto* id = row ? row->FindString("attempt_id") : nullptr;
-    const auto* profile = row ? row->FindString("sync_profile") : nullptr;
-    const auto* binding = row ? row->FindDict("binding") : nullptr;
-    const auto* workspace = row ? row->FindString("workspace") : nullptr;
-    const auto* server = row ? row->FindString("server") : nullptr;
-    const auto* peer = row ? row->FindString("peer") : nullptr;
-    const auto* device = row ? row->FindString("device") : nullptr;
-    const auto* offer = row ? row->FindDict("offer") : nullptr;
-    const auto* stamp = row ? row->FindString("pipe_stamp") : nullptr;
-    const auto* offered_stamp = offer ? offer->FindString("pipe_stamp") : nullptr;
-    const auto is_primary = row ? row->FindBool("is_primary") : std::nullopt;
-    const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
-    const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
-    const auto* offered_binding = offer ? offer->FindDict("binding") : nullptr;
-    const auto* offered_workspace = offer ? offer->FindString("workspace_id") : nullptr;
-    if (!id || !base::Uuid::ParseCaseInsensitive(*id).is_valid() ||
-        *id == "00000000-0000-0000-0000-000000000000" || !profile ||
-        !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
-        !server || !peer || !device || !offer || !stamp ||
-        !IsValidPairedPipeStamp(*stamp) || !offered_stamp ||
-        *offered_stamp != *stamp || !is_primary || !offered_id ||
-        *offered_id != *profile || !offered_binding ||
-        *offered_binding != *binding || !offered_workspace ||
-        *offered_workspace != *workspace || attempt->retired())
+    const auto& row = value.GetDict();
+    const auto* workspace = row.FindString("workspace");
+    const auto* server = row.FindString("server");
+    const auto* peer = row.FindString("peer");
+    const auto* device = row.FindString("device");
+    const auto* stamp = row.FindString("pipe_stamp");
+    const auto* offer = row.FindDict("offer");
+    if (!workspace || !server || !peer || !device || !stamp || !offer ||
+        attempt->retired())
       return std::nullopt;
-    if (*is_primary) {
-      ++primary_count;
-      if (!SameConfirmedPairedOffer(*offer, primary_offer))
-        return std::nullopt;
-    }
-    const auto it = std::ranges::find_if(live_pipes, [&](const auto& pipe) {
-      return pipe.owner_profile_path == owner_profile &&
-             pipe.workspace == *workspace && pipe.device_id == *device &&
-             HasLivePairedOrigin(pipe) && pipe.lease->server_id() == *server &&
-             pipe.lease->peer_node_id() == *peer;
+    const auto pipe = std::ranges::find_if(live_pipes, [&](const auto& current) {
+      return current.owner_profile_path == owner_profile &&
+             current.workspace == *workspace && current.device_id == *device &&
+             HasLivePairedOrigin(current) && current.lease->server_id() == *server &&
+             current.lease->peer_node_id() == *peer;
     });
-    if (it == live_pipes.end())
+    if (pipe == live_pipes.end())
       return std::nullopt;
-    const auto fresh = FetchPairedSyncOffer(*it, std::nullopt);
+    const auto fresh = FetchPairedSyncOffer(*pipe, std::nullopt);
     const auto* fresh_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
     if (!fresh || !fresh_stamp || !SamePairedPipeStamp(*stamp, *fresh_stamp) ||
-        !SameConfirmedPairedOffer(*offer, *fresh))
+        !SameConfirmedPairedOffer(*offer, *fresh) || attempt->retired())
+      return std::nullopt;
+    validated.emplace_back(*pipe, offer->Clone());
+  }
+
+  for (size_t i = 0; i < rows->size(); ++i) {
+    const auto& row = (*rows)[i].GetDict();
+    const auto& [pipe, offer] = validated[i];
+    const auto& id = *row.FindString("attempt_id");
+    const auto& profile = *row.FindString("sync_profile");
+    const auto& binding = *row.FindDict("binding");
+    const auto& stamp = *row.FindString("pipe_stamp");
+    if (attempt->retired() || !HasLivePairedOrigin(pipe))
       return std::nullopt;
     auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
     auto reply = transport->Send(PairedSyncRequest(
-        *it, "GET", kPairedSyncPath + *profile + "/join-receipt?attempt_id=" + *id + "&pipe_stamp=" + *stamp));
-    if (!reply.has_value() || !HasLivePairedOrigin(*it) ||
+        pipe, "GET", kPairedSyncPath + profile + "/join-receipt?attempt_id=" + id + "&pipe_stamp=" + stamp));
+    if (!reply.has_value() || !HasLivePairedOrigin(pipe) ||
         reply->body.size() > kMaxPairedSyncOfferBytes || attempt->retired())
       return std::nullopt;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
     const auto* receipt_stamp = body ? body->FindString("pipe_stamp") : nullptr;
-    if (!receipt_stamp || *receipt_stamp != *stamp)
+    if (!receipt_stamp || *receipt_stamp != stamp)
       return std::nullopt;
     if (reply->status == 404 && state && *state == "not_found") {
-      if (AdmitPairedSyncJoin(*it, *offer, attempt, *id) !=
-          PairedJoinOutcome::kJoined)
+      if (!allow_replay || AdmitPairedSyncJoin(pipe, offer, attempt, id) != PairedJoinOutcome::kJoined)
         return std::nullopt;
       continue;
     }
@@ -583,15 +576,18 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
     if (reply->status != 200 || !state || *state != "committed" ||
-        !receipt_id || *receipt_id != *id || !receipt_profile ||
-        *receipt_profile != *profile || !receipt_binding ||
-        *receipt_binding != *binding || !body->FindBool("joined").value_or(false))
+        !receipt_id || *receipt_id != id || !receipt_profile ||
+        *receipt_profile != profile || !receipt_binding ||
+        *receipt_binding != binding || !body->FindBool("joined").value_or(false))
       return std::nullopt;
   }
-  if (primary_count != 1)
+  if (attempt->retired())
     return std::nullopt;
-  // Return the unchanged plan for local staging; do not clear it here.
-  return journal.record;
+  for (const auto& entry : validated) {
+    if (!HasLivePairedOrigin(entry.first))
+      return std::nullopt;
+  }
+  return RecoveredPairedPlan(std::move(journal.record), std::move(validated));
 }
 
 PairedJoinOutcome JoinPairedMemberships(
@@ -608,8 +604,14 @@ PairedJoinOutcome JoinPairedMemberships(
   for (const auto& [access, offer] : enrollments)
     all.emplace_back(access, offer.Clone());
   all.emplace_back(primary_access, primary_offer.Clone());
+  std::vector<base::DictValue> preflight;
+  for (const auto& entry : all)
+    preflight.push_back(entry.second.Clone());
+  if (!ValidatePairedOffersBySignInSet(std::move(preflight)))
+    return PairedJoinOutcome::kNotSent;
   const base::FilePath profile_path = primary_access.owner_profile_path;
-  if (profile_path.empty())
+  // The startup continuation must already be durable before any send.
+  if (profile_path.empty() || !VerifyPairedJoinResume(profile_path))
     return PairedJoinOutcome::kNotSent;
   base::ListValue rows;
   std::vector<std::string> ids;

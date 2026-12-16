@@ -101,6 +101,55 @@ TEST(PairedSyncJoinPlanTest, RestartRequiresOriginalSelectionAndCode) {
   EXPECT_TRUE(CanResumePairedPlan(plan, selected, primary, true));
 }
 
+TEST(PairedSyncJoinPlanTest, SecondaryAloneRequiresRestart) {
+  EXPECT_TRUE(PairedJoinNeedsRestart(true, false));
+  EXPECT_TRUE(PairedJoinNeedsRestart(false, true));
+  EXPECT_FALSE(PairedJoinNeedsRestart(false, false));
+}
+
+TEST(PairedSyncJoinPlanTest, SharedLocalSetIgnoresWorkspaceGeneration) {
+  auto first = Offer("one", "work", "sp_11111111111111111111111111111111", "7");
+  auto second = Offer("two", "work", "sp_11111111111111111111111111111111", "8");
+  EXPECT_TRUE(SamePairedLocalSet(first, second));
+  second.FindDict("profile")->Set("id", "sp_22222222222222222222222222222222");
+  EXPECT_FALSE(SamePairedLocalSet(first, second));
+}
+
+TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
+  auto first = Offer("ws_a", "work", "sp_11111111111111111111111111111111");
+  auto second = Offer("ws_b", "work", "sp_11111111111111111111111111111111");
+  first.Set("pipe_stamp", std::string(64, 'a'));
+  second.Set("pipe_stamp", std::string(64, 'b'));
+  auto row = [](base::DictValue offer, std::string id, bool primary) {
+    return base::DictValue()
+        .Set("attempt_id", std::move(id))
+        .Set("workspace", *offer.FindString("workspace_id"))
+        .Set("sync_profile", *offer.FindDict("profile")->FindString("id"))
+        .Set("binding", offer.FindDict("binding")->Clone())
+        .Set("pipe_stamp", *offer.FindString("pipe_stamp"))
+        .Set("server", "server").Set("peer", "peer").Set("device", "device")
+        .Set("is_primary", primary).Set("offer", std::move(offer));
+  };
+  base::ListValue selected;
+  selected.Append("ws_a");
+  selected.Append("ws_b");
+  base::ListValue rows;
+  rows.Append(row(first.Clone(), "11111111-1111-4111-8111-111111111111", true));
+  rows.Append(row(second.Clone(), "22222222-2222-4222-8222-222222222222", false));
+  auto plan = base::DictValue().Set("primary_offer", first.Clone())
+                               .Set("attempts", std::move(rows));
+  ASSERT_TRUE(ValidatePairedRecoveryRows(plan, selected));
+  auto malformed = plan.Clone();
+  malformed.FindList("attempts")->back().GetDict().Set("is_primary", true);
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+  malformed = plan.Clone();
+  malformed.FindList("attempts")->back().GetDict().Set("attempt_id", "bad");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+  malformed = plan.Clone();
+  malformed.FindList("attempts")->back().GetDict().Set("workspace", "ws_a");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+}
+
 TEST(PairedSyncJoinPlanTest, MarksEveryLivePairedWorkspace) {
   auto rows = base::JSONReader::ReadList(
       R"([{"workspaceId":"ws_a","paired":false},)"
@@ -117,23 +166,26 @@ TEST(PairedSyncJoinPlanTest, MarksEveryLivePairedWorkspace) {
 }
 
 TEST(PairedSyncJoinPlanTest, DeduplicatesSharedSignInSetAndRefusesConflict) {
-  auto deduplicated = DeduplicatePairedOffersBySignInSet(
+  auto deduplicated = ValidatePairedOffersBySignInSet(
       {Offer("ws_a", "work", "sp_11111111111111111111111111111111"),
        Offer("ws_a_alias", "work", "sp_11111111111111111111111111111111"),
        Offer("ws_b", "personal", "sp_22222222222222222222222222222222")});
   ASSERT_TRUE(deduplicated);
-  ASSERT_EQ(deduplicated->size(), 2u);
+  ASSERT_EQ(deduplicated->size(), 3u);
   EXPECT_EQ(*(*deduplicated)[0].FindString("workspace_id"), "ws_a");
-  EXPECT_EQ(*(*deduplicated)[1].FindString("workspace_id"), "ws_b");
+  EXPECT_EQ(*(*deduplicated)[1].FindString("workspace_id"), "ws_a_alias");
+  EXPECT_EQ(*(*deduplicated)[2].FindString("workspace_id"), "ws_b");
 
-  EXPECT_FALSE(DeduplicatePairedOffersBySignInSet(
+  EXPECT_FALSE(ValidatePairedOffersBySignInSet(
       {Offer("ws_a", "work", "sp_11111111111111111111111111111111"),
        Offer("ws_a_alias", "work", "sp_33333333333333333333333333333333")}));
-  EXPECT_FALSE(DeduplicatePairedOffersBySignInSet(
+  auto distinct_generations = ValidatePairedOffersBySignInSet(
       {Offer("ws_a", "work", "sp_11111111111111111111111111111111", "7"),
-       Offer("ws_a_alias", "work", "sp_11111111111111111111111111111111",
-             "8")}));
-  EXPECT_FALSE(DeduplicatePairedOffersBySignInSet({}));
+       Offer("ws_a_alias", "work", "sp_11111111111111111111111111111111", "8"),
+       Offer("ws_a_third", "work", "sp_11111111111111111111111111111111", "9")});
+  ASSERT_TRUE(distinct_generations);
+  EXPECT_EQ(distinct_generations->size(), 3u);
+  EXPECT_FALSE(ValidatePairedOffersBySignInSet({}));
 }
 
 }  // namespace

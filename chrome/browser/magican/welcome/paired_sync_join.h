@@ -76,7 +76,7 @@ using PairedWorkspaceEnrollment =
 
 // Blocking. Fetches the current confirmed offer for every live paired pipe
 // (confirming `confirmed_offer` on its matching pipe first), keeping each
-// offer bound to its own pipe, then deduplicates by sign-in set.
+// offer bound to its own pipe, rejecting conflicting set/profile IDs.
 std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::vector<edge::EdgeSyncPipeAccess> accesses,
     std::optional<base::DictValue> confirmed_offer);
@@ -109,13 +109,16 @@ enum class PairedJoinOutcome { kNotSent, kMayHaveWritten, kJoined };
 
 // Blocking. Refuses a corrupt journal or a missing/mismatched pipe. A 404 may
 // only be retried with the original id and exact recorded tuple.
-std::optional<std::string> ReconcilePairedJoinJournal(
+using RecoveredPairedPlan =
+    std::pair<std::string, std::vector<PairedWorkspaceEnrollment>>;
+std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
     const base::FilePath& owner_profile,
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
     bool verified_code_present,
-    scoped_refptr<PairedJoinAttempt> attempt);
+    scoped_refptr<PairedJoinAttempt> attempt,
+    bool allow_replay);
 
 // A partial enrollment is never reported as unsent, even when a subsequent
 // pipe was retired before its send boundary.

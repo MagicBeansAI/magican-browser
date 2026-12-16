@@ -19,6 +19,8 @@ bool IsValidPairedPipeStamp(std::string_view stamp);
 bool SamePairedPipeStamp(std::string_view saved, std::string_view current);
 
 // Matches only the durable authority tuple; confirmation is checked live.
+bool SamePairedLocalSet(const base::DictValue& left,
+                        const base::DictValue& right);
 bool SameConfirmedPairedOffer(const base::DictValue& saved,
                               const base::DictValue& current);
 bool CanResumePairedPlan(const base::DictValue& plan,
@@ -26,14 +28,19 @@ bool CanResumePairedPlan(const base::DictValue& plan,
                          const base::DictValue& current_primary,
                          bool verified_code_present);
 
+// A selected secondary may require a relaunch even when primary is active.
+bool PairedJoinNeedsRestart(bool secondary_restart, bool primary_restart);
+bool ValidatePairedRecoveryRows(const base::DictValue& plan,
+                                const base::ListValue& selection);
+
 // Pure. Marks each row paired iff its workspaceId is in paired_workspace_ids.
 base::ListValue MarkJoinWorkspacesPaired(
     base::ListValue rows,
     const std::vector<std::string>& paired_workspace_ids);
 
-// Pure. Keeps one confirmed offer per sign-in set; refuses empty offers,
-// mismatched principals, or conflicting bindings/profile IDs for one set.
-std::optional<std::vector<base::DictValue>> DeduplicatePairedOffersBySignInSet(
+// Pure. Keep every confirmed Workspace offer. Refuse mismatched principals
+// or conflicting profile IDs for a shared set before any membership write.
+std::optional<std::vector<base::DictValue>> ValidatePairedOffersBySignInSet(
     std::vector<base::DictValue> offers);
 
 }  // namespace magican::welcome
