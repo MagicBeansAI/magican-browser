@@ -401,6 +401,9 @@ bool MagicanQuickBox::ShowBox() {
     PlaceComposer();
     composer_pending_ = true;
     EnsureWebContents();
+#if BUILDFLAG(IS_MAC)
+    reload_on_show_ |= composer::CapturePanelWorkspaceOwner(*web_contents_);
+#endif
     if (reload_on_show_) {
       LoadBoxDocument();
     }
@@ -954,6 +957,11 @@ void MagicanQuickBox::EnsureWebContents() {
                                   weak_factory_.GetWeakPtr())));
     }
   }
+#if BUILDFLAG(IS_MAC)
+  if (composer_pending_ && composer_mode_) {
+    composer::CapturePanelWorkspaceOwner(*web_contents_);
+  }
+#endif
   LoadBoxDocument();
 }
 

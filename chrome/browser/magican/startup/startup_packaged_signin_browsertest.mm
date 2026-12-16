@@ -23,9 +23,12 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/scoped_environment_variable_override.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/task/thread_pool.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_run_loop_timeout.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac_test_support.h"
@@ -33,6 +36,7 @@
 #include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/startup/startup_session.h"
 #include "chrome/browser/magican/startup/startup_types.h"
+#include "chrome/browser/magican/startup/workspace_session.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -149,7 +153,7 @@ class PackagedTestDocuments : public content::URLDataSource {
                         GotDataCallback reply) override {
     if (url.path() != "/login" && url.path() != "/feed" &&
         url.path() != "/work" && url.path() != "/setup" &&
-        url.path() != "/search") {
+        url.path() != "/search" && url.path() != "/notifiers") {
       std::move(reply).Run(nullptr);
       return;
     }
@@ -536,6 +540,102 @@ IN_PROC_BROWSER_TEST_F(PackagedSignInBrowserTest,
   EXPECT_EQ("undefined",
             content::EvalJs(
                 work, "typeof window.magicanHost.selectSearchConversation"));
+}
+
+class PackagedHostedWorkspaceBrowserTest : public InProcessBrowserTest {
+ public:
+  PackagedHostedWorkspaceBrowserTest() {
+    features_.InitWithFeatures({chrome::features::kMagicanWorkspaces},
+                               {::features::kInitialWebUI});
+  }
+
+ private:
+  base::test::ScopedFeatureList features_;
+};
+
+IN_PROC_BROWSER_TEST_F(PackagedHostedWorkspaceBrowserTest,
+                       HostedProductRequiresANativeWorkspaceOwner) {
+  content::URLDataSource::Add(browser()->GetProfile(),
+                              std::make_unique<PackagedTestDocuments>());
+  const GURL url = GURL(chrome::kPackagedMagicanUiOrigin).Resolve("/notifiers");
+  auto contents = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  RegisterWorkspaceHostedView(*contents, *browser());
+
+  constexpr char kBridgeShape[] = R"JS(
+    new Promise(resolve => {
+      function read() {
+        const host = window.magicanHost;
+        if (!host?.workspaceIdentity) return;
+        removeEventListener('magicanhostready', read);
+        host.workspaceIdentity().then(identity => resolve([
+          identity.ok, identity.required, identity.bound,
+          typeof host.workspaceFetch, typeof host.workspacePairedProductRead,
+          typeof host.workspacePairedProductCreateChat,
+          typeof host.credentialStatus
+        ].join(',')));
+      }
+      addEventListener('magicanhostready', read);
+      read();
+    })
+  )JS";
+  constexpr char kPersonalShape[] =
+      "true,false,false,undefined,undefined,undefined,undefined";
+  auto* tab = browser()->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(tab, url));
+  EXPECT_EQ(kPersonalShape, content::EvalJs(tab, kBridgeShape));
+  ASSERT_TRUE(content::NavigateToURL(contents.get(), url));
+  EXPECT_EQ(kPersonalShape, content::EvalJs(contents.get(), kBridgeShape));
+
+  // The existing Personal document cannot grow a new bridge. A new native
+  // document admits the read-only shape, but a restore hint cannot dispatch.
+  ASSERT_TRUE(
+      BrowserInitState::From(browser())->RestoreImportedMagicanWorkspace(
+          {kPrincipal, kWorkspace, "personal", "2026-12-14T00:00:00Z"}));
+  EXPECT_EQ("undefined",
+            content::EvalJs(contents.get(),
+                            "typeof window.magicanHost.workspaceFetch"));
+  ASSERT_TRUE(content::NavigateToURL(contents.get(), GURL("about:blank")));
+  ASSERT_TRUE(content::NavigateToURL(contents.get(), url));
+  EXPECT_EQ("true,true,false,function,function,undefined,undefined",
+            content::EvalJs(contents.get(), kBridgeShape));
+  EXPECT_EQ(false, content::EvalJs(contents.get(), R"JS(
+    window.magicanHost.workspaceFetch({
+      method: 'GET', path: '/api/magician/v2/auth/session'
+    }).then(reply => reply.ok)
+  )JS"));
+  // A read accepted before detach must see retirement before its worker
+  // can dispatch. Hold that dispatch point until the native detach is done.
+  auto live = base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
+  auto retirement = ObserveWorkspaceHostedViewRetirement(
+      *contents,
+      base::BindRepeating(
+          [](scoped_refptr<CustodyLiveness> live) { live->data.store(false); },
+          live));
+  base::WaitableEvent dispatch;
+  base::test::TestFuture<bool> can_dispatch;
+  ASSERT_TRUE(base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+      base::BindOnce(
+          [](scoped_refptr<CustodyLiveness> live,
+             base::WaitableEvent* dispatch) {
+            dispatch->Wait();
+            return live->data.load();
+          },
+          live, base::Unretained(&dispatch)),
+      can_dispatch.GetCallback()));
+  UnregisterWorkspaceHostedView(*contents);
+  dispatch.Signal();
+  EXPECT_FALSE(can_dispatch.Get());
+  EXPECT_EQ(false, content::EvalJs(contents.get(), R"JS(
+    window.magicanHost.workspaceIdentity().then(reply => reply.ok)
+  )JS"));
+
+  // A new registration, including one for the same owner, needs a new commit.
+  RegisterWorkspaceHostedView(*contents, *browser());
+  EXPECT_EQ(false, content::EvalJs(contents.get(), R"JS(
+    window.magicanHost.workspaceIdentity().then(reply => reply.ok)
+  )JS"));
 }
 
 class PackagedWorkspaceIdentityBrowserTest : public InProcessBrowserTest {

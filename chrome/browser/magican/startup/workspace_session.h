@@ -332,9 +332,11 @@ class WorkspaceWindowSession
   base::Time expiry() const { return session_.expiry(); }
 
   // Blocking. The native owns the target and replaces all caller credentials.
-  std::optional<credential::InboundHttp> Request(std::string_view method,
-                                                 std::string_view path,
-                                                 std::string body) const;
+  std::optional<credential::InboundHttp> Request(
+      std::string_view method,
+      std::string_view path,
+      std::string body,
+      const CustodyLiveness* source = nullptr) const;
 
   std::unique_ptr<WorkspaceShellSocket> OpenShellSocket(
       std::string_view cursor) const;
@@ -498,6 +500,11 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
 void RegisterWorkspaceHostedView(content::WebContents& contents,
                                  BrowserWindowInterface& browser);
 void UnregisterWorkspaceHostedView(content::WebContents& contents);
+// Observe the current registration only. Detach and replacement notify
+// synchronously, before a new owner is registered.
+base::CallbackListSubscription ObserveWorkspaceHostedViewRetirement(
+    content::WebContents& contents,
+    base::RepeatingClosure on_retired);
 BrowserWindowInterface* WorkspaceHostedViewOwner(
     content::RenderFrameHost& frame);
 
