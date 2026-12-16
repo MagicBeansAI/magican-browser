@@ -29,6 +29,7 @@ class MouseWheelEventManager final
   void Trace(Visitor*) const;
 
   void Clear();
+  void ClearPendingWheelWitness();
 
   WebInputEventResult HandleWheelEvent(const WebMouseWheelEvent&);
 

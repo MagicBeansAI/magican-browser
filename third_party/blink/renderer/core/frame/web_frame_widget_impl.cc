@@ -4485,17 +4485,9 @@ void WebFrameWidgetImpl::CommitText(
     return;
   }
 
-  // Capture the edit recipient before CommitText dispatches beforeinput or
-  // composition events that can move focus to another control.
   LocalFrame* target_frame = tape_witness.is_empty()
                                  ? nullptr
                                  : FocusedLocalFrameInWidget();
-  Element* target_element =
-      target_frame ? target_frame->GetDocument()->FocusedElement() : nullptr;
-  const DocumentToken target_document =
-      target_element ? target_element->GetDocument().Token()
-                     : DocumentToken();
-
   const bool committed = controller->CommitText(
       text, base::ToVector(ime_text_spans),
       replacement_range.IsValid()
@@ -4504,10 +4496,12 @@ void WebFrameWidgetImpl::CommitText(
           : WebRange(),
       relative_cursor_pos);
 
-  if (committed && target_element && target_element->isConnected() &&
-      target_frame && target_frame->IsOutermostMainFrame() &&
-      target_element->GetDocument().Token() == target_document &&
-      target_frame->GetDocument()->FocusedElement() == target_element) {
+  WebElement committed_recipient = committed
+                                       ? controller->LastUnambiguousCommitRecipient()
+                                       : WebElement();
+  Element* target_element = committed_recipient.Unwrap<Element>();
+  if (target_element && target_frame &&
+      target_frame->IsOutermostMainFrame()) {
     if (auto* web_frame = WebLocalFrameImpl::FromFrame(*target_frame)) {
       web_frame->NotifyInputWitness(
           tape_witness, *target_element,

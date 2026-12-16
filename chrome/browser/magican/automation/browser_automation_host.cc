@@ -1515,8 +1515,9 @@ void BrowserAutomationHost::OnPrimaryNavigationCommitted(
 
 void BrowserAutomationHost::ConfirmTapeNavigation(
     const LaneCommand& command,
-    const std::optional<base::UnguessableToken>& loader_id) {
-  registry_.ConfirmTapeNavigation(command, loader_id);
+    const std::optional<base::UnguessableToken>& loader_id,
+    bool require_loader_id) {
+  registry_.ConfirmTapeNavigation(command, loader_id, require_loader_id);
 }
 
 void BrowserAutomationHost::CancelTapeNavigation(

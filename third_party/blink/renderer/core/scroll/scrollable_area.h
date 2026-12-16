@@ -703,15 +703,21 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
 
   // One-shot correlation for an uncanceled wheel event targeting this
   // scroller, consumed only after a real user/compositor wheel offset change.
-  void SetPendingTapeWheelWitness(const base::UnguessableToken& token) {
+  void SetPendingTapeWheelWitness(const base::UnguessableToken& token,
+                                  const gfx::Vector2dF& delta) {
     pending_tape_wheel_witness_ = token;
+    pending_tape_wheel_delta_ = delta;
     pending_tape_wheel_witness_at_ =
         token.is_empty() ? base::TimeTicks() : base::TimeTicks::Now();
   }
-  std::optional<base::UnguessableToken> TakePendingTapeWheelWitness() {
+  std::optional<base::UnguessableToken> TakePendingTapeWheelWitness(
+      const ScrollOffset& applied_delta) {
+    const auto& applied = applied_delta;
     if (pending_tape_wheel_witness_.is_empty() ||
         base::TimeTicks::Now() - pending_tape_wheel_witness_at_ >
-            base::Milliseconds(250)) {
+            base::Milliseconds(250) ||
+        (applied.x() * pending_tape_wheel_delta_.x() +
+         applied.y() * pending_tape_wheel_delta_.y()) <= 0) {
       pending_tape_wheel_witness_ = {};
       return std::nullopt;
     }
@@ -733,6 +739,7 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
   };
 
   base::UnguessableToken pending_tape_wheel_witness_;
+  gfx::Vector2dF pending_tape_wheel_delta_;
   base::TimeTicks pending_tape_wheel_witness_at_;
 
   void SetScrollbarsHiddenIfOverlayInternal(bool);

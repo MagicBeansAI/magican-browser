@@ -149,7 +149,8 @@ class BrowserAutomationHost : public AutomationHost,
                              const GURL& expected_url) override;
   void ConfirmTapeNavigation(
       const LaneCommand& command,
-      const std::optional<base::UnguessableToken>& loader_id) override;
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) override;
   void CancelTapeNavigation(const LaneCommand& command) override;
   // The strip calls TakeWheelOnUserInput and RequestResume. It does not
   // release a hold.

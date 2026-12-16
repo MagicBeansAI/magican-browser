@@ -245,7 +245,8 @@ class LaneRegistry {
   bool HasTapeNavigationCommitted(const LaneCommand& command) const;
   bool ConfirmTapeNavigation(
       const LaneCommand& command,
-      const std::optional<base::UnguessableToken>& loader_id);
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false);
   void CancelTapeNavigation(const LaneCommand& command);
 
   // Drops the lane's token and moves the grant generation. Until the lane

@@ -586,10 +586,12 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
 
   const GURL destination = embedded_test_server()->GetURL("/title2.html");
   command.work_action = "navigate";
+  command.method = "Page.navigate";
   command.command_id = 26;
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   host.PrepareTapeNavigation(command, destination);
-  host.ConfirmTapeNavigation(command, std::nullopt);
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/true);
   EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
   const std::string nav_request =
       R"({"id":6,"method":"Page.navigate","params":{"url":")" +
@@ -598,10 +600,25 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(client.received.Take());
   ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
               destination);
-  host.ConfirmTapeNavigation(command, std::nullopt);
+  // Page.navigate without its loaderId fails closed.
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/true);
+  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
+
+  const GURL reloaded = embedded_test_server()->GetURL("/title1.html");
+  command.method = "Page.reload";
+  command.command_id = 27;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  host.PrepareTapeNavigation(command, GURL());
+  channel->Send(R"({"id":7,"method":"Page.reload","params":{}})");
+  ASSERT_TRUE(client.received.Take());
+  ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
+              reloaded);
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/false);
   registry.SendWorkActionReceipt(command);
   const auto* nav_doc =
-      registry.ReadTapeWitness("lane", "execution", key, target, 26);
+      registry.ReadTapeWitness("lane", "execution", key, target, 27);
   ASSERT_TRUE(nav_doc);
   EXPECT_EQ("document", nav_doc->role);
 }

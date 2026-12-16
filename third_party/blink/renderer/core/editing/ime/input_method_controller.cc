@@ -625,6 +625,11 @@ bool InputMethodController::CommitText(
     const String& text,
     const Vector<ImeTextSpan>& ime_text_spans,
     int relative_caret_position) {
+  last_unambiguous_commit_recipient_ = nullptr;
+  commit_recipient_ambiguous_ = false;
+  Element* const initial_focus = GetDocument().FocusedElement();
+  Element* const initial_root =
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement();
   bool result;
   if (HasComposition()) {
     result = ReplaceCompositionAndMoveCaret(text, relative_caret_position,
@@ -632,6 +637,13 @@ bool InputMethodController::CommitText(
   } else {
     result =
         InsertTextAndMoveCaret(text, relative_caret_position, ime_text_spans);
+  }
+
+  if (result && !commit_recipient_ambiguous_ && initial_focus &&
+      initial_focus->isConnected() &&
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() ==
+          initial_root) {
+    last_unambiguous_commit_recipient_ = initial_focus;
   }
 
   // 'compositionend' event handler could remove current frame.
@@ -860,9 +872,17 @@ bool InputMethodController::ReplaceCompositionAndMoveCaret(
 }
 
 bool InputMethodController::InsertText(const String& text) {
-  if (DispatchBeforeInputInsertText(GetDocument().FocusedElement(), text) !=
+  Element* const before = GetDocument().FocusedElement();
+  Element* const root_before =
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement();
+  if (DispatchBeforeInputInsertText(before, text) !=
       DispatchEventResult::kNotCanceled)
     return false;
+  if (GetDocument().FocusedElement() != before ||
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() !=
+          root_before) {
+    commit_recipient_ambiguous_ = true;
+  }
   if (!IsAvailable())
     return false;
   GetEditor().InsertText(text, nullptr);
@@ -2004,6 +2024,7 @@ void InputMethodController::Trace(Visitor* visitor) const {
   visitor->Trace(frame_);
   visitor->Trace(composition_range_);
   visitor->Trace(active_edit_context_);
+  visitor->Trace(last_unambiguous_commit_recipient_);
   ExecutionContextLifecycleObserver::Trace(visitor);
 }
 

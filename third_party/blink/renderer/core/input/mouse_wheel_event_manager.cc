@@ -36,11 +36,15 @@ void MouseWheelEventManager::Trace(Visitor* visitor) const {
   visitor->Trace(pending_wheel_scroller_);
 }
 
-void MouseWheelEventManager::Clear() {
+void MouseWheelEventManager::ClearPendingWheelWitness() {
   if (pending_wheel_scroller_) {
     pending_wheel_scroller_->SetPendingTapeWheelWitness({});
     pending_wheel_scroller_ = nullptr;
   }
+}
+
+void MouseWheelEventManager::Clear() {
+  ClearPendingWheelWitness();
   UpdateWheelTarget(/*wheel_target=*/nullptr);
 }
 
@@ -59,10 +63,7 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
 
   if ((event.phase & kWheelEventPhaseEndedEventMask) ||
       (event.momentum_phase & kWheelEventPhaseEndedEventMask)) {
-    if (pending_wheel_scroller_) {
-      pending_wheel_scroller_->SetPendingTapeWheelWitness({});
-      pending_wheel_scroller_ = nullptr;
-    }
+    ClearPendingWheelWitness();
     UpdateWheelTarget(/*wheel_target=*/nullptr);
     return WebInputEventResult::kNotHandled;
   }
@@ -145,7 +146,9 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
             pending_wheel_scroller_->SetPendingTapeWheelWitness({});
           }
           pending_wheel_scroller_ = &scrollable;
-          scrollable.SetPendingTapeWheelWitness(event.tape_witness);
+          scrollable.SetPendingTapeWheelWitness(
+              event.tape_witness,
+              gfx::Vector2dF(event.delta_x, event.delta_y));
           break;
         }
       }

@@ -146,7 +146,8 @@ class AutomationHost {
                                      const GURL& expected_url) {}
   virtual void ConfirmTapeNavigation(
       const LaneCommand& command,
-      const std::optional<base::UnguessableToken>& loader_id) {}
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) {}
   virtual void CancelTapeNavigation(const LaneCommand& command) {}
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.

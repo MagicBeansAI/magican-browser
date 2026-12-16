@@ -866,6 +866,7 @@ WebInputEventResult EventHandler::HandleMousePressEvent(
   if (mouse_event.button == WebPointerProperties::Button::kNoButton)
     return WebInputEventResult::kHandledSuppressed;
 
+  mouse_wheel_event_manager_->ClearPendingWheelWitness();
   capturing_mouse_events_element_ = nullptr;
   mouse_event_manager_->HandleMousePressEventUpdateStates(mouse_event);
   if (!frame_->View())

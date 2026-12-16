@@ -4211,7 +4211,8 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
         if (const auto* loader = result->FindString("loaderId")) {
           loader_id = base::UnguessableToken::DeserializeFromString(*loader);
         }
-        host_->ConfirmTapeNavigation(command, loader_id);
+        host_->ConfirmTapeNavigation(
+            command, loader_id, command.method == "Page.navigate");
       }
       host_->registry().SendWorkActionReceipt(command);
     } else {

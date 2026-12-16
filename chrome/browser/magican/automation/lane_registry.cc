@@ -734,7 +734,8 @@ bool LaneRegistry::HasTapeNavigationCommitted(
 
 bool LaneRegistry::ConfirmTapeNavigation(
     const LaneCommand& command,
-    const std::optional<base::UnguessableToken>& loader_id) {
+    const std::optional<base::UnguessableToken>& loader_id,
+    bool require_loader_id) {
   const auto binding = work_action_receipt_sinks_.find(command.lane);
   if (binding == work_action_receipt_sinks_.end() ||
       !binding->second.tape_action ||
@@ -747,8 +748,9 @@ bool LaneRegistry::ConfirmTapeNavigation(
   auto& action = *binding->second.tape_action;
   auto& pending = *action.pending_navigation;
   const bool loader_matches =
-      !loader_id ||
-      (pending.attempted_loader_id == *loader_id &&
+      (!require_loader_id && !loader_id) ||
+      (loader_id && !loader_id->is_empty() &&
+       pending.attempted_loader_id == *loader_id &&
        pending.committed_loader_id == *loader_id);
   const bool matches =
       loader_matches && pending.commit_succeeded &&

@@ -413,7 +413,8 @@ bool ScrollableArea::SetScrollOffsetInternal(
        (scroll_type == mojom::blink::ScrollType::kCompositor &&
         source_type == cc::ScrollSourceType::kRelativeScroll)) &&
       clamped_offset != previous_offset) {
-    if (auto token = TakePendingTapeWheelWitness()) {
+    if (auto token =
+            TakePendingTapeWheelWitness(clamped_offset - previous_offset)) {
       if (Node* node = GetLayoutBox() ? EventTargetNode() : nullptr) {
         Document& doc = node->GetDocument();
         if (LocalFrame* frame = doc.GetFrame()) {
