@@ -3198,9 +3198,21 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
              settings->sync_profile_id == scoped.sync_id;
     };
     const auto active = sync::ActiveSyncSettings(target);
+    const auto completed_id = BookmarkAttemptForTarget(scoped.pending, scoped.sync_id);
+    const auto& completed = prefs.GetDict(sync::kCompletedPairedBookmarkJoinPref);
+    const auto* completed_pending = completed.FindDict("pending");
+    const auto* recorded_id = completed.FindString("attempt");
+    auto* bookmarks = pending.empty() && completed_id && completed_pending &&
+                              recorded_id
+                          ? LocalOrSyncableBookmarkSyncServiceFactory::GetForProfile(&target)
+                          : nullptr;
+    const bool can_resume_completed =
+        pending.empty() && completed_id && completed_pending && recorded_id &&
+        *completed_pending == scoped.pending && *recorded_id == *completed_id &&
+        bookmarks && bookmarks->HasCompletedJoinAttempt(*completed_id);
     if (prefs.IsManagedPreference(syncer::prefs::kEnableLocalSyncBackend) ||
         (!pending.empty() && pending != scoped.pending) ||
-        (pending.empty() &&
+        (pending.empty() && !can_resume_completed &&
          (desired || active ||
           prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend))) ||
         (desired && !same_pipe(desired)) || (active && !same_pipe(active))) {

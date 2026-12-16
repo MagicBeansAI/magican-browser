@@ -52,6 +52,9 @@ inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
 // An exact paired join waiting for an explicit, staged bookmark merge.
 inline constexpr char kPairedBookmarkJoinPref[] =
     "magican.sync.paired_bookmark_join";
+// Exact join whose bookmark model and completion preferences were committed.
+inline constexpr char kCompletedPairedBookmarkJoinPref[] =
+    "magican.sync.completed_paired_bookmark_join";
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
 // Durable until the multi-Workspace join journal is settled. Unlike the
