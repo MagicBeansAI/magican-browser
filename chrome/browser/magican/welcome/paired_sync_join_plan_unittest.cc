@@ -137,9 +137,17 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
   rows.Append(row(first.Clone(), "11111111-1111-4111-8111-111111111111", true));
   rows.Append(row(second.Clone(), "22222222-2222-4222-8222-222222222222", false));
   auto plan = base::DictValue().Set("primary_offer", first.Clone())
+                               .Set("requires_verified_code", false)
+                               .Set("set_modes", base::DictValue().Set("work", false))
                                .Set("attempts", std::move(rows));
   ASSERT_TRUE(ValidatePairedRecoveryRows(plan, selected));
   auto malformed = plan.Clone();
+  malformed.FindDict("set_modes")->Set("work", true);
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+  malformed = plan.Clone();
+  malformed.FindDict("set_modes")->Remove("work");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+  malformed = plan.Clone();
   malformed.FindList("attempts")->back().GetDict().Set("is_primary", true);
   EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
   malformed = plan.Clone();

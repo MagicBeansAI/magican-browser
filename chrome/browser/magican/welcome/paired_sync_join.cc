@@ -601,6 +601,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const edge::EdgeSyncPipeAccess& primary_access,
     const base::DictValue& primary_offer,
     bool requires_verified_code,
+    const base::DictValue& set_modes,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record) {
   if (!attempt || !journal_record || enrollments.empty())
@@ -643,11 +644,14 @@ PairedJoinOutcome JoinPairedMemberships(
                     .Set("peer", access.lease->peer_node_id())
                     .Set("device", access.device_id));
   }
-  auto journal = base::WriteJson(
-      base::DictValue().Set("attempts", std::move(rows))
+  auto plan = base::DictValue().Set("attempts", std::move(rows))
           .Set("selected_workspaces", selected_workspaces.Clone())
           .Set("primary_offer", primary_offer.Clone())
-          .Set("requires_verified_code", requires_verified_code));
+          .Set("requires_verified_code", requires_verified_code)
+          .Set("set_modes", set_modes.Clone());
+  if (!ValidatePairedRecoveryRows(plan, selected_workspaces))
+    return PairedJoinOutcome::kNotSent;
+  auto journal = base::WriteJson(plan);
   if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
     return PairedJoinOutcome::kNotSent;
   *journal_record = *journal;

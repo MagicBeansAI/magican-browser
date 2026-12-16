@@ -87,10 +87,11 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
                                 const base::ListValue& selection) {
   const auto* rows = plan.FindList("attempts");
   const auto* primary = plan.FindDict("primary_offer");
-  if (!rows || !primary || selection.empty() || selection.size() > 64 ||
+  const auto* modes = plan.FindDict("set_modes");
+  if (!rows || !primary || !modes || selection.empty() || selection.size() > 64 ||
       rows->size() != selection.size())
     return false;
-  std::set<std::string> selected, workspaces, ids;
+  std::set<std::string> selected, workspaces, ids, sets;
   for (const auto& item : selection) {
     const auto* value = item.GetIfString();
     if (!value || value->empty() || !selected.insert(*value).second)
@@ -131,8 +132,19 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
       if (!SameConfirmedPairedOffer(*offer, *primary))
         return false;
     }
+    const auto* set = offer_binding->FindString("sign_in_set");
+    if (!set || !modes->FindBool(*set))
+      return false;
+    sets.insert(*set);
     offers.push_back(offer->Clone());
   }
+  const auto* primary_binding = primary->FindDict("binding");
+  const auto* primary_set = primary_binding ? primary_binding->FindString("sign_in_set") : nullptr;
+  const auto primary_mode = primary_set ? modes->FindBool(*primary_set) : std::nullopt;
+  const auto primary_required = plan.FindBool("requires_verified_code");
+  if (modes->size() != sets.size() || !primary_mode || !primary_required ||
+      *primary_mode != *primary_required)
+    return false;
   return primary_count == 1 && workspaces == selected &&
          ValidatePairedOffersBySignInSet(std::move(offers)).has_value();
 }

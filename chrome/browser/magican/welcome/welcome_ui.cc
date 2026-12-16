@@ -1623,11 +1623,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!set || !stamp || !IsValidPairedPipeStamp(*stamp))
       return std::nullopt;
     const auto it = verified_join_keys_.find(*set);
-    if (it == verified_join_keys_.end() ||
-        !SameConfirmedPairedOffer(it->second.offer, offer) ||
-        !SamePairedPipeStamp(it->second.stamp, *stamp)) {
+    if (it == verified_join_keys_.end())
       return std::nullopt;
-    }
+    if (SameConfirmedPairedOffer(it->second.offer, offer) &&
+        SamePairedPipeStamp(it->second.stamp, *stamp))
+      return it->second.key;
+    // Workspaces in one set have distinct bindings. Reuse a verified key
+    // only if the exact offer on which it was proven belongs to this plan.
+    if (!SamePairedLocalSet(it->second.offer, offer) || multi_pipe_journal_.empty())
+      return std::nullopt;
+    const auto plan = base::JSONReader::ReadDict(multi_pipe_journal_, base::JSON_PARSE_RFC);
+    const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+    if (!rows || std::ranges::none_of(*rows, [&](const auto& value) {
+          const auto* row = value.GetIfDict();
+          const auto* saved = row ? row->FindDict("offer") : nullptr;
+          const auto* saved_stamp = row ? row->FindString("pipe_stamp") : nullptr;
+          return saved && saved_stamp && SamePairedPipeStamp(it->second.stamp, *saved_stamp) &&
+                 SameConfirmedPairedOffer(it->second.offer, *saved);
+        }))
+      return std::nullopt;
     return it->second.key;
   }
 
@@ -2337,19 +2351,29 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         }
       }
       const auto required_code = journal->FindBool("requires_verified_code");
-      if (!required_code) {
+      const auto* modes = journal->FindDict("set_modes");
+      if (!required_code || !modes) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
         return;
       }
       pending_join_requires_code_ = *required_code;
+      pending_join_modes_ = modes->Clone();
       pending_join_selection_ = workspace_ids.Clone();
-      if (*required_code && !JoinVerifiedKeyForOffer(*paired_offer_)) {
+      multi_pipe_journal_ = std::move(resolved->first);
+      auto missing_key = [&](const base::DictValue& offer) {
+        const auto* binding = offer.FindDict("binding");
+        const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+        return !set || (pending_join_modes_.FindBool(*set).value_or(false) &&
+                        !JoinVerifiedKeyForOffer(offer));
+      };
+      if (missing_key(*paired_offer_) || std::ranges::any_of(recovered, [&](const auto& entry) {
+            return missing_key(entry.second);
+          })) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
         return;
       }
-      multi_pipe_journal_ = std::move(resolved->first);
       multi_pipe_staged_.clear();
       multi_pipe_requires_restart_ = false;
       SettleNextSecondaryJoinSet(document, std::move(callback_id),
@@ -2508,6 +2532,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "wrong_sign_in_set", "The selected sign-in sets changed.");
       return;
     }
+    pending_join_modes_.clear();
+    auto remember_mode = [&](const base::DictValue& offer) {
+      const auto* set = offer.FindDict("binding")->FindString("sign_in_set");
+      const bool verified = JoinVerifiedKeyForOffer(offer).has_value();
+      pending_join_modes_.Set(*set,
+          pending_join_modes_.FindBool(*set).value_or(false) || verified);
+    };
+    for (const auto& entry : *offers)
+      remember_mode(entry.second);
+    remember_mode(*paired_offer_);
+    const auto* primary_set = paired_offer_->FindDict("binding")->FindString("sign_in_set");
+    pending_join_requires_code_ = pending_join_modes_.FindBool(*primary_set).value_or(false);
     PrepareMultiPipeTargets(document, std::move(callback_id),
                             std::move(*offers), 0);
   }
@@ -2662,17 +2698,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         [](std::vector<PairedWorkspaceEnrollment> entries,
            base::ListValue selected, edge::EdgeSyncPipeAccess primary_access,
            base::DictValue primary_offer, bool requires_code,
+           base::DictValue set_modes,
            scoped_refptr<PairedJoinAttempt> retirement) {
           std::string journal;
           const auto outcome = JoinPairedMemberships(
               entries, selected, primary_access, primary_offer, requires_code,
-              std::move(retirement), &journal);
+              set_modes, std::move(retirement), &journal);
           return std::make_pair(std::move(entries),
                                 std::make_pair(outcome, std::move(journal)));
         },
         std::move(offers), pending_join_selection_.Clone(),
         *paired_offer_access_, paired_offer_->Clone(), pending_join_requires_code_,
-        multi_pipe_retirement_);
+        pending_join_modes_.Clone(), multi_pipe_retirement_);
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
@@ -2901,6 +2938,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The local sign-in set changed.");
       return;
     }
+    const auto* binding = current_entry.second.FindDict("binding");
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto mode = set ? pending_join_modes_.FindBool(*set) : std::nullopt;
+    const auto verified_key = JoinVerifiedKeyForOffer(current_entry.second);
+    if (!mode || (*mode && !verified_key)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
+      return;
+    }
     auto restart_required =
         StageJoinFinishPrefs(*owner, *target, scoped);
     if (!restart_required) {
@@ -2911,6 +2957,40 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     multi_pipe_requires_restart_ |= *restart_required;
+    if (*mode) {
+      const auto sync_id = scoped.sync_id;
+      sync::InstallVerifiedPairedSyncKey(
+          *target, sync_id, *verified_key,
+          base::BindOnce(&WelcomeMessageHandler::SecondaryPlanKeyInstalled,
+                         weak_factory_.GetWeakPtr(), document,
+                         std::move(callback_id), std::move(enrolled), next,
+                         std::move(scoped), target->GetWeakPtr()));
+      return;
+    }
+    SecondaryPlanKeyInstalled(document, std::move(callback_id), std::move(enrolled),
+                              next, std::move(scoped), target->GetWeakPtr(), true);
+  }
+
+  void SecondaryPlanKeyInstalled(content::WeakDocumentPtr document,
+                                 base::Value callback_id,
+                                 std::vector<PairedWorkspaceEnrollment> enrolled,
+                                 size_t next, PairedBookmarkTarget scoped,
+                                 base::WeakPtr<Profile> target, bool installed) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+    const auto pipes = edge::GetLiveSyncPipeAccesses();
+    if (!installed || !target || !owner || next >= enrolled.size() ||
+        !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
+        std::ranges::none_of(pipes, [&](const auto& live) {
+          return live.owner_profile_path == owner->GetPath() &&
+                 SamePairedAccess(live, enrolled[next].first);
+        })) {
+      paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+        ReplyError(callback_id, "sync_unavailable", "The sign-in set could not be staged.");
+      return;
+    }
     const auto target_path = target->GetPath();
     target->GetPrefs()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::SecondaryTargetPrefsCommitted,
@@ -3313,8 +3393,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         return;
       }
       if (join_key) {
+        const auto sync_id = scoped.sync_id;
         sync::InstallVerifiedPairedSyncKey(
-            *target, scoped.sync_id, *join_key,
+            *target, sync_id, *join_key,
             base::BindOnce(&WelcomeMessageHandler::PrimaryPlanKeyInstalled,
                            weak_factory_.GetWeakPtr(), document,
                            std::move(callback_id), target->GetWeakPtr(),
@@ -4729,6 +4810,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool pending_join_requires_code_ = false;
   std::string multi_pipe_journal_;
   bool multi_pipe_requires_restart_ = false;
+  base::DictValue pending_join_modes_;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_staged_;
   std::vector<edge::EdgeSyncPipeAccess> multi_pipe_receipt_accesses_;
   scoped_refptr<PairedJoinAttempt> multi_pipe_retirement_ =

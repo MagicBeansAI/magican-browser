@@ -128,6 +128,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const edge::EdgeSyncPipeAccess& primary_access,
     const base::DictValue& primary_offer,
     bool requires_verified_code,
+    const base::DictValue& set_modes,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record);
 
