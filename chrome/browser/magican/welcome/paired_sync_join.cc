@@ -514,18 +514,10 @@ bool ReconcilePairedJoinJournal(
       return false;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
-    if (reply->status == 404 && state && *state == "not_found") {
-      auto offer = base::DictValue()
-                       .Set("workspace_id", *workspace)
-                       .Set("binding", binding->Clone())
-                       .Set("profile", base::DictValue()
-                                           .Set("id", *profile)
-                                           .Set("confirmed", true));
-      if (AdmitPairedSyncJoin(*it, offer, attempt, *id) !=
-          PairedJoinOutcome::kJoined)
-        return false;
-      continue;
-    }
+    // A planned row is not proof it reached the send boundary. A later
+    // activation may not authorize this selection, so never replay it here.
+    if (reply->status == 404 && state && *state == "not_found")
+      return false;
     const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
@@ -535,7 +527,9 @@ bool ReconcilePairedJoinJournal(
         *receipt_binding != *binding || !body->FindBool("joined").value_or(false))
       return false;
   }
-  return !attempt->retired() && ClearPairedJoinJournal(owner_profile, journal.record);
+  // The remote receipts do not establish durable local settlement. Retain
+  // the plan until its exact local targets have been staged and confirmed.
+  return false;
 }
 
 PairedJoinOutcome JoinPairedMemberships(
@@ -586,9 +580,9 @@ PairedJoinOutcome JoinPairedMemberships(
                                          : outcome;
     }
   }
-  if (attempt->retired() || !ClearPairedJoinJournal(profile_path, *journal))
-    return PairedJoinOutcome::kMayHaveWritten;
-  return PairedJoinOutcome::kJoined;
+  // A committed remote enrollment is not yet a durable local settlement.
+  // Until that recovery path is complete, keep the exact plan fenced.
+  return PairedJoinOutcome::kMayHaveWritten;
 }
 
 }  // namespace magican::welcome
