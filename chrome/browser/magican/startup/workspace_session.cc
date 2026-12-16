@@ -959,6 +959,89 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
              : std::nullopt;
 }
 
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestStartupQueue(
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    base::RepeatingCallback<bool()> document_current) const {
+  const auto admit = base::BindRepeating(
+      [](scoped_refptr<const WorkspaceWindowSession> window, bool retiring,
+         const base::RepeatingCallback<bool()>& document) {
+        return (retiring || window->startup_queue_live_.load()) &&
+               window->current() &&
+               IsWorkspaceRosterCurrent(window->roster()) &&
+               (!document || document.Run());
+      },
+      base::WrapRefCounted(this),
+      path == "/api/magician/v2/startup/workspace/retire",
+      std::move(document_current));
+  return SendWorkspaceQueueHttp(
+      session_, Scope{roster_.login_scope.principal, workspace_.id}, method,
+      path, std::move(body), admit);
+}
+
+void WorkspaceWindowSession::RetireStartupQueueTransport() {
+  startup_queue_live_.store(false);
+}
+
+WorkspaceQueueAccess WorkspaceWindowSession::StartupQueueAccess() const {
+  auto window = base::WrapRefCounted(this);
+  return {
+      base::BindRepeating(&WorkspaceWindowSession::RequestStartupQueue, window),
+      base::BindRepeating(
+          [](scoped_refptr<const WorkspaceWindowSession> owner,
+             base::RepeatingCallback<bool()> document)
+              -> WorkspaceQueueTransport {
+            if (!owner->startup_queue_live_.load() || !owner->current() ||
+                !document.Run()) {
+              return {};
+            }
+            auto roster = ReadWorkspaceRosterForRestore(
+                owner->roster_.login_owner, owner->roster_.ticket,
+                owner->roster_.route_revision);
+            if (!roster || roster->engine != owner->roster_.engine ||
+                roster->login_scope != owner->roster_.login_scope ||
+                !owner->startup_queue_live_.load() || !document.Run()) {
+              return {};
+            }
+            const auto row = std::ranges::find(
+                roster->rows, owner->workspace_.id, &WorkspaceRow::id);
+            if (row == roster->rows.end() ||
+                row->sign_in_set != owner->workspace_.sign_in_set ||
+                row->generation != owner->workspace_.generation) {
+              return {};
+            }
+            auto child = MintWorkspaceWindowSession(std::move(*roster),
+                                                    owner->workspace_.id);
+            if (!child || !owner->startup_queue_live_.load() ||
+                !owner->current() || !document.Run()) {
+              return {};
+            }
+            return base::BindRepeating(
+                [](scoped_refptr<const WorkspaceWindowSession> owner,
+                   scoped_refptr<WorkspaceWindowSession> child,
+                   std::string_view method, std::string_view path,
+                   std::string body, base::RepeatingCallback<bool()> source) {
+                  auto admit = base::BindRepeating(
+                      [](scoped_refptr<const WorkspaceWindowSession> owner,
+                         bool retiring,
+                         const base::RepeatingCallback<bool()>& source) {
+                        return (retiring ||
+                                owner->startup_queue_live_.load()) &&
+                               (!source || source.Run());
+                      },
+                      owner,
+                      path == "/api/magician/v2/startup/workspace/retire",
+                      std::move(source));
+                  return child->RequestStartupQueue(
+                      method, path, std::move(body), std::move(admit));
+                },
+                std::move(owner), std::move(child));
+          },
+          std::move(window))};
+}
+
 namespace {
 
 MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
@@ -1929,7 +2012,11 @@ base::UnguessableToken RegisterWorkspaceWindowSession(
 }
 
 void ForgetWorkspaceWindowSession(const base::UnguessableToken& key) {
-  WindowSessions().erase(key);
+  auto found = WindowSessions().find(key);
+  if (found != WindowSessions().end()) {
+    found->second.credential->RetireStartupQueueTransport();
+    WindowSessions().erase(found);
+  }
   GetStartupSession().ForgetWorkspaceQueue(key);
 }
 

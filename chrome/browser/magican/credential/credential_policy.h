@@ -16,6 +16,7 @@
 
 #include "base/containers/span.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/types/expected.h"
 
 namespace magican::credential {
@@ -192,6 +193,9 @@ struct OutboundHttp {
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
   bool has_body = false;
+  // Browser-owned admission, evaluated at the transport's last dispatch
+  // boundary. A false result keeps the request off the wire.
+  base::RepeatingCallback<bool()> admit = {};
 };
 
 struct InboundHttp {

@@ -1009,12 +1009,18 @@ void FeedFirstBindings::QueueCancel(gin::Arguments* arguments) {
   v8::Isolate* isolate = arguments->isolate();
   std::string id;
   std::string authority;
-  bool canceled = false;
   if (arguments->GetNext(&id) && arguments->GetNext(&authority) &&
       id.size() <= 128 && authority.size() <= 256 && remote_.is_connected()) {
-    remote_->QueueCancel(id, authority, &canceled);
+    remote_->QueueCancel(
+        id, authority,
+        mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            base::BindOnce(
+                &FeedFirstBindings::ResolveBoolean, weak_factory_.GetWeakPtr(),
+                v8::Global<v8::Promise::Resolver>(isolate, resolver)),
+            false));
+    return;
   }
-  ResolveValue(resolver, v8::Boolean::New(isolate, canceled));
+  ResolveValue(resolver, v8::Boolean::New(isolate, false));
 }
 
 void FeedFirstBindings::QueueBind(gin::Arguments* arguments) {

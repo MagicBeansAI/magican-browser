@@ -4,6 +4,7 @@
 
 #include "chrome/browser/magican/startup/startup_document.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <set>
@@ -22,6 +23,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
 #include "chrome/browser/magican/startup/startup_session.h"
@@ -256,12 +258,15 @@ class FeedFirstDocument final
     custody_document_->data.store(false);
 #endif
     weak_factory_.InvalidateWeakPtrs();
+    if (workspace_key_) {
+      EndWorkspaceQueueNavigation();
+    }
     // The current navigation may already be the replacement. Retire only
     // sources previously attached to this document's queue operations.
     for (const int64_t navigation_id : queue_source_navigations_) {
       if (workspace_key_) {
-        GetStartupSession().RetireWorkspaceQueuedDevSource(*workspace_key_,
-                                                           navigation_id);
+        GetStartupSession().RetireWorkspaceQueuedSource(*workspace_key_,
+                                                        navigation_id);
       } else {
         GetStartupSession().RetireQueuedDevSource(profile_key_, navigation_id);
       }
@@ -294,13 +299,16 @@ class FeedFirstDocument final
       return;
     }
     const int64_t current = navigation->GetRenderFrameHost()->GetNavigationId();
+    if (workspace_navigation_ && workspace_navigation_ != current) {
+      EndWorkspaceQueueNavigation();
+    }
     std::erase_if(queue_source_navigations_, [&](int64_t old_source) {
       if (old_source == current) {
         return false;
       }
       if (workspace_key_) {
-        GetStartupSession().RetireWorkspaceQueuedDevSource(*workspace_key_,
-                                                           old_source);
+        GetStartupSession().RetireWorkspaceQueuedSource(*workspace_key_,
+                                                        old_source);
       } else {
         GetStartupSession().RetireQueuedDevSource(profile_key_, old_source);
       }
@@ -319,18 +327,178 @@ class FeedFirstDocument final
       inflight_claim_navigation_ = 0;
       direct_dev_claim_ = false;
     }
+    ScheduleWorkspaceQueue(base::TimeDelta());
+  }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility == content::Visibility::VISIBLE) {
+      ScheduleWorkspaceQueue(base::TimeDelta());
+    } else if (workspace_claim_live_) {
+      workspace_claim_live_->data.store(false);
+    }
   }
 
   StartupDocument Current() const { return Describe(render_frame_host()); }
 
   bool IsCurrentWorkspaceQueueDocument() const {
-    if (!workspace_key_) {
-      return false;
-    }
-    const auto document = Current();
+    return workspace_key_ && QueueDocumentIsCurrent(Current());
+  }
+
+  bool QueueDocumentIsCurrent(const StartupDocument& document) const {
     return document.workspace_window_key == workspace_key_ &&
-           IsWorkspaceQueueFeed(document,
-                                render_frame_host().GetLastCommittedURL());
+           (!workspace_key_ ||
+            IsWorkspaceQueueFeed(document,
+                                 render_frame_host().GetLastCommittedURL()));
+  }
+
+  WorkspaceQueueAccess WorkspaceAccess() const {
+    if (!IsCurrentWorkspaceQueueDocument()) {
+      return {};
+    }
+    auto* contents =
+        content::WebContents::FromRenderFrameHost(&render_frame_host());
+    const auto* browser =
+        contents ? GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(
+                       contents)
+                 : nullptr;
+    if (!browser) {
+      return {};
+    }
+#if BUILDFLAG(IS_MAC)
+    auto child = WorkspaceSessionForWindow(*browser);
+    return child ? child->StartupQueueAccess() : WorkspaceQueueAccess();
+#elif BUILDFLAG(IS_LINUX)
+    return LinuxWorkspaceWindowSession::BindStartupQueueAccess(*browser,
+                                                               *workspace_key_);
+#else
+    return {};
+#endif
+  }
+
+  void EndWorkspaceQueueNavigation() {
+    if (workspace_claim_live_) {
+      workspace_claim_live_->data.store(false);
+    }
+    workspace_queue_timer_.Stop();
+    const int64_t navigation = std::exchange(workspace_navigation_, 0);
+    if (!navigation) {
+      return;
+    }
+    GetStartupSession().DemoteWorkspaceSendingQueueClaims(*workspace_key_,
+                                                          navigation);
+    if (!workspace_retire_children_.empty()) {
+      base::ThreadPool::PostTask(
+          FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+          base::BindOnce(
+              [](std::vector<scoped_refptr<WorkspaceQueueChildPin>> pins,
+                 int64_t navigation) {
+                std::vector<WorkspaceQueueTransport> retired;
+                for (const auto& pin : pins) {
+                  const auto child = pin->Read();
+                  if (child && std::ranges::find(retired, child->transport) ==
+                                   retired.end()) {
+                    RetireWorkspaceQueueNavigation(child->transport,
+                                                   navigation);
+                    retired.push_back(child->transport);
+                  }
+                }
+              },
+              std::exchange(workspace_retire_children_, {}), navigation));
+    }
+  }
+
+  void ScheduleWorkspaceQueue(base::TimeDelta delay) {
+    if (!workspace_key_ || workspace_claim_live_ ||
+        !IsCurrentWorkspaceQueueDocument() || !Current().visible) {
+      return;
+    }
+    workspace_queue_timer_.Start(FROM_HERE, delay, this,
+                                 &FeedFirstDocument::DrainWorkspaceQueue);
+  }
+
+  void DrainWorkspaceQueue() {
+    auto access = WorkspaceAccess();
+    if (!access.probe || workspace_claim_live_ || !Current().visible) {
+      return;
+    }
+    auto decision = GetStartupSession().BeginNextWorkspaceQueueClaim(Current());
+    if (decision.workspace_claim) {
+      StartWorkspaceQueueClaim(std::move(*decision.workspace_claim),
+                               std::move(access), {});
+    }
+  }
+
+  void StartWorkspaceQueueClaim(WorkspaceQueueClaim claim,
+                                WorkspaceQueueAccess access,
+                                QueueClaimCallback reply) {
+    const auto document = Current();
+    if (!access.probe || workspace_claim_live_ || !document.visible ||
+        !render_frame_host().IsActive() ||
+        document.navigation_id != claim.current_navigation) {
+      auto page = GetStartupSession().FinishWorkspaceQueueClaim(
+          *workspace_key_, claim.lease,
+          {.stage = claim.checking ? "checking" : "queued"});
+      if (reply) {
+        std::move(reply).Run(std::move(page));
+      }
+      return;
+    }
+    workspace_navigation_ = claim.current_navigation;
+    if (!claim.checking && claim.child &&
+        std::ranges::find(workspace_retire_children_, claim.child) ==
+            workspace_retire_children_.end()) {
+      workspace_retire_children_.push_back(claim.child);
+    }
+    workspace_claim_live_ =
+        base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
+    auto live = base::BindRepeating(
+        [](scoped_refptr<CustodyLiveness> live) { return live->data.load(); },
+        workspace_claim_live_);
+    const auto lease = claim.lease;
+    const auto navigation = claim.current_navigation;
+    const bool checking = claim.checking;
+    if (!reply) {
+      reply = base::BindOnce([](std::string) {});
+    }
+    auto [done, refused] =
+        base::SplitOnceCallback(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+            std::move(reply), std::string()));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            base::BindOnce(&RunWorkspaceQueueClaim, std::move(access),
+                           std::move(live), std::move(claim)),
+            base::BindOnce(&FeedFirstDocument::OnWorkspaceQueueClaim,
+                           weak_factory_.GetWeakPtr(), lease, navigation,
+                           std::move(done)))) {
+      OnWorkspaceQueueClaim(lease, navigation, std::move(refused),
+                            {.stage = checking ? "checking" : "queued"});
+    }
+  }
+
+  void OnWorkspaceQueueClaim(std::string lease,
+                             int64_t navigation,
+                             QueueClaimCallback reply,
+                             WorkspaceQueueResult result) {
+    auto live = std::exchange(workspace_claim_live_, nullptr);
+    const auto document = Current();
+    std::string page;
+    if (document.workspace_window_key == workspace_key_ &&
+        document.navigation_id == navigation) {
+      if ((!live || !live->data.load()) && result.stage == "noted") {
+        result.stage = "queued";
+      }
+      page = GetStartupSession().FinishWorkspaceQueueClaim(*workspace_key_,
+                                                           lease, result);
+    }
+    if (client_.is_bound()) {
+      client_->ContextChanged();
+    }
+    std::move(reply).Run(std::move(page));
+    // The next observation retries the exact row, or picks the next head.
+    ScheduleWorkspaceQueue(result.stage == "accepted" ? base::TimeDelta()
+                                                      : base::Seconds(3));
   }
 
   void OnSession(uintptr_t profile_key, bool auth_lost) {
@@ -502,6 +670,9 @@ class FeedFirstDocument final
         }
       }
     }
+    if (workspace_queue_feed) {
+      ScheduleWorkspaceQueue(base::TimeDelta());
+    }
   }
 
   void Admit(AdmitCallback reply) override {
@@ -630,12 +801,13 @@ class FeedFirstDocument final
   }
 
   void QueueRead(QueueReadCallback reply) override {
-    if (workspace_key_ && !IsCurrentWorkspaceQueueDocument()) {
+    const auto document = Current();
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run("[]");
       return;
     }
     std::move(reply).Run(
-        GetStartupSession().ReadStartupQueue(Current(), AllowDevOrigin()));
+        GetStartupSession().ReadStartupQueue(document, AllowDevOrigin()));
   }
 
   void QueueEnqueue(const std::string& kind,
@@ -645,16 +817,23 @@ class FeedFirstDocument final
                     const std::string& principal,
                     const std::string& workspace,
                     QueueEnqueueCallback reply) override {
-    if (workspace_key_) {
+    const auto document = Current();
+    if (!QueueDocumentIsCurrent(document) ||
+        (workspace_key_ &&
+         (!document.visible || !render_frame_host().IsActive()))) {
       std::move(reply).Run(false);
       return;
     }
-    const auto document = Current();
     if (kind == "connect") {
       auto& frame = render_frame_host();
       const bool initial =
           text == "fd3-start:whatsapp" || text == "fd3-start:telegram";
-      if (!has_scope || !IsFeedFirstDocument(document, /*allow_dev=*/false) ||
+      const bool feed_document =
+          workspace_key_ ? IsCurrentWorkspaceQueueDocument()
+                         : IsFeedFirstDocument(document, /*allow_dev=*/false);
+      if (!has_scope || !feed_document ||
+          (workspace_key_ &&
+           document.workspace_scope != Scope{principal, workspace}) ||
           !document.visible || !frame.IsActive() ||
           (!initial && !frame.ConsumeTransientUserActivation())) {
         std::move(reply).Run(false);
@@ -662,11 +841,25 @@ class FeedFirstDocument final
       }
     }
     std::optional<Scope> scope;
-    if (has_scope) {
+    if (workspace_key_) {
+      // Bind every Workspace row to the native child scope even when the
+      // page has no Personal startup grant to provide a scope.
+      if (has_scope &&
+          document.workspace_scope != Scope{principal, workspace}) {
+        std::move(reply).Run(false);
+        return;
+      }
+      scope = document.workspace_scope;
+    } else if (has_scope) {
       scope = Scope{principal, workspace};
     }
-    std::move(reply).Run(GetStartupSession().EnqueueStartupRequest(
-        document, AllowDevOrigin(), kind, text, authority, std::move(scope)));
+    const bool accepted = GetStartupSession().EnqueueStartupRequest(
+        document, AllowDevOrigin(), kind, text, authority, std::move(scope));
+    if (accepted && workspace_key_) {
+      queue_source_navigations_.insert(document.navigation_id);
+      ScheduleWorkspaceQueue(base::TimeDelta());
+    }
+    std::move(reply).Run(accepted);
   }
 
   void QueueEnqueueDev(const std::string& text,
@@ -682,6 +875,7 @@ class FeedFirstDocument final
     auto& frame = render_frame_host();
     const auto document = Current();
     const bool accepted =
+        QueueDocumentIsCurrent(document) &&
         IsFeedFirstDocument(document, /*allow_dev=*/false) &&
         document.visible && frame.IsActive() &&
         frame.ConsumeTransientUserActivation() &&
@@ -697,12 +891,13 @@ class FeedFirstDocument final
   void QueueInspect(const std::string& id,
                     const std::string& authority,
                     QueueInspectCallback reply) override {
-    if (workspace_key_) {
+    const auto document = Current();
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run(false, std::string());
       return;
     }
     std::optional<std::string> text = GetStartupSession().InspectStartupRequest(
-        Current(), AllowDevOrigin(), id, authority);
+        document, AllowDevOrigin(), id, authority);
     if (!text) {
       std::move(reply).Run(false, std::string());
       return;
@@ -713,12 +908,61 @@ class FeedFirstDocument final
   void QueueCancel(const std::string& id,
                    const std::string& authority,
                    QueueCancelCallback reply) override {
-    if (workspace_key_) {
+    const auto document = Current();
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run(false);
       return;
     }
+    if (workspace_key_) {
+      auto cancel = GetStartupSession().BeginWorkspaceQueueCancel(document, id);
+      if (!cancel) {
+        std::move(reply).Run(false);
+        return;
+      }
+      if (!cancel->transport || cancel->note_only_connect) {
+        if (cancel->transport) {
+          // No Connect proof was handed out. Retire the old note without
+          // making the next user attempt wait for an obsolete child.
+          base::ThreadPool::PostTask(
+              FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+              base::BindOnce(
+                  [](WorkspaceQueueTransport transport, std::string id) {
+                    CancelWorkspaceQueueRequest(transport, std::move(id));
+                  },
+                  std::move(cancel->transport), id));
+        }
+        GetStartupSession().FinishWorkspaceQueueCancel(*workspace_key_, id);
+        ScheduleWorkspaceQueue(base::TimeDelta());
+        std::move(reply).Run(true);
+        return;
+      }
+      auto [done, refused] = base::SplitOnceCallback(
+          mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(reply), false));
+      if (!base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+              base::BindOnce(&CancelWorkspaceQueueRequest,
+                             std::move(cancel->transport), id),
+              base::BindOnce(
+                  [](base::WeakPtr<FeedFirstDocument> document,
+                     base::UnguessableToken window, std::string id,
+                     QueueCancelCallback reply, bool canceled) {
+                    if (canceled) {
+                      GetStartupSession().FinishWorkspaceQueueCancel(window,
+                                                                     id);
+                      if (document) {
+                        document->ScheduleWorkspaceQueue(base::TimeDelta());
+                      }
+                    }
+                    std::move(reply).Run(canceled);
+                  },
+                  weak_factory_.GetWeakPtr(), *workspace_key_, id,
+                  std::move(done)))) {
+        std::move(refused).Run(false);
+      }
+      return;
+    }
     std::move(reply).Run(GetStartupSession().CancelStartupRequest(
-        Current(), AllowDevOrigin(), id, authority));
+        document, AllowDevOrigin(), id, authority));
   }
 
   void QueueBind(const std::string& id,
@@ -726,15 +970,16 @@ class FeedFirstDocument final
                  const std::string& principal,
                  const std::string& workspace,
                  QueueBindCallback reply) override {
-    if (workspace_key_) {
+    const auto document = Current();
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run(false);
       return;
     }
-    const auto document = Current();
     const bool bound = GetStartupSession().BindStartupRequest(
         document, AllowDevOrigin(), id, authority, Scope{principal, workspace});
     if (bound) {
       queue_source_navigations_.insert(document.navigation_id);
+      ScheduleWorkspaceQueue(base::TimeDelta());
     }
     std::move(reply).Run(bound);
   }
@@ -745,19 +990,21 @@ class FeedFirstDocument final
                           const std::string& workspace,
                           QueueRefreshSourceCallback reply) override {
     const auto document = Current();
-    if (workspace_key_ && !IsCurrentWorkspaceQueueDocument()) {
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run(false);
       return;
     }
     const Scope scope{principal, workspace};
     const bool refreshed =
         document.workspace_window_key
-            ? GetStartupSession().RefreshWorkspaceStartupSource(document, id,
-                                                                scope)
+            ? document.visible && render_frame_host().IsActive() &&
+                  GetStartupSession().RefreshWorkspaceStartupSource(document,
+                                                                    id, scope)
             : GetStartupSession().RefreshStartupSource(
                   document, AllowDevOrigin(), id, authority, scope);
     if (refreshed) {
       queue_source_navigations_.insert(document.navigation_id);
+      ScheduleWorkspaceQueue(base::TimeDelta());
     }
     std::move(reply).Run(refreshed);
   }
@@ -769,13 +1016,18 @@ class FeedFirstDocument final
                   const std::string& workspace,
                   QueueClaimCallback reply) override {
     const StartupDocument document = Current();
-    if (workspace_key_ && !IsCurrentWorkspaceQueueDocument()) {
+    if (!QueueDocumentIsCurrent(document)) {
       std::move(reply).Run(std::string());
       return;
     }
     QueueClaimDecision decision = GetStartupSession().BeginQueueClaim(
         document, AllowDevOrigin(), id, stage, authority, principal, workspace,
         document.navigation_id);
+    if (decision.workspace_claim) {
+      StartWorkspaceQueueClaim(std::move(*decision.workspace_claim),
+                               WorkspaceAccess(), std::move(reply));
+      return;
+    }
     if (decision.send != QueueClaimSend::kPost) {
       if (decision.send == QueueClaimSend::kDirectDev) {
         if (stage == "queued") {
@@ -807,16 +1059,10 @@ class FeedFirstDocument final
                                std::string wire_json,
                                QueueClaimCallback reply) {
     const StartupDocument current = Current();
-    if (current.navigation_id != minted ||
-        (workspace_key_ && current.workspace_window_key != workspace_key_)) {
+    if (current.navigation_id != minted || !QueueDocumentIsCurrent(current)) {
       inflight_claim_navigation_ = 0;
       claim_post_started_ = false;
-      if (workspace_key_) {
-        GetStartupSession().DiscardUnsentWorkspaceQueueClaim(*workspace_key_,
-                                                             id);
-      } else {
-        GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
-      }
+      GetStartupSession().DiscardUnsentQueueClaim(profile_key_, id);
       std::move(reply).Run(std::string());
       return;
     }
@@ -850,17 +1096,6 @@ class FeedFirstDocument final
                     int64_t minted_navigation,
                     QueueClaimCallback reply,
                     std::optional<int> status) {
-    if (workspace_key_) {
-      const auto current = Current();
-      if (current.workspace_window_key != workspace_key_) {
-        std::move(reply).Run(std::string());
-        return;
-      }
-      std::move(reply).Run(GetStartupSession().FinishWorkspaceQueueClaim(
-          *workspace_key_, id, minted_navigation, current.navigation_id,
-          status));
-      return;
-    }
     std::move(reply).Run(GetStartupSession().FinishQueueClaim(
         profile_key_, id, minted_navigation, Current().navigation_id, status));
   }
@@ -869,14 +1104,15 @@ class FeedFirstDocument final
                    const std::string& stage,
                    const std::string& receipt_id,
                    QueueFinishCallback reply) override {
-    if (workspace_key_) {
-      if (IsCurrentWorkspaceQueueDocument()) {
+    if (QueueDocumentIsCurrent(Current())) {
+      if (workspace_key_) {
         GetStartupSession().FinishWorkspaceStartupRequest(
             *workspace_key_, lease, stage, receipt_id);
+        ScheduleWorkspaceQueue(base::TimeDelta());
+      } else {
+        GetStartupSession().FinishStartupRequest(profile_key_, lease, stage,
+                                                 receipt_id);
       }
-    } else {
-      GetStartupSession().FinishStartupRequest(profile_key_, lease, stage,
-                                               receipt_id);
     }
     std::move(reply).Run();
   }
@@ -921,6 +1157,10 @@ class FeedFirstDocument final
 
   const uintptr_t profile_key_;
   const std::optional<base::UnguessableToken> workspace_key_;
+  base::OneShotTimer workspace_queue_timer_;
+  std::vector<scoped_refptr<WorkspaceQueueChildPin>> workspace_retire_children_;
+  scoped_refptr<CustodyLiveness> workspace_claim_live_;
+  int64_t workspace_navigation_ = 0;
 #if BUILDFLAG(IS_MAC)
   bool welcome_completion_pending_ = false;
   const scoped_refptr<CustodyLiveness> custody_document_ =

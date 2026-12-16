@@ -68,7 +68,6 @@ interface MagicanFeedFirst {
   [Sync]
   QueueInspect(string id, string authority) => (bool found, string text);
 
-  [Sync]
   QueueCancel(string id, string authority) => (bool canceled);
 
   [Sync]
