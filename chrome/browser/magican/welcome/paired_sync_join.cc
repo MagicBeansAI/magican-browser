@@ -433,14 +433,19 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
 }
 
 bool JoinPairedMemberships(
-    const std::vector<PairedWorkspaceEnrollment>& enrollments) {
+    const std::vector<PairedWorkspaceEnrollment>& enrollments,
+    scoped_refptr<base::RefCountedData<base::AtomicFlag>> retirement) {
+  if (!retirement || retirement->data.IsSet()) {
+    return false;
+  }
   for (const auto& [access, offer] : enrollments) {
-    if (!access.lease || !access.lease->IsLive() ||
+    if (retirement->data.IsSet() || !access.lease ||
+        !access.lease->IsLive() ||
         !JoinPairedMembership(access, offer)) {
       return false;
     }
   }
-  return true;
+  return !retirement->data.IsSet();
 }
 
 }  // namespace magican::welcome

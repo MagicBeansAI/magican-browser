@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/atomic_flag.h"
+#include "base/memory/ref_counted.h"
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/welcome/paired_sync_join_plan.h"
@@ -78,10 +80,12 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::vector<edge::EdgeSyncPipeAccess> accesses,
     std::optional<base::DictValue> confirmed_offer);
 
-// Blocking. Admits each already-paired Workspace through its own live pipe.
-// Returns false if any admission fails, so a partial enrollment never settles.
+// Blocking. Admits each already-paired Workspace through its own live pipe
+// while `retirement` is clear. Returns false if retired or any admission
+// fails, so a partial enrollment never settles.
 bool JoinPairedMemberships(
-    const std::vector<PairedWorkspaceEnrollment>& enrollments);
+    const std::vector<PairedWorkspaceEnrollment>& enrollments,
+    scoped_refptr<base::RefCountedData<base::AtomicFlag>> retirement);
 
 }  // namespace magican::welcome
 
