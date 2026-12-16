@@ -12,7 +12,9 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/welcome/paired_sync_join_plan.h"
@@ -85,7 +87,15 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
 // retirement are atomic: after admission, cancellation cannot claim unsent.
 class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
  public:
-  bool TryAdmit() {
+  void SetAdmissionGuard(scoped_refptr<base::SequencedTaskRunner> runner,
+                         base::RepeatingCallback<bool()> guard);
+  bool TryAdmit();
+  void Retire() { state_.fetch_or(kRetired); }
+  bool retired() const { return (state_.load() & kRetired) != 0; }
+  bool may_have_written() const { return (state_.load() & kAdmitted) != 0; }
+
+ private:
+  bool TryAdmitUnchecked() {
     unsigned current = state_.load();
     do {
       if (current & kRetired)
@@ -93,16 +103,13 @@ class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
     } while (!state_.compare_exchange_weak(current, current | kAdmitted));
     return true;
   }
-  void Retire() { state_.fetch_or(kRetired); }
-  bool retired() const { return (state_.load() & kRetired) != 0; }
-  bool may_have_written() const { return (state_.load() & kAdmitted) != 0; }
-
- private:
   friend class base::RefCountedThreadSafe<PairedJoinAttempt>;
   ~PairedJoinAttempt() = default;
   static constexpr unsigned kRetired = 1;
   static constexpr unsigned kAdmitted = 2;
   std::atomic<unsigned> state_{0};
+  scoped_refptr<base::SequencedTaskRunner> guard_runner_;
+  base::RepeatingCallback<bool()> guard_;
 };
 
 enum class PairedJoinOutcome { kNotSent, kMayHaveWritten, kJoined };

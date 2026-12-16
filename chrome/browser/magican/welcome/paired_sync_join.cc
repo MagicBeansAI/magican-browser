@@ -16,6 +16,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
@@ -69,6 +70,41 @@ bool IsOfferForPipe(const base::DictValue& offer,
 }
 
 }  // namespace
+
+void PairedJoinAttempt::SetAdmissionGuard(
+    scoped_refptr<base::SequencedTaskRunner> runner,
+    base::RepeatingCallback<bool()> guard) {
+  guard_runner_ = std::move(runner);
+  guard_ = std::move(guard);
+}
+
+bool PairedJoinAttempt::TryAdmit() {
+  if (!guard_runner_)
+    return TryAdmitUnchecked();
+  if (guard_runner_->RunsTasksInCurrentSequence()) {
+    if (!guard_.Run()) {
+      Retire();
+      return false;
+    }
+    return TryAdmitUnchecked();
+  }
+  base::WaitableEvent done;
+  bool admitted = false;
+  if (!guard_runner_->PostTask(FROM_HERE, base::BindOnce(
+          [](scoped_refptr<PairedJoinAttempt> attempt, bool* result,
+             base::WaitableEvent* done) {
+            if (!attempt->guard_.Run())
+              attempt->Retire();
+            else
+              *result = attempt->TryAdmitUnchecked();
+            done->Signal();
+          }, base::WrapRefCounted(this), &admitted, &done))) {
+    Retire();
+    return false;
+  }
+  done.Wait();
+  return admitted;
+}
 
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
@@ -695,16 +731,16 @@ PairedJoinOutcome JoinPairedMemberships(
   for (size_t i = 0; i < all.size(); ++i) {
     const auto& [access, offer] = all[i];
     if (attempt->retired() || !access.lease || !access.lease->IsLive()) {
-      if (!attempt->may_have_written())
+      if (!attempt->may_have_written() && !attempt->retired())
         ClearPairedJoinJournal(profile_path, *journal);
-      return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
+      return (attempt->may_have_written() || attempt->retired()) ? PairedJoinOutcome::kMayHaveWritten
                                          : PairedJoinOutcome::kNotSent;
     }
     const auto outcome = AdmitPairedSyncJoin(access, offer, attempt, ids[i]);
     if (outcome != PairedJoinOutcome::kJoined) {
-      if (!attempt->may_have_written())
+      if (!attempt->may_have_written() && !attempt->retired())
         ClearPairedJoinJournal(profile_path, *journal);
-      return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
+      return (attempt->may_have_written() || attempt->retired()) ? PairedJoinOutcome::kMayHaveWritten
                                          : outcome;
     }
   }

@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "base/json/json_reader.h"
+#include "base/test/bind.h"
+#include "base/test/task_environment.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::welcome {
@@ -50,6 +52,20 @@ TEST(PairedJoinAttemptTest, PriorAdmissionSurvivesLaterRetirement) {
   EXPECT_TRUE(attempt->TryAdmit());
   attempt->Retire();
   EXPECT_TRUE(attempt->may_have_written());
+  EXPECT_FALSE(attempt->TryAdmit());
+}
+
+TEST(PairedJoinAttemptTest, ChangedInstallationRetiresBeforeAdmission) {
+  base::test::TaskEnvironment tasks;
+  bool selected = false;
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(
+      base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindLambdaForTesting([&] { return selected; }));
+  EXPECT_FALSE(attempt->TryAdmit());
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_FALSE(attempt->may_have_written());
+  selected = true;
   EXPECT_FALSE(attempt->TryAdmit());
 }
 

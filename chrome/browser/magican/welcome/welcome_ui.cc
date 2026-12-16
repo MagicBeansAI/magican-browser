@@ -1491,15 +1491,53 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
            a.bearer == b.bearer;
   }
 
+  static bool SamePairedInstallation(const edge::EdgeSyncPipeAccess& a,
+                                     const edge::EdgeSyncPipeAccess& b) {
+    return a.lease && b.lease && a.lease->IsLive() && b.lease->IsLive() &&
+           a.owner_profile_path == b.owner_profile_path &&
+           a.principal == b.principal && a.engine_origin == b.engine_origin &&
+           a.lease->server_id() == b.lease->server_id();
+  }
+
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
     if (!paired_offer_ || !paired_offer_access_ || paired_offer_id_ != id ||
         paired_offer_access_->owner_profile_path != profile.GetPath())
       return false;
+    const auto selected = edge::GetSelectedSyncPipeAccess(profile);
+    if (!selected || !SamePairedInstallation(*paired_offer_access_, *selected)) {
+      if (multi_pipe_retirement_)
+        multi_pipe_retirement_->Retire();
+      return false;
+    }
     const auto live = edge::GetLiveSyncPipeAccesses();
     return std::ranges::any_of(live, [&](const auto& current) {
       return current.owner_profile_path == profile.GetPath() &&
              SamePairedAccess(current, *paired_offer_access_);
     });
+  }
+
+  scoped_refptr<PairedJoinAttempt> NewGuardedJoinAttempt(
+      content::WeakDocumentPtr document) {
+    auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+    attempt->SetAdmissionGuard(
+        base::SequencedTaskRunner::GetCurrentDefault(),
+        base::BindRepeating(
+            [](base::WeakPtr<WelcomeMessageHandler> self,
+               content::WeakDocumentPtr document, std::string offer_id,
+               edge::EdgeSyncPipeAccess access) {
+              if (!self)
+                return false;
+              auto* contents = self->web_ui()->GetWebContents();
+              if (!self->IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                                              contents))
+                return false;
+              auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+              return self->paired_offer_access_ &&
+                     SamePairedAccess(access, *self->paired_offer_access_) &&
+                     self->IsCurrentPairedOffer(*owner, offer_id);
+            }, weak_factory_.GetWeakPtr(), document, paired_offer_id_,
+            *paired_offer_access_));
+    return attempt;
   }
 
   bool IsPairedSyncDocument(content::RenderFrameHost* frame,
@@ -1830,9 +1868,17 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
       return;
     }
+    const auto selected = edge::GetSelectedSyncPipeAccess(profile);
+    if (!selected || (join_roster_access_ &&
+                      !SamePairedInstallation(*join_roster_access_, *selected))) {
+      if (multi_pipe_retirement_)
+        multi_pipe_retirement_->Retire();
+      ReplyError(callback_id, "sync_unavailable", "Reload your workspaces and try again.");
+      return;
+    }
     const auto roster_owner = join_roster_access_
                                   ? join_roster_access_
-                                  : edge::GetSelectedSyncPipeAccess(profile);
+                                  : selected;
     std::vector<edge::EdgeSyncPipeAccess> accesses;
     for (auto& access : edge::GetLiveSyncPipeAccesses()) {
       if (access.owner_profile_path == profile.GetPath() &&
@@ -1914,12 +1960,16 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     const auto live = edge::GetLiveSyncPipeAccesses();
-    const bool current = requested.owner_profile_path == profile->GetPath() &&
+    const auto selected = edge::GetSelectedSyncPipeAccess(*profile);
+    const bool current = selected && SamePairedInstallation(requested, *selected) &&
+        requested.owner_profile_path == profile->GetPath() &&
         std::ranges::any_of(live, [&](const auto& pipe) {
           return pipe.owner_profile_path == profile->GetPath() &&
                  SamePairedAccess(requested, pipe);
         });
     if (!current) {
+      if (multi_pipe_retirement_)
+        multi_pipe_retirement_->Retire();
       ReplyError(callback_id, "sync_unavailable",
                  "The sync profile could not be checked.");
       return;
@@ -2453,8 +2503,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     paired_offer_pending_ = true;
     requested_join_modes_ = set_modes.Clone();
-    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     const auto document = frame.GetWeakDocumentPtr();
+    multi_pipe_retirement_ = NewGuardedJoinAttempt(document);
     auto work = base::BindOnce(
         [](base::FilePath owner, std::vector<edge::EdgeSyncPipeAccess> accesses,
            base::ListValue selection, base::DictValue primary,
@@ -2940,7 +2990,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
     }
-    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
+    multi_pipe_retirement_ = NewGuardedJoinAttempt(document);
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
            base::ListValue selected, edge::EdgeSyncPipeAccess primary_access,

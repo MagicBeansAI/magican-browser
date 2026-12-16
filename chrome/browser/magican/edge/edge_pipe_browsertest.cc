@@ -1964,6 +1964,68 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeRejectsCachedRosterAfterInstallationSwitch) {
+  if (!welcome::HasWelcomeAssets())
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
+  Profile* owner = GetProfile();
+  JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
+                        'a', FixtureSyncKey(1));
+  JoinLoopbackHub second("default", "personal", kPersonalSyncProfile, "two",
+                         'b', FixtureSyncKey(2));
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  auto a = MakeJoinAccess(first, owner->GetPath(), 1);
+  auto b = MakeJoinAccess(second, owner->GetPath(), 2);
+  b.principal = a.principal;
+  b.engine_origin = a.engine_origin;
+  b.lease = MakeFixtureLease(second.origin(),
+      iroh::PipeTarget{.server_id = "replacement-server",
+                       .peer_node_id = "fixture-peer"}, 3);
+  auto selected = a;
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        return std::vector<EdgeSyncPipeAccess>{selected, a};
+      }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ("default", content::EvalJs(contents, R"(
+    magicanWelcome.join.loadWorkspaces().then(rows =>
+      rows.filter(row => row.paired).map(row => row.workspaceId).join(','))
+  )"));
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default')
+      .then(value => value.profileId)
+  )"));
+  selected = b;
+  EXPECT_EQ("sync_unavailable", content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default').catch(error => error.code)
+  )"));
+  EXPECT_EQ("sync_unavailable", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default'], {personal: false}).catch(error => error.code)
+  )"));
+  EXPECT_TRUE(first.join_posts().empty());
+  EXPECT_TRUE(second.join_posts().empty());
+  ASSERT_EQ("default", content::EvalJs(contents, R"(
+    magicanWelcome.join.loadWorkspaces().then(rows =>
+      rows.filter(row => row.paired).map(row => row.workspaceId).join(','))
+  )"));
+  EXPECT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default')
+      .then(value => value.profileId)
+  )"));
+  EXPECT_TRUE(first.join_posts().empty());
+  EXPECT_TRUE(second.join_posts().empty());
+  second.DropNextJoinReply();
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default'], {personal: false}).catch(error => error.code)
+  )"));
+  EXPECT_TRUE(first.join_posts().empty());
+  EXPECT_EQ(1u, second.join_posts().size());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinResolvesOnlyTheDedicatedMappedProfile) {
   Profile* owner = GetProfile();
   auto* manager = g_browser_process->profile_manager();
@@ -2135,20 +2197,21 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_TRUE(recovered_absent->first.empty());
   EXPECT_TRUE(hub.join_posts().empty());
 
-  // Obtain the exact plan the real writer would use. Retire at its first
-  // send checkpoint, then restore the durable record to model a crash at
-  // that boundary (before cleanup and before any HTTP admission).
+  // A selection change before the queued send reaches admission retires it.
+  // The published plan remains for exact recovery without an HTTP POST.
   auto retired = base::MakeRefCounted<welcome::PairedJoinAttempt>();
-  retired->Retire();
+  retired->SetAdmissionGuard(
+      base::SequencedTaskRunner::GetCurrentDefault(),
+      base::BindRepeating([] { return false; }));
   std::string journal;
-  ASSERT_EQ(welcome::PairedJoinOutcome::kNotSent,
+  ASSERT_EQ(welcome::PairedJoinOutcome::kMayHaveWritten,
             welcome::JoinPairedMemberships(
                 {}, selection, pipe, offer, false,
                 base::DictValue().Set("personal", false), base::DictValue(),
                 std::move(retired), &journal));
   ASSERT_FALSE(journal.empty());
   EXPECT_TRUE(hub.join_posts().empty());
-  ASSERT_TRUE(welcome::CreatePairedJoinJournal(owner.GetPath(), journal));
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(owner.GetPath()).record);
   const auto saved = base::JSONReader::ReadDict(journal, base::JSON_PARSE_RFC);
   ASSERT_TRUE(saved);
   const auto* row = FindJournalRow(*saved, "default");
