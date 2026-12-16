@@ -230,6 +230,64 @@ std::optional<iroh::PipeTarget> OpenEdgePipeTarget(
   return ParseReach(*reach, *local_key);
 }
 
+std::optional<base::DictValue> SealEdgePipeTargetForOwner(
+    const iroh::PipeTarget& target, const EdgePairingKey& pairing,
+    std::string_view principal, const base::FilePath& owner) {
+  if (principal.empty() || principal.size() > 160 || !owner.IsAbsolute() ||
+      owner.ReferencesParent())
+    return std::nullopt;
+  auto record = SealEdgePipeTarget(target, pairing);
+  if (!record)
+    return std::nullopt;
+  auto body = base::WriteJson(base::DictValue()
+      .Set("domain", "magican:edge:owner-selection:v1")
+      .Set("owner", owner.AsUTF8Unsafe())
+      .Set("principal", principal)
+      .Set("selection", *record->FindString("selection"))
+      .Set("mac", *record->FindString("mac")));
+  if (!body || body->size() > kMaxSelectionBytes + 2048)
+    return std::nullopt;
+  record->Set("principal", principal);
+  record->Set("workspace", pairing.workspace);
+  record->Set("device_id", pairing.device_id);
+  record->Set("origin", pairing.origin->spec());
+  record->Set("owner", owner.AsUTF8Unsafe());
+  record->Set("owner_mac", base::HexEncodeLower(crypto::hmac::SignSha256(
+      base::as_byte_span(pairing.bearer), base::as_byte_span(*body))));
+  return record;
+}
+
+std::optional<iroh::PipeTarget> OpenEdgePipeTargetForOwner(
+    const base::DictValue& record, const EdgePairingKey& pairing,
+    std::string_view principal, const base::FilePath& owner) {
+  const auto* saved_owner = record.FindString("owner");
+  const auto* saved_principal = record.FindString("principal");
+  const auto* saved_workspace = record.FindString("workspace");
+  const auto* saved_device = record.FindString("device_id");
+  const auto* saved_origin = record.FindString("origin");
+  const auto* document = record.FindString("selection");
+  const auto* mac = record.FindString("mac");
+  const auto* owner_mac = record.FindString("owner_mac");
+  std::array<uint8_t, crypto::hash::kSha256Size> expected;
+  if (!owner.IsAbsolute() || owner.ReferencesParent() || principal.empty() ||
+      !saved_owner || *saved_owner != owner.AsUTF8Unsafe() || !saved_principal ||
+      *saved_principal != principal || !saved_workspace ||
+      *saved_workspace != pairing.workspace || !saved_device ||
+      *saved_device != pairing.device_id || !saved_origin ||
+      *saved_origin != pairing.origin->spec() || !document || !mac || !owner_mac ||
+      !base::HexStringToSpan(*owner_mac, expected) || pairing.bearer.empty())
+    return std::nullopt;
+  auto body = base::WriteJson(base::DictValue()
+      .Set("domain", "magican:edge:owner-selection:v1")
+      .Set("owner", *saved_owner).Set("principal", *saved_principal)
+      .Set("selection", *document).Set("mac", *mac));
+  if (!body || body->size() > kMaxSelectionBytes + 2048 ||
+      !crypto::hmac::VerifySha256(base::as_byte_span(pairing.bearer),
+                                  base::as_byte_span(*body), expected))
+    return std::nullopt;
+  return OpenEdgePipeTarget(record, pairing);
+}
+
 bool IsPrivatePipeOrigin(const GURL& origin) {
   return origin.is_valid() && origin.SchemeIs("http") &&
          origin.host() == "127.0.0.1" && origin.IntPort() > 0 &&

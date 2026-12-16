@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/files/file_path.h"
 #include "base/memory/raw_ref.h"
 #include "base/values.h"
 #include "chrome/browser/magican/iroh/paired_pipe_target.h"
@@ -64,6 +65,15 @@ std::optional<base::DictValue> SealEdgePipeTarget(
 std::optional<iroh::PipeTarget> OpenEdgePipeTarget(
     const base::DictValue& record,
     const EdgePairingKey& pairing);
+
+// Adds an authenticated browser-owner and principal binding for a scoped
+// selection. A copied or edited selection cannot authorize another profile.
+std::optional<base::DictValue> SealEdgePipeTargetForOwner(
+    const iroh::PipeTarget& target, const EdgePairingKey& pairing,
+    std::string_view principal, const base::FilePath& owner);
+std::optional<iroh::PipeTarget> OpenEdgePipeTargetForOwner(
+    const base::DictValue& record, const EdgePairingKey& pairing,
+    std::string_view principal, const base::FilePath& owner);
 
 bool IsPrivatePipeOrigin(const GURL& origin);
 bool LeaseMatchesEdgeTarget(const iroh::VerifiedPipeLease& lease,

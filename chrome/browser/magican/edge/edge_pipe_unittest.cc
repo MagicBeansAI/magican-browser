@@ -73,6 +73,23 @@ TEST(EdgePipeTest, RestoresOnlyTheSameAuthenticatedPairing) {
   EXPECT_FALSE(OpenEdgePipeTarget(*sealed, pairing));
 }
 
+TEST(EdgePipeTest, ScopedSelectionCannotMoveToAnotherOwnerOrPrincipal) {
+  const GURL origin("https://engine.example/");
+  const EdgePairingKey pairing{origin, "workspace", "device", "test-bearer"};
+  const base::FilePath owner(FILE_PATH_LITERAL("/profiles/Default"));
+  const base::FilePath other(FILE_PATH_LITERAL("/profiles/Profile 1"));
+  auto record = SealEdgePipeTargetForOwner(FixtureTarget(), pairing, "ada", owner);
+  ASSERT_TRUE(record);
+  EXPECT_EQ(OpenEdgePipeTargetForOwner(*record, pairing, "ada", owner), FixtureTarget());
+  EXPECT_FALSE(OpenEdgePipeTargetForOwner(*record, pairing, "ada", other));
+  EXPECT_FALSE(OpenEdgePipeTargetForOwner(*record, pairing, "other", owner));
+  auto changed_workspace = record->Clone();
+  changed_workspace.Set("workspace", "other");
+  EXPECT_FALSE(OpenEdgePipeTargetForOwner(changed_workspace, pairing, "ada", owner));
+  record->Set("owner", other.AsUTF8Unsafe());
+  EXPECT_FALSE(OpenEdgePipeTargetForOwner(*record, pairing, "ada", other));
+}
+
 TEST(EdgePipeTest, DiscoverRequiresTheExactPublicOriginAndDevice) {
   const GURL origin("https://engine.example/");
   const EdgePairingKey pairing{origin, "workspace", "device", "test-bearer"};

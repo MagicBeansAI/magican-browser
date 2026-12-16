@@ -176,7 +176,13 @@ void EdgeService::RestorePipeSelection() {
   }
   iroh_selected_ = true;
   if (const auto* dict = saved->GetIfDict()) {
-    iroh_target_ = OpenEdgePipeTarget(*dict, PairingKey());
+    if (scoped_key && selections.Find(*scoped_key) == saved) {
+      if (browser_profile_)
+        iroh_target_ = OpenEdgePipeTargetForOwner(
+            *dict, PairingKey(), profile_->principal, browser_profile_->GetPath());
+    } else {
+      iroh_target_ = OpenEdgePipeTarget(*dict, PairingKey());
+    }
   }
   if (!iroh_target_) {
     status_message_ =
@@ -287,14 +293,14 @@ bool EdgeService::ApplyReachRefresh(const std::string& response) {
   const auto scoped_key = WorkspacePipeSelectionKey();
   if (!scoped_key)
     return false;
+  auto scoped = browser_profile_ ? SealEdgePipeTargetForOwner(
+      *target, PairingKey(), profile_->principal, browser_profile_->GetPath())
+      : std::nullopt;
+  if (!scoped)
+    return false;
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
-    auto scoped = record->Clone();
-    scoped.Set("principal", profile_->principal);
-    scoped.Set("workspace", profile_->workspace);
-    scoped.Set("device_id", profile_->device_id);
-    scoped.Set("origin", configuration_->origin.spec());
-    update->Set(*scoped_key, std::move(scoped));
+    update->Set(*scoped_key, std::move(*scoped));
     update->Set(configuration_->origin.spec(), std::move(*record));
   }
   iroh_target_ = std::move(*target);
@@ -405,14 +411,16 @@ void EdgeService::OnIrohBinding(uint64_t revision,
     FailIrohSetup();
     return;
   }
+  auto scoped = browser_profile_ ? SealEdgePipeTargetForOwner(
+      target, PairingKey(), profile_->principal, browser_profile_->GetPath())
+      : std::nullopt;
+  if (!scoped) {
+    FailIrohSetup();
+    return;
+  }
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
-    auto scoped = record->Clone();
-    scoped.Set("principal", profile_->principal);
-    scoped.Set("workspace", profile_->workspace);
-    scoped.Set("device_id", profile_->device_id);
-    scoped.Set("origin", configuration_->origin.spec());
-    update->Set(*scoped_key, std::move(scoped));
+    update->Set(*scoped_key, std::move(*scoped));
     update->Set(configuration_->origin.spec(), std::move(*record));
   }
   credential_operation_pending_ = false;
@@ -442,7 +450,7 @@ void EdgeService::ClearSecondaryPipeSetup() {
 
 void EdgeService::StartSecondaryPipeSetup(std::string encoded) {
   if (!configuration_ || !ownership_ || !HasPendingWorkspaceEnrollment() ||
-      !kPeerRouteSupportedLocally || !prefs_ || !host_factory_) {
+      !kPeerRouteSupportedLocally || !browser_profile_ || !prefs_ || !host_factory_) {
     std::fill(encoded.begin(), encoded.end(), '\0');
     workspace_enrollment_intent_.reset();
     status_message_ = "Could not set up this workspace's peer-to-peer route.";
@@ -537,7 +545,8 @@ void EdgeService::OnSecondaryBinding(uint64_t revision, iroh::PipeTarget target,
   const auto& profile = *secondary_setup_profile_;
   EdgePairingKey key(configuration_->origin, profile.workspace, profile.device_id,
                      profile.bearer);
-  auto record = bound ? SealEdgePipeTarget(target, key) : std::nullopt;
+  auto record = bound && browser_profile_ ? SealEdgePipeTargetForOwner(
+      target, key, profile.principal, browser_profile_->GetPath()) : std::nullopt;
   const auto origin = credential::ParseApiOrigin(configuration_->origin.spec());
   const auto account = origin ? credential::EdgeWorkspaceKeychainAccount(
       *origin, profile.principal, profile.workspace) : std::string();
@@ -548,10 +557,6 @@ void EdgeService::OnSecondaryBinding(uint64_t revision, iroh::PipeTarget target,
     status_message_ = "Could not save this workspace's peer-to-peer route.";
     return;
   }
-  record->Set("principal", profile.principal);
-  record->Set("workspace", profile.workspace);
-  record->Set("device_id", profile.device_id);
-  record->Set("origin", configuration_->origin.spec());
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
     update->Set(account, std::move(*record));
