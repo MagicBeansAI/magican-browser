@@ -234,10 +234,14 @@ PairedJoinOutcome AdmitPairedSyncJoin(
       !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access)) {
     return PairedJoinOutcome::kNotSent;
   }
+  const auto* stamp = offered.FindString("pipe_stamp");
+  if (!attempt_id.empty() && (!stamp || !IsValidPairedPipeStamp(*stamp)))
+    return PairedJoinOutcome::kNotSent;
   auto body = attempt_id.empty()
                   ? base::WriteJson(*binding)
                   : base::WriteJson(base::DictValue()
                                         .Set("attempt_id", attempt_id)
+                                        .Set("pipe_stamp", *stamp)
                                         .Set("sign_in_binding", binding->Clone()));
   if (!body) {
     return PairedJoinOutcome::kNotSent;
@@ -275,9 +279,10 @@ PairedJoinOutcome AdmitPairedSyncJoin(
       joined ? joined->FindDict("sign_in_binding") : nullptr;
   const auto* received_attempt = joined ? joined->FindString("attempt_id") : nullptr;
   const auto* state = joined ? joined->FindString("state") : nullptr;
+  const auto* response_stamp = joined ? joined->FindString("pipe_stamp") : nullptr;
   const bool exact_attempt = attempt_id.empty() ||
-      (received_attempt && *received_attempt == attempt_id &&
-       state && *state == "committed");
+      (received_attempt && *received_attempt == attempt_id && state &&
+       *state == "committed" && response_stamp && *response_stamp == *stamp);
   if (joined_id && *joined_id == *id && joined_binding &&
       *joined_binding == *binding && exact_attempt &&
       joined->FindBool("joined").value_or(false)) {
@@ -301,7 +306,13 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
     // may verify the code after checking the exact saved primary authority.
     const auto plan = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
     const auto* primary = plan ? plan->FindDict("primary_offer") : nullptr;
-    if (!primary || !SameConfirmedPairedOffer(*primary, offered) ||
+    const auto* saved_stamp = primary ? primary->FindString("pipe_stamp") : nullptr;
+    const auto fresh = FetchPairedSyncOffer(access, std::nullopt);
+    const auto* current_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
+    if (!primary || !fresh || !SameConfirmedPairedOffer(*primary, offered) ||
+        !SameConfirmedPairedOffer(*primary, *fresh) ||
+        !saved_stamp || !IsValidPairedPipeStamp(*saved_stamp) ||
+        !current_stamp || *saved_stamp != *current_stamp ||
         !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access))
       return {};
   } else if (AdmitPairedSyncJoin(access, offered) != PairedJoinOutcome::kJoined) {
@@ -515,6 +526,8 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const auto* peer = row ? row->FindString("peer") : nullptr;
     const auto* device = row ? row->FindString("device") : nullptr;
     const auto* offer = row ? row->FindDict("offer") : nullptr;
+    const auto* stamp = row ? row->FindString("pipe_stamp") : nullptr;
+    const auto* offered_stamp = offer ? offer->FindString("pipe_stamp") : nullptr;
     const auto is_primary = row ? row->FindBool("is_primary") : std::nullopt;
     const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
     const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
@@ -523,7 +536,9 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     if (!id || !base::Uuid::ParseCaseInsensitive(*id).is_valid() ||
         *id == "00000000-0000-0000-0000-000000000000" || !profile ||
         !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
-        !server || !peer || !device || !offer || !is_primary || !offered_id ||
+        !server || !peer || !device || !offer || !stamp ||
+        !IsValidPairedPipeStamp(*stamp) || !offered_stamp ||
+        *offered_stamp != *stamp || !is_primary || !offered_id ||
         *offered_id != *profile || !offered_binding ||
         *offered_binding != *binding || !offered_workspace ||
         *offered_workspace != *workspace || attempt->retired())
@@ -541,18 +556,28 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     });
     if (it == live_pipes.end())
       return std::nullopt;
+    const auto fresh = FetchPairedSyncOffer(*it, std::nullopt);
+    const auto* fresh_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
+    if (!fresh || !fresh_stamp || *fresh_stamp != *stamp ||
+        !SameConfirmedPairedOffer(*offer, *fresh))
+      return std::nullopt;
     auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
     auto reply = transport->Send(PairedSyncRequest(
-        *it, "GET", kPairedSyncPath + *profile + "/join-receipt?attempt_id=" + *id));
+        *it, "GET", kPairedSyncPath + *profile + "/join-receipt?attempt_id=" + *id + "&pipe_stamp=" + *stamp));
     if (!reply.has_value() || !HasLivePairedOrigin(*it) ||
         reply->body.size() > kMaxPairedSyncOfferBytes || attempt->retired())
       return std::nullopt;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
-    // A replacement grant can produce the same scoped 404 as the original
-    // pipe. Never replay until the journal carries an authoritative stamp.
-    if (reply->status == 404 && state && *state == "not_found")
+    const auto* receipt_stamp = body ? body->FindString("pipe_stamp") : nullptr;
+    if (!receipt_stamp || *receipt_stamp != *stamp)
       return std::nullopt;
+    if (reply->status == 404 && state && *state == "not_found") {
+      if (AdmitPairedSyncJoin(*it, *offer, attempt, *id) !=
+          PairedJoinOutcome::kJoined)
+        return std::nullopt;
+      continue;
+    }
     const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
@@ -592,7 +617,8 @@ PairedJoinOutcome JoinPairedMemberships(
     const auto* profile = offer.FindDict("profile");
     const auto* sync_id = profile ? profile->FindString("id") : nullptr;
     const auto* binding = offer.FindDict("binding");
-    if (!access.lease || !access.lease->IsLive() ||
+    const auto* stamp = offer.FindString("pipe_stamp");
+    if (!stamp || !IsValidPairedPipeStamp(*stamp) || !access.lease || !access.lease->IsLive() ||
         access.owner_profile_path != profile_path || !sync_id || !binding ||
         !IsOfferForPipe(offer, access))
       return PairedJoinOutcome::kNotSent;
@@ -600,6 +626,7 @@ PairedJoinOutcome JoinPairedMemberships(
     rows.Append(base::DictValue()
                     .Set("attempt_id", ids.back())
                     .Set("is_primary", index + 1 == all.size())
+                    .Set("pipe_stamp", *stamp)
                     .Set("offer", offer.Clone())
                     .Set("sync_profile", *sync_id)
                     .Set("binding", binding->Clone())

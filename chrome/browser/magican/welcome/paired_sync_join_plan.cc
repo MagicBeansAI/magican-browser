@@ -9,9 +9,15 @@
 #include <ranges>
 #include <utility>
 
+#include "base/strings/string_util.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
 namespace magican::welcome {
+
+bool IsValidPairedPipeStamp(std::string_view stamp) {
+  return stamp.size() == 64 &&
+         base::ContainsOnlyChars(stamp, "0123456789abcdef");
+}
 
 bool SameConfirmedPairedOffer(const base::DictValue& saved,
                               const base::DictValue& current) {

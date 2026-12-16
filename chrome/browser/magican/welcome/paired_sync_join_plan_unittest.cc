@@ -53,6 +53,13 @@ TEST(PairedJoinAttemptTest, PriorAdmissionSurvivesLaterRetirement) {
   EXPECT_FALSE(attempt->TryAdmit());
 }
 
+TEST(PairedSyncJoinPlanTest, PipeStampMustBeCanonical) {
+  EXPECT_TRUE(IsValidPairedPipeStamp(std::string(64, 'a')));
+  EXPECT_FALSE(IsValidPairedPipeStamp(std::string(63, 'a')));
+  EXPECT_FALSE(IsValidPairedPipeStamp(std::string(64, 'A')));
+  EXPECT_FALSE(IsValidPairedPipeStamp(std::string(64, 'g')));
+}
+
 TEST(PairedSyncJoinPlanTest, RecoveryIgnoresMutableOfferDisplayState) {
   auto saved = Offer("ws_a", "work", "sp_11111111111111111111111111111111");
   auto current = saved.Clone();

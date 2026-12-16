@@ -7,11 +7,15 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/values.h"
 
 namespace magican::welcome {
+
+// Hub-issued, non-secret exact pairing and Browser Sync grant stamp.
+bool IsValidPairedPipeStamp(std::string_view stamp);
 
 // Matches only the durable authority tuple; confirmation is checked live.
 bool SameConfirmedPairedOffer(const base::DictValue& saved,
