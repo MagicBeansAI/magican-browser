@@ -11,7 +11,6 @@ constexpr char kGuardMessage[] =
     "Submission guard · Agent stopped at Submit";
 constexpr char kYouMessage[] = "You hold the wheel.";
 constexpr char kYouDetail[] = "What you type stays out of the tape.";
-constexpr char kNobodyHolds[] = "Nobody holds the wheel.";
 constexpr char kNobodyIsDriving[] = "Nobody is driving this tab.";
 constexpr char kMagicanMessage[] = "Magican has the wheel";
 constexpr char kTutorMessage[] = "Tutor has the wheel";

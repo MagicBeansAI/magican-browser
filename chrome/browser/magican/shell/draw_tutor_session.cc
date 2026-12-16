@@ -484,16 +484,16 @@ DrawTutorResult DrawTutorSession::ShowLessonStep(LessonStepTarget step) {
                                   static_cast<int>(step.step_count)));
     }
     base::DictValue card;
-    card.Set("type", "coach_card")
-        .Set("coordinate_space", "overlay")
-        .Set("lesson_id", step.lesson_id)
-        .Set("tab_revision", step.tab_revision)
-        .Set("title", step.title)
-        .Set("body", step.instruction)
-        .Set("progress", progress)
-        .Set("why", step.why)
-        .Set("why_expanded", step.why_expanded)
-        .Set("name", step.target_name);
+    card.Set("type", "coach_card");
+    card.Set("coordinate_space", "overlay");
+    card.Set("lesson_id", step.lesson_id);
+    card.Set("tab_revision", step.tab_revision);
+    card.Set("title", step.title);
+    card.Set("body", step.instruction);
+    card.Set("progress", progress);
+    card.Set("why", step.why);
+    card.Set("why_expanded", step.why_expanded);
+    card.Set("name", step.target_name);
     if (step.target_missing) {
       // No anchor: the painters pin the card to the top of the page area.
       card.Set("missing", true);
