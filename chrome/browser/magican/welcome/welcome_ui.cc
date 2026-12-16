@@ -2667,7 +2667,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto* primary_profile = paired_offer_->FindDict("profile");
       const auto* id = profile ? profile->FindString("id") : nullptr;
       const auto* primary_id = primary_profile ? primary_profile->FindString("id") : nullptr;
-      if (!id || !primary_id || *id != *primary_id || *binding != *primary_binding) {
+      const auto live_pipes = edge::GetLiveSyncPipeAccesses();
+      const bool live = std::ranges::any_of(live_pipes, [&](const auto& current) {
+        return current.owner_profile_path == owner->GetPath() &&
+               SamePairedAccess(pipe, current);
+      });
+      if (!live || !id || !primary_id || *id != *primary_id ||
+          *binding != *primary_binding) {
         ReplyError(callback_id, "wrong_sign_in_set", "The paired sign-in set changed.");
         return;
       }
