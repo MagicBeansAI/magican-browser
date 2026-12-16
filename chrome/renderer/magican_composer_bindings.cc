@@ -202,6 +202,11 @@ constexpr char kInstall[] = R"js(
               invoke('readLinuxWorkspaceTapeFrame', String(tabRevision), String(executionId),
                      String(observationId), String(frameExecutionId), resolve));
           },
+          actLinuxWorkspaceTapeEnding(tabRevision, executionId, action, bodyJson) {
+            return new Promise(resolve =>
+              invoke('actLinuxWorkspaceTapeEnding', String(tabRevision), String(executionId),
+                     String(action), String(bodyJson), resolve));
+          },
           readLinuxWorkspaceTape(tabRevision) {
             return new Promise(resolve =>
               invoke('readLinuxWorkspaceTape', String(tabRevision), resolve));
@@ -822,7 +827,8 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
               std::string()));
     }
   } else if (method == "readLinuxWorkspaceTapePage" ||
-             method == "readLinuxWorkspaceTapeFrame") {
+             method == "readLinuxWorkspaceTapeFrame" ||
+             method == "actLinuxWorkspaceTapeEnding") {
     std::string revision;
     std::string execution;
     std::string selector;
@@ -840,8 +846,11 @@ void ComposerBindings::Invoke(gin::Arguments* args) {
       if (page) {
         host_->ReadLinuxWorkspaceTapePage(revision, execution, selector,
                                           std::move(reply));
-      } else {
+      } else if (method == "readLinuxWorkspaceTapeFrame") {
         host_->ReadLinuxWorkspaceTapeFrame(revision, execution, selector,
+                                           detail, std::move(reply));
+      } else {
+        host_->ActLinuxWorkspaceTapeEnding(revision, execution, selector,
                                            detail, std::move(reply));
       }
     }
