@@ -8,8 +8,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/files/file_path.h"
+#include "base/values.h"
 
 namespace magican::welcome {
 
@@ -25,6 +27,22 @@ PairedJournalRead ReadPairedJoinJournal(const base::FilePath& profile);
 // (even malformed) state is never overwritten.
 bool CreatePairedJoinJournal(const base::FilePath& profile,
                              std::string_view record);
+// After CommitPendingWrite, verify and fsync the exact staged profile file.
+// A failed write, changed tuple, symlink or oversized file refuses settlement.
+bool VerifyPairedJoinPrefs(const base::FilePath& profile,
+                           std::string_view sync_id,
+                           const base::DictValue& expected_pending);
+struct PairedJoinPrefExpectation {
+  base::FilePath profile;
+  std::string sync_id;
+  base::DictValue pending;
+};
+bool VerifyAllPairedJoinPrefs(
+    const std::vector<PairedJoinPrefExpectation>& expected);
+bool VerifyPairedJoinMapping(const base::FilePath& user_data,
+                             std::string_view key,
+                             std::string_view directory);
+bool VerifyPairedJoinResume(const base::FilePath& owner_profile);
 // Call only after authoritative settlement. The complete expected record is
 // compared under the same interprocess lock as publication.
 bool ClearPairedJoinJournal(const base::FilePath& profile,

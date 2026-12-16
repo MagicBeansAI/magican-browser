@@ -15,6 +15,11 @@
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
+#include "base/json/json_reader.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
+#include "chrome/common/chrome_constants.h"
+#include "chrome/common/pref_names.h"
+#include "components/sync/base/pref_names.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/threading/scoped_blocking_call.h"
 
@@ -70,6 +75,35 @@ PairedJournalRead ReadLocked(int dir) {
   }
   return {PairedJournalState::kPresent, std::move(data)};
 }
+std::optional<base::DictValue> ReadSyncedJson(const base::FilePath& directory,
+                                              const char* name) {
+  base::ScopedFD dir(HANDLE_EINTR(open(directory.value().c_str(),
+      O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)));
+  if (!dir.is_valid())
+    return std::nullopt;
+  base::ScopedFD file(HANDLE_EINTR(openat(dir.get(), name,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  struct stat before = {}, current = {};
+  if (!file.is_valid() || fstat(file.get(), &before) != 0 ||
+      !S_ISREG(before.st_mode) || before.st_uid != geteuid() ||
+      before.st_size <= 0 || before.st_size > 16 * 1024 * 1024)
+    return std::nullopt;
+  std::string bytes(static_cast<size_t>(before.st_size), '\0');
+  size_t offset = 0;
+  while (offset < bytes.size()) {
+    const ssize_t n = HANDLE_EINTR(read(file.get(), bytes.data() + offset,
+                                         bytes.size() - offset));
+    if (n <= 0)
+      return std::nullopt;
+    offset += static_cast<size_t>(n);
+  }
+  if (HANDLE_EINTR(fsync(file.get())) != 0 ||
+      fstatat(dir.get(), name, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+      current.st_dev != before.st_dev || current.st_ino != before.st_ino ||
+      HANDLE_EINTR(fsync(dir.get())) != 0)
+    return std::nullopt;
+  return base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
+}
 }  // namespace
 
 PairedJournalRead ReadPairedJoinJournal(const base::FilePath& profile) {
@@ -97,6 +131,72 @@ bool CreatePairedJoinJournal(const base::FilePath& profile,
          base::WriteFileDescriptor(file.get(), record) &&
          HANDLE_EINTR(fsync(file.get())) == 0 &&
          HANDLE_EINTR(fsync(dir)) == 0;
+}
+
+bool VerifyPairedJoinPrefs(const base::FilePath& profile,
+                           std::string_view sync_id,
+                           const base::DictValue& expected_pending) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  auto locked = LockProfile(profile);
+  if (!locked)
+    return false;
+  const int dir = locked->directory.get();
+  base::ScopedFD file(HANDLE_EINTR(openat(dir, chrome::kPreferencesFilename,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  struct stat metadata = {};
+  if (!file.is_valid() || fstat(file.get(), &metadata) != 0 ||
+      !S_ISREG(metadata.st_mode) || metadata.st_uid != geteuid() ||
+      metadata.st_size <= 0 || metadata.st_size > 16 * 1024 * 1024)
+    return false;
+  std::string bytes(static_cast<size_t>(metadata.st_size), '\0');
+  size_t offset = 0;
+  while (offset < bytes.size()) {
+    const ssize_t n = HANDLE_EINTR(read(file.get(), bytes.data() + offset,
+                                         bytes.size() - offset));
+    if (n <= 0)
+      return false;
+    offset += static_cast<size_t>(n);
+  }
+  const auto prefs = base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
+  const auto* pending = prefs ? prefs->FindDictByDottedPath(sync::kPairedBookmarkJoinPref) : nullptr;
+  const auto* id = prefs ? prefs->FindStringByDottedPath(sync::kSyncProfileIdPref) : nullptr;
+  const auto* route = prefs ? prefs->FindStringByDottedPath(sync::kSyncRoutePref) : nullptr;
+  if (!pending || *pending != expected_pending || !id || *id != sync_id ||
+      !route || *route != sync::kRoutePipe ||
+      prefs->FindBoolByDottedPath(syncer::prefs::kEnableLocalSyncBackend) != true)
+    return false;
+  struct stat current = {};
+  return HANDLE_EINTR(fsync(file.get())) == 0 &&
+         fstatat(dir, chrome::kPreferencesFilename, &current, AT_SYMLINK_NOFOLLOW) == 0 &&
+         current.st_dev == metadata.st_dev && current.st_ino == metadata.st_ino &&
+         HANDLE_EINTR(fsync(dir)) == 0;
+}
+
+bool VerifyAllPairedJoinPrefs(
+    const std::vector<PairedJoinPrefExpectation>& expected) {
+  if (expected.empty())
+    return false;
+  for (const auto& entry : expected) {
+    if (!VerifyPairedJoinPrefs(entry.profile, entry.sync_id, entry.pending))
+      return false;
+  }
+  return true;
+}
+
+bool VerifyPairedJoinMapping(const base::FilePath& user_data,
+                             std::string_view key,
+                             std::string_view directory) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto data = ReadSyncedJson(user_data, chrome::kLocalStateFilename);
+  const auto* mappings = data ? data->FindDictByDottedPath(prefs::kMagicanWorkspaceProfiles) : nullptr;
+  const auto* actual = mappings ? mappings->FindString(key) : nullptr;
+  return actual && *actual == directory;
+}
+
+bool VerifyPairedJoinResume(const base::FilePath& owner_profile) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto data = ReadSyncedJson(owner_profile, chrome::kPreferencesFilename);
+  return data && data->FindBoolByDottedPath(sync::kResumePairedBookmarkJoinPref) == true;
 }
 
 bool ClearPairedJoinJournal(const base::FilePath& profile,
