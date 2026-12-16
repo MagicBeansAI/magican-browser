@@ -2076,9 +2076,11 @@ TEST_F(FeedFirstSessionTest, PendingWorkspaceCancelCannotBeClaimed) {
                                               {}, feed.workspace_scope));
   const auto rows = SeenRows(session_.get(), feed);
   ASSERT_EQ(rows.size(), 1u);
-  EXPECT_EQ(session_->BeginWorkspaceQueueCancel(feed, rows[0].id), true);
+  auto cancel = session_->BeginWorkspaceQueueCancel(feed, rows[0].id);
+  ASSERT_TRUE(cancel);
+  EXPECT_FALSE(*cancel);
   EXPECT_FALSE(session_->BeginNextWorkspaceQueueClaim(feed).workspace_claim);
-  EXPECT_EQ(session_->BeginWorkspaceQueueCancel(feed, rows[0].id), true);
+  EXPECT_TRUE(session_->BeginWorkspaceQueueCancel(feed, rows[0].id));
   session_->FinishWorkspaceQueueCancel(*feed.workspace_window_key, rows[0].id);
   EXPECT_EQ(SeenRows(session_.get(), feed)[0].stage, "canceled");
 }
@@ -2116,7 +2118,9 @@ TEST_F(FeedFirstSessionTest, WorkspaceAcceptIsNotSentAfterDocumentRetires) {
       &live, &posted);
   auto current =
       base::BindRepeating([](const bool* flag) { return *flag; }, &live);
-  EXPECT_EQ(RunWorkspaceQueueClaim(std::move(transport), std::move(current),
+  decision.workspace_claim->child->Store(
+      WorkspaceQueueChild{"boot", std::move(transport)});
+  EXPECT_EQ(RunWorkspaceQueueClaim({}, std::move(current),
                                    std::move(*decision.workspace_claim))
                 .stage,
             "checking");
@@ -2167,11 +2171,112 @@ TEST_F(FeedFirstSessionTest, WorkspaceReceiptMustMatchTheRequestedScope) {
                                       .Set("workspace", "sibling")))};
       },
       check.workspace_claim->request_id);
-  EXPECT_EQ(RunWorkspaceQueueClaim(std::move(transport),
-                                   base::BindRepeating([] { return true; }),
+  check.workspace_claim->child->Store(
+      WorkspaceQueueChild{"boot", std::move(transport)});
+  EXPECT_EQ(RunWorkspaceQueueClaim({}, base::BindRepeating([] { return true; }),
                                    std::move(*check.workspace_claim))
                 .stage,
             "checking");
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceRestartKeepsTheOriginalReceiptChild) {
+  struct Engine {
+    int boot = 1;
+    int mints = 0;
+    std::string committed;
+    std::vector<int> notes;
+    std::vector<int> receipts;
+  } engine;
+  const auto transport =
+      base::BindRepeating([](Engine* engine, int child, std::string_view method,
+                             std::string_view path, std::string payload,
+                             base::RepeatingCallback<bool()> admit)
+                              -> std::optional<credential::InboundHttp> {
+        EXPECT_TRUE(admit.Run());
+        const std::string boot = base::NumberToString(engine->boot);
+        const auto response = [](int status, base::DictValue body) {
+          return credential::InboundHttp{.status = status,
+                                         .headers = {},
+                                         .body = base::WriteJson(body).value()};
+        };
+        if (path.ends_with("/startup")) {
+          return response(
+              200, base::DictValue()
+                       .Set("bootId", boot)
+                       .Set("protocol",
+                            base::DictValue().Set("min", 1).Set("max", 1)));
+        }
+        if (path.ends_with("/document")) {
+          EXPECT_EQ(child, engine->boot);
+          engine->notes.push_back(child);
+          return response(200, base::DictValue().Set("noted", true));
+        }
+        if (path.ends_with("/accept")) {
+          EXPECT_EQ(child, engine->boot);
+          auto body = base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+          EXPECT_TRUE(body);
+          engine->committed = body->FindString("requestId")->c_str();
+          return std::nullopt;
+        }
+        EXPECT_EQ(method, "GET");
+        EXPECT_NE(path.find("/receipt?"), std::string_view::npos);
+        EXPECT_NE(path.find("boot_id=" + boot), std::string_view::npos);
+        engine->receipts.push_back(child);
+        if (child != 1) {
+          return response(404, base::DictValue().Set("error", "not_found"));
+        }
+        return response(200, base::DictValue()
+                                 .Set("bootId", boot)
+                                 .Set("protocol", 1)
+                                 .Set("requestId", engine->committed)
+                                 .Set("kind", "do")
+                                 .Set("state", "accepted")
+                                 .Set("receiptId", "first-receipt")
+                                 .Set("scope", base::DictValue()
+                                                   .Set("principal", "ada")
+                                                   .Set("workspace", "work")));
+      });
+  const auto bind_child = [&](int child) {
+    return base::BindRepeating(transport, &engine, child);
+  };
+  WorkspaceQueueAccess access{bind_child(0),
+                              base::BindRepeating(
+                                  [](Engine* engine, decltype(transport) send,
+                                     base::RepeatingCallback<bool()> admit) {
+                                    EXPECT_TRUE(admit.Run());
+                                    ++engine->mints;
+                                    return base::BindRepeating(send, engine,
+                                                               engine->boot);
+                                  },
+                                  &engine, transport)};
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "First request", {}, feed.workspace_scope));
+  const auto drain = [&] {
+    auto decision = session_->BeginNextWorkspaceQueueClaim(feed);
+    EXPECT_TRUE(decision.workspace_claim);
+    const auto lease = decision.workspace_claim->lease;
+    auto result =
+        RunWorkspaceQueueClaim(access, base::BindRepeating([] { return true; }),
+                               std::move(*decision.workspace_claim));
+    session_->FinishWorkspaceQueueClaim(*feed.workspace_window_key, lease,
+                                        result);
+    return result;
+  };
+  EXPECT_EQ(drain().stage, "checking");
+  const auto original_request = engine.committed;
+  engine.boot = 2;
+  ASSERT_TRUE(session_->EnqueueStartupRequest(feed, false, "do",
+                                              "New request after restart", {},
+                                              feed.workspace_scope));
+  EXPECT_EQ(drain().receipt_id, "first-receipt");
+  EXPECT_EQ(drain().stage, "checking");
+  EXPECT_NE(engine.committed, original_request);
+  EXPECT_EQ(engine.notes, (std::vector<int>{1, 2}));
+  EXPECT_EQ(engine.receipts, (std::vector<int>{1}));
+  EXPECT_EQ(engine.mints, 2);
 }
 
 TEST_F(FeedFirstSessionTest, ReauthDoesNotBlockNewFloorDevWithRetiredRows) {

@@ -56,6 +56,25 @@ bool FieldEquals(const base::DictValue& body,
   return field_value && *field_value == value;
 }
 
+std::optional<std::string> ReadWorkspaceQueueBoot(
+    const WorkspaceQueueTransport& transport,
+    const base::RepeatingCallback<bool()>& document_current) {
+  if (!transport || !document_current.Run()) {
+    return std::nullopt;
+  }
+  const auto status =
+      transport.Run("GET", kStartupStatus, {}, document_current);
+  const auto startup = QueueResponse(status);
+  const auto* boot = startup ? startup->FindString("bootId") : nullptr;
+  const auto* protocol = startup ? startup->FindDict("protocol") : nullptr;
+  if (!status || status->status != 200 || !boot || boot->empty() ||
+      boot->size() > 512 || !protocol || protocol->FindInt("min") != 1 ||
+      protocol->FindInt("max").value_or(0) < 1) {
+    return std::nullopt;
+  }
+  return *boot;
+}
+
 std::string NavigationBody(int64_t navigation) {
   return base::WriteJson(base::DictValue().Set(
                              "navigationId", base::NumberToString(navigation)))
@@ -141,6 +160,25 @@ bool WorkspaceQueueDocumentOk(const StartupDocument& document) {
 
 }  // namespace
 
+std::optional<WorkspaceQueueChild> WorkspaceQueueChildPin::Read() const {
+  const base::AutoLock guard(lock_);
+  return child_;
+}
+
+void WorkspaceQueueChildPin::Store(std::optional<WorkspaceQueueChild> child) {
+  const base::AutoLock guard(lock_);
+  child_ = std::move(child);
+}
+
+WorkspaceQueueChild WorkspaceQueueChildPin::SetIfEmpty(
+    WorkspaceQueueChild child) {
+  const base::AutoLock guard(lock_);
+  if (!child_) {
+    child_ = std::move(child);
+  }
+  return *child_;
+}
+
 std::optional<credential::InboundHttp> SendWorkspaceQueueHttp(
     const CustodySession& child,
     const Scope& scope,
@@ -205,46 +243,64 @@ bool CancelWorkspaceQueueRequest(const WorkspaceQueueTransport& transport,
 }
 
 WorkspaceQueueResult RunWorkspaceQueueClaim(
-    WorkspaceQueueTransport transport,
+    WorkspaceQueueAccess access,
     base::RepeatingCallback<bool()> document_current,
     WorkspaceQueueClaim claim) {
-  const auto request = [&](std::string_view method, std::string_view path,
-                           std::string body) {
-    return transport.Run(method, path, std::move(body), document_current);
-  };
   if (!document_current.Run()) {
     return {.stage = claim.kind == "connect" ? "queued" : "checking"};
   }
-  if (!claim.checking && claim.document_json.empty()) {
+  if (!claim.child || !claim.latest_child ||
+      (!claim.checking && claim.document_json.empty())) {
     return {.stage = "conflict"};
   }
-  if (claim.kind == "connect") {
-    const auto noted =
-        request("POST", kWorkspaceDocument, std::move(claim.document_json));
-    const auto body = QueueResponse(noted);
-    return {.stage = noted && noted->status == 200 && body &&
-                             body->FindBool("noted") == true
-                         ? "noted"
-                         : "queued"};
-  }
-  const auto status = request("GET", kStartupStatus, {});
-  const auto startup = QueueResponse(status);
-  const auto* boot = startup ? startup->FindString("bootId") : nullptr;
-  const auto* protocol = startup ? startup->FindDict("protocol") : nullptr;
-  if (!status || status->status != 200 || !boot || boot->empty() ||
-      boot->size() > 512 || !protocol || protocol->FindInt("min") != 1 ||
-      protocol->FindInt("max").value_or(0) < 1) {
+  auto pinned = claim.child->Read();
+  // The receipt namespace belongs to the child that issued the note.
+  // The HTTP lookup still sends the engine's current boot after a restart.
+  const auto boot = ReadWorkspaceQueueBoot(
+      pinned ? pinned->transport : access.probe, document_current);
+  if (!boot) {
     return {.stage = claim.checking ? "checking" : "queued"};
   }
+  if (!pinned) {
+    if (claim.checking) {
+      return {.stage = claim.source_navigation == claim.current_navigation
+                           ? "queued"
+                           : "needs-source"};
+    }
+    auto latest = claim.latest_child->Read();
+    if (!latest || latest->boot != *boot) {
+      auto fresh = access.mint ? access.mint.Run(document_current)
+                               : WorkspaceQueueTransport();
+      if (ReadWorkspaceQueueBoot(fresh, document_current) != boot) {
+        return {.stage = "queued"};
+      }
+      latest = WorkspaceQueueChild{*boot, std::move(fresh)};
+      claim.latest_child->Store(latest);
+    }
+    if (!document_current.Run()) {
+      return {.stage = "queued"};
+    }
+    pinned = claim.child->SetIfEmpty(*latest);
+  }
+  const bool boot_changed = pinned->boot != *boot;
+  if (claim.kind == "connect" && boot_changed) {
+    return {.stage = "needs-source"};
+  }
+  const bool checking = claim.checking || boot_changed;
+  const auto request = [&](std::string_view method, std::string_view path,
+                           std::string body) {
+    return pinned->transport.Run(method, path, std::move(body),
+                                 document_current);
+  };
 
   std::optional<credential::InboundHttp> response;
-  if (claim.checking) {
+  if (checking) {
     const bool same_source =
         claim.source_navigation == claim.current_navigation;
-    const bool retired =
-        same_source ||
-        (document_current.Run() &&
-         RetireWorkspaceQueueNavigation(transport, claim.source_navigation));
+    const bool retired = same_source || boot_changed ||
+                         (document_current.Run() &&
+                          RetireWorkspaceQueueNavigation(
+                              pinned->transport, claim.source_navigation));
     const auto path = base::StrCat(
         {kWorkspaceReceipt,
          "?boot_id=", base::EscapeQueryParamValue(*boot, false),
@@ -253,7 +309,8 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
     const auto body = QueueResponse(response);
     if (response && response->status == 404 && body &&
         FieldEquals(*body, "error", "not_found") && retired) {
-      return {.stage = same_source ? "queued" : "needs-source"};
+      return {.stage = same_source ? "queued" : "needs-source",
+              .release_child = boot_changed};
     }
   } else {
     const auto noted =
@@ -263,6 +320,11 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
         body->FindBool("noted") != true) {
       if (noted && noted->status == 409 && body) {
         if (FieldEquals(*body, "error", "source_changed")) {
+          const auto current_boot =
+              ReadWorkspaceQueueBoot(pinned->transport, document_current);
+          if (current_boot != boot) {
+            return {.stage = claim.kind == "connect" ? "queued" : "checking"};
+          }
           return {.stage = "needs-source"};
         }
         if (FieldEquals(*body, "error", "conflict")) {
@@ -270,6 +332,9 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
         }
       }
       return {.stage = "queued"};
+    }
+    if (claim.kind == "connect") {
+      return {.stage = "noted"};
     }
     const auto accept = base::WriteJson(
         base::DictValue()
@@ -302,7 +367,8 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
   }
   // This engine contract withholds an unknown owner outcome as 503.
   // An outbox response therefore permits an exact retry in the same document.
-  if (claim.checking && claim.source_navigation == claim.current_navigation &&
+  if (checking && !boot_changed &&
+      claim.source_navigation == claim.current_navigation &&
       response->status == 200 && FieldEquals(*body, "state", "outbox")) {
     return {.stage = "queued"};
   }
@@ -710,9 +776,9 @@ bool StartupSession::CancelStartupRequest(const StartupDocument& document,
   return true;
 }
 
-std::optional<bool> StartupSession::BeginWorkspaceQueueCancel(
-    const StartupDocument& document,
-    std::string_view id) {
+std::optional<WorkspaceQueueTransport>
+StartupSession::BeginWorkspaceQueueCancel(const StartupDocument& document,
+                                          std::string_view id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!WorkspaceQueueDocumentOk(document) || !document.visible) {
     return std::nullopt;
@@ -731,7 +797,9 @@ std::optional<bool> StartupSession::BeginWorkspaceQueueCancel(
     return std::nullopt;
   }
   row->workspace_cancel_pending = true;
-  return row->kind != "dev";
+  auto pinned =
+      row->workspace_child ? row->workspace_child->Read() : std::nullopt;
+  return pinned ? std::move(pinned->transport) : WorkspaceQueueTransport();
 }
 
 void StartupSession::FinishWorkspaceQueueCancel(
@@ -753,6 +821,7 @@ void StartupSession::FinishWorkspaceQueueCancel(
   row->source.clear();
   row->page_json.clear();
   row->approval_proof.clear();
+  row->workspace_child.reset();
 }
 
 bool StartupSession::BindStartupRequest(const StartupDocument& document,
@@ -907,6 +976,7 @@ void StartupSession::FinishWorkspaceStartupRequest(
     std::ranges::fill(row->text, '\0');
     row->text.clear();
     row->approval_proof.clear();
+    row->workspace_child.reset();
     return;
   }
   row->stage = "checking";
@@ -943,6 +1013,7 @@ bool StartupSession::RefreshWorkspaceStartupSource(
     // Rebinding an explicitly unresolved source starts a fresh claim.
     row->id = OpaqueToken("q1-");
     row->approval_proof.clear();
+    row->workspace_child.reset();
   }
   row->navigation_id = document.navigation_id;
   row->stage = "queued";
@@ -1126,7 +1197,8 @@ QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
     return decision;
   }
   if (checking && generic) {
-    if (row_it->stage != "checking" || !row_it->navigation_id) {
+    if (row_it->stage != "checking" || !row_it->navigation_id ||
+        !row_it->workspace_child) {
       return decision;
     }
     row_it->lease = OpaqueToken("l1-");
@@ -1141,7 +1213,9 @@ QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
                             .lease = row_it->lease,
                             .source_navigation = *row_it->navigation_id,
                             .current_navigation = document.navigation_id,
-                            .checking = true};
+                            .checking = true,
+                            .child = row_it->workspace_child,
+                            .latest_child = queue.latest_child};
     return decision;
   }
   if (stage == "checking") {
@@ -1180,6 +1254,9 @@ QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
   std::string_view path = document.path;
   std::string_view query = document.query;
   if (!is_dev) {
+    if (!row_it->workspace_child) {
+      row_it->workspace_child = base::MakeRefCounted<WorkspaceQueueChildPin>();
+    }
     // Match the engine's startup_surface_source projection.
     if (path.ends_with('/')) {
       path.remove_suffix(1);
@@ -1234,7 +1311,9 @@ QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
                             .intent = row_it->text,
                             .document_json = document_json.value_or(""),
                             .source_navigation = document.navigation_id,
-                            .current_navigation = document.navigation_id};
+                            .current_navigation = document.navigation_id,
+                            .child = row_it->workspace_child,
+                            .latest_child = queue.latest_child};
     return decision;
   }
   decision.send = QueueClaimSend::kDirectDev;
@@ -1315,6 +1394,9 @@ std::string StartupSession::FinishWorkspaceQueueClaim(
   }
   if (result.stage == "noted" && row->kind == "connect") {
     return row->page_json;
+  }
+  if (result.release_child && row->workspace_child) {
+    row->workspace_child->Store(std::nullopt);
   }
   FinishWorkspaceStartupRequest(workspace_key, lease, result.stage,
                                 result.receipt_id, /*native_execution=*/true);

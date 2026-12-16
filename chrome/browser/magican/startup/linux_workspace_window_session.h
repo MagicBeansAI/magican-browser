@@ -67,7 +67,7 @@ class LinuxWorkspaceWindowSession {
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(
       const BrowserWindowInterface& window);
-  static WorkspaceQueueTransport BindStartupQueueTransport(
+  static WorkspaceQueueAccess BindStartupQueueAccess(
       const BrowserWindowInterface& window,
       const base::UnguessableToken& expected_key);
   static bool StartRead(

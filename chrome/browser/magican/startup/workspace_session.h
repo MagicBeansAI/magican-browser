@@ -25,6 +25,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_queue.h"
 
 class BrowserWindowInterface;
 
@@ -344,6 +345,7 @@ class WorkspaceWindowSession
       std::string body,
       base::RepeatingCallback<bool()> document_current) const;
   void RetireStartupQueueTransport();
+  WorkspaceQueueAccess StartupQueueAccess() const;
 
   std::unique_ptr<WorkspaceShellSocket> OpenShellSocket(
       std::string_view cursor) const;

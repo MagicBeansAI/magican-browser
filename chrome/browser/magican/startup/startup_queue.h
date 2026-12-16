@@ -12,10 +12,48 @@
 #include <string_view>
 
 #include "base/functional/callback.h"
+#include "base/memory/ref_counted.h"
+#include "base/synchronization/lock.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
 namespace magican::startup {
+
+using WorkspaceQueueTransport =
+    base::RepeatingCallback<std::optional<credential::InboundHttp>(
+        std::string_view method,
+        std::string_view path,
+        std::string body,
+        base::RepeatingCallback<bool()>)>;
+
+struct WorkspaceQueueAccess {
+  WorkspaceQueueTransport probe;
+  base::RepeatingCallback<WorkspaceQueueTransport(
+      base::RepeatingCallback<bool()>)>
+      mint;
+};
+
+struct WorkspaceQueueChild {
+  std::string boot;
+  WorkspaceQueueTransport transport;
+};
+
+// A row pins the issuer of its note. The window separately caches a child
+// for newly queued work on the currently observed engine boot.
+class WorkspaceQueueChildPin
+    : public base::RefCountedThreadSafe<WorkspaceQueueChildPin> {
+ public:
+  WorkspaceQueueChildPin() = default;
+  std::optional<WorkspaceQueueChild> Read() const;
+  void Store(std::optional<WorkspaceQueueChild> child);
+  WorkspaceQueueChild SetIfEmpty(WorkspaceQueueChild child);
+
+ private:
+  friend class base::RefCountedThreadSafe<WorkspaceQueueChildPin>;
+  ~WorkspaceQueueChildPin() = default;
+  mutable base::Lock lock_;
+  std::optional<WorkspaceQueueChild> child_ GUARDED_BY(lock_);
+};
 
 // One in-memory row. The browser process drops the queue on quit.
 // `text` never leaves the browser on read(). The page claim carries
@@ -44,6 +82,7 @@ struct StartupQueueRow {
   std::string approval_proof;
   // An unconfirmed cancel stays visibly pending and can only retry cancel.
   bool workspace_cancel_pending = false;
+  scoped_refptr<WorkspaceQueueChildPin> workspace_child;
 };
 
 // `kReady` is a checking lease. `kPost` still has to be sent. `kNone`
@@ -69,19 +108,15 @@ struct WorkspaceQueueClaim {
   int64_t source_navigation = 0;
   int64_t current_navigation = 0;
   bool checking = false;
+  scoped_refptr<WorkspaceQueueChildPin> child;
+  scoped_refptr<WorkspaceQueueChildPin> latest_child;
 };
 
 struct WorkspaceQueueResult {
   std::string stage = "checking";
   std::string receipt_id = {};
+  bool release_child = false;
 };
-
-using WorkspaceQueueTransport =
-    base::RepeatingCallback<std::optional<credential::InboundHttp>(
-        std::string_view method,
-        std::string_view path,
-        std::string body,
-        base::RepeatingCallback<bool()>)>;
 
 class CustodySession;
 std::optional<credential::InboundHttp> SendWorkspaceQueueHttp(
@@ -92,7 +127,7 @@ std::optional<credential::InboundHttp> SendWorkspaceQueueHttp(
     std::string body,
     base::RepeatingCallback<bool()> admit);
 WorkspaceQueueResult RunWorkspaceQueueClaim(
-    WorkspaceQueueTransport transport,
+    WorkspaceQueueAccess access,
     base::RepeatingCallback<bool()> document_current,
     WorkspaceQueueClaim claim);
 bool RetireWorkspaceQueueNavigation(const WorkspaceQueueTransport& transport,
