@@ -54,6 +54,15 @@ class PairedProductGrant
   const base::flat_set<std::string> routes_;
 };
 
+struct PairedChatPin {
+  edge::EdgeSyncPipeAccess access;
+  PairedProductBinding binding;
+  base::Uuid window;
+  base::Uuid request;
+  scoped_refptr<PairedProductGrant> grant;
+  scoped_refptr<startup::CustodyLiveness> window_live;
+};
+
 enum class PairedProductState {
   kUnavailable,
   kPending,
@@ -80,7 +89,8 @@ PairedProductExchange PreparePairedProductSession(
     const edge::EdgeSyncPipeAccess& access,
     const PairedProductBinding& binding,
     const base::Uuid& window,
-    const startup::CustodyLiveness& live);
+    const startup::CustodyLiveness& live,
+    bool chat_write);
 
 PairedProductExchange CheckPairedProductSession(
     const edge::EdgeSyncPipeAccess& access,
@@ -121,6 +131,24 @@ std::optional<base::DictValue> ReadPairedProductEvents(
     const startup::CustodyLiveness& live,
     base::DictValue selector,
     std::optional<std::string> after);
+
+// Posts an exact-turn request through the write-approved native window. The
+// capability and receipt remain browser-owned.
+std::optional<base::DictValue> PairedChatAttachment(
+    const PairedChatPin& pin,
+    const startup::CustodyLiveness& source,
+    std::string_view session,
+    const base::Uuid& turn,
+    const base::Uuid& upload,
+    base::DictValue operation);
+
+std::optional<base::DictValue> EnqueuePairedChat(
+    const PairedChatPin& pin,
+    const startup::CustodyLiveness& source,
+    std::string_view session,
+    const base::Uuid& turn,
+    std::string text,
+    base::ListValue receipts);
 
 }  // namespace magican::settings_ui
 

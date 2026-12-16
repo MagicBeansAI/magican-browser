@@ -2740,12 +2740,14 @@ class PairedProductWindow {
                       base::UnguessableToken key,
                       PairedProductBinding binding,
                       edge::EdgeSyncPipeAccess access,
-                      scoped_refptr<sync::MagicanSyncRoutes> routes)
+                      scoped_refptr<sync::MagicanSyncRoutes> routes,
+                      bool chat_write)
       : owner_(owner.GetWeakPtr()),
         binding_(std::move(binding)),
         access_(std::move(access)),
         routes_(std::move(routes)),
         sync_revision_(routes_->route_revision()),
+        chat_write_(chat_write),
         close_(owner.RegisterBrowserDidClose(base::BindRepeating(
             [](base::UnguessableToken key, BrowserWindowInterface*) {
               ProductWindows().erase(key);
@@ -2788,6 +2790,16 @@ class PairedProductWindow {
     record_.state = PairedProductState::kUnavailable;
   }
 
+  std::optional<PairedChatPin> PinChat() const {
+    if (!chat_write_ || !Current() || !CanRead() ||
+        !record_.grant->Allows("chat_enqueue") ||
+        !record_.grant->Allows("chat_attachment_write")) {
+      return std::nullopt;
+    }
+    return PairedChatPin{access_,       binding_, window_, record_.request_id,
+                         record_.grant, live_};
+  }
+
   base::DictValue Projection() const {
     const bool ready = CanRead() && record_.grant->HasRoutes();
     auto result = base::DictValue()
@@ -2796,6 +2808,12 @@ class PairedProductWindow {
                       .Set("ready", ready);
     if (ready) {
       result.Set("routes", record_.grant->ProjectRoutes());
+    }
+    if (chat_write_) {
+      result.Set("requestedChatWrite", true);
+      result.Set("chatWriteReady",
+                 ready && record_.grant->Allows("chat_enqueue") &&
+                     record_.grant->Allows("chat_attachment_write"));
     }
     if (record_.request_id.is_valid()) {
       result.Set("comparisonCode",
@@ -2999,16 +3017,17 @@ class PairedProductWindow {
                 [](edge::EdgeSyncPipeAccess access,
                    PairedProductBinding binding, base::Uuid window,
                    PairedProductExchange previous,
-                   scoped_refptr<startup::CustodyLiveness> live) {
+                   scoped_refptr<startup::CustodyLiveness> live,
+                   bool chat_write) {
                   if (!previous.request_id.is_valid()) {
                     return PreparePairedProductSession(access, binding, window,
-                                                       *live);
+                                                       *live, chat_write);
                   }
                   return CheckPairedProductSession(
                       access, binding, window, previous.request_id,
                       std::move(previous.grant), previous.deadline, *live);
                 },
-                access_, binding_, window_, record_, live_),
+                access_, binding_, window_, record_, live_, chat_write_),
             base::BindOnce(
                 [](base::WeakPtr<PairedProductWindow> self,
                    content::WeakDocumentPtr document, SettingsReply reply,
@@ -3038,6 +3057,7 @@ class PairedProductWindow {
                     if (next.state == PairedProductState::kDenied ||
                         next.state == PairedProductState::kRevoked ||
                         next.state == PairedProductState::kExpired) {
+                      self->live_->data.store(false);
                       self->record_.grant.reset();
                     }
                   }
@@ -3062,6 +3082,7 @@ class PairedProductWindow {
   const edge::EdgeSyncPipeAccess access_;
   const scoped_refptr<sync::MagicanSyncRoutes> routes_;
   const uint64_t sync_revision_;
+  const bool chat_write_;
   const base::Uuid window_ = base::Uuid::GenerateRandomV4();
   const scoped_refptr<startup::CustodyLiveness> live_ =
       base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -3082,6 +3103,7 @@ PairedProductWindows& ProductWindows() {
 
 void FinishOpenPairedProduct(PairedTabsWindow source,
                              scoped_refptr<sync::MagicanSyncRoutes> routes,
+                             bool chat_write,
                              SettingsReply reply,
                              std::optional<base::DictValue> offer) {
   auto* frame = source.CurrentFrame(*routes);
@@ -3124,7 +3146,8 @@ void FinishOpenPairedProduct(PairedTabsWindow source,
           [](PairedTabsWindow source,
              scoped_refptr<sync::MagicanSyncRoutes> routes,
              PairedProductBinding binding, base::UnguessableToken key,
-             SettingsReply reply, BrowserWindowInterface* window) {
+             bool chat_write, SettingsReply reply,
+             BrowserWindowInterface* window) {
             const auto* init =
                 window ? BrowserInitState::From(window) : nullptr;
             if (!window || !window->GetWindow() || !init ||
@@ -3139,7 +3162,7 @@ void FinishOpenPairedProduct(PairedTabsWindow source,
             }
             auto paired = std::make_unique<PairedProductWindow>(
                 *window, key, std::move(binding), std::move(source.access),
-                std::move(routes));
+                std::move(routes), chat_write);
             if (!paired->Current()) {
               window->GetWindow()->Close();
               Finish(false, std::move(reply),
@@ -3160,7 +3183,7 @@ void FinishOpenPairedProduct(PairedTabsWindow source,
             Finish(false, std::move(reply), base::DictValue().Set("ok", true));
           },
           std::move(source), std::move(routes), std::move(pinned), key,
-          std::move(reply)));
+          chat_write, std::move(reply)));
 }
 
 class PendingPairedTabs : public base::RefCounted<PendingPairedTabs> {
@@ -4347,6 +4370,370 @@ std::optional<WorkspaceUploadStage> UploadWorkspaceFile(
                               *returned_size,
                               expiry};
 }
+
+struct PairedStagedFile {
+  base::Uuid upload;
+  std::string receipt;
+  std::string name;
+  int byte_count;
+};
+
+std::optional<PairedStagedFile> StagePairedChatFile(
+    PairedChatPin pin,
+    scoped_refptr<startup::CustodyLiveness> live,
+    std::string session,
+    base::Uuid turn,
+    base::FilePath path) {
+  constexpr int kMaxBytes = 4 * 1024 * 1024;
+  const auto name = SafeWorkspaceUploadDisplayName(path);
+  const auto size = base::GetFileSize(path);
+  std::string bytes;
+  if (!live->data.load() || name.empty() || !size || *size < 1 ||
+      *size > kMaxBytes ||
+      !base::ReadFileToStringWithMaxSize(path, &bytes, kMaxBytes) ||
+      bytes.size() != static_cast<size_t>(*size)) {
+    return std::nullopt;
+  }
+  const auto upload = base::Uuid::GenerateRandomV4();
+  auto opened =
+      PairedChatAttachment(pin, *live, session, turn, upload,
+                           base::DictValue()
+                               .Set("action", "open")
+                               .Set("display_name", name)
+                               .Set("byte_count", static_cast<int>(*size)));
+  const auto* capability =
+      opened ? opened->FindString("upload_capability") : nullptr;
+  if (capability && !capability->empty() && capability->size() <= 512) {
+    auto stage = PairedChatAttachment(
+        pin, *live, session, turn, upload,
+        base::DictValue()
+            .Set("action", "upload")
+            .Set("upload_capability", *capability)
+            .Set("content_base64", base::Base64Encode(bytes)));
+    const auto* receipt =
+        stage ? stage->FindString("attachment_receipt") : nullptr;
+    const auto* returned_name =
+        stage ? stage->FindString("display_name") : nullptr;
+    if (receipt && !receipt->empty() && receipt->size() <= 512 &&
+        returned_name && *returned_name == name &&
+        stage->FindInt("byte_count") == static_cast<int>(*size)) {
+      return PairedStagedFile{upload, *receipt, name, static_cast<int>(*size)};
+    }
+  }
+  PairedChatAttachment(pin, *live, session, turn, upload,
+                       base::DictValue().Set("action", "cancel"));
+  return std::nullopt;
+}
+
+std::optional<PairedChatPin> CurrentPairedChat(
+    content::RenderFrameHost& frame) {
+  auto* window = ReadyPackagedWorkspaceWindow(frame);
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  if (!window || !contents || !window->IsActive() ||
+      window->GetTabStripModel()->GetActiveWebContents() != contents ||
+      !IsPairedProductLanding(frame.GetLastCommittedURL()) ||
+      contents->GetVisibility() != content::Visibility::VISIBLE ||
+      magican::NoAiTab(contents)) {
+    return std::nullopt;
+  }
+  auto* paired = PairedProductWindow::For(*window);
+  return paired ? paired->PinChat() : std::nullopt;
+}
+
+class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
+                              public content::WebContentsObserver,
+                              private ui::SelectFileDialog::Listener {
+ public:
+  ~PairedChatDraft() override {
+    Retire();
+    if (pick_reply_) {
+      --Pending().normal;
+    }
+  }
+
+  void Run(content::RenderFrameHost& frame,
+           std::string_view command,
+           const base::DictValue& args,
+           SettingsReply reply) {
+    const auto* session = args.FindString("sessionId");
+    const auto* turn_id = args.FindString("turnId");
+    const bool send = command == "workspacePairedProductSend";
+    const auto* text = send ? args.FindString("text") : nullptr;
+    const auto* offered = send ? args.FindList("attachments") : nullptr;
+    auto pin = CurrentPairedChat(frame);
+    if (!pin || !session || session->empty() || session->size() > 128 ||
+        !std::ranges::all_of(*session,
+                             [](char c) {
+                               return base::IsAsciiAlphaNumeric(c) ||
+                                      c == '-' || c == '_';
+                             }) ||
+        !turn_id || turn_id->size() != 36 || (*turn_id)[14] != '4' ||
+        !base::Uuid::ParseLowercase(*turn_id).is_valid() ||
+        args.size() != (send ? 4u : 2u) ||
+        (send && (!text || text->empty() || text->size() > 4096 || !offered ||
+                  offered->size() > 3)) ||
+        pick_reply_ || sending_ || Pending().normal >= kMaxPendingOperations ||
+        !frame.ConsumeTransientUserActivation()) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    const auto turn = base::Uuid::ParseLowercase(*turn_id);
+    if (!pin_ || !SameAccess(*pin) || session_ != *session || turn_ != turn) {
+      Retire();
+      pin_ = std::move(pin);
+      session_ = *session;
+      turn_ = turn;
+    }
+    if (!live_ || !live_->data.load()) {
+      live_ =
+          base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+    }
+
+    if (send) {
+      base::ListValue receipts;
+      std::set<std::string> seen;
+      for (const auto& value : *offered) {
+        const auto* handle = value.GetIfString();
+        const auto it = handle ? staged_.find(*handle) : staged_.end();
+        if (it == staged_.end() || !seen.insert(*handle).second) {
+          std::move(reply).Run(WorkspaceRequestUnavailable());
+          return;
+        }
+        receipts.Append(it->second);
+      }
+      Send(*text, std::move(receipts), std::move(reply));
+      return;
+    }
+
+    if (staged_.size() >= 3 || pending_text_) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    pick_reply_ = std::move(reply);
+    ++Pending().normal;
+    dialog_ = ui::SelectFileDialog::Create(this, nullptr);
+    if (!dialog_) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    ui::SelectFileDialog::FileTypeInfo types;
+    dialog_->SelectFile(ui::SelectFileDialog::SELECT_OPEN_FILE, u"",
+                        base::FilePath(), &types, 0, "",
+                        web_contents()->GetTopLevelNativeWindow());
+  }
+
+ private:
+  friend class content::DocumentUserData<PairedChatDraft>;
+  explicit PairedChatDraft(content::RenderFrameHost* frame)
+      : DocumentUserData(frame),
+        WebContentsObserver(content::WebContents::FromRenderFrameHost(frame)),
+        document_(frame->GetWeakDocumentPtr()),
+        no_ai_(magican::ObserveNoAiTabChanges(base::BindRepeating(
+            [](PairedChatDraft* draft,
+               base::WeakPtr<content::WebContents> contents) {
+              if (contents && contents.get() == draft->web_contents() &&
+                  magican::NoAiTab(contents.get())) {
+                draft->Deactivate();
+              }
+            },
+            base::Unretained(this)))) {
+    if (auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents())) {
+      deactivation_ = tab->RegisterWillDeactivate(
+          base::BindRepeating([](PairedChatDraft* draft,
+                                 tabs::TabInterface*) { draft->Deactivate(); },
+                              base::Unretained(this)));
+      detachment_ = tab->RegisterWillDetach(base::BindRepeating(
+          [](PairedChatDraft* draft, tabs::TabInterface*,
+             tabs::TabInterface::DetachReason) { draft->Deactivate(); },
+          base::Unretained(this)));
+    }
+    if (auto* window = ReadyPackagedWorkspaceWindow(*frame)) {
+      inactive_ = window->RegisterDidBecomeInactive(base::BindRepeating(
+          [](PairedChatDraft* draft, BrowserWindowInterface*) {
+            // The chooser is already modal to this window. FileSelected
+            // checks the live browser authority before reading its choice.
+            if (!draft->dialog_) {
+              draft->Deactivate();
+            }
+          },
+          base::Unretained(this)));
+    }
+  }
+
+  bool SameAccess(const PairedChatPin& current) const {
+    return pin_ && current.window == pin_->window &&
+           current.request == pin_->request &&
+           current.grant->pairing_revision() ==
+               pin_->grant->pairing_revision() &&
+           current.grant->secret() == pin_->grant->secret() &&
+           current.window_live == pin_->window_live;
+  }
+
+  bool Current() const {
+    auto* frame = document_.AsRenderFrameHostIfValid();
+    auto pin = frame ? CurrentPairedChat(*frame) : std::nullopt;
+    return live_ && live_->data.load() && pin && SameAccess(*pin);
+  }
+
+  void Send(std::string text, base::ListValue receipts, SettingsReply reply) {
+    if (pending_text_ &&
+        (*pending_text_ != text || pending_receipts_ != receipts)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    pending_text_ = text;
+    pending_receipts_ = receipts.Clone();
+    sending_ = true;
+    ++Pending().normal;
+    auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(
+                [](PairedChatPin pin,
+                   scoped_refptr<startup::CustodyLiveness> live,
+                   std::string session, base::Uuid turn, std::string text,
+                   base::ListValue receipts) {
+                  return EnqueuePairedChat(pin, *live, session, turn,
+                                           std::move(text),
+                                           std::move(receipts));
+                },
+                *pin_, live_, session_, turn_, std::move(text),
+                std::move(receipts)),
+            base::BindOnce(
+                [](base::WeakPtr<PairedChatDraft> draft, SettingsReply finished,
+                   std::optional<base::DictValue> result) {
+                  if (draft) {
+                    draft->sending_ = false;
+                  }
+                  if (!draft || !draft->Current() || !result) {
+                    Finish(false, std::move(finished),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  // The renderer can lose even a successful reply. Keep this
+                  // exact intent and its receipts until a different draft
+                  // starts.
+                  Finish(false, std::move(finished), std::move(*result));
+                },
+                weak_factory_.GetWeakPtr(), std::move(done)))) {
+      sending_ = false;
+      Finish(false, std::move(refused), WorkspaceRequestUnavailable());
+    }
+  }
+
+  void FileSelected(const ui::SelectedFileInfo& file, int index) override {
+    if (index != 0 || !Current()) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    auto path = file.path();
+    CloseDialog();
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+            base::BindOnce(&StagePairedChatFile, *pin_, live_, session_, turn_,
+                           std::move(path)),
+            base::BindOnce(&PairedChatDraft::OnStaged,
+                           weak_factory_.GetWeakPtr(), live_))) {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files,
+                          int index) override {
+    if (files.size() == 1) {
+      FileSelected(files.front(), index);
+    } else {
+      FinishPick(WorkspaceRequestUnavailable());
+    }
+  }
+
+  void FileSelectionCanceled() override {
+    FinishPick(base::DictValue().Set("ok", true).Set("cancelled", true));
+  }
+
+  void OnStaged(scoped_refptr<startup::CustodyLiveness> source,
+                std::optional<PairedStagedFile> file) {
+    if (source != live_) {
+      return;
+    }
+    if (!file || !Current()) {
+      FinishPick(WorkspaceRequestUnavailable());
+      return;
+    }
+    const auto id = file->upload.AsLowercaseString();
+    staged_.emplace(id, std::move(file->receipt));
+    FinishPick(base::DictValue()
+                   .Set("ok", true)
+                   .Set("handle", id)
+                   .Set("displayName", file->name)
+                   .Set("byteCount", file->byte_count));
+  }
+
+  void CloseDialog() {
+    if (dialog_) {
+      dialog_->ListenerDestroyed();
+      dialog_.reset();
+    }
+  }
+
+  void FinishPick(base::DictValue result) {
+    CloseDialog();
+    if (pick_reply_) {
+      Finish(false, std::move(pick_reply_), std::move(result));
+    }
+  }
+
+  void Retire() {
+    if (live_) {
+      live_->data.store(false);
+    }
+    pin_.reset();
+    staged_.clear();
+    pending_text_.reset();
+    pending_receipts_.clear();
+    CloseDialog();
+  }
+
+  void Deactivate() {
+    if (live_) {
+      live_->data.store(false);
+    }
+    FinishPick(WorkspaceRequestUnavailable());
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      Deactivate();
+    }
+  }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      Deactivate();
+    }
+  }
+
+  const content::WeakDocumentPtr document_;
+  base::CallbackListSubscription no_ai_;
+  base::CallbackListSubscription deactivation_;
+  base::CallbackListSubscription detachment_;
+  base::CallbackListSubscription inactive_;
+  scoped_refptr<ui::SelectFileDialog> dialog_;
+  scoped_refptr<startup::CustodyLiveness> live_;
+  std::optional<PairedChatPin> pin_;
+  std::string session_;
+  base::Uuid turn_;
+  std::map<std::string, std::string> staged_;
+  SettingsReply pick_reply_;
+  bool sending_ = false;
+  std::optional<std::string> pending_text_;
+  base::ListValue pending_receipts_;
+  base::WeakPtrFactory<PairedChatDraft> weak_factory_{this};
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(PairedChatDraft);
 
 class WorkspaceTurnUploadState
     : public content::DocumentUserData<WorkspaceTurnUploadState>,
@@ -5949,6 +6336,17 @@ void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
                                    std::string_view command,
                                    const base::DictValue& args,
                                    SettingsReply reply) {
+  if (command == "workspacePairedProductPickAttachment" ||
+      command == "workspacePairedProductSend") {
+    if (!IsPairedProductLanding(frame.GetLastCommittedURL()) ||
+        !IsPairedProductFrame(frame)) {
+      std::move(reply).Run(WorkspaceRequestUnavailable());
+      return;
+    }
+    PairedChatDraft::GetOrCreateForCurrentDocument(&frame)->Run(
+        frame, command, args, std::move(reply));
+    return;
+  }
   const bool status = command == "workspacePairedProductStatus";
   const bool create = command == "workspacePairedProductCreateChat";
   if (status || create || command == "workspacePairedProductRead" ||
@@ -5969,7 +6367,10 @@ void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
     }
     return;
   }
-  if (!args.empty()) {
+  const bool chat_write = command == "workspacePairedProductOpen" &&
+                          args.size() == 1 &&
+                          args.FindBool("chatWrite").value_or(false);
+  if (!args.empty() && !chat_write) {
     std::move(reply).Run(SettingsUiError("Paired Workspace is unavailable."));
     return;
   }
@@ -6012,7 +6413,7 @@ void RunPairedProductWindowCommand(content::RenderFrameHost& frame,
           base::BindOnce(&welcome::FetchPairedSyncOffer, std::move(*access),
                          std::nullopt),
           base::BindOnce(&FinishOpenPairedProduct, std::move(source),
-                         std::move(routes), std::move(done)))) {
+                         std::move(routes), chat_write, std::move(done)))) {
     Finish(false, std::move(refused),
            SettingsUiError("Paired Workspace is unavailable."));
   }

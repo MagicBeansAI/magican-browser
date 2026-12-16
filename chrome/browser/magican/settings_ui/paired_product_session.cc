@@ -111,7 +111,8 @@ std::optional<base::flat_set<std::string>> ReadRouteManifest(
       return std::nullopt;
     }
     if (IsReadRoute(*route) || *route == "events_page" ||
-        *route == "chat_create") {
+        *route == "chat_create" || *route == "chat_attachment_write" ||
+        *route == "chat_enqueue") {
       accepted.insert(*route);
     }
   }
@@ -283,14 +284,21 @@ std::optional<Response> PostPairedProduct(
     base::DictValue body,
     const startup::CustodyLiveness& live,
     const PairedProductGrant* grant = nullptr,
-    size_t response_cap = kMaxReplyBytes) {
-  if (!PipeLive(access, binding, live) ||
+    size_t response_cap = kMaxReplyBytes,
+    const startup::CustodyLiveness* source = nullptr,
+    size_t request_cap = 4096) {
+  if ((source && !source->data.load()) || !PipeLive(access, binding, live) ||
       !sync::IsValidSyncProfileId(binding.sync_profile) ||
       (grant && grant->deadline() <= base::TimeTicks::Now())) {
     return std::nullopt;
   }
   auto json = base::WriteJson(body);
-  if (!json || json->size() > 4096) {
+  if (!json || json->size() > request_cap) {
+    return std::nullopt;
+  }
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  if (source && !source->data.load()) {
     return std::nullopt;
   }
   credential::OutboundHttp request;
@@ -307,8 +315,6 @@ std::optional<Response> PostPairedProduct(
   }
   request.has_body = true;
   request.body = std::move(*json);
-  auto transport =
-      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   auto response = transport->Send(request);
   for (auto& header : request.headers) {
     std::ranges::fill(header.second, '\0');
@@ -317,7 +323,7 @@ std::optional<Response> PostPairedProduct(
     return std::nullopt;
   }
   auto parsed =
-      PipeLive(access, binding, live) &&
+      (!source || source->data.load()) && PipeLive(access, binding, live) &&
               (!grant || grant->deadline() > base::TimeTicks::Now()) &&
               response->body.size() <= response_cap
           ? base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC)
@@ -384,17 +390,20 @@ PairedProductExchange PreparePairedProductSession(
     const edge::EdgeSyncPipeAccess& access,
     const PairedProductBinding& binding,
     const base::Uuid& window,
-    const startup::CustodyLiveness& live) {
+    const startup::CustodyLiveness& live,
+    bool chat_write) {
   const auto started = base::TimeTicks::Now();
-  auto response = PostPairedProduct(
-      access, binding, "/prepare",
-      base::DictValue()
-          .Set("binding",
-               base::DictValue()
-                   .Set("sign_in_set", binding.sign_in_set)
-                   .Set("workspace_generation", binding.workspace_generation))
-          .Set("window", window.AsLowercaseString()),
-      live);
+  auto body = base::DictValue()
+                  .Set("binding", base::DictValue()
+                                      .Set("sign_in_set", binding.sign_in_set)
+                                      .Set("workspace_generation",
+                                           binding.workspace_generation))
+                  .Set("window", window.AsLowercaseString());
+  if (chat_write) {
+    body.Set("chat_write", true);
+  }
+  auto response =
+      PostPairedProduct(access, binding, "/prepare", std::move(body), live);
   if (!response || response->status != 200 || response->body.size() != 4) {
     return {};
   }
@@ -588,6 +597,106 @@ std::optional<base::DictValue> ReadPairedProductEvents(
   return base::DictValue()
       .Set("events", std::move(*events))
       .Set("nextCursor", std::move(*next_cursor));
+}
+
+namespace {
+
+std::optional<base::DictValue> PostPairedChatWrite(
+    const PairedChatPin& pin,
+    const startup::CustodyLiveness& source,
+    std::string_view route,
+    std::string_view operation,
+    std::string_view session,
+    const base::Uuid& turn,
+    base::DictValue body,
+    size_t request_cap) {
+  if (!pin.grant || !pin.grant->Allows(operation) || !pin.request.is_valid() ||
+      !pin.window.is_valid() || !turn.is_valid() || session.empty()) {
+    return std::nullopt;
+  }
+  const auto turn_id = turn.AsLowercaseString();
+  body.Set("session_id", session).Set("chat_turn_id", turn_id);
+  auto response = PostPairedProduct(
+      pin.access, pin.binding,
+      base::StrCat({route, "/", pin.request.AsLowercaseString(), "/",
+                    pin.window.AsLowercaseString()}),
+      std::move(body), *pin.window_live, pin.grant.get(), kMaxReplyBytes,
+      &source, request_cap);
+  if (!response || response->status != 200 || response->body.size() != 6 ||
+      !MatchesProductReply(response->body, pin.binding, pin.window,
+                           pin.request) ||
+      !Equals(response->body, "operation", operation)) {
+    return std::nullopt;
+  }
+  auto result = response->body.Extract("result");
+  auto* value = result ? result->GetIfDict() : nullptr;
+  if (!value || !Equals(*value, "session_id", session) ||
+      !Equals(*value, "chat_turn_id", turn_id)) {
+    return std::nullopt;
+  }
+  return std::move(*value);
+}
+
+}  // namespace
+
+std::optional<base::DictValue> PairedChatAttachment(
+    const PairedChatPin& pin,
+    const startup::CustodyLiveness& source,
+    std::string_view session,
+    const base::Uuid& turn,
+    const base::Uuid& upload,
+    base::DictValue operation) {
+  if (!upload.is_valid()) {
+    return std::nullopt;
+  }
+  constexpr size_t kFile = 4 * 1024 * 1024;
+  constexpr size_t kMaxAttachmentRequest = ((kFile + 2) / 3) * 4 + 2048;
+  const auto upload_id = upload.AsLowercaseString();
+  auto result = PostPairedChatWrite(pin, source, "/chat-attachments",
+                                    "chat_attachment_write", session, turn,
+                                    base::DictValue()
+                                        .Set("upload_id", upload_id)
+                                        .Set("input", std::move(operation)),
+                                    kMaxAttachmentRequest);
+  if (!result || result->size() != 4 ||
+      !Equals(*result, "upload_id", upload_id)) {
+    return std::nullopt;
+  }
+  auto stage = result->Extract("stage");
+  auto* fields = stage ? stage->GetIfDict() : nullptr;
+  if (!fields) {
+    return std::nullopt;
+  }
+  return std::move(*fields);
+}
+
+std::optional<base::DictValue> EnqueuePairedChat(
+    const PairedChatPin& pin,
+    const startup::CustodyLiveness& source,
+    std::string_view session,
+    const base::Uuid& turn,
+    std::string text,
+    base::ListValue receipts) {
+  auto result = PostPairedChatWrite(
+      pin, source, "/chat-enqueue", "chat_enqueue", session, turn,
+      base::DictValue()
+          .Set("text", std::move(text))
+          .Set("attachment_receipts", std::move(receipts)),
+      8192);
+  const auto* receipt = result ? result->FindDict("queued") : nullptr;
+  const auto* id = receipt ? receipt->FindString("id") : nullptr;
+  const auto position = receipt ? receipt->FindInt("position") : std::nullopt;
+  if (!result || result->size() != 3 || !id ||
+      !base::Uuid::ParseLowercase(*id).is_valid() || !position ||
+      *position < 1) {
+    return std::nullopt;
+  }
+  return base::DictValue()
+      .Set("ok", true)
+      .Set("sessionId", session)
+      .Set("turnId", turn.AsLowercaseString())
+      .Set("queueId", *id)
+      .Set("position", *position);
 }
 
 }  // namespace magican::settings_ui
