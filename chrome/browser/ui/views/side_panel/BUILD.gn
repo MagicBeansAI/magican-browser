@@ -200,7 +200,6 @@ source_set("side_panel") {
     ]
     deps += [
       "//chrome/browser/magican/browser_ui",
-      "//chrome/browser/magican/composer",
       "//chrome/browser/magican/everyday_magic",
       "//chrome/browser/magican/everyday_magic:enabled",
       "//chrome/browser/magican/menus",
