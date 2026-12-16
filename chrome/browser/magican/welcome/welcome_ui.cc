@@ -2349,6 +2349,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           recovered.emplace_back(*pipe, offer->Clone());
         }
       }
+      const auto required_code = journal->FindBool("requires_verified_code");
+      if (!required_code) {
+        ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
+        return;
+      }
+      pending_join_requires_code_ = *required_code;
       multi_pipe_journal_ = *resolved;
       multi_pipe_staged_.clear();
       multi_pipe_requires_restart_ = false;

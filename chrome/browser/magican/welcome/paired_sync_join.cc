@@ -504,6 +504,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
       !saved_primary || !SameConfirmedPairedOffer(*saved_primary, primary_offer) ||
       !rows || rows->empty() || rows->size() > 64)
     return std::nullopt;
+  size_t primary_count = 0;
   for (const auto& value : *rows) {
     const auto* row = value.GetIfDict();
     const auto* id = row ? row->FindString("attempt_id") : nullptr;
@@ -514,6 +515,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const auto* peer = row ? row->FindString("peer") : nullptr;
     const auto* device = row ? row->FindString("device") : nullptr;
     const auto* offer = row ? row->FindDict("offer") : nullptr;
+    const auto is_primary = row ? row->FindBool("is_primary") : std::nullopt;
     const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
     const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
     const auto* offered_binding = offer ? offer->FindDict("binding") : nullptr;
@@ -521,11 +523,16 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     if (!id || !base::Uuid::ParseCaseInsensitive(*id).is_valid() ||
         *id == "00000000-0000-0000-0000-000000000000" || !profile ||
         !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
-        !server || !peer || !device || !offer || !offered_id ||
+        !server || !peer || !device || !offer || !is_primary || !offered_id ||
         *offered_id != *profile || !offered_binding ||
         *offered_binding != *binding || !offered_workspace ||
         *offered_workspace != *workspace || attempt->retired())
       return std::nullopt;
+    if (*is_primary) {
+      ++primary_count;
+      if (!SameConfirmedPairedOffer(*offer, primary_offer))
+        return std::nullopt;
+    }
     const auto it = std::ranges::find_if(live_pipes, [&](const auto& pipe) {
       return pipe.owner_profile_path == owner_profile &&
              pipe.workspace == *workspace && pipe.device_id == *device &&
@@ -555,6 +562,8 @@ std::optional<std::string> ReconcilePairedJoinJournal(
         *receipt_binding != *binding || !body->FindBool("joined").value_or(false))
       return std::nullopt;
   }
+  if (primary_count != 1)
+    return std::nullopt;
   // Return the unchanged plan for local staging; do not clear it here.
   return journal.record;
 }
