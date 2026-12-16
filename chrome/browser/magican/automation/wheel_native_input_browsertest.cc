@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,6 +13,7 @@
 #include "base/json/json_reader.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
@@ -778,6 +780,252 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   auto navigated_result = dispatch(std::move(navigated).value());
   ASSERT_FALSE(navigated_result.has_value());
   EXPECT_EQ(Error::kTargetChanged, navigated_result.error());
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       PagePaymentRequiresVisibleTextBeforeClick) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* contents = GetTabListInterface()->GetActiveTab()->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <style>
+        [itemprop] {
+          color: black;
+          background-color: white;
+          position: relative;
+          z-index: 0;
+        }
+      </style>
+      <div itemscope itemtype="https://schema.org/Order">
+        <div id="price" itemprop="price">12.34</div>
+        <div itemprop="priceCurrency">USD</div>
+        <div itemprop="seller">Studio Supply</div>
+        <div itemprop="orderNumber">order-29</div>
+        <button id="pay" type="button">Pay now</button>
+      </div>`;
+    window.paymentClicks = 0;
+    document.querySelector('#pay').onclick = () => ++window.paymentClicks;
+  )"));
+
+  mojo::AssociatedRemote<mojom::NativeControlAgent> agent;
+  contents->GetPrimaryMainFrame()
+      ->GetRemoteAssociatedInterfaces()
+      ->GetInterface(&agent);
+  const auto prepare = [&] {
+    base::test::TestFuture<mojom::NativeControlTargetPtr,
+                           mojom::NativePagePaymentTermsPtr>
+        reply;
+    agent->PreparePagePayment("#pay", reply.GetCallback());
+    return reply.Take();
+  };
+  const auto commit = [&](mojom::NativeControlTargetPtr target,
+                          mojom::NativePagePaymentTermsPtr terms) {
+    base::test::TestFuture<mojom::NativeControlDispatch,
+                           std::optional<base::UnguessableToken>>
+        reply;
+    agent->CommitPagePayment(std::move(target), std::move(terms),
+                             base::TimeTicks::Now() + base::Seconds(2),
+                             reply.GetCallback<
+                                 mojom::NativeControlDispatch,
+                                 const std::optional<base::UnguessableToken>&>());
+    return reply.Take();
+  };
+
+  {
+    auto [target, terms] = prepare();
+    ASSERT_TRUE(target && terms);
+    EXPECT_EQ("1234", terms->amount_minor);
+    EXPECT_EQ("USD", terms->currency);
+    EXPECT_EQ("Studio Supply", terms->payee);
+  }
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.querySelector('#price').style.cssText =
+      'color: white; background-color: black';
+  )"));
+  {
+    auto [target, terms] = prepare();
+    ASSERT_TRUE(target && terms);
+    EXPECT_EQ("1234", terms->amount_minor);
+  }
+
+  for (const char* style : {
+           "color: rgba(0, 0, 0, 0)",
+           "color: oklch(0.5 0 0 / 0)",
+           "-webkit-text-fill-color: color(srgb 0 0 0 / 0)",
+           "content-visibility: hidden",
+           "filter: opacity(0)",
+           "color: white",
+           "-webkit-text-fill-color: white",
+           "color: #aaa",
+           "background-color: transparent",
+           "background-image: linear-gradient(white, white)",
+           "z-index: auto",
+           "text-indent: -99999px",
+           "position: fixed; top: 8px; left: calc(100vw - 45px); "
+           "width: 40px; text-indent: 29px",
+       }) {
+    SCOPED_TRACE(style);
+    ASSERT_TRUE(content::ExecJs(
+        contents,
+        content::JsReplace(
+            "document.querySelector('#price').style.cssText = $1;", style)));
+    auto [target, terms] = prepare();
+    EXPECT_FALSE(target);
+    EXPECT_FALSE(terms);
+  }
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').removeAttribute('style');"));
+  auto [target, terms] = prepare();
+  ASSERT_TRUE(target && terms);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const price = document.querySelector('#price').firstChild;
+    const range = document.createRange();
+    range.selectNodeContents(price);
+    const r = range.getBoundingClientRect();
+    const cover = document.createElement('div');
+    cover.id = 'price-cover';
+    cover.style.cssText =
+      'position: fixed; background: white; z-index: 100; pointer-events: none;';
+    cover.style.left = (r.left + r.width / 2) + 'px';
+    cover.style.top = r.top + 'px';
+    cover.style.width = (r.width / 2) + 'px';
+    cover.style.height = r.height + 'px';
+    document.body.append(cover);
+  )"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            std::get<0>(commit(std::move(target), std::move(terms))));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price-cover').remove();"));
+  auto [new_target, new_terms] = prepare();
+  ASSERT_TRUE(new_target && new_terms);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.querySelector('#price').style.color = 'oklch(0.5 0 0 / 0)';
+  )"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            std::get<0>(commit(std::move(new_target), std::move(new_terms))));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').removeAttribute('style');"));
+  auto [contrast_target, contrast_terms] = prepare();
+  ASSERT_TRUE(contrast_target && contrast_terms);
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').style.color = 'white';"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            std::get<0>(commit(std::move(contrast_target), std::move(contrast_terms))));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').removeAttribute('style');"));
+  auto [replaced_target, replaced_terms] = prepare();
+  ASSERT_TRUE(replaced_target && replaced_terms);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const pay = document.querySelector('#pay');
+    const replacement = pay.cloneNode(true);
+    replacement.onclick = () => ++window.paymentClicks;
+    pay.replaceWith(replacement);
+  )"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            std::get<0>(commit(std::move(replaced_target), std::move(replaced_terms))));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const invoice = document.createElement('div');
+    invoice.setAttribute('itemprop', 'partOfInvoice');
+    invoice.setAttribute('itemscope', '');
+    invoice.setAttribute('itemtype', 'https://schema.org/Invoice');
+    const paymentStatus = document.createElement('div');
+    paymentStatus.setAttribute('itemprop', 'paymentStatus');
+    invoice.append(paymentStatus);
+    document.querySelector('#price').parentElement.append(invoice);
+    window.paymentStatus = paymentStatus;
+    document.querySelector('#pay').onclick = () => {
+      ++window.paymentClicks;
+      if (window.nextPaymentStatus) {
+        window.paymentStatus.textContent = window.nextPaymentStatus;
+      }
+    };
+  )"));
+  for (const auto& [label, outcome] : {
+           std::pair("Payment complete",
+                     mojom::NativePagePaymentOutcome::kPageReportedPaid),
+           std::pair("Payment declined",
+                     mojom::NativePagePaymentOutcome::kPageReportedDeclined),
+           std::pair("Payment pending",
+                     mojom::NativePagePaymentOutcome::kUnknown),
+       }) {
+    SCOPED_TRACE(label);
+    ASSERT_TRUE(content::ExecJs(contents, content::JsReplace(R"(
+      window.paymentStatus.textContent = 'Payment due';
+      window.nextPaymentStatus = $1;
+    )", label)));
+    auto [result_target, result_terms] = prepare();
+    ASSERT_TRUE(result_target && result_terms);
+    auto [dispatch, token] = commit(std::move(result_target), std::move(result_terms));
+    ASSERT_EQ(mojom::NativeControlDispatch::kDispatched, dispatch);
+    ASSERT_TRUE(token);
+    base::test::TestFuture<mojom::NativePagePaymentOutcome> result;
+    agent->ReadPagePaymentResult(*token, result.GetCallback());
+    EXPECT_EQ(outcome, result.Take());
+    agent->ReadPagePaymentResult(*token, result.GetCallback());
+    EXPECT_EQ(mojom::NativePagePaymentOutcome::kUnknown, result.Take());
+  }
+  EXPECT_EQ(3, content::EvalJs(contents, "window.paymentClicks"));
+
+  // A pre-existing terminal result cannot serve as proof for the new click.
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    window.paymentStatus.textContent = 'Payment complete';
+    window.nextPaymentStatus = null;
+  )"));
+  auto [stale_target, stale_terms] = prepare();
+  ASSERT_TRUE(stale_target && stale_terms);
+  auto [dispatch, token] = commit(std::move(stale_target), std::move(stale_terms));
+  EXPECT_EQ(mojom::NativeControlDispatch::kDispatched, dispatch);
+  EXPECT_FALSE(token);
+  EXPECT_EQ(4, content::EvalJs(contents, "window.paymentClicks"));
+
+  // Each competing property appears only after the one click. A token list
+  // must still participate in the result reader's ambiguity checks.
+  int expected_clicks = 4;
+  for (const auto& [property, text, in_invoice] : {
+           std::tuple("other\tpaymentStatus", "Payment declined", true),
+           std::tuple("other\nreferencesOrder", "order-30", true),
+           std::tuple("other partOfInvoice", "Another invoice", false),
+           std::tuple("orderNumber other", "order-30", false),
+       }) {
+    SCOPED_TRACE(property);
+    ASSERT_TRUE(content::ExecJs(contents, content::JsReplace(R"(
+      document.querySelector('#competing-property')?.remove();
+      window.paymentStatus.textContent = 'Payment due';
+      document.querySelector('#pay').onclick = () => {
+        ++window.paymentClicks;
+        window.paymentStatus.textContent = 'Payment complete';
+        const invoice = window.paymentStatus.parentElement;
+        const competing = document.createElement('div');
+        competing.id = 'competing-property';
+        competing.setAttribute('itemprop', $1);
+        competing.textContent = $2;
+        ($3 ? invoice : invoice.parentElement).append(competing);
+      };
+    )", property, text, in_invoice)));
+    auto [ambiguous_target, ambiguous_terms] = prepare();
+    ASSERT_TRUE(ambiguous_target && ambiguous_terms);
+    auto [ambiguous_dispatch, ambiguous_token] =
+        commit(std::move(ambiguous_target), std::move(ambiguous_terms));
+    ASSERT_EQ(mojom::NativeControlDispatch::kDispatched, ambiguous_dispatch);
+    ASSERT_TRUE(ambiguous_token);
+    base::test::TestFuture<mojom::NativePagePaymentOutcome> result;
+    agent->ReadPagePaymentResult(*ambiguous_token, result.GetCallback());
+    EXPECT_EQ(mojom::NativePagePaymentOutcome::kUnknown, result.Take());
+    EXPECT_EQ(++expected_clicks, content::EvalJs(contents, "window.paymentClicks"));
+  }
 }
 
 }  // namespace

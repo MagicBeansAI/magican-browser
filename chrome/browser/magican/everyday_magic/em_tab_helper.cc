@@ -7,6 +7,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/check_op.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -34,7 +35,6 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "components/input/input_event_source.h"
-#include "crypto/hash.h"
 #include "net/base/ip_endpoint.h"
 #include "net/base/proxy_chain.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
@@ -618,7 +618,7 @@ void EmTabHelper::ResetDetectors() {
   video_ended_sent_ = false;
   last_sample_ = FinishSample();
   dwell_clock_.Break();
-  Wipe(&last_prefix_);
+  Wipe(&last_digest_);
   last_select_ = base::TimeTicks();
   CancelInputAttribution();
 }
@@ -1041,16 +1041,15 @@ std::string EmTabHelper::PageTitle() const {
   return std::move(*cleaned);
 }
 
-bool EmTabHelper::Send(MomentDraft draft, uint64_t flight) {
+bool EmTabHelper::Send(MomentDraft draft,
+                       uint64_t flight,
+                       std::string selection_sha256) {
   const bool ambient = !IsSelectionMoment(draft.kind);
   std::optional<std::string> json = BuildMomentJson(draft);
   const std::string tab_id = draft.tab_id;
   const int generation = draft.generation;
   const std::string moment_id = draft.moment_id;
-  auto selection_sha256 =
-      json && draft.kind == MomentKind::kSelect
-          ? base::HexEncodeLower(crypto::hash::Sha256(draft.selection))
-          : std::string();
+  DCHECK_EQ(draft.kind == MomentKind::kSelect, !selection_sha256.empty());
   Wipe(&draft.selection);
   Wipe(&draft.excerpt);
   Wipe(&draft.title);
@@ -1646,21 +1645,18 @@ void EmTabHelper::OnTextSelectionChanged(
   if (!render_frame_host || !render_frame_host->IsInPrimaryMainFrame()) {
     return;
   }
-  RetireSelection();
-  // The private check for this credit is already in flight.
+  // A later notification invalidates an in-flight privacy snapshot even
+  // when two distinct ranges have the same text.
   if (select_change_credited_) {
-    // A later selection invalidates the async check's snapshot too.
+    RetireSelection();
     CloseSelectCredit();
     return;
   }
-  // A DOM selection in the credit window is not the admitted action. Blink
-  // sets this bit only for the user-input operation in this frame.
-  if (!render_frame_host->LastTextSelectionWasUserInput()) {
-    return;
-  }
-  // Clearing the selection does not extend or cancel the credit. The action
-  // that opened it is what the later text has to match.
-  if (selected_text.empty()) {
+  const bool user_input = render_frame_host->LastTextSelectionWasUserInput();
+  if (!user_input || selected_text.empty()) {
+    RetireSelection();
+    // Never let an old timer send a snapshot after a script changed it.
+    // Clearing does not extend the original gesture deadline.
     selection_timer_.Stop();
     ++selection_epoch_;
     Wipe(&pending_selection_);
@@ -1671,13 +1667,24 @@ void EmTabHelper::OnTextSelectionChanged(
       selecting_with_mouse_ ? SelectCreditMatches(render_frame_host)
                             : SelectCreditLive(render_frame_host);
   if (!attributable || !CanShowSelectionControls(render_frame_host)) {
+    RetireSelection();
     VLOG(1) << "EM selection dropped: selection_not_admitted";
     CloseSelectCredit();
     return;
   }
+  constexpr size_t kMaxUnits = kMaxSelectionScalars * 2;
+  std::string next = base::UTF16ToUTF8(selected_text.substr(0, kMaxUnits));
+  // Only coalesce within the pending gesture. Fresh input clears pending
+  // state. At the clipping boundary equal prefixes cannot prove equality.
+  if (selected_text.size() < kMaxUnits &&
+      pending_selection_frame_ == render_frame_host->GetGlobalId() &&
+      next == pending_selection_) {
+    Wipe(&next);
+    return;
+  }
+  RetireSelection();
   Wipe(&pending_selection_);
-  pending_selection_ =
-      base::UTF16ToUTF8(selected_text.substr(0, kMaxSelectionScalars * 2));
+  pending_selection_ = std::move(next);
   pending_selection_frame_ = render_frame_host->GetGlobalId();
   if (!selecting_with_mouse_) {
     AnnounceSelection();
@@ -1745,9 +1752,11 @@ void EmTabHelper::OnSelectionPrivate(
     Recheck();
     return;
   }
+  // Reserve the repeat window only if the queue accepts this moment.
+  auto selected_at = last_select_;
+  std::string digest = last_digest_;
   std::optional<std::string> selection = ConsiderSelect(
-      text, /*editable=*/false, base::TimeTicks::Now(), &last_select_,
-      &last_prefix_);
+      text, /*editable=*/false, base::TimeTicks::Now(), &selected_at, &digest);
   Wipe(&text);
   if (!selection) {
     VLOG(1) << "EM selection dropped: short_or_duplicate";
@@ -1770,10 +1779,15 @@ void EmTabHelper::OnSelectionPrivate(
   }
   draft.selection = std::move(*selection);
   draft.loudness = service_->selection_loudness();
-  if (!Send(std::move(draft))) {
+  // Private correspondence never carries a measurement proof.
+  if (!Send(std::move(draft), /*flight=*/0,
+            correspondence ? std::string() : digest)) {
     VLOG(1) << "EM selection dropped: enqueue_refused";
   } else {
     private_selection_sent_ = correspondence.has_value();
+    last_select_ = selected_at;
+    Wipe(&last_digest_);
+    last_digest_ = std::move(digest);
     if (!presented_selection_id_.empty()) {
       service_->NotifyLocalSelection(presented_selection_document_,
                                      presented_selection_id_,

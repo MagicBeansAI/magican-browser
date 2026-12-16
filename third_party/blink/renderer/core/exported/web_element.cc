@@ -48,11 +48,14 @@
 #include "third_party/blink/renderer/core/clipboard/data_transfer_access_policy.h"
 #include "third_party/blink/renderer/core/css/css_computed_style_declaration.h"
 #include "third_party/blink/renderer/core/css/css_property_names.h"
+#include "third_party/blink/renderer/core/css/properties/longhands.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
+#include "third_party/blink/renderer/core/display_lock/display_lock_utilities.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/events/simulated_click_options.h"
 #include "third_party/blink/renderer/core/dom/focus_params.h"
+#include "third_party/blink/renderer/core/dom/text.h"
 #include "third_party/blink/renderer/core/editing/editing_utilities.h"
 #include "third_party/blink/renderer/core/editing/frame_selection.h"
 #include "third_party/blink/renderer/core/editing/ime/input_method_controller.h"
@@ -64,6 +67,7 @@
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_metrics_aggregator.h"
 #include "third_party/blink/renderer/core/frame/root_frame_viewport.h"
+#include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
 #include "third_party/blink/renderer/core/geometry/dom_rect_list.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
@@ -77,9 +81,13 @@
 #include "third_party/blink/renderer/core/intersection_observer/intersection_observer_entry.h"
 #include "third_party/blink/renderer/core/layout/geometry/physical_rect.h"
 #include "third_party/blink/renderer/core/layout/hit_test_request.h"
+#include "third_party/blink/renderer/core/layout/hit_test_result.h"
+#include "third_party/blink/renderer/core/layout/inline/inline_cursor.h"
 #include "third_party/blink/renderer/core/layout/layout_box.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
+#include "third_party/blink/renderer/core/layout/layout_text.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
+#include "third_party/blink/renderer/core/layout/selection_state.h"
 #include "third_party/blink/renderer/core/page/page.h"
 #include "third_party/blink/renderer/core/scroll/scroll_into_view_util.h"
 #include "third_party/blink/renderer/core/scroll/scroll_types.h"
@@ -88,6 +96,7 @@
 #include "third_party/blink/renderer/core/svg/graphics/svg_image.h"
 #include "third_party/blink/renderer/core/svg/graphics/svg_image_for_container.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/fonts/font.h"
 #include "third_party/blink/renderer/platform/graphics/image.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 #include "third_party/blink/renderer/platform/timer.h"
@@ -96,6 +105,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "third_party/skia/include/core/SkRegion.h"
 #include "ui/events/types/scroll_types.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/quad_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -560,6 +570,120 @@ std::vector<gfx::Rect> WebElement::ClientRectsInWidget() {
     result.emplace_back(view->FrameToViewport(gfx::ToEnclosingRect(rect)));
   }
   return result;
+}
+
+bool WebElement::HasFullyVisiblePlainText() const {
+  if (IsNull()) {
+    return false;
+  }
+  const auto* element = ConstUnwrap<Element>();
+  if (!element->isConnected() || !element->IsHTMLElement()) {
+    return false;
+  }
+  auto* frame = element->GetDocument().GetFrame();
+  auto* view = frame ? frame->View() : nullptr;
+  if (!view || !frame->IsOutermostMainFrame() ||
+      !element->GetDocument().GetSettings() ||
+      element->GetDocument().GetSettings()->GetForceDarkModeEnabled() ||
+      element->GetDocument().InForcedColorsMode() ||
+      !view->UpdateAllLifecyclePhasesExceptPaint(
+          DocumentUpdateReason::kJavaScript) ||
+      !element->isConnected() || element->GetDocument().View() != view) {
+    return false;
+  }
+
+  const auto* text = DynamicTo<Text>(element->firstChild());
+  const auto* box = DynamicTo<LayoutBox>(element->GetLayoutObject());
+  const auto* text_layout = text ? text->GetLayoutObject() : nullptr;
+  if (!text_layout || text->nextSibling() || text->length() == 0 ||
+      text->length() > 256 || text_layout->IsTextFragment() || !box ||
+      box->PhysicalFragmentCount() != 1 ||
+      !text_layout->IsInLayoutNGInlineFormattingContext() ||
+      text_layout->GetSelectionState() != SelectionState::kNone ||
+      DisplayLockUtilities::LockedAncestorPreventingPaint(*text_layout) ||
+      text_layout->HasDistortingVisualEffects()) {
+    return false;
+  }
+
+  // Require the text's own solid box to paint behind the entire text range.
+  // A transparent box does not prove what paints beneath it. Refuse complex
+  // fills and decorations whose effective background this check cannot know.
+  // A stacking context keeps other elements from painting between this box's
+  // background and its text. The occlusion test below excludes paint above it.
+  const auto& box_style = box->Style();
+  const auto background =
+      box_style.VisitedDependentColor(GetCSSPropertyBackgroundColor());
+  if (!box->IsStackingContext() || !background.IsOpaque() ||
+      box_style.HasBackgroundImage() || box_style.HasBorderDecoration() ||
+      box_style.HasBorderRadius() || box_style.HasEffectiveAppearance() ||
+      box_style.BoxShadow() || element->GetPseudoElement(kPseudoIdBefore) ||
+      element->GetPseudoElement(kPseudoIdAfter) ||
+      element->GetPseudoElement(kPseudoIdMarker)) {
+    return false;
+  }
+  const auto background_quad = box->LocalRectToAbsoluteQuad(
+      box->PhysicalBackgroundRect(kBackgroundKnownOpaqueRect));
+  const gfx::RectF background_rect = background_quad.BoundingBox();
+  if (!background_quad.IsRectilinear() || background_rect.IsEmpty()) {
+    return false;
+  }
+
+  // Inspect the style Blink will actually paint, including first-line
+  // overrides. Resolve both the foreground and the WebKit text fill in Blink
+  // so legacy and modern CSS color spaces use the same alpha check.
+  InlineCursor cursor;
+  cursor.MoveTo(*text_layout);
+  if (!cursor) {
+    return false;
+  }
+  for (; cursor; cursor.MoveToNextForSameLayoutObject()) {
+    const auto& fragment = *cursor.Current();
+    const auto& style = fragment.Style();
+    const auto color = style.VisitedDependentColor(GetCSSPropertyColor());
+    const auto fill =
+        style.VisitedDependentColor(GetCSSPropertyWebkitTextFillColor());
+    constexpr float kMinimumContrastRatio = 4.5f;
+    const bool readable_color =
+        color.IsOpaque() && fill.IsOpaque() &&
+        color_utils::GetContrastRatio(color.toSkColor4f(),
+                                      background.toSkColor4f()) >=
+            kMinimumContrastRatio &&
+        color_utils::GetContrastRatio(fill.toSkColor4f(),
+                                      background.toSkColor4f()) >=
+            kMinimumContrastRatio;
+    if (fragment.IsGeneratedText() || fragment.IsHiddenDueToLayout() ||
+        !fragment.TextShapeResult() || style.GetFont()->ShouldSkipDrawing() ||
+        style.Visibility() != EVisibility::kVisible ||
+        style.TextTransform() != ETextTransform::kNone ||
+        style.TextSecurity() != ETextSecurity::kNone || style.TextShadow() ||
+        style.TextStrokeWidth() != 0 || !readable_color) {
+      return false;
+    }
+  }
+
+  const gfx::Rect visible = VisibleBoundsInWidget();
+  Vector<gfx::QuadF> text_quads;
+  text_layout->AbsoluteQuadsForRange(text_quads, 0, text->length());
+  if (visible.IsEmpty() || text_quads.empty()) {
+    return false;
+  }
+  for (const gfx::QuadF& quad : text_quads) {
+    const gfx::RectF rect = quad.BoundingBox();
+    if (!quad.IsRectilinear() || rect.IsEmpty() ||
+        !background_rect.Contains(rect) ||
+        !visible.Contains(view->FrameToViewport(gfx::ToEnclosingRect(rect)))) {
+      return false;
+    }
+    // This rect-based test rejects content overlapping any part of a text
+    // fragment, including overlays styled with pointer-events: none.
+    const Node* hit =
+        box->HitTestForOcclusion(PhysicalRect::EnclosingRect(rect))
+            .InnerPossiblyPseudoNode();
+    if (hit != text && hit != element) {
+      return false;
+    }
+  }
+  return true;
 }
 
 SkBitmap WebElement::ImageContents() {

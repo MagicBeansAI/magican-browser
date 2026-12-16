@@ -39,7 +39,7 @@ std::optional<std::string> ConsiderSelect(std::string_view text,
                                           bool editable,
                                           base::TimeTicks now,
                                           base::TimeTicks* last_same,
-                                          std::string* last_prefix);
+                                          std::string* last_digest);
 
 class DwellDetector {
  public:

@@ -4,7 +4,11 @@
 
 #include "chrome/browser/magican/everyday_magic/em_detectors.h"
 
+#include <utility>
+
+#include "base/strings/string_number_conversions.h"
 #include "chrome/browser/magican/everyday_magic/em_text.h"
+#include "crypto/hash.h"
 
 namespace magican::em {
 namespace {
@@ -25,8 +29,8 @@ std::optional<std::string> ConsiderSelect(std::string_view text,
                                           bool editable,
                                           base::TimeTicks now,
                                           base::TimeTicks* last_same,
-                                          std::string* last_prefix) {
-  if (editable || !last_same || !last_prefix) {
+                                          std::string* last_digest) {
+  if (editable || !last_same || !last_digest) {
     return std::nullopt;
   }
   std::optional<std::string> cleaned =
@@ -39,19 +43,17 @@ std::optional<std::string> ConsiderSelect(std::string_view text,
     Wipe(&*cleaned);
     return std::nullopt;
   }
-  std::optional<std::string> prefix = CleanClip(*cleaned, 60);
-  if (!prefix) {
-    Wipe(&*cleaned);
-    return std::nullopt;
-  }
-  if (*prefix == *last_prefix && !last_same->is_null() &&
+  // Compare the complete normalized payload. Retain no raw text for
+  // cooldown and reuse the same digest for the upload proof.
+  std::string digest = base::HexEncodeLower(crypto::hash::Sha256(*cleaned));
+  if (digest == *last_digest && !last_same->is_null() &&
       now - *last_same < kSelectRepeat) {
     Wipe(&*cleaned);
-    Wipe(&*prefix);
+    Wipe(&digest);
     return std::nullopt;
   }
-  Wipe(last_prefix);
-  *last_prefix = std::move(*prefix);
+  Wipe(last_digest);
+  *last_digest = std::move(digest);
   *last_same = now;
   return cleaned;
 }

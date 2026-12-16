@@ -17,6 +17,8 @@ source_set("core") {
   sources = [
     "ambient_collector.cc",
     "ambient_collector.h",
+    "ambient_script.cc",
+    "ambient_script.h",
     "page_duties.cc",
     "page_duties.h",
     "whatsapp_call_controller.cc",
@@ -32,8 +34,6 @@ source_set("core") {
 # the scripts and the extension check.
 source_set("signals") {
   sources = [
-    "ambient_script.cc",
-    "ambient_script.h",
     "extension_coexistence.cc",
     "extension_coexistence.h",
     "page_signals_host.cc",

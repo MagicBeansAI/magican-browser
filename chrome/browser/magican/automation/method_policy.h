@@ -46,6 +46,7 @@ enum class BrowserLevelAction {
   kGrantFill,                     // Magican.grantFill (contract v1 §4.3b).
   kSetLaneStatus,                 // Magican.setLaneStatus (contract v1 §4.5).
   kPeerGrantReleaseAcknowledged,  // Exact peer-authority release result.
+  kLiveRevision,
   kReadWheelDriver,  // Magican.readWheelDriver (read-only, Magician only).
   kCheckTapeBranch,
   kCheckFirstDropNote,
@@ -53,6 +54,8 @@ enum class BrowserLevelAction {
   kBindTab,            // Magican.bindTab (contract v1 §4.6).
   kObserveLane,        // Magican.observeLane (contract v1 §4.8).
   kSnapshotStructure,  // Magican.snapshotStructure, native assistant.
+  kPreparePagePayment,
+  kCommitPagePayment,
   kReadNative,         // Magican.readNative, registered isolated reads.
   kPrepareNativeScroll,
   kScrollNative,

@@ -15,6 +15,7 @@
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/signals/ambient_collector.h"
+#include "chrome/browser/magican/signals/ambient_script.h"
 #include "chrome/browser/magican/signals/page_duties.h"
 #include "chrome/browser/magican/signals/whatsapp_call_controller.h"
 #include "chrome/browser/magican/signals/whatsapp_ring.h"
@@ -114,6 +115,20 @@ struct CallFixture {
 };
 
 }  // namespace
+
+TEST(MagicanSignalsTest, AmbientMetadataAvoidsDomSerialization) {
+  const std::string_view script = AmbientScript();
+  EXPECT_EQ(std::string_view::npos, script.find("outerHTML"));
+  EXPECT_NE(std::string_view::npos,
+            script.find("form,input,textarea,select,button,a,h1,h2,h3,h4,h5,h6,iframe"));
+  EXPECT_NE(std::string_view::npos, script.find("const domEstimatedBytes = null"));
+  EXPECT_NE(std::string_view::npos,
+            script.find("summary.passwordInputCount > 0"));
+  EXPECT_NE(std::string_view::npos, script.find("headings.length < 5"));
+  EXPECT_NE(std::string_view::npos, script.find("if (!metadata) return"));
+  EXPECT_NE(std::string_view::npos,
+            script.find("sensitivity: hasPasswordField ? 'sensitive' : 'unknown'"));
+}
 
 // Vectors from magicutor/extension/whatsapp_call_ring.test.cjs:71-117.
 TEST(MagicanSignalsTest, PlanRingApplyMatchesTheExtension) {

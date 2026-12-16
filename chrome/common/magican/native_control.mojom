@@ -20,9 +20,38 @@ enum NativeControlDispatch {
   kUnconfirmed,
 };
 
+enum NativePagePaymentOutcome {
+  kUnknown,
+  kPageReportedPaid,
+  kPageReportedDeclined,
+};
+
+// Supplied only by the browser's AX-bound adapter. Never accepted from
+// browser.sock. Field values stay out of the IPC payload.
+struct ObservedControl {
+  string name;
+  int32 focus_id;
+  array<uint8, 32> value_digest;
+};
+
 struct NativeControlTarget {
   blink.mojom.DocumentToken document;
   int32 node_id;
+  ObservedControl? observed;
+};
+
+// Terms copied from unique, rendered schema.org payment annotations. Values
+// are untrusted page claims; the caller labels them page-read and obtains
+// owner confirmation before asking the renderer to dispatch.
+struct NativePagePaymentTerms {
+  string payee;
+  string currency;
+  string amount_minor;
+  int32 scale;
+  string action_name;
+  // Stable site-owned order identity. Kept on the browser/renderer pipe only;
+  // browser.sock exposes only the origin-bound opaque payment key.
+  string payable_id;
 };
 
 struct TapePointerReleaseDescription {
@@ -44,4 +73,18 @@ interface NativeControlAgent {
   // Reads a one-shot copy captured during dispatch. No live DOM lookup.
   TakeTapePointerRelease(mojo_base.mojom.UnguessableToken token)
       => (TapePointerReleaseDescription? description);
+
+  PreparePagePayment(string selector)
+      => (NativeControlTarget? target, NativePagePaymentTerms? terms);
+  // Re-reads exact terms and the pinned control before the accessibility
+  // click. Rejection means no input event was sent. A dispatched input may
+  // return a short-lived, single-use token for reading only this order.
+  CommitPagePayment(NativeControlTarget target,
+                    NativePagePaymentTerms expected_terms,
+                    mojo_base.mojom.TimeTicks deadline)
+      => (NativeControlDispatch outcome,
+          mojo_base.mojom.UnguessableToken? result_read_token);
+
+  ReadPagePaymentResult(mojo_base.mojom.UnguessableToken token)
+      => (NativePagePaymentOutcome outcome);
 };

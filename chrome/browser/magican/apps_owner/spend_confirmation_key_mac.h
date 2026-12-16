@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/functional/function_ref.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 
@@ -80,11 +81,14 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
 
 // Call only for a current native gesture on the admitted owner transport. The
 // signer checks the canonical challenge against the reviewed approval and
-// derives the Touch ID copy from those exact signed terms. Its DER ECDSA
-// signature stays on the native transport.
+// derives the system prompt from those exact signed terms. Page payments
+// authenticate on a fresh context and dismiss the prompt when the caller's
+// document or authority retires. Call from a MayBlock worker that allows base
+// synchronization primitives. The DER ECDSA signature stays native.
 base::expected<std::vector<uint8_t>, SpendConfirmationKeyError>
 SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
-                                const SpendConfirmationBinding& binding);
+                                const SpendConfirmationBinding& binding,
+                                base::FunctionRef<bool()> still_current);
 
 }  // namespace magican::apps_owner
 

@@ -36,7 +36,10 @@ source_set("core") {
     "//ui/gfx/geometry",
     "//url",
   ]
-  deps = [ "//net" ]
+  deps = [
+    "//crypto",
+    "//net",
+  ]
 }
 
 source_set("everyday_magic") {
