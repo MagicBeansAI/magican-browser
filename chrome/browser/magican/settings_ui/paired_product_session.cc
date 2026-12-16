@@ -286,7 +286,8 @@ std::optional<Response> PostPairedProduct(
     const PairedProductGrant* grant = nullptr,
     size_t response_cap = kMaxReplyBytes,
     const startup::CustodyLiveness* document = nullptr,
-    size_t request_cap = 4096) {
+    size_t request_cap = 4096,
+    bool* dispatched = nullptr) {
   const auto is_live = [&] {
     return (!document || document->data.load()) &&
            PipeLive(access, binding, live);
@@ -317,6 +318,9 @@ std::optional<Response> PostPairedProduct(
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
   std::optional<credential::InboundHttp> response;
   if (is_live()) {
+    if (dispatched) {
+      *dispatched = true;
+    }
     if (auto sent = transport->Send(request); sent) {
       response = std::move(*sent);
     }
@@ -609,7 +613,7 @@ std::optional<base::DictValue> ReadPairedProductEvents(
 
 namespace {
 
-std::optional<base::DictValue> PostPairedChatWrite(
+std::optional<Response> PostPairedChatWrite(
     const PairedChatPin& pin,
     const startup::CustodyLiveness& source,
     std::string_view route,
@@ -617,32 +621,67 @@ std::optional<base::DictValue> PostPairedChatWrite(
     std::string_view session,
     const base::Uuid& turn,
     base::DictValue body,
-    size_t request_cap) {
+    size_t request_cap,
+    bool* dispatched = nullptr) {
   if (!pin.grant || !pin.grant->Allows(operation) || !pin.request.is_valid() ||
       !pin.window.is_valid() || !turn.is_valid() || session.empty()) {
     return std::nullopt;
   }
   const auto turn_id = turn.AsLowercaseString();
   body.Set("session_id", session).Set("chat_turn_id", turn_id);
-  auto response = PostPairedProduct(
+  return PostPairedProduct(
       pin.access, pin.binding,
       base::StrCat({route, "/", pin.request.AsLowercaseString(), "/",
                     pin.window.AsLowercaseString()}),
       std::move(body), *pin.window_live, pin.grant.get(), kMaxReplyBytes,
-      &source, request_cap);
-  if (!response || response->status != 200 || response->body.size() != 6 ||
-      !MatchesProductReply(response->body, pin.binding, pin.window,
+      &source, request_cap, dispatched);
+}
+
+std::optional<base::DictValue> ReadPairedChatWriteResult(
+    Response response,
+    const PairedChatPin& pin,
+    std::string_view operation,
+    std::string_view session,
+    const base::Uuid& turn) {
+  if (response.status != 200 || response.body.size() != 6 ||
+      !MatchesProductReply(response.body, pin.binding, pin.window,
                            pin.request) ||
-      !Equals(response->body, "operation", operation)) {
+      !Equals(response.body, "operation", operation)) {
     return std::nullopt;
   }
-  auto result = response->body.Extract("result");
+  auto result = response.body.Extract("result");
   auto* value = result ? result->GetIfDict() : nullptr;
   if (!value || !Equals(*value, "session_id", session) ||
-      !Equals(*value, "chat_turn_id", turn_id)) {
+      !Equals(*value, "chat_turn_id", turn.AsLowercaseString())) {
     return std::nullopt;
   }
   return std::move(*value);
+}
+
+std::string_view PairedChatRejection(const Response& response) {
+  // A transport status alone cannot establish that the exact enqueue actor
+  // refused the turn. Only the fixed route's typed pre-admission errors
+  // can be returned as a refusal.
+  if (response.body.size() != 1) {
+    return {};
+  }
+  if (response.status == 400 &&
+      Equals(response.body, "error", "paired_product_invalid_input")) {
+    return "invalid_input";
+  }
+  if (response.status == 410 &&
+      Equals(response.body, "error", "paired_upload_retired")) {
+    return "attachments_retired";
+  }
+  if (response.status == 413 &&
+      Equals(response.body, "error", "paired_upload_too_large")) {
+    return "attachments_too_large";
+  }
+  if (response.status == 429 &&
+      Equals(response.body, "error", "paired_chat_queue_capacity")) {
+    return "queue_full";
+  }
+  return {};
 }
 
 }  // namespace
@@ -660,12 +699,16 @@ std::optional<base::DictValue> PairedChatAttachment(
   constexpr size_t kFile = 4 * 1024 * 1024;
   constexpr size_t kMaxAttachmentRequest = ((kFile + 2) / 3) * 4 + 2048;
   const auto upload_id = upload.AsLowercaseString();
-  auto result = PostPairedChatWrite(pin, source, "/chat-attachments",
-                                    "chat_attachment_write", session, turn,
-                                    base::DictValue()
-                                        .Set("upload_id", upload_id)
-                                        .Set("input", std::move(operation)),
-                                    kMaxAttachmentRequest);
+  constexpr std::string_view kOperation = "chat_attachment_write";
+  auto response = PostPairedChatWrite(pin, source, "/chat-attachments",
+                                      kOperation, session, turn,
+                                      base::DictValue()
+                                          .Set("upload_id", upload_id)
+                                          .Set("input", std::move(operation)),
+                                      kMaxAttachmentRequest);
+  auto result = response ? ReadPairedChatWriteResult(std::move(*response), pin,
+                                                     kOperation, session, turn)
+                         : std::nullopt;
   if (!result || result->size() != 4 ||
       !Equals(*result, "upload_id", upload_id)) {
     return std::nullopt;
@@ -678,6 +721,17 @@ std::optional<base::DictValue> PairedChatAttachment(
   return std::move(*fields);
 }
 
+base::DictValue PairedChatSendRefused(std::string_view session,
+                                      const base::Uuid& turn,
+                                      std::string_view reason) {
+  return base::DictValue()
+      .Set("ok", false)
+      .Set("outcome", "refused")
+      .Set("sessionId", session)
+      .Set("turnId", turn.AsLowercaseString())
+      .Set("reason", reason);
+}
+
 std::optional<base::DictValue> EnqueuePairedChat(
     const PairedChatPin& pin,
     const startup::CustodyLiveness& source,
@@ -685,12 +739,25 @@ std::optional<base::DictValue> EnqueuePairedChat(
     const base::Uuid& turn,
     std::string text,
     base::ListValue receipts) {
-  auto result = PostPairedChatWrite(
-      pin, source, "/chat-enqueue", "chat_enqueue", session, turn,
+  constexpr std::string_view kOperation = "chat_enqueue";
+  bool dispatched = false;
+  auto response = PostPairedChatWrite(
+      pin, source, "/chat-enqueue", kOperation, session, turn,
       base::DictValue()
           .Set("text", std::move(text))
           .Set("attachment_receipts", std::move(receipts)),
-      8192);
+      8192, &dispatched);
+  if (!dispatched) {
+    return PairedChatSendRefused(session, turn, "unavailable");
+  }
+  if (!response) {
+    return std::nullopt;
+  }
+  if (const auto refusal = PairedChatRejection(*response); !refusal.empty()) {
+    return PairedChatSendRefused(session, turn, refusal);
+  }
+  auto result = ReadPairedChatWriteResult(std::move(*response), pin, kOperation,
+                                          session, turn);
   const auto* receipt = result ? result->FindDict("queued") : nullptr;
   const auto* id = receipt ? receipt->FindString("id") : nullptr;
   const auto position = receipt ? receipt->FindInt("position") : std::nullopt;

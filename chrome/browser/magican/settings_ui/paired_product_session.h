@@ -144,6 +144,11 @@ std::optional<base::DictValue> PairedChatAttachment(
     const base::Uuid& upload,
     base::DictValue operation);
 
+base::DictValue PairedChatSendRefused(std::string_view session,
+                                      const base::Uuid& turn,
+                                      std::string_view reason);
+
+// A missing result means the caller cannot establish the send outcome.
 std::optional<base::DictValue> EnqueuePairedChat(
     const PairedChatPin& pin,
     const startup::CustodyLiveness& source,

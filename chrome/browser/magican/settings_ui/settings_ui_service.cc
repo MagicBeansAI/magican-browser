@@ -4618,24 +4618,34 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
     const bool send = command == "workspacePairedProductSend";
     const auto* text = send ? args.FindString("text") : nullptr;
     const auto* offered = send ? args.FindList("attachments") : nullptr;
+    const auto turn =
+        turn_id ? base::Uuid::ParseLowercase(*turn_id) : base::Uuid();
+    const bool valid_draft =
+        session && !session->empty() && session->size() <= 128 &&
+        std::ranges::all_of(*session,
+                            [](char c) {
+                              return base::IsAsciiAlphaNumeric(c) || c == '-' ||
+                                     c == '_';
+                            }) &&
+        turn_id && turn_id->size() == 36 && (*turn_id)[14] == '4' &&
+        turn.is_valid();
+    const bool already_attempted =
+        valid_draft && pending_text_ && session_ == *session && turn_ == turn;
     auto pin = CurrentPairedChat(frame);
-    if (!pin || !session || session->empty() || session->size() > 128 ||
-        !std::ranges::all_of(*session,
-                             [](char c) {
-                               return base::IsAsciiAlphaNumeric(c) ||
-                                      c == '-' || c == '_';
-                             }) ||
-        !turn_id || turn_id->size() != 36 || (*turn_id)[14] != '4' ||
-        !base::Uuid::ParseLowercase(*turn_id).is_valid() ||
+    if (!pin || !valid_draft || (already_attempted && !SameAccess(*pin)) ||
         args.size() != (send ? 4u : 2u) ||
         (send && (!text || text->empty() || text->size() > 4096 || !offered ||
                   offered->size() > 3)) ||
         pick_reply_ || sending_ || Pending().normal >= kMaxPendingOperations ||
         !frame.ConsumeTransientUserActivation()) {
-      std::move(reply).Run(WorkspaceRequestUnavailable());
+      if (send && valid_draft && !already_attempted && !sending_) {
+        std::move(reply).Run(
+            PairedChatSendRefused(*session, turn, "unavailable"));
+      } else {
+        std::move(reply).Run(WorkspaceRequestUnavailable());
+      }
       return;
     }
-    const auto turn = base::Uuid::ParseLowercase(*turn_id);
     if (!pin_ || !SameAccess(*pin) || session_ != *session || turn_ != turn) {
       Retire();
       pin_ = std::move(pin);
@@ -4654,7 +4664,10 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
         const auto* handle = value.GetIfString();
         const auto it = handle ? staged_.find(*handle) : staged_.end();
         if (it == staged_.end() || !seen.insert(*handle).second) {
-          std::move(reply).Run(WorkspaceRequestUnavailable());
+          std::move(reply).Run(
+              already_attempted ? WorkspaceRequestUnavailable()
+                                : PairedChatSendRefused(*session, turn,
+                                                        "attachments_retired"));
           return;
         }
         receipts.Append(it->second);
@@ -4739,6 +4752,13 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
       std::move(reply).Run(WorkspaceRequestUnavailable());
       return;
     }
+    if (verified_refusal_) {
+      auto refusal = std::move(*verified_refusal_);
+      ClearSendAttempt();
+      std::move(reply).Run(std::move(refusal));
+      return;
+    }
+    const bool retry = pending_text_.has_value();
     pending_text_ = text;
     pending_receipts_ = receipts.Clone();
     sending_ = true;
@@ -4758,25 +4778,55 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
                 *pin_, live_, session_, turn_, std::move(text),
                 std::move(receipts)),
             base::BindOnce(
-                [](base::WeakPtr<PairedChatDraft> draft, SettingsReply finished,
+                [](base::WeakPtr<PairedChatDraft> draft, bool retry,
+                   SettingsReply finished,
                    std::optional<base::DictValue> result) {
-                  if (draft) {
-                    draft->sending_ = false;
-                  }
-                  if (!draft || !draft->Current() || !result) {
+                  if (!draft) {
                     Finish(false, std::move(finished),
                            WorkspaceRequestUnavailable());
                     return;
                   }
-                  // The renderer can lose even a successful reply. Keep this
-                  // exact intent and its receipts until a different draft
-                  // starts.
+                  draft->sending_ = false;
+                  const bool current = draft->Current();
+                  const auto* outcome =
+                      result ? result->FindString("outcome") : nullptr;
+                  if (outcome && *outcome == "refused") {
+                    // A retry can be refused while an earlier request remains
+                    // unconfirmed. Only a first attempt can close with no send.
+                    if (retry) {
+                      result.reset();
+                    } else if (current) {
+                      draft->ClearSendAttempt();
+                    } else {
+                      draft->verified_refusal_ = std::move(result);
+                      result.reset();
+                    }
+                  }
+                  if (!current || !result) {
+                    Finish(false, std::move(finished),
+                           WorkspaceRequestUnavailable());
+                    return;
+                  }
+                  // Keep an accepted payload pinned because its receipt may
+                  // be lost on the way back to the renderer.
                   Finish(false, std::move(finished), std::move(*result));
                 },
-                weak_factory_.GetWeakPtr(), std::move(done)))) {
+                weak_factory_.GetWeakPtr(), retry, std::move(done)))) {
       sending_ = false;
-      Finish(false, std::move(refused), WorkspaceRequestUnavailable());
+      if (retry) {
+        Finish(false, std::move(refused), WorkspaceRequestUnavailable());
+      } else {
+        ClearSendAttempt();
+        Finish(false, std::move(refused),
+               PairedChatSendRefused(session_, turn_, "unavailable"));
+      }
     }
+  }
+
+  void ClearSendAttempt() {
+    pending_text_.reset();
+    pending_receipts_.clear();
+    verified_refusal_.reset();
   }
 
   void FileSelected(const ui::SelectedFileInfo& file, int index) override {
@@ -4796,10 +4846,10 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
     }
   }
 
-  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files,
-                          int index) override {
+  void MultiFilesSelected(
+      const std::vector<ui::SelectedFileInfo>& files) override {
     if (files.size() == 1) {
-      FileSelected(files.front(), index);
+      FileSelected(files.front(), 0);
     } else {
       FinishPick(WorkspaceRequestUnavailable());
     }
@@ -4847,8 +4897,7 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
     }
     pin_.reset();
     staged_.clear();
-    pending_text_.reset();
-    pending_receipts_.clear();
+    ClearSendAttempt();
     CloseDialog();
   }
 
@@ -4886,6 +4935,7 @@ class PairedChatDraft final : public content::DocumentUserData<PairedChatDraft>,
   bool sending_ = false;
   std::optional<std::string> pending_text_;
   base::ListValue pending_receipts_;
+  std::optional<base::DictValue> verified_refusal_;
   base::WeakPtrFactory<PairedChatDraft> weak_factory_{this};
 
   DOCUMENT_USER_DATA_KEY_DECL();
@@ -5161,10 +5211,10 @@ class WorkspaceTurnUploadState
     }
   }
 
-  void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files,
-                          int index) override {
+  void MultiFilesSelected(
+      const std::vector<ui::SelectedFileInfo>& files) override {
     if (files.size() == 1) {
-      FileSelected(files.front(), index);
+      FileSelected(files.front(), 0);
     } else {
       FinishPick(WorkspaceRequestUnavailable());
     }
