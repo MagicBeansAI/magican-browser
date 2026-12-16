@@ -2275,6 +2275,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto work = base::BindOnce(&ReconcilePairedJoinJournal, profile.GetPath(),
                                edge::GetLiveSyncPipeAccesses(),
                                workspace_ids.Clone(), paired_offer_->Clone(),
+                               JoinVerifiedKeyForOffer(*paired_offer_).has_value(),
                                multi_pipe_retirement_);
     auto reply = base::BindOnce(
         &WelcomeMessageHandler::FinishJoinRecovery, weak_factory_.GetWeakPtr(),
@@ -2426,6 +2427,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
     paired_offer_pending_ = true;
     pending_join_selection_ = workspace_ids.Clone();
+    pending_join_requires_code_ = JoinVerifiedKeyForOffer(*paired_offer_).has_value();
     auto fetch = base::BindOnce(&FetchPairedSyncOffers, std::move(extra_pipes),
                                 std::optional<base::DictValue>());
     auto reply = base::BindOnce(&WelcomeMessageHandler::ConfirmMultiPipeOffers,
@@ -2484,15 +2486,16 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
            base::ListValue selected, base::DictValue primary_offer,
-           scoped_refptr<PairedJoinAttempt> retirement) {
+           bool requires_code, scoped_refptr<PairedJoinAttempt> retirement) {
           std::string journal;
           const auto outcome = JoinPairedMemberships(
-              entries, selected, primary_offer, std::move(retirement), &journal);
+              entries, selected, primary_offer, requires_code,
+              std::move(retirement), &journal);
           return std::make_pair(std::move(entries),
                                 std::make_pair(outcome, std::move(journal)));
         },
         std::move(*offers), pending_join_selection_.Clone(),
-        paired_offer_->Clone(), multi_pipe_retirement_);
+        paired_offer_->Clone(), pending_join_requires_code_, multi_pipe_retirement_);
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
@@ -4315,6 +4318,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
   std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
   base::ListValue pending_join_selection_;
+  bool pending_join_requires_code_ = false;
   std::string multi_pipe_journal_;
   bool multi_pipe_requires_restart_ = false;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_staged_;

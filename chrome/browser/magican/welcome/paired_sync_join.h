@@ -114,6 +114,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
+    bool verified_code_present,
     scoped_refptr<PairedJoinAttempt> attempt);
 
 // A partial enrollment is never reported as unsent, even when a subsequent
@@ -122,6 +123,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
+    bool requires_verified_code,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record);
 

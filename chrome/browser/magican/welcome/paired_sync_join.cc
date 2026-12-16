@@ -292,7 +292,19 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
                                             base::DictValue offered,
                                             sync::SyncKey key) {
   using State = VerifiedPairedSyncCode::State;
-  if (AdmitPairedSyncJoin(access, offered) != PairedJoinOutcome::kJoined) {
+  const auto journal = ReadPairedJoinJournal(access.owner_profile_path);
+  if (journal.state == PairedJournalState::kError)
+    return {};
+  if (journal.state == PairedJournalState::kPresent) {
+    // A resumed verified-code flow must not issue a legacy membership write
+    // behind the pending keyed plan. A read of the existing member's Nigori
+    // may verify the code after checking the exact saved primary authority.
+    const auto plan = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
+    const auto* primary = plan ? plan->FindDict("primary_offer") : nullptr;
+    if (!primary || !SameConfirmedPairedOffer(*primary, offered) ||
+        !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access))
+      return {};
+  } else if (AdmitPairedSyncJoin(access, offered) != PairedJoinOutcome::kJoined) {
     return {};
   }
 
@@ -476,6 +488,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
+    bool verified_code_present,
     scoped_refptr<PairedJoinAttempt> attempt) {
   auto journal = ReadPairedJoinJournal(owner_profile);
   if (journal.state == PairedJournalState::kAbsent)
@@ -486,7 +499,8 @@ std::optional<std::string> ReconcilePairedJoinJournal(
   const auto* rows = data ? data->FindList("attempts") : nullptr;
   const auto* saved_selection = data ? data->FindList("selected_workspaces") : nullptr;
   const auto* saved_primary = data ? data->FindDict("primary_offer") : nullptr;
-  if (!saved_selection || *saved_selection != selected_workspaces ||
+  const auto requires_code = data ? data->FindBool("requires_verified_code") : std::nullopt;
+  if (!requires_code || (*requires_code && !verified_code_present) || !saved_selection || *saved_selection != selected_workspaces ||
       !saved_primary || !SameConfirmedPairedOffer(*saved_primary, primary_offer) ||
       !rows || rows->empty() || rows->size() > 64)
     return std::nullopt;
@@ -549,6 +563,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
+    bool requires_verified_code,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record) {
   if (!attempt || !journal_record || enrollments.empty())
@@ -580,7 +595,8 @@ PairedJoinOutcome JoinPairedMemberships(
   auto journal = base::WriteJson(
       base::DictValue().Set("attempts", std::move(rows))
           .Set("selected_workspaces", selected_workspaces.Clone())
-          .Set("primary_offer", primary_offer.Clone()));
+          .Set("primary_offer", primary_offer.Clone())
+          .Set("requires_verified_code", requires_verified_code));
   if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
     return PairedJoinOutcome::kNotSent;
   *journal_record = *journal;
