@@ -250,6 +250,11 @@ class ComposerSession : public content::WebContentsUserData<ComposerSession> {
   ~ComposerSession() override;
 
   base::WeakPtr<BrowserWindowInterface> browser;
+#if BUILDFLAG(IS_MAC)
+  // Product custody is selected on summon, independently of the Go target.
+  base::WeakPtr<BrowserWindowInterface> panel_workspace_owner;
+  std::optional<base::UnguessableToken> panel_workspace_key;
+#endif
   base::RepeatingCallback<void(bool)> ready;
   base::RepeatingCallback<void(uint32_t)> height;
   base::RepeatingCallback<void(uint32_t)> dock_width;
@@ -7214,10 +7219,67 @@ BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source) {
 
 bool IsProfileComposerPanel(content::RenderFrameHost& source) {
   const auto* session = AdmittedSession(source);
-  // The floating panel signs in for its own profile. Page context from its
-  // current navigation target still needs PanelContextAuthority.
   return session && session->IsPanel();
 }
+
+#if BUILDFLAG(IS_MAC)
+bool CapturePanelWorkspaceOwner(content::WebContents& contents) {
+  auto* session = ComposerSession::FromWebContents(&contents);
+  if (!session || !session->IsPanel()) {
+    return false;
+  }
+
+  BrowserWindowInterface* front = nullptr;
+  if (auto* collection = GlobalBrowserCollection::GetInstance()) {
+    collection->ForEach(
+        [&front](BrowserWindowInterface* candidate) {
+          const auto* window = candidate->GetWindow();
+          if (candidate->IsDeleteScheduled() || !window ||
+              !window->IsVisible() || window->IsMinimized()) {
+            return true;
+          }
+          front = candidate;
+          return false;
+        },
+        BrowserCollection::Order::kActivation);
+  }
+  const bool requires_workspace =
+      front && startup::RequiresWorkspaceWindowSession(*front);
+  auto* owner = requires_workspace &&
+                        front->GetProfile() == contents.GetBrowserContext() &&
+                        front->GetType() == BrowserWindowInterface::TYPE_NORMAL
+                    ? front
+                    : nullptr;
+  // An incompatible foreground Workspace must not yield Personal authority
+  // for a retained panel from another profile.
+  std::optional<base::UnguessableToken> key;
+  if (requires_workspace) {
+    const auto* init = BrowserInitState::From(front);
+    key = init->magican_paired_product_key().is_empty()
+              ? init->magican_workspace_session_key()
+              : init->magican_paired_product_key();
+  }
+  if (session->panel_workspace_owner.get() == owner &&
+      session->panel_workspace_key == key) {
+    return false;
+  }
+  session->panel_workspace_owner = owner ? owner->GetWeakPtr() : nullptr;
+  session->panel_workspace_key = key;
+  return true;
+}
+
+BrowserWindowInterface* PanelWorkspaceOwner(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  return session && session->IsPanel() ? session->panel_workspace_owner.get()
+                                       : nullptr;
+}
+
+bool PanelRequiresWorkspace(content::RenderFrameHost& source) {
+  const auto* session = AdmittedSession(source);
+  return session && session->IsPanel() &&
+         session->panel_workspace_key.has_value();
+}
+#endif
 
 namespace {
 

@@ -9,6 +9,7 @@
 
 #include "third_party/blink/public/mojom/input/input_handler.mojom-forward.h"
 #include "third_party/blink/public/platform/web_text_input_info.h"
+#include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_range.h"
 #include "third_party/blink/public/web/web_widget.h"
 #include "ui/base/ime/ime_text_span.h"
@@ -58,6 +59,12 @@ class WebInputMethodController {
                           const std::vector<ui::ImeTextSpan>& ime_text_spans,
                           const WebRange& replacement_range,
                           int relative_caret_position) = 0;
+
+  // The element that unambiguously received the last CommitText, or an empty
+  // WebElement when script moved focus or the editable selection root.
+  virtual WebElement LastUnambiguousCommitRecipient() const {
+    return WebElement();
+  }
 
   // Called to inform the controller to confirm an ongoing composition.
   virtual bool FinishComposingText(

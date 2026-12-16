@@ -135,6 +135,20 @@ class AutomationHost {
       const LaneCommand& command) {
     return {};
   }
+  virtual base::UnguessableToken PrepareTapeInputWitness(
+      const LaneCommand& command) {
+    return {};
+  }
+  virtual void PrepareTapeDocumentWitness(const LaneCommand& command) {}
+  virtual void ConfirmTapeDocumentWitness(const LaneCommand& command) {}
+  virtual void NoteTapeNativeScroll(const LaneCommand& command) {}
+  virtual void PrepareTapeNavigation(const LaneCommand& command,
+                                     const GURL& expected_url) {}
+  virtual void ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) {}
+  virtual void CancelTapeNavigation(const LaneCommand& command) {}
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.
   virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;

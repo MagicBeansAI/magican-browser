@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/check.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -59,7 +60,22 @@ constexpr size_t kRosterLimit = 512;
 
 class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
  public:
-  BrowserWindowInterface* window() const { return window_.get(); }
+  ~HostedViewOwner() override { Retire(); }
+
+  BrowserWindowInterface* window() const {
+    return retired_ ? nullptr : window_.get();
+  }
+
+  base::CallbackListSubscription ObserveRetirement(base::RepeatingClosure cb) {
+    DCHECK(!retired_);
+    return on_retirement_.Add(std::move(cb));
+  }
+
+  void Retire() {
+    if (!std::exchange(retired_, true)) {
+      on_retirement_.Notify();
+    }
+  }
 
  private:
   friend class content::WebContentsUserData<HostedViewOwner>;
@@ -68,6 +84,8 @@ class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
       : WebContentsUserData(*contents), window_(browser.GetWeakPtr()) {}
 
   const base::WeakPtr<BrowserWindowInterface> window_;
+  base::RepeatingClosureList on_retirement_;
+  bool retired_ = false;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -777,8 +795,8 @@ std::optional<credential::InboundHttp> SendPairedProductApproval(
       "/api/magician/v2/settings/paired-product/requests";
   const bool read = request_id.empty() && decision.empty();
   if ((!read && (!base::Uuid::ParseLowercase(request_id).is_valid() ||
-                 (decision != "approve" && decision != "deny" &&
-                  decision != "revoke"))) ||
+                 (decision != "approve" && decision != "approve_chat_write" &&
+                  decision != "deny" && decision != "revoke"))) ||
       !current()) {
     return std::nullopt;
   }
@@ -915,7 +933,8 @@ WorkspaceWindowSession::RequestTapeBranch(uint64_t route_revision,
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
     std::string_view method,
     std::string_view path,
-    std::string body) const {
+    std::string body,
+    const CustodyLiveness* source) const {
   const GURL target = roster_.engine.Resolve(path);
   if (!current() || !IsWorkspaceRosterCurrent(roster_) || path.size() > 4096 ||
       body.size() > credential::kMaxRequestFrameBytes ||
@@ -930,9 +949,97 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
        method != "PATCH" && method != "DELETE")) {
     return std::nullopt;
   }
+  if (source && !source->data.load()) {
+    return std::nullopt;
+  }
   auto reply = Send(session_, method, target, std::move(body));
-  return current() && IsWorkspaceRosterCurrent(roster_) ? std::move(reply)
-                                                        : std::nullopt;
+  return (!source || source->data.load()) && current() &&
+                 IsWorkspaceRosterCurrent(roster_)
+             ? std::move(reply)
+             : std::nullopt;
+}
+
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestStartupQueue(
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    base::RepeatingCallback<bool()> document_current) const {
+  const auto admit = base::BindRepeating(
+      [](scoped_refptr<const WorkspaceWindowSession> window, bool retiring,
+         const base::RepeatingCallback<bool()>& document) {
+        return (retiring || window->startup_queue_live_.load()) &&
+               window->current() &&
+               IsWorkspaceRosterCurrent(window->roster()) &&
+               (!document || document.Run());
+      },
+      base::WrapRefCounted(this),
+      path == "/api/magician/v2/startup/workspace/retire",
+      std::move(document_current));
+  return SendWorkspaceQueueHttp(
+      session_, Scope{roster_.login_scope.principal, workspace_.id}, method,
+      path, std::move(body), admit);
+}
+
+void WorkspaceWindowSession::RetireStartupQueueTransport() {
+  startup_queue_live_.store(false);
+}
+
+WorkspaceQueueAccess WorkspaceWindowSession::StartupQueueAccess() const {
+  auto window = base::WrapRefCounted(this);
+  return {
+      base::BindRepeating(&WorkspaceWindowSession::RequestStartupQueue, window),
+      base::BindRepeating(
+          [](scoped_refptr<const WorkspaceWindowSession> owner,
+             base::RepeatingCallback<bool()> document)
+              -> WorkspaceQueueTransport {
+            if (!owner->startup_queue_live_.load() || !owner->current() ||
+                !document.Run()) {
+              return {};
+            }
+            auto roster = ReadWorkspaceRosterForRestore(
+                owner->roster_.login_owner, owner->roster_.ticket,
+                owner->roster_.route_revision);
+            if (!roster || roster->engine != owner->roster_.engine ||
+                roster->login_scope != owner->roster_.login_scope ||
+                !owner->startup_queue_live_.load() || !document.Run()) {
+              return {};
+            }
+            const auto row = std::ranges::find(
+                roster->rows, owner->workspace_.id, &WorkspaceRow::id);
+            if (row == roster->rows.end() ||
+                row->sign_in_set != owner->workspace_.sign_in_set ||
+                row->generation != owner->workspace_.generation) {
+              return {};
+            }
+            auto child = MintWorkspaceWindowSession(std::move(*roster),
+                                                    owner->workspace_.id);
+            if (!child || !owner->startup_queue_live_.load() ||
+                !owner->current() || !document.Run()) {
+              return {};
+            }
+            return base::BindRepeating(
+                [](scoped_refptr<const WorkspaceWindowSession> owner,
+                   scoped_refptr<WorkspaceWindowSession> child,
+                   std::string_view method, std::string_view path,
+                   std::string body, base::RepeatingCallback<bool()> source) {
+                  auto admit = base::BindRepeating(
+                      [](scoped_refptr<const WorkspaceWindowSession> owner,
+                         bool retiring,
+                         const base::RepeatingCallback<bool()>& source) {
+                        return (retiring ||
+                                owner->startup_queue_live_.load()) &&
+                               (!source || source.Run());
+                      },
+                      owner,
+                      path == "/api/magician/v2/startup/workspace/retire",
+                      std::move(source));
+                  return child->RequestStartupQueue(
+                      method, path, std::move(body), std::move(admit));
+                },
+                std::move(owner), std::move(child));
+          },
+          std::move(window))};
 }
 
 namespace {
@@ -1905,7 +2012,11 @@ base::UnguessableToken RegisterWorkspaceWindowSession(
 }
 
 void ForgetWorkspaceWindowSession(const base::UnguessableToken& key) {
-  WindowSessions().erase(key);
+  auto found = WindowSessions().find(key);
+  if (found != WindowSessions().end()) {
+    found->second.credential->RetireStartupQueueTransport();
+    WindowSessions().erase(found);
+  }
   GetStartupSession().ForgetWorkspaceQueue(key);
 }
 
@@ -1939,11 +2050,28 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
 
 void RegisterWorkspaceHostedView(content::WebContents& contents,
                                  BrowserWindowInterface& browser) {
+  if (const auto* owner = HostedViewOwner::FromWebContents(&contents)) {
+    if (owner->window() == &browser) {
+      return;
+    }
+    UnregisterWorkspaceHostedView(contents);
+  }
   HostedViewOwner::CreateForWebContents(&contents, browser);
 }
 
 void UnregisterWorkspaceHostedView(content::WebContents& contents) {
-  contents.RemoveUserData(HostedViewOwner::UserDataKey());
+  if (auto* owner = HostedViewOwner::FromWebContents(&contents)) {
+    owner->Retire();
+    contents.RemoveUserData(HostedViewOwner::UserDataKey());
+  }
+}
+
+base::CallbackListSubscription ObserveWorkspaceHostedViewRetirement(
+    content::WebContents& contents,
+    base::RepeatingClosure on_retired) {
+  auto* owner = HostedViewOwner::FromWebContents(&contents);
+  return owner ? owner->ObserveRetirement(std::move(on_retired))
+               : base::CallbackListSubscription();
 }
 
 BrowserWindowInterface* WorkspaceHostedViewOwner(

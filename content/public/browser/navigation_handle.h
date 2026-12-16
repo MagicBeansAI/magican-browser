@@ -155,6 +155,12 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
   // Get a unique ID for this navigation.
   virtual int64_t GetNavigationId() const = 0;
 
+  // The DevTools loader token returned for this navigation (empty when the
+  // handle does not carry one).
+  virtual base::UnguessableToken GetDevToolsNavigationToken() const {
+    return {};
+  }
+
   // Get the page UKM ID that will be in use once this navigation fully commits
   // (typically the eventual value of
   // GetRenderFrameHost()->GetPageUkmSourceId()).

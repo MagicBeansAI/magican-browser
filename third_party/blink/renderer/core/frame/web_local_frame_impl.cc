@@ -1048,6 +1048,37 @@ void WebLocalFrameImpl::NotifyPointerRelease(
   pointer_release_observer_.Run(token, WebElement(&target));
 }
 
+void WebLocalFrameImpl::SetInputWitnessObserver(
+    InputWitnessObserver observer) {
+  input_witness_observer_ = std::move(observer);
+}
+
+void WebLocalFrameImpl::NotifyInputWitness(
+    const base::UnguessableToken& token,
+    Element& target,
+    TapeInputWitnessType type) {
+  if (!input_witness_observer_ || !target.isConnected())
+    return;
+  const Document& document = target.GetDocument();
+  if (&document != GetDocument() || !document.IsActive() ||
+      document.InDesignMode() ||
+      document.Lifecycle().GetState() < DocumentLifecycle::kLayoutClean ||
+      document.NeedsLayoutTreeUpdate() || !document.View() ||
+      document.View()->NeedsLayout()) {
+    return;
+  }
+  int depth = 0;
+  for (const Element* element = &target; element;
+       element = FlatTreeTraversal::ParentElement(*element)) {
+    const ComputedStyle* style = element->GetComputedStyle();
+    if (++depth > 128 || !style ||
+        style->UsedUserModify() != EUserModify::kReadOnly) {
+      return;
+    }
+  }
+  input_witness_observer_.Run(token, WebElement(&target), type);
+}
+
 WebDocument WebLocalFrameImpl::GetDocument() const {
   if (!GetFrame() || !GetFrame()->GetDocument())
     return WebDocument();

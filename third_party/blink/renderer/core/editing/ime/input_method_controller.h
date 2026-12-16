@@ -93,6 +93,15 @@ class CORE_EXPORT InputMethodController final
                   const Vector<ImeTextSpan>& ime_text_spans,
                   int relative_caret_position);
 
+  // The focused element that received the last CommitText, or null when
+  // script callbacks moved focus or the editable selection root during it.
+  Element* LastUnambiguousCommitRecipient() const {
+    return last_unambiguous_commit_recipient_.Get();
+  }
+  void ClearLastCommitRecipient() {
+    last_unambiguous_commit_recipient_ = nullptr;
+  }
+
   // Replaces the text in the specified range and keep the current selection.
   bool ReplaceTextAndKeepSelection(const String& text,
                                    const Vector<ImeTextSpan>& ime_text_spans,
@@ -191,6 +200,8 @@ class CORE_EXPORT InputMethodController final
   CachedTextInputInfo cached_text_input_info_;
   Member<Range> composition_range_;
   Member<EditContext> active_edit_context_;
+  Member<Element> last_unambiguous_commit_recipient_;
+  bool commit_recipient_ambiguous_ = false;
   bool has_composition_ = false;
   ui::mojom::VirtualKeyboardVisibilityRequest last_vk_visibility_request_ =
       ui::mojom::VirtualKeyboardVisibilityRequest::NONE;

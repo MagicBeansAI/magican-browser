@@ -11,6 +11,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "cc/input/browser_controls_offset_tag_modifications.h"
 #include "mojo/public/cpp/bindings/receiver.h"
@@ -265,6 +266,7 @@ class MockWidgetInputHandler : public blink::mojom::WidgetInputHandler {
                      const gfx::Range& range,
                      int32_t relative_cursor_position,
                      const blink::DOMNodeIdType& target_dom_node_id,
+                     std::optional<base::UnguessableToken> tape_witness,
                      ImeCommitTextCallback callback) override;
   void PasteIntoNode(const std::u16string& text,
                      const blink::DOMNodeIdType& target_dom_node_id) override;

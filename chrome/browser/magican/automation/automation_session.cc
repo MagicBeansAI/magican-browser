@@ -1489,17 +1489,28 @@ void AutomationSession::HandleSessionMessage(int id,
   if (!json) {
     return;
   }
-  if (method == "Input.dispatchMouseEvent" &&
-      session_id == attachment->main_session_id) {
+  if (session_id == attachment->main_session_id) {
     const auto observed =
         attachment->observed_commands.find({session_id, wire_id});
-    if (observed != attachment->observed_commands.end() &&
-        observed->second.work_action == "pointer_release") {
-      const auto token = host_->PrepareTapePointerRelease(observed->second);
-      if (!token.is_empty()) {
-        attachment->channel->SendWithPointerReleaseWitness(std::move(*json),
-                                                           wire_id, token);
-        return;
+    if (observed != attachment->observed_commands.end()) {
+      if (method == "Input.dispatchMouseEvent" &&
+          observed->second.work_action == "pointer_release") {
+        const auto token = host_->PrepareTapePointerRelease(observed->second);
+        if (!token.is_empty()) {
+          attachment->channel->SendWithPointerReleaseWitness(std::move(*json),
+                                                             wire_id, token);
+          return;
+        }
+      } else if (method == "Input.insertText" ||
+                 method == "Input.dispatchKeyEvent" ||
+                 method == "Input.dispatchTouchEvent" ||
+                 method == "Input.dispatchMouseEvent") {
+        const auto token = host_->PrepareTapeInputWitness(observed->second);
+        if (!token.is_empty()) {
+          attachment->channel->SendWithTapeInputWitness(std::move(*json),
+                                                        wire_id, token);
+          return;
+        }
       }
     }
   }
@@ -2919,6 +2930,9 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
     return;
   }
   auto tape_action = BeginNativeTapeAction(prepared.tab, "scroll");
+  if (tape_action) {
+    host_->NoteTapeNativeScroll(*tape_action);
+  }
   const uint64_t generation = ++native_scroll_generation_;
   native_scroll_timeout_.Start(
       FROM_HERE, base::Seconds(2),
@@ -4127,6 +4141,14 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   if (!command.work_receipt_epoch.empty() && !command.child_session) {
     registry.BeginTapeWorkAction(command, attachment.target.target_id);
   }
+  if (!command.work_receipt_epoch.empty() && !command.child_session) {
+    if (work_action == "navigate") {
+      const auto* url = params.FindString("url");
+      host_->PrepareTapeNavigation(command, url ? GURL(*url) : GURL());
+    } else if (work_action == "capture") {
+      host_->PrepareTapeDocumentWitness(command);
+    }
+  }
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
   if (observe) {
@@ -4176,12 +4198,28 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
       trace_error = "exception";
     }
   }
-  if (!command.work_receipt_epoch.empty() && !error) {
+  if (!command.work_receipt_epoch.empty()) {
     const base::DictValue* result = reply.FindDict("result");
     const std::string* navigation_error =
         result ? result->FindString("errorText") : nullptr;
-    if (result && (!navigation_error || navigation_error->empty())) {
+    if (!error && result &&
+        (!navigation_error || navigation_error->empty())) {
+      if (command.work_action == "capture") {
+        host_->ConfirmTapeDocumentWitness(command);
+      } else if (command.work_action == "navigate" &&
+                 command.method == "Page.navigate") {
+        std::optional<base::UnguessableToken> loader_id;
+        if (const auto* loader = result->FindString("loaderId")) {
+          loader_id = base::UnguessableToken::DeserializeFromString(*loader);
+        }
+        host_->ConfirmTapeNavigation(command, loader_id, true);
+      } else if (command.work_action == "navigate") {
+        // Reload/history replies do not identify the committed loader.
+        host_->CancelTapeNavigation(command);
+      }
       host_->registry().SendWorkActionReceipt(command);
+    } else {
+      host_->CancelTapeNavigation(command);
     }
   }
 

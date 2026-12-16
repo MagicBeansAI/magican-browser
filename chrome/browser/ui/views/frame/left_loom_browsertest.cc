@@ -1124,7 +1124,7 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteHomeDoesNotExpandTheLoom) {
       [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
 }
 
-IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteLeavesAnOpenLoomOpen) {
+IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteFoldsOnEntryAndHonorsManualExpansion) {
   gfx::ScopedAnimationDurationScaleMode disable(
       gfx::ScopedAnimationDurationScaleMode::ZERO_DURATION);
   content::URLDataSource::Add(browser()->GetProfile(),
@@ -1146,14 +1146,21 @@ IN_PROC_BROWSER_TEST_F(LeftLoomBrowserTest, LiteLeavesAnOpenLoomOpen) {
   ASSERT_TRUE(base::test::RunUntil(
       [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
 
-  // A saved folded dock must not fold the Loom when the switch moves to Lite.
+  // A saved open dock must not undo the automatic fold on entry.
   auto* init = BrowserInitState::From(browser());
   ASSERT_TRUE(init);
-  init->SetLeftLoomDock("tabs");
+  init->SetLeftLoomDock("loom");
   ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/lite');"));
   ASSERT_TRUE(base::test::RunUntil([&] {
-    return view->IsLeftLoomRailReserved() && rail->holder()->GetVisible();
+    return view->IsLeftLoomRailReserved() && rail->holder()->GetVisible() &&
+           rail->width() == LeftLoomCoordinator::kFoldedWidth;
   }));
+  EXPECT_EQ("loom", init->left_loom_dock());
+
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#expand/still');"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return rail->width() >= LeftLoomCoordinator::kMinOpenWidth; }));
+  ASSERT_TRUE(content::ExecJs(loom, "location.replace('#ready/still/lite');"));
   EXPECT_GE(rail->width(), LeftLoomCoordinator::kMinOpenWidth);
 }
 

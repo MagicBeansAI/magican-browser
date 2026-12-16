@@ -226,6 +226,9 @@ std::optional<SettingsSurface> GetDocumentSurface(
   if (IsLoomHandoffPage(frame)) {
     return SettingsSurface::kLoomHandoff;
   }
+  if (IsHostedWorkspaceProductFrame(frame)) {
+    return SettingsSurface::kHostedWorkspaceProduct;
+  }
   if (IsPackagedWorkspaceIdentityFrame(frame) ||
       (IsActiveRegularPrimaryFrame(frame) && frame.GetWebUI() &&
        chrome::IsPackagedMagicanUiUrl(url) &&
@@ -304,6 +307,11 @@ class SettingsNavigationObserver final
     const auto surface = frame ? GetDocumentSurface(*frame) : std::nullopt;
     if (surface && *surface != SettingsSurface::kThisMac &&
         !AdmittedSettingsDocument::GetForCurrentDocument(frame)) {
+#if BUILDFLAG(IS_MAC)
+      if (*surface == SettingsSurface::kHostedWorkspaceProduct) {
+        AdmitHostedWorkspaceProductDocument(*frame);
+      }
+#endif
       AdmittedSettingsDocument::CreateForCurrentDocument(frame, *surface);
     }
   }
@@ -450,6 +458,7 @@ class ServerSettingsDocument final
         surface == SettingsSurface::kWelcomeResume ||
         surface == SettingsSurface::kLoomHandoff ||
         surface == SettingsSurface::kWorkspaceIdentityOnly ||
+        surface == SettingsSurface::kHostedWorkspaceProduct ||
         surface == SettingsSurface::kVoiceSettings ||
         surface == SettingsSurface::kVibeDevTerminal) {
       FinishProbe(std::move(reply), true);
@@ -475,15 +484,18 @@ class ServerSettingsDocument final
         surface == SettingsSurface::kVoiceSettings;
     const bool panel_search =
         surface == SettingsSurface::kPanelSearchConversation;
+    const bool hosted_workspace_product =
+        surface == SettingsSurface::kHostedWorkspaceProduct;
 #else
     const bool wake_inventory = false;
     const bool workspace_identity_only = false;
     const bool panel_search = false;
+    const bool hosted_workspace_product = false;
 #endif
     settings_admitted_ |= settings;
     wake_inventory_admitted_ |= wake_inventory;
     std::move(reply).Run(settings, wake_inventory, workspace_identity_only,
-                         panel_search);
+                         panel_search, hosted_workspace_product);
   }
 
 #if BUILDFLAG(IS_MAC)
@@ -631,6 +643,8 @@ class ServerSettingsDocument final
         command != "workspacePairedProductStatus" &&
         command != "workspacePairedProductRead" &&
         command != "workspacePairedProductCreateChat" &&
+        command != "workspacePairedProductPickAttachment" &&
+        command != "workspacePairedProductSend" &&
         command != "workspacePairedProductEvents") {
       std::move(reply).Run(kUnavailable);
       return;
@@ -695,6 +709,11 @@ class ServerSettingsDocument final
       }
       return;
     }
+    if (source == SettingsSurface::kHostedWorkspaceProduct) {
+      RunHostedWorkspaceProductCommand(render_frame_host(), command, *args,
+                                       std::move(finish));
+      return;
+    }
     if (command == "beginTapeSheet" || command == "presentTapeSheet" ||
         command == "waitForTapeSheetClose" || command == "endTapeSheet") {
       RunTapeSheetCommand(command, *args, std::move(finish));
@@ -726,6 +745,8 @@ class ServerSettingsDocument final
         command == "workspacePairedProductStatus" ||
         command == "workspacePairedProductRead" ||
         command == "workspacePairedProductCreateChat" ||
+        command == "workspacePairedProductPickAttachment" ||
+        command == "workspacePairedProductSend" ||
         command == "workspacePairedProductEvents") {
       RunPairedProductWindowCommand(render_frame_host(), command, *args,
                                     std::move(finish));

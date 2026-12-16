@@ -13,6 +13,7 @@
 #include "base/memory/ptr_util.h"
 #include "base/memory/safety_checks.h"
 #include "base/no_destructor.h"
+#include "base/unguessable_token.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "base/tracing/protos/chrome_track_event.pbzero.h"
@@ -73,6 +74,7 @@ class UnboundWidgetInputHandler : public blink::mojom::WidgetInputHandler {
                      const gfx::Range& range,
                      int32_t relative_cursor_position,
                      const blink::DOMNodeIdType& target_dom_node_id,
+                     std::optional<base::UnguessableToken> tape_witness,
                      ImeCommitTextCallback callback) override {
     DLOG(WARNING) << "Input request on unbound interface";
   }

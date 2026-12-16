@@ -727,6 +727,10 @@ class CONTENT_EXPORT NavigationRequest
     return devtools_navigation_token_;
   }
 
+  base::UnguessableToken GetDevToolsNavigationToken() const override {
+    return devtools_navigation_token_;
+  }
+
   blink::mojom::ConfidenceLevel navigation_confidence() const {
     return confidence_level_;
   }

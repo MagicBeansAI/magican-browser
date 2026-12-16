@@ -1995,7 +1995,7 @@ TEST_F(RenderViewImplTest, ImeComposition) {
         GetWidgetInputHandler()->ImeCommitText(
             base::WideToUTF16(ime_message.ime_string),
             std::vector<ui::ImeTextSpan>(), gfx::Range::InvalidRange(), 0,
-            /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+            /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
         break;
 
       case IME_FINISHCOMPOSINGTEXT:
@@ -2276,7 +2276,7 @@ TEST_F(RenderViewImplTest, GetCompositionCharacterBoundsTest) {
     EXPECT_LT(0, r.width());
   widget_input_handler->ImeCommitText(
       empty_string, std::vector<ui::ImeTextSpan>(), gfx::Range::InvalidRange(),
-      0, /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+      0, /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
 
   // Non surrogate pair unicode character.
   const std::u16string unicode_composition = u"あいうえお";
@@ -2290,7 +2290,7 @@ TEST_F(RenderViewImplTest, GetCompositionCharacterBoundsTest) {
     EXPECT_LT(0, r.width());
   widget_input_handler->ImeCommitText(
       empty_string, empty_ime_text_span, gfx::Range::InvalidRange(), 0,
-      /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+      /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
 
   // Surrogate pair character.
   const std::u16string surrogate_pair_char = u"𠮟";
@@ -2304,7 +2304,7 @@ TEST_F(RenderViewImplTest, GetCompositionCharacterBoundsTest) {
   EXPECT_EQ(0, bounds[1].width());
   widget_input_handler->ImeCommitText(
       empty_string, empty_ime_text_span, gfx::Range::InvalidRange(), 0,
-      /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+      /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
 
   // Mixed string.
   const std::u16string surrogate_pair_mixed_composition =
@@ -2329,7 +2329,7 @@ TEST_F(RenderViewImplTest, GetCompositionCharacterBoundsTest) {
   }
   widget_input_handler->ImeCommitText(
       empty_string, empty_ime_text_span, gfx::Range::InvalidRange(), 0,
-      /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+      /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
 }
 #endif
 

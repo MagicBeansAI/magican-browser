@@ -4470,6 +4470,16 @@ void NoteAssistMenuOpen(bool open);
   }
   if (_spec->kind == Kind::kAssist &&
       [command isEqualToString:@"insert_contextual_text"]) {
+    // The field may still match even though a different Assist panel opened
+    // while the previous document was dispatching its insert.
+    NSString* requested =
+        base::apple::ObjCCast<NSString>(args[@"presentationId"]);
+    if ((_assistPresentation.length || requested.length) &&
+        ![_assistPresentation isEqualToString:requested]) {
+      reply(@{@"ok" : @NO, @"reason" : @"This Assist presentation ended."},
+            nil);
+      return;
+    }
     NSString* text = base::apple::ObjCCast<NSString>(args[@"text"]);
     [self insertContextualText:text reply:reply];
     return;

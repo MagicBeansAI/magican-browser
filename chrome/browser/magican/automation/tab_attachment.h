@@ -47,6 +47,9 @@ class TabAttachment : public TabChannel,
   void SendWithPointerReleaseWitness(std::string message,
                                      int wire_id,
                                      base::UnguessableToken token) override;
+  void SendWithTapeInputWitness(std::string message,
+                                int wire_id,
+                                base::UnguessableToken token) override;
 
   // content::DevToolsAgentHostClient:
   void DispatchProtocolMessage(content::DevToolsAgentHost* agent_host,
@@ -57,6 +60,7 @@ class TabAttachment : public TabChannel,
       content::RenderFrameHost* render_frame_host) override;
   bool IsTrusted() override;
   base::UnguessableToken TakePointerReleaseWitnessToken(int call_id) override;
+  base::UnguessableToken TakeTapeInputWitnessToken(int call_id) override;
   bool MayReadLocalFiles() override;
   bool MayWriteLocalFiles() override;
   std::optional<url::Origin> GetNavigationInitiatorOrigin() override;
@@ -73,6 +77,7 @@ class TabAttachment : public TabChannel,
   bool detaching_ = false;
   std::optional<std::pair<int, base::UnguessableToken>>
       pointer_release_witness_;
+  std::optional<std::pair<int, base::UnguessableToken>> tape_input_witness_;
   base::OnceClosure on_destroyed_;
 };
 

@@ -79,6 +79,7 @@ void MockWidgetInputHandler::ImeCommitText(
     const gfx::Range& range,
     int32_t relative_cursor_position,
     const blink::DOMNodeIdType& target_dom_node_id,
+    std::optional<base::UnguessableToken> tape_witness,
     ImeCommitTextCallback callback) {
   dispatched_messages_.emplace_back(std::make_unique<DispatchedIMEMessage>(
       "CommitText", text, ime_text_spans, range, relative_cursor_position,

@@ -4,13 +4,12 @@
 
 #include "chrome/browser/magican/startup/startup_session.h"
 
-#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
-
 #include <array>
 #include <string>
 #include <vector>
 
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ptr.h"
@@ -19,6 +18,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/startup/startup_exchange.h"
+#include "chrome/browser/magican/startup/workspace_sign_in_path.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "crypto/hash.h"
 #include "testing/gtest/include/gtest/gtest.h"
@@ -2008,6 +2008,419 @@ TEST_F(FeedFirstSessionTest, FloorDevCanWaitForAnExactScopedFeed) {
   EXPECT_EQ(retained[1].stage, "needs-source");
   EXPECT_TRUE(session_->ChangeScope(kProfile, Scope{"ada", "other"}));
   EXPECT_TRUE(SeenRows(session_.get(), feed).empty());
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceGenericClaimsStayWithTheChildAndSource) {
+  auto feed = Doc("/feed/");
+  feed.off_the_record = true;
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "Compare the notes", {}, feed.workspace_scope));
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "Write a summary", {}, feed.workspace_scope));
+  auto sibling = feed;
+  sibling.workspace_window_key = base::UnguessableToken::Create();
+  EXPECT_FALSE(session_->BeginNextWorkspaceQueueClaim(sibling).workspace_claim);
+
+  const auto rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_EQ(session_
+                ->BeginWorkspaceQueueClaim(feed, rows[1].id, "queued", {},
+                                           "ada", "work", feed.navigation_id)
+                .send,
+            QueueClaimSend::kNone);
+  auto first = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_EQ(first.send, QueueClaimSend::kWorkspace);
+  ASSERT_TRUE(first.workspace_claim);
+  EXPECT_TRUE(first.page_json.empty());
+  EXPECT_TRUE(first.workspace_claim->source.ends_with("/feed"));
+  const auto note = base::JSONReader::ReadDict(
+      first.workspace_claim->document_json, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(note);
+  EXPECT_EQ(*note->FindString("requestId"), rows[0].id);
+  EXPECT_EQ(*note->FindString("navigationId"),
+            base::NumberToString(feed.navigation_id));
+  EXPECT_EQ(*note->FindString("approvalProof"), first.workspace_claim->lease);
+  EXPECT_FALSE(note->contains("processNonce"));
+  EXPECT_FALSE(note->contains("profileNonce"));
+
+  session_->FinishWorkspaceStartupRequest(*feed.workspace_window_key,
+                                          first.workspace_claim->lease,
+                                          "accepted", "renderer-receipt");
+  ASSERT_EQ(SeenRows(session_.get(), feed)[0].stage, "sending");
+  session_->FinishWorkspaceQueueClaim(*feed.workspace_window_key,
+                                      first.workspace_claim->lease, {});
+  auto checking = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_TRUE(checking.workspace_claim);
+  EXPECT_TRUE(checking.workspace_claim->checking);
+  EXPECT_TRUE(checking.workspace_claim->intent.empty());
+  session_->FinishWorkspaceQueueClaim(*feed.workspace_window_key,
+                                      checking.workspace_claim->lease,
+                                      {.stage = "queued"});
+  auto retry = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_TRUE(retry.workspace_claim);
+  EXPECT_EQ(retry.workspace_claim->request_id,
+            first.workspace_claim->request_id);
+  EXPECT_EQ(retry.workspace_claim->lease, first.workspace_claim->lease);
+  EXPECT_EQ(retry.workspace_claim->document_json,
+            first.workspace_claim->document_json);
+}
+
+TEST_F(FeedFirstSessionTest, PendingWorkspaceCancelCannotBeClaimed) {
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(feed, false, "teach",
+                                              "Remember the billing details",
+                                              {}, feed.workspace_scope));
+  const auto rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(rows.size(), 1u);
+  auto cancel = session_->BeginWorkspaceQueueCancel(feed, rows[0].id);
+  ASSERT_TRUE(cancel);
+  EXPECT_FALSE(cancel->transport);
+  EXPECT_FALSE(session_->BeginNextWorkspaceQueueClaim(feed).workspace_claim);
+  EXPECT_TRUE(session_->BeginWorkspaceQueueCancel(feed, rows[0].id));
+  session_->FinishWorkspaceQueueCancel(*feed.workspace_window_key, rows[0].id);
+  EXPECT_EQ(SeenRows(session_.get(), feed)[0].stage, "canceled");
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceAcceptIsNotSentAfterDocumentRetires) {
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "drop", "Compare the notes", {}, feed.workspace_scope));
+  auto decision = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_TRUE(decision.workspace_claim);
+  bool live = true;
+  std::vector<std::string> posted;
+  auto transport = base::BindRepeating(
+      [](bool* live, std::vector<std::string>* posted, std::string_view method,
+         std::string_view path, std::string body,
+         base::RepeatingCallback<bool()> admit)
+          -> std::optional<credential::InboundHttp> {
+        if (!admit.Run()) {
+          return std::nullopt;
+        }
+        if (method == "GET") {
+          return credential::InboundHttp{
+              .status = 200,
+              .headers = {},
+              .body = R"({"bootId":"boot","protocol":{"min":1,"max":1}})"};
+        }
+        posted->emplace_back(path);
+        EXPECT_FALSE(body.empty());
+        *live = false;
+        return credential::InboundHttp{
+            .status = 200, .headers = {}, .body = R"({"noted":true})"};
+      },
+      &live, &posted);
+  auto current =
+      base::BindRepeating([](const bool* flag) { return *flag; }, &live);
+  decision.workspace_claim->child->Store(
+      WorkspaceQueueChild{"boot", std::move(transport)});
+  EXPECT_EQ(RunWorkspaceQueueClaim({}, std::move(current),
+                                   std::move(*decision.workspace_claim))
+                .stage,
+            "checking");
+  ASSERT_EQ(posted.size(), 1u);
+  EXPECT_TRUE(posted.front().ends_with("/document"));
+}
+
+TEST_F(FeedFirstSessionTest,
+       CancelingAnUnissuedConnectNoteFreesTheNextAttempt) {
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "connect", "fd3-start:telegram", {}, feed.workspace_scope));
+  const auto rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(rows.size(), 1u);
+  auto first = session_->BeginWorkspaceQueueClaim(
+      feed, rows[0].id, "queued", {}, "ada", "work", feed.navigation_id);
+  ASSERT_TRUE(first.workspace_claim);
+  auto obsolete_child = base::BindRepeating(
+      [](std::string_view, std::string_view, std::string,
+         base::RepeatingCallback<bool()>)
+          -> std::optional<credential::InboundHttp> { return std::nullopt; });
+  first.workspace_claim->child->Store(
+      WorkspaceQueueChild{"old-boot", obsolete_child});
+  EXPECT_TRUE(session_
+                  ->FinishWorkspaceQueueClaim(*feed.workspace_window_key,
+                                              first.workspace_claim->lease,
+                                              {.stage = "queued"})
+                  .empty());
+  const auto cancel = session_->BeginWorkspaceQueueCancel(feed, rows[0].id);
+  ASSERT_TRUE(cancel);
+  EXPECT_TRUE(cancel->note_only_connect);
+  EXPECT_TRUE(cancel->transport == obsolete_child);
+  session_->FinishWorkspaceQueueCancel(*feed.workspace_window_key, rows[0].id);
+
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "connect", "fd3-start:telegram", {}, feed.workspace_scope));
+  const auto next_rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(next_rows.size(), 2u);
+  EXPECT_EQ(next_rows[0].stage, "canceled");
+  auto next = session_->BeginWorkspaceQueueClaim(
+      feed, next_rows[1].id, "queued", {}, "ada", "work", feed.navigation_id);
+  ASSERT_TRUE(next.workspace_claim);
+  EXPECT_NE(next.workspace_claim->request_id,
+            first.workspace_claim->request_id);
+  EXPECT_FALSE(next.workspace_claim->child->Read());
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceReceiptMustMatchTheRequestedScope) {
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(feed, false, "teach",
+                                              "Remember the preference", {},
+                                              feed.workspace_scope));
+  auto decision = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_TRUE(decision.workspace_claim);
+  session_->FinishWorkspaceQueueClaim(*feed.workspace_window_key,
+                                      decision.workspace_claim->lease, {});
+  auto check = session_->BeginNextWorkspaceQueueClaim(feed);
+  ASSERT_TRUE(check.workspace_claim && check.workspace_claim->checking);
+  auto transport = base::BindRepeating(
+      [](const std::string& id, std::string_view method, std::string_view path,
+         std::string body, base::RepeatingCallback<bool()> admit)
+          -> std::optional<credential::InboundHttp> {
+        EXPECT_EQ(method, "GET");
+        EXPECT_TRUE(body.empty());
+        EXPECT_TRUE(admit.Run());
+        if (path.ends_with("/startup")) {
+          return credential::InboundHttp{
+              .status = 200,
+              .headers = {},
+              .body = R"({"bootId":"boot","protocol":{"min":1,"max":1}})"};
+        }
+        EXPECT_NE(path.find("/receipt?"), std::string_view::npos);
+        return credential::InboundHttp{
+            .status = 200,
+            .headers = {},
+            .body = *base::WriteJson(
+                base::DictValue()
+                    .Set("bootId", "boot")
+                    .Set("protocol", 1)
+                    .Set("requestId", id)
+                    .Set("kind", "teach")
+                    .Set("state", "accepted")
+                    .Set("receiptId", "sibling-receipt")
+                    .Set("scope", base::DictValue()
+                                      .Set("principal", "ada")
+                                      .Set("workspace", "sibling")))};
+      },
+      check.workspace_claim->request_id);
+  check.workspace_claim->child->Store(
+      WorkspaceQueueChild{"boot", std::move(transport)});
+  EXPECT_EQ(RunWorkspaceQueueClaim({}, base::BindRepeating([] { return true; }),
+                                   std::move(*check.workspace_claim))
+                .stage,
+            "checking");
+}
+
+TEST_F(FeedFirstSessionTest, WorkspaceRestartKeepsTheOriginalReceiptChild) {
+  struct Engine {
+    int boot = 1;
+    int mints = 0;
+    std::string committed;
+    std::vector<int> notes;
+    std::vector<int> receipts;
+  } engine;
+  const auto transport =
+      base::BindRepeating([](Engine* engine, int child, std::string_view method,
+                             std::string_view path, std::string payload,
+                             base::RepeatingCallback<bool()> admit)
+                              -> std::optional<credential::InboundHttp> {
+        EXPECT_TRUE(admit.Run());
+        const std::string boot = base::NumberToString(engine->boot);
+        const auto response = [](int status, base::DictValue body) {
+          return credential::InboundHttp{.status = status,
+                                         .headers = {},
+                                         .body = base::WriteJson(body).value()};
+        };
+        if (path.ends_with("/startup")) {
+          return response(
+              200, base::DictValue()
+                       .Set("bootId", boot)
+                       .Set("protocol",
+                            base::DictValue().Set("min", 1).Set("max", 1)));
+        }
+        if (path.ends_with("/document")) {
+          EXPECT_EQ(child, engine->boot);
+          engine->notes.push_back(child);
+          return response(200, base::DictValue().Set("noted", true));
+        }
+        if (path.ends_with("/accept")) {
+          EXPECT_EQ(child, engine->boot);
+          auto body = base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+          EXPECT_TRUE(body);
+          engine->committed = body->FindString("requestId")->c_str();
+          return std::nullopt;
+        }
+        EXPECT_EQ(method, "GET");
+        EXPECT_NE(path.find("/receipt?"), std::string_view::npos);
+        EXPECT_NE(path.find("boot_id=" + boot), std::string_view::npos);
+        engine->receipts.push_back(child);
+        if (child != 1) {
+          return response(404, base::DictValue().Set("error", "not_found"));
+        }
+        return response(200, base::DictValue()
+                                 .Set("bootId", boot)
+                                 .Set("protocol", 1)
+                                 .Set("requestId", engine->committed)
+                                 .Set("kind", "do")
+                                 .Set("state", "accepted")
+                                 .Set("receiptId", "first-receipt")
+                                 .Set("scope", base::DictValue()
+                                                   .Set("principal", "ada")
+                                                   .Set("workspace", "work")));
+      });
+  const auto bind_child = [&](int child) {
+    return base::BindRepeating(transport, &engine, child);
+  };
+  WorkspaceQueueAccess access{bind_child(0),
+                              base::BindRepeating(
+                                  [](Engine* engine, decltype(transport) send,
+                                     base::RepeatingCallback<bool()> admit) {
+                                    EXPECT_TRUE(admit.Run());
+                                    ++engine->mints;
+                                    return base::BindRepeating(send, engine,
+                                                               engine->boot);
+                                  },
+                                  &engine, transport)};
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "do", "First request", {}, feed.workspace_scope));
+  const auto drain = [&] {
+    auto decision = session_->BeginNextWorkspaceQueueClaim(feed);
+    EXPECT_TRUE(decision.workspace_claim);
+    const auto lease = decision.workspace_claim->lease;
+    auto result =
+        RunWorkspaceQueueClaim(access, base::BindRepeating([] { return true; }),
+                               std::move(*decision.workspace_claim));
+    session_->FinishWorkspaceQueueClaim(*feed.workspace_window_key, lease,
+                                        result);
+    return result;
+  };
+  EXPECT_EQ(drain().stage, "checking");
+  const auto original_request = engine.committed;
+  engine.boot = 2;
+  ASSERT_TRUE(session_->EnqueueStartupRequest(feed, false, "do",
+                                              "New request after restart", {},
+                                              feed.workspace_scope));
+  EXPECT_EQ(drain().receipt_id, "first-receipt");
+  EXPECT_EQ(drain().stage, "checking");
+  EXPECT_NE(engine.committed, original_request);
+  EXPECT_EQ(engine.notes, (std::vector<int>{1, 2}));
+  EXPECT_EQ(engine.receipts, (std::vector<int>{1}));
+  EXPECT_EQ(engine.mints, 2);
+}
+
+TEST_F(FeedFirstSessionTest,
+       WorkspaceConnectRetriesOnlyAnUnissuedNoteAfterRestart) {
+  struct Engine {
+    int boot = 1;
+    int minted = 0;
+    std::vector<int> noted;
+  } engine;
+  auto transport =
+      base::BindRepeating([](Engine* engine, int child, std::string_view method,
+                             std::string_view path, std::string payload,
+                             base::RepeatingCallback<bool()> admit)
+                              -> std::optional<credential::InboundHttp> {
+        EXPECT_TRUE(admit.Run());
+        if (path.ends_with("/startup")) {
+          EXPECT_EQ(method, "GET");
+          auto status = base::WriteJson(
+              base::DictValue()
+                  .Set("bootId", base::NumberToString(engine->boot))
+                  .Set("protocol",
+                       base::DictValue().Set("min", 1).Set("max", 1)));
+          return credential::InboundHttp{
+              .status = 200, .headers = {}, .body = status.value()};
+        }
+        EXPECT_EQ(method, "POST");
+        EXPECT_TRUE(path.ends_with("/document"));
+        EXPECT_EQ(child, engine->boot);
+        const auto note =
+            base::JSONReader::ReadDict(payload, base::JSON_PARSE_RFC);
+        const auto* operation = note ? note->FindString("operation") : nullptr;
+        EXPECT_TRUE(operation && *operation == "connect");
+        engine->noted.push_back(child);
+        if (child == 1) {
+          return std::nullopt;
+        }
+        return credential::InboundHttp{
+            .status = 200, .headers = {}, .body = R"({"noted":true})"};
+      });
+  WorkspaceQueueAccess access{base::BindRepeating(transport, &engine, 0),
+                              base::BindRepeating(
+                                  [](Engine* engine, decltype(transport) send,
+                                     base::RepeatingCallback<bool()> admit) {
+                                    EXPECT_TRUE(admit.Run());
+                                    ++engine->minted;
+                                    return base::BindRepeating(send, engine,
+                                                               engine->boot);
+                                  },
+                                  &engine, transport)};
+  auto feed = Doc("/feed");
+  feed.workspace_window_key = base::UnguessableToken::Create();
+  feed.workspace_scope = Scope{"ada", "work"};
+  ASSERT_TRUE(session_->EnqueueStartupRequest(
+      feed, false, "connect", "fd3-start:whatsapp", {}, feed.workspace_scope));
+  const auto rows = SeenRows(session_.get(), feed);
+  ASSERT_EQ(rows.size(), 1u);
+  auto claim = [&] {
+    return session_->BeginWorkspaceQueueClaim(
+        feed, rows[0].id, "queued", {}, "ada", "work", feed.navigation_id);
+  };
+
+  auto first = claim();
+  ASSERT_TRUE(first.workspace_claim);
+  const auto first_lease = first.workspace_claim->lease;
+  const auto failed =
+      RunWorkspaceQueueClaim(access, base::BindRepeating([] { return true; }),
+                             std::move(*first.workspace_claim));
+  EXPECT_EQ(failed.stage, "queued");
+  EXPECT_TRUE(session_
+                  ->FinishWorkspaceQueueClaim(*feed.workspace_window_key,
+                                              first_lease, failed)
+                  .empty());
+
+  engine.boot = 2;
+  EXPECT_FALSE(session_->BeginNextWorkspaceQueueClaim(feed).workspace_claim);
+  auto retry = claim();
+  ASSERT_TRUE(retry.workspace_claim);
+  const auto lease = retry.workspace_claim->lease;
+  auto child = retry.workspace_claim->child;
+  const auto noted =
+      RunWorkspaceQueueClaim(access, base::BindRepeating([] { return true; }),
+                             std::move(*retry.workspace_claim));
+  EXPECT_EQ(noted.stage, "noted");
+  const auto page =
+      base::JSONReader::ReadDict(session_->FinishWorkspaceQueueClaim(
+                                     *feed.workspace_window_key, lease, noted),
+                                 base::JSON_PARSE_RFC);
+  ASSERT_TRUE(page);
+  ASSERT_TRUE(page->FindString("requestId"));
+  EXPECT_EQ(*page->FindString("requestId"), rows[0].id);
+  ASSERT_TRUE(child->Read());
+  EXPECT_EQ(child->Read()->boot, "2");
+
+  // Once the page has the proof, even a request to requeue it cannot issue
+  // a replacement Connect. Keep the issuing child for that attempt.
+  session_->FinishWorkspaceStartupRequest(*feed.workspace_window_key, lease,
+                                          "queued", {});
+  engine.boot = 3;
+  EXPECT_FALSE(claim().workspace_claim);
+  EXPECT_EQ(child->Read()->boot, "2");
+  EXPECT_EQ(engine.noted, (std::vector<int>{1, 2}));
+  EXPECT_EQ(engine.minted, 2);
 }
 
 TEST_F(FeedFirstSessionTest, ReauthDoesNotBlockNewFloorDevWithRetiredRows) {

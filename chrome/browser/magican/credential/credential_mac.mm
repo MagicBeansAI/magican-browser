@@ -346,6 +346,11 @@ class UrlSessionTransport : public FetchTransport,
                                                             delegate:delegate
                                                        delegateQueue:queue];
       NSURLSessionDataTask* task = [session dataTaskWithRequest:request];
+      if (outbound.admit && !outbound.admit.Run()) {
+        [task cancel];
+        [session invalidateAndCancel];
+        return base::unexpected(std::string(kUnreachable));
+      }
       if (admitted) {
         if (!admit.Run()) {
           [task cancel];

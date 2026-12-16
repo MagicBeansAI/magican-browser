@@ -191,9 +191,12 @@ class CORE_EXPORT PointerEventManager final
       const event_handling_util::PointerEventTarget&);
 
   // Returns whether the event is consumed or not.
-  WebInputEventResult SendTouchPointerEvent(Element*,
-                                            PointerEvent*,
-                                            bool hovering);
+  WebInputEventResult SendTouchPointerEvent(
+      Element*,
+      PointerEvent*,
+      bool hovering,
+      const base::UnguessableToken& tape_witness = {},
+      bool is_touch = false);
 
   void SendBoundaryEvents(EventTarget* exited_target,
                           bool original_exited_target_removed,

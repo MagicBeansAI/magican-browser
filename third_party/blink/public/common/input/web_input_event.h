@@ -38,6 +38,7 @@
 
 #include "base/notreached.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "third_party/blink/public/common/common_export.h"
 #include "third_party/blink/public/mojom/input/input_event.mojom-shared.h"
 #include "ui/events/event_latency_metadata.h"
@@ -428,6 +429,10 @@ class BLINK_COMMON_EXPORT WebInputEvent {
 
   // The root frame translation (applied post scale).
   gfx::Vector2dF frame_translate_;
+
+  // Browser-only correlation for an admitted Tape input witness. Never
+  // exposed to DOM events.
+  base::UnguessableToken tape_witness;
 
   base::TimeTicks time_stamp_;
   base::TimeTicks queued_time_stamp_;

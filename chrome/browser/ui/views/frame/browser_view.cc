@@ -2648,6 +2648,13 @@ void BrowserView::OnLeftLoomDocumentEvent(
           : event == Event::kPowerDisplayMode
               ? LeftLoomRailPolicy::kPower
               : LeftLoomRailPolicy::kWork;
+      if (previous_policy != LeftLoomRailPolicy::kLite &&
+          left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
+        lite_loom_expanded_ = false;
+        if (left_loom_input_) {
+          left_loom_input_->Dismiss(/*restore_focus=*/false);
+        }
+      }
       if (vertical_tab_strip_region_view_) {
         vertical_tab_strip_region_view_->SetMagicanTabOverviewVisible(
             left_loom_rail_policy_ != LeftLoomRailPolicy::kLite);
@@ -2720,19 +2727,10 @@ void BrowserView::OnLeftLoomDocumentEvent(
       }
       return;
     case Event::kReady: {
-      // A later ready report must not fold a Loom the person is already
-      // looking at when the switch moves to Lite.
-      const bool keep_open_loom =
-          left_loom_rail_policy_ == LeftLoomRailPolicy::kLite &&
-          left_loom_coordinator_->loom_available() &&
-          left_loom_coordinator_->loom_open();
       left_loom_coordinator_->SetLoomLoading(false);
       left_loom_coordinator_->SetLoomAvailable(
           true, controller && controller->GetPreferredCollapsed());
       left_loom_dock_chosen_ = RestoreLeftLoomDock();
-      if (keep_open_loom && !left_loom_coordinator_->loom_open()) {
-        left_loom_coordinator_->RequestLoomExpansion(true);
-      }
       if (!left_loom_dock_chosen_ ||
           left_loom_rail_policy_ == LeftLoomRailPolicy::kPower) {
         if (auto* active = GetActiveWebContents()) {
@@ -2867,7 +2865,15 @@ void BrowserView::MaybeHandoffStandaloneLoom() {
 
 bool BrowserView::RestoreLeftLoomDock() {
   const auto* init = BrowserInitState::From(browser_);
-  return init && left_loom_coordinator_->RestoreDock(init->left_loom_dock());
+  const bool restored =
+      init && left_loom_coordinator_->RestoreDock(init->left_loom_dock());
+  // Restore Tabs normally. Entering Lite folds Loom without persisting an
+  // automatic fold over the user's dock choice for Work.
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kLite &&
+      left_loom_coordinator_->loom_open() != lite_loom_expanded_) {
+    left_loom_coordinator_->RequestLoomExpansion(lite_loom_expanded_);
+  }
+  return restored;
 }
 
 void BrowserView::SetMagicanTabsQuiet(bool quiet) {
@@ -2883,6 +2889,9 @@ void BrowserView::SetMagicanTabsQuiet(bool quiet) {
 
 void BrowserView::RememberLeftLoomDock() {
   left_loom_dock_chosen_ = true;
+  if (left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
+    lite_loom_expanded_ = left_loom_coordinator_->loom_open();
+  }
   auto* init = BrowserInitState::From(browser_);
   if (!init) {
     return;
@@ -2900,7 +2909,7 @@ void BrowserView::ApplyLeftLoomDefault(const GURL& active_url) {
   if (!left_loom_coordinator_ || !left_loom_coordinator_->loom_available()) {
     return;
   }
-  // Lite never hides or folds the Loom, and it does not swap the rails.
+  // Navigation in Lite leaves both rails as the user arranged them.
   if (left_loom_rail_policy_ == LeftLoomRailPolicy::kLite) {
     return;
   }

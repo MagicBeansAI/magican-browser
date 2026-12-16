@@ -774,6 +774,81 @@ class LinuxWorkspaceWindowSession::State
         std::move(reply));
   }
 
+  WorkspaceQueueTransport BindStartupQueueTransport() const {
+    const auto& child = child_->custody();
+    return base::BindRepeating(
+        [](const CustodySession& child, const Scope& scope,
+           uint64_t route_revision, scoped_refptr<CustodyLiveness> window,
+           std::string_view method, std::string_view path, std::string body,
+           base::RepeatingCallback<bool()> document) {
+          auto admit = base::BindRepeating(
+              [](uint64_t revision, base::Time expiry,
+                 scoped_refptr<CustodyLiveness> live, bool retiring,
+                 const base::RepeatingCallback<bool()>& source) {
+                return (retiring || live->data.load()) &&
+                       NativeRouteMatches(revision) &&
+                       expiry > base::Time::Now() && (!source || source.Run());
+              },
+              route_revision, child.expiry(), window,
+              path == "/api/magician/v2/startup/workspace/retire",
+              std::move(document));
+          return SendWorkspaceQueueHttp(child, scope, method, path,
+                                        std::move(body), std::move(admit));
+        },
+        CustodySession(child.engine(), child.record(), child.expiry(),
+                       std::string(child.bearer())),
+        Scope{identity_.principal, identity_.workspace_id},
+        last_attempt_->route_revision, attempt_);
+  }
+
+  WorkspaceQueueAccess BindStartupQueueAccess() const {
+    return {
+        BindStartupQueueTransport(),
+        base::BindRepeating(
+            [](const Identity& identity, const Admission& admission,
+               scoped_refptr<CustodyLiveness> window,
+               base::RepeatingCallback<bool()> document)
+                -> WorkspaceQueueTransport {
+              if (!document.Run() || !window->data.load()) {
+                return {};
+              }
+              auto issued = Mint(identity, admission, window);
+              if (!issued || !window->data.load() || !document.Run()) {
+                return {};
+              }
+              using ChildHold =
+                  base::RefCountedData<std::unique_ptr<ChildSession>>;
+              auto child =
+                  base::MakeRefCounted<ChildHold>(std::move(issued->child));
+              return base::BindRepeating(
+                  [](scoped_refptr<ChildHold> child, const Scope& scope,
+                     uint64_t revision, scoped_refptr<CustodyLiveness> window,
+                     std::string_view method, std::string_view path,
+                     std::string body, base::RepeatingCallback<bool()> source) {
+                    const auto& custody = child->data->custody();
+                    auto admit = base::BindRepeating(
+                        [](uint64_t revision, base::Time expiry,
+                           scoped_refptr<CustodyLiveness> window, bool retiring,
+                           const base::RepeatingCallback<bool()>& source) {
+                          return (retiring || window->data.load()) &&
+                                 NativeRouteMatches(revision) &&
+                                 expiry > base::Time::Now() &&
+                                 (!source || source.Run());
+                        },
+                        revision, custody.expiry(), window,
+                        path == "/api/magician/v2/startup/workspace/retire",
+                        std::move(source));
+                    return SendWorkspaceQueueHttp(custody, scope, method, path,
+                                                  std::move(body),
+                                                  std::move(admit));
+                  },
+                  std::move(child),
+                  Scope{identity.principal, identity.workspace_id},
+                  admission.route_revision, std::move(window));
+            },
+            identity_, *last_attempt_, attempt_)};
+  }
+
   bool RequestTape(
       GURL target,
       std::string body,
@@ -1142,6 +1217,14 @@ std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
     const BrowserWindowInterface& window) {
   const auto* state = State::Find(window);
   return state ? std::optional(state->key()) : std::nullopt;
+}
+
+WorkspaceQueueAccess LinuxWorkspaceWindowSession::BindStartupQueueAccess(
+    const BrowserWindowInterface& window,
+    const base::UnguessableToken& expected_key) {
+  const auto* state = State::Find(window);
+  return state && state->key() == expected_key ? state->BindStartupQueueAccess()
+                                               : WorkspaceQueueAccess();
 }
 
 bool LinuxWorkspaceWindowSession::StartRead(

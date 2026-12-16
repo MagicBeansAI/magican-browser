@@ -102,6 +102,7 @@ class DevToolsSession : public protocol::FrontendChannel,
 
   DevToolsSession* GetRootSession();
   base::UnguessableToken TakePointerReleaseWitnessToken();
+  base::UnguessableToken TakeTapeInputWitnessToken();
 
   // Browser-only sessions do not talk to mojom::DevToolsAgent, but instead
   // handle all protocol messages locally in the browser process.
