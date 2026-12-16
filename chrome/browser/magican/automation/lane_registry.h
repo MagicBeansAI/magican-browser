@@ -232,9 +232,7 @@ class LaneRegistry {
   void NoteTapeNavigation(const LaneCommand& command,
                           const GURL& expected_url,
                           int64_t prior_navigation_id);
-  void NoteTapeNavigationStarted(TabKey tab,
-                                 int64_t navigation_id,
-                                 const GURL& url);
+  void NoteTapeNavigationStarted(TabKey tab, int64_t navigation_id);
   void NoteTapeNavigationCommitted(TabKey tab,
                                    int64_t navigation_id,
                                    const GURL& url,

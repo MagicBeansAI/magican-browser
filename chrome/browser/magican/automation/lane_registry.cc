@@ -665,8 +665,7 @@ void LaneRegistry::ConfirmTapeAdmissionWitness(
 }
 
 void LaneRegistry::NoteTapeNavigationStarted(TabKey tab,
-                                             int64_t navigation_id,
-                                             const GURL& url) {
+                                             int64_t navigation_id) {
   const auto lane = LaneOf(tab);
   if (!lane) {
     return;
