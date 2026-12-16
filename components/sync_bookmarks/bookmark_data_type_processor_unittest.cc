@@ -500,6 +500,17 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinAppliesOnlyCurrentStagedRun) {
   ASSERT_TRUE(processor()->IsTrackingMetadata());
   EXPECT_TRUE(processor()->HasCompletedJoinAttempt(current_id));
   EXPECT_FALSE(processor()->HasCompletedJoinAttempt(expired_id));
+  // Content can reach an empty state before the whole plan completes.
+  // The saved model witness still proves the original Replace attempt.
+  bookmark_model()->underlying_model()->RemoveAllUserBookmarks(FROM_HERE);
+  EXPECT_THAT(bookmark_model()->bookmark_bar_node()->children(), IsEmpty());
+  const std::string empty_model_metadata = processor()->EncodeSyncMetadata();
+  ResetDataTypeProcessor();
+  processor()->ModelReadyToSync(empty_model_metadata,
+                                schedule_save_closure()->Get(),
+                                bookmark_model());
+  EXPECT_TRUE(processor()->HasCompletedJoinAttempt(current_id));
+
   processor()->ClearMetadataIfStopped();
   EXPECT_FALSE(processor()->HasCompletedJoinAttempt(current_id));
 }

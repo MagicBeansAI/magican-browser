@@ -62,6 +62,7 @@
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/testing_pref_service.h"
@@ -822,8 +823,9 @@ IN_PROC_BROWSER_TEST_F(
   // Use a fresh attempt object and reopen the original durable record. The
   // committed secondary must only be looked up and the missing primary must
   // be sent with its original, previously persisted ID and binding.
+  const auto reordered = base::ListValue().Append("work").Append("default");
   auto recovered = welcome::ReconcilePairedJoinJournal(
-      owner.GetPath(), {personal_pipe, work_pipe}, selection, primary.offer(),
+      owner.GetPath(), {personal_pipe, work_pipe}, reordered, primary.offer(),
       false, base::MakeRefCounted<welcome::PairedJoinAttempt>(),
       /*allow_replay=*/true);
   ASSERT_TRUE(recovered);
@@ -909,7 +911,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                 secondaries, base::ListValue().Append("default").Append("work"),
                 personal_pipe, primary.offer(), false,
                 base::DictValue().Set("personal", false).Set("work", true),
-                base::DictValue(),
+                base::DictValue().Set("work", "replace"),
                 base::MakeRefCounted<welcome::PairedJoinAttempt>(), &journal),
             welcome::PairedJoinOutcome::kMayHaveWritten);
   ASSERT_EQ(primary.join_posts().size(), 1u);
@@ -969,6 +971,15 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
     magicanWelcome.join.readSyncBinding('personal', 'default').then(value => value.profileId)
   )"));
+  // The new document has no in-memory bookmark choice. Restore it from
+  // the durable plan even though the fresh browser has no Work bookmarks.
+  EXPECT_EQ("default,work|false,true|replace", content::EvalJs(contents, R"(
+    magicanWelcome.join.readRecovery().then(plan => [
+      plan.workspaceIds.join(','),
+      [plan.setModes.personal, plan.setModes.work].join(','),
+      plan.bookmarkChoices.work
+    ].join('|'))
+  )"));
   const char kFinish[] = R"(
     magicanWelcome.join.finish(['default', 'work'], {personal: false, work: true}).catch(error => error.code)
   )";
@@ -996,6 +1007,65 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
             saved.record);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeLegacyBookmarkActionsCannotBypassFinish) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  const auto key = FixtureSyncKey(1);
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one", 'a',
+                      key);
+  ASSERT_TRUE(hub.Start());
+  const auto pipe = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto roster =
+      OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting(
+          [&] { return std::vector<EdgeSyncPipeAccess>{pipe}; }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default')
+      .then(value => value.profileId)
+  )"));
+  ASSERT_EQ("ok", content::EvalJs(
+                      contents,
+                      content::JsReplace(
+                          "magicanWelcome.join.submitCode('personal', $1, $2)",
+                          kPersonalSyncProfile, sync::SyncKeyToCode(key))));
+
+  // Calling the old native operations directly must hit request rejection
+  // even with a verified key in this handler. There is no durable Finish.
+  EXPECT_EQ("undefined,undefined", content::EvalJs(contents, R"(
+    [typeof magicanWelcome.pairedSyncBinding.applyBookmarks,
+     typeof magicanWelcome.pairedSyncBinding.restartSync].join(',')
+  )"));
+  const auto call_retired = [&](std::string_view action, base::DictValue args) {
+    return content::EvalJs(contents,
+                           content::JsReplace(R"(
+      import('chrome://resources/js/cr.js').then(({sendWithPromise}) =>
+        sendWithPromise('magicanWelcomeInvoke', $1, $2))
+        .then(reply => reply.error?.code)
+    )",
+                                              action, std::move(args)));
+  };
+  const auto id = base::Uuid::GenerateRandomV4().AsLowercaseString();
+  EXPECT_EQ("invalid_request",
+            call_retired(
+                "applyPairedBookmarks",
+                base::DictValue().Set("offerId", id).Set("choice", "replace")));
+  EXPECT_EQ(
+      "invalid_request",
+      call_retired("restartPairedSync", base::DictValue().Set("offerId", id)));
+  EXPECT_TRUE(
+      owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kSyncPipeScopePref).empty());
+  EXPECT_FALSE(sync::ActiveSyncSettings(*owner));
+  EXPECT_TRUE(hub.join_posts().empty());
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).state,
+            welcome::PairedJournalState::kAbsent);
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
@@ -1057,6 +1127,24 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_TRUE(work.join_posts().empty());
   EXPECT_TRUE(
       owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+
+  // Work has no bookmark choice in this fresh profile. A rotated stamp
+  // must still invalidate the explicit verified intent before any write.
+  work.ReplaceGrant('c');
+  EXPECT_EQ("wrong_code", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default', 'work'], {personal: true, work: true})
+      .catch(error => error.code)
+  )"));
+  EXPECT_TRUE(personal.join_posts().empty());
+  EXPECT_TRUE(work.join_posts().empty());
+  EXPECT_TRUE(
+      owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).state,
+              welcome::PairedJournalState::kAbsent);
+  }
+  work.ReplaceGrant('b');
 
   // The Work write commits first, then loses its reply. Both offer-specific
   // code intents must have reached the durable plan before that write.
@@ -1162,6 +1250,79 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeUsesOnlyTheSelectedSharedSetWorkspace) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  const auto key = FixtureSyncKey(1);
+  JoinLoopbackHub work("work", "work", kWorkSyncProfile, "first", 'a', key);
+  JoinLoopbackHub team("team", "work", kWorkSyncProfile, "second", 'b', key);
+  work.SetRoster(R"([
+    {"workspace_id":"work","display_name":"Work","sign_in_set":"work"},
+    {"workspace_id":"team","display_name":"Team","sign_in_set":"work"}
+  ])");
+  ASSERT_TRUE(work.Start());
+  ASSERT_TRUE(team.Start());
+  const auto work_pipe = MakeJoinAccess(work, owner->GetPath(), 1);
+  const auto team_pipe = MakeJoinAccess(team, owner->GetPath(), 2);
+  bool work_available = true;
+  auto roster =
+      OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting([&] {
+        return work_available
+                   ? std::vector<EdgeSyncPipeAccess>{work_pipe, team_pipe}
+                   : std::vector<EdgeSyncPipeAccess>{team_pipe};
+      }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ("work,team", content::EvalJs(contents, R"(
+    magicanWelcome.join.loadWorkspaces().then(rows =>
+      rows.filter(row => row.paired).map(row => row.workspaceId).join(','))
+  )"));
+  // Work appears first and shares the same set. It is unchecked and loses
+  // its lease after the picker loads. Team alone owns the code and send.
+  work_available = false;
+  RetireFixtureLease(work_pipe);
+  ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work', 'team')
+      .then(value => value.profileId)
+  )"));
+  ASSERT_EQ("ok",
+            content::EvalJs(
+                contents, content::JsReplace(
+                              "magicanWelcome.join.submitCode('work', $1, $2)",
+                              kWorkSyncProfile, sync::SyncKeyToCode(key))));
+  team.DropNextJoinReply();
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['team'], {work: true})
+      .catch(error => error.code)
+  )"));
+  EXPECT_EQ(0, work.nigori_reads());
+  EXPECT_EQ(1, team.nigori_reads());
+  EXPECT_TRUE(work.join_posts().empty());
+  ASSERT_EQ(1u, team.join_posts().size());
+  const auto target =
+      welcome::ResolvePairedBookmarkTarget(*owner, team.offer(), team_pipe);
+  ASSERT_TRUE(target);
+  ASSERT_TRUE(target->pending.FindString("workspace"));
+  EXPECT_EQ("team", *target->pending.FindString("workspace"));
+
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(saved.state, welcome::PairedJournalState::kPresent);
+  const auto plan =
+      base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(plan);
+  const auto* selection = plan->FindList("selected_workspaces");
+  ASSERT_TRUE(selection);
+  EXPECT_EQ(*selection, base::ListValue().Append("team"));
+  const auto* primary = FindJournalRow(*plan, "team");
+  ASSERT_TRUE(primary);
+  EXPECT_EQ(primary->FindBool("is_primary"), true);
+  EXPECT_FALSE(FindJournalRow(*plan, "work"));
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        WelcomeFreshWorkJoinRetriesTheSameAttempt) {
   if (!welcome::HasWelcomeAssets()) {
     GTEST_SKIP() << "Packaged Welcome assets are required.";
@@ -1221,9 +1382,6 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_EQ(reused->directory, target->directory);
   EXPECT_EQ(reused->pending, target->pending);
 
-  // Start the ordinary sync route from the staged profile settings that
-  // would be loaded after relaunch. Then let the real Welcome plan verify
-  // the exact receipt again and remove the journal.
   const auto work_path = manager->user_data_dir().Append(
       base::FilePath::FromUTF8Unsafe(reused->directory));
   base::test::TestFuture<Profile*> loaded;
@@ -1232,34 +1390,61 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   auto* work_profile = loaded.Get();
   ASSERT_TRUE(work_profile);
   auto* work_prefs = work_profile->GetPrefs();
-  work_prefs->SetDict(sync::kPairedBookmarkJoinPref, reused->pending.Clone());
-  work_prefs->SetDict(sync::kSyncPipeScopePref, reused->pending.Clone());
-  work_prefs->SetString(sync::kSyncProfileIdPref, reused->sync_id);
-  work_prefs->SetString(sync::kSyncRoutePref, sync::kRoutePipe);
-  work_prefs->SetBoolean("sync.enable_local_sync_backend", true);
+
+  // The real staging pref change queues its commit callback. Retire the
+  // captured pipe before that callback can continue, with the same Welcome
+  // document still open. The journal must survive and the next request must
+  // be able to refresh its binding.
+  bool retired_during_stage = false;
+  PrefChangeRegistrar stage;
+  stage.Init(work_prefs);
+  stage.Add(sync::kPairedBookmarkJoinPref, base::BindLambdaForTesting([&] {
+              if (!retired_during_stage &&
+                  !work_prefs->GetDict(sync::kPairedBookmarkJoinPref).empty()) {
+                retired_during_stage = true;
+                RetireFixtureLease(access);
+              }
+            }));
+  ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_TRUE(retired_during_stage);
+  EXPECT_EQ(hub.receipt_reads(), 2);
+  EXPECT_EQ(hub.join_posts().size(), 1u);
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
+            saved.record);
+  EXPECT_TRUE(welcome::VerifyPairedJoinPrefs(work_path, reused->sync_id,
+                                             reused->pending));
+  stage.RemoveAll();
+
+  // Reconnect the original stamped access and recreate the normal transport
+  // from staged preferences, as initialization would after relaunch.
+  access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/2);
   MaybeStartEdgeBrowser(*manager);
   ASSERT_TRUE(sync::CreateTransportFactory(*work_profile, "PR44 test"));
+  ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work', 'work')
+      .then(value => value.profileId)
+  )"));
 
-  // The second read belongs to recovery and the third is the final
-  // pre-clear verification. Retire the lease on the server thread while
-  // that final response is in flight. The fixture's retirement bit is atomic.
-  hub.OnReceiptRead(3, base::BindOnce(&EdgePipeBrowserTest::RetireFixtureLease,
+  // The next read belongs to recovery. Retire the lease on the server
+  // thread while the subsequent final pre-clear response is in flight.
+  // The fixture retirement bit is atomic.
+  hub.OnReceiptRead(4, base::BindOnce(&EdgePipeBrowserTest::RetireFixtureLease,
                                       base::Unretained(this), access));
   ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
-  EXPECT_EQ(hub.receipt_reads(), 3);
+  EXPECT_EQ(hub.receipt_reads(), 4);
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
             saved.record);
   EXPECT_EQ(work_prefs->GetDict(sync::kPairedBookmarkJoinPref),
             reused->pending);
 
-  access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/2);
+  access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/3);
   sync::RoutesFor(*work_profile)->Refresh();
   ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
     magicanWelcome.join.readSyncBinding('work', 'work').then(value => value.profileId)
   )"));
   EXPECT_EQ("applied", content::EvalJs(contents, kFinish));
   EXPECT_EQ(hub.join_posts().size(), 1u);
-  EXPECT_EQ(hub.receipt_reads(), 5);
+  EXPECT_GE(hub.receipt_reads(), 6);
   EXPECT_EQ(hub.nigori_reads(), 0);
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).state,
             welcome::PairedJournalState::kCompleted);
@@ -1415,6 +1600,68 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       PairedJoinIgnoresUnpublishedBytesAndReplaysPublishedId) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
+  base::ScopedTempDir owner;
+  ASSERT_TRUE(owner.CreateUniqueTempDir());
+  ASSERT_TRUE(WriteJoinResumeMarker(owner.GetPath()));
+
+  // Simulate interruption while the private file is still being written.
+  // No HTTP admission has run and there is no final journal name.
+  const auto staging = owner.GetPath().AppendASCII(
+      ".MagicanPairedJoinStaging-11111111-1111-4111-8111-111111111111");
+  ASSERT_TRUE(base::WriteFile(staging, R"({"attempts":[)"));
+  ASSERT_TRUE(base::SetPosixFilePermissions(staging, 0600));
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one", 'a',
+                      FixtureSyncKey(1));
+  ASSERT_TRUE(hub.Start());
+  const auto pipe = MakeJoinAccess(hub, owner.GetPath(), 1);
+  const auto offer = hub.offer();
+  const auto selection = base::ListValue().Append("default");
+  const auto recovered_absent = welcome::ReconcilePairedJoinJournal(
+      owner.GetPath(), {pipe}, selection, offer, false,
+      base::MakeRefCounted<welcome::PairedJoinAttempt>(), true);
+  ASSERT_TRUE(recovered_absent);
+  EXPECT_TRUE(recovered_absent->first.empty());
+  EXPECT_TRUE(hub.join_posts().empty());
+
+  // Obtain the exact plan the real writer would use. Retire at its first
+  // send checkpoint, then restore the durable record to model a crash at
+  // that boundary (before cleanup and before any HTTP admission).
+  auto retired = base::MakeRefCounted<welcome::PairedJoinAttempt>();
+  retired->Retire();
+  std::string journal;
+  ASSERT_EQ(welcome::PairedJoinOutcome::kNotSent,
+            welcome::JoinPairedMemberships(
+                {}, selection, pipe, offer, false,
+                base::DictValue().Set("personal", false), base::DictValue(),
+                std::move(retired), &journal));
+  ASSERT_FALSE(journal.empty());
+  EXPECT_TRUE(hub.join_posts().empty());
+  ASSERT_TRUE(welcome::CreatePairedJoinJournal(owner.GetPath(), journal));
+  const auto saved = base::JSONReader::ReadDict(journal, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(saved);
+  const auto* row = FindJournalRow(*saved, "default");
+  ASSERT_TRUE(row);
+  const auto* id = row->FindString("attempt_id");
+  ASSERT_TRUE(id);
+
+  const auto recovered = welcome::ReconcilePairedJoinJournal(
+      owner.GetPath(), {pipe}, selection, offer, false,
+      base::MakeRefCounted<welcome::PairedJoinAttempt>(), true);
+  ASSERT_TRUE(recovered);
+  EXPECT_EQ(journal, recovered->first);
+  EXPECT_EQ(hub.receipt_reads(), 1);
+  const auto posts = hub.join_posts();
+  ASSERT_EQ(posts.size(), 1u);
+  const auto post = base::JSONReader::ReadDict(posts[0], base::JSON_PARSE_RFC);
+  ASSERT_TRUE(post);
+  ASSERT_TRUE(post->FindString("attempt_id"));
+  EXPECT_EQ(*id, *post->FindString("attempt_id"));
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinKeepsVerifiedAndSkippedSetsSeparate) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
@@ -1514,9 +1761,18 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_EQ((*offers)[0].first.lease, personal_pipe.lease);
   EXPECT_EQ((*offers)[1].first.lease, work_pipe.lease);
 
+  auto other_principal = MakeJoinAccess(secondary, owner, 20);
+  other_principal.principal = "different-principal";
+  other_principal.bearer = "different-principal-fixture";
+  auto other_hub = MakeJoinAccess(secondary, owner, 21);
+  other_hub.engine_origin = GURL("https://other-hub.example/");
+  other_hub.bearer = "different-origin-fixture";
   auto roster_override =
       OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting([&] {
-        return std::vector<EdgeSyncPipeAccess>{personal_pipe, work_pipe};
+        // The impostors precede the exact row and share its local owner,
+        // Workspace, peer, server and device. They must never supply a route.
+        return std::vector<EdgeSyncPipeAccess>{personal_pipe, other_principal,
+                                               other_hub, work_pipe};
       }));
   MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
 

@@ -4,10 +4,14 @@
 
 #include "chrome/browser/magican/welcome/paired_join_journal.h"
 
+#include <sys/stat.h>
+
 #include <utility>
 
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_writer.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
@@ -184,6 +188,31 @@ TEST(PairedJoinJournalTest, CompletedStageRequiresExactAttemptAndScope) {
   EXPECT_TRUE(verify_completed());
   EXPECT_TRUE(VerifyCompletedPairedJoinPrefs(
       other_profile.GetPath(), kOtherSyncId, other_scope, kOtherAttempt));
+}
+
+TEST(PairedJoinJournalTest, FailedRemovalKeepsPublishedAttemptForRetry) {
+  base::ScopedTempDir profile;
+  ASSERT_TRUE(profile.CreateUniqueTempDir());
+  constexpr char kPlan[] = R"({"attempt_id":"verified-attempt"})";
+  ASSERT_TRUE(CreatePairedJoinJournal(profile.GetPath(), kPlan));
+  const auto path = profile.GetPath().AppendASCII("MagicanPairedJoinPending.json");
+
+  // On macOS an owner-immutable file remains readable but unlink fails.
+  // Reset the flag even if an assertion aborts, before TempDir cleanup.
+  ASSERT_EQ(0, chflags(path.value().c_str(), UF_IMMUTABLE));
+  base::ScopedClosureRunner allow_removal(base::BindOnce(
+      [](base::FilePath file) { EXPECT_EQ(0, chflags(file.value().c_str(), 0)); },
+      path));
+
+  EXPECT_FALSE(ClearPairedJoinJournal(profile.GetPath(), kPlan));
+  const auto retained = ReadPairedJoinJournal(profile.GetPath());
+  ASSERT_EQ(retained.state, PairedJournalState::kPresent);
+  EXPECT_EQ(retained.record, kPlan);
+
+  allow_removal.RunAndReset();
+  EXPECT_TRUE(ClearPairedJoinJournal(profile.GetPath(), kPlan));
+  EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).state,
+            PairedJournalState::kAbsent);
 }
 
 TEST(PairedJoinJournalTest, EmptyOrUntrustedRecordsFailClosed) {
