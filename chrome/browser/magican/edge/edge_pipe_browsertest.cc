@@ -1204,16 +1204,24 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_TRUE(contents);
   ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
   ASSERT_EQ(GURL(welcome::kWelcomeUrl), contents->GetLastCommittedURL());
-  EXPECT_EQ("default|false", content::EvalJs(contents, R"(
+  EXPECT_EQ("default|personal|false", content::EvalJs(contents, R"(
     magicanWelcome.join.readRecovery().then(plan =>
-      [plan.workspaceIds.join(','), plan.setModes.personal].join('|'))
+      [plan.primaryWorkspaceId, plan.primarySignInSet,
+       plan.setModes.personal].join('|'))
+  )"));
+  // This is the read-only binding step used by packaged Welcome to resume
+  // saved Skip intent. It uses the recorded primary, with no code step.
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readRecovery()
+      .then(plan => magicanWelcome.join.readSyncBinding(
+        plan.primarySignInSet, plan.primaryWorkspaceId))
+      .then(binding => binding.profileId)
   )"));
   const char kFinish[] = R"(
     magicanWelcome.join.finish(['default'], {personal: false})
       .catch(error => error.code)
   )";
-  // The restarted document has never read a code-step binding or submitted
-  // a code. Stop its first recovery at the real receipt lookup, before the
+  // Stop its first recovery at the real receipt lookup, before the
   // production path would try to relaunch for local activation.
   hub.DropNextReceiptReply();
   ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
