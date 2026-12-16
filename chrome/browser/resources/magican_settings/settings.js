@@ -750,11 +750,16 @@ function mountPairedOwnerApproval() {
     device.textContent = row.deviceLabel || 'Paired Mac';
     workspace.textContent = row.workspaceLabel || 'Workspace';
     description.append(device, ' · ', workspace);
+    const chatWrite = row.chatWrite === true;
+    const access = document.createElement('p');
+    access.textContent = chatWrite ?
+        'Includes sending Chat messages and uploading attachments.' :
+        'Does not include sending Chat messages or uploading attachments.';
     const comparison = document.createElement('p');
     const code = document.createElement('code');
     code.textContent = row.comparisonCode;
     comparison.append('Comparison code ', code);
-    item.append(description, comparison);
+    item.append(description, access, comparison);
 
     const send = (decision, comparisonCode) => {
       void update({
@@ -773,7 +778,8 @@ function mountPairedOwnerApproval() {
       input.spellcheck = false;
       label.append('Enter the code from the other Mac ', input);
       form.append(label);
-      const approve = addAction(form, 'Approve window', 'submit');
+      const approve = addAction(
+          form, chatWrite ? 'Approve Chat writes' : 'Approve window', 'submit');
       approve.disabled = true;
       const matches = () => input.value.trim().toUpperCase() === row.comparisonCode;
       input.addEventListener('input', () => {
@@ -782,7 +788,8 @@ function mountPairedOwnerApproval() {
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (matches()) {
-          send('approve', input.value.trim().toUpperCase());
+          send(chatWrite ? 'approve_chat_write' : 'approve',
+               input.value.trim().toUpperCase());
         }
       });
       addAction(form, 'Decline').addEventListener('click', () => send('deny'));

@@ -795,8 +795,8 @@ std::optional<credential::InboundHttp> SendPairedProductApproval(
       "/api/magician/v2/settings/paired-product/requests";
   const bool read = request_id.empty() && decision.empty();
   if ((!read && (!base::Uuid::ParseLowercase(request_id).is_valid() ||
-                 (decision != "approve" && decision != "deny" &&
-                  decision != "revoke"))) ||
+                 (decision != "approve" && decision != "approve_chat_write" &&
+                  decision != "deny" && decision != "revoke"))) ||
       !current()) {
     return std::nullopt;
   }
