@@ -3058,6 +3058,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               web_ui()->GetWebContents()))
       return;
     if (!verified) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown",
                  "The join is waiting for local confirmation.");
       return;
@@ -3073,6 +3074,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               web_ui()->GetWebContents()))
       return;
     if (!cleared) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown",
                  "The join is waiting for local confirmation.");
       return;
@@ -3470,6 +3472,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               web_ui()->GetWebContents()))
       return;
     if (!installed || !target) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_unavailable", "The primary join could not be staged.");
       return;
     }
