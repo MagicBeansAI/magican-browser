@@ -35,7 +35,9 @@ TEST(PairedJoinJournalTest, RestartRetainsPlanUntilAllProfilesAreDurable) {
   ASSERT_TRUE(first.CreateUniqueTempDir());
   ASSERT_TRUE(second.CreateUniqueTempDir());
   ASSERT_TRUE(user_data.CreateUniqueTempDir());
-  const std::string plan = R"({"attempts":[{"attempt_id":"original"}]})";
+  // Both remote receipts are already committed; primary local staging has
+  // not yet completed at the simulated process boundary.
+  const std::string plan = R"({"requires_verified_code":true,"attempts":[{"attempt_id":"secondary","is_primary":false},{"attempt_id":"primary","is_primary":true}]})";
   ASSERT_TRUE(CreatePairedJoinJournal(owner.GetPath(), plan));
   // A fresh read represents restart after the remote receipts, before the
   // last profile preference write has completed.

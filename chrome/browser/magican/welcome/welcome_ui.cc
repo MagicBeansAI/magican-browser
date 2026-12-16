@@ -2611,6 +2611,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local confirmation.");
         return;
       }
+      std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> staged_copy;
+      for (const auto& [path, target] : multi_pipe_staged_) {
+        staged_copy.emplace_back(path, PairedBookmarkTarget{
+            target.sync_id, target.mapping_key, target.directory, target.personal,
+            target.pending.Clone()});
+      }
       auto work = base::BindOnce(
           [](base::FilePath owner_path, base::FilePath user_data,
              std::string journal, bool require_resume,
@@ -2628,11 +2634,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                 (require_resume && !VerifyPairedJoinResume(owner_path)) ||
                 attempt->retired())
               return false;
-            // Secondary stages alone are not the final settlement. Retain
-            // the plan until the keyed primary phase is also durable.
-            return false;
+            // Secondary stages are durable, but the plan remains until the
+            // keyed primary has also been staged and verified.
+            return true;
           }, owner->GetPath(), manager->user_data_dir(), multi_pipe_journal_,
-          multi_pipe_requires_restart_, std::move(multi_pipe_staged_),
+          multi_pipe_requires_restart_, std::move(staged_copy),
           multi_pipe_retirement_);
       auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
           &WelcomeMessageHandler::FinishDurablePairedJoin,
@@ -2810,8 +2816,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The join is waiting for local confirmation.");
       return;
     }
-    multi_pipe_journal_.clear();
-    paired_offer_pending_ = false;
+    // Keep the selected plan locked while primary staging and verification
+    // continue asynchronously; the journal is still present.
+    paired_offer_pending_ = true;
     FinishPrimaryJoinSet(document, std::move(callback_id));
   }
 
@@ -2903,6 +2910,16 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               base::Value callback_id,
                               PairedBookmarkTarget scoped,
                               std::optional<sync::SyncKey> join_key) {
+    if (!multi_pipe_journal_.empty()) {
+      if (pending_join_requires_code_ && !join_key) {
+        ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
+        return;
+      }
+      // The keyed primary receipt is already part of the retained plan.
+      LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
+                           std::move(join_key));
+      return;
+    }
     if (join_key) {
       LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
                            std::move(join_key));
@@ -3083,7 +3100,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!target || !IsRegularProfile(target) ||
+    if (!owner || !target || !IsRegularProfile(target) ||
         target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
       ReplyError(callback_id, "wrong_sign_in_set",
@@ -3097,6 +3114,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_already_configured",
                  "This sign-in set already has a sync configuration. Review it "
                  "in Settings.");
+      return;
+    }
+    if (!multi_pipe_journal_.empty()) {
+      if (pending_join_requires_code_ && !join_key) {
+        ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
+        return;
+      }
+      if (join_key) {
+        sync::InstallVerifiedPairedSyncKey(
+            *target, scoped.sync_id, *join_key,
+            base::BindOnce(&WelcomeMessageHandler::PrimaryPlanKeyInstalled,
+                           weak_factory_.GetWeakPtr(), document,
+                           std::move(callback_id), target->GetWeakPtr(),
+                           std::move(scoped), *restart_required, true));
+      } else {
+        PrimaryPlanKeyInstalled(document, std::move(callback_id),
+                                target->GetWeakPtr(), std::move(scoped),
+                                *restart_required, false, true);
+      }
       return;
     }
     if (*restart_required) {
@@ -3147,6 +3183,142 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                "The join could not be verified. Reopen the sync offer and try "
                "again.");
     return;
+  }
+
+  void PrimaryPlanKeyInstalled(content::WeakDocumentPtr document,
+                               base::Value callback_id,
+                               base::WeakPtr<Profile> target,
+                               PairedBookmarkTarget scoped,
+                               bool restart, bool had_key, bool installed) {
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              web_ui()->GetWebContents()))
+      return;
+    if (!installed || !target) {
+      ReplyError(callback_id, "sync_unavailable", "The primary join could not be staged.");
+      return;
+    }
+    target->GetPrefs()->CommitPendingWrite(base::BindOnce(
+        &WelcomeMessageHandler::PrimaryTargetPrefsCommitted,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(target), std::move(scoped), restart, had_key));
+  }
+
+  void PrimaryTargetPrefsCommitted(content::WeakDocumentPtr document,
+                                   base::Value callback_id,
+                                   base::WeakPtr<Profile> target,
+                                   PairedBookmarkTarget scoped,
+                                   bool restart, bool had_key) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) || !target)
+      return;
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_))
+      return;
+    owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
+        &WelcomeMessageHandler::PrimaryOwnerPrefsCommitted,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(target), std::move(scoped), restart, had_key));
+  }
+
+  void PrimaryOwnerPrefsCommitted(content::WeakDocumentPtr document,
+                                  base::Value callback_id,
+                                  base::WeakPtr<Profile> target,
+                                  PairedBookmarkTarget scoped,
+                                  bool restart, bool had_key) {
+    if (!target || !g_browser_process || !g_browser_process->local_state() ||
+        !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              web_ui()->GetWebContents()))
+      return;
+    g_browser_process->local_state()->CommitPendingWrite(base::BindOnce(
+        &WelcomeMessageHandler::VerifyPrimaryPlan,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(target), std::move(scoped), restart, had_key));
+  }
+
+  void VerifyPrimaryPlan(content::WeakDocumentPtr document,
+                         base::Value callback_id,
+                         base::WeakPtr<Profile> target,
+                         PairedBookmarkTarget scoped,
+                         bool restart, bool had_key) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!target || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+      return;
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!owner || !manager || multi_pipe_journal_.empty() ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_))
+      return;
+    std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> staged;
+    for (const auto& [path, value] : multi_pipe_staged_) {
+      staged.emplace_back(path, PairedBookmarkTarget{
+          value.sync_id, value.mapping_key, value.directory, value.personal,
+          value.pending.Clone()});
+    }
+    staged.emplace_back(target->GetPath(), PairedBookmarkTarget{
+        scoped.sync_id, scoped.mapping_key, scoped.directory, scoped.personal,
+        scoped.pending.Clone()});
+    auto work = base::BindOnce(
+        [](base::FilePath owner_path, base::FilePath user_data,
+           std::string journal, bool require_resume,
+           std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> staged,
+           scoped_refptr<PairedJoinAttempt> attempt) {
+          std::vector<PairedJoinPrefExpectation> expected;
+          for (auto& [path, value] : staged) {
+            if (!VerifyPairedJoinMapping(user_data, value.mapping_key, value.directory))
+              return false;
+            expected.push_back({std::move(path), std::move(value.sync_id),
+                                std::move(value.pending)});
+          }
+          return VerifyAllPairedJoinPrefs(expected) &&
+                 (!require_resume || VerifyPairedJoinResume(owner_path)) &&
+                 !attempt->retired() && ClearPairedJoinJournal(owner_path, journal);
+        }, owner->GetPath(), manager->user_data_dir(), multi_pipe_journal_,
+        multi_pipe_requires_restart_ || restart, std::move(staged),
+        multi_pipe_retirement_);
+    auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
+        &WelcomeMessageHandler::FinishPrimaryPlan,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(target), std::move(scoped), restart, had_key));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                        base::TaskPriority::USER_VISIBLE},
+            std::move(work), std::move(done)))
+      std::move(refused).Run(false);
+  }
+
+  void FinishPrimaryPlan(content::WeakDocumentPtr document,
+                         base::Value callback_id, base::WeakPtr<Profile> target,
+                         PairedBookmarkTarget scoped, bool restart,
+                         bool had_key, bool cleared) {
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              web_ui()->GetWebContents()))
+      return;
+    if (!cleared || !target) {
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local confirmation.");
+      return;
+    }
+    multi_pipe_journal_.clear();
+    paired_offer_pending_ = false;
+    if (had_key) {
+      FinishJoinFinishKey(std::move(callback_id), document, std::move(target),
+                          std::move(scoped.pending), scoped.sync_id, restart, true);
+      return;
+    }
+    if (restart) {
+      ResolveJavascriptCallback(callback_id,
+          base::DictValue().Set("ok", true).Set("value", "restart_required"));
+      chrome::AttemptRestart();
+      return;
+    }
+    const auto active = sync::ActiveSyncSettings(*target);
+    if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) == scoped.pending &&
+        active && active->route == sync::SyncRoute::kPipe &&
+        active->sync_profile_id == scoped.sync_id) {
+      ResolveJavascriptCallback(callback_id,
+          base::DictValue().Set("ok", true).Set("value", "applied"));
+      return;
+    }
+    ReplyError(callback_id, "sync_unavailable", "The join could not be verified.");
   }
 
   void InstallJoinFinishKey(base::Value callback_id,
