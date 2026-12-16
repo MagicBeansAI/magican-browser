@@ -823,8 +823,9 @@ IN_PROC_BROWSER_TEST_F(
   // Use a fresh attempt object and reopen the original durable record. The
   // committed secondary must only be looked up and the missing primary must
   // be sent with its original, previously persisted ID and binding.
+  const auto reordered = base::ListValue().Append("work").Append("default");
   auto recovered = welcome::ReconcilePairedJoinJournal(
-      owner.GetPath(), {personal_pipe, work_pipe}, selection, primary.offer(),
+      owner.GetPath(), {personal_pipe, work_pipe}, reordered, primary.offer(),
       false, base::MakeRefCounted<welcome::PairedJoinAttempt>(),
       /*allow_replay=*/true);
   ASSERT_TRUE(recovered);
