@@ -116,6 +116,7 @@ source_set("welcome") {
     "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser:magican_url",
+    "//chrome/browser/bookmarks",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/common:no_ai_tab",
