@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 
+#include "base/functional/callback.h"
 #include "base/time/time.h"
 #include "base/types/expected.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
@@ -20,6 +21,10 @@ namespace magican::credential {
 // A process-local generation for writes to the browser's engine session.
 // Zero while a rotation is in progress. Reading it never touches Keychain.
 uint64_t EngineSessionGeneration();
+// Blocking-worker commit fence; fails closed if an engine-session mutation
+// is in progress or has changed the captured generation.
+bool RunIfEngineSessionCurrent(uint64_t generation,
+                               base::OnceCallback<bool()> commit);
 
 // TCCAccessPreflight codes: 0 granted, 1 denied, anything else unknown.
 // The mapper does not open a file. Tests call this instead of FullDiskWord.

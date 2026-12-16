@@ -346,7 +346,8 @@ bool ClearPairedJoinJournal(const base::FilePath& profile,
 }
 
 bool CompletePairedJoinJournal(const base::FilePath& profile,
-                               std::string_view expected) {
+                               std::string_view expected,
+                               base::RepeatingCallback<bool(base::OnceCallback<bool()>)> fence) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   auto locked = LockProfile(profile);
   if (!locked)
@@ -370,8 +371,11 @@ bool CompletePairedJoinJournal(const base::FilePath& profile,
     before.Run();
   // Atomic rename retains the complete attempt on either side of a crash.
   // Replacing an older completion is safe while this exact pending file exists.
-  return HANDLE_EINTR(renameat(dir, kJournal, dir, kCompletedJournal)) == 0 &&
-         HANDLE_EINTR(fsync(dir)) == 0;
+  auto rename = base::BindOnce([](int dir) {
+    return HANDLE_EINTR(renameat(dir, kJournal, dir, kCompletedJournal)) == 0;
+  }, dir);
+  const bool renamed = fence ? fence.Run(std::move(rename)) : std::move(rename).Run();
+  return renamed && HANDLE_EINTR(fsync(dir)) == 0;
 }
 
 bool DiscardCompletedPairedJoinJournal(const base::FilePath& profile,

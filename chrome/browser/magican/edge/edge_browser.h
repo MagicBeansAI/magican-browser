@@ -76,8 +76,18 @@ std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile);
 // UI sequence. A per-owner epoch of selected-installation authority, distinct
 // from the URL and Workspace route. A withdrawal permanently retires work
 // captured before it, even if the same installation is selected again.
-uint64_t SelectedInstallationRevision(Profile& profile);
+struct SelectedInstallationVersion {
+  uint64_t installation = 0;
+  uint64_t route = 0;
+  uint64_t session = 0;
+  bool operator==(const SelectedInstallationVersion&) const = default;
+};
+SelectedInstallationVersion SelectedInstallationRevision(Profile& profile);
 void InvalidateSelectedInstallation(Profile& profile);
+// Runs only the short durable rename under producer and installation fences.
+base::RepeatingCallback<bool(base::OnceCallback<bool()>)>
+MakeSelectedInstallationCommitFence(Profile& profile,
+                                    SelectedInstallationVersion expected);
 
 // Every currently live paired pipe exposed by Edge, deduplicated by lease,
 // device and workspace. Empty when no live paired route exists. UI thread.

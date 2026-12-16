@@ -1504,7 +1504,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
     if (!paired_offer_ || !paired_offer_access_ || paired_offer_id_ != id ||
         paired_offer_access_->owner_profile_path != profile.GetPath() ||
-        !paired_offer_revision_ ||
+        !paired_offer_revision_ || !paired_offer_revision_->session ||
         *paired_offer_revision_ != edge::SelectedInstallationRevision(profile)) {
       if (multi_pipe_retirement_)
         multi_pipe_retirement_->Retire();
@@ -1532,6 +1532,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   scoped_refptr<PairedJoinAttempt> NewGuardedJoinAttempt(
       content::WeakDocumentPtr document) {
     auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+    auto* owner = Profile::FromBrowserContext(web_ui()->GetWebContents()->GetBrowserContext());
+    attempt->SetCommitFence(
+        edge::MakeSelectedInstallationCommitFence(*owner, *paired_offer_revision_));
     attempt->SetAdmissionGuard(
         base::SequencedTaskRunner::GetCurrentDefault(),
         base::BindRepeating(
@@ -1772,9 +1775,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               Profile& profile,
                               content::RenderFrameHost& frame) {
     const auto document = frame.GetWeakDocumentPtr();
-    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
+    const edge::SelectedInstallationVersion selection_revision = edge::SelectedInstallationRevision(profile);
     auto access = edge::GetSelectedSyncPipeAccess(profile);
-    if (selection_revision != edge::SelectedInstallationRevision(profile) ||
+    if (!selection_revision.session || selection_revision != edge::SelectedInstallationRevision(profile) ||
         !access || access->owner_profile_path != profile.GetPath() ||
         access->principal.empty() || !access->engine_origin.is_valid() ||
         !access->lease || !access->lease->IsLive() ||
@@ -1837,7 +1840,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
            base::Value callback, edge::EdgeSyncPipeAccess captured,
-           uint64_t selection_revision, base::DictValue result) {
+           edge::SelectedInstallationVersion selection_revision, base::DictValue result) {
           if (!self || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                                               self->web_ui()->GetWebContents()))
             return;
@@ -1876,7 +1879,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                  Profile& profile,
                                  content::RenderFrameHost& frame,
                                  content::WebContents& contents) {
-    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
+    const edge::SelectedInstallationVersion selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -1910,7 +1913,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           access.lease->server_id() == roster_owner->lease->server_id())
         accesses.push_back(std::move(access));
     }
-    if (accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
+    if (!selection_revision.session || accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
       ReplyError(callback_id, "sync_unavailable", "Check the current pairing and try again.");
       return;
     }
@@ -1937,7 +1940,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
-           std::string set, uint64_t selection_revision,
+           std::string set, edge::SelectedInstallationVersion selection_revision,
            std::optional<std::pair<edge::EdgeSyncPipeAccess,
                                    std::optional<base::DictValue>>> result) {
           if (!self)
@@ -1968,7 +1971,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                  base::Value callback_id,
                                  edge::EdgeSyncPipeAccess requested,
                                  std::string set,
-                                 uint64_t selection_revision,
+                                 edge::SelectedInstallationVersion selection_revision,
                                  std::optional<base::DictValue> offer) {
     paired_offer_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -2132,7 +2135,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                 Profile& profile,
                                 content::RenderFrameHost& frame,
                                 content::WebContents& contents) {
-    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
+    const edge::SelectedInstallationVersion selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -2162,7 +2165,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         accesses.push_back(std::move(pipe));
       }
     }
-    if (accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
+    if (!selection_revision.session || accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
       return;
@@ -2192,7 +2195,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   void FinishLoadJoinWorkspaces(content::WeakDocumentPtr document,
                                 base::Value callback_id,
                                 edge::EdgeSyncPipeAccess requested,
-                                uint64_t selection_revision,
+                                edge::SelectedInstallationVersion selection_revision,
                                 std::optional<base::ListValue> rows) {
     join_workspaces_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -3953,7 +3956,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           // Across a required relaunch keep the original plan so the next
           // Welcome can account for every selected set before clearing it.
           return require_resume || hold_for_bookmarks ||
-                 CompletePairedJoinJournal(owner_path, journal);
+                 CompletePairedJoinJournal(
+                     owner_path, journal,
+                     base::BindRepeating(&PairedJoinAttempt::CommitIfCurrent, attempt));
         }, owner->GetPath(), manager->user_data_dir(), multi_pipe_journal_,
         multi_pipe_requires_restart_ || restart, has_verified_set, std::move(staged),
         multi_pipe_receipt_accesses_, pending_join_selection_.Clone(),
@@ -3981,6 +3986,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local confirmation.");
       return;
     }
+    auto* owner = Profile::FromBrowserContext(web_ui()->GetWebContents()->GetBrowserContext());
+    if (!owner || !multi_pipe_retirement_ || multi_pipe_retirement_->retired() ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
+      return;
+    }
     const bool has_verified_set = std::ranges::any_of(
         pending_join_modes_, [](const auto& entry) {
           return entry.second.is_bool() && entry.second.GetBool();
@@ -3998,6 +4010,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     paired_offer_pending_ = has_verified_set && !restart;
     if (restart) {
+      if (multi_pipe_retirement_->retired() ||
+          !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+        paired_offer_pending_ = false;
+        ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
+        return;
+      }
       ResolveJavascriptCallback(callback_id,
           base::DictValue().Set("ok", true).Set("value", "restart_required"));
       chrome::AttemptRestart();
@@ -4027,7 +4045,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto active = sync::ActiveSyncSettings(*target);
     if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) == scoped.pending &&
         active && active->route == sync::SyncRoute::kPipe &&
-        active->sync_profile_id == scoped.sync_id) {
+        active->sync_profile_id == scoped.sync_id &&
+        !multi_pipe_retirement_->retired() &&
+        IsCurrentPairedOffer(*owner, paired_offer_id_)) {
       ResolveJavascriptCallback(callback_id,
           base::DictValue().Set("ok", true).Set("value", "applied"));
       return;
@@ -4454,7 +4474,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                     completed[i].sync_id, completed[i].pending, attempts[i]))
               return false;
           }
-          return !attempt->retired() && CompletePairedJoinJournal(path, journal);
+          return !attempt->retired() && CompletePairedJoinJournal(
+              path, journal,
+              base::BindRepeating(&PairedJoinAttempt::CommitIfCurrent, attempt));
         }, owner->GetPath(), g_browser_process->profile_manager()->user_data_dir(),
         multi_pipe_journal_, multi_pipe_receipt_accesses_,
         pending_join_selection_.Clone(), paired_offer_->Clone(), multi_pipe_retirement_,
@@ -4893,6 +4915,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               web_ui()->GetWebContents())) {
       return;
     }
+    auto* owner = Profile::FromBrowserContext(web_ui()->GetWebContents()->GetBrowserContext());
+    if (!owner || !multi_pipe_retirement_ || multi_pipe_retirement_->retired() ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
+      return;
+    }
     switch (outcome) {
       case sync::BookmarkJoinOutcome::kWrongSet:
         ReplyError(callback_id, "wrong_sign_in_set",
@@ -4930,7 +4958,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                              Profile& profile,
                              content::RenderFrameHost& frame,
                              content::WebContents& contents) {
-    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
+    const edge::SelectedInstallationVersion selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -4943,7 +4971,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* service = edge::GetEdgeSettingsService(profile);
     auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (selection_revision != edge::SelectedInstallationRevision(profile) || !access ||
+    if (!selection_revision.session || selection_revision != edge::SelectedInstallationRevision(profile) || !access ||
         (offer_id && (*offer_id != paired_offer_id_ || !paired_offer_ ||
                       !paired_offer_access_ ||
                       !IsCurrentPairedOffer(profile, *offer_id) ||
@@ -4994,7 +5022,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   void FinishPairedSyncOffer(content::WeakDocumentPtr document,
                              base::Value callback_id,
                              edge::EdgeSyncPipeAccess requested,
-                             uint64_t selection_revision,
+                             edge::SelectedInstallationVersion selection_revision,
                              std::optional<base::DictValue> offer) {
     paired_offer_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -5645,7 +5673,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool join_workspaces_pending_ = false;
   std::vector<std::string> join_unpaired_workspaces_;
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
-  std::optional<uint64_t> join_roster_revision_;
+  std::optional<edge::SelectedInstallationVersion> join_roster_revision_;
   std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
   base::ListValue pending_join_selection_;
   bool pending_join_requires_code_ = false;
@@ -5664,7 +5692,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
-  std::optional<uint64_t> paired_offer_revision_;
+  std::optional<edge::SelectedInstallationVersion> paired_offer_revision_;
   std::string paired_offer_id_;
   std::optional<sync::SyncKey> verified_paired_key_;
   struct VerifiedJoinKey {

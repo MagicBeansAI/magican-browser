@@ -14,6 +14,7 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
+#include "base/synchronization/lock.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/values.h"
@@ -87,17 +88,23 @@ class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
  public:
   void SetAdmissionGuard(scoped_refptr<base::SequencedTaskRunner> runner,
                          base::RepeatingCallback<bool()> guard);
+  void SetCommitFence(base::RepeatingCallback<bool(base::OnceCallback<bool()>)> fence);
+  bool CommitIfCurrent(base::OnceCallback<bool()> commit);
   // Install only before starting the worker; lets tests deterministically
   // pause the timed-out worker and advance the admission clock.
   void SetAdmissionClockForTesting(
       base::RepeatingCallback<base::TimeTicks()> clock,
       base::RepeatingClosure after_wait);
   bool TryAdmit();
-  void Retire() { state_.fetch_or(kRetired); }
+  void Retire() {
+    base::AutoLock lock(retirement_lock_);
+    state_.fetch_or(kRetired);
+  }
   bool retired() const { return (state_.load() & kRetired) != 0; }
   bool may_have_written() const { return (state_.load() & kAdmitted) != 0; }
 
  private:
+  bool TryAdmitWithFence();
   bool TryAdmitUnchecked() {
     unsigned current = state_.load();
     do {
@@ -111,6 +118,8 @@ class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
   static constexpr unsigned kRetired = 1;
   static constexpr unsigned kAdmitted = 2;
   std::atomic<unsigned> state_{0};
+  base::Lock retirement_lock_;
+  base::RepeatingCallback<bool(base::OnceCallback<bool()>)> commit_fence_;
   scoped_refptr<base::SequencedTaskRunner> guard_runner_;
   base::RepeatingCallback<bool()> guard_;
   base::RepeatingCallback<base::TimeTicks()> clock_for_testing_;

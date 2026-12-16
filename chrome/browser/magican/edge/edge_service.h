@@ -84,6 +84,9 @@ struct EdgeConfiguration {
   base::FilePath runtime_root;
   GURL origin;
   uint64_t credential_revision;
+  // Producer revisions sampled with the native authenticated snapshot.
+  std::optional<uint64_t> settings_route_revision;
+  std::optional<uint64_t> engine_session_generation;
   bool engine_session_active;
   std::vector<std::string> cua_operations;
   bool messages_available;

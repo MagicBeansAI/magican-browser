@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/values.h"
 
@@ -61,7 +62,8 @@ bool ClearPairedJoinJournal(const base::FilePath& profile,
 // Atomically preserves the exact completed attempt while removing the pending
 // name. A retry after an uncertain final reply can recover that same attempt.
 bool CompletePairedJoinJournal(const base::FilePath& profile,
-                               std::string_view expected);
+                               std::string_view expected,
+                               base::RepeatingCallback<bool(base::OnceCallback<bool()>)> fence = {});
 // Only a new explicit join may retire an already confirmed prior completion.
 bool DiscardCompletedPairedJoinJournal(const base::FilePath& profile,
                                        std::string_view expected);

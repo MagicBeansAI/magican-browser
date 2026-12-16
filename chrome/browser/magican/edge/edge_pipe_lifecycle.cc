@@ -12,6 +12,11 @@
 #include "base/strings/strcat.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_mac.h"
+#endif
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/profiles/profile.h"
@@ -637,6 +642,15 @@ std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
   if (!browser_profile_ || !HasLivePairedIrohRoute()) {
     return std::nullopt;
   }
+  if (configuration_->settings_route_revision &&
+      *configuration_->settings_route_revision != settings::EngineRouteRevision())
+    return std::nullopt;
+#if BUILDFLAG(IS_MAC)
+  if (configuration_->engine_session_generation &&
+      (!credential::EngineSessionGeneration() ||
+       *configuration_->engine_session_generation != credential::EngineSessionGeneration()))
+    return std::nullopt;
+#endif
   EdgeSyncPipeAccess access;
   access.lease = configuration_->pipe_lease;
   access.engine_origin = configuration_->origin;

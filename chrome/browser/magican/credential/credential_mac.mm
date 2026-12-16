@@ -820,6 +820,15 @@ uint64_t EngineSessionGeneration() {
   return (generation & 1u) == 0 ? generation : 0;
 }
 
+bool RunIfEngineSessionCurrent(uint64_t generation,
+                               base::OnceCallback<bool()> commit) {
+  base::AutoTryLock lock(EngineSessionWriteLock());
+  if (!lock.is_acquired() || !generation ||
+      EngineSessionGeneration() != generation)
+    return false;
+  return std::move(commit).Run();
+}
+
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(
     std::string_view service,
     std::string_view account,

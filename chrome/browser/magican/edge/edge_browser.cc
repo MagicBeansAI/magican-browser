@@ -18,11 +18,16 @@
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/task/thread_pool.h"
+#include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/credential/credential_edge.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_mac.h"
+#endif
 #include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/sync/magican_sync_pipe_access.h"
 #include "chrome/browser/profiles/profile.h"
@@ -48,9 +53,25 @@ base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>& TestRoster() {
   return *provider;
 }
 
-std::map<base::FilePath, uint64_t>& SelectionRevisions() {
-  static base::NoDestructor<std::map<base::FilePath, uint64_t>> revisions;
+class SelectionAuthority : public base::RefCountedThreadSafe<SelectionAuthority> {
+ public:
+  base::Lock lock;
+  uint64_t revision GUARDED_BY(lock) = 0;
+ private:
+  friend class base::RefCountedThreadSafe<SelectionAuthority>;
+  ~SelectionAuthority() = default;
+};
+
+std::map<base::FilePath, scoped_refptr<SelectionAuthority>>& SelectionRevisions() {
+  static base::NoDestructor<std::map<base::FilePath, scoped_refptr<SelectionAuthority>>> revisions;
   return *revisions;
+}
+
+scoped_refptr<SelectionAuthority> AuthorityFor(Profile& profile) {
+  auto& authority = SelectionRevisions()[profile.GetPath()];
+  if (!authority)
+    authority = base::MakeRefCounted<SelectionAuthority>();
+  return authority;
 }
 
 class EdgeBrowser final : public ProfileManagerObserver,
@@ -602,14 +623,49 @@ std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile) {
   return service ? service->GetSyncPipeAccess() : std::nullopt;
 }
 
-uint64_t SelectedInstallationRevision(Profile& profile) {
-  return SelectionRevisions()[profile.GetPath()];
+SelectedInstallationVersion SelectedInstallationRevision(Profile& profile) {
+  auto authority = AuthorityFor(profile);
+  base::AutoLock lock(authority->lock);
+#if BUILDFLAG(IS_MAC)
+  return {authority->revision, settings::EngineRouteRevision(),
+          credential::EngineSessionGeneration()};
+#else
+  return {authority->revision, settings::EngineRouteRevision(), 1};
+#endif
 }
 
 void InvalidateSelectedInstallation(Profile& profile) {
-  auto& revision = SelectionRevisions()[profile.GetPath()];
-  CHECK_NE(revision, std::numeric_limits<uint64_t>::max());
-  ++revision;
+  auto authority = AuthorityFor(profile);
+  base::AutoLock lock(authority->lock);
+  CHECK_NE(authority->revision, std::numeric_limits<uint64_t>::max());
+  ++authority->revision;
+}
+
+base::RepeatingCallback<bool(base::OnceCallback<bool()>)>
+MakeSelectedInstallationCommitFence(Profile& profile,
+                                    SelectedInstallationVersion expected) {
+  return base::BindRepeating(
+      [](scoped_refptr<SelectionAuthority> authority,
+         SelectedInstallationVersion expected, base::OnceCallback<bool()> commit) {
+        base::AutoTryLock settings_lock(settings::SettingsWriteLock());
+        if (!settings_lock.is_acquired() ||
+            settings::EngineRouteRevision() != expected.route)
+          return false;
+        auto guarded = base::BindOnce(
+                [](scoped_refptr<SelectionAuthority> authority,
+                   uint64_t revision, base::OnceCallback<bool()> commit) {
+                  base::AutoTryLock lock(authority->lock);
+                  if (!lock.is_acquired() || authority->revision != revision)
+                    return false;
+                  return std::move(commit).Run();
+                }, authority, expected.installation, std::move(commit));
+#if BUILDFLAG(IS_MAC)
+        return credential::RunIfEngineSessionCurrent(expected.session,
+                                                     std::move(guarded));
+#else
+        return expected.session == 1 && std::move(guarded).Run();
+#endif
+      }, AuthorityFor(profile), expected);
 }
 
 std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {

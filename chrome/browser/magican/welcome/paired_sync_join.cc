@@ -79,6 +79,36 @@ void PairedJoinAttempt::SetAdmissionGuard(
   guard_ = std::move(guard);
 }
 
+void PairedJoinAttempt::SetCommitFence(
+    base::RepeatingCallback<bool(base::OnceCallback<bool()>)> fence) {
+  commit_fence_ = std::move(fence);
+}
+
+bool PairedJoinAttempt::CommitIfCurrent(base::OnceCallback<bool()> commit) {
+  if (commit_fence_.is_null())
+    return false;
+  return commit_fence_.Run(base::BindOnce(
+      [](scoped_refptr<PairedJoinAttempt> attempt,
+         base::OnceCallback<bool()> commit) {
+        base::AutoTryLock lock(attempt->retirement_lock_);
+        if (!lock.is_acquired() || attempt->retired())
+          return false;
+        return std::move(commit).Run();
+      }, base::WrapRefCounted(this), std::move(commit)));
+}
+
+bool PairedJoinAttempt::TryAdmitWithFence() {
+  if (commit_fence_.is_null())
+    return TryAdmitUnchecked();  // Isolated transport fixtures only.
+  const bool admitted = commit_fence_.Run(base::BindOnce(
+      [](scoped_refptr<PairedJoinAttempt> attempt) {
+        return attempt->TryAdmitUnchecked();
+      }, base::WrapRefCounted(this)));
+  if (!admitted)
+    Retire();
+  return admitted;
+}
+
 void PairedJoinAttempt::SetAdmissionClockForTesting(
     base::RepeatingCallback<base::TimeTicks()> clock,
     base::RepeatingClosure after_wait) {
@@ -108,14 +138,14 @@ class AdmissionHandoff : public base::RefCountedThreadSafe<AdmissionHandoff> {
 
 bool PairedJoinAttempt::TryAdmit() {
   if (!guard_runner_)
-    return TryAdmitUnchecked();
+    return TryAdmitWithFence();
   auto handoff = base::MakeRefCounted<AdmissionHandoff>(clock_for_testing_);
   if (guard_runner_->RunsTasksInCurrentSequence()) {
     if (!guard_.Run() || handoff->Now() >= handoff->deadline) {
       Retire();
       return false;
     }
-    return TryAdmitUnchecked();
+    return TryAdmitWithFence();
   }
   if (!guard_runner_->PostTask(FROM_HERE, base::BindOnce(
           [](scoped_refptr<PairedJoinAttempt> attempt,
@@ -132,7 +162,7 @@ bool PairedJoinAttempt::TryAdmit() {
               base::AutoLock lock(handoff->lock);
               if (!handoff->expired && allowed &&
                   handoff->Now() < handoff->deadline)
-                handoff->admitted = attempt->TryAdmitUnchecked();
+                handoff->admitted = attempt->TryAdmitWithFence();
               else {
                 handoff->expired = true;
                 attempt->Retire();

@@ -55,6 +55,7 @@
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "chrome/browser/magican/sync/magican_sync_service.h"
@@ -1860,6 +1861,86 @@ IN_PROC_BROWSER_TEST_F(
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeInvalidationBeforeCompletionKeepsJournalPending) {
+  if (!welcome::HasWelcomeAssets())
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+  base::ScopedTempDir credentials;
+  ASSERT_TRUE(credentials.CreateUniqueTempDir());
+  JoinTestKeychain keychain;
+  ASSERT_TRUE(keychain.Create(credentials.GetPath().AppendASCII("test.keychain")));
+  Profile* owner = GetProfile();
+  const auto key = FixtureSyncKey(1);
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one", 'a', key);
+  ASSERT_TRUE(hub.Start());
+  auto access = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] { return std::vector<EdgeSyncPipeAccess>{access}; }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default').then(value => value.profileId)
+  )"));
+  ASSERT_EQ("ok", content::EvalJs(contents, content::JsReplace(
+      "magicanWelcome.join.submitCode('personal', $1, $2)",
+      kPersonalSyncProfile, sync::SyncKeyToCode(key))));
+  const char kFinish[] = R"(
+    magicanWelcome.join.finish(['default'], {personal: true}).catch(error => error.code)
+  )";
+  hub.DropNextJoinReply();
+  ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(welcome::PairedJournalState::kPresent, saved.state);
+  const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(plan);
+  const auto* row = FindJournalRow(*plan, "default");
+  const auto* id = row ? row->FindString("attempt_id") : nullptr;
+  ASSERT_TRUE(id);
+  const auto target = welcome::ResolvePairedBookmarkTarget(*owner, hub.offer(), access);
+  ASSERT_TRUE(target);
+  auto* local = g_browser_process->local_state();
+  auto mappings = local->GetDict(prefs::kMagicanWorkspaceProfiles).Clone();
+  mappings.Set(target->mapping_key, target->directory);
+  local->SetDict(prefs::kMagicanWorkspaceProfiles, std::move(mappings));
+  auto* prefs = owner->GetPrefs();
+  prefs->SetDict(sync::kPairedBookmarkJoinPref, target->pending.Clone());
+  prefs->SetDict(sync::kSyncPipeScopePref, target->pending.Clone());
+  prefs->SetString(sync::kSyncProfileIdPref, target->sync_id);
+  prefs->SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+  prefs->SetBoolean("sync.enable_local_sync_backend", true);
+  MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
+  ASSERT_TRUE(sync::CreateTransportFactory(*owner, "PR44 selection fence"));
+  ASSERT_NO_FATAL_FAILURE(SeedBookmarkJoinWitness(*owner, *id));
+  auto ui = base::SequencedTaskRunner::GetCurrentDefault();
+  auto switched = base::MakeRefCounted<base::RefCountedData<std::atomic<bool>>>(
+      std::in_place, false);
+  auto owner_weak = owner->GetWeakPtr();
+  auto completion = welcome::OverrideBeforeJoinCompletionForTesting(
+      base::BindLambdaForTesting([ui, owner_weak, switched] {
+        auto done = base::MakeRefCounted<base::RefCountedData<base::WaitableEvent>>();
+        if (ui->PostTask(FROM_HERE, base::BindOnce(
+                [](base::WeakPtr<Profile> owner,
+                   scoped_refptr<base::RefCountedData<base::WaitableEvent>> done,
+                   scoped_refptr<base::RefCountedData<std::atomic<bool>>> switched) {
+                  if (owner) {
+                    InvalidateSelectedInstallation(*owner);
+                    switched->data.store(true);
+                  }
+                  done->data.Signal();
+                }, owner_weak, done, switched)))
+          done->data.TimedWait(base::Seconds(5));
+      }));
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_TRUE(switched->data.load());
+  const auto after = welcome::ReadPairedJoinJournal(owner->GetPath());
+  EXPECT_EQ(welcome::PairedJournalState::kPresent, after.state);
+  EXPECT_EQ(saved.record, after.record);
+  EXPECT_EQ(1u, hub.join_posts().size());
+  EXPECT_TRUE(prefs->GetBoolean(sync::kResumePairedJoinPlanPref));
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        WelcomeRecoveryIsScopedToTheSelectedPairing) {
   if (!welcome::HasWelcomeAssets()) {
     GTEST_SKIP() << "Packaged Welcome assets are required.";
@@ -2088,6 +2169,16 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        WelcomeConfirmationRejectsLateInstallationSwitch) {
   if (!welcome::HasWelcomeAssets())
     GTEST_SKIP() << "Packaged Welcome assets are required.";
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir settings_dir;
+  ASSERT_TRUE(settings_dir.CreateUniqueTempDir());
+  const auto config = settings_dir.GetPath().AppendASCII("magician.toml");
+  constexpr char kA[] = "[network]\nengine_base_url = 'https://engine.example'\n";
+  constexpr char kB[] = "[network]\nengine_base_url = 'https://replacement.example'\n";
+  {
+    base::AutoLock lock(settings::SettingsWriteLock());
+    ASSERT_TRUE(settings::WriteConfigFile(config, kA));
+  }
   JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
                         'a', FixtureSyncKey(1));
   JoinLoopbackHub second("default", "personal", kPersonalSyncProfile, "two",
@@ -2102,6 +2193,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        .peer_node_id = "fixture-peer"}, 3);
   auto selected = a;
   bool switch_on_admission = false;
+  bool committed_round_trip = false;
   int selection_reads = 0;
   auto roster = OverrideLiveSyncPipeAccessesForTesting(
       base::BindLambdaForTesting([&] {
@@ -2109,9 +2201,11 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
         // selected read is the queued worker's UI admission callback.
         if (switch_on_admission && ++selection_reads == 3) {
           selected = b;
-          InvalidateSelectedInstallation(*GetProfile());
+          base::AutoLock lock(settings::SettingsWriteLock());
+          const bool wrote_b = settings::WriteConfigFile(config, kB);
+          const bool wrote_a = settings::WriteConfigFile(config, kA);
+          committed_round_trip = wrote_b && wrote_a;
           selected = a;
-          InvalidateSelectedInstallation(*GetProfile());
         }
         return std::vector<EdgeSyncPipeAccess>{selected, a};
       }));
@@ -2128,6 +2222,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       .catch(error => error.code)
   )"));
   EXPECT_GE(selection_reads, 3);
+  EXPECT_TRUE(committed_round_trip);
   EXPECT_EQ(0, first.confirmation_posts());
   EXPECT_EQ(0, second.confirmation_posts());
   switch_on_admission = false;
@@ -2150,6 +2245,12 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
     GTEST_SKIP() << "Packaged Welcome assets are required.";
   base::ScopedAllowBlockingForTesting allow_blocking;
   base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+  base::ScopedTempDir credentials;
+  ASSERT_TRUE(credentials.CreateUniqueTempDir());
+  JoinTestKeychain keychain;
+  ASSERT_TRUE(keychain.Create(credentials.GetPath().AppendASCII("test.keychain")));
+  ASSERT_TRUE(credential::StoreGenericPassword(
+      credential::kEngineSessionService, "pr44-fixture", "session-a", false));
   Profile* owner = GetProfile();
   JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
                         'a', FixtureSyncKey(1));
@@ -2165,6 +2266,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   auto selected = a;
   bool switch_when_published = false;
   bool switched = false;
+  bool committed_round_trip = false;
   std::string published;
   auto roster = OverrideLiveSyncPipeAccessesForTesting(
       base::BindLambdaForTesting([&] {
@@ -2174,9 +2276,12 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
             switched = true;
             published = saved.record;
             selected = b;
-            InvalidateSelectedInstallation(*owner);
+            const bool wrote_b = credential::StoreGenericPassword(
+                credential::kEngineSessionService, "pr44-fixture", "session-b", false);
+            const bool wrote_a = credential::StoreGenericPassword(
+                credential::kEngineSessionService, "pr44-fixture", "session-a", false);
+            committed_round_trip = wrote_b && wrote_a;
             selected = a;
-            InvalidateSelectedInstallation(*owner);
           }
         }
         return std::vector<EdgeSyncPipeAccess>{selected, a};
@@ -2192,6 +2297,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
     magicanWelcome.join.finish(['default'], {personal: false}).catch(error => error.code)
   )"));
   EXPECT_TRUE(switched);
+  EXPECT_TRUE(committed_round_trip);
   ASSERT_FALSE(published.empty());
   EXPECT_EQ(published, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
   EXPECT_TRUE(first.join_posts().empty());
