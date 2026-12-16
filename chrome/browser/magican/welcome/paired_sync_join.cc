@@ -211,20 +211,21 @@ namespace {
 
 // This operation authorizes membership for the exact confirmed slot. It does
 // not touch local sync settings or send the passphrase to the engine.
-bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
-                         const base::DictValue& offered,
-                         scoped_refptr<PairedJoinAttempt> attempt = nullptr) {
+PairedJoinOutcome AdmitPairedSyncJoin(
+    const edge::EdgeSyncPipeAccess& access,
+    const base::DictValue& offered,
+    scoped_refptr<PairedJoinAttempt> attempt = nullptr) {
   const auto* profile = offered.FindDict("profile");
   const auto* id = profile ? profile->FindString("id") : nullptr;
   const auto* binding = offered.FindDict("binding");
   if (!id || !sync::IsValidSyncProfileId(*id) || !binding ||
       !profile->FindBool("confirmed").value_or(false) ||
       !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access)) {
-    return false;
+    return PairedJoinOutcome::kNotSent;
   }
   auto body = base::WriteJson(*binding);
   if (!body) {
-    return false;
+    return PairedJoinOutcome::kNotSent;
   }
   auto request = PairedSyncRequest(access, "POST",
                                    kPairedSyncPath + *id + "/join-verified");
@@ -234,11 +235,15 @@ bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   std::optional<credential::InboundHttp> response;
+  auto send_outcome = PairedJoinOutcome::kNotSent;
   if (attempt) {
     auto guarded = transport->SendWithAdmission(
         request, base::BindRepeating(&PairedJoinAttempt::TryAdmit, attempt));
+    if (guarded.state == credential::GuardedSendState::kMayHaveWritten)
+      send_outcome = PairedJoinOutcome::kMayHaveWritten;
     response = std::move(guarded.response);
   } else {
+    send_outcome = PairedJoinOutcome::kMayHaveWritten;
     auto reply = transport->Send(request);
     if (reply.has_value())
       response = std::move(*reply);
@@ -246,16 +251,19 @@ bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
   if (!response || response->status != 200 ||
       response->body.size() > kMaxPairedSyncOfferBytes ||
       !HasLivePairedOrigin(access)) {
-    return false;
+    return send_outcome;
   }
   const auto joined =
       base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   const auto* joined_id = joined ? joined->FindString("id") : nullptr;
   const auto* joined_binding =
       joined ? joined->FindDict("sign_in_binding") : nullptr;
-  return joined_id && *joined_id == *id && joined_binding &&
-         *joined_binding == *binding &&
-         joined->FindBool("joined").value_or(false);
+  if (joined_id && *joined_id == *id && joined_binding &&
+      *joined_binding == *binding &&
+      joined->FindBool("joined").value_or(false)) {
+    return PairedJoinOutcome::kJoined;
+  }
+  return send_outcome;
 }
 
 }  // namespace
@@ -264,7 +272,7 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
                                             base::DictValue offered,
                                             sync::SyncKey key) {
   using State = VerifiedPairedSyncCode::State;
-  if (!AdmitPairedSyncJoin(access, offered)) {
+  if (AdmitPairedSyncJoin(access, offered) != PairedJoinOutcome::kJoined) {
     return {};
   }
 
@@ -344,7 +352,7 @@ bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
   // `join-verified` fails closed on any binding drift, and
   // `AdmitPairedSyncJoin` already posts the offer's binding and requires the
   // reply's `sign_in_binding` to equal it.
-  return AdmitPairedSyncJoin(access, offered);
+  return AdmitPairedSyncJoin(access, offered) == PairedJoinOutcome::kJoined;
 }
 
 std::optional<base::ListValue> FetchJoinWorkspaces(
@@ -449,10 +457,14 @@ PairedJoinOutcome JoinPairedMemberships(
   if (!attempt || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
   for (const auto& [access, offer] : enrollments) {
-    if (attempt->retired() || !access.lease || !access.lease->IsLive() ||
-        !AdmitPairedSyncJoin(access, offer, attempt)) {
+    if (attempt->retired() || !access.lease || !access.lease->IsLive()) {
       return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
                                          : PairedJoinOutcome::kNotSent;
+    }
+    const auto outcome = AdmitPairedSyncJoin(access, offer, attempt);
+    if (outcome != PairedJoinOutcome::kJoined) {
+      return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
+                                         : outcome;
     }
   }
   if (attempt->retired())
