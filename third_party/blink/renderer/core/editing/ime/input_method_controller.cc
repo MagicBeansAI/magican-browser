@@ -626,12 +626,9 @@ bool InputMethodController::CommitText(
     const Vector<ImeTextSpan>& ime_text_spans,
     int relative_caret_position) {
   last_unambiguous_commit_recipient_ = nullptr;
-  // Composition callbacks may retarget the edit without leaving a provable
-  // recipient. Ordinary insertions are checked across beforeinput below.
-  commit_recipient_ambiguous_ = HasComposition();
-  Element* const initial_focus = GetDocument().FocusedElement();
-  Element* const initial_root =
-      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement();
+  // CommitText success includes no-ops and cancelled/retargeted TextEvents.
+  // Until the editor attests an applied recipient, publish none.
+  commit_recipient_ambiguous_ = true;
   bool result;
   if (HasComposition()) {
     result = ReplaceCompositionAndMoveCaret(text, relative_caret_position,
@@ -639,13 +636,6 @@ bool InputMethodController::CommitText(
   } else {
     result =
         InsertTextAndMoveCaret(text, relative_caret_position, ime_text_spans);
-  }
-
-  if (result && IsAvailable() && !commit_recipient_ambiguous_ && initial_focus &&
-      initial_focus->isConnected() &&
-      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() ==
-          initial_root) {
-    last_unambiguous_commit_recipient_ = initial_focus;
   }
 
   // 'compositionend' event handler could remove current frame.

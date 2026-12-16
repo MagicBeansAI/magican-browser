@@ -565,11 +565,25 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   send_input(R"({"id":5,"method":"Input.insertText","params":{
     "text":"hello"
   }})", type_token);
-  const auto type_description = take(type_token);
-  if (type_description) {
-    EXPECT_EQ("textbox", type_description->role);
-    EXPECT_FALSE(type_description->name.has_value());
-  }
+  EXPECT_FALSE(take(type_token));
+  EXPECT_EQ("hello", content::EvalJs(contents, "document.querySelector('#entry').value"));
+
+  // A successful no-op and a page-cancelled insertion cannot attest an edit.
+  command.command_id = 124;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto empty_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(empty_token.is_empty());
+  send_input(R"({"id":6,"method":"Input.insertText","params":{"text":""}})", empty_token);
+  EXPECT_FALSE(take(empty_token));
+  ASSERT_TRUE(content::ExecJs(contents,
+      "document.querySelector('#entry').addEventListener('beforeinput', e => e.preventDefault());"));
+  command.command_id = 125;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto cancelled_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(cancelled_token.is_empty());
+  send_input(R"({"id":7,"method":"Input.insertText","params":{"text":"blocked"}})", cancelled_token);
+  EXPECT_FALSE(take(cancelled_token));
+  EXPECT_EQ("hello", content::EvalJs(contents, "document.querySelector('#entry').value"));
 
   command.work_action = "capture";
   command.command_id = 25;
