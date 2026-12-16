@@ -3855,7 +3855,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "This Mac's bookmarks could not be checked.");
       return;
     }
-    const auto* binding = paired_offer_ ? paired_offer_->FindDict("binding") : nullptr;
+    const auto* binding = expected.FindDict("binding");
     const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
     const auto* choice = set ? pending_bookmark_choices_.FindString(*set) : nullptr;
     if (*has_bookmarks && !choice) {
@@ -3926,7 +3926,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), document,
                        callback_id.Clone(),
                        sync::BookmarkJoinOutcome::kUnavailable));
-    const auto* binding = paired_offer_ ? paired_offer_->FindDict("binding") : nullptr;
+    const auto* binding = expected.FindDict("binding");
     const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
     const auto* saved_choice = set ? pending_bookmark_choices_.FindString(*set) : nullptr;
     const auto decision = saved_choice && *saved_choice == "replace"
@@ -4063,6 +4063,46 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (!IsCurrentPairedOffer(*owner, offer_id)) {
+      return false;
+    }
+    if (!multi_pipe_journal_.empty()) {
+      const auto* workspace = expected.FindString("workspace");
+      const auto* sync_id = expected.FindString("sync_profile");
+      const auto plan = base::JSONReader::ReadDict(multi_pipe_journal_,
+                                                   base::JSON_PARSE_RFC);
+      const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+      if (!workspace || !sync_id || !rows ||
+          !BookmarkAttemptForTarget(expected, *sync_id))
+        return false;
+      const auto routes = edge::GetLiveSyncPipeAccesses();
+      for (const auto& row : *rows) {
+        const auto* value = row.GetIfDict();
+        const auto* row_workspace = value ? value->FindString("workspace") : nullptr;
+        const auto* offer = value ? value->FindDict("offer") : nullptr;
+        if (!row_workspace || *row_workspace != *workspace || !offer)
+          continue;
+        for (const auto& captured : multi_pipe_receipt_accesses_) {
+          if (captured.workspace != *workspace ||
+              captured.owner_profile_path != owner->GetPath() ||
+              std::ranges::none_of(routes, [&](const auto& current) {
+                return current.owner_profile_path == owner->GetPath() &&
+                       SamePairedAccess(captured, current);
+              }))
+            continue;
+          const auto fresh = ResolvePairedBookmarkTarget(*owner, *offer, captured);
+          const auto active = sync::ActiveSyncSettings(target);
+          return fresh && fresh->directory == target.GetPath().BaseName().AsUTF8Unsafe() &&
+                 fresh->pending == expected && active && active->pipe_scope &&
+                 active->route == sync::SyncRoute::kPipe &&
+                 active->sync_profile_id == *sync_id &&
+                 active->pipe_scope->owner == owner->GetPath().AsUTF8Unsafe() &&
+                 active->pipe_scope->workspace == captured.workspace &&
+                 active->pipe_scope->device == captured.device_id &&
+                 active->pipe_scope->server == captured.lease->server_id() &&
+                 active->pipe_scope->peer == captured.lease->peer_node_id() &&
+                 target.GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) == expected;
+        }
+      }
       return false;
     }
     const auto routes = edge::GetLiveSyncPipeAccesses();
