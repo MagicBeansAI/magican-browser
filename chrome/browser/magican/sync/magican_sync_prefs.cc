@@ -23,6 +23,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   // never travel through sync (design §6).
   registry->RegisterStringPref(kSyncProfileIdPref, std::string());
   registry->RegisterStringPref(kSyncRoutePref, std::string());
+  registry->RegisterDictionaryPref(kSyncPipeScopePref);
   // Default on. The passphrase glue still selects nothing until the custom
   // passphrase is in use, and selects a type outside these three only on an
   // explicit opt-in (History, Passwords).
@@ -90,6 +91,22 @@ std::optional<SyncSettings> ReadSyncSettings(const PrefService& prefs) {
     settings.route = SyncRoute::kLocal;
   } else if (route == kRoutePipe) {
     settings.route = SyncRoute::kPipe;
+    const auto& scope = prefs.GetDict(kSyncPipeScopePref);
+    if (!scope.empty()) {
+      const auto* owner = scope.FindString("owner");
+      const auto* workspace = scope.FindString("workspace");
+      const auto* device = scope.FindString("device");
+      const auto* server = scope.FindString("server");
+      const auto* peer = scope.FindString("peer");
+      const auto* scope_id = scope.FindString("sync_profile");
+      if (!owner || owner->empty() || !workspace || workspace->empty() ||
+          !device || device->empty() || !server || server->empty() ||
+          !peer || peer->empty() || !scope_id || *scope_id != id) {
+        return std::nullopt;
+      }
+      settings.pipe_scope = SyncPipeScope{*owner, *workspace, *device,
+                                          *server, *peer};
+    }
   } else {
     return std::nullopt;
   }

@@ -2893,7 +2893,21 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
     }
-    if (!same_pipe(active)) {
+    auto pipe_scope = scoped.pending.Clone();
+    pipe_scope.Set("owner", owner.GetPath().AsUTF8Unsafe());
+    prefs.SetDict(sync::kSyncPipeScopePref, std::move(pipe_scope));
+    const auto scope_matches = [&](const sync::SyncSettings& settings) {
+      const auto& value = settings.pipe_scope;
+      const auto* workspace = scoped.pending.FindString("workspace");
+      const auto* device = scoped.pending.FindString("device");
+      const auto* server = scoped.pending.FindString("server");
+      const auto* peer = scoped.pending.FindString("peer");
+      return value && workspace && device && server && peer &&
+             value->owner == owner.GetPath().AsUTF8Unsafe() &&
+             value->workspace == *workspace && value->device == *device &&
+             value->server == *server && value->peer == *peer;
+    };
+    if (!same_pipe(active) || !scope_matches(*active)) {
       if (!same_pipe(desired)) {
         prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
         prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);

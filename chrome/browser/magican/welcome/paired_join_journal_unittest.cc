@@ -48,7 +48,7 @@ TEST(PairedJoinJournalTest, RestartRetainsPlanUntilAllProfilesAreDurable) {
   std::vector<PairedJoinPrefExpectation> expected;
   expected.push_back({first.GetPath(), "sp_1", pending.Clone()});
   expected.push_back({second.GetPath(), "sp_1", pending.Clone()});
-  constexpr char prefs[] = R"({"magican":{"sync":{"profile_id":"sp_1","route":"pipe","paired_bookmark_join":{"workspace":"work"}}},"sync":{"enable_local_sync_backend":true}})";
+  constexpr char prefs[] = R"({"magican":{"sync":{"profile_id":"sp_1","route":"pipe","paired_bookmark_join":{"workspace":"work"},"pipe_scope":{"workspace":"work"}}},"sync":{"enable_local_sync_backend":true}})";
   ASSERT_TRUE(base::WriteFile(first.GetPath().AppendASCII("Preferences"), prefs));
   EXPECT_FALSE(VerifyAllPairedJoinPrefs(expected));
   EXPECT_EQ(ReadPairedJoinJournal(owner.GetPath()).record, plan);

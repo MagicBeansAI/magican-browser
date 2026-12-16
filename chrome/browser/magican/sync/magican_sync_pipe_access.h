@@ -11,6 +11,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
 #include "chrome/browser/magican/iroh/pipe_supervisor.h"
+#include "chrome/browser/magican/sync/magican_sync_prefs.h"
 
 namespace magican::sync {
 
@@ -29,13 +30,15 @@ struct SyncPipeAccess {
 };
 
 using SyncPipeAccessProvider =
-    base::RepeatingCallback<std::optional<SyncPipeAccess>()>;
+    base::RepeatingCallback<std::optional<SyncPipeAccess>(
+        const std::optional<SyncPipeScope>&)>;
 
 // UI thread. A null provider clears it.
 void SetSyncPipeAccessProvider(SyncPipeAccessProvider provider);
 
 // UI thread. Empty when no provider is registered or it has no live pipe.
-std::optional<SyncPipeAccess> GetSyncPipeAccess();
+std::optional<SyncPipeAccess> GetSyncPipeAccess(
+    const std::optional<SyncPipeScope>& scope);
 
 }  // namespace magican::sync
 

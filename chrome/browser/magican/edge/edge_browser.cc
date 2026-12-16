@@ -302,8 +302,27 @@ void MaybeStartEdgeBrowser(ProfileManager& profiles) {
   BrowserState().Start(profiles);
   // Profile sync reaches a remote hub over this pairing's device pipe.
   sync::SetSyncPipeAccessProvider(
-      base::BindRepeating([]() -> std::optional<sync::SyncPipeAccess> {
-        std::optional<EdgeSyncPipeAccess> edge_access = GetSyncPipeAccess();
+      base::BindRepeating([](const std::optional<sync::SyncPipeScope>& scope)
+                              -> std::optional<sync::SyncPipeAccess> {
+        std::optional<EdgeSyncPipeAccess> edge_access;
+        if (scope) {
+          // Scope is selected when this local sync profile is staged. Never
+          // substitute another Workspace's credential for an unavailable one.
+          for (auto& candidate : GetLiveSyncPipeAccesses()) {
+            if (candidate.lease && candidate.lease->IsLive() &&
+                candidate.owner_profile_path.AsUTF8Unsafe() == scope->owner &&
+                candidate.workspace == scope->workspace &&
+                candidate.device_id == scope->device &&
+                candidate.lease->server_id() == scope->server &&
+                candidate.lease->peer_node_id() == scope->peer) {
+              edge_access = std::move(candidate);
+              break;
+            }
+          }
+        } else {
+          // Preserve pre-scoped joins until they are migrated by setup.
+          edge_access = GetSyncPipeAccess();
+        }
         if (!edge_access) {
           return std::nullopt;
         }

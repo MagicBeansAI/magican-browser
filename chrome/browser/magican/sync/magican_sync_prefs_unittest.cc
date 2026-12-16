@@ -43,6 +43,30 @@ TEST(MagicanSyncPrefsTest, OffUntilBothPrefsAreValid) {
   EXPECT_FALSE(ReadSyncSettings(prefs));
 }
 
+TEST(MagicanSyncPrefsTest, PipeScopeRequiresExactProfileAndCompleteIdentity) {
+  sync_preferences::TestingPrefServiceSyncable prefs;
+  RegisterProfilePrefs(prefs.registry());
+  prefs.SetString(kSyncProfileIdPref, kId);
+  prefs.SetString(kSyncRoutePref, kRoutePipe);
+  auto scope = base::DictValue().Set("owner", "/user/Default")
+      .Set("workspace", "work").Set("device", "device")
+      .Set("server", "server").Set("peer", "peer")
+      .Set("sync_profile", kId);
+  prefs.SetDict(kSyncPipeScopePref, scope.Clone());
+  auto settings = ReadSyncSettings(prefs);
+  ASSERT_TRUE(settings);
+  ASSERT_TRUE(settings->pipe_scope);
+  EXPECT_EQ(settings->pipe_scope->workspace, "work");
+  EXPECT_EQ(settings->pipe_scope->owner, "/user/Default");
+  scope.Set("sync_profile", "sp_11111111111111111111111111111111");
+  prefs.SetDict(kSyncPipeScopePref, scope.Clone());
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+  scope.Set("sync_profile", kId);
+  scope.Remove("workspace");
+  prefs.SetDict(kSyncPipeScopePref, std::move(scope));
+  EXPECT_FALSE(ReadSyncSettings(prefs));
+}
+
 TEST(MagicanSyncPrefsTest, TypeTogglesDefaultOnAndNeverEncryptableTypesHaveNone) {
   sync_preferences::TestingPrefServiceSyncable prefs;
   RegisterProfilePrefs(prefs.registry());

@@ -200,6 +200,7 @@ std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
 
   return PairedBookmarkTarget{*id, key, directory, personal,
                               base::DictValue()
+                                  .Set("owner", access.owner_profile_path.AsUTF8Unsafe())
                                   .Set("server", access.lease->server_id())
                                   .Set("peer", access.lease->peer_node_id())
                                   .Set("device", access.device_id)

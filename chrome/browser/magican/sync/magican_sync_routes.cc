@@ -102,7 +102,7 @@ void MagicanSyncRoutes::Refresh() {
     }
     case SyncRoute::kPipe: {
 #if BUILDFLAG(IS_MAC)
-      std::optional<SyncPipeAccess> access = GetSyncPipeAccess();
+      std::optional<SyncPipeAccess> access = GetSyncPipeAccess(settings_.pipe_scope);
       if (access && access->lease && access->lease->IsLive()) {
         next->origin = access->lease->effective_origin();
         next->authorization = base::StrCat({"Bearer ", access->bearer});
@@ -122,7 +122,11 @@ void MagicanSyncRoutes::Refresh() {
     }
     network_generation_ = 0;
   } else {
-    if (!network_ || network_generation_ != generation) {
+    if (!network_ || network_generation_ != generation
+#if BUILDFLAG(IS_MAC)
+        || network_->lease != next->lease
+#endif
+    ) {
       if (network_) {
         RetireNetwork(std::move(network_));
       }

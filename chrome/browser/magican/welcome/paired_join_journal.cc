@@ -159,9 +159,11 @@ bool VerifyPairedJoinPrefs(const base::FilePath& profile,
   }
   const auto prefs = base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
   const auto* pending = prefs ? prefs->FindDictByDottedPath(sync::kPairedBookmarkJoinPref) : nullptr;
+  const auto* scope = prefs ? prefs->FindDictByDottedPath(sync::kSyncPipeScopePref) : nullptr;
   const auto* id = prefs ? prefs->FindStringByDottedPath(sync::kSyncProfileIdPref) : nullptr;
   const auto* route = prefs ? prefs->FindStringByDottedPath(sync::kSyncRoutePref) : nullptr;
-  if (!pending || *pending != expected_pending || !id || *id != sync_id ||
+  if (!pending || *pending != expected_pending || !scope || *scope != expected_pending ||
+      !id || *id != sync_id ||
       !route || *route != sync::kRoutePipe ||
       prefs->FindBoolByDottedPath(syncer::prefs::kEnableLocalSyncBackend) != true)
     return false;
