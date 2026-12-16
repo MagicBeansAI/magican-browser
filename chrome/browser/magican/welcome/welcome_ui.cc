@@ -1721,10 +1721,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               Profile& profile,
                               content::RenderFrameHost& frame) {
     const auto document = frame.GetWeakDocumentPtr();
-    auto work = base::BindOnce([](base::FilePath path) {
+    auto work = base::BindOnce([](base::FilePath path, bool resume_needed) {
       const auto saved = ReadPairedJoinJournal(path);
       base::DictValue result;
-      if (saved.state == PairedJournalState::kAbsent) {
+      if (saved.state == PairedJournalState::kAbsent ||
+          (saved.state == PairedJournalState::kCompleted && !resume_needed)) {
         result.Set("state", "absent");
         return result;
       }
@@ -1746,7 +1747,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           .Set("setModes", modes->Clone())
           .Set("bookmarkChoices", choices->Clone());
       return result;
-    }, profile.GetPath());
+    }, profile.GetPath(), profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
     auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
            base::Value callback, base::DictValue result) {
@@ -2413,11 +2414,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto work = base::BindOnce(
         [](base::FilePath owner, std::vector<edge::EdgeSyncPipeAccess> accesses,
            base::ListValue selection, base::DictValue primary,
-           base::DictValue modes, base::DictValue choices,
+           base::DictValue modes, base::DictValue choices, bool resume_needed,
            scoped_refptr<PairedJoinAttempt> attempt) -> std::optional<RecoveredPairedPlan> {
           const auto saved = ReadPairedJoinJournal(owner);
           if (saved.state == PairedJournalState::kError)
             return std::nullopt;
+          if (saved.state == PairedJournalState::kCompleted && !resume_needed)
+            return RecoveredPairedPlan();
           if (saved.state == PairedJournalState::kPresent ||
               saved.state == PairedJournalState::kCompleted) {
             const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
@@ -2439,7 +2442,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                             true, attempt, /*allow_replay=*/true);
         }, profile.GetPath(), edge::GetLiveSyncPipeAccesses(),
         workspace_ids.Clone(), paired_offer_->Clone(), requested_join_modes_.Clone(),
-        pending_bookmark_choices_.Clone(), multi_pipe_retirement_);
+        pending_bookmark_choices_.Clone(),
+        profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref),
+        multi_pipe_retirement_);
     auto reply = base::BindOnce(
         &WelcomeMessageHandler::FinishJoinRecovery, weak_factory_.GetWeakPtr(),
         document, callback_id.Clone(), workspace_ids.Clone());
