@@ -1223,8 +1223,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   const auto work_path = manager->user_data_dir().Append(
       base::FilePath::FromUTF8Unsafe(reused->directory));
   base::test::TestFuture<Profile*> loaded;
-  manager->LoadProfileByPath(work_path, /*incognito=*/false,
-                             loaded.GetCallback());
+  ASSERT_TRUE(manager->LoadProfileByPath(work_path, /*incognito=*/false,
+                                         loaded.GetCallback()));
   auto* work_profile = loaded.Get();
   ASSERT_TRUE(work_profile);
   auto* work_prefs = work_profile->GetPrefs();
