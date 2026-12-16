@@ -252,6 +252,55 @@ blink::WebElement FindPaymentOrderContext(const blink::WebElement& element) {
   return {};
 }
 
+using mojom::NativePagePaymentOutcome;
+
+// Only a unique, inline Schema.org Invoice attached to this Order can
+// supply a claim. Never read document-wide banners, attributes containing a
+// hidden value, an invoice that lists other orders, or payment inputs.
+std::optional<std::string> ReadOrderInvoicePaymentStatus(
+    const blink::WebElement& order) {
+  const auto invoices = order.QuerySelectorAll("[itemprop='partOfInvoice']");
+  if (invoices.empty()) {
+    return std::string();
+  }
+  if (invoices.size() != 1) {
+    return std::nullopt;
+  }
+  const auto& invoice = invoices[0];
+  const auto invoice_type = invoice.GetAttribute("itemtype").Utf8();
+  if (!invoice.HasAttribute("itemscope") || invoice.HasAttribute("itemref") ||
+      !(invoice_type == "https://schema.org/Invoice" ||
+        invoice_type == "http://schema.org/Invoice") ||
+      !invoice.QuerySelector("[itemprop='referencesOrder'], [itemscope]")
+           .IsNull()) {
+    return std::nullopt;
+  }
+  const auto owner = FindPaymentOrderContext(invoice);
+  if (owner.IsNull() || owner.GetDomNodeId() != order.GetDomNodeId()) {
+    return std::nullopt;
+  }
+  const auto statuses = invoice.QuerySelectorAll("[itemprop='paymentStatus']");
+  if (statuses.empty()) {
+    return std::string();
+  }
+  if (statuses.size() != 1 || statuses[0].HasAttribute("content") ||
+      statuses[0].HasAttribute("itemref") ||
+      !IsRenderedPaymentTerm(statuses[0])) {
+    return std::nullopt;
+  }
+  return base::ToLowerASCII(base::TrimWhitespaceASCII(
+      statuses[0].TextContent().Utf8(), base::TRIM_ALL));
+}
+
+bool CanReadNewPaymentResult(const blink::WebElement& order) {
+  if (order.IsNull() || order.HasAttribute("itemref")) {
+    return false;
+  }
+  const auto before = ReadOrderInvoicePaymentStatus(order);
+  return before && (before->empty() || *before == "payment due" ||
+                    *before == "payment pending" || *before == "pending");
+}
+
 std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
     const blink::WebElement& target) {
   const auto context = FindPaymentOrderContext(target);
@@ -738,20 +787,23 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         !expected_terms || document.IsNull() ||
         document.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
     if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate)) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
+    const auto order = FindPaymentOrderContext(element);
+    const bool read_result = CanReadNewPaymentResult(order);
+    const int order_id = read_result ? order.GetDomNodeId() : 0;
     auto current_terms = ReadRenderedPaymentTerms(element);
     if (!current_terms ||
         !IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
         !document.Equals(frame->GetDocument())) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
     const auto action_name = TapeButtonName(element);
@@ -761,20 +813,91 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         (*current_terms)->scale != expected_terms->scale ||
         (*current_terms)->payable_id != expected_terms->payable_id ||
         *action_name != expected_terms->action_name || !element.IsConnected() ||
+        (read_result && !order.Equals(FindPaymentOrderContext(element))) ||
         !element.GetDocument().Equals(frame->GetDocument()) ||
         !document.Equals(frame->GetDocument()) ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
+    const auto self = weak_factory_.GetWeakPtr();
     if (!element.SimulateAccessibilityClick()) {
-      std::move(callback).Run(NativeControlDispatch::kRejected);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
       return;
     }
-    // The click may have reached the site, but only the page can report its
-    // settlement. The browser deliberately returns no paid/declined claim.
-    std::move(callback).Run(NativeControlDispatch::kDispatched);
+    if (!self) {
+      std::move(callback).Run(NativeControlDispatch::kUnconfirmed, std::nullopt);
+      return;
+    }
+    self->page_payment_result_.reset();
+    std::optional<base::UnguessableToken> result_read_token;
+    if (read_result) {
+      result_read_token = base::UnguessableToken::Create();
+      self->page_payment_result_.emplace(PendingPagePaymentResult{
+          .token = *result_read_token,
+          .document = target->document,
+          .order_id = order_id,
+          .payable_id = std::move(expected_terms->payable_id),
+          .expires = base::TimeTicks::Now() + base::Seconds(4),
+      });
+    }
+    std::move(callback).Run(NativeControlDispatch::kDispatched,
+                            result_read_token);
   }
+
+  void ReadPagePaymentResult(const base::UnguessableToken& token,
+                             ReadPagePaymentResultCallback callback) override {
+    if (!page_payment_result_ || page_payment_result_->token != token) {
+      std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
+      return;
+    }
+    const auto attempt = std::exchange(page_payment_result_, std::nullopt);
+    const auto current = [&]() -> blink::WebDocument {
+      auto* frame = render_frame()->GetWebFrame();
+      return frame ? frame->GetDocument() : blink::WebDocument();
+    };
+    const auto document = current();
+    auto order = blink::WebNode::FromDomNodeId(attempt->order_id)
+                     .DynamicTo<blink::WebElement>();
+    if (document.IsNull() || document.Token() != attempt->document || order.IsNull() ||
+        !order.IsConnected() || !order.GetDocument().Equals(document) ||
+        order.HasAttribute("itemref") || base::TimeTicks::Now() >= attempt->expires) {
+      std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
+      return;
+    }
+    const auto ids = order.QuerySelectorAll("[itemprop='orderNumber']");
+    if (ids.size() != 1 || !IsRenderedPaymentTerm(ids[0])) {
+      std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
+      return;
+    }
+    const auto owner = FindPaymentOrderContext(ids[0]);
+    if (owner.IsNull() || owner.GetDomNodeId() != attempt->order_id ||
+        base::TrimWhitespaceASCII(ids[0].TextContent().Utf8(),
+                                  base::TRIM_ALL) != attempt->payable_id) {
+      std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
+      return;
+    }
+    const auto status = ReadOrderInvoicePaymentStatus(order);
+    auto outcome = NativePagePaymentOutcome::kUnknown;
+    if (status && order.IsConnected() && document.Equals(current()) &&
+        base::TimeTicks::Now() < attempt->expires) {
+      if (*status == "payment complete" || *status == "paid") {
+        outcome = NativePagePaymentOutcome::kPageReportedPaid;
+      } else if (*status == "payment declined" || *status == "declined") {
+        outcome = NativePagePaymentOutcome::kPageReportedDeclined;
+      }
+    }
+    std::move(callback).Run(outcome);
+  }
+
+  struct PendingPagePaymentResult {
+    base::UnguessableToken token;
+    blink::DocumentToken document;
+    int order_id;
+    std::string payable_id;
+    base::TimeTicks expires;
+  };
+  std::optional<PendingPagePaymentResult> page_payment_result_;
 
   struct PointerRelease {
     base::UnguessableToken token;

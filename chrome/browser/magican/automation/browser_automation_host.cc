@@ -12,6 +12,7 @@
 #include "base/auto_reset.h"
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/memory/ref_counted.h"
 #include "base/notreached.h"
@@ -20,6 +21,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/default_tick_clock.h"
 #include "base/time/time.h"
@@ -158,6 +160,38 @@ struct NativeInputDocumentPin {
                                       : Completion::kDispatchedDocumentChanged;
   }
 };
+
+using CurrentPaymentFrame =
+    base::RepeatingCallback<content::RenderFrameHost*()>;
+
+void ReadPagePaymentObservation(CurrentPaymentFrame current,
+                                base::UnguessableToken token,
+                                AutomationHost::PagePaymentCommitReply reply) {
+  auto* frame = current.Run();
+  if (!frame) {
+    std::move(reply).Run(std::string("check_site"));
+    return;
+  }
+  auto& remote = NativeControlDocument::GetOrCreateForCurrentDocument(frame)->remote();
+  remote->ReadPagePaymentResult(
+      token, mojo::WrapCallbackWithDefaultInvokeIfNotRun(
+                 base::BindPostTaskToCurrentDefault(base::BindOnce(
+                     [](CurrentPaymentFrame current,
+                        AutomationHost::PagePaymentCommitReply reply,
+                        mojom::NativePagePaymentOutcome outcome) {
+                       using Outcome = mojom::NativePagePaymentOutcome;
+                       if (!current.Run() || outcome == Outcome::kUnknown) {
+                         std::move(reply).Run(std::string("check_site"));
+                         return;
+                       }
+                       std::move(reply).Run(std::string(
+                           outcome == Outcome::kPageReportedPaid
+                               ? "page_reported_paid"
+                               : "page_reported_declined"));
+                     },
+                     std::move(current), std::move(reply))),
+                 mojom::NativePagePaymentOutcome::kUnknown));
+}
 
 bool IsRoleAllowedForTapeAction(std::string_view action,
                                 std::string_view role) {
@@ -1254,30 +1288,66 @@ void BrowserAutomationHost::CommitPagePayment(
     std::move(reply).Run(std::string("changed"));
     return;
   }
+  // The browser re-admits the exact blocked tab and document before the
+  // delayed read and again before releasing its result to the engine.
+  auto current = base::BindRepeating(
+      [](base::WeakPtr<BrowserAutomationHost> host, TabKey tab,
+         const std::string& payment_ref, const std::string& lane,
+         const std::string& execution_id, const NativeInputDocumentPin& document)
+          -> content::RenderFrameHost* {
+        if (!host || !host->HasNativeControls()) {
+          return nullptr;
+        }
+        const auto block = host->page_payment_blocked_tabs_.find(tab);
+        const auto* status = host->registry_.observers().GetStatus(lane);
+        auto* frame = document.Resolve();
+        auto* contents = host->ContentsFor(tab);
+        if (block == host->page_payment_blocked_tabs_.end() ||
+            block->second.payment_ref != payment_ref || !status ||
+            status->status != LaneRunStatus::kRunning ||
+            status->execution_id != execution_id ||
+            host->registry_.BoundTab(lane) != tab || !frame || !contents ||
+            contents->GetPrimaryMainFrame() != frame || !host->IsTabVisible(tab) ||
+            host->IsTabPrivate(tab) || magican::HasNoAiSiteRule(contents) ||
+            host->NativeInputTargetError(lane, tab, frame)) {
+          return nullptr;
+        }
+        return frame;
+      },
+      weak_factory_.GetWeakPtr(), payment.tab, payment_ref, lane, execution_id,
+      NativeInputDocumentPin{payment.document, payment.navigation_id});
   remote->CommitPagePayment(
       std::move(payment.target), std::move(payment.terms), click_deadline,
       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
           base::BindPostTaskToCurrentDefault(base::BindOnce(
               [](base::WeakPtr<BrowserAutomationHost> host, TabKey tab,
                  std::string payment_ref,
+                 CurrentPaymentFrame current,
                  PagePaymentCommitReply reply,
-                 mojom::NativeControlDispatch outcome) {
-                if (!host) {
-                  std::move(reply).Run(std::string("check_site"));
-                  return;
-                }
-                if (outcome == mojom::NativeControlDispatch::kRejected) {
+                 mojom::NativeControlDispatch dispatch,
+                 const std::optional<base::UnguessableToken>& token) {
+                if (host && dispatch == mojom::NativeControlDispatch::kRejected) {
                   host->ClearPagePaymentBlockIfOwned(tab, payment_ref);
                   std::move(reply).Run(std::string("changed"));
                   return;
                 }
-                // A renderer acknowledgement cannot prove settlement.
-                // Treat dispatch and lost acknowledgement as site-check.
-                std::move(reply).Run(std::string("check_site"));
+                if (dispatch != mojom::NativeControlDispatch::kDispatched ||
+                    !token || !current.Run()) {
+                  std::move(reply).Run(std::string("check_site"));
+                  return;
+                }
+                auto [read, refused] = base::SplitOnceCallback(std::move(reply));
+                if (!base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+                        FROM_HERE,
+                        base::BindOnce(&ReadPagePaymentObservation,
+                                       std::move(current), *token, std::move(read)),
+                        base::Milliseconds(1200))) {
+                  std::move(refused).Run(std::string("check_site"));
+                }
               },
               weak_factory_.GetWeakPtr(), payment.tab, payment_ref,
-              std::move(reply))),
-          mojom::NativeControlDispatch::kUnconfirmed));
+              std::move(current), std::move(reply))),
+          mojom::NativeControlDispatch::kUnconfirmed, std::nullopt));
 }
 
 bool BrowserAutomationHost::IsPagePaymentBlocked(TabKey tab) const {

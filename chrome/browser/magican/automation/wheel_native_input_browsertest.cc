@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/functional/bind.h"
@@ -12,6 +13,7 @@
 #include "base/json/json_reader.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
 #include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
@@ -821,10 +823,14 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   };
   const auto commit = [&](mojom::NativeControlTargetPtr target,
                           mojom::NativePagePaymentTermsPtr terms) {
-    base::test::TestFuture<mojom::NativeControlDispatch> reply;
+    base::test::TestFuture<mojom::NativeControlDispatch,
+                           std::optional<base::UnguessableToken>>
+        reply;
     agent->CommitPagePayment(std::move(target), std::move(terms),
                              base::TimeTicks::Now() + base::Seconds(2),
-                             reply.GetCallback());
+                             reply.GetCallback<
+                                 mojom::NativeControlDispatch,
+                                 const std::optional<base::UnguessableToken>&>());
     return reply.Take();
   };
 
@@ -892,7 +898,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     document.body.append(cover);
   )"));
   EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
-            commit(std::move(target), std::move(terms)));
+            std::get<0>(commit(std::move(target), std::move(terms))));
   EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
 
   ASSERT_TRUE(content::ExecJs(
@@ -903,7 +909,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     document.querySelector('#price').style.color = 'oklch(0.5 0 0 / 0)';
   )"));
   EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
-            commit(std::move(new_target), std::move(new_terms)));
+            std::get<0>(commit(std::move(new_target), std::move(new_terms))));
   EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
 
   ASSERT_TRUE(content::ExecJs(
@@ -913,7 +919,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(content::ExecJs(
       contents, "document.querySelector('#price').style.color = 'white';"));
   EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
-            commit(std::move(contrast_target), std::move(contrast_terms)));
+            std::get<0>(commit(std::move(contrast_target), std::move(contrast_terms))));
   EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
 
   ASSERT_TRUE(content::ExecJs(
@@ -927,8 +933,63 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     pay.replaceWith(replacement);
   )"));
   EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
-            commit(std::move(replaced_target), std::move(replaced_terms)));
+            std::get<0>(commit(std::move(replaced_target), std::move(replaced_terms))));
   EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const invoice = document.createElement('div');
+    invoice.setAttribute('itemprop', 'partOfInvoice');
+    invoice.setAttribute('itemscope', '');
+    invoice.setAttribute('itemtype', 'https://schema.org/Invoice');
+    const paymentStatus = document.createElement('div');
+    paymentStatus.setAttribute('itemprop', 'paymentStatus');
+    invoice.append(paymentStatus);
+    document.querySelector('#price').parentElement.append(invoice);
+    window.paymentStatus = paymentStatus;
+    document.querySelector('#pay').onclick = () => {
+      ++window.paymentClicks;
+      if (window.nextPaymentStatus) {
+        window.paymentStatus.textContent = window.nextPaymentStatus;
+      }
+    };
+  )"));
+  for (const auto& [label, outcome] : {
+           std::pair("Payment complete",
+                     mojom::NativePagePaymentOutcome::kPageReportedPaid),
+           std::pair("Payment declined",
+                     mojom::NativePagePaymentOutcome::kPageReportedDeclined),
+           std::pair("Payment pending",
+                     mojom::NativePagePaymentOutcome::kUnknown),
+       }) {
+    SCOPED_TRACE(label);
+    ASSERT_TRUE(content::ExecJs(contents, content::JsReplace(R"(
+      window.paymentStatus.textContent = 'Payment due';
+      window.nextPaymentStatus = $1;
+    )", label)));
+    auto [result_target, result_terms] = prepare();
+    ASSERT_TRUE(result_target && result_terms);
+    auto [dispatch, token] = commit(std::move(result_target), std::move(result_terms));
+    ASSERT_EQ(mojom::NativeControlDispatch::kDispatched, dispatch);
+    ASSERT_TRUE(token);
+    base::test::TestFuture<mojom::NativePagePaymentOutcome> result;
+    agent->ReadPagePaymentResult(*token, result.GetCallback());
+    EXPECT_EQ(outcome, result.Take());
+    agent->ReadPagePaymentResult(*token, result.GetCallback());
+    EXPECT_EQ(mojom::NativePagePaymentOutcome::kUnknown, result.Take());
+  }
+  EXPECT_EQ(3, content::EvalJs(contents, "window.paymentClicks"));
+
+  // A pre-existing terminal result cannot serve as proof for the new click.
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    window.paymentStatus.textContent = 'Payment complete';
+    window.nextPaymentStatus = null;
+  )"));
+  auto [stale_target, stale_terms] = prepare();
+  ASSERT_TRUE(stale_target && stale_terms);
+  auto [dispatch, token] = commit(std::move(stale_target), std::move(stale_terms));
+  EXPECT_EQ(mojom::NativeControlDispatch::kDispatched, dispatch);
+  EXPECT_FALSE(token);
+  EXPECT_EQ(4, content::EvalJs(contents, "window.paymentClicks"));
 }
 
 }  // namespace
