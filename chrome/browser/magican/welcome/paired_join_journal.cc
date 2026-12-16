@@ -15,8 +15,12 @@
 #include <utility>
 
 #include "base/files/file_util.h"
+#include "base/check.h"
 #include "base/files/scoped_file.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/no_destructor.h"
+#include "base/synchronization/lock.h"
 #include "base/uuid.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/common/chrome_constants.h"
@@ -31,6 +35,15 @@ constexpr char kJournal[] = "MagicanPairedJoinPending.json";
 constexpr char kCompletedJournal[] = "MagicanPairedJoinCompleted.json";
 constexpr char kLock[] = ".MagicanPairedJoinPending.lock";
 constexpr size_t kMaxJournalBytes = 64 * 1024;
+
+struct CompletionTestHook {
+  base::Lock lock;
+  base::RepeatingClosure callback GUARDED_BY(lock);
+};
+CompletionTestHook& TestHook() {
+  static base::NoDestructor<CompletionTestHook> hook;
+  return *hook;
+}
 
 struct LockedProfile {
   base::ScopedFD directory;
@@ -279,9 +292,29 @@ bool CompletePairedJoinJournal(const base::FilePath& profile,
   }
   if (current.state != PairedJournalState::kPresent || current.record != expected)
     return false;
+  base::RepeatingClosure before;
+  {
+    base::AutoLock hold(TestHook().lock);
+    before = TestHook().callback;
+  }
+  if (before)
+    before.Run();
   // Atomic rename retains the complete attempt on either side of a crash.
   // Replacing an older completion is safe while this exact pending file exists.
   return HANDLE_EINTR(renameat(dir, kJournal, dir, kCompletedJournal)) == 0 &&
          HANDLE_EINTR(fsync(dir)) == 0;
+}
+
+base::ScopedClosureRunner OverrideBeforeJoinCompletionForTesting(
+    base::RepeatingClosure callback) {
+  {
+    base::AutoLock hold(TestHook().lock);
+    CHECK(!TestHook().callback);
+    TestHook().callback = std::move(callback);
+  }
+  return base::ScopedClosureRunner(base::BindOnce([] {
+    base::AutoLock hold(TestHook().lock);
+    TestHook().callback.Reset();
+  }));
 }
 }  // namespace magican::welcome

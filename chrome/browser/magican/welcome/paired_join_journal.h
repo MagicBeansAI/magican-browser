@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback_helpers.h"
 #include "base/values.h"
 
 namespace magican::welcome {
@@ -55,6 +56,9 @@ bool ClearPairedJoinJournal(const base::FilePath& profile,
 // name. A retry after an uncertain final reply can recover that same attempt.
 bool CompletePairedJoinJournal(const base::FilePath& profile,
                                std::string_view expected);
+// Test-only pause/retirement point on the blocking sequence before rename.
+base::ScopedClosureRunner OverrideBeforeJoinCompletionForTesting(
+    base::RepeatingClosure callback);
 
 }  // namespace magican::welcome
 #endif  // CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_JOIN_JOURNAL_H_
