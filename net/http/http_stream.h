@@ -67,9 +67,7 @@ class NET_EXPORT_PRIVATE HttpStream {
   // Only HTTP/1.1 supports guarding the actual first socket write. Other
   // streams must refuse this request before initializing or sending it.
   virtual bool SetExactNavigationDispatchPermit(
-      const scoped_refptr<ExactNavigationDispatchPermit>& permit) {
-    return false;
-  }
+      const scoped_refptr<ExactNavigationDispatchPermit>& permit);
 
   // Initializes the stream.  Must be called before calling SendRequest().
   // If |can_send_early| is true, this stream may send data early without

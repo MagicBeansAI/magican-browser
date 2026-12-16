@@ -6,6 +6,11 @@
 
 namespace net {
 
+bool HttpStream::SetExactNavigationDispatchPermit(
+    const scoped_refptr<ExactNavigationDispatchPermit>& permit) {
+  return false;
+}
+
 std::optional<HttpStream::QuicConnectionDetails>
 HttpStream::GetQuicConnectionDetails() const {
   return std::nullopt;
