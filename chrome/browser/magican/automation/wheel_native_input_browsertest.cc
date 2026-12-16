@@ -585,21 +585,19 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   EXPECT_FALSE(captured_doc->name.has_value());
 
   const GURL destination = embedded_test_server()->GetURL("/title2.html");
-  const int64_t prior_nav = contents->GetPrimaryMainFrame()->GetNavigationId();
   command.work_action = "navigate";
   command.command_id = 26;
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   host.PrepareTapeNavigation(command, destination);
   host.ConfirmTapeNavigation(command);
   EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
-  registry.NoteTapeNavigationStarted(key, prior_nav + 1);
-  registry.NoteTapeNavigationCommitted(key, prior_nav + 1,
-                                       destination, /*succeeded=*/false);
-  host.ConfirmTapeNavigation(command);
-  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
-  registry.NoteTapeNavigationStarted(key, prior_nav + 1);
-  registry.NoteTapeNavigationCommitted(key, prior_nav + 1, destination,
-                                       /*succeeded=*/true);
+  const std::string nav_request =
+      R"({"id":6,"method":"Page.navigate","params":{"url":")" +
+      destination.spec() + R"("}})";
+  channel->Send(nav_request);
+  ASSERT_TRUE(client.received.Take());
+  ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
+              destination);
   host.ConfirmTapeNavigation(command);
   registry.SendWorkActionReceipt(command);
   const auto* nav_doc =

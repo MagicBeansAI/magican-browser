@@ -1068,7 +1068,8 @@ void InputHandler::DragController::DragUpdated(
   if (!drag_state_) {
     // Dragging ended, perhaps due to a previous mouse up or a drag
     // cancellation.
-    handler_->HandleMouseEvent(std::move(event), callback->release());
+    handler_->HandleMouseEvent(std::move(event), base::UnguessableToken(),
+                               callback->release());
     return;
   }
   drag_state_->data.operation = operation;

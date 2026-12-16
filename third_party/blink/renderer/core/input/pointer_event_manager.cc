@@ -631,7 +631,9 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
     if (pointer_event) {
       result = SendTouchPointerEvent(
           pointer_event_target.target_element, pointer_event,
-          web_pointer_event.hovering, web_pointer_event.tape_witness);
+          web_pointer_event.hovering, web_pointer_event.tape_witness,
+          web_pointer_event.pointer_type ==
+              WebPointerProperties::PointerType::kTouch);
     } else {
       result = WebInputEventResult::kNotHandled;
     }
@@ -657,7 +659,8 @@ WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     Element* target,
     PointerEvent* pointer_event,
     bool hovering,
-    const base::UnguessableToken& tape_witness) {
+    const base::UnguessableToken& tape_witness,
+    bool is_touch) {
   if (non_hovering_pointers_canceled_)
     return WebInputEventResult::kNotHandled;
 
@@ -676,9 +679,8 @@ WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     SetPointerCapture(pointer_event->pointerId(), target);
   }
 
-  if (pointer_event->type() == event_type_names::kPointerup &&
-      pointer_event->pointer_type() ==
-          WebPointerProperties::PointerType::kTouch &&
+  if (is_touch &&
+      pointer_event->type() == event_type_names::kPointerup &&
       !tape_witness.is_empty() &&
       pointer_event_factory_->GetPointerIdsOfNonHoveringPointers().size() ==
           1 &&

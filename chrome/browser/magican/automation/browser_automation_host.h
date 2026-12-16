@@ -521,7 +521,6 @@ class BrowserAutomationHost : public AutomationHost,
   void OnPrimaryNavigationCommitted(TabKey tab,
                                     int64_t navigation_id,
                                     bool succeeded);
-  bool ConfirmTapeNavigationForTab(const LaneCommand& command);
   // Adds the sites every frame of `contents`' primary page shows now, for a
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).

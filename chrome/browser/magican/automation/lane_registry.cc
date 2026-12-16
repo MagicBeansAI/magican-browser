@@ -677,15 +677,19 @@ void LaneRegistry::NoteTapeNavigationStarted(TabKey tab,
     return;
   }
   auto& pending = *binding->second.tape_action->pending_navigation;
-  if (!pending.attempted_navigation_id) {
-    pending.attempted_navigation_id = navigation_id;
-  }
+  pending.attempted_navigation_id = navigation_id;
+  pending.committed_navigation_id.reset();
+  pending.committed_url = GURL();
+  pending.commit_succeeded = false;
+  pending.committed_document_current.Reset();
 }
 
-void LaneRegistry::NoteTapeNavigationCommitted(TabKey tab,
-                                               int64_t navigation_id,
-                                               const GURL& url,
-                                               bool succeeded) {
+void LaneRegistry::NoteTapeNavigationCommitted(
+    TabKey tab,
+    int64_t navigation_id,
+    const GURL& url,
+    bool succeeded,
+    base::RepeatingCallback<bool()> committed_document_current) {
   const auto lane = LaneOf(tab);
   if (!lane) {
     return;
@@ -701,6 +705,8 @@ void LaneRegistry::NoteTapeNavigationCommitted(TabKey tab,
     pending.committed_navigation_id = navigation_id;
     pending.committed_url = url;
     pending.commit_succeeded = succeeded;
+    pending.committed_document_current =
+        std::move(committed_document_current);
   }
 }
 
@@ -715,12 +721,12 @@ bool LaneRegistry::HasTapeNavigationCommitted(
   }
   const auto& pending = *binding->second.tape_action->pending_navigation;
   return pending.commit_succeeded &&
-         pending.attempted_navigation_id == pending.committed_navigation_id;
+         pending.attempted_navigation_id == pending.committed_navigation_id &&
+         pending.committed_document_current &&
+         pending.committed_document_current.Run();
 }
 
-bool LaneRegistry::ConfirmTapeNavigation(
-    const LaneCommand& command,
-    base::RepeatingCallback<bool()> document_current) {
+bool LaneRegistry::ConfirmTapeNavigation(const LaneCommand& command) {
   const auto binding = work_action_receipt_sinks_.find(command.lane);
   if (binding == work_action_receipt_sinks_.end() ||
       !binding->second.tape_action ||
@@ -731,17 +737,20 @@ bool LaneRegistry::ConfirmTapeNavigation(
     return false;
   }
   auto& action = *binding->second.tape_action;
-  const auto& pending = *action.pending_navigation;
+  auto& pending = *action.pending_navigation;
   const bool matches =
       pending.commit_succeeded && pending.attempted_navigation_id &&
       pending.attempted_navigation_id == pending.committed_navigation_id &&
       !pending.committed_url.is_empty() &&
+      pending.committed_document_current &&
+      pending.committed_document_current.Run() &&
       (pending.expected_url.is_valid()
            ? pending.committed_url == pending.expected_url
            : *pending.committed_navigation_id != pending.prior_navigation_id);
   if (matches) {
-    action.witness =
-        TapeWitness{"document", std::nullopt, std::move(document_current)};
+    action.witness = TapeWitness{
+        "document", std::nullopt,
+        std::move(pending.committed_document_current)};
   }
   action.pending_navigation.reset();
   return matches;

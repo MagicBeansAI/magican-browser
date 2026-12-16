@@ -195,7 +195,8 @@ class CORE_EXPORT PointerEventManager final
       Element*,
       PointerEvent*,
       bool hovering,
-      const base::UnguessableToken& tape_witness = {});
+      const base::UnguessableToken& tape_witness = {},
+      bool is_touch = false);
 
   void SendBoundaryEvents(EventTarget* exited_target,
                           bool original_exited_target_removed,

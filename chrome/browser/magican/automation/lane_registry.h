@@ -233,14 +233,14 @@ class LaneRegistry {
                           const GURL& expected_url,
                           int64_t prior_navigation_id);
   void NoteTapeNavigationStarted(TabKey tab, int64_t navigation_id);
-  void NoteTapeNavigationCommitted(TabKey tab,
-                                   int64_t navigation_id,
-                                   const GURL& url,
-                                   bool succeeded);
+  void NoteTapeNavigationCommitted(
+      TabKey tab,
+      int64_t navigation_id,
+      const GURL& url,
+      bool succeeded,
+      base::RepeatingCallback<bool()> committed_document_current);
   bool HasTapeNavigationCommitted(const LaneCommand& command) const;
-  bool ConfirmTapeNavigation(
-      const LaneCommand& command,
-      base::RepeatingCallback<bool()> document_current);
+  bool ConfirmTapeNavigation(const LaneCommand& command);
   void CancelTapeNavigation(const LaneCommand& command);
 
   // Drops the lane's token and moves the grant generation. Until the lane
@@ -387,6 +387,7 @@ class LaneRegistry {
     std::optional<int64_t> committed_navigation_id;
     GURL committed_url;
     bool commit_succeeded = false;
+    base::RepeatingCallback<bool()> committed_document_current;
   };
   struct TapeWorkAction {
     int64_t receipt_id;

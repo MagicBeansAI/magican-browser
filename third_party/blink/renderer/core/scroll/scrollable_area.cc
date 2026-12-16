@@ -336,29 +336,7 @@ bool ScrollableArea::SetScrollOffsetInternal(
     return false;
   }
 
-  if (scroll_type == mojom::blink::ScrollType::kUser) {
-    if (Node* node = GetLayoutBox() ? EventTargetNode() : nullptr) {
-      Document& doc = node->GetDocument();
-      if (auto token = doc.TakePendingTapeWheelWitness()) {
-        if (LocalFrame* frame = doc.GetFrame()) {
-          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame)) {
-            const bool is_document = node->IsDocumentNode() || !GetLayoutBox();
-            Element* target = DynamicTo<Element>(node);
-            if (!target && is_document) {
-              target = doc.documentElement();
-            }
-            if (target && target->isConnected()) {
-              web_frame->NotifyInputWitness(
-                  *token, *target,
-                  is_document
-                      ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
-                      : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
-            }
-          }
-        }
-      }
-    }
-  }
+
 
   TRACE_EVENT("blink", "ScrollableArea::SetScrollOffset", "offset",
               offset.ToString());
@@ -429,6 +407,33 @@ bool ScrollableArea::SetScrollOffsetInternal(
 
     default:
       NOTREACHED();
+  }
+
+  if ((scroll_type == mojom::blink::ScrollType::kUser ||
+       (scroll_type == mojom::blink::ScrollType::kCompositor &&
+        source_type == cc::ScrollSourceType::kRelativeScroll)) &&
+      clamped_offset != previous_offset) {
+    if (auto token = TakePendingTapeWheelWitness()) {
+      if (Node* node = GetLayoutBox() ? EventTargetNode() : nullptr) {
+        Document& doc = node->GetDocument();
+        if (LocalFrame* frame = doc.GetFrame()) {
+          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame)) {
+            const bool is_document = node->IsDocumentNode();
+            Element* target = DynamicTo<Element>(node);
+            if (!target && is_document) {
+              target = doc.documentElement();
+            }
+            if (target && target->isConnected()) {
+              web_frame->NotifyInputWitness(
+                  *token, *target,
+                  is_document
+                      ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
+                      : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
+            }
+          }
+        }
+      }
+    }
   }
 
   UpdateScrollMarkers();

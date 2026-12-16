@@ -32,7 +32,6 @@
 
 #include <memory>
 #include <optional>
-#include <utility>
 
 #include "base/check_op.h"
 #include "base/containers/enum_set.h"
@@ -44,7 +43,6 @@
 #include "base/memory/stack_allocated.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
-#include "base/unguessable_token.h"
 #include "base/uuid.h"
 #include "net/base/schemeful_site.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
@@ -1158,23 +1156,6 @@ class CORE_EXPORT Document : public ContainerNode,
   void ClearFocusedElement(
       BlurEventBehavior blur_event_behavior = BlurEventBehavior::kFire);
   Element* FocusedElement() const { return focused_element_.Get(); }
-
-  // One-shot correlation for an uncanceled wheel event awaiting its actual
-  // scroll offset update. Never exposed to the DOM.
-  void SetPendingTapeWheelWitness(const base::UnguessableToken& token) {
-    pending_tape_wheel_witness_ = token;
-    pending_tape_wheel_witness_at_ =
-        token.is_empty() ? base::TimeTicks() : base::TimeTicks::Now();
-  }
-  std::optional<base::UnguessableToken> TakePendingTapeWheelWitness() {
-    if (pending_tape_wheel_witness_.is_empty() ||
-        base::TimeTicks::Now() - pending_tape_wheel_witness_at_ >
-            base::Seconds(1)) {
-      pending_tape_wheel_witness_ = {};
-      return std::nullopt;
-    }
-    return std::exchange(pending_tape_wheel_witness_, {});
-  }
   const FocusOptions* GetFocusOptions() const { return focus_options_.Get(); }
   void ClearFocusedElementIfNeeded();
   // https://html.spec.whatwg.org/C/#has-pending-focus-reset
@@ -2874,8 +2855,6 @@ class CORE_EXPORT Document : public ContainerNode,
   // We implement this as a Vector because its maximum size is typically 1.
   HeapVector<Member<Element>> autofocus_candidates_;
   Member<Element> focused_element_;
-  base::UnguessableToken pending_tape_wheel_witness_;
-  base::TimeTicks pending_tape_wheel_witness_at_;
   Member<const FocusOptions> focus_options_;
   Member<Range> sequential_focus_navigation_starting_point_;
   Member<Element> hover_element_;

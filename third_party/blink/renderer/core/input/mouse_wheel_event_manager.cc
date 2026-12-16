@@ -54,7 +54,6 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
 
   if ((event.phase & kWheelEventPhaseEndedEventMask) ||
       (event.momentum_phase & kWheelEventPhaseEndedEventMask)) {
-    doc->SetPendingTapeWheelWitness({});
     UpdateWheelTarget(/*wheel_target=*/nullptr);
     return WebInputEventResult::kNotHandled;
   }
@@ -114,13 +113,30 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
         wheel_target_->DispatchEvent(*dom_event);
     if (dom_event_result == DispatchEventResult::kNotCanceled &&
         !event.tape_witness.is_empty() && frame_->IsOutermostMainFrame() &&
-        frame_->GetDocument()) {
-      // ScrollableArea::SetScrollOffsetInternal attributes the witness only
-      // if a real user scroll offset change follows before the timeout.
-      frame_->GetDocument()->SetPendingTapeWheelWitness(event.tape_witness);
+        wheel_target_) {
+      // Bind the token to the innermost scroller that can move in the wheel's
+      // direction; SetScrollOffsetInternal consumes it only after the offset
+      // actually changes on that scroller.
+      for (ScrollableArea& scrollable :
+           ScrollableAreaTraversal(wheel_target_.Get())) {
+        const ScrollOffset offset = scrollable.GetScrollOffset();
+        const bool can_vertical =
+            (event.delta_y > 0 &&
+             offset.y() < scrollable.MaximumScrollOffset().y()) ||
+            (event.delta_y < 0 &&
+             offset.y() > scrollable.MinimumScrollOffset().y());
+        const bool can_horizontal =
+            (event.delta_x > 0 &&
+             offset.x() < scrollable.MaximumScrollOffset().x()) ||
+            (event.delta_x < 0 &&
+             offset.x() > scrollable.MinimumScrollOffset().x());
+        if (can_vertical || can_horizontal) {
+          scrollable.SetPendingTapeWheelWitness(event.tape_witness);
+          break;
+        }
+      }
     }
     if (dom_event_result != DispatchEventResult::kNotCanceled) {
-      doc->SetPendingTapeWheelWitness({});
       // Reset the target if the dom event is cancelled to make sure that new
       // targeting happens for the next wheel event.
       UpdateWheelTarget(nullptr);

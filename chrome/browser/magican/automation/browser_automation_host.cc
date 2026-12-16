@@ -1474,36 +1474,6 @@ void BrowserAutomationHost::PrepareTapeNavigation(
                                frame->GetNavigationId());
 }
 
-bool BrowserAutomationHost::ConfirmTapeNavigationForTab(
-    const LaneCommand& command) {
-  if (!registry_.HasTapeNavigationCommitted(command)) {
-    return false;
-  }
-  auto* contents = ContentsFor(command.tab);
-  auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!frame || !InLanePartition(command.tab) ||
-      NativeInputTargetError(command.lane, command.tab, frame)) {
-    return false;
-  }
-  const auto revision = WheelMutationRevision(command.tab);
-  if (!revision) {
-    return false;
-  }
-  auto current = base::BindRepeating(
-      [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
-         TabKey tab, NativeInputDocumentPin pin, uint64_t revision) {
-        auto* frame = pin.Resolve();
-        return host && frame && host->InLanePartition(tab) &&
-               !host->NativeInputTargetError(lane, tab, frame) &&
-               host->WheelMutationRevision(tab) == revision;
-      },
-      weak_factory_.GetWeakPtr(), command.lane, command.tab,
-      NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
-                             frame->GetNavigationId()},
-      *revision);
-  return registry_.ConfirmTapeNavigation(command, std::move(current));
-}
-
 void BrowserAutomationHost::OnPrimaryNavigationStarted(TabKey tab,
                                                        int64_t navigation_id) {
   registry_.NoteTapeNavigationStarted(tab, navigation_id);
@@ -1514,14 +1484,32 @@ void BrowserAutomationHost::OnPrimaryNavigationCommitted(TabKey tab,
                                                          bool succeeded) {
   auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
+  const auto lane = registry_.LaneOf(tab);
+  const auto revision = WheelMutationRevision(tab);
+  base::RepeatingCallback<bool()> current;
+  if (succeeded && frame && lane && revision &&
+      !NativeInputTargetError(*lane, tab, frame)) {
+    current = base::BindRepeating(
+        [](base::WeakPtr<BrowserAutomationHost> host, const std::string& lane,
+           TabKey tab, NativeInputDocumentPin pin, uint64_t revision) {
+          auto* frame = pin.Resolve();
+          return host && frame && host->InLanePartition(tab) &&
+                 !host->NativeInputTargetError(lane, tab, frame) &&
+                 host->WheelMutationRevision(tab) == revision;
+        },
+        weak_factory_.GetWeakPtr(), *lane, tab,
+        NativeInputDocumentPin{frame->GetWeakDocumentPtr(),
+                               frame->GetNavigationId()},
+        *revision);
+  }
   registry_.NoteTapeNavigationCommitted(
-      tab, navigation_id,
-      frame ? frame->GetLastCommittedURL() : GURL(), succeeded);
+      tab, navigation_id, frame ? frame->GetLastCommittedURL() : GURL(),
+      succeeded, std::move(current));
 }
 
 void BrowserAutomationHost::ConfirmTapeNavigation(
     const LaneCommand& command) {
-  ConfirmTapeNavigationForTab(command);
+  registry_.ConfirmTapeNavigation(command);
 }
 
 void BrowserAutomationHost::CancelTapeNavigation(
