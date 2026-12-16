@@ -15,6 +15,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/ref_counted.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/welcome/paired_sync_join_plan.h"
@@ -32,8 +33,11 @@ class PairedJoinAttempt;
 // Blocking authenticated reads and confirmation over the exact device pipe.
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
+    std::optional<base::DictValue> offered);
+std::optional<base::DictValue> FetchPairedSyncOfferGuarded(
+    edge::EdgeSyncPipeAccess access,
     std::optional<base::DictValue> offered,
-    scoped_refptr<PairedJoinAttempt> confirmation_attempt = nullptr);
+    scoped_refptr<PairedJoinAttempt> confirmation_attempt);
 
 struct PairedBookmarkTarget {
   std::string sync_id;
@@ -60,15 +64,6 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
                                             base::DictValue offered,
                                             sync::SyncKey key);
 
-// Blocking. Code-free membership (designs/profile.html §5): admits this
-// device to the exact confirmed sync profile without a verified sync key, so
-// encrypted types stay disabled until a code joins later. Uses the engine's
-// exact-binding admission (join-verified): a binding that drifted since the
-// offer is refused instead of admitting a stale id. Joining twice is one
-// membership.
-bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
-                          base::DictValue offered);
-
 // Blocking. The principal's workspace rows (id, display name, sign-in set)
 // for the join picker, marking every Workspace covered by a live paired pipe
 // as paired. Fails closed while the engine does not serve the workspace list
@@ -92,6 +87,11 @@ class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
  public:
   void SetAdmissionGuard(scoped_refptr<base::SequencedTaskRunner> runner,
                          base::RepeatingCallback<bool()> guard);
+  // Install only before starting the worker; lets tests deterministically
+  // pause the timed-out worker and advance the admission clock.
+  void SetAdmissionClockForTesting(
+      base::RepeatingCallback<base::TimeTicks()> clock,
+      base::RepeatingClosure after_wait);
   bool TryAdmit();
   void Retire() { state_.fetch_or(kRetired); }
   bool retired() const { return (state_.load() & kRetired) != 0; }
@@ -113,6 +113,8 @@ class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
   std::atomic<unsigned> state_{0};
   scoped_refptr<base::SequencedTaskRunner> guard_runner_;
   base::RepeatingCallback<bool()> guard_;
+  base::RepeatingCallback<base::TimeTicks()> clock_for_testing_;
+  base::RepeatingClosure after_wait_for_testing_;
 };
 
 enum class PairedJoinOutcome { kNotSent, kMayHaveWritten, kJoined };

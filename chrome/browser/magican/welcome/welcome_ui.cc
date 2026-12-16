@@ -2030,7 +2030,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_pending_ = true;
     auto access = *paired_offer_access_;
     multi_pipe_retirement_ = NewGuardedJoinAttempt(frame.GetWeakDocumentPtr());
-    auto fetch = base::BindOnce(&FetchPairedSyncOffer, access,
+    auto fetch = base::BindOnce(&FetchPairedSyncOfferGuarded, access,
                                 std::optional(paired_offer_->Clone()),
                                 multi_pipe_retirement_);
     auto reply =
@@ -3479,6 +3479,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto& profile =
         *Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (multi_pipe_journal_.empty() || !multi_pipe_retirement_ ||
+        multi_pipe_retirement_->retired() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The join is waiting for its pairing. Try again.");
+      return;
+    }
     auto scoped = ResolvePairedBookmarkTarget(profile, *paired_offer_,
                                               *paired_offer_access_);
     const auto join_key = JoinVerifiedKeyForOffer(*paired_offer_);
@@ -3500,67 +3508,24 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                            join_key);
   }
 
-  // Shared tail of finish: a verified key installs and settles directly;
-  // otherwise the engine first admits code-free membership for the exact
-  // confirmed binding. `join_key` is the verified sync code carried for the
-  // offer's sign-in set.
+  // The primary can settle only after the journaled membership plan.
   void ContinueJoinEnrollment(content::WeakDocumentPtr document,
                               base::Value callback_id,
                               PairedBookmarkTarget scoped,
                               std::optional<sync::SyncKey> join_key) {
-    if (!multi_pipe_journal_.empty()) {
-      if (pending_join_requires_code_ && !join_key) {
-        ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
-        return;
-      }
-      // The keyed primary receipt is already part of the retained plan.
-      LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
-                           std::move(join_key));
-      return;
-    }
-    if (join_key) {
-      LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
-                           std::move(join_key));
-      return;
-    }
-    // Code-free finish (designs/profile.html §5): enroll this Mac for
-    // Magican-only access. No verified sync key is installed, so the
-    // passphrase glue keeps the encrypted types off until a code joins.
-    paired_offer_pending_ = true;
-    auto admit = base::BindOnce(&JoinPairedMembership, *paired_offer_access_,
-                                paired_offer_->Clone());
-    auto reply = base::BindOnce(&WelcomeMessageHandler::FinishJoinMembership,
-                                weak_factory_.GetWeakPtr(), document,
-                                callback_id.Clone(), std::move(scoped));
-    if (!base::ThreadPool::PostTaskAndReplyWithResult(
-            FROM_HERE,
-            {base::MayBlock(), base::WithBaseSyncPrimitives(),
-             base::TaskPriority::USER_VISIBLE},
-            std::move(admit), std::move(reply))) {
+    if (multi_pipe_journal_.empty()) {
       paired_offer_pending_ = false;
-      ReplyError(callback_id, "sync_unavailable",
-                 "The join could not be confirmed on the engine.");
-    }
-  }
-
-  void FinishJoinMembership(content::WeakDocumentPtr document,
-                            base::Value callback_id,
-                            PairedBookmarkTarget scoped,
-                            bool joined) {
-    paired_offer_pending_ = false;
-    auto* contents = web_ui()->GetWebContents();
-    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The join is waiting for its pairing. Try again.");
       return;
     }
-    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!joined || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
-      paired_offer_pending_ = false;
-      ReplyError(callback_id, "sync_unavailable",
-                 "The join could not be confirmed on the engine.");
+    if (pending_join_requires_code_ && !join_key) {
+      ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
       return;
     }
+    // The keyed primary receipt is already part of the retained plan.
     LoadJoinFinishTarget(document, std::move(callback_id), std::move(scoped),
-                         /*join_key=*/std::nullopt);
+                         std::move(join_key));
   }
 
   // Creates the local profile for the offer's non-Personal sign-in set and
@@ -4971,7 +4936,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     verified_paired_key_.reset();
     verified_join_keys_.clear();
-    auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access,
+    auto fetch = base::BindOnce(&FetchPairedSyncOfferGuarded, *access,
                                 std::move(confirmed_offer),
                                 std::move(confirmation_attempt));
     auto reply =

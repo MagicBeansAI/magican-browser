@@ -34,6 +34,7 @@
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/synchronization/lock.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/bind_post_task.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
@@ -2065,7 +2066,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   std::thread worker([&] {
     base::ScopedAllowBlockingForTesting allow_blocking;
     base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
-    result = welcome::FetchPairedSyncOffer(a, std::move(offered), attempt);
+    result = welcome::FetchPairedSyncOfferGuarded(a, std::move(offered), attempt);
   });
   for (int i = 0; i < 500 && !runner->HasPendingTask(); ++i)
     base::PlatformThread::Sleep(base::Milliseconds(1));
@@ -2156,6 +2157,59 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   runner->RunUntilIdle();
   EXPECT_TRUE(hub.join_posts().empty());
   EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(path).record);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       ExpiredAdmissionCannotWinBeforeWorkerRecordsTimeout) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+  Profile* owner = GetProfile();
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one",
+                      'a', FixtureSyncKey(1));
+  ASSERT_TRUE(hub.Start());
+  auto pipe = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto offer = hub.offer();
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<welcome::PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(runner, base::BindRepeating([] { return true; }));
+  std::atomic<bool> clock_expired{false};
+  const base::TimeTicks start = base::TimeTicks::Now();
+  base::WaitableEvent worker_waited;
+  base::WaitableEvent release_worker;
+  attempt->SetAdmissionClockForTesting(
+      base::BindLambdaForTesting([&] {
+        return start + (clock_expired.load() ? base::Seconds(2)
+                                              : base::TimeDelta());
+      }),
+      base::BindLambdaForTesting([&] {
+        worker_waited.Signal();
+        release_worker.Wait();
+      }));
+  std::string journal;
+  auto outcome = welcome::PairedJoinOutcome::kNotSent;
+  const auto path = owner->GetPath();
+  std::thread worker([&] {
+    base::ScopedAllowBlockingForTesting allow_worker_blocking;
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_worker_wait;
+    outcome = welcome::JoinPairedMemberships(
+        {}, base::ListValue().Append("default"), pipe, offer, false,
+        base::DictValue().Set("personal", false), base::DictValue(), attempt,
+        &journal);
+  });
+  const bool paused = worker_waited.TimedWait(base::Seconds(5));
+  if (paused) {
+    clock_expired.store(true);
+    runner->RunUntilIdle();
+  }
+  release_worker.Signal();
+  worker.join();
+  EXPECT_TRUE(paused);
+  EXPECT_EQ(welcome::PairedJoinOutcome::kMayHaveWritten, outcome);
+  ASSERT_FALSE(journal.empty());
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(path).record);
+  EXPECT_TRUE(hub.join_posts().empty());
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_FALSE(attempt->may_have_written());
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,

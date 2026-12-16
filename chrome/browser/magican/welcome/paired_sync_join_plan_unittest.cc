@@ -6,6 +6,7 @@
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 
 #include <optional>
+#include <atomic>
 #include <string>
 #include <thread>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_simple_task_runner.h"
+#include "base/threading/platform_thread.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::welcome {
@@ -100,6 +102,31 @@ TEST(PairedJoinAttemptTest, TimedOutLaterAdmissionKeepsPriorSendUncertain) {
   EXPECT_TRUE(attempt->may_have_written());
   runner->RunUntilIdle();
   EXPECT_TRUE(attempt->may_have_written());
+}
+
+TEST(PairedJoinAttemptTest, GuardFinishingAfterDeadlineCannotAdmit) {
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  std::atomic<bool> expired{false};
+  const auto start = base::TimeTicks::Now();
+  attempt->SetAdmissionClockForTesting(base::BindLambdaForTesting([&] {
+    return start + (expired.load() ? base::Seconds(2) : base::TimeDelta());
+  }), base::RepeatingClosure());
+  attempt->SetAdmissionGuard(runner, base::BindLambdaForTesting([&] {
+    expired.store(true);  // The guard begins before, and ends after, deadline.
+    return true;
+  }));
+  bool admitted = true;
+  std::thread worker([&] { admitted = attempt->TryAdmit(); });
+  for (int i = 0; i < 500 && !runner->HasPendingTask(); ++i)
+    base::PlatformThread::Sleep(base::Milliseconds(1));
+  const bool queued = runner->HasPendingTask();
+  runner->RunUntilIdle();
+  worker.join();
+  EXPECT_TRUE(queued);
+  EXPECT_FALSE(admitted);
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_FALSE(attempt->may_have_written());
 }
 
 TEST(PairedSyncJoinPlanTest, PipeStampMustBeCanonical) {

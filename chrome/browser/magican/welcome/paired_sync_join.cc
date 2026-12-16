@@ -79,9 +79,23 @@ void PairedJoinAttempt::SetAdmissionGuard(
   guard_ = std::move(guard);
 }
 
+void PairedJoinAttempt::SetAdmissionClockForTesting(
+    base::RepeatingCallback<base::TimeTicks()> clock,
+    base::RepeatingClosure after_wait) {
+  clock_for_testing_ = std::move(clock);
+  after_wait_for_testing_ = std::move(after_wait);
+}
+
 namespace {
 class AdmissionHandoff : public base::RefCountedThreadSafe<AdmissionHandoff> {
  public:
+  explicit AdmissionHandoff(base::RepeatingCallback<base::TimeTicks()> clock)
+      : clock(std::move(clock)), deadline(Now() + base::Seconds(1)) {}
+  base::TimeTicks Now() const {
+    return clock ? clock.Run() : base::TimeTicks::Now();
+  }
+  const base::RepeatingCallback<base::TimeTicks()> clock;
+  const base::TimeTicks deadline;
   base::Lock lock;
   base::WaitableEvent done;
   bool expired GUARDED_BY(lock) = false;
@@ -95,14 +109,14 @@ class AdmissionHandoff : public base::RefCountedThreadSafe<AdmissionHandoff> {
 bool PairedJoinAttempt::TryAdmit() {
   if (!guard_runner_)
     return TryAdmitUnchecked();
+  auto handoff = base::MakeRefCounted<AdmissionHandoff>(clock_for_testing_);
   if (guard_runner_->RunsTasksInCurrentSequence()) {
-    if (!guard_.Run()) {
+    if (!guard_.Run() || handoff->Now() >= handoff->deadline) {
       Retire();
       return false;
     }
     return TryAdmitUnchecked();
   }
-  auto handoff = base::MakeRefCounted<AdmissionHandoff>();
   if (!guard_runner_->PostTask(FROM_HERE, base::BindOnce(
           [](scoped_refptr<PairedJoinAttempt> attempt,
              scoped_refptr<AdmissionHandoff> handoff) {
@@ -116,17 +130,23 @@ bool PairedJoinAttempt::TryAdmit() {
             const bool allowed = attempt->guard_.Run();
             {
               base::AutoLock lock(handoff->lock);
-              if (!handoff->expired && allowed)
+              if (!handoff->expired && allowed &&
+                  handoff->Now() < handoff->deadline)
                 handoff->admitted = attempt->TryAdmitUnchecked();
-              else
+              else {
+                handoff->expired = true;
                 attempt->Retire();
+              }
             }
             handoff->done.Signal();
           }, base::WrapRefCounted(this), handoff))) {
     Retire();
     return false;
   }
-  const bool signaled = handoff->done.TimedWait(base::Seconds(1));
+  const bool signaled = handoff->done.TimedWait(
+      std::max(base::TimeDelta(), handoff->deadline - handoff->Now()));
+  if (!after_wait_for_testing_.is_null())
+    after_wait_for_testing_.Run();
   base::AutoLock lock(handoff->lock);
   if (!signaled && !handoff->admitted) {
     handoff->expired = true;
@@ -136,6 +156,13 @@ bool PairedJoinAttempt::TryAdmit() {
 }
 
 std::optional<base::DictValue> FetchPairedSyncOffer(
+    edge::EdgeSyncPipeAccess access,
+    std::optional<base::DictValue> offered) {
+  return FetchPairedSyncOfferGuarded(std::move(access), std::move(offered),
+                                     nullptr);
+}
+
+std::optional<base::DictValue> FetchPairedSyncOfferGuarded(
     edge::EdgeSyncPipeAccess access,
     std::optional<base::DictValue> offered,
     scoped_refptr<PairedJoinAttempt> confirmation_attempt) {
@@ -294,14 +321,9 @@ namespace {
 PairedJoinOutcome AdmitPairedSyncJoin(
     const edge::EdgeSyncPipeAccess& access,
     const base::DictValue& offered,
-    scoped_refptr<PairedJoinAttempt> attempt = nullptr,
-    std::string_view attempt_id = {}) {
-  // Legacy single-set entry points must not bypass an unresolved multi-pipe
-  // attempt after handler destruction or restart. These calls run on a
-  // blocking worker, so checking the profile journal is safe here.
-  if (!attempt &&
-      ReadPairedJoinJournal(access.owner_profile_path).state !=
-          PairedJournalState::kAbsent) {
+    scoped_refptr<PairedJoinAttempt> attempt,
+    std::string_view attempt_id) {
+  if (!attempt || attempt_id.empty()) {
     return PairedJoinOutcome::kNotSent;
   }
   const auto* profile = offered.FindDict("profile");
@@ -313,11 +335,9 @@ PairedJoinOutcome AdmitPairedSyncJoin(
     return PairedJoinOutcome::kNotSent;
   }
   const auto* stamp = offered.FindString("pipe_stamp");
-  if (!attempt_id.empty() && (!stamp || !IsValidPairedPipeStamp(*stamp)))
+  if (!stamp || !IsValidPairedPipeStamp(*stamp))
     return PairedJoinOutcome::kNotSent;
-  auto body = attempt_id.empty()
-                  ? base::WriteJson(*binding)
-                  : base::WriteJson(base::DictValue()
+  auto body = base::WriteJson(base::DictValue()
                                         .Set("attempt_id", attempt_id)
                                         .Set("pipe_stamp", *stamp)
                                         .Set("sign_in_binding", binding->Clone()));
@@ -333,18 +353,11 @@ PairedJoinOutcome AdmitPairedSyncJoin(
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   std::optional<credential::InboundHttp> response;
   auto send_outcome = PairedJoinOutcome::kNotSent;
-  if (attempt) {
-    auto guarded = transport->SendWithAdmission(
-        request, base::BindRepeating(&PairedJoinAttempt::TryAdmit, attempt));
-    if (guarded.state == credential::GuardedSendState::kMayHaveWritten)
-      send_outcome = PairedJoinOutcome::kMayHaveWritten;
-    response = std::move(guarded.response);
-  } else {
+  auto guarded = transport->SendWithAdmission(
+      request, base::BindRepeating(&PairedJoinAttempt::TryAdmit, attempt));
+  if (guarded.state == credential::GuardedSendState::kMayHaveWritten)
     send_outcome = PairedJoinOutcome::kMayHaveWritten;
-    auto reply = transport->Send(request);
-    if (reply.has_value())
-      response = std::move(*reply);
-  }
+  response = std::move(guarded.response);
   if (!response || response->status != 200 ||
       response->body.size() > kMaxPairedSyncOfferBytes ||
       !HasLivePairedOrigin(access)) {
@@ -358,9 +371,8 @@ PairedJoinOutcome AdmitPairedSyncJoin(
   const auto* received_attempt = joined ? joined->FindString("attempt_id") : nullptr;
   const auto* state = joined ? joined->FindString("state") : nullptr;
   const auto* response_stamp = joined ? joined->FindString("pipe_stamp") : nullptr;
-  const bool exact_attempt = attempt_id.empty() ||
-      (received_attempt && *received_attempt == attempt_id && state &&
-       *state == "committed" && response_stamp && *response_stamp == *stamp);
+  const bool exact_attempt = received_attempt && *received_attempt == attempt_id && state &&
+       *state == "committed" && response_stamp && *response_stamp == *stamp;
   if (joined_id && *joined_id == *id && joined_binding &&
       *joined_binding == *binding && exact_attempt &&
       joined->FindBool("joined").value_or(false)) {
@@ -466,18 +478,6 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
   return verifier.IsValidDecryptionPassphrase(sync::SyncKeyToPassphrase(key))
              ? VerifiedPairedSyncCode{State::kVerified, key}
              : VerifiedPairedSyncCode{State::kWrongCode, std::nullopt};
-}
-
-bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
-                          base::DictValue offered) {
-  // Code-free membership still admits the exact confirmed binding, not just
-  // the profile id: the plain `/join` route mutates membership without
-  // checking the sign-in set, generation or paired confirmation, so a
-  // binding that changed since the offer would admit the stale id.
-  // `join-verified` fails closed on any binding drift, and
-  // `AdmitPairedSyncJoin` already posts the offer's binding and requires the
-  // reply's `sign_in_binding` to equal it.
-  return AdmitPairedSyncJoin(access, offered) == PairedJoinOutcome::kJoined;
 }
 
 std::optional<base::ListValue> FetchJoinWorkspaces(
