@@ -41,9 +41,16 @@ BookmarkSyncService::GetBookmarkSyncControllerDelegate(
 bool BookmarkSyncService::PrepareInitialBookmarkJoin(
     JoinDisposition disposition,
     base::RepeatingCallback<bool()> is_current,
-    base::OnceCallback<void(JoinResult)> result) {
+    base::OnceCallback<void(JoinResult)> result,
+    std::string attempt_id) {
   return bookmark_data_type_processor_.PrepareInitialBookmarkJoin(
-      disposition, std::move(is_current), std::move(result));
+      disposition, std::move(is_current), std::move(result),
+      std::move(attempt_id));
+}
+
+bool BookmarkSyncService::HasCompletedJoinAttempt(
+    const std::string& attempt_id) const {
+  return bookmark_data_type_processor_.HasCompletedJoinAttempt(attempt_id);
 }
 
 bool BookmarkSyncService::IsTrackingMetadata() const {

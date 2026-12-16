@@ -28,11 +28,12 @@ void SetSyncPipeAccessProvider(SyncPipeAccessProvider provider) {
   Provider() = std::move(provider);
 }
 
-std::optional<SyncPipeAccess> GetSyncPipeAccess() {
+std::optional<SyncPipeAccess> GetSyncPipeAccess(
+    const std::optional<SyncPipeScope>& scope) {
   if (!Provider()) {
     return std::nullopt;
   }
-  return Provider().Run();
+  return Provider().Run(scope);
 }
 
 }  // namespace magican::sync

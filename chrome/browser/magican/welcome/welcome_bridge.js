@@ -214,7 +214,7 @@ const finishWelcome = Object.freeze({
 const joinHost = Object.freeze({
   findEngine: () => invoke('findJoinEngine'),
   checkApproval: () => invoke('checkJoinApproval'),
-  readSyncBinding: set => invoke('readJoinSyncBinding', {set}),
+  readSyncBinding: (set, workspaceId) => invoke('readJoinSyncBinding', {set, workspaceId}),
   confirmSyncBinding: binding => invoke('confirmJoinSyncBinding', {binding}),
   submitCode: async (set, profileId, code) => {
     try {
@@ -228,6 +228,7 @@ const joinHost = Object.freeze({
     }
   },
   loadWorkspaces: () => invoke('loadJoinWorkspaces'),
+  readRecovery: () => invoke('readJoinRecovery'),
   pairWorkspace: workspaceId => invoke('pairJoinWorkspace', {workspaceId}),
   bookmarkSets: sets => invoke('bookmarkJoinSets', {sets}),
   bookmarkChoice: async (set, choice) => {
@@ -238,7 +239,7 @@ const joinHost = Object.freeze({
       return {ok: false, error: error?.message ?? 'Bookmark choice failed.'};
     }
   },
-  finish: workspaceIds => invoke('finishJoin', {workspaceIds}),
+  finish: (workspaceIds, setModes) => invoke('finishJoin', {workspaceIds, setModes}),
   setUpNew: () => invoke('setUpNew'),
 });
 
@@ -257,9 +258,6 @@ Object.defineProperty(window, 'magicanWelcome', {
       read: () => invoke('readPairedSyncOffer'),
       confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
       verifyCode: (offerId, code) => invoke('verifyPairedSyncCode', {offerId, code}),
-      applyBookmarks: (offerId, choice) =>
-        invoke('applyPairedBookmarks', {offerId, choice}),
-      restartSync: offerId => invoke('restartPairedSync', {offerId}),
     }),
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {

@@ -69,6 +69,11 @@ void InstallVerifiedPairedSyncKey(Profile& profile,
                                   std::string_view sync_profile_id,
                                   const SyncKey& key,
                                   base::OnceCallback<void(bool)> reply);
+// Completed-set recovery must not re-arm a pending join or replace its key.
+void VerifyInstalledPairedSyncKey(Profile& profile,
+                                  std::string_view sync_profile_id,
+                                  const SyncKey& key,
+                                  base::OnceCallback<void(bool)> reply);
 
 // Temporarily admit BOOKMARKS after the bookmark processor has been armed.
 // The durable pending-join pref keeps user types off on restart.

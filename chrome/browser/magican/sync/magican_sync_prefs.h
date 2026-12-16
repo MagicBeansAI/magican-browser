@@ -33,6 +33,9 @@ inline constexpr char kSyncProfileIdPref[] = "magican.sync.profile_id";
 // transport fails closed rather than trying the other route.
 inline constexpr char kSyncRoutePref[] = "magican.sync.route";
 
+// Local-only identity of the owner and authenticated pipe selected for a set.
+inline constexpr char kSyncPipeScopePref[] = "magican.sync.pipe_scope";
+
 // Which of the v1 types this profile syncs. Each is independent, default on,
 // and unsyncable (design §6: Magican's own settings never travel through
 // sync). Applied live while the service is running, and read at the next
@@ -49,8 +52,15 @@ inline constexpr char kSyncPreferencesPref[] = "magican.sync.preferences";
 // An exact paired join waiting for an explicit, staged bookmark merge.
 inline constexpr char kPairedBookmarkJoinPref[] =
     "magican.sync.paired_bookmark_join";
+// Exact join whose bookmark model and completion preferences were committed.
+inline constexpr char kCompletedPairedBookmarkJoinPref[] =
+    "magican.sync.completed_paired_bookmark_join";
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
+// Durable until the multi-Workspace join journal is settled. Unlike the
+// one-shot bookmark marker, showing Welcome does not consume this marker.
+inline constexpr char kResumePairedJoinPlanPref[] =
+    "magican.sync.resume_paired_join_plan";
 
 // A fresh sign-in set the workspace switcher created from synced data
 // (design profile.html §AU1.profile.PR48): the sync profile the set was
@@ -68,9 +78,21 @@ inline constexpr char kRoutePipe[] = "pipe";
 
 enum class SyncRoute { kLocal, kPipe };
 
+struct SyncPipeScope {
+  std::string owner;
+  std::string principal;
+  std::string origin;
+  std::string workspace;
+  std::string device;
+  std::string server;
+  std::string peer;
+};
+
 struct SyncSettings {
   std::string sync_profile_id;
   SyncRoute route = SyncRoute::kLocal;
+  // Absent only for older configurations which predate scoped joins.
+  std::optional<SyncPipeScope> pipe_scope;
 };
 
 void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);

@@ -82,4 +82,8 @@ message BookmarkModelMetadata {
   optional int64
       initial_merge_remote_updates_exceeded_limit_timestamp_windows_epoch_micros =
           10;
+
+  // Browser-owned join attempt whose initial merge is included in this same
+  // persisted bookmark model and sync metadata. Contains no key or bookmark.
+  optional string magican_join_attempt = 11;
 }

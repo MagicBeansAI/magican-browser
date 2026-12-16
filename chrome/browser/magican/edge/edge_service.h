@@ -54,9 +54,20 @@ class EdgeCredentialReader {
   // Explicit trusted Settings action. Only this operation (or a confirmed
   // mutation) may request Keychain authorization.
   virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  virtual void ReadAuthorizedEdgeWorkspaceProfile(GURL,
+                                                   std::string,
+                                                   std::string,
+                                                   Callback reply) {
+    std::move(reply).Run(std::nullopt);
+  }
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
+  // A secondary Workspace enrollment must not replace the active pairing.
+  virtual void StoreEdgeWorkspaceProfile(GURL, std::string,
+                                         MutationCallback reply) {
+    std::move(reply).Run(false);
+  }
   // Only used for an explicit Settings revocation. The provider validates
   // the account and origin as a current engine session.
   virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
@@ -73,6 +84,9 @@ struct EdgeConfiguration {
   base::FilePath runtime_root;
   GURL origin;
   uint64_t credential_revision;
+  // Producer revisions sampled with the native authenticated snapshot.
+  std::optional<uint64_t> settings_route_revision;
+  std::optional<uint64_t> engine_session_generation;
   bool engine_session_active;
   std::vector<std::string> cua_operations;
   bool messages_available;
@@ -98,6 +112,7 @@ struct EdgeSyncPipeAccess {
   // Filled by the browser owner when this access is shared across profiles.
   base::FilePath owner_profile_path;
   // Scope of the enrollment credential carried by this exact pipe.
+  std::string principal;
   std::string workspace;
   std::string device_id;
   std::string bearer;
@@ -171,6 +186,9 @@ class EdgeService final
 
   Status GetStatus() const;
   void RefreshRouteAdvertisement();
+  // Arms a short-lived, explicit Join request for exactly one other Workspace.
+  bool PrepareWorkspaceEnrollment(std::string workspace);
+  bool HasPendingWorkspaceEnrollment() const;
   bool StageEnrollment(EnrollmentTicket ticket);
   void ConfirmEnrollment();
   void CancelEnrollment();
@@ -198,6 +216,7 @@ class EdgeService final
     std::string workspace;
     std::string bearer;
     std::vector<std::pair<std::string, std::string>> outer_headers;
+    std::string principal;
   };
   struct Call {
     Invocation invocation;
@@ -229,6 +248,7 @@ class EdgeService final
                                bool removed);
   void StoreEnrollment(std::string encoded);
   EdgePairingKey PairingKey() const;
+  std::optional<std::string> WorkspacePipeSelectionKey() const;
   void ClearRouteAdvertisement();
   void OnRouteAdvertisement(uint64_t revision,
                             std::optional<std::string> response);
@@ -253,6 +273,15 @@ class EdgeService final
                      iroh::PipeTarget target,
                      std::optional<std::string> response);
   void FailIrohSetup();
+  void StartSecondaryPipeSetup(std::string encoded);
+  void OnSecondaryIdentity(uint64_t revision, std::string peer_key,
+                           std::string error);
+  void OnSecondaryDiscovery(uint64_t revision, std::string peer_key,
+                            std::optional<std::string> response);
+  void OnSecondaryBinding(uint64_t revision, iroh::PipeTarget target,
+                          std::optional<std::string> response);
+  void ClearSecondaryPipeSetup();
+  void OnSecondarySelectionSaved(uint64_t revision);
 
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
@@ -303,6 +332,15 @@ class EdgeService final
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
   std::optional<EnrollmentTicket> pending_enrollment_;
+  struct WorkspaceEnrollmentIntent {
+    std::string principal;
+    std::string workspace;
+    base::TimeTicks expires;
+  };
+  std::optional<WorkspaceEnrollmentIntent> workspace_enrollment_intent_;
+  std::optional<Profile> secondary_setup_profile_;
+  std::unique_ptr<iroh::PipeSupervisor> secondary_setup_supervisor_;
+  std::unique_ptr<network::SimpleURLLoader> secondary_setup_request_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
   std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
@@ -339,6 +377,7 @@ class EdgeService final
   base::RepeatingTimer heartbeat_;
   base::TimeDelta backoff_ = base::Seconds(2);
   base::TimeDelta pipe_backoff_ = base::Seconds(2);
+  base::WeakPtrFactory<EdgeService> secondary_setup_weak_factory_{this};
   base::WeakPtrFactory<EdgeService> weak_factory_{this};
 };
 

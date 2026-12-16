@@ -21,9 +21,13 @@
 #include "chrome/browser/magican/credential/credential_engine_snapshot.h"
 #include "chrome/browser/magican/credential/credential_platform.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_mac.h"
+#endif
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_host.h"
 #include "chrome/browser/magican/edge/edge_protocol.h"
+#include "chrome/browser/magican/edge/selected_engine.h"
 #include "chrome/browser/magican/host/host_group4.h"
 #include "chrome/browser/magican/host/host_route_process.h"
 #include "chrome/browser/magican/host/token_files.h"
@@ -57,6 +61,8 @@ struct SelectedEngine {
   base::FilePath runtime_root;
   GURL origin;
   credential::EngineSessionTag tag;
+  uint64_t route_revision;
+  std::optional<uint64_t> session_generation;
 
   bool operator==(const SelectedEngine&) const = default;
 };
@@ -118,15 +124,28 @@ std::optional<SelectedEngine> ReadSelectedEngine(const base::FilePath& root) {
   if (!BrowserEdgeSelected(root)) {
     return std::nullopt;
   }
-  const auto origin = ReadSelectedSettingsEngine();
-  if (!origin || !IsRemoteEdgeOrigin(*origin)) {
+  const auto route = ReadSelectedSettingsEngineRoute();
+  if (!route || !IsRemoteEdgeOrigin(route->url)) {
     return std::nullopt;
   }
-  const auto tag = credential::ReadEngineSessionTag(*origin);
+#if BUILDFLAG(IS_MAC)
+  const auto session = credential::EngineSessionGeneration();
+  if (!session)
+    return std::nullopt;
+#endif
+  const auto tag = credential::ReadEngineSessionTag(route->url);
   if (!tag) {
     return std::nullopt;
   }
-  return SelectedEngine{root, *origin, *tag};
+  if (route->revision != settings::EngineRouteRevision())
+    return std::nullopt;
+#if BUILDFLAG(IS_MAC)
+  if (session != credential::EngineSessionGeneration())
+    return std::nullopt;
+  return SelectedEngine{root, route->url, *tag, route->revision, session};
+#else
+  return SelectedEngine{root, route->url, *tag, route->revision, std::nullopt};
+#endif
 }
 
 std::optional<EngineSnapshot> ReadSnapshot(const base::FilePath& root,
@@ -150,6 +169,8 @@ std::optional<EngineSnapshot> ReadSnapshot(const base::FilePath& root,
       .config = {.runtime_root = selected->runtime_root,
                  .origin = selected->origin,
                  .credential_revision = 0,
+                 .settings_route_revision = selected->route_revision,
+                 .engine_session_generation = selected->session_generation,
                  .engine_session_active = true,
                  .cua_operations = {},
                  .messages_available = false},
@@ -214,6 +235,18 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     }
   }
 
+  void ReadAuthorizedEdgeWorkspaceProfile(GURL origin, std::string principal,
+                                           std::string workspace,
+                                           Callback reply) override {
+    if (Allows(origin)) {
+      credentials_->ReadAuthorizedEdgeWorkspaceProfile(
+          origin, std::move(principal), std::move(workspace),
+          CurrentReply(std::move(reply)));
+    } else {
+      std::move(reply).Run(std::nullopt);
+    }
+  }
+
   void RetryEdgeProfileAuthorization(GURL origin, Callback reply) override {
     if (Allows(origin)) {
       credentials_->RetryEdgeProfileAuthorization(
@@ -229,6 +262,16 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     if (Allows(origin)) {
       credentials_->StoreEdgeProfile(origin, std::move(profile_json),
                                      CurrentReply(std::move(reply)));
+    } else {
+      std::move(reply).Run(false);
+    }
+  }
+
+  void StoreEdgeWorkspaceProfile(GURL origin, std::string profile_json,
+                                 MutationCallback reply) override {
+    if (Allows(origin)) {
+      credentials_->StoreEdgeWorkspaceProfile(origin, std::move(profile_json),
+                                              CurrentReply(std::move(reply)));
     } else {
       std::move(reply).Run(false);
     }
@@ -293,6 +336,15 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     refresh_pending_ = false;
     browser_selected_ = result.browser_selected;
     auto& snapshot = result.engine;
+    if (snapshot && snapshot->config.settings_route_revision !=
+                        settings::EngineRouteRevision())
+      snapshot.reset();
+#if BUILDFLAG(IS_MAC)
+    if (snapshot && (!credential::EngineSessionGeneration() ||
+                     snapshot->config.engine_session_generation !=
+                         credential::EngineSessionGeneration()))
+      snapshot.reset();
+#endif
     if (!snapshot) {
       if (configuration_) {
         ++credential_revision_;

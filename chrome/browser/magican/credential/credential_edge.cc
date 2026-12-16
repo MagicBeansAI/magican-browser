@@ -296,6 +296,15 @@ std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
   return *device;
 }
 
+std::optional<std::pair<std::string, std::string>> EdgeProfileScope(
+    const GURL& origin, std::string_view encoded) {
+  auto fields = ValidatedProfileFields(origin, encoded, /*allow_gateway=*/true);
+  if (!fields)
+    return std::nullopt;
+  return std::make_pair(*fields->FindString("principal"),
+                        *fields->FindString("workspace"));
+}
+
 std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
     const GURL& origin,
     std::string_view encoded) {
@@ -309,7 +318,8 @@ std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
   return EdgeProfileForTransport{std::move(*fields->FindString("device_id")),
                                  std::move(*fields->FindString("workspace")),
                                  std::move(*fields->FindString("token")),
-                                 TakeOuterHeaders(origin, *fields)};
+                                 TakeOuterHeaders(origin, *fields),
+                                 std::move(*fields->FindString("principal"))};
 }
 
 std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(

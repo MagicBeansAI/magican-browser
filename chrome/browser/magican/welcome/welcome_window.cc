@@ -489,6 +489,7 @@ bool ShouldShowWelcomeOnStartup(Profile& profile,
   }
   return HasWelcomeAssets() &&
          (profile.GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref) ||
+          profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref) ||
           first_run_policy.ShouldShow(*profile.GetPrefs(), command_line) ||
           HasPendingBrandUpdate(*profile.GetPrefs()));
 }
@@ -597,6 +598,7 @@ void MaybeShowWelcomeOnStartup(Profile& profile,
   auto& window = GetOrCreateWindow(profile);
   const bool brand_update = !dev_url && HasPendingBrandUpdate(*profile.GetPrefs()) &&
       !profile.GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref) &&
+      !profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref) &&
       !first_run_policy.ShouldShow(*profile.GetPrefs(), command_line);
   if (!window.Show(dev_url, /*resume_import=*/false, brand_update)) {
     return;

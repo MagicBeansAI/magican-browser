@@ -2,6 +2,7 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -92,9 +93,27 @@ EdgeService::Status EdgeService::GetStatus() const {
   };
 }
 
+bool EdgeService::PrepareWorkspaceEnrollment(std::string workspace) {
+  if (!configuration_ || !ownership_ || !profile_ || workspace.empty() ||
+      workspace.size() > 160 || workspace == profile_->workspace ||
+      pending_enrollment_ || enrollment_exchange_ || credential_operation_pending_)
+    return false;
+  workspace_enrollment_intent_ = WorkspaceEnrollmentIntent{
+      profile_->principal, std::move(workspace), base::TimeTicks::Now() + base::Minutes(5)};
+  return true;
+}
+
+bool EdgeService::HasPendingWorkspaceEnrollment() const {
+  return workspace_enrollment_intent_ &&
+         base::TimeTicks::Now() < workspace_enrollment_intent_->expires &&
+         profile_ && profile_->principal == workspace_enrollment_intent_->principal;
+}
+
 bool EdgeService::StageEnrollment(EnrollmentTicket ticket) {
   if (!configuration_ || !ownership_ ||
-      ticket.origin != configuration_->origin || profile_ ||
+      ticket.origin != configuration_->origin ||
+      (profile_ && !HasPendingWorkspaceEnrollment()) ||
+      (workspace_enrollment_intent_ && !HasPendingWorkspaceEnrollment()) ||
       pending_enrollment_ || enrollment_exchange_ || enrollment_to_save_ ||
       credential_operation_pending_) {
     return false;
@@ -115,7 +134,9 @@ GURL EdgeService::GetEnrollmentSettingsUrl() const {
 }
 
 void EdgeService::ConfirmEnrollment() {
-  if (!pending_enrollment_ || !configuration_ || !ownership_ || profile_ ||
+  if (!pending_enrollment_ || !configuration_ || !ownership_ ||
+      (profile_ && !HasPendingWorkspaceEnrollment()) ||
+      (workspace_enrollment_intent_ && !HasPendingWorkspaceEnrollment()) ||
       credential_operation_pending_ || enrollment_exchange_) {
     return;
   }
@@ -161,6 +182,11 @@ void EdgeService::CancelEnrollment() {
     pending_enrollment_.reset();
     status_message_ = "Enrollment cancelled.";
   }
+  if (secondary_setup_profile_) {
+    ClearSecondaryPipeSetup();
+    credential_operation_pending_ = false;
+  }
+  workspace_enrollment_intent_.reset();
 }
 
 void EdgeService::OnEnrollmentExchange(uint64_t revision,
@@ -173,21 +199,42 @@ void EdgeService::OnEnrollmentExchange(uint64_t revision,
   auto encoded = response ? DecodeEnrolledProfile(configuration_->origin,
                                                   device_id, *response)
                           : std::nullopt;
-  if (!encoded || !ReadProfile(configuration_->origin, encoded)) {
-    status_message_ = "Enrollment failed. Request a new link from the server.";
+  auto offered = encoded ? ReadProfile(configuration_->origin, encoded) : std::nullopt;
+  if (!offered || (workspace_enrollment_intent_ &&
+      (!HasPendingWorkspaceEnrollment() ||
+       offered->principal != workspace_enrollment_intent_->principal ||
+       offered->workspace != workspace_enrollment_intent_->workspace))) {
+    if (encoded)
+      std::fill(encoded->begin(), encoded->end(), '\0');
+    if (offered)
+      std::fill(offered->bearer.begin(), offered->bearer.end(), '\0');
+    workspace_enrollment_intent_.reset();
+    status_message_ = "Enrollment failed. Request a new link from the selected workspace.";
     return;
   }
+  std::fill(offered->bearer.begin(), offered->bearer.end(), '\0');
   StoreEnrollment(std::move(*encoded));
 }
 
 void EdgeService::StoreEnrollment(std::string encoded) {
+  if (workspace_enrollment_intent_ && !HasPendingWorkspaceEnrollment()) {
+    std::fill(encoded.begin(), encoded.end(), '\0');
+    workspace_enrollment_intent_.reset();
+    status_message_ = "The workspace pairing request expired.";
+    return;
+  }
   credential_operation_pending_ = true;
   std::string profile = encoded;
-  credentials_->StoreEdgeProfile(
-      configuration_->origin, std::move(profile),
-      base::BindOnce(&EdgeService::OnEnrollmentStored,
-                     weak_factory_.GetWeakPtr(), settings_revision_, ownership_,
-                     std::move(encoded)));
+  auto reply = base::BindOnce(&EdgeService::OnEnrollmentStored,
+                              weak_factory_.GetWeakPtr(), settings_revision_, ownership_,
+                              std::move(encoded));
+  if (workspace_enrollment_intent_) {
+    credentials_->StoreEdgeWorkspaceProfile(configuration_->origin,
+                                             std::move(profile), std::move(reply));
+  } else {
+    credentials_->StoreEdgeProfile(configuration_->origin,
+                                   std::move(profile), std::move(reply));
+  }
 }
 
 void EdgeService::OnEnrollmentStored(uint64_t revision,
@@ -201,6 +248,10 @@ void EdgeService::OnEnrollmentStored(uint64_t revision,
   if (!stored) {
     enrollment_to_save_ = std::move(encoded);
     status_message_ = "Could not save enrollment in Keychain. Select Retry.";
+    return;
+  }
+  if (workspace_enrollment_intent_) {
+    StartSecondaryPipeSetup(std::move(encoded));
     return;
   }
   OnProfile(revision, std::move(encoded));
@@ -323,14 +374,17 @@ void EdgeService::OnRevocationReply(uint64_t revision,
     return;
   }
   std::string device = profile_->device_id;
+  const auto scoped_key = WorkspacePipeSelectionKey();
   reconnect_.Stop();
   ResetConnection();
+  if (prefs_) {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    if (scoped_key)
+      update->Remove(*scoped_key);
+    update->Remove(configuration_->origin.spec());
+  }
   profile_.reset();
   ClearRouteAdvertisement();
-  if (prefs_) {
-    ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-        ->Remove(configuration_->origin.spec());
-  }
   RetirePipeSelection();
   credentials_->DeleteEdgeProfile(
       configuration_->origin, std::move(device),

@@ -435,6 +435,8 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinRejectsEmptyRemoteSnapshot) {
 TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinAppliesOnlyCurrentStagedRun) {
   using Decision = BookmarkDataTypeProcessor::JoinDisposition;
   using Result = BookmarkDataTypeProcessor::JoinResult;
+  const std::string expired_id = "11111111-1111-4111-8111-111111111111";
+  const std::string current_id = "22222222-2222-4222-8222-222222222222";
   const GURL remote_url("https://remote.example/");
   bookmark_model()->underlying_model()->AddURL(
       bookmark_model()->bookmark_bar_node(), 0, u"Local",
@@ -458,16 +460,18 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinAppliesOnlyCurrentStagedRun) {
   base::test::TestFuture<Result> expired;
   ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
       Decision::kReplace, base::BindRepeating([] { return false; }),
-      expired.GetCallback()));
+      expired.GetCallback(), expired_id));
   stage_remote();
   EXPECT_EQ(expired.Get(), Result::kScopeChanged);
+  EXPECT_FALSE(processor()->HasCompletedJoinAttempt(expired_id));
+  const std::string before_merge = processor()->EncodeSyncMetadata();
   ASSERT_THAT(bookmark_model()->bookmark_bar_node()->children(), SizeIs(1));
   EXPECT_EQ(bookmark_model()->bookmark_bar_node()->children().front()->GetTitle(),
             u"Local");
   base::test::TestFuture<Result> current;
   ASSERT_TRUE(processor()->PrepareInitialBookmarkJoin(
       Decision::kReplace, base::BindRepeating([] { return true; }),
-      current.GetCallback()));
+      current.GetCallback(), current_id));
   stage_remote();
   EXPECT_EQ(current.Get(), Result::kApplied);
   EXPECT_TRUE(processor()->IsTrackingMetadata());
@@ -476,6 +480,39 @@ TEST_F(BookmarkDataTypeProcessorTest, ReplaceJoinAppliesOnlyCurrentStagedRun) {
   EXPECT_EQ(children.front()->url(), remote_url);
   EXPECT_THAT(processor()->GetTrackerForTest()->GetEntitiesWithLocalChanges(),
               IsEmpty());
+  ASSERT_TRUE(processor()->HasCompletedJoinAttempt(current_id));
+  EXPECT_FALSE(processor()->HasCompletedJoinAttempt(expired_id));
+  const std::string after_merge = processor()->EncodeSyncMetadata();
+  ASSERT_FALSE(after_merge.empty());
+
+  // Seeing the witness in the running processor does not make it durable.
+  // A restart from the pre-save snapshot must not report this join as applied.
+  ResetDataTypeProcessor();
+  processor()->ModelReadyToSync(before_merge, schedule_save_closure()->Get(),
+                                bookmark_model());
+  EXPECT_FALSE(processor()->HasCompletedJoinAttempt(current_id));
+
+  // The witness can be recovered from the saved bookmark-model metadata, for
+  // this attempt only. Clearing metadata must discard the witness as well.
+  ResetDataTypeProcessor();
+  processor()->ModelReadyToSync(after_merge, schedule_save_closure()->Get(),
+                                bookmark_model());
+  ASSERT_TRUE(processor()->IsTrackingMetadata());
+  EXPECT_TRUE(processor()->HasCompletedJoinAttempt(current_id));
+  EXPECT_FALSE(processor()->HasCompletedJoinAttempt(expired_id));
+  // Content can reach an empty state before the whole plan completes.
+  // The saved model witness still proves the original Replace attempt.
+  bookmark_model()->underlying_model()->RemoveAllUserBookmarks(FROM_HERE);
+  EXPECT_THAT(bookmark_model()->bookmark_bar_node()->children(), IsEmpty());
+  const std::string empty_model_metadata = processor()->EncodeSyncMetadata();
+  ResetDataTypeProcessor();
+  processor()->ModelReadyToSync(empty_model_metadata,
+                                schedule_save_closure()->Get(),
+                                bookmark_model());
+  EXPECT_TRUE(processor()->HasCompletedJoinAttempt(current_id));
+
+  processor()->ClearMetadataIfStopped();
+  EXPECT_FALSE(processor()->HasCompletedJoinAttempt(current_id));
 }
 
 TEST_F(BookmarkDataTypeProcessorTest, ShouldDoInitialMergeWithZeroBookmarks) {

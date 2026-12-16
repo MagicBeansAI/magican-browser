@@ -3,15 +3,23 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
+#include "chrome/browser/magican/welcome/paired_join_journal.h"
 
 #include <algorithm>
+#include <map>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/synchronization/lock.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -48,7 +56,8 @@ credential::OutboundHttp PairedSyncRequest(
 }
 
 bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
-  return !access.workspace.empty() && access.lease && access.lease->IsLive() &&
+  return !access.principal.empty() && access.engine_origin.is_valid() &&
+         !access.workspace.empty() && access.lease && access.lease->IsLive() &&
          access.lease->effective_origin().SchemeIs("http") &&
          access.lease->effective_origin().host() == "127.0.0.1";
 }
@@ -56,14 +65,137 @@ bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
 bool IsOfferForPipe(const base::DictValue& offer,
                     const edge::EdgeSyncPipeAccess& access) {
   const auto* workspace = offer.FindString("workspace_id");
-  return workspace && *workspace == access.workspace;
+  const auto* principal = offer.FindString("principal");
+  return workspace && *workspace == access.workspace && principal &&
+         *principal == access.principal;
 }
 
 }  // namespace
 
+void PairedJoinAttempt::SetAdmissionGuard(
+    scoped_refptr<base::SequencedTaskRunner> runner,
+    base::RepeatingCallback<bool()> guard) {
+  guard_runner_ = std::move(runner);
+  guard_ = std::move(guard);
+}
+
+void PairedJoinAttempt::SetCommitFence(
+    base::RepeatingCallback<bool(base::OnceCallback<bool()>)> fence) {
+  commit_fence_ = std::move(fence);
+}
+
+bool PairedJoinAttempt::CommitIfCurrent(base::OnceCallback<bool()> commit) {
+  if (commit_fence_.is_null())
+    return false;
+  return commit_fence_.Run(base::BindOnce(
+      [](scoped_refptr<PairedJoinAttempt> attempt,
+         base::OnceCallback<bool()> commit) {
+        base::AutoTryLock lock(attempt->retirement_lock_);
+        if (!lock.is_acquired() || attempt->retired())
+          return false;
+        return std::move(commit).Run();
+      }, base::WrapRefCounted(this), std::move(commit)));
+}
+
+bool PairedJoinAttempt::TryAdmitWithFence() {
+  if (commit_fence_.is_null())
+    return TryAdmitUnchecked();  // Isolated transport fixtures only.
+  const bool admitted = commit_fence_.Run(base::BindOnce(
+      [](scoped_refptr<PairedJoinAttempt> attempt) {
+        return attempt->TryAdmitUnchecked();
+      }, base::WrapRefCounted(this)));
+  if (!admitted)
+    Retire();
+  return admitted;
+}
+
+void PairedJoinAttempt::SetAdmissionClockForTesting(
+    base::RepeatingCallback<base::TimeTicks()> clock,
+    base::RepeatingClosure after_wait) {
+  clock_for_testing_ = std::move(clock);
+  after_wait_for_testing_ = std::move(after_wait);
+}
+
+namespace {
+class AdmissionHandoff : public base::RefCountedThreadSafe<AdmissionHandoff> {
+ public:
+  explicit AdmissionHandoff(base::RepeatingCallback<base::TimeTicks()> clock)
+      : clock(std::move(clock)), deadline(Now() + base::Seconds(1)) {}
+  base::TimeTicks Now() const {
+    return clock ? clock.Run() : base::TimeTicks::Now();
+  }
+  const base::RepeatingCallback<base::TimeTicks()> clock;
+  const base::TimeTicks deadline;
+  base::Lock lock;
+  base::WaitableEvent done;
+  bool expired GUARDED_BY(lock) = false;
+  bool admitted GUARDED_BY(lock) = false;
+ private:
+  friend class base::RefCountedThreadSafe<AdmissionHandoff>;
+  ~AdmissionHandoff() = default;
+};
+}  // namespace
+
+bool PairedJoinAttempt::TryAdmit() {
+  if (!guard_runner_)
+    return TryAdmitWithFence();
+  auto handoff = base::MakeRefCounted<AdmissionHandoff>(clock_for_testing_);
+  if (guard_runner_->RunsTasksInCurrentSequence()) {
+    if (!guard_.Run() || handoff->Now() >= handoff->deadline) {
+      Retire();
+      return false;
+    }
+    return TryAdmitWithFence();
+  }
+  if (!guard_runner_->PostTask(FROM_HERE, base::BindOnce(
+          [](scoped_refptr<PairedJoinAttempt> attempt,
+             scoped_refptr<AdmissionHandoff> handoff) {
+            {
+              base::AutoLock lock(handoff->lock);
+              if (handoff->expired) {
+                handoff->done.Signal();
+                return;
+              }
+            }
+            const bool allowed = attempt->guard_.Run();
+            {
+              base::AutoLock lock(handoff->lock);
+              if (!handoff->expired && allowed &&
+                  handoff->Now() < handoff->deadline)
+                handoff->admitted = attempt->TryAdmitWithFence();
+              else {
+                handoff->expired = true;
+                attempt->Retire();
+              }
+            }
+            handoff->done.Signal();
+          }, base::WrapRefCounted(this), handoff))) {
+    Retire();
+    return false;
+  }
+  const bool signaled = handoff->done.TimedWait(
+      std::max(base::TimeDelta(), handoff->deadline - handoff->Now()));
+  if (!after_wait_for_testing_.is_null())
+    after_wait_for_testing_.Run();
+  base::AutoLock lock(handoff->lock);
+  if (!signaled && !handoff->admitted) {
+    handoff->expired = true;
+    Retire();
+  }
+  return handoff->admitted;
+}
+
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
     std::optional<base::DictValue> offered) {
+  return FetchPairedSyncOfferGuarded(std::move(access), std::move(offered),
+                                     nullptr);
+}
+
+std::optional<base::DictValue> FetchPairedSyncOfferGuarded(
+    edge::EdgeSyncPipeAccess access,
+    std::optional<base::DictValue> offered,
+    scoped_refptr<PairedJoinAttempt> confirmation_attempt) {
   if (!HasLivePairedOrigin(access) ||
       (offered && !IsOfferForPipe(*offered, access))) {
     return std::nullopt;
@@ -72,6 +204,8 @@ std::optional<base::DictValue> FetchPairedSyncOffer(
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   constexpr char kOffersPath[] = "/api/magician/v2/browser-sync/join-offer";
   if (offered) {
+    if (!confirmation_attempt)
+      return std::nullopt;
     const auto* profile = offered->FindDict("profile");
     const auto* id = profile ? profile->FindString("id") : nullptr;
     const auto* label = profile ? profile->FindString("label") : nullptr;
@@ -93,8 +227,11 @@ std::optional<base::DictValue> FetchPairedSyncOffer(
     write.headers.emplace_back("Content-Type", "application/json");
     write.has_body = true;
     write.body = std::move(*body);
-    auto reply = transport->Send(write);
-    if (!reply.has_value() || reply->status != 204 || !access.lease->IsLive()) {
+    auto guarded = transport->SendWithAdmission(
+        write, base::BindRepeating(&PairedJoinAttempt::TryAdmit,
+                                   confirmation_attempt));
+    if (!guarded.response || guarded.response->status != 204 ||
+        !access.lease->IsLive()) {
       return std::nullopt;
     }
   }
@@ -138,6 +275,7 @@ std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
   if (!g_browser_process || !g_browser_process->local_state() ||
       !g_browser_process->profile_manager() || !principal ||
       principal->empty() || principal->find('/') != std::string::npos ||
+      *principal != access.principal || !access.engine_origin.is_valid() ||
       !workspace || !set || set->empty() ||
       set->find('/') != std::string::npos || !id ||
       !sync::IsValidSyncProfileId(*id) ||
@@ -194,6 +332,9 @@ std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
 
   return PairedBookmarkTarget{*id, key, directory, personal,
                               base::DictValue()
+                                  .Set("owner", access.owner_profile_path.AsUTF8Unsafe())
+                                  .Set("principal", access.principal)
+                                  .Set("origin", access.engine_origin.spec())
                                   .Set("server", access.lease->server_id())
                                   .Set("peer", access.lease->peer_node_id())
                                   .Set("device", access.device_id)
@@ -207,19 +348,31 @@ namespace {
 
 // This operation authorizes membership for the exact confirmed slot. It does
 // not touch local sync settings or send the passphrase to the engine.
-bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
-                         const base::DictValue& offered) {
+PairedJoinOutcome AdmitPairedSyncJoin(
+    const edge::EdgeSyncPipeAccess& access,
+    const base::DictValue& offered,
+    scoped_refptr<PairedJoinAttempt> attempt,
+    std::string_view attempt_id) {
+  if (!attempt || attempt_id.empty()) {
+    return PairedJoinOutcome::kNotSent;
+  }
   const auto* profile = offered.FindDict("profile");
   const auto* id = profile ? profile->FindString("id") : nullptr;
   const auto* binding = offered.FindDict("binding");
   if (!id || !sync::IsValidSyncProfileId(*id) || !binding ||
       !profile->FindBool("confirmed").value_or(false) ||
       !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access)) {
-    return false;
+    return PairedJoinOutcome::kNotSent;
   }
-  auto body = base::WriteJson(*binding);
+  const auto* stamp = offered.FindString("pipe_stamp");
+  if (!stamp || !IsValidPairedPipeStamp(*stamp))
+    return PairedJoinOutcome::kNotSent;
+  auto body = base::WriteJson(base::DictValue()
+                                        .Set("attempt_id", attempt_id)
+                                        .Set("pipe_stamp", *stamp)
+                                        .Set("sign_in_binding", binding->Clone()));
   if (!body) {
-    return false;
+    return PairedJoinOutcome::kNotSent;
   }
   auto request = PairedSyncRequest(access, "POST",
                                    kPairedSyncPath + *id + "/join-verified");
@@ -228,20 +381,34 @@ bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
   request.body = std::move(*body);
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
-  const auto reply = transport->Send(request);
-  if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > kMaxPairedSyncOfferBytes ||
+  std::optional<credential::InboundHttp> response;
+  auto send_outcome = PairedJoinOutcome::kNotSent;
+  auto guarded = transport->SendWithAdmission(
+      request, base::BindRepeating(&PairedJoinAttempt::TryAdmit, attempt));
+  if (guarded.state == credential::GuardedSendState::kMayHaveWritten)
+    send_outcome = PairedJoinOutcome::kMayHaveWritten;
+  response = std::move(guarded.response);
+  if (!response || response->status != 200 ||
+      response->body.size() > kMaxPairedSyncOfferBytes ||
       !HasLivePairedOrigin(access)) {
-    return false;
+    return send_outcome;
   }
   const auto joined =
-      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   const auto* joined_id = joined ? joined->FindString("id") : nullptr;
   const auto* joined_binding =
       joined ? joined->FindDict("sign_in_binding") : nullptr;
-  return joined_id && *joined_id == *id && joined_binding &&
-         *joined_binding == *binding &&
-         joined->FindBool("joined").value_or(false);
+  const auto* received_attempt = joined ? joined->FindString("attempt_id") : nullptr;
+  const auto* state = joined ? joined->FindString("state") : nullptr;
+  const auto* response_stamp = joined ? joined->FindString("pipe_stamp") : nullptr;
+  const bool exact_attempt = received_attempt && *received_attempt == attempt_id && state &&
+       *state == "committed" && response_stamp && *response_stamp == *stamp;
+  if (joined_id && *joined_id == *id && joined_binding &&
+      *joined_binding == *binding && exact_attempt &&
+      joined->FindBool("joined").value_or(false)) {
+    return PairedJoinOutcome::kJoined;
+  }
+  return send_outcome;
 }
 
 }  // namespace
@@ -250,29 +417,51 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
                                             base::DictValue offered,
                                             sync::SyncKey key) {
   using State = VerifiedPairedSyncCode::State;
-  if (!AdmitPairedSyncJoin(access, offered)) {
+  const auto journal = ReadPairedJoinJournal(access.owner_profile_path);
+  if (journal.state == PairedJournalState::kError)
     return {};
+  const auto* stamp = offered.FindString("pipe_stamp");
+  const auto* profile = offered.FindDict("profile");
+  const auto* profile_id = profile ? profile->FindString("id") : nullptr;
+  const auto fresh = FetchPairedSyncOffer(access, std::nullopt);
+  const auto* current_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
+  if (!stamp || !IsValidPairedPipeStamp(*stamp) || !profile_id ||
+      !sync::IsValidSyncProfileId(*profile_id) || !fresh || !current_stamp ||
+      !SamePairedPipeStamp(*stamp, *current_stamp) ||
+      !SameConfirmedPairedOffer(offered, *fresh) || !HasLivePairedOrigin(access) ||
+      !IsOfferForPipe(offered, access))
+    return {};
+  if (journal.state == PairedJournalState::kPresent) {
+    const auto plan = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
+    const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+    if (!rows)
+      return {};
+    const bool matches_saved_row = std::ranges::any_of(*rows, [&](const auto& value) {
+      const auto* row = value.GetIfDict();
+      const auto* saved = row ? row->FindDict("offer") : nullptr;
+      const auto* saved_stamp = row ? row->FindString("pipe_stamp") : nullptr;
+      return saved && saved_stamp && SamePairedPipeStamp(*saved_stamp, *stamp) &&
+             SameConfirmedPairedOffer(*saved, offered);
+    });
+    if (!matches_saved_row)
+      return {};
   }
 
-  // A fresh NIGORI-only read obtains exactly the encrypted keybag Chromium
-  // checks on sync startup. No bookmark or other user data is requested.
-  sync_pb::ClientToServerMessage message;
-  message.set_share("");
-  message.set_message_contents(sync_pb::ClientToServerMessage::GET_UPDATES);
-  auto* updates = message.mutable_get_updates();
-  updates->set_need_encryption_key(false);
-  auto* marker = updates->add_from_progress_marker();
-  marker->set_data_type_id(
-      syncer::GetSpecificsFieldNumberFromDataType(syncer::NIGORI));
-  marker->set_token("");
-  const auto& profile_id = *offered.FindDict("profile")->FindString("id");
-  auto request = PairedSyncRequest(access, "POST",
-                                   kPairedSyncPath + profile_id + "/command/");
-  request.has_body = true;
-  request.headers.emplace_back("Content-Type", "application/octet-stream");
-  if (!message.SerializeToString(&request.body)) {
+  // This read-only endpoint compares the exact confirmed binding and stamp;
+  // it has no membership or sync-command side effects.
+  const auto* binding = offered.FindDict("binding");
+  if (!binding)
     return {};
-  }
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("pipe_stamp", *stamp)
+                                  .Set("sign_in_binding", binding->Clone()));
+  if (!body)
+    return {};
+  auto request = PairedSyncRequest(
+      access, "POST", kPairedSyncPath + *profile_id + "/nigori-proof");
+  request.has_body = true;
+  request.headers.emplace_back("Content-Type", "application/json");
+  request.body = std::move(*body);
 
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
@@ -321,29 +510,17 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
              : VerifiedPairedSyncCode{State::kWrongCode, std::nullopt};
 }
 
-bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
-                          base::DictValue offered) {
-  // Code-free membership still admits the exact confirmed binding, not just
-  // the profile id: the plain `/join` route mutates membership without
-  // checking the sign-in set, generation or paired confirmation, so a
-  // binding that changed since the offer would admit the stale id.
-  // `join-verified` fails closed on any binding drift, and
-  // `AdmitPairedSyncJoin` already posts the offer's binding and requires the
-  // reply's `sign_in_binding` to equal it.
-  return AdmitPairedSyncJoin(access, offered);
-}
-
 std::optional<base::ListValue> FetchJoinWorkspaces(
-    edge::EdgeSyncPipeAccess access) {
-  if (!HasLivePairedOrigin(access)) {
+    std::vector<edge::EdgeSyncPipeAccess> accesses) {
+  if (accesses.empty() || !HasLivePairedOrigin(accesses.front())) {
     return std::nullopt;
   }
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   auto reply = transport->Send(PairedSyncRequest(
-      access, "GET", "/api/magician/v2/browser-sync/join-workspaces"));
+      accesses.front(), "GET", "/api/magician/v2/browser-sync/join-workspaces"));
   if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > 16 * 1024 || !access.lease->IsLive()) {
+      reply->body.size() > 16 * 1024 || !accesses.front().lease->IsLive()) {
     return std::nullopt;
   }
   auto rows = base::JSONReader::ReadList(reply->body, base::JSON_PARSE_RFC);
@@ -351,6 +528,15 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     return std::nullopt;
   }
   base::ListValue choices;
+  std::vector<std::string> paired_ids;
+  for (const auto& access : accesses) {
+    if (HasLivePairedOrigin(access) &&
+        access.principal == accesses.front().principal &&
+        access.engine_origin == accesses.front().engine_origin &&
+        access.lease->server_id() == accesses.front().lease->server_id()) {
+      paired_ids.push_back(access.workspace);
+    }
+  }
   for (const auto& row : *rows) {
     const auto* workspace = row.GetIfDict();
     const auto* id =
@@ -369,7 +555,7 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     auto choice = base::DictValue()
                       .Set("workspaceId", *id)
                       .Set("displayName", *label)
-                      .Set("paired", *id == access.workspace);
+                      .Set("paired", false);
     if (set) {
       choice.Set("signInSet", *set);
     } else {
@@ -377,7 +563,255 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     }
     choices.Append(std::move(choice));
   }
-  return choices;
+  return MarkJoinWorkspacesPaired(std::move(choices), paired_ids);
+}
+
+std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
+    std::vector<edge::EdgeSyncPipeAccess> accesses,
+    std::optional<base::DictValue> confirmed_offer) {
+  std::vector<PairedWorkspaceEnrollment> enrollments;
+  std::vector<base::DictValue> offers;
+  if (accesses.empty() || !HasLivePairedOrigin(accesses.front()))
+    return std::nullopt;
+  const auto principal = accesses.front().principal;
+  const auto origin = accesses.front().engine_origin;
+  const auto server = accesses.front().lease->server_id();
+  for (auto& access : accesses) {
+    if (!HasLivePairedOrigin(access) || access.principal != principal ||
+        access.engine_origin != origin || access.lease->server_id() != server) {
+      return std::nullopt;
+    }
+    const auto* confirmed_workspace =
+        confirmed_offer ? confirmed_offer->FindString("workspace_id")
+                        : nullptr;
+    const bool is_confirmed =
+        confirmed_workspace && access.workspace == *confirmed_workspace;
+    auto offer = FetchPairedSyncOffer(
+        access, is_confirmed ? confirmed_offer : std::nullopt);
+    if (!offer) {
+      return std::nullopt;
+    }
+    enrollments.emplace_back(std::move(access), offer->Clone());
+    offers.push_back(std::move(*offer));
+  }
+  auto deduplicated =
+      ValidatePairedOffersBySignInSet(std::move(offers));
+  if (!deduplicated) {
+    return std::nullopt;
+  }
+  std::vector<PairedWorkspaceEnrollment> result;
+  for (auto& offer : *deduplicated) {
+    const auto* workspace = offer.FindString("workspace_id");
+    auto it = std::ranges::find_if(
+        enrollments, [&](const PairedWorkspaceEnrollment& entry) {
+          const auto* candidate = entry.second.FindString("workspace_id");
+          return workspace && candidate && *workspace == *candidate;
+        });
+    if (it == enrollments.end()) {
+      return std::nullopt;
+    }
+    result.emplace_back(std::move(it->first), std::move(offer));
+  }
+  return result;
+}
+
+std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
+    const base::FilePath& owner_profile,
+    const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
+    const base::ListValue& selected_workspaces,
+    const base::DictValue& primary_offer,
+    bool verified_code_present,
+    scoped_refptr<PairedJoinAttempt> attempt,
+    bool allow_replay) {
+  auto journal = ReadPairedJoinJournal(owner_profile);
+  if (journal.state == PairedJournalState::kAbsent)
+    return RecoveredPairedPlan();
+  if ((journal.state != PairedJournalState::kPresent &&
+       journal.state != PairedJournalState::kCompleted) || !attempt)
+    return std::nullopt;
+  auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
+  const auto* rows = data ? data->FindList("attempts") : nullptr;
+  // Exact renewed selection authorizes remote reconciliation; a missing code
+  // still gates the corresponding local stage on the UI thread.
+  (void)verified_code_present;
+  const auto* recorded_primary = data ? data->FindDict("primary_offer") : nullptr;
+  const auto* recorded_selection = data ? data->FindList("selected_workspaces") : nullptr;
+  if (!data || !recorded_primary || !recorded_selection ||
+      !ValidatePairedRecoveryRows(*data, *recorded_selection))
+    return std::nullopt;
+  if (!data || !recorded_primary ||
+      !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary,
+                           /*verified_code_present=*/true) ||
+      !ValidatePairedRecoveryRows(*data, selected_workspaces) || !rows)
+    return std::nullopt;
+  if (!IsSelectedPairedOffer(*data, primary_offer))
+    return std::nullopt;
+
+  // Validate every current offer before any row can issue a replay. Keep the
+  // actual captured lease and original offer through the UI handoff.
+  std::vector<PairedWorkspaceEnrollment> validated;
+  for (const auto& value : *rows) {
+    const auto& row = value.GetDict();
+    const auto* workspace = row.FindString("workspace");
+    const auto* principal = row.FindString("principal");
+    const auto* origin = row.FindString("origin");
+    const auto* server = row.FindString("server");
+    const auto* peer = row.FindString("peer");
+    const auto* device = row.FindString("device");
+    const auto* stamp = row.FindString("pipe_stamp");
+    const auto* offer = row.FindDict("offer");
+    if (!workspace || !principal || !origin || !server || !peer || !device || !stamp || !offer ||
+        attempt->retired())
+      return std::nullopt;
+    const auto pipe = std::ranges::find_if(live_pipes, [&](const auto& current) {
+      return current.owner_profile_path == owner_profile &&
+             current.principal == *principal && current.engine_origin.spec() == *origin &&
+             current.workspace == *workspace && current.device_id == *device &&
+             HasLivePairedOrigin(current) && current.lease->server_id() == *server &&
+             current.lease->peer_node_id() == *peer;
+    });
+    if (pipe == live_pipes.end())
+      return std::nullopt;
+    const auto fresh = FetchPairedSyncOffer(*pipe, std::nullopt);
+    const auto* fresh_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
+    if (!fresh || !fresh_stamp || !SamePairedPipeStamp(*stamp, *fresh_stamp) ||
+        !SameConfirmedPairedOffer(*offer, *fresh) || attempt->retired())
+      return std::nullopt;
+    validated.emplace_back(*pipe, offer->Clone());
+  }
+
+  for (size_t i = 0; i < rows->size(); ++i) {
+    const auto& row = (*rows)[i].GetDict();
+    const auto& [pipe, offer] = validated[i];
+    const auto& id = *row.FindString("attempt_id");
+    const auto& profile = *row.FindString("sync_profile");
+    const auto& binding = *row.FindDict("binding");
+    const auto& stamp = *row.FindString("pipe_stamp");
+    if (attempt->retired() || !HasLivePairedOrigin(pipe))
+      return std::nullopt;
+    auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+    auto reply = transport->Send(PairedSyncRequest(
+        pipe, "GET", kPairedSyncPath + profile + "/join-receipt?attempt_id=" + id + "&pipe_stamp=" + stamp));
+    if (!reply.has_value() || !HasLivePairedOrigin(pipe) ||
+        reply->body.size() > kMaxPairedSyncOfferBytes || attempt->retired())
+      return std::nullopt;
+    const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+    const auto* state = body ? body->FindString("state") : nullptr;
+    const auto* receipt_stamp = body ? body->FindString("pipe_stamp") : nullptr;
+    if (!receipt_stamp || *receipt_stamp != stamp)
+      return std::nullopt;
+    if (reply->status == 404 && state && *state == "not_found") {
+      if (!allow_replay || journal.state == PairedJournalState::kCompleted ||
+          !VerifyDurablePairedJoinJournal(owner_profile, journal.record) ||
+          AdmitPairedSyncJoin(pipe, offer, attempt, id) != PairedJoinOutcome::kJoined)
+        return std::nullopt;
+      continue;
+    }
+    const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
+    const auto* receipt_profile = body ? body->FindString("id") : nullptr;
+    const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
+    if (reply->status != 200 || !state || *state != "committed" ||
+        !receipt_id || *receipt_id != id || !receipt_profile ||
+        *receipt_profile != profile || !receipt_binding ||
+        *receipt_binding != binding || !body->FindBool("joined").value_or(false))
+      return std::nullopt;
+  }
+  if (attempt->retired())
+    return std::nullopt;
+  for (const auto& entry : validated) {
+    if (!HasLivePairedOrigin(entry.first))
+      return std::nullopt;
+  }
+  return RecoveredPairedPlan(std::move(journal.record), std::move(validated));
+}
+
+PairedJoinOutcome JoinPairedMemberships(
+    const std::vector<PairedWorkspaceEnrollment>& enrollments,
+    const base::ListValue& selected_workspaces,
+    const edge::EdgeSyncPipeAccess& primary_access,
+    const base::DictValue& primary_offer,
+    bool requires_verified_code,
+    const base::DictValue& set_modes,
+    const base::DictValue& bookmark_choices,
+    scoped_refptr<PairedJoinAttempt> attempt,
+    std::string* journal_record) {
+  if (!attempt || !journal_record)
+    return PairedJoinOutcome::kNotSent;
+  std::vector<PairedWorkspaceEnrollment> all;
+  for (const auto& [access, offer] : enrollments)
+    all.emplace_back(access, offer.Clone());
+  all.emplace_back(primary_access, primary_offer.Clone());
+  std::vector<base::DictValue> preflight;
+  for (const auto& entry : all)
+    preflight.push_back(entry.second.Clone());
+  if (!ValidatePairedOffersBySignInSet(std::move(preflight)))
+    return PairedJoinOutcome::kNotSent;
+  const base::FilePath profile_path = primary_access.owner_profile_path;
+  // The startup continuation must already be durable before any send.
+  if (profile_path.empty() || !VerifyPairedJoinResume(profile_path))
+    return PairedJoinOutcome::kNotSent;
+  base::ListValue rows;
+  std::vector<std::string> ids;
+  for (size_t index = 0; index < all.size(); ++index) {
+    const auto& [access, offer] = all[index];
+    const auto* profile = offer.FindDict("profile");
+    const auto* sync_id = profile ? profile->FindString("id") : nullptr;
+    const auto* binding = offer.FindDict("binding");
+    const auto* stamp = offer.FindString("pipe_stamp");
+    if (!stamp || !IsValidPairedPipeStamp(*stamp) || !access.lease || !access.lease->IsLive() ||
+        !primary_access.lease || access.principal != primary_access.principal ||
+        access.engine_origin != primary_access.engine_origin ||
+        access.lease->server_id() != primary_access.lease->server_id() ||
+        access.owner_profile_path != profile_path || !sync_id || !binding ||
+        !IsOfferForPipe(offer, access))
+      return PairedJoinOutcome::kNotSent;
+    ids.push_back(base::Uuid::GenerateRandomV4().AsLowercaseString());
+    rows.Append(base::DictValue()
+                    .Set("attempt_id", ids.back())
+                    .Set("is_primary", index + 1 == all.size())
+                    .Set("pipe_stamp", *stamp)
+                    .Set("offer", offer.Clone())
+                    .Set("sync_profile", *sync_id)
+                    .Set("binding", binding->Clone())
+                    .Set("workspace", access.workspace)
+                    .Set("principal", access.principal)
+                    .Set("origin", access.engine_origin.spec())
+                    .Set("server", access.lease->server_id())
+                    .Set("peer", access.lease->peer_node_id())
+                    .Set("device", access.device_id));
+  }
+  auto plan = base::DictValue().Set("attempts", std::move(rows))
+          .Set("selected_workspaces", selected_workspaces.Clone())
+          .Set("primary_offer", primary_offer.Clone())
+          .Set("requires_verified_code", requires_verified_code)
+          .Set("set_modes", set_modes.Clone())
+          .Set("bookmark_choices", bookmark_choices.Clone());
+  if (!ValidatePairedRecoveryRows(plan, selected_workspaces))
+    return PairedJoinOutcome::kNotSent;
+  auto journal = base::WriteJson(plan);
+  if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
+    return PairedJoinOutcome::kNotSent;
+  *journal_record = *journal;
+
+  for (size_t i = 0; i < all.size(); ++i) {
+    const auto& [access, offer] = all[i];
+    if (attempt->retired() || !access.lease || !access.lease->IsLive()) {
+      if (!attempt->may_have_written() && !attempt->retired())
+        ClearPairedJoinJournal(profile_path, *journal);
+      return (attempt->may_have_written() || attempt->retired()) ? PairedJoinOutcome::kMayHaveWritten
+                                         : PairedJoinOutcome::kNotSent;
+    }
+    const auto outcome = AdmitPairedSyncJoin(access, offer, attempt, ids[i]);
+    if (outcome != PairedJoinOutcome::kJoined) {
+      if (!attempt->may_have_written() && !attempt->retired())
+        ClearPairedJoinJournal(profile_path, *journal);
+      return (attempt->may_have_written() || attempt->retired()) ? PairedJoinOutcome::kMayHaveWritten
+                                         : outcome;
+    }
+  }
+  // Keep the journal through the exact local settlement.
+  return attempt->retired() ? PairedJoinOutcome::kMayHaveWritten
+                            : PairedJoinOutcome::kJoined;
 }
 
 }  // namespace magican::welcome

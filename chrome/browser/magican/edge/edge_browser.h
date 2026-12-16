@@ -6,7 +6,9 @@
 #define CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_H_
 
 #include <memory>
+#include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/functional/callback.h"
@@ -68,6 +70,31 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 // Magican profile sync: the selected Edge profile's pipe access, whichever
 // local profile is syncing (one device pairing per Mac). UI thread.
 std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess();
+// The selected pairing for this owner; the test roster uses its first match.
+std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile);
+
+// UI sequence. A per-owner epoch of selected-installation authority, distinct
+// from the URL and Workspace route. A withdrawal permanently retires work
+// captured before it, even if the same installation is selected again.
+struct SelectedInstallationVersion {
+  uint64_t installation = 0;
+  uint64_t route = 0;
+  uint64_t session = 0;
+  bool operator==(const SelectedInstallationVersion&) const = default;
+};
+SelectedInstallationVersion SelectedInstallationRevision(Profile& profile);
+void InvalidateSelectedInstallation(Profile& profile);
+// Runs only the short durable rename under producer and installation fences.
+base::RepeatingCallback<bool(base::OnceCallback<bool()>)>
+MakeSelectedInstallationCommitFence(Profile& profile,
+                                    SelectedInstallationVersion expected);
+
+// Every currently live paired pipe exposed by Edge, deduplicated by lease,
+// device and workspace. Empty when no live paired route exists. UI thread.
+std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses();
+// UI-thread fixture seam. The scoped override restores the production roster.
+base::ScopedClosureRunner OverrideLiveSyncPipeAccessesForTesting(
+    base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()> provider);
 
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.

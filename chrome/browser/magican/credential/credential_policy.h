@@ -138,6 +138,12 @@ std::string CanonicalEdgeOrigin(const ApiOrigin& origin);
 // `origin:` plus the blake3 of `CanonicalEdgeOrigin`, or empty.
 std::string EdgeKeychainAccount(const ApiOrigin& origin);
 
+// Domain-separated account for one principal's Workspace pairing. Never
+// takes a caller-supplied Keychain account or embeds the scope in its name.
+std::string EdgeWorkspaceKeychainAccount(const ApiOrigin& origin,
+                                         std::string_view principal,
+                                         std::string_view workspace);
+
 // scheme/host/port after ws→http and wss→https. http is only loopback.
 // Compared by components, so a default port may be written or omitted.
 struct ApiOrigin {

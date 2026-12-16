@@ -245,6 +245,38 @@ TEST_F(EdgeServiceOwnershipTest, StopsRetryingWhenMarkerSelectsDesktop) {
   EXPECT_EQ(0, credentials_.background_reads);
 }
 
+TEST_F(EdgeServiceOwnershipTest, SecondaryEnrollmentRequiresExplicitLiveIntent) {
+  credentials_.profile_json = R"({
+    "schema_version": 1, "origin": "https://engine.example",
+    "device_id": "device-one", "workspace": "desk", "token": "credential",
+    "principal": "owner", "label": "Magican"
+  })";
+  service_.Configure(Configuration(1));
+  tasks_.RunUntilIdle();
+  ASSERT_TRUE(service_.GetStatus().enrolled);
+  auto ticket = [] {
+    EnrollmentTicket result;
+    result.origin = GURL("https://engine.example/");
+    result.id = "ticket";
+    result.secret = "secret";
+    return result;
+  };
+  EXPECT_FALSE(service_.StageEnrollment(ticket()));
+  EXPECT_FALSE(service_.PrepareWorkspaceEnrollment("desk"));
+  ASSERT_TRUE(service_.PrepareWorkspaceEnrollment("work"));
+  EXPECT_TRUE(service_.HasPendingWorkspaceEnrollment());
+  EXPECT_TRUE(service_.StageEnrollment(ticket()));
+  EXPECT_TRUE(service_.GetStatus().confirmation_pending);
+  service_.CancelEnrollment();
+  EXPECT_FALSE(service_.HasPendingWorkspaceEnrollment());
+  EXPECT_TRUE(service_.GetStatus().enrolled);
+  ASSERT_TRUE(service_.PrepareWorkspaceEnrollment("work"));
+  tasks_.FastForwardBy(base::Minutes(6));
+  EXPECT_FALSE(service_.HasPendingWorkspaceEnrollment());
+  EXPECT_FALSE(service_.StageEnrollment(ticket()));
+  EXPECT_TRUE(service_.GetStatus().enrolled);
+}
+
 TEST_F(EdgeServiceOwnershipTest, BrowserControlPreferencePinsThePairing) {
   credentials_.profile_json = R"({
     "schema_version": 1, "origin": "https://engine.example",

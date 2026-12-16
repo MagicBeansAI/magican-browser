@@ -30,9 +30,21 @@ class EdgeCredentialProvider {
   virtual ~EdgeCredentialProvider() = default;
   virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
   virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  // Quiet exact Workspace read. Unsupported providers fail closed.
+  virtual void ReadAuthorizedEdgeWorkspaceProfile(GURL,
+                                                   std::string,
+                                                   std::string,
+                                                   Callback reply) {
+    std::move(reply).Run(std::nullopt);
+  }
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
+  // A secondary Workspace enrollment must not replace the active pairing.
+  virtual void StoreEdgeWorkspaceProfile(GURL, std::string,
+                                         MutationCallback reply) {
+    std::move(reply).Run(false);
+  }
   virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
   virtual void DeleteEdgeProfile(GURL origin,
                                  std::string device_id,
@@ -49,6 +61,8 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
 // accepted for `origin`.
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded);
+std::optional<std::pair<std::string, std::string>> EdgeProfileScope(
+    const GURL& origin, std::string_view encoded);
 
 // Outer gateway headers are bound to the authenticated HTTPS pairing.
 // Legacy on-disk provider credentials are translated at this boundary.
@@ -82,6 +96,7 @@ struct EdgeProfileForTransport {
   std::string workspace;
   std::string bearer;
   EdgeOuterHeaders outer_headers;
+  std::string principal;
 };
 
 std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(

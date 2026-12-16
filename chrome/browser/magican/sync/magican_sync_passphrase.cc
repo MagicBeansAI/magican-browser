@@ -310,6 +310,25 @@ void CreateSyncKey(Profile& profile,
           profile.GetWeakPtr(), SyncKeyToCode(stored.key), std::move(reply)));
 }
 
+void VerifyInstalledPairedSyncKey(Profile& profile,
+                                  std::string_view sync_profile_id,
+                                  const SyncKey& key,
+                                  base::OnceCallback<void(bool)> reply) {
+  ReadSyncKey(std::string(sync_profile_id), base::BindOnce(
+      [](base::WeakPtr<Profile> profile, std::string id, SyncKey key,
+         base::OnceCallback<void(bool)> reply, std::optional<StoredSyncKey> existing) {
+        const auto settings = profile ? ReadSyncSettings(*profile->GetPrefs()) : std::nullopt;
+        const auto* completed = profile ? &profile->GetPrefs()->GetDict(kCompletedPairedBookmarkJoinPref) : nullptr;
+        const auto* pending = completed ? completed->FindDict("pending") : nullptr;
+        const auto* saved_id = pending ? pending->FindString("sync_profile") : nullptr;
+        const auto* attempt = completed ? completed->FindString("attempt") : nullptr;
+        std::move(reply).Run(profile && settings && settings->sync_profile_id == id &&
+            profile->GetPrefs()->GetDict(kPairedBookmarkJoinPref).empty() &&
+            saved_id && *saved_id == id && attempt && !attempt->empty() &&
+            existing && existing->key == key);
+      }, profile.GetWeakPtr(), std::string(sync_profile_id), key, std::move(reply)));
+}
+
 void InstallVerifiedPairedSyncKey(Profile& profile,
                                   std::string_view sync_profile_id,
                                   const SyncKey& key,

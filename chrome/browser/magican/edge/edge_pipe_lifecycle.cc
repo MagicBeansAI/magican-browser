@@ -10,9 +10,18 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "base/task/sequenced_task_runner.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
+#include "build/build_config.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_mac.h"
+#endif
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
+#include "components/prefs/pref_service.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "net/base/load_flags.h"
@@ -85,6 +94,17 @@ EdgePairingKey EdgeService::PairingKey() const {
           profile_->bearer};
 }
 
+std::optional<std::string> EdgeService::WorkspacePipeSelectionKey() const {
+  if (!configuration_ || !profile_)
+    return std::nullopt;
+  const auto origin = credential::ParseApiOrigin(configuration_->origin.spec());
+  if (!origin)
+    return std::nullopt;
+  auto key = credential::EdgeWorkspaceKeychainAccount(
+      *origin, profile_->principal, profile_->workspace);
+  return key.empty() ? std::nullopt : std::make_optional(std::move(key));
+}
+
 void EdgeService::ClearRouteAdvertisement() {
   route_advertisement_request_.reset();
   route_advertisement_.reset();
@@ -148,14 +168,26 @@ void EdgeService::RestorePipeSelection() {
   if (!prefs_ || !kPeerRouteSupportedLocally) {
     return;
   }
-  const auto* saved = prefs_->GetDict(prefs::kMagicanEdgeIrohSelection)
-                          .Find(configuration_->origin.spec());
+  const auto& selections = prefs_->GetDict(prefs::kMagicanEdgeIrohSelection);
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  const auto* saved = scoped_key ? selections.Find(*scoped_key) : nullptr;
   if (!saved) {
-    return;
+    // Read a legacy origin selection only when its authenticated binding is
+    // for this exact Workspace and device.
+    const auto* legacy = selections.FindDict(configuration_->origin.spec());
+    if (!legacy || !OpenEdgePipeTarget(*legacy, PairingKey()))
+      return;
+    saved = selections.Find(configuration_->origin.spec());
   }
   iroh_selected_ = true;
   if (const auto* dict = saved->GetIfDict()) {
-    iroh_target_ = OpenEdgePipeTarget(*dict, PairingKey());
+    if (scoped_key && selections.Find(*scoped_key) == saved) {
+      if (browser_profile_)
+        iroh_target_ = OpenEdgePipeTargetForOwner(
+            *dict, PairingKey(), profile_->principal, browser_profile_->GetPath());
+    } else {
+      iroh_target_ = OpenEdgePipeTarget(*dict, PairingKey());
+    }
   }
   if (!iroh_target_) {
     status_message_ =
@@ -263,8 +295,19 @@ bool EdgeService::ApplyReachRefresh(const std::string& response) {
   if (!record) {
     return false;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Set(configuration_->origin.spec(), std::move(*record));
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  if (!scoped_key)
+    return false;
+  auto scoped = browser_profile_ ? SealEdgePipeTargetForOwner(
+      *target, PairingKey(), profile_->principal, browser_profile_->GetPath())
+      : std::nullopt;
+  if (!scoped)
+    return false;
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    update->Set(*scoped_key, std::move(*scoped));
+    update->Set(configuration_->origin.spec(), std::move(*record));
+  }
   iroh_target_ = std::move(*target);
   return true;
 }
@@ -368,8 +411,23 @@ void EdgeService::OnIrohBinding(uint64_t revision,
     FailIrohSetup();
     return;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Set(configuration_->origin.spec(), std::move(*record));
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  if (!scoped_key) {
+    FailIrohSetup();
+    return;
+  }
+  auto scoped = browser_profile_ ? SealEdgePipeTargetForOwner(
+      target, PairingKey(), profile_->principal, browser_profile_->GetPath())
+      : std::nullopt;
+  if (!scoped) {
+    FailIrohSetup();
+    return;
+  }
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    update->Set(*scoped_key, std::move(*scoped));
+    update->Set(configuration_->origin.spec(), std::move(*record));
+  }
   credential_operation_pending_ = false;
   iroh_selected_ = true;
   iroh_target_ = std::move(target);
@@ -377,6 +435,149 @@ void EdgeService::OnIrohBinding(uint64_t revision,
   reconnect_.Stop();
   ResetConnection();
   OpenSelectedPipe();
+}
+
+void EdgeService::ClearSecondaryPipeSetup() {
+  secondary_setup_weak_factory_.InvalidateWeakPtrs();
+  secondary_setup_request_.reset();
+  // Identity completion may be on the supervisor's own callback stack.
+  if (secondary_setup_supervisor_)
+    base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
+        FROM_HERE, std::move(secondary_setup_supervisor_));
+  if (secondary_setup_profile_) {
+    auto& profile = *secondary_setup_profile_;
+    std::fill(profile.bearer.begin(), profile.bearer.end(), '\0');
+    for (auto& header : profile.outer_headers)
+      std::fill(header.second.begin(), header.second.end(), '\0');
+  }
+  secondary_setup_profile_.reset();
+}
+
+void EdgeService::StartSecondaryPipeSetup(std::string encoded) {
+  if (!configuration_ || !ownership_ || !HasPendingWorkspaceEnrollment() ||
+      !kPeerRouteSupportedLocally || !browser_profile_ || !prefs_ || !host_factory_) {
+    std::fill(encoded.begin(), encoded.end(), '\0');
+    workspace_enrollment_intent_.reset();
+    status_message_ = "Could not set up this workspace's peer-to-peer route.";
+    return;
+  }
+  auto decoded = ReadProfile(configuration_->origin, std::move(encoded));
+  if (!decoded || decoded->principal != workspace_enrollment_intent_->principal ||
+      decoded->workspace != workspace_enrollment_intent_->workspace) {
+    if (decoded)
+      std::fill(decoded->bearer.begin(), decoded->bearer.end(), '\0');
+    workspace_enrollment_intent_.reset();
+    status_message_ = "The workspace pairing changed.";
+    return;
+  }
+  secondary_setup_profile_ = std::move(*decoded);
+  secondary_setup_supervisor_ = std::make_unique<iroh::PipeSupervisor>();
+  credential_operation_pending_ = true;
+  status_message_ = "Checking this workspace's peer-to-peer setup.";
+  secondary_setup_supervisor_->GetIdentity(
+      /*provision=*/true,
+      base::BindOnce(&EdgeService::OnSecondaryIdentity, secondary_setup_weak_factory_.GetWeakPtr(),
+                     settings_revision_));
+}
+
+void EdgeService::OnSecondaryIdentity(uint64_t revision, std::string peer_key,
+                                      std::string /*error*/) {
+  if (revision != settings_revision_ || !configuration_ || !ownership_ ||
+      !secondary_setup_profile_ || !HasPendingWorkspaceEnrollment() || peer_key.empty()) {
+    ClearSecondaryPipeSetup();
+    workspace_enrollment_intent_.reset();
+    credential_operation_pending_ = false;
+    status_message_ = "Could not set up this workspace's peer-to-peer route.";
+    return;
+  }
+  const auto& profile = *secondary_setup_profile_;
+  EdgePairingKey key(configuration_->origin, profile.workspace, profile.device_id,
+                     profile.bearer);
+  secondary_setup_request_ = MakeSetupRequest(key, configuration_->origin,
+                                              kPairedReachPath, "GET", profile.outer_headers);
+  secondary_setup_request_->DownloadToString(
+      host_factory_.get(), base::BindOnce(&EdgeService::OnSecondaryDiscovery,
+          secondary_setup_weak_factory_.GetWeakPtr(), revision, std::move(peer_key)), kMaxReachReply);
+}
+
+void EdgeService::OnSecondaryDiscovery(uint64_t revision, std::string peer_key,
+                                       std::optional<std::string> response) {
+  if (revision != settings_revision_ || !configuration_ || !ownership_ ||
+      !secondary_setup_profile_ || !secondary_setup_request_ ||
+      !HasPendingWorkspaceEnrollment()) {
+    ClearSecondaryPipeSetup();
+    workspace_enrollment_intent_.reset();
+    credential_operation_pending_ = false;
+    return;
+  }
+  const bool ok = secondary_setup_request_->NetError() == net::OK;
+  secondary_setup_request_.reset();
+  const auto& profile = *secondary_setup_profile_;
+  EdgePairingKey key(configuration_->origin, profile.workspace, profile.device_id,
+                     profile.bearer);
+  auto target = ok && response ? ParseEdgePairedReach(*response, peer_key, key)
+                               : std::nullopt;
+  auto body = base::WriteJson(base::DictValue().Set("peer_key", peer_key));
+  if (!target || !body) {
+    ClearSecondaryPipeSetup();
+    workspace_enrollment_intent_.reset();
+    credential_operation_pending_ = false;
+    status_message_ = "Could not verify this workspace's peer-to-peer route.";
+    return;
+  }
+  secondary_setup_request_ = MakeSetupRequest(key, configuration_->origin,
+      "/api/magician/v2/devices/peer-key", "POST", profile.outer_headers);
+  secondary_setup_request_->AttachStringForUpload(std::move(*body), "application/json");
+  secondary_setup_request_->DownloadToString(
+      host_factory_.get(), base::BindOnce(&EdgeService::OnSecondaryBinding,
+          secondary_setup_weak_factory_.GetWeakPtr(), revision, std::move(*target)), kMaxReachReply);
+}
+
+void EdgeService::OnSecondaryBinding(uint64_t revision, iroh::PipeTarget target,
+                                     std::optional<std::string> /*response*/) {
+  if (revision != settings_revision_ || !configuration_ || !ownership_ || !prefs_ ||
+      !secondary_setup_profile_ || !secondary_setup_request_ ||
+      !HasPendingWorkspaceEnrollment()) {
+    ClearSecondaryPipeSetup();
+    workspace_enrollment_intent_.reset();
+    credential_operation_pending_ = false;
+    return;
+  }
+  const auto* head = secondary_setup_request_->ResponseInfo();
+  const bool bound = secondary_setup_request_->NetError() == net::OK && head &&
+                     head->headers && head->headers->response_code() == 204;
+  secondary_setup_request_.reset();
+  const auto& profile = *secondary_setup_profile_;
+  EdgePairingKey key(configuration_->origin, profile.workspace, profile.device_id,
+                     profile.bearer);
+  auto record = bound && browser_profile_ ? SealEdgePipeTargetForOwner(
+      target, key, profile.principal, browser_profile_->GetPath()) : std::nullopt;
+  const auto origin = credential::ParseApiOrigin(configuration_->origin.spec());
+  const auto account = origin ? credential::EdgeWorkspaceKeychainAccount(
+      *origin, profile.principal, profile.workspace) : std::string();
+  if (!record || account.empty()) {
+    ClearSecondaryPipeSetup();
+    workspace_enrollment_intent_.reset();
+    credential_operation_pending_ = false;
+    status_message_ = "Could not save this workspace's peer-to-peer route.";
+    return;
+  }
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    update->Set(account, std::move(*record));
+  }
+  prefs_->CommitPendingWrite(base::BindOnce(&EdgeService::OnSecondarySelectionSaved,
+                                           secondary_setup_weak_factory_.GetWeakPtr(), revision));
+}
+
+void EdgeService::OnSecondarySelectionSaved(uint64_t revision) {
+  const bool current = revision == settings_revision_ && configuration_ && ownership_ &&
+                       secondary_setup_profile_ && HasPendingWorkspaceEnrollment();
+  ClearSecondaryPipeSetup();
+  workspace_enrollment_intent_.reset();
+  credential_operation_pending_ = false;
+  status_message_ = current ? "Workspace pairing saved."
+                            : "The workspace pairing changed.";
 }
 
 void EdgeService::FailIrohSetup() {
@@ -401,8 +602,14 @@ void EdgeService::SelectHttpsTransport() {
       !iroh_selected_ || credential_operation_pending_) {
     return;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Remove(configuration_->origin.spec());
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    if (const auto scoped_key = WorkspacePipeSelectionKey())
+      update->Remove(*scoped_key);
+    const auto* legacy = update->FindDict(configuration_->origin.spec());
+    if (legacy && OpenEdgePipeTarget(*legacy, PairingKey()))
+      update->Remove(configuration_->origin.spec());
+  }
   reconnect_.Stop();
   ResetConnection();
   RetirePipeSelection();
@@ -432,12 +639,23 @@ bool EdgeService::HasLivePairedIrohRoute() const {
 }
 
 std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
-  if (!HasLivePairedIrohRoute()) {
+  if (!browser_profile_ || !HasLivePairedIrohRoute()) {
     return std::nullopt;
   }
+  if (configuration_->settings_route_revision &&
+      *configuration_->settings_route_revision != settings::EngineRouteRevision())
+    return std::nullopt;
+#if BUILDFLAG(IS_MAC)
+  if (configuration_->engine_session_generation &&
+      (!credential::EngineSessionGeneration() ||
+       *configuration_->engine_session_generation != credential::EngineSessionGeneration()))
+    return std::nullopt;
+#endif
   EdgeSyncPipeAccess access;
   access.lease = configuration_->pipe_lease;
   access.engine_origin = configuration_->origin;
+  access.owner_profile_path = browser_profile_->GetPath();
+  access.principal = profile_->principal;
   access.workspace = profile_->workspace;
   access.device_id = profile_->device_id;
   access.bearer = profile_->bearer;

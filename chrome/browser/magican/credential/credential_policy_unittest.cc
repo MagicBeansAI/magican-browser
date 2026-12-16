@@ -33,6 +33,19 @@ ApiOrigin HttpsExample() {
   return ApiOrigin{"https", "notes.example", 443};
 }
 
+TEST(MagicanCredentialPolicy, WorkspaceAccountsSeparateOwnerAndWorkspace) {
+  const auto origin = HttpsExample();
+  const auto first = EdgeWorkspaceKeychainAccount(origin, "ada", "work");
+  ASSERT_FALSE(first.empty());
+  EXPECT_NE(first, EdgeKeychainAccount(origin));
+  EXPECT_NE(first, EdgeWorkspaceKeychainAccount(origin, "ada", "personal"));
+  EXPECT_NE(first, EdgeWorkspaceKeychainAccount(origin, "other", "work"));
+  EXPECT_NE(EdgeWorkspaceKeychainAccount(origin, "a", "bc"),
+            EdgeWorkspaceKeychainAccount(origin, "ab", "c"));
+  EXPECT_TRUE(EdgeWorkspaceKeychainAccount(origin, "", "work").empty());
+  EXPECT_TRUE(EdgeWorkspaceKeychainAccount(origin, "ada", "work\n").empty());
+}
+
 TEST(MagicanCredentialPolicy, StoredSecretLimitIsTheAllowlist) {
   EXPECT_EQ(StoredSecretLimit(kEngineSessionService), kMaxStoredSecretBytes);
   EXPECT_EQ(StoredSecretLimit(kSetupAdminService), kMaxStoredSecretBytes);

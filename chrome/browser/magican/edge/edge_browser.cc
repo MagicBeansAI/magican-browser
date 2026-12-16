@@ -4,24 +4,39 @@
 
 #include "chrome/browser/magican/edge/edge_browser.h"
 
+#include <algorithm>
+#include <map>
+#include <limits>
 #include <optional>
 #include <utility>
 
 #include "base/check.h"
+#include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "base/task/thread_pool.h"
+#include "build/build_config.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/magican/common/headless_gate.h"
 #include "chrome/browser/magican/edge/edge_host.h"
+#include "chrome/browser/magican/credential/credential_edge.h"
+#if BUILDFLAG(IS_MAC)
+#include "chrome/browser/magican/credential/credential_mac.h"
+#endif
+#include "chrome/browser/magican/credential/credential_policy.h"
+#include "chrome/browser/magican/settings/settings_store.h"
 #include "chrome/browser/magican/host/token_files.h"
 #include "chrome/browser/magican/sync/magican_sync_pipe_access.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_manager_observer.h"
 #include "chrome/browser/profiles/profile_observer.h"
+#include "chrome/common/pref_names.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
 #include "url/origin.h"
 
 namespace magican::edge {
@@ -31,6 +46,33 @@ bool EdgeBrowserPlatform::BrowserSelected() const {
 }
 
 namespace {
+
+base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>& TestRoster() {
+  static base::NoDestructor<
+      base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>> provider;
+  return *provider;
+}
+
+class SelectionAuthority : public base::RefCountedThreadSafe<SelectionAuthority> {
+ public:
+  base::Lock lock;
+  uint64_t revision GUARDED_BY(lock) = 0;
+ private:
+  friend class base::RefCountedThreadSafe<SelectionAuthority>;
+  ~SelectionAuthority() = default;
+};
+
+std::map<base::FilePath, scoped_refptr<SelectionAuthority>>& SelectionRevisions() {
+  static base::NoDestructor<std::map<base::FilePath, scoped_refptr<SelectionAuthority>>> revisions;
+  return *revisions;
+}
+
+scoped_refptr<SelectionAuthority> AuthorityFor(Profile& profile) {
+  auto& authority = SelectionRevisions()[profile.GetPath()];
+  if (!authority)
+    authority = base::MakeRefCounted<SelectionAuthority>();
+  return authority;
+}
 
 class EdgeBrowser final : public ProfileManagerObserver,
                           public ProfileObserver {
@@ -98,7 +140,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     if (pipe_target_ == *target && (pipe_pending_ || PipeLease(profile))) {
       return {};
     }
-    StopIroh(profile);
+    const bool same_installation =
+        pipe_target_ && pipe_target_->server_id == target->server_id;
+    StopIroh(profile, same_installation);
     pipe_target_ = *target;
     pipe_pending_ = true;
     GetPipeSupervisor().Open(
@@ -107,11 +151,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return {};
   }
 
-  void StopIroh(Profile& profile) {
+  void StopIroh(Profile& profile, bool same_installation_refresh = false) {
     if (profile_ != &profile) {
       return;
     }
-    auto retired = RetireIrohPipe();
+    auto retired = RetireIrohPipe(same_installation_refresh);
     if (!terminating_) {
       Configure();
     }
@@ -126,6 +170,28 @@ class EdgeBrowser final : public ProfileManagerObserver,
       access->owner_profile_path = profile_->GetPath();
     }
     return access;
+  }
+
+  std::vector<EdgeSyncPipeAccess> LiveSyncPipeAccesses() {
+    EnsureWorkspacePipes();
+    std::vector<EdgeSyncPipeAccess> result;
+    if (auto primary = SyncPipeAccess())
+      result.push_back(std::move(*primary));
+    for (const auto& [key, route] : workspace_pipes_) {
+      if (!route->access || !route->access->lease || !route->access->lease->IsLive())
+        continue;
+      if (std::ranges::none_of(result, [&](const auto& existing) {
+            return existing.principal == route->access->principal &&
+                   existing.engine_origin == route->access->engine_origin &&
+                   existing.workspace == route->access->workspace &&
+                   existing.device_id == route->access->device_id &&
+                   existing.lease &&
+                   existing.lease->server_id() == route->access->lease->server_id() &&
+                   existing.lease->peer_node_id() == route->access->lease->peer_node_id();
+          }))
+        result.push_back(*route->access);
+    }
+    return result;
   }
 
   scoped_refptr<iroh::VerifiedPipeLease> PipeLease(Profile& profile) const {
@@ -144,6 +210,156 @@ class EdgeBrowser final : public ProfileManagerObserver,
   }
 
  private:
+  struct WorkspacePipe {
+    WorkspacePipe(base::DictValue value, uint64_t token)
+        : record(std::move(value)), serial(token) {}
+    ~WorkspacePipe() {
+      weak_factory.InvalidateWeakPtrs();
+      if (supervisor)
+        supervisor->Stop();
+      if (access)
+        std::fill(access->bearer.begin(), access->bearer.end(), '\0');
+    }
+    void Fail() {
+      failed = true;
+      retry_after = base::TimeTicks::Now() + base::Seconds(5);
+    }
+    base::DictValue record;
+    uint64_t serial;
+    bool failed = false;
+    base::TimeTicks retry_after;
+    std::unique_ptr<iroh::PipeSupervisor> supervisor;
+    std::optional<iroh::PipeTarget> target;
+    std::optional<EdgeSyncPipeAccess> access;
+    base::WeakPtrFactory<WorkspacePipe> weak_factory{this};
+  };
+
+  void EnsureWorkspacePipes() {
+    if (!profile_ || !platform_ || !service_ || terminating_ || !BrowserSelected()) {
+      workspace_pipes_.clear();
+      return;
+    }
+    const auto status = service_->GetStatus();
+    if (!status.owner || status.origin.is_empty()) {
+      workspace_pipes_.clear();
+      return;
+    }
+    const auto& records = profile_->GetPrefs()->GetDict(prefs::kMagicanEdgeIrohSelection);
+    std::erase_if(workspace_pipes_, [&](const auto& entry) {
+      const auto* current = records.FindDict(entry.first);
+      return (entry.second->failed && base::TimeTicks::Now() >= entry.second->retry_after) ||
+             !current || *current != entry.second->record;
+    });
+    // New selections become eligible only after the setup owner's pending
+    // credential and preference commits have completed. Existing live pipes
+    // remain available while another Workspace is being paired.
+    if (status.working)
+      return;
+    std::vector<std::pair<std::string, base::DictValue>> start;
+    const auto origin = credential::ParseApiOrigin(status.origin.spec());
+    if (!origin)
+      return;
+    for (const auto& entry : records) {
+      const auto* record = entry.second.GetIfDict();
+      const auto* principal = record ? record->FindString("principal") : nullptr;
+      const auto* workspace = record ? record->FindString("workspace") : nullptr;
+      const auto* saved_origin = record ? record->FindString("origin") : nullptr;
+      const auto* owner = record ? record->FindString("owner") : nullptr;
+      if (!record || !principal || !workspace || !saved_origin || !owner ||
+          *saved_origin != status.origin.spec() || *owner != profile_->GetPath().AsUTF8Unsafe() ||
+          entry.first != credential::EdgeWorkspaceKeychainAccount(*origin, *principal, *workspace) ||
+          workspace_pipes_.contains(entry.first))
+        continue;
+      if (workspace_pipes_.size() + start.size() >= 64)
+        break;
+      start.emplace_back(entry.first, record->Clone());
+    }
+    for (auto& [key, record] : start) {
+      const auto serial = ++workspace_pipe_serial_;
+      const auto principal = *record.FindString("principal");
+      const auto workspace = *record.FindString("workspace");
+      workspace_pipes_.emplace(key, std::make_unique<WorkspacePipe>(std::move(record), serial));
+      platform_->ReadAuthorizedEdgeWorkspaceProfile(
+          status.origin, principal, workspace,
+          base::BindOnce(&EdgeBrowser::OnWorkspaceCredential,
+                         weak_factory_.GetWeakPtr(), key, serial, status.origin));
+    }
+  }
+
+  void OnWorkspaceCredential(std::string key, uint64_t serial, GURL origin,
+                             std::optional<std::string> encoded) {
+    const auto it = workspace_pipes_.find(key);
+    if (it == workspace_pipes_.end() || it->second->serial != serial ||
+        !profile_ || !service_ || !platform_ || !BrowserSelected() ||
+        !service_->GetStatus().owner || service_->GetStatus().origin != origin) {
+      if (encoded)
+        std::fill(encoded->begin(), encoded->end(), '\0');
+      return;
+    }
+    auto& route = *it->second;
+    auto decoded = encoded ? credential::DecodeEdgeProfileForTransport(origin, *encoded)
+                           : std::nullopt;
+    if (encoded)
+      std::fill(encoded->begin(), encoded->end(), '\0');
+    const auto* principal = route.record.FindString("principal");
+    const auto* workspace = route.record.FindString("workspace");
+    const auto* device = route.record.FindString("device_id");
+    if (!decoded || !principal || !workspace || !device ||
+        decoded->principal != *principal || decoded->workspace != *workspace ||
+        decoded->device_id != *device) {
+      if (decoded)
+        std::fill(decoded->bearer.begin(), decoded->bearer.end(), '\0');
+      route.Fail();
+      return;
+    }
+    EdgePairingKey pairing(origin, decoded->workspace, decoded->device_id, decoded->bearer);
+    auto target = OpenEdgePipeTargetForOwner(route.record, pairing, decoded->principal,
+                                             profile_->GetPath());
+    if (!target) {
+      std::fill(decoded->bearer.begin(), decoded->bearer.end(), '\0');
+      route.Fail();
+      return;
+    }
+    EdgeSyncPipeAccess access;
+    access.engine_origin = origin;
+    access.owner_profile_path = profile_->GetPath();
+    access.principal = decoded->principal;
+    access.workspace = decoded->workspace;
+    access.device_id = decoded->device_id;
+    access.bearer = std::move(decoded->bearer);
+    for (auto& header : decoded->outer_headers)
+      std::fill(header.second.begin(), header.second.end(), '\0');
+    route.access = access;
+    std::fill(access.bearer.begin(), access.bearer.end(), '\0');
+    route.target = *target;
+    route.supervisor = std::make_unique<iroh::PipeSupervisor>();
+    route.supervisor->Open(std::move(*target), base::BindRepeating(
+        [](base::WeakPtr<EdgeBrowser> browser, base::WeakPtr<WorkspacePipe> active,
+           const std::string& key, uint64_t serial,
+           scoped_refptr<iroh::VerifiedPipeLease> lease, std::string error) {
+          if (browser && active)
+            browser->OnWorkspaceRoute(key, serial, std::move(lease), std::move(error));
+        }, weak_factory_.GetWeakPtr(), route.weak_factory.GetWeakPtr(), key, serial));
+  }
+
+  void OnWorkspaceRoute(const std::string& key, uint64_t serial,
+                        scoped_refptr<iroh::VerifiedPipeLease> lease,
+                        std::string /*error*/) {
+    const auto it = workspace_pipes_.find(key);
+    if (it == workspace_pipes_.end() || it->second->serial != serial)
+      return;
+    auto& route = *it->second;
+    if (!profile_ || !service_ || !BrowserSelected() || !service_->GetStatus().owner ||
+        !route.access || !route.target || !lease ||
+        !LeaseMatchesEdgeTarget(*lease, *route.target)) {
+      route.Fail();
+      if (route.access)
+        route.access->lease.reset();
+      return;
+    }
+    route.access->lease = std::move(lease);
+  }
+
   void Select(Profile* profile) {
     if (profile_ || !profile || !profile->IsRegularProfile() ||
         profile->IsOffTheRecord()) {
@@ -151,6 +367,10 @@ class EdgeBrowser final : public ProfileManagerObserver,
     }
     profile_ = profile;
     profile_observation_.Observe(profile);
+    workspace_selection_observation_.Init(profile->GetPrefs());
+    workspace_selection_observation_.Add(
+        prefs::kMagicanEdgeIrohSelection,
+        base::BindRepeating(&EdgeBrowser::EnsureWorkspacePipes, base::Unretained(this)));
     InstallService();
   }
 
@@ -174,8 +394,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return *pipe_supervisor_;
   }
 
-  scoped_refptr<iroh::VerifiedPipeLease> RetireIrohPipe() {
+  scoped_refptr<iroh::VerifiedPipeLease> RetireIrohPipe(
+      bool same_installation_refresh = false) {
     // The caller keeps the reservation while Edge is reconfigured.
+    if (profile_ && pipe_target_ && !same_installation_refresh)
+      InvalidateSelectedInstallation(*profile_);
     auto retired = std::move(pipe_lease_);
     pipe_target_.reset();
     pipe_pending_ = false;
@@ -223,6 +446,7 @@ class EdgeBrowser final : public ProfileManagerObserver,
       config->pipe_lease = PipeLease(*profile_);
     }
     service_->Configure(std::move(config));
+    EnsureWorkspacePipes();
     ApplyPendingTicket();
   }
 
@@ -235,7 +459,8 @@ class EdgeBrowser final : public ProfileManagerObserver,
       return;
     }
     if (status.origin == pending_ticket_->origin && status.owner &&
-        !status.enrolled && !status.confirmation_pending) {
+        (!status.enrolled || service_->HasPendingWorkspaceEnrollment()) &&
+        !status.confirmation_pending) {
       service_->StageEnrollment(std::move(*pending_ticket_));
     }
     pending_ticket_.reset();
@@ -245,6 +470,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     terminating_ = true;
     pending_ticket_.reset();
     changed_ = {};
+    workspace_selection_observation_.RemoveAll();
+    workspace_pipes_.clear();
+    weak_factory_.InvalidateWeakPtrs();
     auto retired = RetireIrohPipe();
     service_.reset();
     pipe_supervisor_.reset();
@@ -267,9 +495,13 @@ class EdgeBrowser final : public ProfileManagerObserver,
   std::optional<EnrollmentTicket> pending_ticket_;
   base::CallbackListSubscription changed_;
   base::CallbackListSubscription shutdown_;
+  std::map<std::string, std::unique_ptr<WorkspacePipe>> workspace_pipes_;
+  uint64_t workspace_pipe_serial_ = 0;
+  PrefChangeRegistrar workspace_selection_observation_;
   base::ScopedObservation<ProfileManager, ProfileManagerObserver>
       manager_observation_{this};
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
+  base::WeakPtrFactory<EdgeBrowser> weak_factory_{this};
 };
 
 EdgeBrowser::EdgeBrowser() = default;
@@ -302,8 +534,29 @@ void MaybeStartEdgeBrowser(ProfileManager& profiles) {
   BrowserState().Start(profiles);
   // Profile sync reaches a remote hub over this pairing's device pipe.
   sync::SetSyncPipeAccessProvider(
-      base::BindRepeating([]() -> std::optional<sync::SyncPipeAccess> {
-        std::optional<EdgeSyncPipeAccess> edge_access = GetSyncPipeAccess();
+      base::BindRepeating([](const std::optional<sync::SyncPipeScope>& scope)
+                              -> std::optional<sync::SyncPipeAccess> {
+        std::optional<EdgeSyncPipeAccess> edge_access;
+        if (scope) {
+          // Scope is selected when this local sync profile is staged. Never
+          // substitute another Workspace's credential for an unavailable one.
+          for (auto& candidate : GetLiveSyncPipeAccesses()) {
+            if (candidate.lease && candidate.lease->IsLive() &&
+                candidate.owner_profile_path.AsUTF8Unsafe() == scope->owner &&
+                candidate.principal == scope->principal &&
+                candidate.engine_origin.spec() == scope->origin &&
+                candidate.workspace == scope->workspace &&
+                candidate.device_id == scope->device &&
+                candidate.lease->server_id() == scope->server &&
+                candidate.lease->peer_node_id() == scope->peer) {
+              edge_access = std::move(candidate);
+              break;
+            }
+          }
+        } else {
+          // Preserve pre-scoped joins until they are migrated by setup.
+          edge_access = GetSyncPipeAccess();
+        }
         if (!edge_access) {
           return std::nullopt;
         }
@@ -356,6 +609,77 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 
 std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() {
   return BrowserState().SyncPipeAccess();
+}
+
+std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile) {
+  if (TestRoster()) {
+    auto accesses = TestRoster().Run();
+    auto it = std::ranges::find_if(accesses, [&](const auto& access) {
+      return access.owner_profile_path == profile.GetPath();
+    });
+    return it == accesses.end() ? std::nullopt : std::make_optional(*it);
+  }
+  auto* service = GetEdgeSettingsService(profile);
+  return service ? service->GetSyncPipeAccess() : std::nullopt;
+}
+
+SelectedInstallationVersion SelectedInstallationRevision(Profile& profile) {
+  auto authority = AuthorityFor(profile);
+  base::AutoLock lock(authority->lock);
+#if BUILDFLAG(IS_MAC)
+  return {authority->revision, settings::EngineRouteRevision(),
+          credential::EngineSessionGeneration()};
+#else
+  return {authority->revision, settings::EngineRouteRevision(), 1};
+#endif
+}
+
+void InvalidateSelectedInstallation(Profile& profile) {
+  auto authority = AuthorityFor(profile);
+  base::AutoLock lock(authority->lock);
+  CHECK_NE(authority->revision, std::numeric_limits<uint64_t>::max());
+  ++authority->revision;
+}
+
+base::RepeatingCallback<bool(base::OnceCallback<bool()>)>
+MakeSelectedInstallationCommitFence(Profile& profile,
+                                    SelectedInstallationVersion expected) {
+  return base::BindRepeating(
+      [](scoped_refptr<SelectionAuthority> authority,
+         SelectedInstallationVersion expected, base::OnceCallback<bool()> commit) {
+        base::AutoTryLock settings_lock(settings::SettingsWriteLock());
+        if (!settings_lock.is_acquired() ||
+            settings::EngineRouteRevision() != expected.route)
+          return false;
+        auto guarded = base::BindOnce(
+                [](scoped_refptr<SelectionAuthority> authority,
+                   uint64_t revision, base::OnceCallback<bool()> commit) {
+                  base::AutoTryLock lock(authority->lock);
+                  if (!lock.is_acquired() || authority->revision != revision)
+                    return false;
+                  return std::move(commit).Run();
+                }, authority, expected.installation, std::move(commit));
+#if BUILDFLAG(IS_MAC)
+        return credential::RunIfEngineSessionCurrent(expected.session,
+                                                     std::move(guarded));
+#else
+        return expected.session == 1 && std::move(guarded).Run();
+#endif
+      }, AuthorityFor(profile), expected);
+}
+
+std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {
+  if (TestRoster())
+    return TestRoster().Run();
+  return BrowserState().LiveSyncPipeAccesses();
+}
+
+base::ScopedClosureRunner OverrideLiveSyncPipeAccessesForTesting(
+    base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()> provider) {
+  CHECK(provider);
+  CHECK(!TestRoster());
+  TestRoster() = std::move(provider);
+  return base::ScopedClosureRunner(base::BindOnce([] { TestRoster().Reset(); }));
 }
 
 base::DictValue GetPublicEdgeStatus(Profile& profile) {

@@ -186,6 +186,8 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
 
   ++settings_revision_;
   pending_enrollment_.reset();
+  ClearSecondaryPipeSetup();
+  workspace_enrollment_intent_.reset();
   enrollment_exchange_.reset();
   revocation_request_.reset();
   iroh_setup_request_.reset();
@@ -229,7 +231,8 @@ std::optional<EdgeService::Profile> EdgeService::ReadProfile(
     return std::nullopt;
   }
   return Profile{std::move(profile->device_id), std::move(profile->workspace),
-                 std::move(profile->bearer), std::move(profile->outer_headers)};
+                 std::move(profile->bearer), std::move(profile->outer_headers),
+                 std::move(profile->principal)};
 }
 
 void EdgeService::OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt) {
@@ -264,18 +267,31 @@ void EdgeService::OnProfile(uint64_t revision,
   }
   credential_operation_pending_ = false;
   auto profile = ReadProfile(configuration_->origin, std::move(encoded));
+  const auto previous_server = iroh_selected_ && iroh_target_
+                                   ? std::optional(iroh_target_->server_id)
+                                   : std::nullopt;
+  const auto previous_principal = profile_ ? profile_->principal : std::string();
   if (!profile || !profile_ || profile->device_id != profile_->device_id ||
       profile->workspace != profile_->workspace ||
+      profile->principal != profile_->principal ||
       profile->bearer != profile_->bearer) {
     ClearRouteAdvertisement();
   }
   profile_ = std::move(profile);
   if (!profile_) {
+    if (browser_profile_ && previous_server)
+      InvalidateSelectedInstallation(*browser_profile_);
     status_message_ = "Authorize Keychain access or enroll this browser.";
     return;
   }
   status_message_ = {};
   RestorePipeSelection();
+  if (browser_profile_ && previous_server &&
+      (!iroh_selected_ || !iroh_target_ ||
+       *previous_server != iroh_target_->server_id ||
+       previous_principal != profile_->principal)) {
+    InvalidateSelectedInstallation(*browser_profile_);
+  }
   UpdateCapabilities();
   Connect();
 }

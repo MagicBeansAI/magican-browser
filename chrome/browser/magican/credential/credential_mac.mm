@@ -267,19 +267,37 @@ class UrlSessionTransport : public FetchTransport,
 
   base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& outbound) override {
-    return SendInternal(outbound, {});
+    return SendInternal(outbound, {}, {}, nullptr);
   }
 
   base::expected<InboundHttp, std::string> SendStreaming(
       const OutboundHttp& outbound,
       ResponseChunkHandler on_chunk) override {
-    return SendInternal(outbound, std::move(on_chunk));
+    return SendInternal(outbound, std::move(on_chunk), {}, nullptr);
+  }
+
+  GuardedSendResult SendWithAdmission(
+      const OutboundHttp& outbound,
+      base::RepeatingCallback<bool()> admit) override {
+    if (admit.is_null())
+      return {};
+    bool admitted = false;
+    auto result = SendInternal(outbound, {}, std::move(admit), &admitted);
+    GuardedSendResult guarded;
+    if (admitted) {
+      guarded.state = GuardedSendState::kMayHaveWritten;
+      if (result.has_value())
+        guarded.response = std::move(*result);
+    }
+    return guarded;
   }
 
  private:
   base::expected<InboundHttp, std::string> SendInternal(
       const OutboundHttp& outbound,
-      ResponseChunkHandler on_chunk) {
+      ResponseChunkHandler on_chunk,
+      base::RepeatingCallback<bool()> admit,
+      bool* admitted) {
     @autoreleasepool {
       NSURL* url = [NSURL URLWithString:base::SysUTF8ToNSString(outbound.url)];
       if (!url || !url.scheme) {
@@ -329,8 +347,19 @@ class UrlSessionTransport : public FetchTransport,
                                                        delegateQueue:queue];
       NSURLSessionDataTask* task = [session dataTaskWithRequest:request];
       if (outbound.admit && !outbound.admit.Run()) {
+        [task cancel];
         [session invalidateAndCancel];
         return base::unexpected(std::string(kUnreachable));
+      }
+      if (admitted) {
+        if (!admit.Run()) {
+          [task cancel];
+          [session invalidateAndCancel];
+          return base::unexpected(std::string(kUnreachable));
+        }
+        // The gate owns admission before resume: retirement racing here must
+        // treat the operation as possibly written even if resume is delayed.
+        *admitted = true;
       }
       [task resume];
       const bool signaled = state->done.TimedWait(budget_ + base::Seconds(5));
@@ -789,6 +818,15 @@ uint64_t EngineSessionGeneration() {
   const auto generation =
       g_engine_session_generation.load(std::memory_order_acquire);
   return (generation & 1u) == 0 ? generation : 0;
+}
+
+bool RunIfEngineSessionCurrent(uint64_t generation,
+                               base::OnceCallback<bool()> commit) {
+  base::AutoTryLock lock(EngineSessionWriteLock());
+  if (!lock.is_acquired() || !generation ||
+      EngineSessionGeneration() != generation)
+    return false;
+  return std::move(commit).Run();
 }
 
 base::expected<std::optional<std::string>, std::string> CopyGenericPassword(

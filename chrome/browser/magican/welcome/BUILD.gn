@@ -74,6 +74,22 @@ action("welcome_resources") {
   }
 }
 
+# Pure join-plan checks for already-paired multi-Workspace enrollment.
+source_set("paired_sync_join_plan") {
+  sources = [
+    "paired_join_journal.cc",
+    "paired_join_journal.h",
+    "paired_sync_join_plan.cc",
+    "paired_sync_join_plan.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/magican/sync:prefs",
+    "//chrome/common:constants",
+    "//components/sync/base",
+  ]
+}
+
 source_set("welcome") {
   sources = [
     "paired_sync_join.cc",
@@ -93,12 +109,14 @@ source_set("welcome") {
   ]
   deps = [
     ":first_drop",
+    ":paired_sync_join_plan",
     ":plan_bridge",
     ":policy",
     ":welcome_resources",
     "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser:magican_url",
+    "//chrome/browser/bookmarks",
     "//chrome/browser/lifetime",
     "//chrome/browser/magican/common:headless_gate",
     "//chrome/browser/magican/common:no_ai_tab",
@@ -158,14 +176,18 @@ source_set("welcome") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "paired_join_journal_unittest.cc",
+    "paired_sync_join_plan_unittest.cc",
     "welcome_first_drop_unittest.cc",
     "welcome_plan_bridge_unittest.cc",
     "welcome_policy_unittest.cc",
   ]
   deps = [
     ":first_drop",
+    ":paired_sync_join_plan",
     ":plan_bridge",
     ":policy",
+    ":welcome",
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/import:constants",

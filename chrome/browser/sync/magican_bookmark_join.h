@@ -33,7 +33,8 @@ void StageBookmarkJoin(
     BookmarkJoinChoice choice,
     base::RepeatingCallback<bool()> current_sign_in_set,
     base::OnceClosure start_bookmark_sync,
-    base::OnceCallback<void(BookmarkJoinOutcome)> reply);
+    base::OnceCallback<void(BookmarkJoinOutcome)> reply,
+    std::string attempt_id = {});
 
 }  // namespace magican::sync
 

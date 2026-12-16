@@ -382,6 +382,24 @@ std::string EdgeKeychainAccount(const ApiOrigin& origin) {
   return "origin:" + digest;
 }
 
+std::string EdgeWorkspaceKeychainAccount(const ApiOrigin& origin,
+                                         std::string_view principal,
+                                         std::string_view workspace) {
+  const auto canonical = CanonicalEdgeOrigin(origin);
+  if (canonical.empty() || principal.empty() || principal.size() > 160 ||
+      workspace.empty() || workspace.size() > 160 ||
+      HasControlByte(principal) || HasControlByte(workspace)) {
+    return {};
+  }
+  // Length prefixes prevent different scope tuples from sharing an account.
+  const auto input = std::string("magican:edge:workspace-account:v1:") +
+                     std::to_string(canonical.size()) + ":" + canonical +
+                     std::to_string(principal.size()) + ":" + std::string(principal) +
+                     std::to_string(workspace.size()) + ":" + std::string(workspace);
+  const auto digest = Blake3Hex(input);
+  return digest.empty() ? std::string() : "workspace:" + digest;
+}
+
 std::optional<ApiOrigin> ParseApiOrigin(std::string_view value) {
   if (value.empty() || value.size() > 2048) {
     return std::nullopt;
