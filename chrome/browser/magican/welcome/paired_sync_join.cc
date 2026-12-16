@@ -520,10 +520,21 @@ std::optional<std::string> ReconcilePairedJoinJournal(
       return std::nullopt;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
-    // A planned row is not proof it reached the send boundary. A later
-    // activation may not authorize this selection, so never replay it here.
-    if (reply->status == 404 && state && *state == "not_found")
-      return std::nullopt;
+    if (reply->status == 404 && state && *state == "not_found") {
+      // A 404 is not proof of prior admission. Replay only after the current
+      // activation has renewed the exact saved selection and primary offer.
+      const auto* offer = row->FindDict("offer");
+      const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
+      const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
+      const auto* offered_binding = offer ? offer->FindDict("binding") : nullptr;
+      if (!offer || !offered_id || *offered_id != *profile ||
+          !offered_binding || *offered_binding != *binding ||
+          !IsOfferForPipe(*offer, *it) ||
+          AdmitPairedSyncJoin(*it, *offer, attempt, *id) !=
+              PairedJoinOutcome::kJoined)
+        return std::nullopt;
+      continue;
+    }
     const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
