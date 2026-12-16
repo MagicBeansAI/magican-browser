@@ -68,7 +68,10 @@ class BookmarkSyncService : public KeyedService {
   bool PrepareInitialBookmarkJoin(
       JoinDisposition disposition,
       base::RepeatingCallback<bool()> is_current,
-      base::OnceCallback<void(JoinResult)> result);
+      base::OnceCallback<void(JoinResult)> result,
+      std::string attempt_id = {});
+
+  bool HasCompletedJoinAttempt(const std::string& attempt_id) const;
 
   // Returns true if sync metadata is being tracked. This means sync is enabled
   // and the initial download of data is completed, which implies that the

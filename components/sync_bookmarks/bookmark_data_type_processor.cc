@@ -433,6 +433,8 @@ std::string BookmarkDataTypeProcessor::EncodeSyncMetadata() const {
     DCHECK(
         !model_metadata
              .has_initial_merge_remote_updates_exceeded_limit_timestamp_windows_epoch_micros());
+    if (!completed_join_attempt_.empty())
+      model_metadata.set_magican_join_attempt(completed_join_attempt_);
     model_metadata.SerializeToString(&metadata_str);
   } else if (initial_merge_remote_updates_exceeded_limit_timestamp_) {
     sync_pb::BookmarkModelMetadata model_metadata;
@@ -465,7 +467,10 @@ void BookmarkDataTypeProcessor::ModelReadyToSync(
       ParseAndValidateMetadata(metadata_str);
 
   if (model_metadata) {
+    completed_join_attempt_ = model_metadata->magican_join_attempt();
     InitTracker(std::move(*model_metadata), metadata_str);
+    if (!bookmark_tracker_)
+      completed_join_attempt_.clear();
   }
 
   // Post a task instead of invoking ConnectIfReady() immediately to avoid
@@ -496,7 +501,8 @@ size_t BookmarkDataTypeProcessor::EstimateMemoryUsage() const {
 bool BookmarkDataTypeProcessor::PrepareInitialBookmarkJoin(
     JoinDisposition disposition,
     base::RepeatingCallback<bool()> is_current,
-    base::OnceCallback<void(JoinResult)> result) {
+    base::OnceCallback<void(JoinResult)> result,
+    std::string attempt_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!bookmark_model_ || bookmark_tracker_ || worker_ || start_callback_ ||
       (initial_bookmark_join_ && initial_bookmark_join_->result) ||
@@ -504,8 +510,15 @@ bool BookmarkDataTypeProcessor::PrepareInitialBookmarkJoin(
     return false;
   }
   initial_bookmark_join_ =
-      InitialBookmarkJoin{disposition, std::move(is_current), std::move(result)};
+      InitialBookmarkJoin{disposition, std::move(is_current), std::move(result),
+                          std::move(attempt_id)};
   return true;
+}
+
+bool BookmarkDataTypeProcessor::HasCompletedJoinAttempt(
+    const std::string& attempt_id) const {
+  return bookmark_tracker_ && !attempt_id.empty() &&
+         completed_join_attempt_ == attempt_id;
 }
 
 void BookmarkDataTypeProcessor::FinishInitialBookmarkJoin(JoinResult result) {
@@ -917,6 +930,12 @@ void BookmarkDataTypeProcessor::OnInitialUpdateReceived(
     return;
   }
 
+  if (initial_bookmark_join_) {
+    completed_join_attempt_ = initial_bookmark_join_->attempt_id;
+    // Save the witness in the same bookmark model file as the merge and its
+    // tracker. A separate preference cannot prove this after an interruption.
+    schedule_save_closure_.Run();
+  }
   FinishInitialBookmarkJoin(JoinResult::kApplied);
   NudgeForCommitIfNeeded();
 }
@@ -1082,6 +1101,7 @@ void BookmarkDataTypeProcessor::StopTrackingMetadataAndResetTracker() {
   bookmark_model_->RemoveObserver(bookmark_model_observer_.get());
   bookmark_model_observer_.reset();
   bookmark_tracker_.reset();
+  completed_join_attempt_.clear();
 
   // Tracked sync metadata has just been thrown away. Depending on the current
   // selected behavior, bookmarks themselves may need clearing too.

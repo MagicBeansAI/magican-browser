@@ -108,7 +108,10 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
   bool PrepareInitialBookmarkJoin(
       JoinDisposition disposition,
       base::RepeatingCallback<bool()> is_current,
-      base::OnceCallback<void(JoinResult)> result);
+      base::OnceCallback<void(JoinResult)> result,
+      std::string attempt_id = {});
+
+  bool HasCompletedJoinAttempt(const std::string& attempt_id) const;
 
   bool IsTrackingMetadata() const;
 
@@ -269,8 +272,10 @@ class BookmarkDataTypeProcessor : public syncer::DataTypeProcessor,
     JoinDisposition disposition;
     base::RepeatingCallback<bool()> is_current;
     base::OnceCallback<void(JoinResult)> result;
+    std::string attempt_id;
   };
   std::optional<InitialBookmarkJoin> initial_bookmark_join_;
+  std::string completed_join_attempt_;
 
   // Stores the timestamp when the number of remote updates downloaded during
   // the latest initial merge exceeded the configured limit. This can be
