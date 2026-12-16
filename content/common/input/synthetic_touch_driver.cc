@@ -23,7 +23,7 @@ void SyntheticTouchDriver::DispatchEvent(SyntheticGestureTarget* target,
                                          const base::TimeTicks& timestamp) {
   touch_event_.SetTimeStamp(timestamp);
   if (touch_event_.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
-    touch_event_.tape_witness = std::exchange(tape_witness_, {});
+    touch_event_.SetTapeWitness(std::exchange(tape_witness_, {}));
   }
   if (touch_event_.GetType() != blink::WebInputEvent::Type::kUndefined) {
     base::WeakPtr<SyntheticPointerDriver> weak_this = AsWeakPtr();

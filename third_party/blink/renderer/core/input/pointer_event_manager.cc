@@ -631,7 +631,7 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
     if (pointer_event) {
       result = SendTouchPointerEvent(
           pointer_event_target.target_element, pointer_event,
-          web_pointer_event.hovering, web_pointer_event.tape_witness,
+          web_pointer_event.hovering, web_pointer_event.GetTapeWitness(),
           web_pointer_event.pointer_type ==
               WebPointerProperties::PointerType::kTouch);
     } else {

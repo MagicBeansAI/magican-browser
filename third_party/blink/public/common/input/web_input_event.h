@@ -406,9 +406,12 @@ class BLINK_COMMON_EXPORT WebInputEvent {
     prevent_counting_as_interaction_ = true;
   }
 
-  // Browser-only correlation for an admitted Tape input witness. Never
-  // exposed to DOM events.
-  base::UnguessableToken tape_witness;
+  // Native correlation for an admitted Tape input witness. This metadata
+  // is not exposed to DOM events.
+  const base::UnguessableToken& GetTapeWitness() const { return tape_witness_; }
+  void SetTapeWitness(const base::UnguessableToken& witness) {
+    tape_witness_ = witness;
+  }
 
  protected:
   static DispatchType MergeDispatchTypes(DispatchType type_1,
@@ -455,6 +458,7 @@ class BLINK_COMMON_EXPORT WebInputEvent {
   }
 
   ui::EventLatencyMetadata event_latency_metadata_;
+  base::UnguessableToken tape_witness_;
 
   bool prevent_counting_as_interaction_ = false;
 };

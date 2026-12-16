@@ -51,7 +51,7 @@ struct BLINK_COMMON_EXPORT
       const std::unique_ptr<blink::WebCoalescedInputEvent>& event);
   static std::optional<base::UnguessableToken> tape_witness(
       const std::unique_ptr<blink::WebCoalescedInputEvent>& event) {
-    const auto& witness = event->Event().tape_witness;
+    const auto& witness = event->Event().GetTapeWitness();
     return witness.is_empty() ? std::nullopt
                               : std::make_optional(witness);
   }
