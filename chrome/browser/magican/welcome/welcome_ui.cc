@@ -3825,6 +3825,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           "The staged join changed. Check the sync offer and try again.");
       return;
     }
+    const auto attempt_id = BookmarkAttemptForTarget(expected, sync_id);
+    if (!multi_pipe_journal_.empty() && !attempt_id) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The join is waiting for its bookmark receipt.");
+      return;
+    }
+    auto* bookmark_service =
+        LocalOrSyncableBookmarkSyncServiceFactory::GetForProfile(target.get());
+    if (attempt_id && bookmark_service &&
+        bookmark_service->HasCompletedJoinAttempt(*attempt_id)) {
+      // The witness was encoded with this model's sync metadata. Flush the
+      // model again before clearing the join journal: the witness may have
+      // been observed in memory after a callback, rather than read from disk.
+      staged_bookmark_profile_ = target;
+      FinishJoinFinishSettle(document, std::move(callback_id),
+                             sync::BookmarkJoinOutcome::kApplied);
+      return;
+    }
     const auto has_bookmarks = ProfileHasBookmarks(*target);
     if (!has_bookmarks) {
       paired_offer_pending_ = false;
@@ -3855,6 +3874,31 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   // Arms the pending join's settlement through the existing staged-merge
   // machinery and reports applied only when the merge settles.
+  std::optional<std::string> BookmarkAttemptForTarget(
+      const base::DictValue& expected, const std::string& sync_id) const {
+    if (multi_pipe_journal_.empty())
+      return std::nullopt;
+    const auto plan = base::JSONReader::ReadDict(multi_pipe_journal_,
+                                                  base::JSON_PARSE_RFC);
+    const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+    const auto* workspace = expected.FindString("workspace");
+    if (!rows || !workspace)
+      return std::nullopt;
+    for (const auto& row : *rows) {
+      const auto* value = row.GetIfDict();
+      const auto* row_workspace = value ? value->FindString("workspace") : nullptr;
+      const auto* row_profile = value ? value->FindString("sync_profile") : nullptr;
+      const auto* id = value ? value->FindString("attempt_id") : nullptr;
+      const auto* binding = value ? value->FindDict("binding") : nullptr;
+      if (row_workspace && *row_workspace == *workspace && row_profile &&
+          *row_profile == sync_id && id && binding &&
+          expected.FindDict("binding") &&
+          *binding == *expected.FindDict("binding"))
+        return *id;
+    }
+    return std::nullopt;
+  }
+
   void SettleJoinFinish(content::WeakDocumentPtr document,
                         base::Value callback_id,
                         base::WeakPtr<Profile> target,
@@ -3888,6 +3932,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto decision = saved_choice && *saved_choice == "replace"
                               ? sync::BookmarkJoinChoice::kReplace
                               : sync::BookmarkJoinChoice::kKeep;
+    const auto attempt_id = BookmarkAttemptForTarget(expected, sync_id);
+    if (!multi_pipe_journal_.empty() && !attempt_id) {
+      paired_bookmark_deadline_.Stop();
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The join is waiting for its bookmark receipt.");
+      return;
+    }
     sync::StageBookmarkJoin(
         *target, std::move(sync_id), decision, std::move(guard),
         base::BindOnce(
@@ -3901,7 +3953,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
             paired_bookmark_weak_factory_.GetWeakPtr(), target),
         base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishSettle,
                        weak_factory_.GetWeakPtr(), document,
-                       std::move(callback_id)));
+                       std::move(callback_id)),
+        attempt_id.value_or(std::string()));
   }
 
   void FinishJoinFinishSettle(content::WeakDocumentPtr document,
