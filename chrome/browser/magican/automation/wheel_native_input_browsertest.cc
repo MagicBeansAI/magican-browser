@@ -279,9 +279,9 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       contents, embedded_test_server()->GetURL("/title1.html")));
   ASSERT_TRUE(content::ExecJs(contents, R"(
     document.body.innerHTML =
-      '<button style="position:fixed;left:0;top:0;width:100px;height:100px">' +
-      'Original control</button>';
-    document.querySelector('button').onpointerup = event => {
+      '<div role="button" style="position:fixed;left:0;top:0;width:100px;height:100px">' +
+      'Original control</div>';
+    document.querySelector('[role=button]').onpointerup = event => {
       if (event.isTrusted)
         event.currentTarget.textContent = 'Changed during release';
     };
@@ -332,9 +332,10 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       }})",
       2, token);
   ASSERT_TRUE(client.received.Take());
-  EXPECT_EQ("Changed during release",
-            content::EvalJs(contents,
-                            "document.querySelector('button').textContent"));
+  EXPECT_EQ(
+      "Changed during release",
+      content::EvalJs(contents,
+                      "document.querySelector('[role=button]').textContent"));
 
   EXPECT_TRUE(registry
                   .ReadTapePointerRelease("lane", "execution", key, target,
@@ -399,15 +400,19 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   const auto editable_description = take(editable);
   EXPECT_FALSE(editable_description && editable_description->name);
 
-  // Pointer capture retargets the release away from the hit-tested button.
   ASSERT_TRUE(content::ExecJs(contents, R"(
-    document.body.innerHTML =
-      '<button id="captured" style="position:fixed;left:0;top:0;width:100px;height:100px">Button</button>' +
-      '<div id="captor" style="position:fixed;left:200px;top:0;width:50px;height:50px"></div>';
-    document.querySelector('#captured').onpointerdown = event => {
-      document.querySelector('#captor').setPointerCapture(event.pointerId);
-    };
+    document.body.innerHTML = `
+      <div id="capture" role="button"
+           style="position:fixed;left:0;top:0;width:100px;height:100px">Drag</div>
+      <div id="under-release" role="button"
+           style="position:fixed;left:150px;top:0;width:100px;height:100px">Other</div>
+    `;
+    const capturer = document.querySelector('#capture');
+    capturer.onpointerdown = e => capturer.setPointerCapture(e.pointerId);
+    capturer.onpointerup = e => { window.releaseRecipient = e.target.id; };
   )"));
+  EXPECT_EQ("under-release",
+            content::EvalJs(contents, "document.elementFromPoint(180,20).id"));
   ++command.command_id;
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   const auto captured = host.PrepareTapePointerRelease(command);
@@ -416,12 +421,17 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     "type":"mousePressed","x":20,"y":20,"button":"left","buttons":1,"clickCount":1
   }})");
   ASSERT_TRUE(client.received.Take());
-  channel->SendWithPointerReleaseWitness(
-      R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
-        "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
-      }})",
-      7, captured);
+  channel->Send(R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseMoved","x":180,"y":20,"button":"none","buttons":1
+  }})");
   ASSERT_TRUE(client.received.Take());
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":8,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":180,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      8, captured);
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_EQ("capture", content::EvalJs(contents, "window.releaseRecipient"));
   EXPECT_FALSE(take(captured));
 
   // Dirty style before dispatch withholds the name instead of flushing.
@@ -434,7 +444,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   const auto dirty = host.PrepareTapePointerRelease(command);
   ASSERT_FALSE(dirty.is_empty());
-  channel->Send(R"({"id":8,"method":"Input.dispatchMouseEvent","params":{
+  channel->Send(R"({"id":9,"method":"Input.dispatchMouseEvent","params":{
     "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
   }})");
   ASSERT_TRUE(client.received.Take());
@@ -573,6 +583,15 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(captured_doc);
   EXPECT_EQ("document", captured_doc->role);
   EXPECT_FALSE(captured_doc->name.has_value());
+
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      7, captured);
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_FALSE(take(captured));
+
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,

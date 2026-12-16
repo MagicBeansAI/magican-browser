@@ -59,10 +59,6 @@ class CORE_EXPORT PointerEventManager final
       bool skip_click_dispatch,
       bool witness_hit_test = false);
 
-  // True when pending or active mouse pointer capture substitutes the
-  // release recipient instead of the hit-tested element under the cursor.
-  bool HasAnyMousePointerCapture() const;
-
   // Sends boundary events pointerout/leave/over/enter and
   // mouseout/leave/over/enter to the corresponding targets.
   // inside the document. This functions handles the cases that pointer is

@@ -50,7 +50,6 @@
 #include "third_party/blink/renderer/core/css/css_property_names.h"
 #include "third_party/blink/renderer/core/css/style_engine.h"
 #include "third_party/blink/renderer/core/dom/document.h"
-#include "third_party/blink/renderer/core/dom/document_lifecycle.h"
 #include "third_party/blink/renderer/core/dom/element.h"
 #include "third_party/blink/renderer/core/dom/events/simulated_click_options.h"
 #include "third_party/blink/renderer/core/dom/focus_params.h"
@@ -183,28 +182,6 @@ bool WebElement::IsEditable() const {
 
   return EqualIgnoringAsciiCase(
       element->FastGetAttribute(html_names::kRoleAttr), "textbox");
-}
-
-bool WebElement::IsEditableWithoutLayoutUpdate(bool* is_editable) const {
-  const Element* element = ConstUnwrap<Element>();
-  if (!element || !element->isConnected())
-    return false;
-  const Document& document = element->GetDocument();
-  if (!document.IsActive() ||
-      document.Lifecycle().GetState() < DocumentLifecycle::kStyleClean ||
-      document.NeedsLayoutTreeUpdateForNode(*element)) {
-    return false;
-  }
-  *is_editable = blink::IsEditable(*element);
-  if (!*is_editable) {
-    if (auto* text_control = ToTextControlOrNull(element)) {
-      *is_editable = !text_control->IsDisabledOrReadOnly();
-    } else {
-      *is_editable = EqualIgnoringAsciiCase(
-          element->FastGetAttribute(html_names::kRoleAttr), "textbox");
-    }
-  }
-  return true;
 }
 
 WebString WebElement::TagName() const {

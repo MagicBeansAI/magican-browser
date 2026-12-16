@@ -88,10 +88,6 @@ class BLINK_EXPORT WebElement : public WebNode {
   // If the element is editable, for example by being contenteditable or being
   // an <input> that isn't readonly or disabled.
   bool IsEditable() const;
-  // Like IsEditable(), but never updates style or layout. Returns false when
-  // the document needs a style or layout update so observation-only callers
-  // can omit the answer instead of flushing the page.
-  bool IsEditableWithoutLayoutUpdate(bool* is_editable) const;
   // Returns the qualified name, which may contain a prefix and a colon.
   WebString TagName() const;
   // Returns the id attribute.

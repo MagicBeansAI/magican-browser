@@ -254,10 +254,8 @@ bool IsPrivateTapeTarget(const blink::WebElement& hit) {
       return true;
     }
     const auto element = node.DynamicTo<blink::WebElement>();
-    bool is_editable = false;
     if (!element.IsNull() &&
-        (!element.IsEditableWithoutLayoutUpdate(&is_editable) || is_editable ||
-         HasSensitiveDescriptor(element) ||
+        (HasSensitiveDescriptor(element) ||
          element.HasAttribute("data-private") ||
          element.HasAttribute("data-sensitive") ||
          element.HasAttribute("data-secret") ||
@@ -295,12 +293,7 @@ mojom::TapePointerReleaseDescriptionPtr DescribeTapePointerRelease(
     }
 
     std::optional<std::string> name;
-    bool is_editable = false;
-    if (!element.IsEditableWithoutLayoutUpdate(&is_editable)) {
-      return nullptr;
-    }
     const bool value_control =
-        is_editable ||
         element.HasHTMLTagName(blink::WebString::FromAscii("input")) ||
         element.HasHTMLTagName(blink::WebString::FromAscii("textarea")) ||
         element.HasHTMLTagName(blink::WebString::FromAscii("select"));
