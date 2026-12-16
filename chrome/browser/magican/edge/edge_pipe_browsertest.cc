@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/base_paths.h"
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
@@ -31,6 +32,7 @@
 #include "base/task/bind_post_task.h"
 #include "base/test/bind.h"
 #include "base/test/run_until.h"
+#include "base/test/scoped_path_override.h"
 #include "base/test/scoped_run_loop_timeout.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
@@ -45,12 +47,21 @@
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "chrome/browser/magican/welcome/paired_join_journal.h"
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
+#include "chrome/browser/magican/welcome/welcome_constants.h"
+#include "chrome/browser/magican/welcome/welcome_ui.h"
+#include "chrome/browser/magican/welcome/welcome_window.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/profiles/profile_attributes_entry.h"
+#include "chrome/browser/profiles/profile_attributes_storage.h"
+#include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_registry_simple.h"
+#include "components/prefs/pref_service.h"
 #include "components/prefs/testing_pref_service.h"
 #include "components/sync/protocol/sync.pb.h"
 #include "components/sync/test/nigori_test_utils.h"
@@ -380,6 +391,8 @@ base::FilePath WriteBrowserOwnerMarker(const base::ScopedTempDir& root) {
 constexpr char kPersonalSyncProfile[] = "sp_11111111111111111111111111111111";
 constexpr char kWorkSyncProfile[] = "sp_22222222222222222222222222222222";
 constexpr char kJoinOfferPath[] = "/api/magician/v2/browser-sync/join-offer";
+constexpr char kJoinWorkspacesPath[] =
+    "/api/magician/v2/browser-sync/join-workspaces";
 constexpr char kPairedSyncPrefix[] = "/api/magician/v2/browser-sync/";
 
 std::unique_ptr<net::test_server::HttpResponse> JoinJsonReply(
@@ -422,6 +435,7 @@ class JoinLoopbackHub {
                    .Set("profile",
                         base::DictValue()
                             .Set("id", profile_id_)
+                            .Set("label", workspace_)
                             .Set("confirmed", true)
                             .Set("joined", false))),
         nigori_payload_(MakeNigoriResponse(key)) {}
@@ -501,6 +515,12 @@ class JoinLoopbackHub {
     const std::string& stamp = *offer_.FindString("pipe_stamp");
     if (request.method == METHOD_GET && path == kJoinOfferPath) {
       return JoinJsonReply(net::HTTP_OK, offer_);
+    }
+    if (request.method == METHOD_GET && path == kJoinWorkspacesPath) {
+      return JsonReply(net::HTTP_OK, R"([
+        {"workspace_id":"default","display_name":"Personal","sign_in_set":"personal"},
+        {"workspace_id":"work","display_name":"Work","sign_in_set":"work"}
+      ])");
     }
     if (request.method == METHOD_GET &&
         path == profile_prefix_ + "/join-receipt") {
@@ -715,6 +735,9 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(plan);
   const auto* primary_row = FindJournalRow(*plan, "default");
   ASSERT_TRUE(primary_row);
+  ASSERT_TRUE(primary_row->FindString("attempt_id"));
+  ASSERT_TRUE(primary_row->FindString("pipe_stamp"));
+  ASSERT_TRUE(primary_row->FindDict("binding"));
 
   // Use a fresh attempt object and reopen the original durable record. The
   // committed secondary must only be looked up and the missing primary must
@@ -733,6 +756,8 @@ IN_PROC_BROWSER_TEST_F(
       base::JSONReader::ReadDict(primary_posts.front(), base::JSON_PARSE_RFC);
   ASSERT_TRUE(sent);
   ASSERT_TRUE(sent->FindString("attempt_id"));
+  ASSERT_TRUE(sent->FindString("pipe_stamp"));
+  ASSERT_TRUE(sent->FindDict("sign_in_binding"));
   EXPECT_EQ(*sent->FindString("attempt_id"),
             *primary_row->FindString("attempt_id"));
   EXPECT_EQ(*sent->FindString("pipe_stamp"),
@@ -767,6 +792,146 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_EQ(secondary.receipt_reads(), secondary_receipts + 1);
   EXPECT_EQ(secondary.join_posts().size(), 1u);
   EXPECT_EQ(primary.join_posts().size(), 1u);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       PRE_PairedJoinJournalSurfacesWelcomeAfterRestart) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
+  base::RunLoop saved;
+  owner->GetPrefs()->CommitPendingWrite(saved.QuitClosure());
+  saved.Run();
+
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  EXPECT_FALSE(
+      owner->GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref));
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  ASSERT_TRUE(welcome::VerifyPairedJoinResume(owner->GetPath()));
+
+  JoinLoopbackHub primary("default", "personal", kPersonalSyncProfile, "one",
+                          'a', FixtureSyncKey(1));
+  ASSERT_TRUE(primary.Start());
+  const auto pipe = MakeJoinAccess(primary, owner->GetPath(), 1);
+  primary.DropNextJoinReply();
+  std::string journal;
+  EXPECT_EQ(welcome::JoinPairedMemberships(
+                {}, base::ListValue().Append("default"), pipe, primary.offer(),
+                false, base::DictValue().Set("personal", false),
+                base::DictValue(),
+                base::MakeRefCounted<welcome::PairedJoinAttempt>(), &journal),
+            welcome::PairedJoinOutcome::kMayHaveWritten);
+  ASSERT_EQ(primary.join_posts().size(), 1u);
+  EXPECT_TRUE(primary.offer().FindDict("profile")->FindBool("joined")
+                  .value_or(false));
+  EXPECT_FALSE(journal.empty());
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record, journal);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       PairedJoinJournalSurfacesWelcomeAfterRestart) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  ASSERT_TRUE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+  EXPECT_FALSE(
+      owner->GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref));
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(saved.state, welcome::PairedJournalState::kPresent);
+  ASSERT_FALSE(saved.record.empty());
+
+  // The browser-test command line normally suppresses startup Welcome.
+  // Use normal launch switches and keep installer-event lookup in the
+  // isolated browser-test profile directory.
+  const base::CommandLine startup(base::CommandLine::NO_PROGRAM);
+  content::WebContentsAddedObserver opened;
+  {
+    const base::ScopedPathOverride executable(
+        base::FILE_EXE, owner->GetPath().AppendASCII("fixture-browser"),
+        /*should_skip_check=*/true);
+    welcome::MaybeShowWelcomeOnStartup(*owner, startup,
+                                       /*allow_dev_preview=*/false);
+  }
+  base::test::ScopedRunLoopTimeout timeout(FROM_HERE, base::Seconds(5));
+  auto* contents = opened.GetWebContents();
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
+  ASSERT_TRUE(content::WaitForLoadStop(contents));
+  EXPECT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
+  EXPECT_TRUE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
+            saved.record);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       PairedJoinResolvesOnlyTheDedicatedMappedProfile) {
+  Profile* owner = GetProfile();
+  auto* manager = g_browser_process->profile_manager();
+  auto* local_state = g_browser_process->local_state();
+  const auto owner_directory = owner->GetPath().BaseName().AsUTF8Unsafe();
+  const auto dedicated_path = manager->GenerateNextProfileDirectoryPath();
+  const auto dedicated_directory = dedicated_path.BaseName().AsUTF8Unsafe();
+
+  JoinLoopbackHub first("work", "work", kWorkSyncProfile, "first", 'a',
+                        FixtureSyncKey(1));
+  JoinLoopbackHub second("lab", "work", kWorkSyncProfile, "second", 'b',
+                         FixtureSyncKey(1));
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  const auto first_pipe = MakeJoinAccess(first, owner->GetPath(), 1);
+  const auto second_pipe = MakeJoinAccess(second, owner->GetPath(), 2);
+  const auto first_offer = first.offer();
+  const auto second_offer = second.offer();
+  EXPECT_FALSE(
+      welcome::ResolvePairedBookmarkTarget(*owner, first_offer, first_pipe));
+
+  profiles::testing::CreateProfileSync(manager, dedicated_path);
+  auto* entry = manager->GetProfileAttributesStorage()
+                    .GetProfileAttributesWithPath(dedicated_path);
+  ASSERT_TRUE(entry);
+  entry->SetIsMagicanSignInSet();
+  const auto mappings = base::DictValue()
+                            .Set("owner/personal", owner_directory)
+                            .Set("owner/work", dedicated_directory);
+  local_state->SetDict(prefs::kMagicanWorkspaceProfiles, mappings.Clone());
+  base::RunLoop saved;
+  local_state->CommitPendingWrite(saved.QuitClosure());
+  saved.Run();
+  {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    EXPECT_TRUE(welcome::VerifyPairedJoinMapping(
+        manager->user_data_dir(), "owner/work", dedicated_directory));
+  }
+
+  auto first_target =
+      welcome::ResolvePairedBookmarkTarget(*owner, first_offer, first_pipe);
+  auto second_target =
+      welcome::ResolvePairedBookmarkTarget(*owner, second_offer, second_pipe);
+  ASSERT_TRUE(first_target);
+  ASSERT_TRUE(second_target);
+  EXPECT_FALSE(first_target->personal);
+  EXPECT_EQ(first_target->mapping_key, "owner/work");
+  EXPECT_EQ(first_target->directory, dedicated_directory);
+  EXPECT_EQ(first_target->sync_id, kWorkSyncProfile);
+  EXPECT_EQ(second_target->mapping_key, first_target->mapping_key);
+  EXPECT_EQ(second_target->directory, first_target->directory);
+  EXPECT_EQ(second_target->sync_id, first_target->sync_id);
+  EXPECT_NE(second_target->pending, first_target->pending);
+
+  auto conflicting = mappings.Clone();
+  conflicting.Set("another-owner/work", dedicated_directory);
+  local_state->SetDict(prefs::kMagicanWorkspaceProfiles, conflicting.Clone());
+  EXPECT_FALSE(
+      welcome::ResolvePairedBookmarkTarget(*owner, first_offer, first_pipe));
+  EXPECT_EQ(local_state->GetDict(prefs::kMagicanWorkspaceProfiles), conflicting);
+  EXPECT_TRUE(first.join_posts().empty());
+  EXPECT_TRUE(second.join_posts().empty());
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
@@ -932,6 +1097,18 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   auto personal_pipe = MakeJoinAccess(primary, owner, 1);
   auto work_pipe = MakeJoinAccess(secondary, owner, 2);
 
+  auto roster = welcome::FetchJoinWorkspaces({personal_pipe, work_pipe});
+  ASSERT_TRUE(roster);
+  ASSERT_EQ(roster->size(), 2u);
+  EXPECT_EQ((*roster)[0].GetDict().FindBool("paired"), true);
+  EXPECT_EQ((*roster)[1].GetDict().FindBool("paired"), true);
+  const auto offers =
+      welcome::FetchPairedSyncOffers({personal_pipe, work_pipe}, std::nullopt);
+  ASSERT_TRUE(offers);
+  ASSERT_EQ(offers->size(), 2u);
+  EXPECT_EQ((*offers)[0].first.lease, personal_pipe.lease);
+  EXPECT_EQ((*offers)[1].first.lease, work_pipe.lease);
+
   base::ScopedClosureRunner restore_provider(base::BindOnce([] {
     sync::SetSyncPipeAccessProvider({});
     MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
@@ -1015,6 +1192,11 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   personal_route->Refresh();
   work_route->Refresh();
   RetireFixtureLease(work_pipe);
+  roster = welcome::FetchJoinWorkspaces({personal_pipe, work_pipe});
+  ASSERT_TRUE(roster);
+  ASSERT_EQ(roster->size(), 2u);
+  EXPECT_EQ((*roster)[0].GetDict().FindBool("paired"), true);
+  EXPECT_EQ((*roster)[1].GetDict().FindBool("paired"), false);
   EXPECT_FALSE(work_route->TakeRequest());
   check_route(*personal_route, personal_pipe, kPersonalSyncProfile);
   work_pipe = personal_pipe;
