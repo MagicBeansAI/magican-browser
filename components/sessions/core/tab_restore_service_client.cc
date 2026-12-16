@@ -8,6 +8,19 @@ namespace sessions {
 
 TabRestoreServiceClient::~TabRestoreServiceClient() = default;
 
+LiveTabContext* TabRestoreServiceClient::ResolveScopedTabRestoreContext(
+    LiveTabContext* candidate,
+    const tab_restore::Tab& tab,
+    const tab_restore::Tab* companion) {
+  return nullptr;
+}
+
+LiveTabContext* TabRestoreServiceClient::ResolveScopedTabBundleRestoreContext(
+    LiveTabContext* candidate,
+    const std::vector<const tab_restore::Tab*>& tabs) {
+  return nullptr;
+}
+
 void TabRestoreServiceClient::OnTabRestored(const GURL& url) {}
 
 }  // namespace sessions
