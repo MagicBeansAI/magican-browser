@@ -16,6 +16,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/json/json_reader.h"
+#include "base/uuid.h"
 #include "chrome/browser/magican/sync/magican_sync_prefs.h"
 #include "chrome/common/chrome_constants.h"
 #include "chrome/common/pref_names.h"
@@ -121,16 +122,23 @@ bool CreatePairedJoinJournal(const base::FilePath& profile,
   if (!locked)
     return false;
   const int dir = locked->directory.get();
-  base::ScopedFD file(HANDLE_EINTR(openat(dir, kJournal,
+  const std::string temporary = std::string(".MagicanPairedJoinStaging-") +
+                                base::Uuid::GenerateRandomV4().AsLowercaseString();
+  base::ScopedFD file(HANDLE_EINTR(openat(dir, temporary.c_str(),
       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)));
   if (!file.is_valid())
     return false;
-  // On any failure leave the marker in place, even if partial: a future
-  // handler must fail closed rather than mistake an uncertain write for none.
-  return fchmod(file.get(), 0600) == 0 &&
-         base::WriteFileDescriptor(file.get(), record) &&
-         HANDLE_EINTR(fsync(file.get())) == 0 &&
-         HANDLE_EINTR(fsync(dir)) == 0;
+  const bool ready = fchmod(file.get(), 0600) == 0 &&
+                     base::WriteFileDescriptor(file.get(), record) &&
+                     HANDLE_EINTR(fsync(file.get())) == 0;
+  // Link publication is atomic and cannot replace an existing journal.
+  // A crash before publication leaves only an unreferenced staging file; no
+  // caller may send until the published link and directory have been synced.
+  const bool published = ready &&
+      HANDLE_EINTR(linkat(dir, temporary.c_str(), dir, kJournal, 0)) == 0;
+  const bool durable = published && HANDLE_EINTR(fsync(dir)) == 0;
+  HANDLE_EINTR(unlinkat(dir, temporary.c_str(), 0));
+  return durable;
 }
 
 bool VerifyPairedJoinPrefs(const base::FilePath& profile,
