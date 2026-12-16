@@ -287,7 +287,12 @@ bool EdgeService::ApplyReachRefresh(const std::string& response) {
     return false;
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
-    update->Set(*scoped_key, record->Clone());
+    auto scoped = record->Clone();
+    scoped.Set("principal", profile_->principal);
+    scoped.Set("workspace", profile_->workspace);
+    scoped.Set("device_id", profile_->device_id);
+    scoped.Set("origin", configuration_->origin.spec());
+    update->Set(*scoped_key, std::move(scoped));
     update->Set(configuration_->origin.spec(), std::move(*record));
   }
   iroh_target_ = std::move(*target);
@@ -400,7 +405,12 @@ void EdgeService::OnIrohBinding(uint64_t revision,
   }
   {
     ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
-    update->Set(*scoped_key, record->Clone());
+    auto scoped = record->Clone();
+    scoped.Set("principal", profile_->principal);
+    scoped.Set("workspace", profile_->workspace);
+    scoped.Set("device_id", profile_->device_id);
+    scoped.Set("origin", configuration_->origin.spec());
+    update->Set(*scoped_key, std::move(scoped));
     update->Set(configuration_->origin.spec(), std::move(*record));
   }
   credential_operation_pending_ = false;
