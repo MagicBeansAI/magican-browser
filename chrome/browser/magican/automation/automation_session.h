@@ -242,6 +242,27 @@ class AutomationHost {
     kTargetChanged,
     kUnavailable,
   };
+  // A payment preparation is an untrusted page-read. A successful prepare
+  // returns only bounded terms and opaque revisions; commit consumes the
+  // exact prepared target once.
+  using PagePaymentReply = base::OnceCallback<void(
+      base::expected<base::DictValue, NativeInputError>)>;
+  using PagePaymentCommitReply =
+      base::OnceCallback<void(base::expected<std::string, NativeInputError>)>;
+  virtual void PreparePagePayment(const std::string& lane,
+                                  const std::string& execution_id,
+                                  const std::string& payment_ref,
+                                  const std::string& selector,
+                                  PagePaymentReply reply);
+  virtual void CommitPagePayment(const std::string& lane,
+                                 const std::string& execution_id,
+                                 const std::string& payment_ref,
+                                 const std::string& document_revision,
+                                 const std::string& action_revision,
+                                 int64_t permit_expires_at_ms,
+                                 PagePaymentCommitReply reply);
+  virtual void RetirePagePayment(const std::string& payment_ref);
+  virtual bool IsPagePaymentBlocked(TabKey tab) const;
   enum class NativeInputCompletion {
     kDispatched,
     kDispatchedDocumentChanged,
@@ -666,6 +687,8 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   void SendNativeInputError(int id, AutomationHost::NativeInputError error);
   void SendNativeInputResult(int id, AutomationHost::NativeInputResult result);
   void ReadSnapshotStructure(int id, const std::string* target_id);
+  void PreparePagePayment(int id, const base::DictValue& params);
+  void CommitPagePayment(int id, const base::DictValue& params);
   void OnSnapshotTimeout(int id, uint64_t generation);
   void OnSnapshotStructure(int id,
                            TabKey tab,
@@ -823,6 +846,15 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
     AutomationHost::NativeControl run;
   };
   std::optional<PreparedControl> prepared_control_;
+  struct PreparedPagePayment {
+    std::string lane;
+    std::string execution_id;
+    std::string ref;
+    std::string document_revision;
+    std::string action_revision;
+    base::TimeTicks expiry;
+  };
+  std::optional<PreparedPagePayment> prepared_page_payment_;
   base::OneShotTimer native_control_timeout_;
   uint64_t native_control_generation_ = 0;
   bool hello_done_ = false;

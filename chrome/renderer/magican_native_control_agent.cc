@@ -195,6 +195,142 @@ std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
   return name.Utf8();
 }
 
+bool IsRenderedPaymentTerm(const blink::WebElement& element) {
+  if (element.IsNull() || !element.IsConnected() ||
+      element.InteractionDisallowedReason(/*check_aria=*/true) ||
+      element.IsContentEditable()) {
+    return false;
+  }
+  int depth = 0;
+  for (blink::WebNode node = element; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    if (++depth > 128) {
+      return false;
+    }
+    const auto ancestor = node.DynamicTo<blink::WebElement>();
+    if (!ancestor.IsNull() &&
+        (ancestor.HasAttribute("hidden") || ancestor.HasAttribute("inert") ||
+         ancestor.HasAttribute("data-private") ||
+         ancestor.HasAttribute("data-sensitive") ||
+         ancestor.HasAttribute("data-secret") ||
+         base::EqualsCaseInsensitiveASCII(
+             ancestor.GetAttribute("aria-hidden").Utf8(), "true") ||
+         ancestor.GetComputedValue("visibility") != "visible" ||
+         ancestor.GetComputedValue("overflow") != "visible" ||
+         ancestor.GetComputedValue("clip") != "auto" ||
+         ancestor.GetComputedValue("clip-path") != "none" ||
+         ancestor.GetComputedValue("mask-image") != "none" ||
+         ancestor.GetComputedValue("filter") != "none" ||
+         ancestor.GetComputedValue("content-visibility") != "visible" ||
+         ancestor.GetComputedValue("text-overflow") != "clip" ||
+         ancestor.GetComputedValue("-webkit-line-clamp") != "none")) {
+      return false;
+    }
+  }
+  return element.HasFullyVisiblePlainText();
+}
+
+blink::WebElement FindPaymentOrderContext(const blink::WebElement& element) {
+  // Support only an explicit visible Schema.org Order. Its orderNumber is a
+  // stable payable identity; generic product IDs can be reused for purchases.
+  int depth = 0;
+  for (blink::WebNode node = element; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    if (++depth > 128) {
+      return {};
+    }
+    const auto ancestor = node.DynamicTo<blink::WebElement>();
+    if (ancestor.IsNull()) {
+      continue;
+    }
+    const std::string type = ancestor.GetAttribute("itemtype").Utf8();
+    if (type == "https://schema.org/Order" ||
+        type == "http://schema.org/Order") {
+      return ancestor;
+    }
+  }
+  return {};
+}
+
+std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
+    const blink::WebElement& target) {
+  const auto context = FindPaymentOrderContext(target);
+  if (context.IsNull()) {
+    return std::nullopt;
+  }
+  const auto prices = context.QuerySelectorAll("[itemprop='price']");
+  const auto currencies =
+      context.QuerySelectorAll("[itemprop='priceCurrency']");
+  const auto payees = context.QuerySelectorAll("[itemprop='seller']");
+  const auto payable_ids = context.QuerySelectorAll("[itemprop='orderNumber']");
+  const auto belongs_to_order = [&context](const blink::WebElement& element) {
+    const auto order = FindPaymentOrderContext(element);
+    return !order.IsNull() &&
+           order.GetDomNodeId() == context.GetDomNodeId();
+  };
+  if (prices.size() != 1 || currencies.size() != 1 || payees.size() != 1 ||
+      payable_ids.size() != 1 || !IsRenderedPaymentTerm(prices[0]) ||
+      !IsRenderedPaymentTerm(currencies[0]) ||
+      !IsRenderedPaymentTerm(payees[0]) ||
+      !IsRenderedPaymentTerm(payable_ids[0]) ||
+      !belongs_to_order(prices[0]) || !belongs_to_order(currencies[0]) ||
+      !belongs_to_order(payees[0]) || !belongs_to_order(payable_ids[0])) {
+    return std::nullopt;
+  }
+
+  const std::string price =
+      base::TrimWhitespaceASCII(prices[0].TextContent().Utf8(), base::TRIM_ALL);
+  const std::string currency = base::ToUpperASCII(base::TrimWhitespaceASCII(
+      currencies[0].TextContent().Utf8(), base::TRIM_ALL));
+  const std::string payee =
+      base::TrimWhitespaceASCII(payees[0].TextContent().Utf8(), base::TRIM_ALL);
+  const std::string payable_id = base::TrimWhitespaceASCII(
+      payable_ids[0].TextContent().Utf8(), base::TRIM_ALL);
+  if (price.empty() || price.size() > 32 || payee.empty() ||
+      payee.size() > 160 || currency.size() != 3 || payable_id.empty() ||
+      payable_id.size() > 256 || !base::IsStringASCII(payable_id) ||
+      payable_id.find_first_of("\r\n\t") != std::string::npos) {
+    return std::nullopt;
+  }
+
+  std::string whole;
+  std::string fraction;
+  if (!RE2::FullMatch(price, R"(([0-9]{1,12})(?:\.([0-9]{1,4}))?)", &whole,
+                      &fraction)) {
+    return std::nullopt;
+  }
+  int scale = 0;
+  if (currency == "JPY" || currency == "KRW") {
+    scale = 0;
+  } else if (currency == "KWD" || currency == "BHD") {
+    scale = 3;
+  } else if (currency == "USD" || currency == "EUR" || currency == "GBP" ||
+             currency == "CAD" || currency == "AUD" || currency == "NZD" ||
+             currency == "CHF" || currency == "CNY" || currency == "INR" ||
+             currency == "SGD" || currency == "HKD") {
+    scale = 2;
+  } else {
+    return std::nullopt;
+  }
+  if (fraction.size() > static_cast<size_t>(scale)) {
+    return std::nullopt;
+  }
+  fraction.append(static_cast<size_t>(scale) - fraction.size(), '0');
+  std::string amount_minor = whole + fraction;
+  const size_t first_nonzero = amount_minor.find_first_not_of('0');
+  amount_minor = first_nonzero == std::string::npos
+                     ? "0"
+                     : amount_minor.substr(first_nonzero);
+  if (amount_minor == "0" || payee.find('\n') != std::string::npos ||
+      payee.find('\r') != std::string::npos ||
+      currency.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") !=
+          std::string::npos) {
+    return std::nullopt;
+  }
+  return mojom::NativePagePaymentTerms::New(payee, currency, amount_minor,
+                                            scale, std::string(), payable_id);
+}
+
 // Re-read in Blink after layout and scrolling. A document and node can
 // survive a relabel, focus transfer or edit while the IPC is in flight.
 bool MatchesObservation(const blink::WebElement& element,
@@ -562,6 +698,82 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     }
     std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt,
                             std::nullopt);
+  }
+
+  void PreparePagePayment(const std::string& selector,
+                          PreparePagePaymentCallback callback) override {
+    auto* frame = render_frame()->GetWebFrame();
+    auto document = frame ? frame->GetDocument() : blink::WebDocument();
+    if (document.IsNull()) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    const auto matches =
+        document.QuerySelectorAll(blink::WebString::FromUtf8(selector));
+    if (matches.size() != 1 ||
+        !IsAllowedControl(*frame, matches[0], NativeControlAction::kActivate)) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    auto terms = ReadRenderedPaymentTerms(matches[0]);
+    const auto action_name = TapeButtonName(matches[0]);
+    if (!terms || !action_name || !document.Equals(frame->GetDocument())) {
+      std::move(callback).Run(nullptr, nullptr);
+      return;
+    }
+    (*terms)->action_name = *action_name;
+    std::move(callback).Run(
+        NativeControlTarget::New(document.Token(), matches[0].GetDomNodeId(),
+                                 /*observed=*/nullptr),
+        std::move(*terms));
+  }
+
+  void CommitPagePayment(mojom::NativeControlTargetPtr target,
+                         mojom::NativePagePaymentTermsPtr expected_terms,
+                         base::TimeTicks deadline,
+                         CommitPagePaymentCallback callback) override {
+    auto* frame = render_frame()->GetWebFrame();
+    auto document = frame ? frame->GetDocument() : blink::WebDocument();
+    if (!target || target->observed || target->node_id <= 0 ||
+        !expected_terms || document.IsNull() ||
+        document.Token() != target->document ||
+        base::TimeTicks::Now() >= deadline) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    auto element = blink::WebNode::FromDomNodeId(target->node_id)
+                       .DynamicTo<blink::WebElement>();
+    if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate)) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    auto current_terms = ReadRenderedPaymentTerms(element);
+    if (!current_terms ||
+        !IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
+        !document.Equals(frame->GetDocument())) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    const auto action_name = TapeButtonName(element);
+    if (!action_name || (*current_terms)->payee != expected_terms->payee ||
+        (*current_terms)->currency != expected_terms->currency ||
+        (*current_terms)->amount_minor != expected_terms->amount_minor ||
+        (*current_terms)->scale != expected_terms->scale ||
+        (*current_terms)->payable_id != expected_terms->payable_id ||
+        *action_name != expected_terms->action_name || !element.IsConnected() ||
+        !element.GetDocument().Equals(frame->GetDocument()) ||
+        !document.Equals(frame->GetDocument()) ||
+        base::TimeTicks::Now() >= deadline) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    if (!element.SimulateAccessibilityClick()) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
+    // The click may have reached the site, but only the page can report its
+    // settlement. The browser deliberately returns no paid/declined claim.
+    std::move(callback).Run(NativeControlDispatch::kDispatched);
   }
 
   struct PointerRelease {

@@ -28,6 +28,7 @@
 #include "chrome/browser/magican/automation/rendering_probe.h"
 #include "chrome/browser/magican/automation/tabless_policy.h"
 #include "chrome/browser/magican/menus/menus_bridge.h"
+#include "chrome/common/magican/native_control.mojom.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_tab_strip_tracker.h"
@@ -181,6 +182,20 @@ class BrowserAutomationHost : public AutomationHost,
                             const std::string& selector,
                             NativeControlAction action,
                             PrepareNativeControlReply reply) override;
+  void PreparePagePayment(const std::string& lane,
+                          const std::string& execution_id,
+                          const std::string& payment_ref,
+                          const std::string& selector,
+                          PagePaymentReply reply) override;
+  void CommitPagePayment(const std::string& lane,
+                         const std::string& execution_id,
+                         const std::string& payment_ref,
+                         const std::string& document_revision,
+                         const std::string& action_revision,
+                         int64_t permit_expires_at_ms,
+                         PagePaymentCommitReply reply) override;
+  void RetirePagePayment(const std::string& payment_ref) override;
+  bool IsPagePaymentBlocked(TabKey tab) const override;
   std::string BrowserProduct() override;
   std::vector<TabTarget> ListTabs() override;
   std::vector<TabTarget> ListUnattachableOwned(
@@ -357,6 +372,30 @@ class BrowserAutomationHost : public AutomationHost,
   class TabWatcher;
   class PendingPopupWatcher;
   class PopupLineage;
+
+  struct PreparedPagePayment {
+    std::string lane;
+    std::string execution_id;
+    TabKey tab = 0;
+    content::WeakDocumentPtr document;
+    int64_t navigation_id = 0;
+    std::string origin;
+    std::string payment_ref;
+    std::string document_revision;
+    std::string action_revision;
+    std::string payment_key;
+    base::TimeTicks expiry;
+    mojom::NativeControlTargetPtr target;
+    mojom::NativePagePaymentTermsPtr terms;
+  };
+
+  struct PagePaymentBlock {
+    std::string payment_ref;
+    base::TimeTicks expiry;
+  };
+
+  void ClearPagePaymentBlockIfOwned(TabKey tab,
+                                    std::string_view payment_ref);
 
   bool ShouldTrackBrowser(BrowserWindowInterface* browser) override;
   void OnTabStripModelChanged(
@@ -557,6 +596,8 @@ class BrowserAutomationHost : public AutomationHost,
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   std::unique_ptr<wheel::WheelController> wheel_controller_;
   std::map<TabKey, std::unique_ptr<TabWatcher>> watchers_;
+  std::map<std::string, PreparedPagePayment> prepared_page_payments_;
+  std::map<TabKey, PagePaymentBlock> page_payment_blocked_tabs_;
   // Popups from owned tabs not yet in a tab strip; each knows its opener.
   std::vector<std::unique_ptr<PendingPopupWatcher>> pending_popups_;
   std::optional<BrowserTabStripTracker> popup_tab_tracker_;
