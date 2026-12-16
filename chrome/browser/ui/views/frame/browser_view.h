@@ -1441,6 +1441,8 @@ class BrowserView : public BrowserWindow,
   // names Lite, Work, or Power.
   enum class LeftLoomRailPolicy { kPending, kLite, kWork, kPower };
   LeftLoomRailPolicy left_loom_rail_policy_ = LeftLoomRailPolicy::kPending;
+  // A manual expansion lasts for this visit to Lite, including rail reloads.
+  bool lite_loom_expanded_ = false;
   // This view owns the horizontal strip layer only when it created it.
   bool magican_tab_strip_arrival_layer_ = false;
 #if BUILDFLAG(IS_MAC)

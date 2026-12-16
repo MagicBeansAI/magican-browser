@@ -85,6 +85,17 @@ base::apple::ScopedCFTypeRef<CGMutablePathRef> RevealMaskPath(
   return path;
 }
 
+// Studio uses a cross-fade for OS Reduce Motion. An explicit Still
+// preference skips even the snapshot and never delays navigation.
+motion::Level StudioMotion(const PrefService* prefs) {
+  const auto* pref = prefs->FindPreference(theme::kThemeMotionPref);
+  const auto level = motion::MotionLevelFor(prefs);
+  if (level == motion::Level::kStill && pref && !pref->IsDefaultValue()) {
+    return level;
+  }
+  return gfx::Animation::PrefersReducedMotion() ? motion::Level::kCalm : level;
+}
+
 class VibeDevNavigationTransition
     : public content::WebContentsObserver,
       public content::WebContentsUserData<VibeDevNavigationTransition> {
@@ -96,13 +107,6 @@ class VibeDevNavigationTransition
              std::optional<gfx::Point> mode_pill,
              std::optional<int> return_entry = std::nullopt) {
     Reset();
-    reduced_motion_ = gfx::Animation::PrefersReducedMotion();
-    if (!reduced_motion_ && !mode_pill) {
-      return;
-    }
-    mode_pill_ = mode_pill;
-    return_entry_ = return_entry;
-
     auto* tab = tabs::TabInterface::MaybeGetFromContents(web_contents());
     auto* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
     auto* source = web_contents()->GetPrimaryMainFrame();
@@ -110,6 +114,14 @@ class VibeDevNavigationTransition
     if (!window || !source || !view || !view->IsSurfaceAvailableForCopy()) {
       return;
     }
+    const auto level = StudioMotion(window->GetProfile()->GetPrefs());
+    if (level == motion::Level::kStill ||
+        (level == motion::Level::kFull && !mode_pill)) {
+      return;
+    }
+    reduced_motion_ = level == motion::Level::kCalm;
+    mode_pill_ = mode_pill;
+    return_entry_ = return_entry;
     window_ = window->GetWeakPtr();
     session_ = base::WrapRefCounted(&session);
     if (!HasCurrentOwner()) {
@@ -186,13 +198,15 @@ class VibeDevNavigationTransition
     if (!window_ || !tab || !tab->IsActivated() ||
         tab->GetBrowserWindowInterface() != window_.get() ||
         !window_->IsActive() ||
-        reduced_motion_ != gfx::Animation::PrefersReducedMotion() ||
         web_contents()->GetVisibility() != content::Visibility::VISIBLE ||
         WorkspaceSessionForWindow(*window_) != session_) {
       return false;
     }
     auto* profile = window_->GetProfile();
+    const auto expected =
+        reduced_motion_ ? motion::Level::kCalm : motion::Level::kFull;
     return profile->IsRegularProfile() &&
+           StudioMotion(profile->GetPrefs()) == expected &&
            !profile->GetPrefs()->GetBoolean(prefs::kDisableScreenshots);
   }
 
