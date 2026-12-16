@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/atomic_flag.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/memory/ref_counted.h"
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"

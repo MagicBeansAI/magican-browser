@@ -12,6 +12,7 @@
 #include "base/strings/strcat.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
@@ -432,13 +433,13 @@ bool EdgeService::HasLivePairedIrohRoute() const {
 }
 
 std::optional<EdgeSyncPipeAccess> EdgeService::GetSyncPipeAccess() const {
-  if (!HasLivePairedIrohRoute()) {
+  if (!browser_profile_ || !HasLivePairedIrohRoute()) {
     return std::nullopt;
   }
   EdgeSyncPipeAccess access;
   access.lease = configuration_->pipe_lease;
   access.engine_origin = configuration_->origin;
-  access.owner_profile_path = profile_->GetPath();
+  access.owner_profile_path = browser_profile_->GetPath();
   access.workspace = profile_->workspace;
   access.device_id = profile_->device_id;
   access.bearer = profile_->bearer;

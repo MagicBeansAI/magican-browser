@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#include "base/atomic_flag.h"
+#include "base/synchronization/atomic_flag.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -2512,16 +2512,30 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* owner = contents
                       ? Profile::FromBrowserContext(contents->GetBrowserContext())
                       : nullptr;
-    const auto& current_entry = enrolled[next];
-    const auto current_scoped = ResolvePairedBookmarkTarget(
-        *owner, current_entry.second, current_entry.first);
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                               contents) ||
         !owner || !target || !IsRegularProfile(target) ||
+        next >= enrolled.size() || !paired_offer_access_ ||
         target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
-        (multi_pipe_retirement_ && multi_pipe_retirement_->data.IsSet()) ||
-        !current_scoped || current_scoped->mapping_key != scoped.mapping_key ||
+        (multi_pipe_retirement_ && multi_pipe_retirement_->data.IsSet())) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    const auto& current_entry = enrolled[next];
+    const auto live_pipes = edge::GetLiveSyncPipeAccesses();
+    const bool live_secondary =
+        current_entry.first.workspace != paired_offer_access_->workspace &&
+        current_entry.first.owner_profile_path == owner->GetPath() &&
+        std::ranges::any_of(live_pipes, [&](const auto& live) {
+          return live.owner_profile_path == owner->GetPath() &&
+                 SamePairedAccess(current_entry.first, live);
+        });
+    const auto current_scoped = live_secondary
+        ? ResolvePairedBookmarkTarget(*owner, current_entry.second,
+                                     current_entry.first)
+        : std::nullopt;
+    if (!current_scoped || current_scoped->mapping_key != scoped.mapping_key ||
         current_scoped->sync_id != scoped.sync_id ||
         current_scoped->pending != scoped.pending) {
       paired_offer_pending_ = false;
