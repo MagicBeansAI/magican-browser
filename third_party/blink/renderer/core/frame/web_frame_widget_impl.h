@@ -321,7 +321,8 @@ class CORE_EXPORT WebFrameWidgetImpl
                   const Vector<ui::ImeTextSpan>& ime_text_spans,
                   const gfx::Range& replacement_range,
                   int relative_cursor_pos,
-                  DOMNodeIdType target_dom_node_id) override;
+                  DOMNodeIdType target_dom_node_id,
+                  const base::UnguessableToken& tape_witness = {}) override;
   void PasteIntoNode(const String& text,
                      DOMNodeIdType target_dom_node_id) override;
   void FinishComposingText(bool keep_selection) override;

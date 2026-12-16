@@ -47,6 +47,7 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_scroll_result.h"
 #include "third_party/blink/renderer/core/animation/scroll_timeline.h"
 #include "third_party/blink/renderer/core/css/properties/longhands.h"
+#include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/scroll_marker_group_pseudo_element.h"
 #include "third_party/blink/renderer/core/editing/frame_selection.h"
 #include "third_party/blink/renderer/core/editing/markers/document_marker_controller.h"
@@ -335,6 +336,8 @@ bool ScrollableArea::SetScrollOffsetInternal(
     return false;
   }
 
+
+
   TRACE_EVENT("blink", "ScrollableArea::SetScrollOffset", "offset",
               offset.ToString());
   TRACE_EVENT_INSTANT(TRACE_DISABLED_BY_DEFAULT("blink.debug"),
@@ -404,6 +407,34 @@ bool ScrollableArea::SetScrollOffsetInternal(
 
     default:
       NOTREACHED();
+  }
+
+  if ((scroll_type == mojom::blink::ScrollType::kUser ||
+       (scroll_type == mojom::blink::ScrollType::kCompositor &&
+        source_type == cc::ScrollSourceType::kRelativeScroll)) &&
+      clamped_offset != previous_offset) {
+    if (auto token =
+            TakePendingTapeWheelWitness(clamped_offset - previous_offset)) {
+      if (Node* node = GetLayoutBox() ? EventTargetNode() : nullptr) {
+        Document& doc = node->GetDocument();
+        if (LocalFrame* frame = doc.GetFrame()) {
+          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame)) {
+            const bool is_document = node->IsDocumentNode();
+            Element* target = DynamicTo<Element>(node);
+            if (!target && is_document) {
+              target = doc.documentElement();
+            }
+            if (target && target->isConnected()) {
+              web_frame->NotifyInputWitness(
+                  *token, *target,
+                  is_document
+                      ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
+                      : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
+            }
+          }
+        }
+      }
+    }
   }
 
   UpdateScrollMarkers();

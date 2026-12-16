@@ -244,6 +244,20 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
                                    const WebElement&)>;
   // Runs synchronously before a tagged release is dispatched to its target.
   virtual void SetPointerReleaseObserver(PointerReleaseObserver observer) = 0;
+  enum class TapeInputWitnessType {
+    kKey,
+    kTouch,
+    kInsertText,
+    kWheelRegion,
+    kWheelDocument,
+  };
+  // Runs synchronously before a tagged wheel, key, touch-end or text commit
+  // is dispatched.
+  using InputWitnessObserver = base::RepeatingCallback<void(
+      const base::UnguessableToken&,
+      const WebElement&,
+      TapeInputWitnessType type)>;
+  virtual void SetInputWitnessObserver(InputWitnessObserver observer) = 0;
   virtual InitiatorStateToken GetInitiatorStateToken() const = 0;
 
   // The name of this frame. If no name is given, empty string is returned.

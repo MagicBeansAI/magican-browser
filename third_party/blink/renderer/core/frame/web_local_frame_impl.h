@@ -138,6 +138,10 @@ class CORE_EXPORT WebLocalFrameImpl final
   void SetPointerReleaseObserver(PointerReleaseObserver observer) override;
   void NotifyPointerRelease(const base::UnguessableToken& token,
                             Element& target);
+  void SetInputWitnessObserver(InputWitnessObserver observer) override;
+  void NotifyInputWitness(const base::UnguessableToken& token,
+                          Element& target,
+                          TapeInputWitnessType type);
   InitiatorStateToken GetInitiatorStateToken() const override;
   WebString AssignedName() const override;
   ui::AXTreeID GetAXTreeID() const override;
@@ -625,6 +629,7 @@ class CORE_EXPORT WebLocalFrameImpl final
 
  private:
   PointerReleaseObserver pointer_release_observer_;
+  InputWitnessObserver input_witness_observer_;
 
   friend LocalFrameClientImpl;
 

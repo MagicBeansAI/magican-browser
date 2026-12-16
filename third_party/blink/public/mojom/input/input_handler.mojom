@@ -194,6 +194,7 @@ struct Event {
   PointerData? pointer_data;
   GestureData? gesture_data;
   TouchData? touch_data;
+  mojo_base.mojom.UnguessableToken? tape_witness;
 };
 
 // Represents the current state of overscroll.
@@ -534,7 +535,8 @@ interface WidgetInputHandler {
                 array<ui.mojom.ImeTextSpan> ime_text_spans,
                 gfx.mojom.Range range,
                 int32 relative_cursor_position,
-                blink.mojom.DOMNodeId target_dom_node_id) => ();
+                blink.mojom.DOMNodeId target_dom_node_id,
+                mojo_base.mojom.UnguessableToken? tape_witness) => ();
 
   // This message inserts the ongoing composition.
   ImeFinishComposingText(bool keep_selection);

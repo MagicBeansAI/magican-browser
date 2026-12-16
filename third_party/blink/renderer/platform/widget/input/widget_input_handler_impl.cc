@@ -148,9 +148,10 @@ static void ImeCommitTextOnMainThread(
     const gfx::Range& range,
     int32_t relative_cursor_position,
     DOMNodeIdType target_dom_node_id,
+    const base::UnguessableToken& tape_witness,
     WidgetInputHandlerImpl::ImeCommitTextCallback callback) {
   widget->ImeCommitText(text, ime_text_spans, range, relative_cursor_position,
-                        target_dom_node_id);
+                        target_dom_node_id, tape_witness);
   callback_task_runner->PostTask(FROM_HERE, std::move(callback));
 }
 
@@ -160,6 +161,7 @@ void WidgetInputHandlerImpl::ImeCommitText(
     const gfx::Range& range,
     int32_t relative_cursor_position,
     mojom::blink::DOMNodeIdPtr target_dom_node_id,
+    std::optional<base::UnguessableToken> tape_witness,
     ImeCommitTextCallback callback) {
   // TODO(470910193): Avoid use of GetCurrentDefault() in Blink.
   RunOnMainThread(base::BindOnce(
@@ -168,7 +170,7 @@ void WidgetInputHandlerImpl::ImeCommitText(
       range, relative_cursor_position,
       target_dom_node_id ? DOMNodeIdType(target_dom_node_id->value)
                          : DOMNodeIdType(),
-      std::move(callback)));
+      tape_witness.value_or(base::UnguessableToken()), std::move(callback)));
 }
 
 void WidgetInputHandlerImpl::PasteIntoNode(

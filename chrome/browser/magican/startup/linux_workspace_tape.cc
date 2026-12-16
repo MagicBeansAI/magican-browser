@@ -175,10 +175,20 @@ base::ListValue LinuxWorkspaceTape::ProjectObservations(
                       .Set("tape_human_handoff",
                            row->FindBool("tape_human_handoff").value_or(false));
     CopyDisplayString(*row, output, "driver", 16);
+    const auto* driver = output.FindString("driver");
+    if (redacted && driver && *driver == "you" &&
+        row->FindBool("tape_human_handoff").value_or(false) &&
+        row->FindBool("tape_teach_click").value_or(false)) {
+      output.Set("tape_teach_click", true);
+    }
     if (!redacted) {
       CopyDisplayString(*row, output, "step_id", 256);
       CopyDisplayString(*row, output, "next_time_tier", 32);
       CopyDisplayString(*row, output, "tape_work_action", 32);
+      const auto* replay_step = row->FindString("tape_replay_step");
+      if (IsOneOf(replay_step, {"api", "browser"})) {
+        output.Set("tape_replay_step", *replay_step);
+      }
       if (const auto* hint = row->FindDict("tape_control")) {
         base::DictValue control;
         CopyDisplayString(*hint, control, "role", 32);

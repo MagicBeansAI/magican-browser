@@ -390,6 +390,16 @@ bool StructTraits<blink::mojom::EventDataView,
   }
 
   ui::EventLatencyMetadata event_latency_metadata;
+  if (type == blink::WebInputEvent::Type::kMouseWheel ||
+      type == blink::WebInputEvent::Type::kKeyDown ||
+      type == blink::WebInputEvent::Type::kRawKeyDown ||
+      type == blink::WebInputEvent::Type::kTouchEnd) {
+    std::optional<base::UnguessableToken> witness;
+    if (!event.ReadTapeWitness(&witness)) {
+      return false;
+    }
+    input_event->tape_witness = std::move(witness).value_or(base::UnguessableToken());
+  }
   if (!event.ReadEventLatencyMetadata(&event_latency_metadata)) {
     return false;
   }

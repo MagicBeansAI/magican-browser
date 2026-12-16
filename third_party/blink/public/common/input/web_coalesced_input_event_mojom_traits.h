@@ -49,6 +49,12 @@ struct BLINK_COMMON_EXPORT
       const std::unique_ptr<blink::WebCoalescedInputEvent>& event);
   static blink::mojom::TouchDataPtr touch_data(
       const std::unique_ptr<blink::WebCoalescedInputEvent>& event);
+  static std::optional<base::UnguessableToken> tape_witness(
+      const std::unique_ptr<blink::WebCoalescedInputEvent>& event) {
+    const auto& witness = event->Event().tape_witness;
+    return witness.is_empty() ? std::nullopt
+                              : std::make_optional(witness);
+  }
 
   static bool Read(blink::mojom::EventDataView r,
                    std::unique_ptr<blink::WebCoalescedInputEvent>* out);

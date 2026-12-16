@@ -108,6 +108,7 @@ std::atomic<int> g_root_session_count{0};
 struct PointerReleaseDispatch {
   const DevToolsSession* session;
   base::UnguessableToken token;
+  base::UnguessableToken tape_witness;
 };
 thread_local PointerReleaseDispatch* g_pointer_release_dispatch = nullptr;
 
@@ -462,12 +463,23 @@ void DevToolsSession::HandleCommandInternal(crdtp::Dispatchable dispatchable,
       perfetto::Flow::ProcessScoped(dispatchable.CallId()), "method",
       std::string(dispatchable.Method().begin(), dispatchable.Method().end()),
       "call_id", dispatchable.CallId());
-  PointerReleaseDispatch pointer_release{this, {}};
-  if (!root_session_ && dispatchable.HasCallId() &&
-      crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchMouseEvent"),
-                        dispatchable.Method())) {
-    pointer_release.token =
-        client_->TakePointerReleaseWitnessToken(dispatchable.CallId());
+  PointerReleaseDispatch pointer_release{this, {}, {}};
+  if (!root_session_ && dispatchable.HasCallId()) {
+    if (crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchMouseEvent"),
+                          dispatchable.Method())) {
+      pointer_release.token =
+          client_->TakePointerReleaseWitnessToken(dispatchable.CallId());
+      pointer_release.tape_witness =
+          client_->TakeTapeInputWitnessToken(dispatchable.CallId());
+    } else if (crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchKeyEvent"),
+                                 dispatchable.Method()) ||
+               crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchTouchEvent"),
+                                 dispatchable.Method()) ||
+               crdtp::SpanEquals(crdtp::SpanFrom("Input.insertText"),
+                                 dispatchable.Method())) {
+      pointer_release.tape_witness =
+          client_->TakeTapeInputWitnessToken(dispatchable.CallId());
+    }
   }
   base::AutoReset dispatch_scope(&g_pointer_release_dispatch, &pointer_release);
   dispatcher_->Dispatch(dispatchable);
@@ -479,6 +491,14 @@ base::UnguessableToken DevToolsSession::TakePointerReleaseWitnessToken() {
     return {};
   }
   return std::exchange(g_pointer_release_dispatch->token, {});
+}
+
+base::UnguessableToken DevToolsSession::TakeTapeInputWitnessToken() {
+  if (!g_pointer_release_dispatch ||
+      g_pointer_release_dispatch->session != this) {
+    return {};
+  }
+  return std::exchange(g_pointer_release_dispatch->tape_witness, {});
 }
 
 void DevToolsSession::FallThrough(int call_id,

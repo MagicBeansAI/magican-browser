@@ -140,6 +140,18 @@ class BrowserAutomationHost : public AutomationHost,
   LaneRegistry& registry() override;
   base::UnguessableToken PrepareTapePointerRelease(
       const LaneCommand& command) override;
+  base::UnguessableToken PrepareTapeInputWitness(
+      const LaneCommand& command) override;
+  void PrepareTapeDocumentWitness(const LaneCommand& command) override;
+  void ConfirmTapeDocumentWitness(const LaneCommand& command) override;
+  void NoteTapeNativeScroll(const LaneCommand& command);
+  void PrepareTapeNavigation(const LaneCommand& command,
+                             const GURL& expected_url) override;
+  void ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) override;
+  void CancelTapeNavigation(const LaneCommand& command) override;
   // The strip calls TakeWheelOnUserInput and RequestResume. It does not
   // release a hold.
   wheel::WheelController* wheel_controller() {
@@ -508,6 +520,14 @@ class BrowserAutomationHost : public AutomationHost,
   // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
   // site to the lane.
   void OnNavigationCommitted(TabKey tab, const GURL& url);
+  void OnPrimaryNavigationStarted(TabKey tab,
+                                  int64_t navigation_id,
+                                  const base::UnguessableToken& loader_id);
+  void OnPrimaryNavigationCommitted(
+      TabKey tab,
+      int64_t navigation_id,
+      bool succeeded,
+      const base::UnguessableToken& loader_id);
   // Adds the sites every frame of `contents`' primary page shows now, for a
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).

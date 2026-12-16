@@ -41,7 +41,7 @@ class RenderWidgetTest : public RenderViewTest {
     render_widget_host_->GetWidgetInputHandler()->ImeCommitText(
         base::UTF8ToUTF16(text), std::vector<ui::ImeTextSpan>(),
         gfx::Range::InvalidRange(), 0,
-        /*target_dom_node_id=*/blink::DOMNodeIdType(), base::DoNothing());
+        /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt, base::DoNothing());
     base::RunLoop().RunUntilIdle();
   }
 

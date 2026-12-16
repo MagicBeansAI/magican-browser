@@ -164,6 +164,7 @@ bool WebInputMethodControllerImpl::CommitText(
         GetFrame(), mojom::blink::UserActivationNotificationType::kInteraction);
   }
 
+  GetInputMethodController().ClearLastCommitRecipient();
   if (IsEditContextActive()) {
     return GetInputMethodController().GetActiveEditContext()->CommitText(
         text, ime_text_spans, replacement_range, relative_caret_position);
@@ -188,6 +189,12 @@ bool WebInputMethodControllerImpl::CommitText(
   return GetInputMethodController().CommitText(
       text, ImeTextSpanVectorBuilder::Build(ime_text_spans),
       relative_caret_position);
+}
+
+WebElement WebInputMethodControllerImpl::LastUnambiguousCommitRecipient()
+    const {
+  return WebElement(
+      GetInputMethodController().LastUnambiguousCommitRecipient());
 }
 
 WebTextInputInfo WebInputMethodControllerImpl::TextInputInfo() {
