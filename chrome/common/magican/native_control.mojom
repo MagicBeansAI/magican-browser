@@ -20,6 +20,12 @@ enum NativeControlDispatch {
   kUnconfirmed,
 };
 
+enum NativePagePaymentOutcome {
+  kUnknown,
+  kPageReportedPaid,
+  kPageReportedDeclined,
+};
+
 // Supplied only by the browser's AX-bound adapter. Never accepted from
 // browser.sock. Field values stay out of the IPC payload.
 struct ObservedControl {
@@ -70,10 +76,15 @@ interface NativeControlAgent {
 
   PreparePagePayment(string selector)
       => (NativeControlTarget? target, NativePagePaymentTerms? terms);
-  // Re-reads exact terms and the pinned control synchronously before the
-  // accessibility click. Rejection means no input event was sent.
+  // Re-reads exact terms and the pinned control before the accessibility
+  // click. Rejection means no input event was sent. A dispatched input may
+  // return a short-lived, single-use token for reading only this order.
   CommitPagePayment(NativeControlTarget target,
                     NativePagePaymentTerms expected_terms,
                     mojo_base.mojom.TimeTicks deadline)
-      => (NativeControlDispatch outcome);
+      => (NativeControlDispatch outcome,
+          mojo_base.mojom.UnguessableToken? result_read_token);
+
+  ReadPagePaymentResult(mojo_base.mojom.UnguessableToken token)
+      => (NativePagePaymentOutcome outcome);
 };

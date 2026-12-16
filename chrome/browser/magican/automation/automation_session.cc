@@ -3604,6 +3604,7 @@ void AutomationSession::CommitPagePayment(int id,
       static_cast<int64_t>(*permit_expiry_ms),
       base::BindOnce(
           [](base::WeakPtr<AutomationSession> session, int id,
+             std::string payment_ref,
              base::expected<std::string, AutomationHost::NativeInputError>
                  result) {
             if (!session || session->closing_) {
@@ -3615,11 +3616,19 @@ void AutomationSession::CommitPagePayment(int id,
                   base::unexpected(std::string("page payment unavailable")));
               return;
             }
-            session->ReplyControl(
-                id,
-                base::DictValue().Set("outcome", std::move(result).value()));
+            const auto& outcome = result.value();
+            auto reply = base::DictValue().Set("outcome", outcome);
+            // A terminal claim is issued only by the one-use result reader.
+            // The engine checks this evidence against its original attempt.
+            if (outcome == "page_reported_paid" ||
+                outcome == "page_reported_declined") {
+              reply.Set("resultRead", base::DictValue()
+                                          .Set("version", 1)
+                                          .Set("paymentRef", payment_ref));
+            }
+            session->ReplyControl(id, std::move(reply));
           },
-          weak_factory_.GetWeakPtr(), id));
+          weak_factory_.GetWeakPtr(), id, prepared.ref));
 }
 
 void AutomationSession::OnSnapshotTimeout(int id, uint64_t generation) {
