@@ -406,6 +406,10 @@ class BLINK_COMMON_EXPORT WebInputEvent {
     prevent_counting_as_interaction_ = true;
   }
 
+  // Browser-only correlation for an admitted Tape input witness. Never
+  // exposed to DOM events.
+  base::UnguessableToken tape_witness;
+
  protected:
   static DispatchType MergeDispatchTypes(DispatchType type_1,
                                          DispatchType type_2);
@@ -429,10 +433,6 @@ class BLINK_COMMON_EXPORT WebInputEvent {
 
   // The root frame translation (applied post scale).
   gfx::Vector2dF frame_translate_;
-
-  // Browser-only correlation for an admitted Tape input witness. Never
-  // exposed to DOM events.
-  base::UnguessableToken tape_witness;
 
   base::TimeTicks time_stamp_;
   base::TimeTicks queued_time_stamp_;
