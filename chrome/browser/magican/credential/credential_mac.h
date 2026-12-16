@@ -20,6 +20,9 @@ namespace magican::credential {
 
 // A process-local generation for writes to the browser's engine session.
 // Zero while a rotation is in progress. Reading it never touches Keychain.
+// Owner ruling: legacy Tauri writers are retired and cross-process Tauri
+// session changes are outside the supported custody configuration. This
+// generation and its commit fence do not observe writes by other processes.
 uint64_t EngineSessionGeneration();
 // Blocking-worker commit fence; fails closed if an engine-session mutation
 // is in progress or has changed the captured generation.
