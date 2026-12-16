@@ -210,6 +210,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
       return (entry.second->failed && base::TimeTicks::Now() >= entry.second->retry_after) ||
              !current || *current != entry.second->record;
     });
+    // New selections become eligible only after the setup owner's pending
+    // credential and preference commits have completed. Existing live pipes
+    // remain available while another Workspace is being paired.
+    if (status.working)
+      return;
     std::vector<std::pair<std::string, base::DictValue>> start;
     const auto origin = credential::ParseApiOrigin(status.origin.spec());
     if (!origin)
