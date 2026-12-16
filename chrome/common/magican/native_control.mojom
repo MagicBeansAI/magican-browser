@@ -38,7 +38,9 @@ interface NativeControlAgent {
   Dispatch(NativeControlTarget target, NativeControlAction action, string text,
            mojo_base.mojom.TimeTicks deadline, int32 bottom_inset_dips,
            bool describe_for_tape)
-      => (NativeControlDispatch outcome, string? button_name);
+      => (NativeControlDispatch outcome,
+          string? button_name,
+          string? tape_role);
   // Reads a one-shot copy captured during dispatch. No live DOM lookup.
   TakeTapePointerRelease(mojo_base.mojom.UnguessableToken token)
       => (TapePointerReleaseDescription? description);

@@ -304,7 +304,8 @@ class PLATFORM_EXPORT WidgetBase : public mojom::blink::Widget,
                      const Vector<ui::ImeTextSpan>& ime_text_spans,
                      const gfx::Range& replacement_range,
                      int relative_cursor_pos,
-                     DOMNodeIdType target_dom_node_id);
+                     DOMNodeIdType target_dom_node_id,
+                     const base::UnguessableToken& tape_witness = {});
   void PasteIntoNode(const String& text, DOMNodeIdType target_dom_node_id);
   void ImeFinishComposingText(bool keep_selection);
   bool IsForProvisionalFrame();

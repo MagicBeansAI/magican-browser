@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 #include <algorithm>
+#include <ranges>
 #include <utility>
 
 #include "base/check_op.h"
@@ -440,8 +441,11 @@ bool LaneRegistry::BeginTapeWorkAction(const LaneCommand& command,
       binding->second.epoch == command.work_receipt_epoch &&
       !target_id.empty() && target_id.size() <= 128) {
     binding->second.tape_action =
-        TapeWorkAction{command.command_id, command.tab, target_id, false,
-                       std::nullopt,       std::nullopt};
+        TapeWorkAction{command.command_id,      command.tab,
+                       target_id,               std::string(command.work_action),
+                       false,                   std::nullopt,
+                       std::nullopt,            std::nullopt,
+                       std::nullopt};
     return true;
   }
   return false;
@@ -549,6 +553,117 @@ base::UnguessableToken LaneRegistry::ReadTapePointerRelease(
       work_action_receipt_sinks_.at(lane).tape_action->pointer_release;
   return witness && witness->document_current.Run() ? witness->token
                                                     : base::UnguessableToken();
+}
+
+void LaneRegistry::NoteTapeWitness(
+    const std::string& lane,
+    TabKey tab,
+    int64_t receipt_id,
+    std::string role,
+    std::optional<std::string> name,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  if (binding == work_action_receipt_sinks_.end()) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->receipt_id != receipt_id || action->tab != tab ||
+      !IsOwned(lane, tab) || GetControl(tab) != Control::kAgent ||
+      !document_current.Run()) {
+    return;
+  }
+  action->witness =
+      TapeWitness{std::move(role), std::move(name), std::move(document_current)};
+}
+
+const LaneRegistry::TapeWitness* LaneRegistry::ReadTapeWitness(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return nullptr;
+  }
+  const auto& witness = work_action_receipt_sinks_.at(lane).tape_action->witness;
+  return witness && witness->document_current.Run() ? &*witness : nullptr;
+}
+
+std::string_view LaneRegistry::ReadTapeWorkActionKind(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return {};
+  }
+  return work_action_receipt_sinks_.at(lane).tape_action->work_action;
+}
+
+void LaneRegistry::NoteTapeNavigation(const LaneCommand& command,
+                                      const GURL& expected_url,
+                                      int64_t prior_navigation_id) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed ||
+      action->receipt_id != command.command_id ||
+      action->tab != command.tab ||
+      action->work_action != "navigate") {
+    return;
+  }
+  action->pending_navigation =
+      TapePendingNavigation{expected_url, prior_navigation_id};
+}
+
+bool LaneRegistry::ConfirmTapeNavigation(
+    TabKey tab,
+    int64_t committed_navigation_id,
+    const GURL& committed_url,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto lane = LaneOf(tab);
+  if (!lane) {
+    return false;
+  }
+  const auto binding = work_action_receipt_sinks_.find(*lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action) {
+    return false;
+  }
+  auto& action = *binding->second.tape_action;
+  if (action.tab != tab || !action.pending_navigation ||
+      !IsOwned(*lane, tab) || GetControl(tab) != Control::kAgent) {
+    return false;
+  }
+  const auto& pending = *action.pending_navigation;
+  if (committed_url.is_empty() ||
+      (pending.expected_url.is_valid() &&
+       committed_url != pending.expected_url) ||
+      (!pending.expected_url.is_valid() &&
+       committed_navigation_id == pending.prior_navigation_id)) {
+    action.pending_navigation.reset();
+    return false;
+  }
+  action.pending_navigation.reset();
+  action.witness =
+      TapeWitness{"document", std::nullopt, std::move(document_current)};
+  return true;
+}
+
+void LaneRegistry::CancelTapeNavigation(const LaneCommand& command) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      binding->second.tape_action->receipt_id != command.command_id) {
+    return;
+  }
+  binding->second.tape_action.reset();
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {

@@ -254,8 +254,10 @@ bool IsPrivateTapeTarget(const blink::WebElement& hit) {
       return true;
     }
     const auto element = node.DynamicTo<blink::WebElement>();
+    bool is_editable = false;
     if (!element.IsNull() &&
-        (element.IsContentEditable() || HasSensitiveDescriptor(element) ||
+        (!element.IsEditableWithoutLayoutUpdate(&is_editable) || is_editable ||
+         HasSensitiveDescriptor(element) ||
          element.HasAttribute("data-private") ||
          element.HasAttribute("data-sensitive") ||
          element.HasAttribute("data-secret") ||
@@ -293,8 +295,12 @@ mojom::TapePointerReleaseDescriptionPtr DescribeTapePointerRelease(
     }
 
     std::optional<std::string> name;
+    bool is_editable = false;
+    if (!element.IsEditableWithoutLayoutUpdate(&is_editable)) {
+      return nullptr;
+    }
     const bool value_control =
-        element.IsEditable() ||
+        is_editable ||
         element.HasHTMLTagName(blink::WebString::FromAscii("input")) ||
         element.HasHTMLTagName(blink::WebString::FromAscii("textarea")) ||
         element.HasHTMLTagName(blink::WebString::FromAscii("select"));
@@ -328,6 +334,32 @@ mojom::TapePointerReleaseDescriptionPtr DescribeTapePointerRelease(
   return nullptr;
 }
 
+mojom::TapePointerReleaseDescriptionPtr DescribeTapeInputWitness(
+    const blink::WebElement& hit,
+    blink::WebLocalFrame::TapeInputWitnessType type) {
+  using blink::WebLocalFrame::TapeInputWitnessType;
+  if (type == TapeInputWitnessType::kTouch) {
+    return DescribeTapePointerRelease(hit);
+  }
+  if (!hit.IsConnected() || IsPrivateTapeTarget(hit)) {
+    return nullptr;
+  }
+  if (type == TapeInputWitnessType::kWheelDocument) {
+    return mojom::TapePointerReleaseDescription::New("document", std::nullopt);
+  }
+  if (type == TapeInputWitnessType::kWheelRegion) {
+    return mojom::TapePointerReleaseDescription::New("region", std::nullopt);
+  }
+  const auto role = TapePointerRole(hit);
+  if (role.empty() ||
+      (type == TapeInputWitnessType::kInsertText && role != "textbox" &&
+       role != "combobox")) {
+    return nullptr;
+  }
+  return mojom::TapePointerReleaseDescription::New(std::string(role),
+                                                   std::nullopt);
+}
+
 class NativeControlAgent final : public content::RenderFrameObserver,
                                  public mojom::NativeControlAgent {
  public:
@@ -339,6 +371,9 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     if (auto* web_frame = frame->GetWebFrame()) {
       web_frame->SetPointerReleaseObserver(
           base::BindRepeating(&NativeControlAgent::RecordTapePointerRelease,
+                              weak_factory_.GetWeakPtr()));
+      web_frame->SetInputWitnessObserver(
+          base::BindRepeating(&NativeControlAgent::RecordTapeInputWitness,
                               weak_factory_.GetWeakPtr()));
     }
   }
@@ -355,6 +390,19 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     }
     pointer_release_.emplace(
         PointerRelease{token, document, DescribeTapePointerRelease(hit)});
+  }
+
+  void RecordTapeInputWitness(
+      const base::UnguessableToken& token,
+      const blink::WebElement& hit,
+      blink::WebLocalFrame::TapeInputWitnessType type) {
+    const auto document = hit.GetDocument().Token();
+    if (pointer_release_ && pointer_release_->token == token) {
+      pointer_release_->description.reset();
+      return;
+    }
+    pointer_release_.emplace(PointerRelease{
+        token, document, DescribeTapeInputWitness(hit, type)});
   }
 
   void TakeTapePointerRelease(
@@ -408,14 +456,16 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     auto doc = frame ? frame->GetDocument() : blink::WebDocument();
     if (doc.IsNull() || doc.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt,
+                              std::nullopt);
       return;
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
     if (!IsAllowedControl(*frame, element, action) ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt,
+                              std::nullopt);
       return;
     }
 
@@ -433,7 +483,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
             !IsAllowedControl(*frame, element, action) ||
             base::TimeTicks::Now() >= deadline) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
       }
@@ -445,16 +495,16 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         if (describe_for_tape && (!IsAllowedControl(*frame, element, action) ||
                                   base::TimeTicks::Now() >= deadline)) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
         if (!element.SimulateAccessibilityClick()) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
         std::move(callback).Run(NativeControlDispatch::kDispatched,
-                                std::move(name));
+                                std::move(name), std::nullopt);
         return;
       }
       case NativeControlAction::kFocus:
@@ -465,7 +515,12 @@ class NativeControlAgent final : public content::RenderFrameObserver,
             blink::WebString::FromUtf8(text), /*send_events=*/true);
         break;
     }
-    std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt);
+    auto tape_role =
+        describe_for_tape && action == NativeControlAction::kEdit
+            ? std::optional<std::string>(TapePointerRole(element))
+            : std::nullopt;
+    std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt,
+                            std::move(tape_role));
   }
 
   struct PointerRelease {

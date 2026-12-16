@@ -12,6 +12,7 @@
 #include "third_party/blink/renderer/core/events/wheel_event.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
 #include "third_party/blink/renderer/core/input/event_handling_util.h"
 #include "third_party/blink/renderer/core/layout/hit_test_request.h"
@@ -101,6 +102,26 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
   FadeOutScrollbarsIfNeeded();
 
   if (wheel_target_) {
+    if (!event.tape_witness.is_empty() && frame_->IsOutermostMainFrame()) {
+      if (auto* element = DynamicTo<Element>(wheel_target_.Get());
+          element && element->isConnected() && !element->IsInShadowTree() &&
+          &element->GetDocument() == frame_->GetDocument()) {
+        for (ScrollableArea& scrollable : ScrollableAreaTraversal(element)) {
+          if (scrollable.MinimumScrollOffset() ==
+              scrollable.MaximumScrollOffset()) {
+            continue;
+          }
+          if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+            web_frame->NotifyInputWitness(
+                event.tape_witness, *element,
+                scrollable.GetLayoutBox() == nullptr
+                    ? WebLocalFrame::TapeInputWitnessType::kWheelDocument
+                    : WebLocalFrame::TapeInputWitnessType::kWheelRegion);
+          }
+          break;
+        }
+      }
+    }
     WheelEvent* dom_event =
         WheelEvent::Create(event, *wheel_target_->GetDocument().domWindow());
 

@@ -40,6 +40,7 @@
 #include "content/common/input/synthetic_pinch_gesture_params.h"
 #include "content/common/input/synthetic_pointer_action.h"
 #include "content/common/input/synthetic_pointer_driver.h"
+#include "content/common/input/synthetic_touch_driver.h"
 #include "content/common/input/synthetic_smooth_scroll_gesture.h"
 #include "content/common/input/synthetic_smooth_scroll_gesture_params.h"
 #include "content/common/input/synthetic_tap_gesture.h"
@@ -1277,6 +1278,11 @@ void InputHandler::DispatchKeyEvent(
     if (target_host)
       widget_host = target_host;
   }
+  if (session() && widget_host == host_->GetRenderWidgetHost() &&
+      (web_event_type == blink::WebInputEvent::Type::kKeyDown ||
+       web_event_type == blink::WebInputEvent::Type::kRawKeyDown)) {
+    event.tape_witness = session()->TakeTapeInputWitnessToken();
+  }
 
   // We do not pass events to browser if there is no native key event
   // due to Mac needing the actual os_event.
@@ -1309,9 +1315,17 @@ void InputHandler::InsertText(const std::string& text,
       base::BindOnce(&InsertTextCallback::sendSuccess, std::move(callback));
 
   widget_host->Focus();
+  const auto tape_witness =
+      session() && widget_host == host_->GetRenderWidgetHost()
+          ? session()->TakeTapeInputWitnessToken()
+          : base::UnguessableToken();
   widget_host->GetWidgetInputHandler()->ImeCommitText(
       text16, std::vector<ui::ImeTextSpan>(), gfx::Range::InvalidRange(), 0,
-      /*target_dom_node_id=*/blink::DOMNodeIdType(), std::move(closure));
+      /*target_dom_node_id=*/blink::DOMNodeIdType(),
+      tape_witness.is_empty()
+          ? std::optional<base::UnguessableToken>()
+          : std::make_optional(tape_witness),
+      std::move(closure));
 }
 
 void InputHandler::ImeSetComposition(
@@ -1659,6 +1673,9 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
   if (!host_ || widget_host != host_->GetRenderWidgetHost()) {
     event->pointer_release_witness = {};
+  } else if (session() &&
+             event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
+    event->tape_witness = session()->TakeTapeInputWitnessToken();
   }
   if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
     EnsureInjector(widget_host)
@@ -1737,6 +1754,15 @@ void InputHandler::DispatchWebTouchEvent(
          std::unique_ptr<DispatchTouchEventCallback> callback, bool success) {
         if (!self || !widget_host) {
           return;
+        }
+        if (self->session() &&
+            widget_host == self->host_->GetRenderWidgetHost()) {
+          const auto witness = self->session()->TakeTapeInputWitnessToken();
+          for (auto& event : events) {
+            if (event.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
+              event.tape_witness = witness;
+            }
+          }
         }
         gfx::PointF point(events[0].touches[0].PositionInWidget());
         widget_host->delegate()
@@ -1918,6 +1944,12 @@ void InputHandler::DispatchSyntheticPointerActionTouch(
   if (!synthetic_pointer_driver_) {
     synthetic_pointer_driver_ =
         SyntheticPointerDriver::Create(gesture_source_type, true);
+  }
+  if (session() && host_ && host_->GetRenderWidgetHost() &&
+      pointer_action_type ==
+          SyntheticPointerActionParams::PointerActionType::RELEASE) {
+    static_cast<SyntheticTouchDriver*>(synthetic_pointer_driver_.get())
+        ->set_tape_witness(session()->TakeTapeInputWitnessToken());
   }
   std::unique_ptr<SyntheticPointerAction> synthetic_gesture =
       std::make_unique<SyntheticPointerAction>(action_list_params);

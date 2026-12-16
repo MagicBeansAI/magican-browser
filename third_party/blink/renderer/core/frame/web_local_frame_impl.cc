@@ -1026,6 +1026,20 @@ void WebLocalFrameImpl::NotifyPointerRelease(
   }
 }
 
+void WebLocalFrameImpl::SetInputWitnessObserver(
+    InputWitnessObserver observer) {
+  input_witness_observer_ = std::move(observer);
+}
+
+void WebLocalFrameImpl::NotifyInputWitness(
+    const base::UnguessableToken& token,
+    Element& target,
+    TapeInputWitnessType type) {
+  if (input_witness_observer_) {
+    input_witness_observer_.Run(token, WebElement(&target), type);
+  }
+}
+
 WebDocument WebLocalFrameImpl::GetDocument() const {
   if (!GetFrame() || !GetFrame()->GetDocument())
     return WebDocument();

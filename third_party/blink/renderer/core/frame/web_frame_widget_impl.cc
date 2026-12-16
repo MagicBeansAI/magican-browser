@@ -4468,7 +4468,8 @@ void WebFrameWidgetImpl::CommitText(
     const Vector<ui::ImeTextSpan>& ime_text_spans,
     const gfx::Range& replacement_range,
     int relative_cursor_pos,
-    DOMNodeIdType target_dom_node_id) {
+    DOMNodeIdType target_dom_node_id,
+    const base::UnguessableToken& tape_witness) {
   TargetImeNodeFocusChangeScope focus_scope(target_dom_node_id);
 
   std::optional<RevealSelectionScope> reveal_selection_scope;
@@ -4482,6 +4483,19 @@ void WebFrameWidgetImpl::CommitText(
   WebInputMethodController* controller = GetActiveWebInputMethodController();
   if (!controller) {
     return;
+  }
+
+  if (!tape_witness.is_empty()) {
+    if (LocalFrame* focused_frame = FocusedLocalFrameInWidget();
+        focused_frame && focused_frame->IsOutermostMainFrame()) {
+      if (Element* focused = focused_frame->GetDocument()->FocusedElement()) {
+        if (auto* web_frame = WebLocalFrameImpl::FromFrame(*focused_frame)) {
+          web_frame->NotifyInputWitness(
+              tape_witness, *focused,
+              WebLocalFrame::TapeInputWitnessType::kInsertText);
+        }
+      }
+    }
   }
 
   controller->CommitText(

@@ -1335,7 +1335,8 @@ WebInputEventResult EventHandler::HandleMouseReleaseEvent(
         (GetSelectionController().HasExtendedSelection() &&
          IsSelectionOverLink(mev)),
         /*witness_hit_test=*/mev.InnerPossiblyPseudoElement() &&
-            !mev.InnerPossiblyPseudoElement()->IsPseudoElement());
+            !mev.InnerPossiblyPseudoElement()->IsPseudoElement() &&
+            !pointer_event_manager_->HasAnyMousePointerCapture());
   }
   scroll_manager_->ClearResizeScrollableArea(false);
 
@@ -1665,7 +1666,7 @@ WebInputEventResult EventHandler::DispatchMousePointerEvent(
   const auto& event_result = pointer_event_manager_->SendMousePointerEvent(
       EffectiveMouseEventTargetElement(target_element), event_type, mouse_event,
       coalesced_events, predicted_events, skip_click_dispatch,
-      witness_hit_test);
+      witness_hit_test && !pointer_event_manager_->HasAnyMousePointerCapture());
   return event_result;
 }
 

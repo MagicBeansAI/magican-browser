@@ -62,6 +62,7 @@ class WidgetInputHandlerImpl : public mojom::blink::WidgetInputHandler {
                      const gfx::Range& range,
                      int32_t relative_cursor_position,
                      mojom::blink::DOMNodeIdPtr target_dom_node_id,
+                     std::optional<base::UnguessableToken> tape_witness,
                      ImeCommitTextCallback callback) override;
   void PasteIntoNode(const String& text,
                      mojom::blink::DOMNodeIdPtr target_dom_node_id) override;

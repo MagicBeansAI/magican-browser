@@ -4,6 +4,8 @@
 
 #include "content/common/input/synthetic_touch_driver.h"
 
+#include <utility>
+
 #include "base/notimplemented.h"
 #include "content/common/input/synthetic_gesture_target.h"
 
@@ -20,6 +22,9 @@ SyntheticTouchDriver::~SyntheticTouchDriver() {}
 void SyntheticTouchDriver::DispatchEvent(SyntheticGestureTarget* target,
                                          const base::TimeTicks& timestamp) {
   touch_event_.SetTimeStamp(timestamp);
+  if (touch_event_.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
+    touch_event_.tape_witness = std::exchange(tape_witness_, {});
+  }
   if (touch_event_.GetType() != blink::WebInputEvent::Type::kUndefined) {
     base::WeakPtr<SyntheticPointerDriver> weak_this = AsWeakPtr();
     target->DispatchInputEventToPlatform(touch_event_);

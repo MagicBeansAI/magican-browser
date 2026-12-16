@@ -674,6 +674,21 @@ WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     SetPointerCapture(pointer_event->pointerId(), target);
   }
 
+  if (pointer_event->type() == event_type_names::kPointerup &&
+      pointer_event->pointer_type() == WebPointerProperties::PointerType::kTouch &&
+      !web_pointer_event.tape_witness.is_empty() &&
+      pointer_event_factory_->GetPointerIdsOfNonHoveringPointers().size() ==
+          1 &&
+      frame_->IsOutermostMainFrame() && target && target->isConnected() &&
+      !target->IsInShadowTree() &&
+      &target->GetDocument() == frame_->GetDocument()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+      web_frame->NotifyInputWitness(
+          web_pointer_event.tape_witness, *target,
+          WebLocalFrame::TapeInputWitnessType::kTouch);
+    }
+  }
+
   WebInputEventResult result = DispatchPointerEvent(target, pointer_event);
 
   if (pointer_event->type() == event_type_names::kPointerup ||
@@ -1196,6 +1211,7 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
   // The regular release path supplies the hit-test result. Do not substitute
   // a different pointer-capture target or a recipient in a child document.
   if (witness_hit_test && !mouse_event.pointer_release_witness.is_empty() &&
+      !HasAnyMousePointerCapture() &&
       pointer_event->type() == event_type_names::kPointerup &&
       frame_->IsOutermostMainFrame() && target && effective_target == target &&
       target->isConnected() && !target->IsInShadowTree() &&
@@ -1497,6 +1513,12 @@ Element* PointerEventManager::GetMouseCaptureTarget() {
     return it->value;
   }
   return nullptr;
+}
+
+bool PointerEventManager::HasAnyMousePointerCapture() const {
+  return GetMouseCaptureTarget() != nullptr ||
+         pointer_capture_target_.find(PointerEventFactory::kMouseId) !=
+             pointer_capture_target_.end();
 }
 
 void PointerEventManager::AppendTouchIdForCanceledPointerDown(

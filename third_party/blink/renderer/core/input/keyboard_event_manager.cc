@@ -23,6 +23,7 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/settings.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
 #include "third_party/blink/renderer/core/html/html_dialog_element.h"
 #include "third_party/blink/renderer/core/input/event_handling_util.h"
@@ -246,6 +247,21 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
   Node* node = EventTargetNodeForDocument(frame_->GetDocument());
   if (!node)
     return WebInputEventResult::kNotHandled;
+
+  if ((initial_key_event.GetType() == WebInputEvent::Type::kKeyDown ||
+       initial_key_event.GetType() == WebInputEvent::Type::kRawKeyDown) &&
+      !initial_key_event.tape_witness.is_empty() &&
+      frame_->IsOutermostMainFrame()) {
+    if (auto* element = DynamicTo<Element>(node);
+        element && element->isConnected() && !element->IsInShadowTree() &&
+        element == frame_->GetDocument()->FocusedElement()) {
+      if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+        web_frame->NotifyInputWitness(
+            initial_key_event.tape_witness, *element,
+            WebLocalFrame::TapeInputWitnessType::kKey);
+      }
+    }
+  }
 
   // To be meaningful enough to indicate user intention, a keyboard event needs
   // - not to be a modifier event

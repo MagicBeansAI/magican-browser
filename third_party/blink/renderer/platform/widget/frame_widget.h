@@ -222,7 +222,8 @@ class PLATFORM_EXPORT FrameWidget {
                           const Vector<ui::ImeTextSpan>& ime_text_spans,
                           const gfx::Range& replacement_range,
                           int relative_cursor_pos,
-                          DOMNodeIdType target_dom_node_id) = 0;
+                          DOMNodeIdType target_dom_node_id,
+                          const base::UnguessableToken& tape_witness = {}) = 0;
 
   // This message pastes the text into the target node.
   virtual void PasteIntoNode(const String& text,
