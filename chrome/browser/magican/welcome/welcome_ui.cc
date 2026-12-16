@@ -3164,12 +3164,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     multi_pipe_requires_restart_ |= *restart_required;
     if (*mode) {
       const auto sync_id = scoped.sync_id;
-      sync::InstallVerifiedPairedSyncKey(
-          *target, sync_id, *verified_key,
-          base::BindOnce(&WelcomeMessageHandler::SecondaryPlanKeyInstalled,
+      auto reply = base::BindOnce(&WelcomeMessageHandler::SecondaryPlanKeyInstalled,
                          weak_factory_.GetWeakPtr(), document,
                          std::move(callback_id), std::move(enrolled), next,
-                         std::move(scoped), target->GetWeakPtr()));
+                         std::move(scoped), target->GetWeakPtr());
+      if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty())
+        sync::VerifyInstalledPairedSyncKey(*target, sync_id, *verified_key, std::move(reply));
+      else
+        sync::InstallVerifiedPairedSyncKey(*target, sync_id, *verified_key, std::move(reply));
       return;
     }
     SecondaryPlanKeyInstalled(document, std::move(callback_id), std::move(enrolled),
@@ -3626,12 +3628,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       if (join_key) {
         const auto sync_id = scoped.sync_id;
-        sync::InstallVerifiedPairedSyncKey(
-            *target, sync_id, *join_key,
-            base::BindOnce(&WelcomeMessageHandler::PrimaryPlanKeyInstalled,
+        auto reply = base::BindOnce(&WelcomeMessageHandler::PrimaryPlanKeyInstalled,
                            weak_factory_.GetWeakPtr(), document,
                            std::move(callback_id), target->GetWeakPtr(),
-                           std::move(scoped), *restart_required, true));
+                           std::move(scoped), *restart_required, true);
+        if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty())
+          sync::VerifyInstalledPairedSyncKey(*target, sync_id, *join_key, std::move(reply));
+        else
+          sync::InstallVerifiedPairedSyncKey(*target, sync_id, *join_key, std::move(reply));
       } else {
         PrimaryPlanKeyInstalled(document, std::move(callback_id),
                                 target->GetWeakPtr(), std::move(scoped),
