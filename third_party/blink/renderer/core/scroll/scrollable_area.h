@@ -701,6 +701,9 @@ class CORE_EXPORT ScrollableArea : public GarbageCollectedMixin {
 
   virtual bool ShouldAvoidHidingOverlayScrollbars() const { return false; }
 
+  // The wheel event manager clears pending correlation when its sequence ends.
+  friend class MouseWheelEventManager;
+
   // One-shot correlation for an uncanceled wheel event targeting this
   // scroller, consumed only after a real user/compositor wheel offset change.
   void SetPendingTapeWheelWitness(const base::UnguessableToken& token,

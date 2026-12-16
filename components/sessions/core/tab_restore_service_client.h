@@ -68,17 +68,13 @@ class SESSIONS_EXPORT TabRestoreServiceClient {
   virtual LiveTabContext* ResolveScopedTabRestoreContext(
       LiveTabContext* candidate,
       const tab_restore::Tab& tab,
-      const tab_restore::Tab* companion) {
-    return nullptr;
-  }
+      const tab_restore::Tab* companion);
 
   // Resolve a single destination before restoring any member of a bundle.
   // Embedders without scoped tab custody use the normal group behavior.
   virtual LiveTabContext* ResolveScopedTabBundleRestoreContext(
       LiveTabContext* candidate,
-      const std::vector<const tab_restore::Tab*>& tabs) {
-    return nullptr;
-  }
+      const std::vector<const tab_restore::Tab*>& tabs);
 
   // Returns the LiveTabContext instance that is associated with
   // |tab|, or null if there is no such instance.
