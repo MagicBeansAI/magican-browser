@@ -85,6 +85,8 @@ source_set("paired_sync_join_plan") {
   deps = [
     "//base",
     "//chrome/browser/magican/sync:prefs",
+    "//chrome/common:constants",
+    "//components/sync/base",
   ]
 }
 

@@ -122,7 +122,8 @@ PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
-    scoped_refptr<PairedJoinAttempt> attempt);
+    scoped_refptr<PairedJoinAttempt> attempt,
+    std::string* journal_record);
 
 }  // namespace magican::welcome
 

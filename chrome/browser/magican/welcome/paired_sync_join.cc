@@ -499,10 +499,18 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     const auto* server = row ? row->FindString("server") : nullptr;
     const auto* peer = row ? row->FindString("peer") : nullptr;
     const auto* device = row ? row->FindString("device") : nullptr;
+    const auto* offer = row ? row->FindDict("offer") : nullptr;
+    const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
+    const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
+    const auto* offered_binding = offer ? offer->FindDict("binding") : nullptr;
+    const auto* offered_workspace = offer ? offer->FindString("workspace_id") : nullptr;
     if (!id || !base::Uuid::ParseCaseInsensitive(*id).is_valid() ||
         *id == "00000000-0000-0000-0000-000000000000" || !profile ||
         !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
-        !server || !peer || !device || attempt->retired())
+        !server || !peer || !device || !offer || !offered_id ||
+        *offered_id != *profile || !offered_binding ||
+        *offered_binding != *binding || !offered_workspace ||
+        *offered_workspace != *workspace || attempt->retired())
       return std::nullopt;
     const auto it = std::ranges::find_if(live_pipes, [&](const auto& pipe) {
       return pipe.owner_profile_path == owner_profile &&
@@ -523,13 +531,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     if (reply->status == 404 && state && *state == "not_found") {
       // A 404 is not proof of prior admission. Replay only after the current
       // activation has renewed the exact saved selection and primary offer.
-      const auto* offer = row->FindDict("offer");
-      const auto* offered_profile = offer ? offer->FindDict("profile") : nullptr;
-      const auto* offered_id = offered_profile ? offered_profile->FindString("id") : nullptr;
-      const auto* offered_binding = offer ? offer->FindDict("binding") : nullptr;
-      if (!offer || !offered_id || *offered_id != *profile ||
-          !offered_binding || *offered_binding != *binding ||
-          !IsOfferForPipe(*offer, *it) ||
+      if (!IsOfferForPipe(*offer, *it) ||
           AdmitPairedSyncJoin(*it, *offer, attempt, *id) !=
               PairedJoinOutcome::kJoined)
         return std::nullopt;
@@ -552,8 +554,9 @@ PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
     const base::DictValue& primary_offer,
-    scoped_refptr<PairedJoinAttempt> attempt) {
-  if (!attempt || enrollments.empty())
+    scoped_refptr<PairedJoinAttempt> attempt,
+    std::string* journal_record) {
+  if (!attempt || !journal_record || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
   const base::FilePath profile_path = enrollments.front().first.owner_profile_path;
   if (profile_path.empty())
@@ -585,6 +588,7 @@ PairedJoinOutcome JoinPairedMemberships(
           .Set("primary_offer", primary_offer.Clone()));
   if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
     return PairedJoinOutcome::kNotSent;
+  *journal_record = *journal;
 
   for (size_t i = 0; i < enrollments.size(); ++i) {
     const auto& [access, offer] = enrollments[i];
