@@ -3634,6 +3634,49 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     staged.emplace_back(target->GetPath(), PairedBookmarkTarget{
         scoped.sync_id, scoped.mapping_key, scoped.directory, scoped.personal,
         scoped.pending.Clone()});
+    const bool plan_restart =
+        PairedJoinNeedsRestart(multi_pipe_requires_restart_, restart);
+    if (!plan_restart && !had_key) {
+      // Do not clear the only recovery record and then discover that one of
+      // the staged local sets is still using a different or inactive route.
+      // Every local target must have its own exact active scope and live
+      // worker-captured lease before the code-free plan can complete.
+      const auto live = edge::GetLiveSyncPipeAccesses();
+      for (const auto& [path, value] : staged) {
+        auto* profile = manager->GetProfileByPath(path);
+        const auto active = profile ? sync::ActiveSyncSettings(*profile)
+                                    : std::nullopt;
+        const auto* workspace = value.pending.FindString("workspace");
+        const auto* device = value.pending.FindString("device");
+        const auto* server = value.pending.FindString("server");
+        const auto* peer = value.pending.FindString("peer");
+        if (!profile || !active || !active->pipe_scope || !workspace ||
+            !device || !server || !peer ||
+            active->route != sync::SyncRoute::kPipe ||
+            active->sync_profile_id != value.sync_id ||
+            active->pipe_scope->owner != owner->GetPath().AsUTF8Unsafe() ||
+            active->pipe_scope->workspace != *workspace ||
+            active->pipe_scope->device != *device ||
+            active->pipe_scope->server != *server ||
+            active->pipe_scope->peer != *peer ||
+            profile->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) !=
+                value.pending ||
+            std::ranges::none_of(multi_pipe_receipt_accesses_,
+                                 [&](const auto& captured) {
+              return captured.workspace == *workspace &&
+                     captured.owner_profile_path == owner->GetPath() &&
+                     std::ranges::any_of(live, [&](const auto& current) {
+                       return current.owner_profile_path == owner->GetPath() &&
+                              SamePairedAccess(captured, current);
+                     });
+            })) {
+          paired_offer_pending_ = false;
+          ReplyError(callback_id, "sync_outcome_unknown",
+                     "The join is waiting for its sign-in set routes.");
+          return;
+        }
+      }
+    }
     auto work = base::BindOnce(
         [](base::FilePath owner_path, base::FilePath user_data,
            std::string journal, bool require_resume, bool hold_for_bookmarks,
@@ -3665,8 +3708,6 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         multi_pipe_requires_restart_ || restart, had_key, std::move(staged),
         multi_pipe_receipt_accesses_, pending_join_selection_.Clone(),
         paired_offer_->Clone(), multi_pipe_retirement_);
-    const bool plan_restart =
-        PairedJoinNeedsRestart(multi_pipe_requires_restart_, restart);
     auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
         &WelcomeMessageHandler::FinishPrimaryPlan,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
