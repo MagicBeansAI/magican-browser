@@ -73,6 +73,9 @@ std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess();
 // Every currently live paired pipe exposed by Edge, deduplicated by lease,
 // device and workspace. Empty when no live paired route exists. UI thread.
 std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses();
+// UI-thread fixture seam. The scoped override restores the production roster.
+base::ScopedClosureRunner OverrideLiveSyncPipeAccessesForTesting(
+    base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()> provider);
 
 // The platform router forwards to the normal Desktop handler while Desktop
 // owns Edge, or opens the fixed local Settings URL after browser handover.

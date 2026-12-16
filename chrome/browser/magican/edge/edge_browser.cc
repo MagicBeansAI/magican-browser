@@ -41,6 +41,12 @@ bool EdgeBrowserPlatform::BrowserSelected() const {
 
 namespace {
 
+base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>& TestRoster() {
+  static base::NoDestructor<
+      base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>> provider;
+  return *provider;
+}
+
 class EdgeBrowser final : public ProfileManagerObserver,
                           public ProfileObserver {
  public:
@@ -566,7 +572,17 @@ std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() {
 }
 
 std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {
+  if (TestRoster())
+    return TestRoster().Run();
   return BrowserState().LiveSyncPipeAccesses();
+}
+
+base::ScopedClosureRunner OverrideLiveSyncPipeAccessesForTesting(
+    base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()> provider) {
+  CHECK(provider);
+  CHECK(!TestRoster());
+  TestRoster() = std::move(provider);
+  return base::ScopedClosureRunner(base::BindOnce([] { TestRoster().Reset(); }));
 }
 
 base::DictValue GetPublicEdgeStatus(Profile& profile) {
