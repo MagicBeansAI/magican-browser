@@ -374,14 +374,17 @@ void EdgeService::OnRevocationReply(uint64_t revision,
     return;
   }
   std::string device = profile_->device_id;
+  const auto scoped_key = WorkspacePipeSelectionKey();
   reconnect_.Stop();
   ResetConnection();
+  if (prefs_) {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    if (scoped_key)
+      update->Remove(*scoped_key);
+    update->Remove(configuration_->origin.spec());
+  }
   profile_.reset();
   ClearRouteAdvertisement();
-  if (prefs_) {
-    ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-        ->Remove(configuration_->origin.spec());
-  }
   RetirePipeSelection();
   credentials_->DeleteEdgeProfile(
       configuration_->origin, std::move(device),
