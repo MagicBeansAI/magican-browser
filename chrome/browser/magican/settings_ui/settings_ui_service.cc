@@ -1835,6 +1835,135 @@ BrowserWindowInterface* ReadyPackagedWorkspaceWindow(
   return contents->GetController().GetPendingEntry() ? nullptr : window;
 }
 
+BrowserWindowInterface* HostedProductOwner(content::RenderFrameHost& frame) {
+  if (composer::IsProfileComposerPanel(frame)) {
+    return composer::PanelWorkspaceOwner(frame);
+  }
+  if (auto* window = composer::HostedComposerWindow(frame)) {
+    return window;
+  }
+  return startup::WorkspaceHostedViewOwner(frame);
+}
+
+std::optional<base::UnguessableToken> ProductWindowKey(
+    const BrowserWindowInterface* window) {
+  const auto* init = window ? BrowserInitState::From(window) : nullptr;
+  if (!init) {
+    return std::nullopt;
+  }
+  return init->magican_paired_product_key().is_empty()
+             ? init->magican_workspace_session_key()
+             : init->magican_paired_product_key();
+}
+
+class HostedWorkspaceDocument
+    : public content::DocumentUserData<HostedWorkspaceDocument>,
+      public content::WebContentsObserver {
+ public:
+  ~HostedWorkspaceDocument() override { RetireRequests(); }
+
+  scoped_refptr<startup::CustodyLiveness> RequestLifetime() {
+    if (!requests_) {
+      requests_ =
+          base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
+    }
+    return requests_;
+  }
+
+  bool Current(content::RenderFrameHost& frame) const {
+    if (!IsHostedWorkspaceProductFrame(frame) ||
+        frame.GetLastCommittedURL().GetWithoutRef() != url) {
+      return false;
+    }
+    auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+    if (!contents || contents->GetController().GetPendingEntry()) {
+      return false;
+    }
+    auto* current = HostedProductOwner(frame);
+    return current && current == owner.get() && !current->IsDeleteScheduled() &&
+           current->GetType() == BrowserWindowInterface::TYPE_NORMAL &&
+           current->GetProfile() == contents->GetBrowserContext() &&
+           ProductWindowKey(current) == key_;
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> owner;
+  const GURL url;
+
+ private:
+  friend class content::DocumentUserData<HostedWorkspaceDocument>;
+  HostedWorkspaceDocument(content::RenderFrameHost* frame,
+                          BrowserWindowInterface& window)
+      : DocumentUserData(frame),
+        WebContentsObserver(content::WebContents::FromRenderFrameHost(frame)),
+        owner(window.GetWeakPtr()),
+        url(frame->GetLastCommittedURL().GetWithoutRef()),
+        key_(ProductWindowKey(&window)),
+        close_(window.RegisterBrowserDidClose(base::BindRepeating(
+            [](HostedWorkspaceDocument* document, BrowserWindowInterface*) {
+              document->RetireRequests();
+            },
+            base::Unretained(this)))),
+        no_ai_(magican::ObserveNoAiTabChanges(base::BindRepeating(
+            [](HostedWorkspaceDocument* document,
+               base::WeakPtr<content::WebContents> contents) {
+              if (contents && contents.get() == document->web_contents() &&
+                  magican::NoAiTab(contents.get())) {
+                document->RetireRequests();
+              }
+            },
+            base::Unretained(this)))) {}
+
+  void RetireRequests() {
+    if (requests_) {
+      requests_->data.store(false);
+      requests_.reset();
+    }
+  }
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame()) {
+      RetireRequests();
+    }
+  }
+
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted() &&
+        navigation->GetURL().GetWithoutRef() != url) {
+      RetireRequests();
+    }
+  }
+
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      RetireRequests();
+    }
+  }
+
+  void WebContentsDestroyed() override { RetireRequests(); }
+
+  const std::optional<base::UnguessableToken> key_;
+  base::CallbackListSubscription close_;
+  base::CallbackListSubscription no_ai_;
+  scoped_refptr<startup::CustodyLiveness> requests_;
+
+  DOCUMENT_USER_DATA_KEY_DECL();
+};
+
+DOCUMENT_USER_DATA_KEY_IMPL(HostedWorkspaceDocument);
+
+bool CanReadHostedProduct(content::RenderFrameHost& frame,
+                          const HostedWorkspaceDocument& document,
+                          bool identity_probe = false) {
+  if (!document.Current(frame) ||
+      !base::FeatureList::IsEnabled(chrome::features::kMagicanWorkspaces)) {
+    return false;
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(&frame);
+  return !magican::NoAiTab(contents) &&
+         (identity_probe ||
+          contents->GetVisibility() == content::Visibility::VISIBLE);
+}
+
 class VibeDevDocumentRequests
     : public content::DocumentUserData<VibeDevDocumentRequests> {
  public:
@@ -2729,6 +2858,18 @@ bool IsPairedProductLanding(const GURL& url) {
   return url.path() == "/paired-product" && !url.has_query() && !url.has_ref();
 }
 
+BrowserWindowInterface* PairedProductReadWindow(
+    content::RenderFrameHost& frame) {
+  if (const auto* document =
+          HostedWorkspaceDocument::GetForCurrentDocument(&frame)) {
+    return CanReadHostedProduct(frame, *document) ? document->owner.get()
+                                                  : nullptr;
+  }
+  return IsPairedProductLanding(frame.GetLastCommittedURL())
+             ? ReadyPackagedWorkspaceWindow(frame)
+             : nullptr;
+}
+
 class PairedProductWindow;
 using PairedProductWindows =
     std::map<base::UnguessableToken, std::unique_ptr<PairedProductWindow>>;
@@ -2820,7 +2961,7 @@ class PairedProductWindow {
       Invalidate();
     }
     auto* contents = content::WebContents::FromRenderFrameHost(&frame);
-    if (!contents ||
+    if (!contents || PairedProductReadWindow(frame) != owner_.get() ||
         contents->GetVisibility() != content::Visibility::VISIBLE ||
         magican::NoAiTab(contents) || !CanRead() ||
         !record_.grant->Allows(route) || !input ||
@@ -2830,22 +2971,28 @@ class PairedProductWindow {
       return;
     }
 
+    auto* hosted = HostedWorkspaceDocument::GetForCurrentDocument(&frame);
+    auto document_live = hosted ? hosted->RequestLifetime() : nullptr;
     auto read = base::BindOnce(
         [](edge::EdgeSyncPipeAccess access, PairedProductBinding binding,
            base::Uuid window, base::Uuid request_id,
            scoped_refptr<PairedProductGrant> grant,
-           scoped_refptr<startup::CustodyLiveness> live, bool events,
+           scoped_refptr<startup::CustodyLiveness> live,
+           scoped_refptr<startup::CustodyLiveness> document_live, bool events,
            std::string route, base::DictValue input,
-           std::optional<std::string> cursor) {
-          return events ? ReadPairedProductEvents(
-                              access, binding, window, request_id, *grant,
-                              *live, std::move(input), std::move(cursor))
-                        : ReadPairedProduct(access, binding, window, request_id,
-                                            *grant, *live, route,
-                                            std::move(input));
+           std::optional<std::string> cursor)
+            -> std::optional<base::DictValue> {
+          return events
+                     ? ReadPairedProductEvents(
+                           access, binding, window, request_id, *grant, *live,
+                           std::move(input), std::move(cursor),
+                           document_live.get())
+                     : ReadPairedProduct(access, binding, window, request_id,
+                                         *grant, *live, route, std::move(input),
+                                         document_live.get());
         },
         access_, binding_, window_, record_.request_id, record_.grant, live_,
-        events, route, input->Clone(),
+        document_live, events, route, input->Clone(),
         after ? std::make_optional(*after) : std::nullopt);
     data_in_flight_ = true;
     ++Pending().normal;
@@ -2857,6 +3004,7 @@ class PairedProductWindow {
                 [](base::WeakPtr<PairedProductWindow> self,
                    content::WeakDocumentPtr document,
                    scoped_refptr<PairedProductGrant> sent, std::string route,
+                   scoped_refptr<startup::CustodyLiveness> document_live,
                    SettingsReply reply, std::optional<base::DictValue> result) {
                   if (self) {
                     self->data_in_flight_ = false;
@@ -2866,6 +3014,7 @@ class PairedProductWindow {
                       frame ? content::WebContents::FromRenderFrameHost(frame)
                             : nullptr;
                   if (!self || !frame || !result || !contents ||
+                      (document_live && !document_live->data.load()) ||
                       contents->GetVisibility() !=
                           content::Visibility::VISIBLE ||
                       magican::NoAiTab(contents) || !self->Current() ||
@@ -2874,9 +3023,7 @@ class PairedProductWindow {
                       self->record_.grant->pairing_revision() !=
                           sent->pairing_revision() ||
                       !self->record_.grant->Allows(route) ||
-                      ReadyPackagedWorkspaceWindow(*frame) !=
-                          self->owner_.get() ||
-                      !IsPairedProductLanding(frame->GetLastCommittedURL())) {
+                      PairedProductReadWindow(*frame) != self->owner_.get()) {
                     Finish(false, std::move(reply),
                            SettingsUiError("Paired Workspace is unavailable."));
                     return;
@@ -2885,7 +3032,7 @@ class PairedProductWindow {
                   Finish(false, std::move(reply), std::move(*result));
                 },
                 weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                record_.grant, route, std::move(done)))) {
+                record_.grant, route, document_live, std::move(done)))) {
       data_in_flight_ = false;
       Finish(false, std::move(refused),
              SettingsUiError("Paired Workspace is unavailable."));
@@ -5937,7 +6084,207 @@ void RunWorkspaceCommand(content::RenderFrameHost& frame,
   }
 }
 
+// The same session supports writes and streaming for other surfaces. This
+// document can ask only for bounded JSON projections needed by its host.
+bool IsHostedWorkspaceReadPath(const GURL& source, std::string_view path) {
+  constexpr std::string_view kApi = "/api/magician/v2/";
+  if (path.size() > 4096 || !path.starts_with(kApi)) {
+    return false;
+  }
+  const GURL url = source.Resolve(path);
+  const auto pathname = url.path();
+  if (!url.is_valid() || !url::Origin::Create(source).IsSameOriginWith(url) ||
+      url.has_ref() || url.PathForRequest() != path ||
+      !pathname.starts_with(kApi) ||
+      pathname.find('%') != std::string_view::npos ||
+      pathname.find("//") != std::string_view::npos) {
+    return false;
+  }
+  const auto resource = pathname.substr(kApi.size());
+  if (resource == "auth/session") {
+    return !url.has_query();
+  }
+  if (source.path() == "/everyday-magic/selection") {
+    return resource == "magic/read" || resource == "magic/settings";
+  }
+  if (resource == "ui/preferences") {
+    return true;
+  }
+  if (source.path() == "/notifiers") {
+    return resource == "media/voice/saved-tasks";
+  }
+  if (resource == "agents" || resource == "feed" || resource == "feed/counts" ||
+      resource == "chat/models" || resource == "chat/sessions" ||
+      resource == "media/providers") {
+    return true;
+  }
+  constexpr std::string_view kChatSessions = "chat/sessions/";
+  if (!resource.starts_with(kChatSessions)) {
+    return false;
+  }
+  auto selector = resource.substr(kChatSessions.size());
+  const auto slash = selector.find('/');
+  const auto id = selector.substr(0, slash);
+  return !id.empty() && id.size() <= 256 && id.front() != '.' &&
+         std::ranges::all_of(id,
+                             [](char c) {
+                               return base::IsAsciiAlphaNumeric(c) ||
+                                      c == '_' || c == '-' || c == '.';
+                             }) &&
+         (slash == std::string_view::npos ||
+          selector.substr(slash) == "/messages" ||
+          selector.substr(slash) == "/reference-catalog");
+}
+
+void ReadHostedWorkspaceProduct(content::RenderFrameHost& frame,
+                                HostedWorkspaceDocument& document,
+                                const base::DictValue& args,
+                                SettingsReply reply) {
+  const auto* method = args.FindString("method");
+  const auto* path = args.FindString("path");
+  if (args.size() != 2 || !method || *method != "GET" || !path ||
+      !IsHostedWorkspaceReadPath(document.url, *path) ||
+      Pending().normal >= kMaxPendingOperations) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  // The panel waits for first layout before showing. Its identity probe can
+  // settle during that layout, while product reads require a visible surface.
+  const bool identity_probe = *path == "/api/magician/v2/auth/session";
+  if (!CanReadHostedProduct(frame, document, identity_probe)) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  // A paired window must use the device-pipe grant even when a local child
+  // happens to exist. A missing grant never falls back to a different engine.
+  if (!BrowserInitState::From(document.owner.get())
+           ->magican_paired_product_key()
+           .is_empty()) {
+    std::move(reply).Run(WorkspaceRequestUnavailable());
+    return;
+  }
+  auto session = startup::WorkspaceSessionForWindow(*document.owner);
+  if (!session) {
+    std::move(reply).Run(WorkspaceAuthorityChanged());
+    return;
+  }
+
+  ++Pending().normal;
+  auto [done, refused] = base::SplitOnceCallback(std::move(reply));
+  auto document_live = document.RequestLifetime();
+  if (!base::ThreadPool::PostTaskAndReplyWithResult(
+          FROM_HERE,
+          {base::MayBlock(), base::WithBaseSyncPrimitives(),
+           base::TaskPriority::USER_VISIBLE},
+          base::BindOnce(
+              [](scoped_refptr<startup::WorkspaceWindowSession> session,
+                 scoped_refptr<startup::CustodyLiveness> live,
+                 const std::string& path) {
+                return session->Request("GET", path, {}, live.get());
+              },
+              session, document_live, *path),
+          base::BindOnce(
+              [](content::WeakDocumentPtr source,
+                 scoped_refptr<startup::WorkspaceWindowSession> session,
+                 scoped_refptr<startup::CustodyLiveness> live,
+                 bool identity_probe, SettingsReply reply,
+                 std::optional<credential::InboundHttp> result) {
+                auto* frame = source.AsRenderFrameHostIfValid();
+                const auto* document =
+                    frame
+                        ? HostedWorkspaceDocument::GetForCurrentDocument(frame)
+                        : nullptr;
+                if (!document || !document->Current(*frame) ||
+                    !document->owner ||
+                    startup::WorkspaceSessionForWindow(*document->owner) !=
+                        session) {
+                  Finish(false, std::move(reply), WorkspaceAuthorityChanged());
+                  return;
+                }
+                if (!result || !live->data.load() ||
+                    !CanReadHostedProduct(*frame, *document, identity_probe)) {
+                  Finish(false, std::move(reply),
+                         WorkspaceRequestUnavailable());
+                  return;
+                }
+                Finish(false, std::move(reply),
+                       base::DictValue()
+                           .Set("ok", true)
+                           .Set("status", result->status)
+                           .Set("body", std::move(result->body)));
+              },
+              frame.GetWeakDocumentPtr(), session, document_live,
+              identity_probe, std::move(done)))) {
+    Finish(false, std::move(refused), WorkspaceRequestUnavailable());
+  }
+}
+
 }  // namespace
+
+bool IsHostedWorkspaceProductFrame(content::RenderFrameHost& frame) {
+  const auto& url = frame.GetLastCommittedURL();
+  if (!IsActiveRegularPrimaryFrame(frame) || !frame.GetWebUI() ||
+      frame.IsErrorDocument() || frame.GetParentOrOuterDocument() ||
+      !chrome::IsPackagedMagicanUiUrl(url) ||
+      !frame.GetLastCommittedOrigin().IsSameOriginWith(url) ||
+      PackagedAppTabWindow(frame)) {
+    return false;
+  }
+  auto* owner = HostedProductOwner(frame);
+  if (!owner || !startup::RequiresWorkspaceWindowSession(*owner)) {
+    return false;
+  }
+  if (composer::HostedComposerWindow(frame) ||
+      composer::IsProfileComposerPanel(frame)) {
+    return true;
+  }
+  return !url.has_query() && (url.path() == "/notifiers" ||
+                              url.path() == "/everyday-magic/selection");
+}
+
+void AdmitHostedWorkspaceProductDocument(content::RenderFrameHost& frame) {
+  if (auto* owner = HostedProductOwner(frame);
+      owner && IsHostedWorkspaceProductFrame(frame)) {
+    HostedWorkspaceDocument::CreateForCurrentDocument(&frame, *owner);
+  }
+}
+
+void RunHostedWorkspaceProductCommand(content::RenderFrameHost& frame,
+                                      std::string_view command,
+                                      const base::DictValue& args,
+                                      SettingsReply reply) {
+  auto* document = HostedWorkspaceDocument::GetForCurrentDocument(&frame);
+  if (!document || !document->Current(frame)) {
+    std::move(reply).Run(WorkspaceAuthorityChanged());
+    return;
+  }
+  if (command == "workspaceIdentity" && args.empty()) {
+    std::move(reply).Run(ReadPackagedWorkspaceIdentity(frame));
+    return;
+  }
+  if (command == "workspaceFetch") {
+    ReadHostedWorkspaceProduct(frame, *document, args, std::move(reply));
+    return;
+  }
+  if (command == "workspacePairedProductRead" ||
+      command == "workspacePairedProductEvents" ||
+      (command == "workspacePairedProductStatus" && args.empty())) {
+    auto* window = PairedProductReadWindow(frame);
+    auto* paired = window ? PairedProductWindow::For(*window) : nullptr;
+    if (paired) {
+      if (command == "workspacePairedProductStatus") {
+        if (!paired->Current()) {
+          paired->Invalidate();
+        }
+        std::move(reply).Run(paired->Projection());
+      } else {
+        paired->Read(frame, command, args, std::move(reply));
+      }
+      return;
+    }
+  }
+  std::move(reply).Run(WorkspaceRequestUnavailable());
+}
 
 bool IsPairedProductFrame(content::RenderFrameHost& frame) {
   auto* window = PackagedWorkspaceWindow(frame);
@@ -6056,10 +6403,13 @@ base::DictValue ReadPackagedWorkspaceIdentity(content::RenderFrameHost& frame) {
     window = composer::HostedComposerWindow(frame);
   }
   if (!window && composer::IsProfileComposerPanel(frame)) {
-    return base::DictValue()
-        .Set("ok", true)
-        .Set("required", false)
-        .Set("bound", false);
+    window = composer::PanelWorkspaceOwner(frame);
+    if (!window) {
+      return base::DictValue()
+          .Set("ok", true)
+          .Set("required", composer::PanelRequiresWorkspace(frame))
+          .Set("bound", false);
+    }
   }
   if (!window || window->IsDeleteScheduled() ||
       window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||

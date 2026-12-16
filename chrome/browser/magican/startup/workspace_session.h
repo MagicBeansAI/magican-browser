@@ -332,9 +332,11 @@ class WorkspaceWindowSession
   base::Time expiry() const { return session_.expiry(); }
 
   // Blocking. The native owns the target and replaces all caller credentials.
-  std::optional<credential::InboundHttp> Request(std::string_view method,
-                                                 std::string_view path,
-                                                 std::string body) const;
+  std::optional<credential::InboundHttp> Request(
+      std::string_view method,
+      std::string_view path,
+      std::string body,
+      const CustodyLiveness* source = nullptr) const;
 
   std::unique_ptr<WorkspaceShellSocket> OpenShellSocket(
       std::string_view cursor) const;

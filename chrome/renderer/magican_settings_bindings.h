@@ -39,7 +39,8 @@ class SettingsBindings final : public content::RenderFrameObserver {
   void Install(bool settings_admitted,
                bool wake_inventory_admitted,
                bool workspace_identity_only,
-               bool panel_search);
+               bool panel_search,
+               bool hosted_workspace_product);
   void Invoke(gin::Arguments* arguments);
   void Reply(v8::Global<v8::Promise::Resolver> resolver,
              const std::string& json);

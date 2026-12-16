@@ -915,7 +915,8 @@ WorkspaceWindowSession::RequestTapeBranch(uint64_t route_revision,
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
     std::string_view method,
     std::string_view path,
-    std::string body) const {
+    std::string body,
+    const CustodyLiveness* source) const {
   const GURL target = roster_.engine.Resolve(path);
   if (!current() || !IsWorkspaceRosterCurrent(roster_) || path.size() > 4096 ||
       body.size() > credential::kMaxRequestFrameBytes ||
@@ -930,9 +931,14 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
        method != "PATCH" && method != "DELETE")) {
     return std::nullopt;
   }
+  if (source && !source->data.load()) {
+    return std::nullopt;
+  }
   auto reply = Send(session_, method, target, std::move(body));
-  return current() && IsWorkspaceRosterCurrent(roster_) ? std::move(reply)
-                                                        : std::nullopt;
+  return (!source || source->data.load()) && current() &&
+                 IsWorkspaceRosterCurrent(roster_)
+             ? std::move(reply)
+             : std::nullopt;
 }
 
 namespace {
