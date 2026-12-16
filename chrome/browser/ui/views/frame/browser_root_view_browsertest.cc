@@ -7,19 +7,25 @@
 #include <memory>
 #include <vector>
 
+#include "base/check.h"
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/run_until.h"
+#include "base/unguessable_token.h"
 #include "build/build_config.h"
 #include "chrome/browser/defaults.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/frame/tab_strip_region_view.h"
 #include "chrome/browser/ui/views/tabs/tab_strip.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/prefs/pref_service.h"
 #include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -62,6 +68,27 @@ class BrowserRootViewBrowserTest : public InProcessBrowserTest {
                                     /*changed_button_flags=*/0);
     browser_root_view()->OnMouseWheel(wheel_event);
   }
+
+#if BUILDFLAG(IS_MAC)
+  gfx::PointF TabCenter(BrowserWindowInterface* window, int index) {
+    auto* view = BrowserView::GetBrowserViewForBrowser(window);
+    if (auto* strip = view->horizontal_tab_strip_for_testing()) {
+      strip->StopAnimating();
+    }
+    auto* tab = window->GetTabStripModel()->GetTabAtIndex(index);
+    auto* anchor = view->tab_strip_view()->GetTabAnchorView(tab->GetHandle());
+    CHECK(anchor);
+    return gfx::PointF(views::View::ConvertPointToTarget(
+        anchor, view->GetWidget()->GetRootView(),
+        anchor->GetLocalBounds().CenterPoint()));
+  }
+
+  void MarkPageDrag(ui::OSExchangeData& data) {
+    data.MarkRendererTaintedFromOrigin(
+        url::Origin::Create(GURL("https://source.example/")));
+    data.SetChromeDragId(base::UnguessableToken::Create());
+  }
+#endif
 
   void WaitForDragStart(const ui::DropTargetEvent& event) {
     base::RunLoop run_loop;
@@ -117,6 +144,134 @@ IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest, PlainString) {
 
   EXPECT_NE(ui::mojom::DragOperation::kNone, drag_op);
 }
+
+#if BUILDFLAG(IS_MAC)
+// No second pointer event arrives while the user holds still over a tab.
+IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest,
+                       StationaryWebTextDragRevealsBeforeNavigationIsReady) {
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank?source"),
+                            ui::PAGE_TRANSITION_LINK));
+  auto* model = browser()->GetTabStripModel();
+  ASSERT_EQ(model->active_index(), 1);
+  auto* destination = model->GetWebContentsAt(0);
+  const GURL original = destination->GetURL();
+  ui::OSExchangeData data;
+  data.SetString(u"selected words");
+  MarkPageDrag(data);
+  gfx::PointF point = TabCenter(browser(), 0);
+  ui::DropTargetEvent event(data, point, point, ui::DragDropTypes::DRAG_COPY);
+  auto* root = browser_root_view();
+  ASSERT_TRUE(root->CanDrop(data));
+  root->OnDragEntered(event);
+  EXPECT_EQ(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return model->GetActiveWebContents() == destination; }));
+  EXPECT_EQ(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  root->OnDragExited();
+  // Crossing page content can end the Views drag. Coming back with the same
+  // native gesture must not re-enable paste-and-go on the revealed tab.
+  WaitForDragStart(event);
+  EXPECT_EQ(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  root->OnDragExited();
+  EXPECT_EQ(destination->GetURL(), original);
+  EXPECT_EQ(model->count(), 2);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest,
+                       CrossingWindowsCancelsPreviousHover) {
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank?source"),
+                            ui::PAGE_TRANSITION_LINK));
+  auto* receiver = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(AddTabAtIndexToBrowser(receiver, 1, GURL("about:blank?other"),
+                                     ui::PAGE_TRANSITION_LINK));
+  auto* receiver_root = static_cast<BrowserRootView*>(
+      BrowserView::GetBrowserViewForBrowser(receiver)
+          ->GetWidget()
+          ->GetRootView());
+  ui::OSExchangeData data;
+  data.SetString(u"selected words");
+  MarkPageDrag(data);
+  gfx::PointF first = TabCenter(browser(), 0);
+  gfx::PointF second = TabCenter(receiver, 0);
+  ui::DropTargetEvent start(data, first, first, ui::DragDropTypes::DRAG_COPY);
+  ui::DropTargetEvent end(data, second, second, ui::DragDropTypes::DRAG_COPY);
+  browser_root_view()->OnDragUpdated(start);
+  browser_root_view()->OnDragExited();
+  receiver_root->OnDragUpdated(end);
+  // The receiver's dwell completes after the first timer would have fired.
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return receiver->GetTabStripModel()->active_index() == 0; }));
+  receiver_root->OnDragExited();
+  EXPECT_EQ(browser()->GetTabStripModel()->active_index(), 1);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest,
+                       LinkReleaseAfterRevealDoesNotReplaceTab) {
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank?source"),
+                            ui::PAGE_TRANSITION_LINK));
+  auto* model = browser()->GetTabStripModel();
+  auto* destination = model->GetWebContentsAt(0);
+  const GURL original = destination->GetURL();
+  ui::OSExchangeData data;
+  data.SetURL(GURL("https://link.example/"), u"Link");
+  MarkPageDrag(data);
+  gfx::PointF point = TabCenter(browser(), 0);
+  ui::DropTargetEvent event(data, point, point, ui::DragDropTypes::DRAG_COPY);
+  WaitForDragStart(event);
+  auto* root = browser_root_view();
+  ASSERT_NE(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&] { return model->GetActiveWebContents() == destination; }));
+  // Returning to the source before another pointer event must not make
+  // the original, already-filtered URL droppable again.
+  model->ActivateTabAt(1);
+  auto operation = ui::mojom::DragOperation::kNone;
+  root->GetDropCallback(event).Run(event, operation, nullptr);
+  EXPECT_EQ(operation, ui::mojom::DragOperation::kNone);
+  EXPECT_EQ(destination->GetURL(), original);
+  EXPECT_EQ(model->count(), 2);
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest,
+                       DeferredLinkDropRejectsReusedTabSlot) {
+  ASSERT_TRUE(AddTabAtIndex(1, GURL("about:blank?other"),
+                            ui::PAGE_TRANSITION_LINK));
+  ASSERT_TRUE(AddTabAtIndex(2, GURL("about:blank?source"),
+                            ui::PAGE_TRANSITION_LINK));
+  auto* model = browser()->GetTabStripModel();
+  ui::OSExchangeData data;
+  data.SetURL(GURL("https://link.example/"), u"Link");
+  MarkPageDrag(data);
+  gfx::PointF point = TabCenter(browser(), 0);
+  ui::DropTargetEvent event(data, point, point, ui::DragDropTypes::DRAG_COPY);
+  WaitForDragStart(event);
+  auto* root = browser_root_view();
+  ASSERT_NE(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  auto callback = root->GetDropCallback(event);
+  model->MoveWebContentsAt(1, 0, false);
+  ASSERT_EQ(model->active_index(), 2);
+  auto operation = ui::mojom::DragOperation::kNone;
+  std::move(callback).Run(event, operation, nullptr);
+  EXPECT_EQ(operation, ui::mojom::DragOperation::kNone);
+  EXPECT_EQ(model->GetWebContentsAt(0)->GetURL(), GURL("about:blank?other"));
+}
+
+IN_PROC_BROWSER_TEST_F(BrowserRootViewBrowserTest,
+                       QuickWebLinkDropPreservesNavigation) {
+  ui::OSExchangeData data;
+  data.SetURL(GURL("https://link.example/"), u"Link");
+  MarkPageDrag(data);
+  gfx::PointF point = TabCenter(browser(), 0);
+  ui::DropTargetEvent event(data, point, point, ui::DragDropTypes::DRAG_COPY);
+  WaitForDragStart(event);
+  auto* root = browser_root_view();
+  ASSERT_NE(root->OnDragUpdated(event), ui::DragDropTypes::DRAG_NONE);
+  auto operation = ui::mojom::DragOperation::kNone;
+  root->GetDropCallback(event).Run(event, operation, nullptr);
+  EXPECT_EQ(operation, ui::mojom::DragOperation::kCopy);
+  EXPECT_EQ(browser()->GetTabStripModel()->count(), 1);
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 // Clear drop target when the widget is being destroyed.
 // http://crbug.com/40050082

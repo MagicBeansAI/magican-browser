@@ -4393,6 +4393,14 @@ bool PwnMessageHelper::OpenPopup(RenderFrameHost* render_frame_host,
   run_loop.Run();
   return is_blocked;
 }
+std::optional<blink::DocumentToken> ActiveDocumentTokenForTesting(
+    RenderFrameHost* frame) {
+  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive()) {
+    return std::nullopt;
+  }
+  return static_cast<RenderFrameHostImpl*>(frame)->GetDocumentToken();
+}
+
 void PwnMessageHelper::OpenURL(RenderFrameHost* render_frame_host,
                                const GURL& url) {
   auto params = blink::mojom::OpenURLParams::New();

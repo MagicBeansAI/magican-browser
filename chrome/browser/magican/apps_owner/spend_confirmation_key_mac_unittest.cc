@@ -110,7 +110,9 @@ TEST(SpendConfirmationKeyMacTest, RefusesChangedTermsWithoutTouchId) {
 
   auto page_read_binding = payment_binding;
   page_read_binding.payment->read_from_page = true;
+  page_read_binding.capture_id = "prepared-payment";
   auto page_read_terms = paid.Clone();
+  page_read_terms.Set("capture_id", "prepared-payment");
   page_read_terms.FindDict("payment")->Set("source", "page_read");
   const auto page_read_json = encode(page_read_terms);
   const auto page_read_reason = internal::SpendConfirmationReason(
@@ -119,10 +121,45 @@ TEST(SpendConfirmationKeyMacTest, RefusesChangedTermsWithoutTouchId) {
   EXPECT_EQ(*page_read_reason,
             "Confirm payment of USD 25.00 to Studio Supply. Read from this "
             "page. No payment provider verified these terms.");
-  rejects_changed_payment(page_read_terms);
-  EXPECT_FALSE(internal::SpendConfirmationReason(base::as_byte_span(paid_json),
-                                                 page_read_binding, now)
+  auto provider_binding = payment_binding;
+  provider_binding.capture_id = page_read_binding.capture_id;
+  EXPECT_FALSE(internal::SpendConfirmationReason(
+                   base::as_byte_span(page_read_json), provider_binding, now)
                    .has_value());
+  const auto rejects_changed_page_payment = [&](const base::DictValue& terms) {
+    const auto serialized = encode(terms);
+    EXPECT_FALSE(internal::SpendConfirmationReason(
+                     base::as_byte_span(serialized), page_read_binding, now)
+                     .has_value());
+  };
+  for (const char* field : {"execution_id", "capture_id", "currency"}) {
+    SCOPED_TRACE(field);
+    auto changed = page_read_terms.Clone();
+    changed.Set(field, "another");
+    rejects_changed_page_payment(changed);
+  }
+  auto changed_amount = page_read_terms.Clone();
+  changed_amount.Set("amount_minor", 2501);
+  rejects_changed_page_payment(changed_amount);
+  for (const char* field : {"payee_id", "display_name"}) {
+    SCOPED_TRACE(field);
+    auto changed = page_read_terms.Clone();
+    changed.FindDict("payment")->Set(field, "another");
+    rejects_changed_page_payment(changed);
+  }
+  auto unbound = page_read_binding;
+  unbound.execution_id.reset();
+  unbound.capture_id.reset();
+  auto unbound_terms = page_read_terms.Clone();
+  unbound_terms.Set("execution_id", base::Value());
+  unbound_terms.Set("capture_id", base::Value());
+  const auto unbound_json = encode(unbound_terms);
+  EXPECT_FALSE(internal::SpendConfirmationReason(
+                   base::as_byte_span(unbound_json), unbound, now)
+                   .has_value());
+  auto without_source = page_read_terms.Clone();
+  without_source.FindDict("payment")->Remove("source");
+  rejects_changed_page_payment(without_source);
   for (const auto* source : {"provider", "unknown"}) {
     auto changed = page_read_terms.Clone();
     changed.FindDict("payment")->Set("source", source);

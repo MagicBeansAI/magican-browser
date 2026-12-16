@@ -20,9 +20,18 @@ enum NativeControlDispatch {
   kUnconfirmed,
 };
 
+// Supplied only by the browser's AX-bound adapter. Never accepted from
+// browser.sock. Field values stay out of the IPC payload.
+struct ObservedControl {
+  string name;
+  int32 focus_id;
+  array<uint8, 32> value_digest;
+};
+
 struct NativeControlTarget {
   blink.mojom.DocumentToken document;
   int32 node_id;
+  ObservedControl? observed;
 };
 
 // Terms copied from unique, rendered schema.org payment annotations. Values

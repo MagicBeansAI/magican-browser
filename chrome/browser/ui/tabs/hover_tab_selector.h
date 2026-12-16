@@ -10,6 +10,10 @@
 
 class TabStripModel;
 
+namespace tabs {
+class TabInterface;
+}
+
 // Helper class to perform "spring-loaded" tab transitions. Manages
 // the lifecycle of delayed tab transition tasks.
 class HoverTabSelector {
@@ -35,7 +39,10 @@ class HoverTabSelector {
   // Model of the tab strip on which this class operates.
   raw_ptr<TabStripModel> tab_strip_model_;
 
-  // The model index of the tab to transition to.
+  // A slot may be reused while the delayed task is pending. Only activate
+  // the same tab if the user hasn't switched away in the meantime.
+  base::WeakPtr<tabs::TabInterface> active_at_start_;
+  base::WeakPtr<tabs::TabInterface> destination_;
   int tab_transition_tab_index_;
 
   // Factory for creating tab transition tasks.

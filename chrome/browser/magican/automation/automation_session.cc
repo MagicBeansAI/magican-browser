@@ -707,6 +707,10 @@ void AutomationSession::HandleHello(int id, const base::DictValue& params) {
     RequestClose();
   };
 
+  if (!host_->accepts_sessions()) {
+    refuse("browser driver unavailable");
+    return;
+  }
   if (params.FindInt("protocol") != kProtocolVersion) {
     refuse("unsupported protocol");
     return;
@@ -970,6 +974,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kGrantFill:
       case BrowserLevelAction::kSetLaneStatus:
       case BrowserLevelAction::kPeerGrantReleaseAcknowledged:
+      case BrowserLevelAction::kLiveRevision:
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kCheckTapeBranch:
@@ -1080,6 +1085,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       } else {
         SendResult(id, base::DictValue());
       }
+      return;
+    case BrowserLevelAction::kLiveRevision:
+      ReadLiveRevision(id, params);
       return;
     case BrowserLevelAction::kReadWheelDriver:
       ReadWheelDriver(id, params);
@@ -1234,6 +1242,34 @@ int AutomationHost::ComposerBottomInset(TabKey tab) const {
   return 0;
 }
 
+bool AutomationSession::LiveGuardAllows(TabKey tab, bool start) {
+  if (!lane_ || client_ != kClientAgentBrowser) {
+    return true;
+  }
+  auto* guard = host_->registry().GetLiveGuard(*lane_);
+  if (!guard) {
+    return true;
+  }
+  if (guard->tab != tab || guard->expires <= base::TimeTicks::Now() ||
+      !MayReadSnapshotStructure(tab) ||
+      guard->wheel != host_->WheelMutationRevision(tab) ||
+      guard->document != host_->LiveDocument(tab)) {
+    return false;
+  }
+  // A click or edit can itself dirty accessibility. After the first input
+  // keep the document and ownership fence through the rest of this command.
+  const std::string guard_id = guard->id;
+  const auto revision = host_->LiveRevision(*lane_, tab);
+  guard = host_->registry().GetLiveGuard(*lane_);
+  if (!guard || guard->id != guard_id || !revision ||
+      guard->document != host_->LiveDocument(tab) ||
+      (!guard->started && guard->revision != *revision)) {
+    return false;
+  }
+  guard->started |= start;
+  return true;
+}
+
 void AutomationSession::HandleSessionMessage(int id,
                                              const std::string& session_id,
                                              const std::string& method,
@@ -1300,6 +1336,18 @@ void AutomationSession::HandleSessionMessage(int id,
   const bool wheel_read_only =
       read_only && !(method == "Page.captureScreenshot" &&
                      params.FindBool("captureBeyondViewport").value_or(false));
+  const bool guarded_method = method.starts_with("Input.") ||
+      method.starts_with("Runtime.") || method.starts_with("DOM.") ||
+      method == "Page.navigate";
+  const auto* pin = lane_ && guarded_method && client_ == kClientAgentBrowser
+                        ? host_->registry().GetLiveGuard(*lane_)
+                        : nullptr;
+  const std::string pin_id = pin ? pin->id : std::string();
+  if (pin && (session_id != attachment->main_session_id ||
+              !LiveGuardAllows(tab, false))) {
+    SendError(id, kErrorNativeDocumentChanged, "browser reference expired", &session_id);
+    return;
+  }
   const bool wheel_release = IsWheelRelease(method, params);
   std::optional<uint64_t> wheel_revision;
   if (lane_ && !wheel_read_only && !wheel_release) {
@@ -1472,14 +1520,22 @@ void AutomationSession::HandleSessionMessage(int id,
               &session_id);
     return;
   }
+  const auto* current_pin = lane_ && guarded_method && client_ == kClientAgentBrowser
+                                ? host_->registry().GetLiveGuard(*lane_)
+                                : nullptr;
+  const bool stale = current_pin
+      ? current_pin->id != pin_id || !LiveGuardAllows(tab, method.starts_with("Input."))
+      : !pin_id.empty();
   const int refusal =
+      stale ? kErrorNativeDocumentChanged :
       !read_only && host_->registry().GetControl(tab) == Control::kUser
           ? kErrorUnderUserControl
       : wheel_revision && host_->WheelMutationRevision(tab) != wheel_revision
           ? kErrorWheelHeld
           : 0;
   if (refusal) {
-    const char* reason = refusal == kErrorUnderUserControl
+    const char* reason = stale ? "browser reference expired" :
+                         refusal == kErrorUnderUserControl
                              ? "tab is under user control"
                              : "wheel held by user";
     attachment->pending_evaluates.erase({session_id, id});
@@ -2647,6 +2703,72 @@ bool AutomationSession::PeerGrantReleaseAcknowledged(
   return host_->PeerGrantReleaseAcknowledged(*request_id, *grant, *outcome);
 }
 
+void AutomationSession::ReadLiveRevision(int id, const base::DictValue& params) {
+  if (client_ != kClientMagician || !control_only_ || !peer_.verified ||
+      edge_control_ || observe_only_) {
+    SendError(id, kErrorMethodNotAllowed, "live revision requires control");
+    return;
+  }
+  const auto* lane = params.FindString("lane");
+  const auto* token = params.FindString("token");
+  auto& registry = host_->registry();
+  // v1 remains single-tab. The targeted form is opt-in and cannot
+  // enumerate tabs. An empty target requests the single-tab fast path.
+  const auto* target = params.FindString("targetId");
+  const auto* arm = params.FindString("arm");
+  const auto* expected = params.FindString("expected");
+  const auto* finish = params.FindString("finish");
+  if ((arm && (!expected || !target || finish || arm->size() != 32 ||
+               expected->size() != 32)) ||
+      (finish && (target || expected || finish->size() != 32)) ||
+      (!arm && expected) ||
+      params.size() != (arm ? 5u : finish || target ? 3u : 2u) ||
+      (target && (target->size() > 128 || target->find('\0') != std::string::npos)) ||
+      !lane || lane->empty() || lane->size() > 128 ||
+      !token || token->size() != 64 || !registry.RunIsOpen(*lane) ||
+      registry.AdmitLane(*lane, token) != LaneAdmission::kTokenValid) {
+    SendError(id, kErrorInvalidParams, "live revision unavailable");
+    return;
+  }
+  base::DictValue result;
+  if (finish) {
+    result.Set("released", registry.FinishLiveGuard(*lane, *finish));
+    SendResult(id, std::move(result));
+    return;
+  }
+  if (arm) {
+    result.Set("armed", false);
+  }
+  std::optional<TabKey> selected;
+  if (target && !target->empty()) {
+    selected = host_->LiveTarget(*target);
+  } else {
+    const auto tabs = registry.OwnedTabs(*lane);
+    if (tabs.size() == 1) {
+      selected = tabs.front();
+    } else if (!arm && target && tabs.size() > 1) {
+      result.Set("needsTarget", true);
+    }
+  }
+  if (selected && registry.IsOwned(*lane, *selected) &&
+      registry.GetControl(*selected) == Control::kAgent &&
+      !host_->IsTabPrivate(*selected)) {
+    if (auto revision = host_->LiveRevision(*lane, *selected)) {
+      if (arm) {
+        const auto wheel = host_->WheelMutationRevision(*selected);
+        const auto document = host_->LiveDocument(*selected);
+        result.Set("armed", wheel && !document.empty() && *revision == *expected &&
+            registry.ArmLiveGuard(*lane, {*selected, *arm, *expected, document, *wheel}));
+      } else if (revision->empty()) {
+        result.Set("warming", true);
+      } else {
+        result.Set("revision", *revision);
+      }
+    }
+  }
+  SendResult(id, std::move(result));
+}
+
 void AutomationSession::ReadWheelDriver(int id, const base::DictValue& params) {
   if (client_ != kClientMagician || !control_only_ || !peer_.verified ||
       edge_control_ || observe_only_) {
@@ -2964,7 +3086,8 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
   prepared_scroll_.reset();
   auto& registry = host_->registry();
   if (base::TimeTicks::Now() >= prepared.expiry ||
-      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
+      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab) ||
+      !LiveGuardAllows(prepared.tab, true)) {
     SendError(id, kErrorNativeDocumentChanged,
               "native scroll reference expired");
     return;
@@ -3097,7 +3220,8 @@ void AutomationSession::ControlNative(int id, const base::DictValue& params) {
   prepared_control_.reset();
   auto& registry = host_->registry();
   if (base::TimeTicks::Now() >= prepared.expiry ||
-      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab)) {
+      !registry.RunIsOpen(*lane_) || !registry.IsOwned(*lane_, prepared.tab) ||
+      !LiveGuardAllows(prepared.tab, true)) {
     SendNativeInputError(id, AutomationHost::NativeInputError::kTargetChanged);
     return;
   }

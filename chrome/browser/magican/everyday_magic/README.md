@@ -20,6 +20,14 @@ Ear for the current verified session. The setting defaults to Graded.
 Sensitive selections wait for the owner to answer in the signed-in chip or
 Ear. Native capture has no consent write path.
 
+An identical pending selection notification within the same gesture leaves
+the settle timer alone. The automatic 60-second repeat filter compares the
+entire normalized upload, capped at 1,500 scalars. Fresh gestures still open
+local controls. On the host, a newer accepted selection in the same session
+and tab stops unfinished automatic Graded or Bold suggestions before their
+next stage. Published offers, Quiet delivery and existing consent prompts
+survive replacement. Document revocation still applies.
+
 ## Who may run
 
 Detectors run only after a positive settings read bound to the live session

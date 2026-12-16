@@ -263,6 +263,23 @@ class LaneRegistry {
   // is dropped. A second grant of a live token does not move it. Kept beside
   // the token, so closing an empty lane does not reset it.
   uint64_t GrantGeneration(const std::string& lane) const;
+
+  // Installed only by verified Magician control. Never infer a new target
+  // from a driver's active session during a reference operation.
+  struct LiveGuard {
+    TabKey tab;
+    std::string id;
+    std::string revision;
+    std::string document;
+    uint64_t wheel;
+    bool started = false;
+    // Expiration blocks subsequent sends. Only release or grant rotation
+    // can remove the fence, so a delayed command cannot become unguarded.
+    base::TimeTicks expires = base::TimeTicks::Now() + base::Seconds(65);
+  };
+  bool ArmLiveGuard(const std::string& lane, LiveGuard guard);
+  bool FinishLiveGuard(const std::string& lane, const std::string& id);
+  LiveGuard* GetLiveGuard(const std::string& lane);
   // Magician's closeLane ended the lane's run: pushed status is ignored
   // until the next GrantLane opens a new one (contract v1 §4.5).
   // The first closeLane's keepTabs stays. A retried control closeLane does
@@ -420,6 +437,7 @@ class LaneRegistry {
   // Beside the token. CloseLane erases an empty lane and must not reset
   // this, or a later grant could revive a fill of the previous one.
   std::map<std::string, uint64_t> grant_generation_;
+  std::map<std::string, LiveGuard> live_guards_;
   std::set<std::string> revoked_lanes_;
   // Granted lanes whose run Magician closed, mapped to the first
   // closeLane's keepTabs. Cleared by GrantLane and RevokeLane.

@@ -1,0 +1,188 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//testing/test.gni")
+
+# Isolated until the browser and host adapters are qualified. No production
+# dependency or registration.
+source_set("core") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "coordinator.cc",
+    "coordinator.h",
+    "decision_preview.cc",
+    "decision_preview.h",
+    "dispatch_session.cc",
+    "dispatch_session.h",
+    "input_gate.cc",
+    "input_gate.h",
+    "projection_state.h",
+  ]
+}
+
+executable("live_automation_unittests") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "coordinator_unittest.cc",
+    "decision_preview_unittest.cc",
+    "input_gate_unittest.cc",
+    "live_automation_unittest.cc",
+    "preview_fixture.h",
+    "projection_state_unittest.cc",
+  ]
+  deps = [
+    ":core",
+    "//testing/gtest",
+    "//testing/gtest:gtest_main",
+  ]
+}
+
+# Keep Chromium JSON dependencies out of the standalone coordinator tests.
+source_set("preview_channel") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "preview_channel.cc",
+    "preview_channel.h",
+  ]
+  public_deps = [ ":core" ]
+  deps = [ "//base" ]
+}
+
+source_set("report_projection") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "catalog_projection.cc",
+    "catalog_projection.h",
+    "report_projection.cc",
+    "report_projection.h",
+  ]
+  deps = [
+    ":core",
+    "//ui/accessibility",
+  ]
+}
+
+source_set("report_observer") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "report_hit.cc",
+    "report_hit.h",
+    "report_observer.cc",
+    "report_observer.h",
+  ]
+  deps = [
+    "//ui/gfx/geometry",
+  ]
+  public_deps = [
+    ":preview_channel",
+    ":report_projection",
+    "//base",
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//content/public/browser",
+    "//ui/accessibility",
+  ]
+}
+
+executable("preview_channel_unittests") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "preview_channel_unittest.cc",
+    "preview_fixture.h",
+    "report_projection_unittest.cc",
+  ]
+  deps = [
+    ":preview_channel",
+    ":report_projection",
+    "//base",
+    "//ui/accessibility",
+    "//testing/gtest",
+    "//testing/gtest:gtest_main",
+  ]
+}
+
+source_set("private_preview") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "private_preview.cc",
+    "private_preview.h",
+  ]
+  public_deps = [
+    ":report_observer",
+    "//chrome/browser/magican/automation:core",
+  ]
+  deps = [
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//crypto",
+  ]
+}
+
+# Isolated fixture runner only. No ordinary browser_tests registration.
+source_set("report_observer_browsertests") {
+  visibility = [ ":*" ]
+  testonly = true
+  sources = [
+    "catalog_runner.cc",
+    "catalog_runner.h",
+    "catalog_projection_unittest.cc",
+    "opaque_control.cc",
+    "opaque_control.h",
+    "opaque_control_browsertest.cc",
+    "native_report_fixture.cc",
+    "native_report_fixture.h",
+    "paired_stream.cc",
+    "paired_stream.h",
+    "private_preview_browsertest.cc",
+    "report_observer_browsertest.cc",
+  ]
+  data = [
+    "testdata/catalog.html",
+    "testdata/catalog.js",
+    "testdata/detail.html",
+    "testdata/reports.html",
+    "testdata/reports.js",
+  ]
+  defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+  deps = [
+    ":private_preview",
+    "//chrome/browser/magican/automation:automation",
+    "//chrome/common:mojo_bindings",
+    "//crypto",
+    "//mojo/public/cpp/bindings",
+    "//third_party/blink/public/common:headers",
+    "//ui/accessibility",
+    "//ui/gfx/geometry",
+    "//testing/gtest",
+    ":report_observer",
+    "//base",
+    "//base/test:test_support",
+    "//chrome/browser/magican/common:no_ai_tab",
+    "//chrome/browser/tab_list",
+    "//chrome/test:test_support",
+    "//components/tabs:public",
+    "//content/public/browser",
+    "//content/test:test_support",
+    "//net:test_support",
+    "//url",
+  ]
+}
+
+if (is_mac || is_linux) {
+  test("live_automation_browsertests") {
+    testonly = true
+    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+    deps = [
+      ":report_observer_browsertests",
+      "//chrome:packed_resources",
+      "//chrome/test:test_support",
+      "//chrome/test/base:browser_tests_runner",
+    ]
+  }
+}

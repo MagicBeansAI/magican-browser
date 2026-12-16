@@ -78,6 +78,13 @@
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
+#include "base/timer/timer.h"
+#include "base/unguessable_token.h"
+#include "content/public/browser/browser_accessibility_state.h"
+#include "content/public/browser/scoped_accessibility_mode.h"
+#include "ui/accessibility/ax_node.h"
+#include "ui/accessibility/ax_tree.h"
+#include "ui/accessibility/ax_updates_and_events.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/navigation_controller.h"
@@ -541,7 +548,72 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     }
   }
 
+  // Observe only during an active decision window. Never copy the tree,
+  // retain content, generate a token per mutation, or push events to clients.
+  std::optional<std::string> LiveRevision(uint64_t grant, uint64_t wheel) {
+    if (!live_mode_) {
+      live_mode_ = content::BrowserAccessibilityState::GetInstance()
+                       ->CreateScopedModeForWebContents(
+                           web_contents(),
+                           ui::kAXModeBasic | ui::AXMode::kExtendedProperties);
+    }
+    if (!live_mode_) {
+      return std::nullopt;
+    }
+    live_idle_.Start(FROM_HERE, base::Seconds(30), this, &TabWatcher::StopLive);
+    auto* frame = web_contents()->GetPrimaryMainFrame();
+    const auto* root = web_contents()->GetAccessibilityRootNode();
+    const auto* tree = root ? root->tree() : nullptr;
+    if (!frame || web_contents()->GetController().GetPendingEntry()) {
+      live_revision_.clear();
+      return std::nullopt;
+    }
+    if (!tree || tree->GetTreeUpdateInProgressState() ||
+        tree->GetAXTreeID() != frame->GetAXTreeID()) {
+      live_revision_.clear();
+      return std::string();  // Authorized, but AX is still warming.
+    }
+    if (live_revision_.empty() || live_grant_ != grant || live_wheel_ != wheel) {
+      live_grant_ = grant;
+      live_wheel_ = wheel;
+      live_revision_ = base::UnguessableToken::Create().ToString();
+    }
+    if (live_document_.empty()) {
+      live_document_ = base::UnguessableToken::Create().ToString();
+    }
+    return live_revision_;
+  }
+
+  const std::string& LiveDocument() const { return live_document_; }
+
+  void StopLive() {
+    live_document_.clear();
+    live_idle_.Stop();
+    live_revision_.clear();
+    live_mode_.reset();
+  }
+
+  void AccessibilityEventReceived(const ui::AXUpdatesAndEvents& bundle) override {
+    if (!bundle.updates.empty()) {
+      live_revision_.clear();
+    }
+  }
+  void AccessibilityLocationChangesReceived(
+      const ui::AXTreeID&, ui::AXLocationAndScrollUpdates&) override {
+    live_revision_.clear();
+  }
+  void AXTreeIDForMainFrameHasChanged() override { live_revision_.clear(); }
+  void OnVisibilityChanged(content::Visibility visibility) override {
+    if (visibility != content::Visibility::VISIBLE) {
+      StopLive();
+    }
+  }
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
+    StopLive();
+  }
   void DidStartNavigation(content::NavigationHandle* handle) override {
+    live_document_.clear();
+    live_revision_.clear();
     if (handle->IsInPrimaryMainFrame()) {
       owner_->OnPrimaryNavigationStarted(tab_, handle->GetNavigationId(),
                                          handle->GetDevToolsNavigationToken());
@@ -552,6 +624,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   // and iframes alike, as content's own Network.getCookies counts every
   // frame's URL.
   void DidFinishNavigation(content::NavigationHandle* handle) override {
+    live_document_.clear();
+    live_revision_.clear();
     if (handle->IsInPrimaryMainFrame()) {
       owner_->OnPrimaryNavigationCommitted(
           tab_, handle->GetNavigationId(),
@@ -564,6 +638,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   }
 
   void PrimaryPageChanged(content::Page& page) override {
+    live_document_.clear();
+    live_revision_.clear();
     if (owner_->wheel_controller_ && !replacement_pending_) {
       owner_->wheel_controller_->TabDocumentChanged(tab_);
     }
@@ -577,6 +653,13 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
   }
 
  private:
+  std::unique_ptr<content::ScopedAccessibilityMode> live_mode_;
+  base::OneShotTimer live_idle_;
+  std::string live_document_;
+  std::string live_revision_;
+  uint64_t live_grant_ = 0;
+  uint64_t live_wheel_ = 0;
+
   void WillDiscardContents(tabs::TabInterface* tab,
                            content::WebContents* old_contents,
                            content::WebContents* new_contents) {
@@ -739,7 +822,11 @@ class BrowserAutomationHost::PendingPopupWatcher
 };
 
 BrowserAutomationHost::BrowserAutomationHost()
-    : popup_clock_(base::DefaultTickClock::GetInstance()) {
+    : BrowserAutomationHost(Driver::kSession) {}
+
+BrowserAutomationHost::BrowserAutomationHost(Driver driver)
+    : AutomationHost(driver),
+      popup_clock_(base::DefaultTickClock::GetInstance()) {
   // The host is created after the browser starts (PostBrowserStart), when
   // the startup profile is loaded: pin it now, not whenever a client first
   // asks. Explicit selection is a C1 decision (see the status file).
@@ -853,13 +940,16 @@ content::RenderWidgetHost* BrowserAutomationHost::AuthorizeNativeWheelEvent(
 }
 
 bool BrowserAutomationHost::HasNativeScroll() const {
-  return !!wheel_controller_;
+  return accepts_sessions() && !!wheel_controller_;
 }
 
 AutomationHost::PreparedNativeScroll BrowserAutomationHost::PrepareNativeScroll(
     const std::string& lane,
     TabKey tab) {
-  using Error = AutomationHost::NativeInputError;
+  using Error = NativeInputError;
+  if (!accepts_sessions()) {
+    return base::unexpected(Error::kUnavailable);
+  }
   auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   if (auto error = NativeInputTargetError(lane, tab, frame)) {
@@ -909,7 +999,8 @@ AutomationHost::PreparedNativeScroll BrowserAutomationHost::PrepareNativeScroll(
 }
 
 bool BrowserAutomationHost::HasNativeControls() const {
-  return wheel_controller_ && base::TimeTicks::IsConsistentAcrossProcesses();
+  return accepts_sessions() && wheel_controller_ &&
+         base::TimeTicks::IsConsistentAcrossProcesses();
 }
 
 void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
@@ -1347,6 +1438,24 @@ int BrowserAutomationHost::ComposerBottomInset(TabKey tab) const {
       browser ? ComposerPageViewport::Get(browser->GetUnownedUserDataHost())
               : nullptr;
   return viewport ? viewport->BottomInset(*contents) : 0;
+}
+
+std::optional<std::string> BrowserAutomationHost::LiveRevision(
+    const std::string& lane, TabKey tab) {
+  auto* contents = ContentsFor(tab);
+  const auto wheel = WheelMutationRevision(tab);
+  if (!wheel || !contents || IsTablessLane(lane) || !IsTabVisible(tab) ||
+      magican::NoAiTab(contents) || magican::HasNoAiSiteRule(contents) ||
+      !contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+      NativeInputTargetError(lane, tab, contents->GetPrimaryMainFrame())) {
+    return std::nullopt;
+  }
+  return watchers_.at(tab)->LiveRevision(registry_.GrantGeneration(lane), *wheel);
+}
+
+std::string BrowserAutomationHost::LiveDocument(TabKey tab) const {
+  auto it = watchers_.find(tab);
+  return it == watchers_.end() ? std::string() : it->second->LiveDocument();
 }
 
 bool BrowserAutomationHost::IsTabVisible(TabKey tab) const {
@@ -2993,6 +3102,9 @@ void BrowserAutomationHost::OnNoAiTabChanged(
   if (!tab) {
     return;
   }
+  if (auto it = watchers_.find(*tab); it != watchers_.end()) {
+    it->second->StopLive();
+  }
   if (tab_management_) {
     tab_management_->ForgetContents(contents.get());
   }
@@ -3992,6 +4104,9 @@ void BrowserAutomationHost::OnTablessPopup(TabKey opener,
 }
 
 void BrowserAutomationHost::OnLaneRevoked(const std::string& lane) {
+  for (TabKey tab : registry_.OwnedTabs(lane)) {
+    StopLiveObservation(tab);
+  }
   // D6: a revoked tab-less lane is reclaimed after the grace unless Magician
   // grants it again. An isolated visible lane's window closes and its slot
   // drains now (v1.3.1); the store closes its tabs on a task. Other visible
@@ -4249,7 +4364,25 @@ void BrowserAutomationHost::ForceCloseTabsInPartition(
   }
 }
 
+void BrowserAutomationHost::StopLiveObservation(TabKey tab) {
+  if (auto it = watchers_.find(tab); it != watchers_.end()) {
+    it->second->StopLive();
+  }
+}
+
+void BrowserAutomationHost::OnTabControlChanged(TabKey tab) {
+  StopLiveObservation(tab);
+}
+
+void BrowserAutomationHost::OnTabLaneChanged(
+    TabKey tab, const std::optional<std::string>& lane) {
+  StopLiveObservation(tab);
+}
+
 void BrowserAutomationHost::OnLaneRunEnded(const std::string& lane) {
+  for (TabKey tab : registry_.OwnedTabs(lane)) {
+    StopLiveObservation(tab);
+  }
   // X1 I-2: the slot reservation ends with the run, before a fresh grant
   // of the lane id can see it. The store closes the run's targets on a
   // task: observers must not close tabs synchronously (lane_observers.h).

@@ -10,6 +10,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_user_gesture_details.h"
+#include "components/tabs/public/tab_interface.h"
 
 HoverTabSelector::HoverTabSelector(TabStripModel* tab_strip_model)
     : tab_strip_model_(tab_strip_model), tab_transition_tab_index_(-1) {
@@ -19,26 +20,27 @@ HoverTabSelector::HoverTabSelector(TabStripModel* tab_strip_model)
 HoverTabSelector::~HoverTabSelector() = default;
 
 void HoverTabSelector::StartTabTransition(int index) {
-  // If there is a transition underway already, only start a new
-  // transition (canceling the old one) if the target tab differs.
-  if (weak_factory_.HasWeakPtrs()) {
-    if (index == tab_transition_tab_index_) {
-      return;
-    }
+  auto* active = tab_strip_model_->GetActiveTab();
+  if (!active || !tab_strip_model_->ContainsIndex(index) ||
+      index == tab_strip_model_->active_index()) {
     CancelTabTransition();
+    return;
   }
-  // Start a new transition if the target isn't active already.
-  if (index != tab_strip_model_->active_index()) {
-    // The delay between beginning to hover over a tab and the transition
-    // to that tab taking place.
-    const base::TimeDelta kHoverTransitionDelay = base::Milliseconds(500);
-    tab_transition_tab_index_ = index;
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&HoverTabSelector::PerformTabTransition,
-                       weak_factory_.GetWeakPtr()),
-        kHoverTransitionDelay);
+
+  auto* destination = tab_strip_model_->GetTabAtIndex(index);
+  if (weak_factory_.HasWeakPtrs() && index == tab_transition_tab_index_ &&
+      destination_.get() == destination && active_at_start_.get() == active) {
+    return;
   }
+  CancelTabTransition();
+  active_at_start_ = active->GetWeakPtr();
+  destination_ = destination->GetWeakPtr();
+  tab_transition_tab_index_ = index;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+      FROM_HERE,
+      base::BindOnce(&HoverTabSelector::PerformTabTransition,
+                     weak_factory_.GetWeakPtr()),
+      base::Milliseconds(500));
 }
 
 void HoverTabSelector::CancelTabTransition() {
@@ -48,9 +50,13 @@ void HoverTabSelector::CancelTabTransition() {
 }
 
 void HoverTabSelector::PerformTabTransition() {
-  CHECK(tab_transition_tab_index_ >= 0 &&
-            tab_transition_tab_index_ < tab_strip_model_->count(),
-        base::NotFatalUntil::M162);
+  if (!active_at_start_ || !destination_ ||
+      active_at_start_.get() != tab_strip_model_->GetActiveTab() ||
+      !tab_strip_model_->ContainsIndex(tab_transition_tab_index_) ||
+      tab_strip_model_->GetTabAtIndex(tab_transition_tab_index_) !=
+          destination_.get()) {
+    return;
+  }
   tab_strip_model_->ActivateTabAt(
       tab_transition_tab_index_,
       TabStripUserGestureDetails(

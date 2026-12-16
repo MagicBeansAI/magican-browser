@@ -78,12 +78,29 @@ class FakeChannel : public TabChannel {
 
 class FakeHost : public AutomationHost {
  public:
+  FakeHost() = default;
+  explicit FakeHost(Driver driver) : AutomationHost(driver) {}
   LaneRegistry& registry() override { return registry_; }
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override {
     auto it = wheel_revisions.find(tab);
     return it == wheel_revisions.end() ? std::optional<uint64_t>(0)
                                        : it->second;
   }
+  std::optional<TabKey> LiveTarget(std::string_view target_id) const override {
+    for (const auto& [key, target] : tabs_) {
+      if (target.target_id == target_id) {
+        return key;
+      }
+    }
+    return std::nullopt;
+  }
+  std::optional<std::string> LiveRevision(const std::string& lane,
+                                          TabKey tab) override {
+    ++revision_reads;
+    return std::string(32, 'A');
+  }
+  std::string LiveDocument(TabKey tab) const override { return "document"; }
+  int revision_reads = 0;
   bool KeepWheelHeldTab(TabKey tab) const override {
     return wheel_holds.contains(tab);
   }
@@ -967,6 +984,24 @@ TEST_F(MagicanAutomationSessionTest, GarbageBeforeHelloCloses) {
   base::DictValue reply = Call("not json");
   EXPECT_EQ(kErrorHelloRequired, ErrorCode(reply));
   EXPECT_TRUE(closed_);
+}
+
+TEST_F(MagicanAutomationSessionTest, LiveHostRefusesEvenCurrentScopedGrant) {
+  FakeHost isolated(AutomationHost::Driver::kLive);
+  const std::string token = isolated.registry().GrantLane("thread-1");
+  ASSERT_TRUE(isolated.registry().Own("thread-1", 17));
+  AutomationSession other(
+      &isolated, PeerIdentity::Unverified(),
+      base::BindRepeating([](std::string) { return true; }),
+      base::BindLambdaForTesting([&] { closed_ = true; }));
+  other.OnClientMessage(base::StrCat(
+      {R"({"id":0,"method":"Magican.hello","params":{"protocol":0,)",
+       R"("client":"agent-browser","lane":"thread-1","token":")", token,
+       R"("}})"}));
+  EXPECT_TRUE(closed_);
+  EXPECT_FALSE(other.hello_done());
+  EXPECT_EQ(0, isolated.registry().LiveConnections("thread-1"));
+  EXPECT_TRUE(isolated.registry().IsOwned("thread-1", 17));
 }
 
 TEST_F(MagicanAutomationSessionTest, HelloAccepted) {
@@ -1961,6 +1996,78 @@ TEST_F(MagicanAutomationSessionTest, TablessLaneCannotBindATab) {
   Hello("magician", "null");
   EXPECT_EQ(-32602, ErrorCode(Call(R"({"id":1,"method":"Magican.bindTab",)"
                                    R"("params":{"lane":"t1","tabId":3}})")));
+}
+
+TEST_F(MagicanAutomationSessionTest, LiveRevisionRequiresCurrentSingleTabGrant) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.AddTab(2, "https://second.example/");
+  host_.registry().Own("t1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  const auto token = host_.registry().GrantLane("t1");
+  auto request = [](const std::string& credential) {
+    return base::StrCat(
+        {R"({"id":1,"method":"Magican.liveRevision","params":)",
+         R"({"lane":"t1","token":")", credential, R"("}})"});
+  };
+  Hello("agent-browser", R"("t1")");
+  EXPECT_EQ(-32601, ErrorCode(Call(request(token))));
+  CreateSession();
+  Hello("magician", "null");
+  EXPECT_EQ(-32601, ErrorCode(Call(request(token))));
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(-32602, ErrorCode(Call(request(std::string(64, 'z')))));
+  host_.private_tab = 1;
+  EXPECT_FALSE(Call(request(token)).FindStringByDottedPath("result.revision"));
+  host_.private_tab = 0;
+  host_.registry().SetControl(1, Control::kUser);
+  EXPECT_FALSE(Call(request(token)).FindStringByDottedPath("result.revision"));
+  EXPECT_EQ(0, host_.revision_reads);
+  host_.registry().SetControl(1, Control::kAgent);
+  auto answer = Call(request(token));
+  ASSERT_TRUE(answer.FindDict("result"));
+  EXPECT_EQ(1u, answer.FindDict("result")->size());
+  EXPECT_TRUE(answer.FindStringByDottedPath("result.revision"));
+  host_.registry().Own("t1", 2);
+  EXPECT_FALSE(Call(request(token)).FindStringByDottedPath("result.revision"));
+  auto targeted = [&](const std::string& id) {
+    return Call(base::StrCat(
+        {R"({"id":2,"method":"Magican.liveRevision","params":)",
+         R"({"lane":"t1","token":")", token, R"(","targetId":")", id, R"("}})"}));
+  };
+  EXPECT_EQ(true, targeted("").FindBoolByDottedPath("result.needsTarget"));
+  EXPECT_TRUE(targeted("T1").FindStringByDottedPath("result.revision"));
+  host_.AddTab(3, "https://foreign.example/");
+  host_.registry().Own("other", 3);
+  EXPECT_FALSE(targeted("T3").FindStringByDottedPath("result.revision"));
+  host_.private_tab = 2;
+  EXPECT_FALSE(targeted("T2").FindStringByDottedPath("result.revision"));
+  host_.registry().RevokeLane("t1");
+  EXPECT_EQ(-32602, ErrorCode(Call(request(token))));
+  EXPECT_EQ(2, host_.revision_reads);
+}
+
+TEST_F(MagicanAutomationSessionTest, LiveGuardBindsTheObservedRevision) {
+  host_.AddTab(1, "https://fixture.example/");
+  host_.registry().Own("t1", 1);
+  host_.registry().SetControl(1, Control::kAgent);
+  const auto token = host_.registry().GrantLane("t1");
+  const std::string guard(32, 'b');
+  auto arm = [&](char revision) {
+    return Call(base::StrCat({
+        R"({"id":1,"method":"Magican.liveRevision","params":)",
+        R"({"lane":"t1","token":")", token, R"(","targetId":"T1","arm":")",
+        guard, R"(","expected":")", std::string(32, revision), R"("}})"}));
+  };
+  CreateSession(PeerIdentity::Verified("com.magicbeans.magician"));
+  Hello("magician", "null");
+  EXPECT_EQ(false, arm('C').FindBoolByDottedPath("result.armed"));
+  EXPECT_EQ(true, arm('A').FindBoolByDottedPath("result.armed"));
+  EXPECT_EQ(false, arm('A').FindBoolByDottedPath("result.armed"));
+  auto finish = Call(base::StrCat({
+      R"({"id":2,"method":"Magican.liveRevision","params":)",
+      R"({"lane":"t1","token":")", token, R"(","finish":")", guard, R"("}})"}));
+  EXPECT_EQ(true, finish.FindBoolByDottedPath("result.released"));
 }
 
 TEST_F(MagicanAutomationSessionTest, ReadWheelDriverRequiresVerifiedControl) {

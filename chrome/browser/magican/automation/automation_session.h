@@ -128,7 +128,13 @@ enum class BindRefusal {
 // BrowserAutomationHost; tests use a fake. UI thread.
 class AutomationHost {
  public:
+  // A host has exactly one input owner for its entire lifetime. No wire
+  // message, lane token or reconnect can switch it to another driver.
+  enum class Driver { kSession, kLive };
+  AutomationHost() = default;
+  explicit AutomationHost(Driver driver) : driver_(driver) {}
   virtual ~AutomationHost() = default;
+  bool accepts_sessions() const { return driver_ == Driver::kSession; }
 
   virtual LaneRegistry& registry() = 0;
   virtual base::UnguessableToken PrepareTapePointerRelease(
@@ -152,6 +158,17 @@ class AutomationHost {
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.
   virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;
+  // Read-only lookup. FindTarget can claim an unowned pending popup.
+  virtual std::optional<TabKey> LiveTarget(std::string_view target_id) const {
+    return std::nullopt;
+  }
+  // Ephemeral equality hint only. An empty string means AX is warming.
+  // nullopt means unavailable. Neither grants authority to send input.
+  virtual std::optional<std::string> LiveRevision(const std::string& lane,
+                                                  TabKey tab) {
+    return std::nullopt;
+  }
+  virtual std::string LiveDocument(TabKey tab) const { return {}; }
   // True while the tab is on screen. Content forbids freezing or unfreezing a
   // visible page, so the lane bootstrap skips Page.setWebLifecycleState then.
   virtual bool IsTabVisible(TabKey tab) const;
@@ -413,6 +430,9 @@ class AutomationHost {
   // The target behind `tab` lives in a lane slot's partition (a tab-less
   // target, a promoted one, or a window of theirs). The default: no.
   virtual bool InLanePartition(TabKey tab) const;
+
+ private:
+  const Driver driver_ = Driver::kSession;
 };
 
 // The protocol side of one browser.sock connection: the Magican.hello
@@ -627,6 +647,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // Contract v1 §4.5.
   void SetLaneStatus(int id, const base::DictValue& params);
   bool PeerGrantReleaseAcknowledged(const base::DictValue& params);
+  void ReadLiveRevision(int id, const base::DictValue& params);
   void ReadWheelDriver(int id, const base::DictValue& params);
   // Contract v1 §4.6.
   void BindTab(int id, const base::DictValue& params);
@@ -740,6 +761,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
   // A scoped lane drives only tabs it still owns: a tab handed to the user
   // by Magican.closeLane or dropped from the lane is detached (spec O5, O10).
   bool LaneStillOwns(const Attachment& attachment) const;
+  bool LiveGuardAllows(TabKey tab, bool start);
   // A viewer sees its target and popups opened from it while it is up,
   // while each opener still has the DevTools id from that opening. A
   // contents replacement drops the edges under that opener. A navigation

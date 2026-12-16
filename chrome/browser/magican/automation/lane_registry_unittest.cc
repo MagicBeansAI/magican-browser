@@ -20,6 +20,30 @@ namespace {
 
 using Tabs = std::vector<TabKey>;
 
+TEST(MagicanLaneRegistryTest, LiveGuardRequiresExactGrantAndRelease) {
+  LaneRegistry registry;
+  registry.Own("a", 1);
+  registry.SetControl(1, Control::kAgent);
+  LaneRegistry::LiveGuard pin{1, "first", "revision", "document", 1};
+  EXPECT_FALSE(registry.ArmLiveGuard("a", pin));
+  registry.GrantLane("a");
+  registry.GrantLane("b");
+  EXPECT_FALSE(registry.ArmLiveGuard("b", pin));
+  ASSERT_TRUE(registry.ArmLiveGuard("a", pin));
+  pin.id = "second";
+  EXPECT_FALSE(registry.ArmLiveGuard("a", pin));
+  EXPECT_FALSE(registry.FinishLiveGuard("a", pin.id));
+  ASSERT_NE(nullptr, registry.GetLiveGuard("a"));
+  EXPECT_EQ("first", registry.GetLiveGuard("a")->id);
+  EXPECT_TRUE(registry.FinishLiveGuard("a", "first"));
+  registry.SetControl(1, Control::kUser);
+  EXPECT_FALSE(registry.ArmLiveGuard("a", pin));
+  registry.SetControl(1, Control::kAgent);
+  ASSERT_TRUE(registry.ArmLiveGuard("a", pin));
+  registry.RevokeLane("a");
+  EXPECT_EQ(nullptr, registry.GetLiveGuard("a"));
+}
+
 // seed_owned_tabs_is_idempotent
 TEST(MagicanLaneRegistryTest, OwnIsIdempotent) {
   LaneRegistry registry;

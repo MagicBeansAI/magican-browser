@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'">
+    <title>Catalog</title>
+  </head>
+  <body>
+    <main>
+      <h1>Catalog</h1>
+      <label>
+        <span>Search the catalog</span>
+        <input type="text" aria-label="Search the catalog" autocomplete="off" value="Stationery">
+      </label>
+      <label>
+        <input type="checkbox">
+        Include archived editions
+      </label>
+      <section aria-label="Catalog results" aria-live="polite" aria-busy="false">
+        <p>Browse stationery and field journals.</p>
+        <ul>
+          <li><button type="button">Field journal</button></li>
+          <li><button type="button">Pocket sketchbook</button></li>
+          <li hidden><button type="button">Atlas notebook</button></li>
+        </ul>
+      </section>
+      <aside hidden aria-label="Atlas notebook preview" role="dialog">
+        <h2>Atlas notebook</h2>
+        <p>A compact notebook for field notes and sketches.</p>
+        <button type="button">View details</button>
+        <button type="button">Close preview</button>
+      </aside>
+    </main>
+    <script src="catalog.js"></script>
+  </body>
+</html>

@@ -802,7 +802,29 @@ uint64_t LaneRegistry::GrantGeneration(const std::string& lane) const {
 }
 
 void LaneRegistry::AdvanceGrantGeneration(const std::string& lane) {
+  live_guards_.erase(lane);
   ++grant_generation_[lane];
+}
+
+bool LaneRegistry::ArmLiveGuard(const std::string& lane, LiveGuard guard) {
+  return IsGranted(lane) && RunIsOpen(lane) && IsOwned(lane, guard.tab) &&
+         GetControl(guard.tab) == Control::kAgent &&
+         live_guards_.try_emplace(lane, std::move(guard)).second;
+}
+
+LaneRegistry::LiveGuard* LaneRegistry::GetLiveGuard(const std::string& lane) {
+  auto it = live_guards_.find(lane);
+  return it == live_guards_.end() ? nullptr : &it->second;
+}
+
+bool LaneRegistry::FinishLiveGuard(const std::string& lane,
+                                   const std::string& id) {
+  auto* guard = GetLiveGuard(lane);
+  if (!guard || guard->id != id) {
+    return false;
+  }
+  live_guards_.erase(lane);
+  return true;
 }
 
 void LaneRegistry::EndRun(const std::string& lane, bool keep_tabs) {

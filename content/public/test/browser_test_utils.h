@@ -66,6 +66,7 @@
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 #include "third_party/blink/public/mojom/frame/frame.mojom-test-utils.h"
 #include "third_party/blink/public/mojom/frame/user_activation_update_types.mojom.h"
 #include "third_party/blink/public/mojom/keyboard_lock/keyboard_lock.mojom-shared.h"
@@ -163,6 +164,11 @@ class ScopedAllowRendererCrashes;
 class ScreenOrientationDelegate;
 class ToRenderFrameHost;
 class WebContents;
+
+// A test can pin an already committed, live renderer document without
+// depending on RenderFrameHostImpl outside content.
+std::optional<blink::DocumentToken> ActiveDocumentTokenForTesting(
+    RenderFrameHost* frame);
 
 double GetPendingZoomLevel(RenderWidgetHost* render_widget_host);
 

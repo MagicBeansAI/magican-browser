@@ -263,6 +263,7 @@ static_library("renderer") {
   }
 
   if (!is_android) {
+    deps += [ "//crypto" ]
     sources += [
       "magican_native_control_agent.cc",
       "magican_native_control_agent.h",
