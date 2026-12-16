@@ -1585,7 +1585,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
     const auto* slot = paired_offer_->FindDict("profile");
     const auto* sync_id = slot ? slot->FindString("id") : nullptr;
-    if (!result.key || !principal || !set || !sync_id ||
+    const auto* stamp = paired_offer_->FindString("pipe_stamp");
+    if (!result.key || !principal || !set || !sync_id || !stamp ||
+        !IsValidPairedPipeStamp(*stamp) ||
         !sync::IsValidSyncProfileId(*sync_id)) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sync profile could not be checked.");
@@ -1593,7 +1595,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     verified_paired_key_ = std::move(result.key);
     verified_join_keys_.insert_or_assign(
-        *set, VerifiedJoinKey{*principal, *sync_id, *verified_paired_key_});
+        *set, VerifiedJoinKey{paired_offer_->Clone(), *stamp, *verified_paired_key_});
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", true));
   }
@@ -1618,16 +1620,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const base::DictValue& offer) {
     const auto* binding = offer.FindDict("binding");
     const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
-    const auto* principal = offer.FindString("principal");
-    const auto* slot = offer.FindDict("profile");
-    const auto* sync_id = slot ? slot->FindString("id") : nullptr;
-    if (!set || !principal || !sync_id ||
-        !slot->FindBool("confirmed").value_or(false)) {
+    const auto* stamp = offer.FindString("pipe_stamp");
+    if (!set || !stamp || !IsValidPairedPipeStamp(*stamp))
       return std::nullopt;
-    }
     const auto it = verified_join_keys_.find(*set);
-    if (it == verified_join_keys_.end() || it->second.principal != *principal ||
-        it->second.sync_id != *sync_id) {
+    if (it == verified_join_keys_.end() ||
+        !SameConfirmedPairedOffer(it->second.offer, offer) ||
+        !SamePairedPipeStamp(it->second.stamp, *stamp)) {
       return std::nullopt;
     }
     return it->second.key;
@@ -1775,10 +1774,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     // against the old one; an unchanged binding keeps it.
     const auto previous =
         paired_offer_ ? JoinBindingForSet(*paired_offer_, set) : std::nullopt;
-    if (paired_offer_access_ && !SamePairedAccess(*paired_offer_access_, *current)) {
-      verified_join_keys_.clear();
-      verified_paired_key_.reset();
-    } else if (previous && *previous != *binding) {
+    if (previous && *previous != *binding) {
       DiscardVerifiedJoinKey();
     } else if (!previous) {
       // The single-offer legacy key cannot follow another stashed set.
@@ -4595,8 +4591,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::string paired_offer_id_;
   std::optional<sync::SyncKey> verified_paired_key_;
   struct VerifiedJoinKey {
-    std::string principal;
-    std::string sync_id;
+    base::DictValue offer;
+    std::string stamp;
     sync::SyncKey key;
   };
   // Verified codes are kept per exact bound profile in the current pairing,
