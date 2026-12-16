@@ -314,10 +314,17 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
     return {};
   if (journal.state == PairedJournalState::kPresent) {
     const auto plan = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
-    const auto* primary = plan ? plan->FindDict("primary_offer") : nullptr;
-    const auto* saved_stamp = primary ? primary->FindString("pipe_stamp") : nullptr;
-    if (!primary || !saved_stamp || !SamePairedPipeStamp(*saved_stamp, *stamp) ||
-        !SameConfirmedPairedOffer(*primary, offered))
+    const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+    if (!rows)
+      return {};
+    const bool matches_saved_row = std::ranges::any_of(*rows, [&](const auto& value) {
+      const auto* row = value.GetIfDict();
+      const auto* saved = row ? row->FindDict("offer") : nullptr;
+      const auto* saved_stamp = row ? row->FindString("pipe_stamp") : nullptr;
+      return saved && saved_stamp && SamePairedPipeStamp(*saved_stamp, *stamp) &&
+             SameConfirmedPairedOffer(*saved, offered);
+    });
+    if (!matches_saved_row)
       return {};
   }
 
