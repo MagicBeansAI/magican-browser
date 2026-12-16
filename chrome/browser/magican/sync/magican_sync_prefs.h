@@ -80,6 +80,8 @@ enum class SyncRoute { kLocal, kPipe };
 
 struct SyncPipeScope {
   std::string owner;
+  std::string principal;
+  std::string origin;
   std::string workspace;
   std::string device;
   std::string server;

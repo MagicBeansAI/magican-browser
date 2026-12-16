@@ -96,17 +96,20 @@ std::optional<SyncSettings> ReadSyncSettings(const PrefService& prefs) {
     const auto& scope = prefs.GetDict(kSyncPipeScopePref);
     if (!scope.empty()) {
       const auto* owner = scope.FindString("owner");
+      const auto* principal = scope.FindString("principal");
+      const auto* origin = scope.FindString("origin");
       const auto* workspace = scope.FindString("workspace");
       const auto* device = scope.FindString("device");
       const auto* server = scope.FindString("server");
       const auto* peer = scope.FindString("peer");
       const auto* scope_id = scope.FindString("sync_profile");
-      if (!owner || owner->empty() || !workspace || workspace->empty() ||
+      if (!owner || owner->empty() || !principal || principal->empty() ||
+          !origin || origin->empty() || !workspace || workspace->empty() ||
           !device || device->empty() || !server || server->empty() ||
           !peer || peer->empty() || !scope_id || *scope_id != id) {
         return std::nullopt;
       }
-      settings.pipe_scope = SyncPipeScope{*owner, *workspace, *device,
+      settings.pipe_scope = SyncPipeScope{*owner, *principal, *origin, *workspace, *device,
                                           *server, *peer};
     }
   } else {

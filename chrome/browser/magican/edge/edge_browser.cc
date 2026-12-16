@@ -152,7 +152,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
       if (!route->access || !route->access->lease || !route->access->lease->IsLive())
         continue;
       if (std::ranges::none_of(result, [&](const auto& existing) {
-            return existing.workspace == route->access->workspace &&
+            return existing.principal == route->access->principal &&
+                   existing.engine_origin == route->access->engine_origin &&
+                   existing.workspace == route->access->workspace &&
                    existing.device_id == route->access->device_id;
           }))
         result.push_back(*route->access);
@@ -289,6 +291,7 @@ class EdgeBrowser final : public ProfileManagerObserver,
     EdgeSyncPipeAccess access;
     access.engine_origin = origin;
     access.owner_profile_path = profile_->GetPath();
+    access.principal = decoded->principal;
     access.workspace = decoded->workspace;
     access.device_id = decoded->device_id;
     access.bearer = std::move(decoded->bearer);
@@ -505,6 +508,8 @@ void MaybeStartEdgeBrowser(ProfileManager& profiles) {
           for (auto& candidate : GetLiveSyncPipeAccesses()) {
             if (candidate.lease && candidate.lease->IsLive() &&
                 candidate.owner_profile_path.AsUTF8Unsafe() == scope->owner &&
+                candidate.principal == scope->principal &&
+                candidate.engine_origin.spec() == scope->origin &&
                 candidate.workspace == scope->workspace &&
                 candidate.device_id == scope->device &&
                 candidate.lease->server_id() == scope->server &&

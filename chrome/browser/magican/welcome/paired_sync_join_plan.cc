@@ -104,6 +104,8 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
     const auto* row = value.GetIfDict();
     const auto* id = row ? row->FindString("attempt_id") : nullptr;
     const auto* workspace = row ? row->FindString("workspace") : nullptr;
+    const auto* principal = row ? row->FindString("principal") : nullptr;
+    const auto* origin = row ? row->FindString("origin") : nullptr;
     const auto* sync_id = row ? row->FindString("sync_profile") : nullptr;
     const auto* binding = row ? row->FindDict("binding") : nullptr;
     const auto* stamp = row ? row->FindString("pipe_stamp") : nullptr;
@@ -114,12 +116,14 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
     const auto* offer_profile = offer ? offer->FindDict("profile") : nullptr;
     const auto* offer_id = offer_profile ? offer_profile->FindString("id") : nullptr;
     const auto* offer_workspace = offer ? offer->FindString("workspace_id") : nullptr;
+    const auto* offer_principal = offer ? offer->FindString("principal") : nullptr;
     const auto* offer_binding = offer ? offer->FindDict("binding") : nullptr;
     const auto* offer_stamp = offer ? offer->FindString("pipe_stamp") : nullptr;
     const auto primary_row = row ? row->FindBool("is_primary") : std::nullopt;
     if (!id || !base::Uuid::ParseLowercase(*id).is_valid() ||
         *id == "00000000-0000-0000-0000-000000000000" || !ids.insert(*id).second ||
-        !workspace || !selected.contains(*workspace) ||
+        !workspace || !principal || principal->empty() || !origin || origin->empty() ||
+        !offer_principal || *principal != *offer_principal || !selected.contains(*workspace) ||
         !workspaces.insert(*workspace).second || !sync_id || !binding ||
         !stamp || !IsValidPairedPipeStamp(*stamp) || !server || server->empty() ||
         !peer || peer->empty() || !device || device->empty() || !offer ||

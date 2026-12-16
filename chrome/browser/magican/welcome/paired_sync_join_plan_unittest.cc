@@ -124,6 +124,8 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
     return base::DictValue()
         .Set("attempt_id", std::move(id))
         .Set("workspace", *offer.FindString("workspace_id"))
+        .Set("principal", *offer.FindString("principal"))
+        .Set("origin", "https://engine.example/")
         .Set("sync_profile", *offer.FindDict("profile")->FindString("id"))
         .Set("binding", offer.FindDict("binding")->Clone())
         .Set("pipe_stamp", *offer.FindString("pipe_stamp"))

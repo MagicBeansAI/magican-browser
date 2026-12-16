@@ -697,6 +697,7 @@ class EdgePipeBrowserTest : public InProcessBrowserTest {
                          generation);
     access.owner_profile_path = owner;
     access.engine_origin = GURL("https://engine.example/");
+    access.principal = "owner";
     access.workspace = hub.workspace();
     access.device_id = hub.device();
     access.bearer = hub.bearer();
@@ -1529,6 +1530,8 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
     prefs.SetDict(sync::kSyncPipeScopePref,
                   base::DictValue()
                       .Set("owner", owner.AsUTF8Unsafe())
+                      .Set("principal", access.principal)
+                      .Set("origin", access.engine_origin.spec())
                       .Set("workspace", access.workspace)
                       .Set("device", access.device_id)
                       .Set("server", access.lease->server_id())
@@ -1584,6 +1587,14 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   work_route->Refresh();
   EXPECT_FALSE(work_route->TakeRequest());
   work_pipe = MakeJoinAccess(secondary, owner, 3);
+  work_pipe.principal = "different-principal";
+  work_route->Refresh();
+  EXPECT_FALSE(work_route->TakeRequest());
+  work_pipe.principal = "owner";
+  work_pipe.engine_origin = GURL("https://other-hub.example/");
+  work_route->Refresh();
+  EXPECT_FALSE(work_route->TakeRequest());
+  work_pipe.engine_origin = GURL("https://engine.example/");
   work_route->Refresh();
   check_route(*work_route, work_pipe, kWorkSyncProfile);
   check_route(*personal_route, personal_pipe, kPersonalSyncProfile);

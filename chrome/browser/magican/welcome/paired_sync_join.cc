@@ -54,7 +54,8 @@ credential::OutboundHttp PairedSyncRequest(
 }
 
 bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
-  return !access.workspace.empty() && access.lease && access.lease->IsLive() &&
+  return !access.principal.empty() && access.engine_origin.is_valid() &&
+         !access.workspace.empty() && access.lease && access.lease->IsLive() &&
          access.lease->effective_origin().SchemeIs("http") &&
          access.lease->effective_origin().host() == "127.0.0.1";
 }
@@ -62,7 +63,9 @@ bool HasLivePairedOrigin(const edge::EdgeSyncPipeAccess& access) {
 bool IsOfferForPipe(const base::DictValue& offer,
                     const edge::EdgeSyncPipeAccess& access) {
   const auto* workspace = offer.FindString("workspace_id");
-  return workspace && *workspace == access.workspace;
+  const auto* principal = offer.FindString("principal");
+  return workspace && *workspace == access.workspace && principal &&
+         *principal == access.principal;
 }
 
 }  // namespace
@@ -144,6 +147,7 @@ std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
   if (!g_browser_process || !g_browser_process->local_state() ||
       !g_browser_process->profile_manager() || !principal ||
       principal->empty() || principal->find('/') != std::string::npos ||
+      *principal != access.principal || !access.engine_origin.is_valid() ||
       !workspace || !set || set->empty() ||
       set->find('/') != std::string::npos || !id ||
       !sync::IsValidSyncProfileId(*id) ||
@@ -201,6 +205,8 @@ std::optional<PairedBookmarkTarget> ResolvePairedBookmarkTarget(
   return PairedBookmarkTarget{*id, key, directory, personal,
                               base::DictValue()
                                   .Set("owner", access.owner_profile_path.AsUTF8Unsafe())
+                                  .Set("principal", access.principal)
+                                  .Set("origin", access.engine_origin.spec())
                                   .Set("server", access.lease->server_id())
                                   .Set("peer", access.lease->peer_node_id())
                                   .Set("device", access.device_id)
@@ -423,7 +429,9 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
   base::ListValue choices;
   std::vector<std::string> paired_ids;
   for (const auto& access : accesses) {
-    if (HasLivePairedOrigin(access)) {
+    if (HasLivePairedOrigin(access) &&
+        access.principal == accesses.front().principal &&
+        access.engine_origin == accesses.front().engine_origin) {
       paired_ids.push_back(access.workspace);
     }
   }
@@ -532,16 +540,19 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
   for (const auto& value : *rows) {
     const auto& row = value.GetDict();
     const auto* workspace = row.FindString("workspace");
+    const auto* principal = row.FindString("principal");
+    const auto* origin = row.FindString("origin");
     const auto* server = row.FindString("server");
     const auto* peer = row.FindString("peer");
     const auto* device = row.FindString("device");
     const auto* stamp = row.FindString("pipe_stamp");
     const auto* offer = row.FindDict("offer");
-    if (!workspace || !server || !peer || !device || !stamp || !offer ||
+    if (!workspace || !principal || !origin || !server || !peer || !device || !stamp || !offer ||
         attempt->retired())
       return std::nullopt;
     const auto pipe = std::ranges::find_if(live_pipes, [&](const auto& current) {
       return current.owner_profile_path == owner_profile &&
+             current.principal == *principal && current.engine_origin.spec() == *origin &&
              current.workspace == *workspace && current.device_id == *device &&
              HasLivePairedOrigin(current) && current.lease->server_id() == *server &&
              current.lease->peer_node_id() == *peer;
@@ -645,6 +656,8 @@ PairedJoinOutcome JoinPairedMemberships(
                     .Set("sync_profile", *sync_id)
                     .Set("binding", binding->Clone())
                     .Set("workspace", access.workspace)
+                    .Set("principal", access.principal)
+                    .Set("origin", access.engine_origin.spec())
                     .Set("server", access.lease->server_id())
                     .Set("peer", access.lease->peer_node_id())
                     .Set("device", access.device_id));

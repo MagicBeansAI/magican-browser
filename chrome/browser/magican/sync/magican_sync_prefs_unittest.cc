@@ -49,6 +49,7 @@ TEST(MagicanSyncPrefsTest, PipeScopeRequiresExactProfileAndCompleteIdentity) {
   prefs.SetString(kSyncProfileIdPref, kId);
   prefs.SetString(kSyncRoutePref, kRoutePipe);
   auto scope = base::DictValue().Set("owner", "/user/Default")
+      .Set("principal", "owner").Set("origin", "https://engine.example/")
       .Set("workspace", "work").Set("device", "device")
       .Set("server", "server").Set("peer", "peer")
       .Set("sync_profile", kId);

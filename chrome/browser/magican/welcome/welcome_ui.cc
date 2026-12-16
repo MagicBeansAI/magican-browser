@@ -1065,6 +1065,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               const edge::EdgeSyncPipeAccess& current) {
     return original.lease && original.lease == current.lease &&
            original.lease->IsLive() &&
+           original.principal == current.principal &&
+           original.engine_origin == current.engine_origin &&
            original.device_id == current.device_id &&
            original.bearer == current.bearer;
   }
@@ -1477,6 +1479,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                const edge::EdgeSyncPipeAccess& b) {
     return a.lease && a.lease == b.lease && a.lease->IsLive() &&
            a.owner_profile_path == b.owner_profile_path &&
+           a.principal == b.principal && a.engine_origin == b.engine_origin &&
            a.workspace == b.workspace && a.device_id == b.device_id &&
            a.bearer == b.bearer;
   }
@@ -1950,9 +1953,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the current pairing and try again.");
       return;
     }
-    std::vector<edge::EdgeSyncPipeAccess> accesses;
+    std::vector<edge::EdgeSyncPipeAccess> accesses{*requested};
     for (auto& pipe : edge::GetLiveSyncPipeAccesses()) {
-      if (pipe.owner_profile_path == profile.GetPath()) {
+      if (pipe.owner_profile_path == profile.GetPath() &&
+          pipe.principal == requested->principal &&
+          pipe.engine_origin == requested->engine_origin &&
+          !SamePairedAccess(pipe, *requested)) {
         accesses.push_back(std::move(pipe));
       }
     }
@@ -3194,11 +3200,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto scope_matches = [&](const sync::SyncSettings& settings) {
       const auto& value = settings.pipe_scope;
       const auto* workspace = scoped.pending.FindString("workspace");
+      const auto* principal = scoped.pending.FindString("principal");
+      const auto* origin = scoped.pending.FindString("origin");
       const auto* device = scoped.pending.FindString("device");
       const auto* server = scoped.pending.FindString("server");
       const auto* peer = scoped.pending.FindString("peer");
-      return value && workspace && device && server && peer &&
+      return value && principal && origin && workspace && device && server && peer &&
              value->owner == owner.GetPath().AsUTF8Unsafe() &&
+             value->principal == *principal && value->origin == *origin &&
              value->workspace == *workspace && value->device == *device &&
              value->server == *server && value->peer == *peer;
     };
@@ -3622,14 +3631,18 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         const auto active = profile ? sync::ActiveSyncSettings(*profile)
                                     : std::nullopt;
         const auto* workspace = value.pending.FindString("workspace");
+        const auto* principal = value.pending.FindString("principal");
+        const auto* origin = value.pending.FindString("origin");
         const auto* device = value.pending.FindString("device");
         const auto* server = value.pending.FindString("server");
         const auto* peer = value.pending.FindString("peer");
-        if (!profile || !active || !active->pipe_scope || !workspace ||
+        if (!profile || !active || !active->pipe_scope || !workspace || !principal || !origin ||
             !device || !server || !peer ||
             active->route != sync::SyncRoute::kPipe ||
             active->sync_profile_id != value.sync_id ||
             active->pipe_scope->owner != owner->GetPath().AsUTF8Unsafe() ||
+            active->pipe_scope->principal != *principal ||
+            active->pipe_scope->origin != *origin ||
             active->pipe_scope->workspace != *workspace ||
             active->pipe_scope->device != *device ||
             active->pipe_scope->server != *server ||
@@ -4241,6 +4254,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  active->route == sync::SyncRoute::kPipe &&
                  active->sync_profile_id == *sync_id &&
                  active->pipe_scope->owner == owner->GetPath().AsUTF8Unsafe() &&
+                 active->pipe_scope->principal == captured.principal &&
+                 active->pipe_scope->origin == captured.engine_origin.spec() &&
                  active->pipe_scope->workspace == captured.workspace &&
                  active->pipe_scope->device == captured.device_id &&
                  active->pipe_scope->server == captured.lease->server_id() &&
