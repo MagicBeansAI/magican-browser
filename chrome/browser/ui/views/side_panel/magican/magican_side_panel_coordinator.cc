@@ -71,7 +71,6 @@
 #include "base/memory/self_deleting.h"
 #include "chrome/browser/magican/browser_ui/browser_ui.h"
 #include "chrome/browser/magican/browser_ui/everyday_magic_frames.h"
-#include "chrome/browser/magican/composer/composer_document.h"
 #include "chrome/browser/magican/everyday_magic/everyday_magic_enabled.h"
 #include "chrome/browser/magican/menus/thread_ask_handler.h"
 #include "chrome/browser/magican/purposes/tab_purposes.h"
@@ -1756,7 +1755,9 @@ bool MagicanSidePanelCoordinator::MaybeOpenThreadFromAsk(
   ClearPendingCapturedAsk();
   const uint64_t action = ++thread_capture_request_;
   pending_ask_request_ = action;
-  pending_ask_authority_ = magican::composer::PinFloorAskAuthority(*browser_);
+  if (auto* view = BrowserView::GetBrowserViewForBrowser(browser_)) {
+    pending_ask_authority_ = view->PinComposerAskAuthority();
+  }
   pending_ask_draft_prompt_ = draft_prompt;
   magican::CaptureThreadBinding(
       source, selection_frame, require_selection,
@@ -1795,13 +1796,14 @@ void MagicanSidePanelCoordinator::AcceptThreadCapture(
 void MagicanSidePanelCoordinator::OfferPendingCapturedAsk(
     uint64_t capture_request) {
   offered_floor_ask_ = capture_request;
-  if (!MatchesFloorAskSource()) {
+  auto* view = BrowserView::GetBrowserViewForBrowser(browser_);
+  if (!view || !MatchesFloorAskSource()) {
     ShowCapturedAskFallback(capture_request, false);
     return;
   }
   auto* source = pending_ask_capture_->data->SourceIfCurrent();
-  magican::composer::OfferCapturedAsk(
-      *browser_, *source, capture_request, pending_ask_draft_prompt_,
+  view->OfferCapturedComposerAsk(
+      *source, capture_request, pending_ask_draft_prompt_,
       base::BindOnce(&MagicanSidePanelCoordinator::ShowCapturedAskFallback,
                      weak_factory_.GetWeakPtr(), capture_request));
   NotifyThreadBindingChanged();

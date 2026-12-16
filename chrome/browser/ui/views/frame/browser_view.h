@@ -16,6 +16,7 @@
 
 #include "base/callback_list.h"
 #include "base/containers/enum_set.h"
+#include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/scoped_observation.h"
@@ -332,6 +333,11 @@ class BrowserView : public BrowserWindow,
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
   views::WebView* composer_bar_for_testing() const;
   bool FocusComposerCommand();
+  base::RepeatingCallback<bool()> PinComposerAskAuthority();
+  void OfferCapturedComposerAsk(content::WebContents& source,
+                                uint64_t capture_request,
+                                const std::string& draft_prompt,
+                                base::OnceCallback<void(bool)> reply);
   // AU1.language.DL6 slice 2: the Go location entry delegates its focus to
   // the admitted bar through this path. Returns false when the bar is not
   // admitted or cannot take focus, preserving the Go location fallback.

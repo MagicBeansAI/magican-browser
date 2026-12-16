@@ -4007,6 +4007,19 @@ bool BrowserView::FocusComposerCommand() {
          composer_bar_->SendFocus(magican::mojom::ComposerFocusReason::kCommand);
 }
 
+base::RepeatingCallback<bool()> BrowserView::PinComposerAskAuthority() {
+  return magican::composer::PinFloorAskAuthority(*browser_);
+}
+
+void BrowserView::OfferCapturedComposerAsk(
+    content::WebContents& source,
+    uint64_t capture_request,
+    const std::string& draft_prompt,
+    base::OnceCallback<void(bool)> reply) {
+  magican::composer::OfferCapturedAsk(*browser_, source, capture_request,
+                                     draft_prompt, std::move(reply));
+}
+
 bool BrowserView::FocusComposerBarEntry() {
   // The Go location entry delegates to the bar's own focus path (the same
   // SendFocus plumbing the window's focus commands use). A hidden bar
