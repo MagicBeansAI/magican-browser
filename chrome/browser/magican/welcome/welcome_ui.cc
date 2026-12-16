@@ -480,13 +480,6 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.size() == 2 && IsSpeechId(args.FindString("targetId")) &&
            IsSpeechId(args.FindString("captureId"));
   }
-  if (operation == "applyPairedBookmarks") {
-    return args.size() == 2 && IsShortString(args.Find("offerId"), 36) &&
-           IsOneOf(args.Find("choice"), {"keep", "replace"});
-  }
-  if (operation == "restartPairedSync") {
-    return args.size() == 1 && IsShortString(args.Find("offerId"), 36);
-  }
   if (operation == "verifyPairedSyncCode") {
     return args.size() == 2 && IsShortString(args.Find("offerId"), 36) &&
            IsShortString(args.Find("code"), 128);
@@ -1258,13 +1251,6 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       HandlePairedSyncOffer(values[0],
                             values[2].GetDict().FindString("offerId"), *profile,
                             *frame, *contents);
-      return;
-    }
-    if (operation == "applyPairedBookmarks" ||
-        operation == "restartPairedSync") {
-      HandlePairedBookmarkAction(values[0], values[2].GetDict(), *profile,
-                                 *frame, *contents,
-                                 /*consume_activation=*/true);
       return;
     }
     if (operation == "verifyPairedSyncCode") {

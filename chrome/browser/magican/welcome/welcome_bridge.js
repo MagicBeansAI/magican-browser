@@ -257,9 +257,6 @@ Object.defineProperty(window, 'magicanWelcome', {
       read: () => invoke('readPairedSyncOffer'),
       confirm: offerId => invoke('confirmPairedSyncOffer', {offerId}),
       verifyCode: (offerId, code) => invoke('verifyPairedSyncCode', {offerId, code}),
-      applyBookmarks: (offerId, choice) =>
-        invoke('applyPairedBookmarks', {offerId, choice}),
-      restartSync: offerId => invoke('restartPairedSync', {offerId}),
     }),
     getAppearance: () => invoke('getAppearance'),
     observeAppearance(onChange) {
