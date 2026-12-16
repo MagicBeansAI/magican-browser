@@ -15,10 +15,12 @@
 #include "base/apple/scoped_cftyperef.h"
 #include "base/base64.h"
 #include "base/containers/to_vector.h"
+#include "base/memory/ref_counted.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/threading/scoped_blocking_call.h"
 #include "crypto/apple/keychain_v2.h"
 #include "crypto/hash.h"
@@ -147,7 +149,9 @@ base::expected<std::string, SpendConfirmationKeyError> SpendConfirmationReason(
     const auto& payment = *binding.payment;
     NSDictionary* signed_payment =
         base::apple::ObjCCast<NSDictionary>(terms[@"payment"]);
-    if (!IsValidSpendPaymentPayee(payment) || !signed_payment ||
+    if ((payment.read_from_page &&
+         (!binding.execution_id || !binding.capture_id)) ||
+        !IsValidSpendPaymentPayee(payment) || !signed_payment ||
         signed_payment.count != (payment.read_from_page ? 4u : 3u) ||
         (payment.read_from_page &&
          JsonString(signed_payment, @"source") != "page_read") ||
@@ -256,15 +260,20 @@ base::expected<ScopedCFTypeRef<SecKeyRef>, SpendConfirmationKeyError> FindKey(
   return ScopedCFTypeRef<SecKeyRef>(key, base::scoped_policy::RETAIN);
 }
 
-ScopedCFTypeRef<SecKeyRef> CreateKey(CFStringRef access_group,
-                                     LAContext* context,
-                                     bool allow_device_password) {
+ScopedCFTypeRef<SecAccessControlRef> SpendKeyAccessControl(
+    bool allow_device_password) {
   const auto verification = allow_device_password
                                 ? kSecAccessControlUserPresence
                                 : kSecAccessControlBiometryCurrentSet;
-  ScopedCFTypeRef<SecAccessControlRef> control(SecAccessControlCreateWithFlags(
+  return ScopedCFTypeRef<SecAccessControlRef>(SecAccessControlCreateWithFlags(
       kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
       kSecAccessControlPrivateKeyUsage | verification, nullptr));
+}
+
+ScopedCFTypeRef<SecKeyRef> CreateKey(CFStringRef access_group,
+                                     LAContext* context,
+                                     bool allow_device_password) {
+  auto control = SpendKeyAccessControl(allow_device_password);
   if (!control) {
     return {};
   }
@@ -286,6 +295,48 @@ ScopedCFTypeRef<SecKeyRef> CreateKey(CFStringRef access_group,
   };
   return KeychainV2::GetInstance().KeyCreateRandomKey(
       (__bridge CFDictionaryRef)attributes, nullptr);
+}
+
+bool AuthenticatePagePayment(LAContext* context,
+                             NSString* reason,
+                             base::Time expires_at,
+                             base::FunctionRef<bool()> still_current) {
+  auto control = SpendKeyAccessControl(/*allow_device_password=*/true);
+  const auto remaining = expires_at - base::Time::Now();
+  if (!control || !still_current() || !remaining.is_positive()) {
+    return false;
+  }
+  const auto deadline =
+      base::TimeTicks::Now() + std::min(remaining, kMaxChallengeLifetime);
+  struct AuthenticationReply {
+    base::WaitableEvent completed;
+    bool accepted = false;
+  };
+  auto result =
+      base::MakeRefCounted<base::RefCountedData<AuthenticationReply>>();
+  [context evaluateAccessControl:control.get()
+                       operation:LAAccessControlOperationUseKeySign
+                 localizedReason:reason
+                           reply:^(BOOL success, NSError*) {
+                             result->data.accepted = success;
+                             result->data.completed.Signal();
+                           }];
+
+  // The system reply may arrive after cancellation. Only the waiting worker
+  // can use a result, and only while this payment and its source are current.
+  for (;;) {
+    const auto time_left = deadline - base::TimeTicks::Now();
+    if (!still_current() || !time_left.is_positive() ||
+        expires_at <= base::Time::Now()) {
+      return false;
+    }
+    if (result->data.completed.TimedWait(
+            std::min(time_left, base::Milliseconds(100)))) {
+      return result->data.accepted && still_current() &&
+             base::TimeTicks::Now() < deadline &&
+             base::Time::Now() < expires_at;
+    }
+  }
 }
 
 base::expected<SpendConfirmationPublicKey, SpendConfirmationKeyError> PublicKey(
@@ -348,14 +399,19 @@ EnrollSpendConfirmationKeyForThisMac(bool allow_device_password) {
 
 base::expected<std::vector<uint8_t>, SpendConfirmationKeyError>
 SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
-                                const SpendConfirmationBinding& binding) {
+                                const SpendConfirmationBinding& binding,
+                                base::FunctionRef<bool()> still_current) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::WILL_BLOCK);
   auto authentication_reason =
       internal::SpendConfirmationReason(challenge, binding, base::Time::Now());
   if (!authentication_reason.has_value()) {
     return base::unexpected(authentication_reason.error());
   }
+  if (!still_current()) {
+    return base::unexpected(SpendConfirmationKeyError::kRefused);
+  }
   const bool allow_device_password = binding.payment.has_value();
+  const bool page_payment = binding.payment && binding.payment->read_from_page;
   auto access_group = ApplicationIdentifier();
   LAContext* context = CreateSpendContext(allow_device_password);
   if (!access_group || !context) {
@@ -367,16 +423,33 @@ SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
     return base::unexpected(SpendConfirmationKeyError::kRefused);
   }
   context.localizedReason = reason;
+  if (page_payment) {
+    if (!AuthenticatePagePayment(context, reason, binding.expires_at,
+                                 still_current)) {
+      [context invalidate];
+      return base::unexpected(SpendConfirmationKeyError::kRefused);
+    }
+    // The Keychain can use this operation's authenticated context. It cannot
+    // start another prompt or fall back if access still requires interaction.
+    context.interactionNotAllowed = YES;
+  }
   auto key = FindKey(access_group.get(), context, allow_device_password);
   if (!key.has_value()) {
+    [context invalidate];
     return base::unexpected(key.error());
   }
   if (!*key) {
+    [context invalidate];
     return base::unexpected(SpendConfirmationKeyError::kKeyChanged);
   }
   auto public_key = PublicKey(key->get());
   if (!public_key.has_value() || public_key->id != binding.enrolled_key_id) {
+    [context invalidate];
     return base::unexpected(SpendConfirmationKeyError::kKeyChanged);
+  }
+  if (!still_current() || binding.expires_at <= base::Time::Now()) {
+    [context invalidate];
+    return base::unexpected(SpendConfirmationKeyError::kRefused);
   }
   NSData* data = [NSData dataWithBytes:challenge.data()
                                 length:challenge.size()];
@@ -384,7 +457,7 @@ SignSpendConfirmationForThisMac(base::span<const uint8_t> challenge,
       key->get(), kSecKeyAlgorithmECDSASignatureMessageX962SHA256,
       (__bridge CFDataRef)data, nullptr);
   [context invalidate];
-  if (!signature) {
+  if (!signature || !still_current()) {
     return base::unexpected(SpendConfirmationKeyError::kRefused);
   }
   if (binding.expires_at <= base::Time::Now()) {

@@ -1106,7 +1106,7 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
   uint64_t amount_minor = 0;
   if (!review || !amount || !base::StringToUint64(*amount, &amount_minor) ||
       amount_minor == 0 || !currency || !plan_hash || !step_id ||
-      !execution_id ||
+      !execution_id || execution_id->empty() ||
       (legacy_checkout_only && !payment_review_version &&
        live_checkout != true) ||
       !still_current()) {
@@ -1190,7 +1190,7 @@ MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
       .payment = std::move(payee),
   };
   const auto signature = apps_owner::SignSpendConfirmationForThisMac(
-      base::as_byte_span(bytes), binding);
+      base::as_byte_span(bytes), binding, still_current);
   if (!signature.has_value() || !still_current()) {
     return refused;
   }
