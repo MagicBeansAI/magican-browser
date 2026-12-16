@@ -229,7 +229,8 @@ std::optional<EdgeService::Profile> EdgeService::ReadProfile(
     return std::nullopt;
   }
   return Profile{std::move(profile->device_id), std::move(profile->workspace),
-                 std::move(profile->bearer), std::move(profile->outer_headers)};
+                 std::move(profile->bearer), std::move(profile->outer_headers),
+                 std::move(profile->principal)};
 }
 
 void EdgeService::OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt) {
@@ -266,6 +267,7 @@ void EdgeService::OnProfile(uint64_t revision,
   auto profile = ReadProfile(configuration_->origin, std::move(encoded));
   if (!profile || !profile_ || profile->device_id != profile_->device_id ||
       profile->workspace != profile_->workspace ||
+      profile->principal != profile_->principal ||
       profile->bearer != profile_->bearer) {
     ClearRouteAdvertisement();
   }

@@ -91,6 +91,7 @@ struct EdgeProfileForTransport {
   std::string workspace;
   std::string bearer;
   EdgeOuterHeaders outer_headers;
+  std::string principal;
 };
 
 std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(

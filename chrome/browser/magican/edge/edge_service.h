@@ -204,6 +204,7 @@ class EdgeService final
     std::string workspace;
     std::string bearer;
     std::vector<std::pair<std::string, std::string>> outer_headers;
+    std::string principal;
   };
   struct Call {
     Invocation invocation;
@@ -235,6 +236,7 @@ class EdgeService final
                                bool removed);
   void StoreEnrollment(std::string encoded);
   EdgePairingKey PairingKey() const;
+  std::optional<std::string> WorkspacePipeSelectionKey() const;
   void ClearRouteAdvertisement();
   void OnRouteAdvertisement(uint64_t revision,
                             std::optional<std::string> response);

@@ -318,7 +318,8 @@ std::optional<EdgeProfileForTransport> DecodeEdgeProfileForTransport(
   return EdgeProfileForTransport{std::move(*fields->FindString("device_id")),
                                  std::move(*fields->FindString("workspace")),
                                  std::move(*fields->FindString("token")),
-                                 TakeOuterHeaders(origin, *fields)};
+                                 TakeOuterHeaders(origin, *fields),
+                                 std::move(*fields->FindString("principal"))};
 }
 
 std::optional<EdgeOuterHeaders> DecodeEdgeOuterHeaders(

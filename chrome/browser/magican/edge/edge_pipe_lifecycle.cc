@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/profiles/profile.h"
@@ -86,6 +87,17 @@ EdgePairingKey EdgeService::PairingKey() const {
           profile_->bearer};
 }
 
+std::optional<std::string> EdgeService::WorkspacePipeSelectionKey() const {
+  if (!configuration_ || !profile_)
+    return std::nullopt;
+  const auto origin = credential::ParseApiOrigin(configuration_->origin.spec());
+  if (!origin)
+    return std::nullopt;
+  auto key = credential::EdgeWorkspaceKeychainAccount(
+      *origin, profile_->principal, profile_->workspace);
+  return key.empty() ? std::nullopt : std::make_optional(std::move(key));
+}
+
 void EdgeService::ClearRouteAdvertisement() {
   route_advertisement_request_.reset();
   route_advertisement_.reset();
@@ -149,10 +161,16 @@ void EdgeService::RestorePipeSelection() {
   if (!prefs_ || !kPeerRouteSupportedLocally) {
     return;
   }
-  const auto* saved = prefs_->GetDict(prefs::kMagicanEdgeIrohSelection)
-                          .Find(configuration_->origin.spec());
+  const auto& selections = prefs_->GetDict(prefs::kMagicanEdgeIrohSelection);
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  const auto* saved = scoped_key ? selections.Find(*scoped_key) : nullptr;
   if (!saved) {
-    return;
+    // Read a legacy origin selection only when its authenticated binding is
+    // for this exact Workspace and device.
+    const auto* legacy = selections.FindDict(configuration_->origin.spec());
+    if (!legacy || !OpenEdgePipeTarget(*legacy, PairingKey()))
+      return;
+    saved = selections.Find(configuration_->origin.spec());
   }
   iroh_selected_ = true;
   if (const auto* dict = saved->GetIfDict()) {
@@ -264,8 +282,14 @@ bool EdgeService::ApplyReachRefresh(const std::string& response) {
   if (!record) {
     return false;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Set(configuration_->origin.spec(), std::move(*record));
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  if (!scoped_key)
+    return false;
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    update->Set(*scoped_key, record->Clone());
+    update->Set(configuration_->origin.spec(), std::move(*record));
+  }
   iroh_target_ = std::move(*target);
   return true;
 }
@@ -369,8 +393,16 @@ void EdgeService::OnIrohBinding(uint64_t revision,
     FailIrohSetup();
     return;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Set(configuration_->origin.spec(), std::move(*record));
+  const auto scoped_key = WorkspacePipeSelectionKey();
+  if (!scoped_key) {
+    FailIrohSetup();
+    return;
+  }
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    update->Set(*scoped_key, record->Clone());
+    update->Set(configuration_->origin.spec(), std::move(*record));
+  }
   credential_operation_pending_ = false;
   iroh_selected_ = true;
   iroh_target_ = std::move(target);
@@ -402,8 +434,14 @@ void EdgeService::SelectHttpsTransport() {
       !iroh_selected_ || credential_operation_pending_) {
     return;
   }
-  ScopedDictPrefUpdate(prefs_, prefs::kMagicanEdgeIrohSelection)
-      ->Remove(configuration_->origin.spec());
+  {
+    ScopedDictPrefUpdate update(prefs_, prefs::kMagicanEdgeIrohSelection);
+    if (const auto scoped_key = WorkspacePipeSelectionKey())
+      update->Remove(*scoped_key);
+    const auto* legacy = update->FindDict(configuration_->origin.spec());
+    if (legacy && OpenEdgePipeTarget(*legacy, PairingKey()))
+      update->Remove(configuration_->origin.spec());
+  }
   reconnect_.Stop();
   ResetConnection();
   RetirePipeSelection();
