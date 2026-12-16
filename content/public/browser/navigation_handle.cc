@@ -25,4 +25,12 @@ net::ProxyChain NavigationHandle::GetProxyChain() {
   return net::ProxyChain();
 }
 
+base::UnguessableToken NavigationHandle::GetDevToolsNavigationToken() const {
+  return {};
+}
+
+bool NavigationHandle::HasAnonymousDirectNetworkResponse() const {
+  return false;
+}
+
 }  // namespace content

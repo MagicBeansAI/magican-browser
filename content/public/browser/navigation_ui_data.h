@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "base/memory/ref_counted.h"
+#include "content/common/content_export.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/mojom/url_request.mojom-forward.h"
 
@@ -16,9 +17,10 @@ namespace content {
 
 // Copyable interface for embedders to pass opaque data to content/. It is
 // expected to be created on the UI thread at the start of the navigation.
-class NavigationUIData {
+class CONTENT_EXPORT NavigationUIData {
  public:
-  virtual ~NavigationUIData() {}
+  NavigationUIData();
+  virtual ~NavigationUIData();
 
   // Creates a new NavigationData that is a deep copy of the original.
   virtual std::unique_ptr<NavigationUIData> Clone() = 0;
