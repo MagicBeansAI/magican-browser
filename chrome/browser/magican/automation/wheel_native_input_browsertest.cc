@@ -990,6 +990,42 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   EXPECT_EQ(mojom::NativeControlDispatch::kDispatched, dispatch);
   EXPECT_FALSE(token);
   EXPECT_EQ(4, content::EvalJs(contents, "window.paymentClicks"));
+
+  // Each competing property appears only after the one click. A token list
+  // must still participate in the result reader's ambiguity checks.
+  int expected_clicks = 4;
+  for (const auto& [property, text, in_invoice] : {
+           std::tuple("other\tpaymentStatus", "Payment declined", true),
+           std::tuple("other\nreferencesOrder", "order-30", true),
+           std::tuple("other partOfInvoice", "Another invoice", false),
+           std::tuple("orderNumber other", "order-30", false),
+       }) {
+    SCOPED_TRACE(property);
+    ASSERT_TRUE(content::ExecJs(contents, content::JsReplace(R"(
+      document.querySelector('#competing-property')?.remove();
+      window.paymentStatus.textContent = 'Payment due';
+      document.querySelector('#pay').onclick = () => {
+        ++window.paymentClicks;
+        window.paymentStatus.textContent = 'Payment complete';
+        const invoice = window.paymentStatus.parentElement;
+        const competing = document.createElement('div');
+        competing.id = 'competing-property';
+        competing.setAttribute('itemprop', $1);
+        competing.textContent = $2;
+        ($3 ? invoice : invoice.parentElement).append(competing);
+      };
+    )", property, text, in_invoice)));
+    auto [ambiguous_target, ambiguous_terms] = prepare();
+    ASSERT_TRUE(ambiguous_target && ambiguous_terms);
+    auto [ambiguous_dispatch, ambiguous_token] =
+        commit(std::move(ambiguous_target), std::move(ambiguous_terms));
+    ASSERT_EQ(mojom::NativeControlDispatch::kDispatched, ambiguous_dispatch);
+    ASSERT_TRUE(ambiguous_token);
+    base::test::TestFuture<mojom::NativePagePaymentOutcome> result;
+    agent->ReadPagePaymentResult(*ambiguous_token, result.GetCallback());
+    EXPECT_EQ(mojom::NativePagePaymentOutcome::kUnknown, result.Take());
+    EXPECT_EQ(++expected_clicks, content::EvalJs(contents, "window.paymentClicks"));
+  }
 }
 
 }  // namespace

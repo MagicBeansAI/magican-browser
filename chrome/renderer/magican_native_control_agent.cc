@@ -257,9 +257,10 @@ using mojom::NativePagePaymentOutcome;
 // Only a unique, inline Schema.org Invoice attached to this Order can
 // supply a claim. Never read document-wide banners, attributes containing a
 // hidden value, an invoice that lists other orders, or payment inputs.
+// Microdata property names are whitespace-separated tokens.
 std::optional<std::string> ReadOrderInvoicePaymentStatus(
     const blink::WebElement& order) {
-  const auto invoices = order.QuerySelectorAll("[itemprop='partOfInvoice']");
+  const auto invoices = order.QuerySelectorAll("[itemprop~='partOfInvoice']");
   if (invoices.empty()) {
     return std::string();
   }
@@ -271,7 +272,7 @@ std::optional<std::string> ReadOrderInvoicePaymentStatus(
   if (!invoice.HasAttribute("itemscope") || invoice.HasAttribute("itemref") ||
       !(invoice_type == "https://schema.org/Invoice" ||
         invoice_type == "http://schema.org/Invoice") ||
-      !invoice.QuerySelector("[itemprop='referencesOrder'], [itemscope]")
+      !invoice.QuerySelector("[itemprop~='referencesOrder'], [itemscope]")
            .IsNull()) {
     return std::nullopt;
   }
@@ -279,7 +280,7 @@ std::optional<std::string> ReadOrderInvoicePaymentStatus(
   if (owner.IsNull() || owner.GetDomNodeId() != order.GetDomNodeId()) {
     return std::nullopt;
   }
-  const auto statuses = invoice.QuerySelectorAll("[itemprop='paymentStatus']");
+  const auto statuses = invoice.QuerySelectorAll("[itemprop~='paymentStatus']");
   if (statuses.empty()) {
     return std::string();
   }
@@ -307,11 +308,11 @@ std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
   if (context.IsNull()) {
     return std::nullopt;
   }
-  const auto prices = context.QuerySelectorAll("[itemprop='price']");
+  const auto prices = context.QuerySelectorAll("[itemprop~='price']");
   const auto currencies =
-      context.QuerySelectorAll("[itemprop='priceCurrency']");
-  const auto payees = context.QuerySelectorAll("[itemprop='seller']");
-  const auto payable_ids = context.QuerySelectorAll("[itemprop='orderNumber']");
+      context.QuerySelectorAll("[itemprop~='priceCurrency']");
+  const auto payees = context.QuerySelectorAll("[itemprop~='seller']");
+  const auto payable_ids = context.QuerySelectorAll("[itemprop~='orderNumber']");
   const auto belongs_to_order = [&context](const blink::WebElement& element) {
     const auto order = FindPaymentOrderContext(element);
     return !order.IsNull() &&
@@ -865,7 +866,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
       std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
       return;
     }
-    const auto ids = order.QuerySelectorAll("[itemprop='orderNumber']");
+    const auto ids = order.QuerySelectorAll("[itemprop~='orderNumber']");
     if (ids.size() != 1 || !IsRenderedPaymentTerm(ids[0])) {
       std::move(callback).Run(NativePagePaymentOutcome::kUnknown);
       return;
