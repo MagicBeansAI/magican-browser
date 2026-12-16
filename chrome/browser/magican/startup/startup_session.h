@@ -240,6 +240,11 @@ class StartupSession {
                              std::string_view authority,
                              std::optional<Scope> scope,
                              std::string_view dev_project_id = {});
+  bool EnqueueWorkspaceStartupRequest(const StartupDocument& document,
+                                      std::string_view kind,
+                                      std::string_view text,
+                                      std::optional<Scope> scope,
+                                      std::string_view dev_project_id = {});
   // Only the registered, interactive Composer floor can authorize this call.
   bool EnqueueStartupFloorDev(const StartupDocument& document,
                               const Scope& scope,
@@ -293,9 +298,8 @@ class StartupSession {
   // source. The request and project identities survive this transition.
   void RetireQueuedDevSource(uintptr_t profile_key, int64_t navigation_id);
   void DemoteSendingQueueClaims(uintptr_t profile_key, int64_t navigation_id);
-  void RetireWorkspaceQueuedDevSource(
-      const base::UnguessableToken& workspace_key,
-      int64_t navigation_id);
+  void RetireWorkspaceQueuedSource(const base::UnguessableToken& workspace_key,
+                                   int64_t navigation_id);
   void DemoteWorkspaceSendingQueueClaims(
       const base::UnguessableToken& workspace_key,
       int64_t navigation_id);
@@ -306,23 +310,26 @@ class StartupSession {
                                               std::string_view principal,
                                               std::string_view workspace,
                                               int64_t navigation_at_send);
+  QueueClaimDecision BeginNextWorkspaceQueueClaim(
+      const StartupDocument& document);
   std::string FinishWorkspaceQueueClaim(
       const base::UnguessableToken& workspace_key,
-      std::string_view id,
-      int64_t minted_navigation,
-      int64_t current_navigation,
-      std::optional<int> status);
-  void DiscardUnsentWorkspaceQueueClaim(
-      const base::UnguessableToken& workspace_key,
-      std::string_view id);
+      std::string_view lease,
+      const WorkspaceQueueResult& result);
   void FinishWorkspaceStartupRequest(
       const base::UnguessableToken& workspace_key,
       std::string_view lease,
       std::string_view stage,
-      std::string_view receipt_id);
+      std::string_view receipt_id,
+      bool native_execution = false);
   bool RefreshWorkspaceStartupSource(const StartupDocument& document,
                                      std::string_view id,
                                      const Scope& scope);
+  // A value says whether the admitted cancel needs an engine tombstone.
+  std::optional<bool> BeginWorkspaceQueueCancel(const StartupDocument& document,
+                                                std::string_view id);
+  void FinishWorkspaceQueueCancel(const base::UnguessableToken& workspace_key,
+                                  std::string_view id);
 
   // Empty when the document may not see the session. Otherwise a
   // NativeContext object. `authority` is the display handle. `saved` is

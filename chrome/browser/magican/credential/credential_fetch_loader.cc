@@ -84,7 +84,8 @@ class Fetch
   // UI thread.
   void Start(std::unique_ptr<network::ResourceRequest> request,
              std::optional<std::string> body,
-             std::string content_type) {
+             std::string content_type,
+             base::RepeatingCallback<bool()> admit) {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
     if (Abandoned()) {
       return;
@@ -110,6 +111,11 @@ class Fetch
       } else {
         loader_->AttachStringForUpload(std::move(*body), content_type);
       }
+    }
+    if (Abandoned() || (admit && !admit.Run())) {
+      loader_.reset();
+      Finish(/*failed=*/true);
+      return;
     }
     loader_->DownloadAsStream(manager->GetURLLoaderFactory(), this);
   }
@@ -280,8 +286,8 @@ class UrlLoaderFetchTransport : public FetchTransport {
     auto fetch = base::MakeRefCounted<Fetch>(budget_);
     if (!content::GetUIThreadTaskRunner({})->PostTask(
             FROM_HERE, base::BindOnce(&Fetch::Start, fetch, std::move(request),
-                                      std::move(body),
-                                      std::move(content_type)))) {
+                                      std::move(body), std::move(content_type),
+                                      outbound.admit))) {
       return base::unexpected(std::string(kUnreachable));
     }
     bool signaled = false;

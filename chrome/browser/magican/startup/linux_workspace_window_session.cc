@@ -774,6 +774,33 @@ class LinuxWorkspaceWindowSession::State
         std::move(reply));
   }
 
+  WorkspaceQueueTransport BindStartupQueueTransport() const {
+    const auto& child = child_->custody();
+    return base::BindRepeating(
+        [](const CustodySession& child, const Scope& scope,
+           uint64_t route_revision, scoped_refptr<CustodyLiveness> window,
+           std::string_view method, std::string_view path, std::string body,
+           base::RepeatingCallback<bool()> document) {
+          auto admit = base::BindRepeating(
+              [](uint64_t revision, base::Time expiry,
+                 scoped_refptr<CustodyLiveness> live, bool retiring,
+                 const base::RepeatingCallback<bool()>& source) {
+                return (retiring || live->data.load()) &&
+                       NativeRouteMatches(revision) &&
+                       expiry > base::Time::Now() && (!source || source.Run());
+              },
+              route_revision, child.expiry(), window,
+              path == "/api/magician/v2/startup/workspace/retire",
+              std::move(document));
+          return SendWorkspaceQueueHttp(child, scope, method, path,
+                                        std::move(body), std::move(admit));
+        },
+        CustodySession(child.engine(), child.record(), child.expiry(),
+                       std::string(child.bearer())),
+        Scope{identity_.principal, identity_.workspace_id},
+        last_attempt_->route_revision, attempt_);
+  }
+
   bool RequestTape(
       GURL target,
       std::string body,
@@ -1142,6 +1169,15 @@ std::optional<base::UnguessableToken> LinuxWorkspaceWindowSession::CurrentKey(
     const BrowserWindowInterface& window) {
   const auto* state = State::Find(window);
   return state ? std::optional(state->key()) : std::nullopt;
+}
+
+WorkspaceQueueTransport LinuxWorkspaceWindowSession::BindStartupQueueTransport(
+    const BrowserWindowInterface& window,
+    const base::UnguessableToken& expected_key) {
+  const auto* state = State::Find(window);
+  return state && state->key() == expected_key
+             ? state->BindStartupQueueTransport()
+             : WorkspaceQueueTransport();
 }
 
 bool LinuxWorkspaceWindowSession::StartRead(

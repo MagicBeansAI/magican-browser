@@ -9,7 +9,10 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 
+#include "base/functional/callback.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_types.h"
 
 namespace magican::startup {
@@ -39,6 +42,8 @@ struct StartupQueueRow {
   // Engine approvalProof for this row. A retry sends this same token,
   // and a post copies it into `lease`.
   std::string approval_proof;
+  // An unconfirmed cancel stays visibly pending and can only retry cancel.
+  bool workspace_cancel_pending = false;
 };
 
 // `kReady` is a checking lease. `kPost` still has to be sent. `kNone`
@@ -50,13 +55,57 @@ enum class QueueClaimSend {
   kReady,
   // Dev dispatch uses the scoped VibeDev receipt and Build routes.
   kDirectDev,
+  kWorkspace,
 };
+
+struct WorkspaceQueueClaim {
+  Scope scope;
+  std::string request_id;
+  std::string kind;
+  std::string lease;
+  std::string source = {};
+  std::string intent = {};
+  std::string document_json = {};
+  int64_t source_navigation = 0;
+  int64_t current_navigation = 0;
+  bool checking = false;
+};
+
+struct WorkspaceQueueResult {
+  std::string stage = "checking";
+  std::string receipt_id = {};
+};
+
+using WorkspaceQueueTransport =
+    base::RepeatingCallback<std::optional<credential::InboundHttp>(
+        std::string_view method,
+        std::string_view path,
+        std::string body,
+        base::RepeatingCallback<bool()>)>;
+
+class CustodySession;
+std::optional<credential::InboundHttp> SendWorkspaceQueueHttp(
+    const CustodySession& child,
+    const Scope& scope,
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    base::RepeatingCallback<bool()> admit);
+WorkspaceQueueResult RunWorkspaceQueueClaim(
+    WorkspaceQueueTransport transport,
+    base::RepeatingCallback<bool()> document_current,
+    WorkspaceQueueClaim claim);
+bool RetireWorkspaceQueueNavigation(const WorkspaceQueueTransport& transport,
+                                    int64_t navigation);
+bool CancelWorkspaceQueueRequest(const WorkspaceQueueTransport& transport,
+                                 std::string request_id);
 
 struct QueueClaimDecision {
   QueueClaimSend send = QueueClaimSend::kNone;
   std::string page_json;
   std::string wire_json;
   int64_t navigation_id = 0;
+  std::optional<WorkspaceQueueClaim> workspace_claim;
 };
 
 }  // namespace magican::startup

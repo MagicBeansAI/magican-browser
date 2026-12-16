@@ -15,6 +15,7 @@
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_queue.h"
 
 class BrowserWindowInterface;
 
@@ -66,6 +67,9 @@ class LinuxWorkspaceWindowSession {
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(
       const BrowserWindowInterface& window);
+  static WorkspaceQueueTransport BindStartupQueueTransport(
+      const BrowserWindowInterface& window,
+      const base::UnguessableToken& expected_key);
   static bool StartRead(
       const BrowserWindowInterface& window,
       std::string path,

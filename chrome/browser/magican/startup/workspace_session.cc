@@ -959,6 +959,32 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
              : std::nullopt;
 }
 
+std::optional<credential::InboundHttp>
+WorkspaceWindowSession::RequestStartupQueue(
+    std::string_view method,
+    std::string_view path,
+    std::string body,
+    base::RepeatingCallback<bool()> document_current) const {
+  const auto admit = base::BindRepeating(
+      [](scoped_refptr<const WorkspaceWindowSession> window, bool retiring,
+         const base::RepeatingCallback<bool()>& document) {
+        return (retiring || window->startup_queue_live_.load()) &&
+               window->current() &&
+               IsWorkspaceRosterCurrent(window->roster()) &&
+               (!document || document.Run());
+      },
+      base::WrapRefCounted(this),
+      path == "/api/magician/v2/startup/workspace/retire",
+      std::move(document_current));
+  return SendWorkspaceQueueHttp(
+      session_, Scope{roster_.login_scope.principal, workspace_.id}, method,
+      path, std::move(body), admit);
+}
+
+void WorkspaceWindowSession::RetireStartupQueueTransport() {
+  startup_queue_live_.store(false);
+}
+
 namespace {
 
 MacSpendOutcome ConfirmMacSpend(const CustodySession& session,
@@ -1929,7 +1955,11 @@ base::UnguessableToken RegisterWorkspaceWindowSession(
 }
 
 void ForgetWorkspaceWindowSession(const base::UnguessableToken& key) {
-  WindowSessions().erase(key);
+  auto found = WindowSessions().find(key);
+  if (found != WindowSessions().end()) {
+    found->second.credential->RetireStartupQueueTransport();
+    WindowSessions().erase(found);
+  }
   GetStartupSession().ForgetWorkspaceQueue(key);
 }
 
