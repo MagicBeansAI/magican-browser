@@ -159,10 +159,17 @@ bool VerifyPairedJoinPrefs(const base::FilePath& profile,
   }
   const auto prefs = base::JSONReader::ReadDict(bytes, base::JSON_PARSE_RFC);
   const auto* pending = prefs ? prefs->FindDictByDottedPath(sync::kPairedBookmarkJoinPref) : nullptr;
+  const auto* completed = prefs ? prefs->FindDictByDottedPath(sync::kCompletedPairedBookmarkJoinPref) : nullptr;
+  const auto* completed_pending = completed ? completed->FindDict("pending") : nullptr;
+  const auto* completed_attempt = completed ? completed->FindString("attempt") : nullptr;
   const auto* scope = prefs ? prefs->FindDictByDottedPath(sync::kSyncPipeScopePref) : nullptr;
   const auto* id = prefs ? prefs->FindStringByDottedPath(sync::kSyncProfileIdPref) : nullptr;
   const auto* route = prefs ? prefs->FindStringByDottedPath(sync::kSyncRoutePref) : nullptr;
-  if (!pending || *pending != expected_pending || !scope || *scope != expected_pending ||
+  const bool staged = pending && *pending == expected_pending;
+  const bool finished = (!pending || pending->empty()) && completed_pending &&
+                        *completed_pending == expected_pending && completed_attempt &&
+                        !completed_attempt->empty();
+  if ((!staged && !finished) || !scope || *scope != expected_pending ||
       !id || *id != sync_id ||
       !route || *route != sync::kRoutePipe ||
       prefs->FindBoolByDottedPath(syncer::prefs::kEnableLocalSyncBackend) != true)

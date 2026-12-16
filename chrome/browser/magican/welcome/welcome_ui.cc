@@ -2417,19 +2417,6 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
         return;
       }
-      const auto* recovered_binding = recorded_primary->FindDict("binding");
-      const auto* recovered_set = recovered_binding
-                                      ? recovered_binding->FindString("sign_in_set")
-                                      : nullptr;
-      if (!recovered_set || std::ranges::any_of(*modes, [&](const auto& entry) {
-            return entry.first != *recovered_set && entry.second.is_bool() &&
-                   entry.second.GetBool();
-          })) {
-        paired_offer_pending_ = false;
-        ReplyError(callback_id, "sync_outcome_unknown",
-                   "The earlier join is waiting for sign-in set settlement.");
-        return;
-      }
       // The user may have verified sets in a different order after restart.
       // Restore the journal's primary only after its exact worker-validated
       // lease and every other row have survived the UI handoff.
@@ -2626,20 +2613,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     remember_mode(*paired_offer_);
     const auto* primary_set = paired_offer_->FindDict("binding")->FindString("sign_in_set");
     pending_join_requires_code_ = pending_join_modes_.FindBool(*primary_set).value_or(false);
-    // Until each distinct verified set has its own durable bookmark settlement,
-    // refuse before admitting any membership rather than clearing a plan
-    // after settling only its primary set.
-    if (std::ranges::any_of(pending_join_modes_, [&](const auto& entry) {
-          return entry.first != *primary_set && entry.second.GetBool();
-        })) {
-      paired_offer_pending_ = false;
-      ReplyError(callback_id, "sync_unavailable",
-                 "The selected sign-in sets could not be settled together.");
-      return;
-    }
     for (const auto& entry : pending_bookmark_choices_) {
-      if (entry.first != *primary_set ||
-          !pending_join_modes_.FindBool(entry.first).value_or(false)) {
+      if (!pending_join_modes_.FindBool(entry.first).value_or(false)) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_unavailable", "The selected bookmark choices could not be prepared.");
         return;
@@ -3219,7 +3194,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return std::nullopt;
     }
     bool restart_required = false;
-    if (pending.empty()) {
+    if (pending.empty() && !can_resume_completed) {
       if (scoped.personal && !g_browser_process->local_state()
                                   ->GetDict(prefs::kMagicanWorkspaceProfiles)
                                   .contains(scoped.mapping_key)) {
@@ -3808,7 +3783,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto& [path, scoped] = multi_pipe_settlements_[multi_pipe_settlement_index_];
     auto* target = manager->GetProfileByPath(path);
     if (!target || !PairedBookmarkScopeCurrent(document, paired_offer_id_,
-                                                *target, scoped.pending)) {
+                                                *target, scoped.pending,
+                                                /*allow_completed=*/true)) {
       paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown",
                  "The sign-in set route changed before bookmark confirmation.");
@@ -3874,8 +3850,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "The sign-in set could not be opened.");
       return;
     }
-    if (target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref) !=
-        expected) {
+    if (!PairedBookmarkScopeCurrent(document, paired_offer_id_, *target,
+                                    expected, /*allow_completed=*/true)) {
       paired_offer_pending_ = false;
       // The staged record drifted while the key installed; the settlement
       // guard would refuse it, so the enrollment stays retryable instead.
@@ -4045,8 +4021,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       paired_offer_pending_ = false;
       return;
     }
-    auto expected = target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).Clone();
-    if (!PairedBookmarkScopeCurrent(document, paired_offer_id_, *target, expected)) {
+    auto expected = multi_pipe_settlement_index_ < multi_pipe_settlements_.size()
+        ? multi_pipe_settlements_[multi_pipe_settlement_index_].second.pending.Clone()
+        : target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).Clone();
+    if (!PairedBookmarkScopeCurrent(document, paired_offer_id_, *target, expected,
+                                    /*allow_completed=*/true)) {
       paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for confirmation.");
       return;
@@ -4063,7 +4042,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* contents = web_ui()->GetWebContents();
     auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
     if (!written || !target || !owner || !paired_offer_ ||
-        !PairedBookmarkScopeCurrent(document, paired_offer_id_, *target, expected)) {
+        !PairedBookmarkScopeCurrent(document, paired_offer_id_, *target, expected,
+                                    /*allow_completed=*/true)) {
       paired_offer_pending_ = false;
       if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
         ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for confirmation.");
