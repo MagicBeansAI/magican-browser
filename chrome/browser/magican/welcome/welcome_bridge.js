@@ -238,7 +238,7 @@ const joinHost = Object.freeze({
       return {ok: false, error: error?.message ?? 'Bookmark choice failed.'};
     }
   },
-  finish: workspaceIds => invoke('finishJoin', {workspaceIds}),
+  finish: (workspaceIds, setModes) => invoke('finishJoin', {workspaceIds, setModes}),
   setUpNew: () => invoke('setUpNew'),
 });
 

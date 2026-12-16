@@ -970,7 +970,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
     magicanWelcome.join.readSyncBinding('personal').then(value => value.profileId)
   )"));
   const char kFinish[] = R"(
-    magicanWelcome.join.finish(['default', 'work']).catch(error => error.code)
+    magicanWelcome.join.finish(['default', 'work'], {personal: false, work: true}).catch(error => error.code)
   )";
   // The worker received both receipts over the captured roster. Before the
   // UI can stage, its live roster has a replacement Work lease with the
@@ -1062,7 +1062,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   // code intents must have reached the durable plan before that write.
   work.DropNextJoinReply();
   EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
-    magicanWelcome.join.finish(['default', 'work']).catch(error => error.code)
+    magicanWelcome.join.finish(['default', 'work'], {personal: true, work: true}).catch(error => error.code)
   )"));
   ASSERT_EQ(work.join_posts().size(), 1u);
   EXPECT_TRUE(personal.join_posts().empty());
@@ -1127,7 +1127,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   // attempts even though there was only one code and one local Work target.
   first.DropNextJoinReply();
   EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
-    magicanWelcome.join.finish(['work', 'team', 'lab']).catch(error => error.code)
+    magicanWelcome.join.finish(['work', 'team', 'lab'], {work: true}).catch(error => error.code)
   )"));
   EXPECT_EQ(first.nigori_reads(), 1);
   EXPECT_EQ(second.nigori_reads(), 0);
@@ -1188,7 +1188,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 
   hub.DropNextJoinReply();
   const char kFinish[] = R"(
-    magicanWelcome.join.finish(['work']).catch(error => error.code)
+    magicanWelcome.join.finish(['work'], {work: false}).catch(error => error.code)
   )";
   EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
   ASSERT_EQ(hub.join_posts().size(), 1u);

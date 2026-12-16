@@ -531,7 +531,12 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
   }
   if (operation == "finishJoin") {
     const auto* ids = args.FindList("workspaceIds");
-    return args.size() == 1 && ids && !ids->empty() && ids->size() <= 64 &&
+    const auto* modes = args.FindDict("setModes");
+    return args.size() == 2 && modes && modes->size() <= 64 &&
+           std::ranges::all_of(*modes, [](const auto& item) {
+             const base::Value name(item.first);
+             return IsJoinSignInSet(&name) && item.second.is_bool();
+           }) && ids && !ids->empty() && ids->size() <= 64 &&
            std::ranges::all_of(*ids, [](const base::Value& id) {
              return IsShortString(&id, 64);
            });
@@ -1700,7 +1705,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       HandleBookmarkJoinChoice(callback_id, args, profile, frame, contents);
       return;
     }
-    HandleFinishJoin(callback_id, *args.FindList("workspaceIds"), profile,
+    HandleFinishJoin(callback_id, *args.FindList("workspaceIds"),
+                     *args.FindDict("setModes"), profile,
                      frame, contents);
   }
 
@@ -2314,6 +2320,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void HandleFinishJoin(const base::Value& callback_id,
                         const base::ListValue& workspace_ids,
+                        const base::DictValue& set_modes,
                         Profile& profile,
                         content::RenderFrameHost& frame,
                         content::WebContents& contents) {
@@ -2329,6 +2336,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     paired_offer_pending_ = true;
+    requested_join_modes_ = set_modes.Clone();
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     const auto document = frame.GetWeakDocumentPtr();
     auto work = base::BindOnce(&ReconcilePairedJoinJournal, profile.GetPath(),
@@ -2401,7 +2409,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto required_code = journal->FindBool("requires_verified_code");
       const auto* modes = journal->FindDict("set_modes");
       const auto* choices = journal->FindDict("bookmark_choices");
-      if (!required_code || !modes || !choices || *choices != pending_bookmark_choices_ ||
+      if (!required_code || !modes || *modes != requested_join_modes_ ||
+          !choices || *choices != pending_bookmark_choices_ ||
           !recorded_primary || !recorded_primary_access) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
@@ -2591,16 +2600,26 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "wrong_sign_in_set", "The selected sign-in sets changed.");
       return;
     }
-    pending_join_modes_.clear();
+    pending_join_modes_ = requested_join_modes_.Clone();
+    base::DictValue available_modes;
     auto remember_mode = [&](const base::DictValue& offer) {
       const auto* set = offer.FindDict("binding")->FindString("sign_in_set");
       const bool verified = JoinVerifiedKeyForOffer(offer).has_value();
-      pending_join_modes_.Set(*set,
-          pending_join_modes_.FindBool(*set).value_or(false) || verified);
+      available_modes.Set(*set,
+          available_modes.FindBool(*set).value_or(false) || verified);
     };
     for (const auto& entry : *offers)
       remember_mode(entry.second);
     remember_mode(*paired_offer_);
+    if (pending_join_modes_.size() != available_modes.size() ||
+        std::ranges::any_of(pending_join_modes_, [&](const auto& entry) {
+          const auto available = available_modes.FindBool(entry.first);
+          return !available || (entry.second.GetBool() && !*available);
+        })) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
+      return;
+    }
     const auto* primary_set = paired_offer_->FindDict("binding")->FindString("sign_in_set");
     pending_join_requires_code_ = pending_join_modes_.FindBool(*primary_set).value_or(false);
     for (const auto& entry : pending_bookmark_choices_) {
@@ -5310,6 +5329,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::string multi_pipe_journal_;
   bool multi_pipe_requires_restart_ = false;
   base::DictValue pending_join_modes_;
+  base::DictValue requested_join_modes_;
   base::DictValue pending_bookmark_choices_;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_staged_;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_settlements_;
