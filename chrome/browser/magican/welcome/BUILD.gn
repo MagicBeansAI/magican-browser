@@ -77,6 +77,8 @@ action("welcome_resources") {
 # Pure join-plan checks for already-paired multi-Workspace enrollment.
 source_set("paired_sync_join_plan") {
   sources = [
+    "paired_join_journal.cc",
+    "paired_join_journal.h",
     "paired_sync_join_plan.cc",
     "paired_sync_join_plan.h",
   ]
@@ -171,6 +173,7 @@ source_set("welcome") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "paired_join_journal_unittest.cc",
     "paired_sync_join_plan_unittest.cc",
     "welcome_first_drop_unittest.cc",
     "welcome_plan_bridge_unittest.cc",
