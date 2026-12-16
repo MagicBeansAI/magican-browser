@@ -431,7 +431,8 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
   for (const auto& access : accesses) {
     if (HasLivePairedOrigin(access) &&
         access.principal == accesses.front().principal &&
-        access.engine_origin == accesses.front().engine_origin) {
+        access.engine_origin == accesses.front().engine_origin &&
+        access.lease->server_id() == accesses.front().lease->server_id()) {
       paired_ids.push_back(access.workspace);
     }
   }
@@ -469,8 +470,14 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::optional<base::DictValue> confirmed_offer) {
   std::vector<PairedWorkspaceEnrollment> enrollments;
   std::vector<base::DictValue> offers;
+  if (accesses.empty() || !HasLivePairedOrigin(accesses.front()))
+    return std::nullopt;
+  const auto principal = accesses.front().principal;
+  const auto origin = accesses.front().engine_origin;
+  const auto server = accesses.front().lease->server_id();
   for (auto& access : accesses) {
-    if (!HasLivePairedOrigin(access)) {
+    if (!HasLivePairedOrigin(access) || access.principal != principal ||
+        access.engine_origin != origin || access.lease->server_id() != server) {
       return std::nullopt;
     }
     const auto* confirmed_workspace =
@@ -651,6 +658,9 @@ PairedJoinOutcome JoinPairedMemberships(
     const auto* binding = offer.FindDict("binding");
     const auto* stamp = offer.FindString("pipe_stamp");
     if (!stamp || !IsValidPairedPipeStamp(*stamp) || !access.lease || !access.lease->IsLive() ||
+        !primary_access.lease || access.principal != primary_access.principal ||
+        access.engine_origin != primary_access.engine_origin ||
+        access.lease->server_id() != primary_access.lease->server_id() ||
         access.owner_profile_path != profile_path || !sync_id || !binding ||
         !IsOfferForPipe(offer, access))
       return PairedJoinOutcome::kNotSent;

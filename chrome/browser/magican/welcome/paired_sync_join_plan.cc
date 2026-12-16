@@ -110,6 +110,8 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
       return false;
   }
   size_t primary_count = 0;
+  std::optional<std::string> installation;
+  std::optional<std::string> origin_scope;
   std::vector<base::DictValue> offers;
   for (const auto& value : *rows) {
     const auto* row = value.GetIfDict();
@@ -148,6 +150,11 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
       if (!SameConfirmedPairedOffer(*offer, *primary))
         return false;
     }
+    if ((installation && *installation != *server) ||
+        (origin_scope && *origin_scope != *origin))
+      return false;
+    installation = *server;
+    origin_scope = *origin;
     const auto* set = offer_binding->FindString("sign_in_set");
     if (!set || !modes->FindBool(*set))
       return false;

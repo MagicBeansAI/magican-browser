@@ -1882,9 +1882,15 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   // independent scope checks.
   foreign_access.principal = "another-principal";
   auto selected = foreign_access;
+  std::optional<EdgeSyncPipeAccess> additional;
   auto roster =
       OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting(
-          [&] { return std::vector<EdgeSyncPipeAccess>{selected}; }));
+          [&] {
+            std::vector<EdgeSyncPipeAccess> result{selected};
+            if (additional)
+              result.push_back(*additional);
+            return result;
+          }));
   auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
   ASSERT_TRUE(contents);
   const auto paired = [&] {
@@ -1902,6 +1908,44 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_EQ("default", paired());
   EXPECT_EQ(base::Value(),
             content::EvalJs(contents, "magicanWelcome.join.readRecovery()"));
+
+  // A newly installed engine at the same URL and principal must not see the
+  // old completion, even when every public Workspace label collides.
+  selected = foreign_access;
+  selected.principal = old_access.principal;
+  selected.engine_origin = old_access.engine_origin;
+  selected.lease = MakeFixtureLease(
+      colliding.origin(), iroh::PipeTarget{.server_id = "replacement-server",
+                                            .peer_node_id = "fixture-peer"}, 4);
+  ASSERT_EQ("default", paired());
+  EXPECT_EQ(base::Value(),
+            content::EvalJs(contents, "magicanWelcome.join.readRecovery()"));
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
+  owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.readRecovery().catch(error => error.code)
+  )"));
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
+  owner->GetPrefs()->ClearPref(sync::kResumePairedJoinPlanPref);
+
+  // The current installation's roster must not mark another installation's
+  // live Work pipe as paired or use it for the code binding.
+  old.SetRoster(R"([
+    {"workspace_id":"default","display_name":"Personal","sign_in_set":"personal"},
+    {"workspace_id":"work","display_name":"Work","sign_in_set":"work"}
+  ])");
+  selected = old_access;
+  auto other_installation = remaining_access;
+  other_installation.lease = MakeFixtureLease(
+      remaining.origin(), iroh::PipeTarget{.server_id = "replacement-server",
+                                            .peer_node_id = "fixture-peer"}, 5);
+  additional = other_installation;
+  ASSERT_EQ("default", paired());
+  EXPECT_EQ("sync_unavailable", content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work', 'work').catch(error => error.code)
+  )"));
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
+  additional.reset();
 
   // On the original pairing the old Workspace is gone. The confirmed plan
   // remains historical and can still be displayed beside the current roster.

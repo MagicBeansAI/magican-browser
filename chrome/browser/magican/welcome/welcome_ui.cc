@@ -1724,12 +1724,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto access = edge::GetSelectedSyncPipeAccess(profile);
     if (!access || access->owner_profile_path != profile.GetPath() ||
         access->principal.empty() || !access->engine_origin.is_valid() ||
-        !access->lease || !access->lease->IsLive()) {
+        !access->lease || !access->lease->IsLive() ||
+        access->lease->server_id().empty()) {
       ReplyError(callback_id, "sync_unavailable", "Check the current pairing and try again.");
       return;
     }
     auto work = base::BindOnce([](base::FilePath path, bool resume_needed,
-                                  std::string principal, std::string origin) {
+                                  std::string principal, std::string origin,
+                                  std::string server) {
       const auto saved = ReadPairedJoinJournal(path);
       base::DictValue result;
       if (saved.state == PairedJournalState::kAbsent) {
@@ -1757,8 +1759,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
             const auto* row = entry.GetIfDict();
             const auto* saved_principal = row ? row->FindString("principal") : nullptr;
             const auto* saved_origin = row ? row->FindString("origin") : nullptr;
+            const auto* saved_server = row ? row->FindString("server") : nullptr;
             return !saved_principal || *saved_principal != principal ||
-                   !saved_origin || *saved_origin != origin;
+                   !saved_origin || *saved_origin != origin ||
+                   !saved_server || *saved_server != server;
           })) {
         // An already confirmed completion is historical for another pairing;
         // an unfinished plan must remain fenced and expose no saved choices.
@@ -1776,7 +1780,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           .Set("bookmarkChoices", choices->Clone());
       return result;
     }, profile.GetPath(), profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref),
-       access->principal, access->engine_origin.spec());
+       access->principal, access->engine_origin.spec(), access->lease->server_id());
     auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
            base::Value callback, edge::EdgeSyncPipeAccess captured, base::DictValue result) {
@@ -1834,7 +1838,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       if (access.owner_profile_path == profile.GetPath() &&
           access.workspace == workspace && roster_owner &&
           access.principal == roster_owner->principal &&
-          access.engine_origin == roster_owner->engine_origin)
+          access.engine_origin == roster_owner->engine_origin &&
+          access.lease && roster_owner->lease &&
+          access.lease->server_id() == roster_owner->lease->server_id())
         accesses.push_back(std::move(access));
     }
     if (accesses.empty()) {
@@ -2061,7 +2067,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto requested = edge::GetSelectedSyncPipeAccess(profile);
-    if (!requested || requested->owner_profile_path != profile.GetPath()) {
+    if (!requested || requested->owner_profile_path != profile.GetPath() ||
+        !requested->lease || !requested->lease->IsLive()) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
       return;
@@ -2071,6 +2078,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       if (pipe.owner_profile_path == profile.GetPath() &&
           pipe.principal == requested->principal &&
           pipe.engine_origin == requested->engine_origin &&
+          pipe.lease && pipe.lease->IsLive() &&
+          pipe.lease->server_id() == requested->lease->server_id() &&
           !SamePairedAccess(pipe, *requested)) {
         accesses.push_back(std::move(pipe));
       }
@@ -2723,7 +2732,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     const auto live_pipes = edge::GetLiveSyncPipeAccesses();
     for (const auto& [pipe, offer] : *offers) {
-      if (pipe.owner_profile_path != owner->GetPath() ||
+      if (pipe.owner_profile_path != owner->GetPath() || !pipe.lease ||
+          !paired_offer_access_->lease ||
+          pipe.principal != paired_offer_access_->principal ||
+          pipe.engine_origin != paired_offer_access_->engine_origin ||
+          pipe.lease->server_id() != paired_offer_access_->lease->server_id() ||
           pipe.workspace == paired_offer_access_->workspace ||
           std::ranges::none_of(
               live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
