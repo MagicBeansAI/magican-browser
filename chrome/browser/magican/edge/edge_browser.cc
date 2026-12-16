@@ -155,7 +155,10 @@ class EdgeBrowser final : public ProfileManagerObserver,
             return existing.principal == route->access->principal &&
                    existing.engine_origin == route->access->engine_origin &&
                    existing.workspace == route->access->workspace &&
-                   existing.device_id == route->access->device_id;
+                   existing.device_id == route->access->device_id &&
+                   existing.lease &&
+                   existing.lease->server_id() == route->access->lease->server_id() &&
+                   existing.lease->peer_node_id() == route->access->lease->peer_node_id();
           }))
         result.push_back(*route->access);
     }
