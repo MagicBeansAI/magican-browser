@@ -63,6 +63,11 @@ class EdgeCredentialReader {
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
+  // A secondary Workspace enrollment must not replace the active pairing.
+  virtual void StoreEdgeWorkspaceProfile(GURL, std::string,
+                                         MutationCallback reply) {
+    std::move(reply).Run(false);
+  }
   // Only used for an explicit Settings revocation. The provider validates
   // the account and origin as a current engine session.
   virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
@@ -177,6 +182,9 @@ class EdgeService final
 
   Status GetStatus() const;
   void RefreshRouteAdvertisement();
+  // Arms a short-lived, explicit Join request for exactly one other Workspace.
+  bool PrepareWorkspaceEnrollment(std::string workspace);
+  bool HasPendingWorkspaceEnrollment() const;
   bool StageEnrollment(EnrollmentTicket ticket);
   void ConfirmEnrollment();
   void CancelEnrollment();
@@ -311,6 +319,12 @@ class EdgeService final
   std::optional<Profile> profile_;
   scoped_refptr<OwnershipLease> ownership_;
   std::optional<EnrollmentTicket> pending_enrollment_;
+  struct WorkspaceEnrollmentIntent {
+    std::string principal;
+    std::string workspace;
+    base::TimeTicks expires;
+  };
+  std::optional<WorkspaceEnrollmentIntent> workspace_enrollment_intent_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
   std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;

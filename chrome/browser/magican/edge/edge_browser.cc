@@ -235,7 +235,8 @@ class EdgeBrowser final : public ProfileManagerObserver,
       return;
     }
     if (status.origin == pending_ticket_->origin && status.owner &&
-        !status.enrolled && !status.confirmation_pending) {
+        (!status.enrolled || service_->HasPendingWorkspaceEnrollment()) &&
+        !status.confirmation_pending) {
       service_->StageEnrollment(std::move(*pending_ticket_));
     }
     pending_ticket_.reset();

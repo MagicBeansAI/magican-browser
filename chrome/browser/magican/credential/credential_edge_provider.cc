@@ -162,7 +162,8 @@ std::optional<std::string> ReadEngineBearerBlocking(GURL origin) {
   return std::move(**token);
 }
 
-bool StoreEdgeProfileBlocking(GURL origin, std::string profile_json) {
+bool StoreEdgeProfileBlocking(GURL origin, std::string profile_json,
+                              bool publish_legacy) {
   const std::optional<ApiOrigin> parsed = ParsedOrigin(origin);
   const auto scope = parsed ? EdgeProfileScope(origin, profile_json) : std::nullopt;
   auto storage =
@@ -196,7 +197,7 @@ bool StoreEdgeProfileBlocking(GURL origin, std::string profile_json) {
   // Desktop's origin-keyed compatibility item.
   const bool stored = stored_gateway &&
       StoreSecret(kEdgeService, scoped_account, storage->legacy_json, true) &&
-      StoreSecret(kEdgeService, account, storage->legacy_json, true);
+      (!publish_legacy || StoreSecret(kEdgeService, account, storage->legacy_json, true));
   Wipe(&storage->legacy_json);
   return stored;
 }
@@ -272,8 +273,16 @@ class KeychainEdgeCredentialProvider : public EdgeCredentialProvider {
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, kStoreTraits,
         base::BindOnce(&StoreEdgeProfileBlocking, std::move(origin),
-                       std::move(profile_json)),
+                       std::move(profile_json), true),
         std::move(reply));
+  }
+
+  void StoreEdgeWorkspaceProfile(GURL origin, std::string profile_json,
+                                 MutationCallback reply) override {
+    base::ThreadPool::PostTaskAndReplyWithResult(
+        FROM_HERE, kStoreTraits,
+        base::BindOnce(&StoreEdgeProfileBlocking, std::move(origin),
+                       std::move(profile_json), false), std::move(reply));
   }
 
   void ReadAuthorizedEngineBearer(GURL origin, Callback reply) override {

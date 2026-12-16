@@ -2061,6 +2061,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Select Pair this workspace in Welcome.");
       return;
     }
+    if (!service->PrepareWorkspaceEnrollment(workspace)) {
+      ReplyError(callback_id, "sync_unavailable", "The workspace pairing could not be started.");
+      return;
+    }
     NavigateParams params(&profile, GURL(edge::kEdgeSettingsUrl),
                           ui::PAGE_TRANSITION_LINK);
     params.disposition = WindowOpenDisposition::kNewForegroundTab;

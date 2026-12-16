@@ -40,6 +40,11 @@ class EdgeCredentialProvider {
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
+  // A secondary Workspace enrollment must not replace the active pairing.
+  virtual void StoreEdgeWorkspaceProfile(GURL, std::string,
+                                         MutationCallback reply) {
+    std::move(reply).Run(false);
+  }
   virtual void ReadAuthorizedEngineBearer(GURL origin, Callback reply) = 0;
   virtual void DeleteEdgeProfile(GURL origin,
                                  std::string device_id,

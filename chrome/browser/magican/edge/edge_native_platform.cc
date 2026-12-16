@@ -246,6 +246,16 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     }
   }
 
+  void StoreEdgeWorkspaceProfile(GURL origin, std::string profile_json,
+                                 MutationCallback reply) override {
+    if (Allows(origin)) {
+      credentials_->StoreEdgeWorkspaceProfile(origin, std::move(profile_json),
+                                              CurrentReply(std::move(reply)));
+    } else {
+      std::move(reply).Run(false);
+    }
+  }
+
   void ReadAuthorizedEngineBearer(GURL origin, Callback reply) override {
     if (Allows(origin)) {
       credentials_->ReadAuthorizedEngineBearer(origin,

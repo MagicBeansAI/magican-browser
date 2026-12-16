@@ -186,6 +186,7 @@ void EdgeService::Configure(std::optional<EdgeConfiguration> configuration) {
 
   ++settings_revision_;
   pending_enrollment_.reset();
+  workspace_enrollment_intent_.reset();
   enrollment_exchange_.reset();
   revocation_request_.reset();
   iroh_setup_request_.reset();
