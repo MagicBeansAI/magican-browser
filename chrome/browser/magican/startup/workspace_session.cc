@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/check.h"
 #include "base/containers/flat_set.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
@@ -59,7 +60,22 @@ constexpr size_t kRosterLimit = 512;
 
 class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
  public:
-  BrowserWindowInterface* window() const { return window_.get(); }
+  ~HostedViewOwner() override { Retire(); }
+
+  BrowserWindowInterface* window() const {
+    return retired_ ? nullptr : window_.get();
+  }
+
+  base::CallbackListSubscription ObserveRetirement(base::RepeatingClosure cb) {
+    DCHECK(!retired_);
+    return on_retirement_.Add(std::move(cb));
+  }
+
+  void Retire() {
+    if (!std::exchange(retired_, true)) {
+      on_retirement_.Notify();
+    }
+  }
 
  private:
   friend class content::WebContentsUserData<HostedViewOwner>;
@@ -68,6 +84,8 @@ class HostedViewOwner : public content::WebContentsUserData<HostedViewOwner> {
       : WebContentsUserData(*contents), window_(browser.GetWeakPtr()) {}
 
   const base::WeakPtr<BrowserWindowInterface> window_;
+  base::RepeatingClosureList on_retirement_;
+  bool retired_ = false;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 
@@ -915,7 +933,8 @@ WorkspaceWindowSession::RequestTapeBranch(uint64_t route_revision,
 std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
     std::string_view method,
     std::string_view path,
-    std::string body) const {
+    std::string body,
+    const CustodyLiveness* source) const {
   const GURL target = roster_.engine.Resolve(path);
   if (!current() || !IsWorkspaceRosterCurrent(roster_) || path.size() > 4096 ||
       body.size() > credential::kMaxRequestFrameBytes ||
@@ -930,9 +949,14 @@ std::optional<credential::InboundHttp> WorkspaceWindowSession::Request(
        method != "PATCH" && method != "DELETE")) {
     return std::nullopt;
   }
+  if (source && !source->data.load()) {
+    return std::nullopt;
+  }
   auto reply = Send(session_, method, target, std::move(body));
-  return current() && IsWorkspaceRosterCurrent(roster_) ? std::move(reply)
-                                                        : std::nullopt;
+  return (!source || source->data.load()) && current() &&
+                 IsWorkspaceRosterCurrent(roster_)
+             ? std::move(reply)
+             : std::nullopt;
 }
 
 namespace {
@@ -1939,11 +1963,28 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser) {
 
 void RegisterWorkspaceHostedView(content::WebContents& contents,
                                  BrowserWindowInterface& browser) {
+  if (const auto* owner = HostedViewOwner::FromWebContents(&contents)) {
+    if (owner->window() == &browser) {
+      return;
+    }
+    UnregisterWorkspaceHostedView(contents);
+  }
   HostedViewOwner::CreateForWebContents(&contents, browser);
 }
 
 void UnregisterWorkspaceHostedView(content::WebContents& contents) {
-  contents.RemoveUserData(HostedViewOwner::UserDataKey());
+  if (auto* owner = HostedViewOwner::FromWebContents(&contents)) {
+    owner->Retire();
+    contents.RemoveUserData(HostedViewOwner::UserDataKey());
+  }
+}
+
+base::CallbackListSubscription ObserveWorkspaceHostedViewRetirement(
+    content::WebContents& contents,
+    base::RepeatingClosure on_retired) {
+  auto* owner = HostedViewOwner::FromWebContents(&contents);
+  return owner ? owner->ObserveRetirement(std::move(on_retired))
+               : base::CallbackListSubscription();
 }
 
 BrowserWindowInterface* WorkspaceHostedViewOwner(

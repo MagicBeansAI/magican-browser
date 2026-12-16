@@ -285,20 +285,18 @@ std::optional<Response> PostPairedProduct(
     const startup::CustodyLiveness& live,
     const PairedProductGrant* grant = nullptr,
     size_t response_cap = kMaxReplyBytes,
-    const startup::CustodyLiveness* source = nullptr,
+    const startup::CustodyLiveness* document = nullptr,
     size_t request_cap = 4096) {
-  if ((source && !source->data.load()) || !PipeLive(access, binding, live) ||
-      !sync::IsValidSyncProfileId(binding.sync_profile) ||
+  const auto is_live = [&] {
+    return (!document || document->data.load()) &&
+           PipeLive(access, binding, live);
+  };
+  if (!is_live() || !sync::IsValidSyncProfileId(binding.sync_profile) ||
       (grant && grant->deadline() <= base::TimeTicks::Now())) {
     return std::nullopt;
   }
   auto json = base::WriteJson(body);
   if (!json || json->size() > request_cap) {
-    return std::nullopt;
-  }
-  auto transport =
-      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
-  if (source && !source->data.load()) {
     return std::nullopt;
   }
   credential::OutboundHttp request;
@@ -315,7 +313,14 @@ std::optional<Response> PostPairedProduct(
   }
   request.has_body = true;
   request.body = std::move(*json);
-  auto response = transport->Send(request);
+  auto transport =
+      credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(5));
+  std::optional<credential::InboundHttp> response;
+  if (is_live()) {
+    if (auto sent = transport->Send(request); sent) {
+      response = std::move(*sent);
+    }
+  }
   for (auto& header : request.headers) {
     std::ranges::fill(header.second, '\0');
   }
@@ -323,8 +328,7 @@ std::optional<Response> PostPairedProduct(
     return std::nullopt;
   }
   auto parsed =
-      (!source || source->data.load()) && PipeLive(access, binding, live) &&
-              (!grant || grant->deadline() > base::TimeTicks::Now()) &&
+      is_live() && (!grant || grant->deadline() > base::TimeTicks::Now()) &&
               response->body.size() <= response_cap
           ? base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC)
           : std::nullopt;
@@ -497,15 +501,17 @@ std::optional<base::DictValue> ReadPairedProduct(
     const PairedProductGrant& grant,
     const startup::CustodyLiveness& live,
     std::string_view operation,
-    base::DictValue input) {
+    base::DictValue input,
+    const startup::CustodyLiveness* document) {
   if (!grant.Allows(operation) || !ValidRead(operation, input)) {
     return std::nullopt;
   }
-  auto response = PostPairedProduct(access, binding, "/product",
-                                    SessionBody(window, request_id)
-                                        .Set("operation", operation)
-                                        .Set("input", std::move(input)),
-                                    live, &grant, kMaxProductReplyBytes);
+  auto response =
+      PostPairedProduct(access, binding, "/product",
+                        SessionBody(window, request_id)
+                            .Set("operation", operation)
+                            .Set("input", std::move(input)),
+                        live, &grant, kMaxProductReplyBytes, document);
   if (!response || response->status != 200 ||
       !MatchesProductReply(response->body, binding, window, request_id) ||
       !Equals(response->body, "operation", operation)) {
@@ -561,7 +567,8 @@ std::optional<base::DictValue> ReadPairedProductEvents(
     const PairedProductGrant& grant,
     const startup::CustodyLiveness& live,
     base::DictValue selector,
-    std::optional<std::string> after) {
+    std::optional<std::string> after,
+    const startup::CustodyLiveness* document) {
   if (!grant.Allows("events_page") || !ValidEventSelector(selector) ||
       (after && !IsOpaqueSelector(&*after, 1024))) {
     return std::nullopt;
@@ -572,8 +579,9 @@ std::optional<base::DictValue> ReadPairedProductEvents(
   if (after) {
     body.Set("after", *after);
   }
-  auto response = PostPairedProduct(access, binding, "/events", std::move(body),
-                                    live, &grant, kMaxEventsReplyBytes);
+  auto response =
+      PostPairedProduct(access, binding, "/events", std::move(body), live,
+                        &grant, kMaxEventsReplyBytes, document);
   if (!response) {
     return std::nullopt;
   }

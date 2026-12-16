@@ -46,7 +46,7 @@ bool IsLinuxStudioTerminalUrl(const GURL& url) {
 // The native function is captured by the public methods. The privileged
 // browser checks the document and command independently on every invocation.
 constexpr char kCreateBridge[] = R"js(
-  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity, linuxPackage) => {
+  (invoke, dropLite, feedFirst, authRetirement, workspaceCandidate, workspaceMenu, welcomeCandidate, welcomeResumeOnly, terminalHost, terminalOnly, voiceOnly, hasVoiceInventory, workspaceIdentityOnly, panelSearch, packagedIdentity, linuxPackage, hostedWorkspaceProduct) => {
     if (globalThis.location.protocol === 'chrome-untrusted:' &&
         globalThis.location.hostname === 'magican-app' &&
         globalThis.location.pathname === '/tape-keep-sheet') {
@@ -84,6 +84,17 @@ constexpr char kCreateBridge[] = R"js(
       invoke('confirmWorkspaceSpend', {approval});
     const openLinuxWorkspaceWindow = request =>
       invoke('openLinuxWorkspaceWindow', request).then(reply => reply.ok === true);
+    if (hostedWorkspaceProduct) {
+      return Object.freeze({
+        workspaceIdentity: () => invoke('workspaceIdentity', {}),
+        workspaceFetch: request => invoke('workspaceFetch', request),
+        workspacePairedProductStatus: () => invoke('workspacePairedProductStatus', {}),
+        workspacePairedProductRead: (operation, input) =>
+          invoke('workspacePairedProductRead', {operation, input}),
+        workspacePairedProductEvents: (selector, after) =>
+          invoke('workspacePairedProductEvents', after === undefined ? {selector} : {selector, after}),
+      });
+    }
     if (workspaceIdentityOnly) {
       const host = {workspaceIdentity: () => invoke('workspaceIdentity', {})};
       if (linuxPackage) host.openLinuxWorkspaceWindow = openLinuxWorkspaceWindow;
@@ -457,7 +468,7 @@ void SettingsBindings::Probe() {
   }
   remote_->Probe(mojo::WrapCallbackWithDefaultInvokeIfNotRun(
       base::BindOnce(&SettingsBindings::Install, weak_factory_.GetWeakPtr()),
-      false, false, false, false));
+      false, false, false, false, false));
 }
 
 void SettingsBindings::WillReleaseScriptContext(v8::Local<v8::Context> context,
@@ -477,7 +488,8 @@ void SettingsBindings::OnDestruct() {
 void SettingsBindings::Install(bool settings_admitted,
                                bool wake_inventory_admitted,
                                bool workspace_identity_only,
-                               bool panel_search) {
+                               bool panel_search,
+                               bool hosted_workspace_product) {
   if ((!settings_admitted && !wake_inventory_admitted) || installed_ ||
       context_.IsEmpty()) {
     return;
@@ -532,7 +544,7 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool linux_package = false;
   const bool has_voice_inventory =
       wake_inventory_admitted ||
-      (!workspace_identity_only &&
+      (!workspace_identity_only && !hosted_workspace_product &&
        (workspace_candidate ||
         (packaged_identity &&
          (url.path() == "/settings" || url.path() == "/settings/"))));
@@ -552,7 +564,7 @@ void SettingsBindings::Install(bool settings_admitted,
   const bool packaged_identity = linux_package;
 #endif
   const bool voice_only = !settings_admitted && wake_inventory_admitted;
-  std::array<v8::Local<v8::Value>, 16> args = {
+  std::array<v8::Local<v8::Value>, 17> args = {
       native,
       v8::Boolean::New(isolate, drop_only),
       feed_first,
@@ -568,7 +580,8 @@ void SettingsBindings::Install(bool settings_admitted,
       v8::Boolean::New(isolate, workspace_identity_only),
       v8::Boolean::New(isolate, panel_search),
       v8::Boolean::New(isolate, packaged_identity),
-      v8::Boolean::New(isolate, linux_package)};
+      v8::Boolean::New(isolate, linux_package),
+      v8::Boolean::New(isolate, hosted_workspace_product)};
   v8::Local<v8::Value> bridge;
   if (!factory.As<v8::Function>()
            ->Call(context, v8::Undefined(isolate), args.size(), args.data())

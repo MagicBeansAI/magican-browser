@@ -111,7 +111,8 @@ std::optional<base::DictValue> ReadPairedProduct(
     const PairedProductGrant& grant,
     const startup::CustodyLiveness& live,
     std::string_view operation,
-    base::DictValue input);
+    base::DictValue input,
+    const startup::CustodyLiveness* document = nullptr);
 
 std::optional<base::DictValue> CreatePairedConversation(
     const edge::EdgeSyncPipeAccess& access,
@@ -130,7 +131,8 @@ std::optional<base::DictValue> ReadPairedProductEvents(
     const PairedProductGrant& grant,
     const startup::CustodyLiveness& live,
     base::DictValue selector,
-    std::optional<std::string> after);
+    std::optional<std::string> after,
+    const startup::CustodyLiveness* document = nullptr);
 
 // Posts an exact-turn request through the write-approved native window. The
 // capability and receipt remain browser-owned.
