@@ -31,6 +31,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/common/private_run_dir.h"
+#include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -415,8 +416,17 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   auto selection =
       SealEdgePipeTarget(target, {origin, kWorkspace, kDevice, kCredential});
   ASSERT_TRUE(selection);
-  prefs.SetDict(prefs::kMagicanEdgeIrohSelection,
-                base::DictValue().Set(origin.spec(), std::move(*selection)));
+  const auto parsed_origin = credential::ParseApiOrigin(origin.spec());
+  ASSERT_TRUE(parsed_origin);
+  const auto own_key = credential::EdgeWorkspaceKeychainAccount(
+      *parsed_origin, "owner", kWorkspace);
+  const auto other_key = credential::EdgeWorkspaceKeychainAccount(
+      *parsed_origin, "owner", "other");
+  auto other = SealEdgePipeTarget(target, {origin, "other", "other-device", "other-token"});
+  ASSERT_TRUE(other);
+  auto selections = base::DictValue().Set(origin.spec(), std::move(*selection));
+  selections.Set(other_key, std::move(*other));
+  prefs.SetDict(prefs::kMagicanEdgeIrohSelection, std::move(selections));
 
   base::RunLoop refresh_started;
   const GURL reach_url("https://engine.example/api/magician/v2/devices/me");
@@ -487,6 +497,15 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       https.SimulateResponseForPendingRequest(reach_url.spec(), *reply));
   second_connected.Run();
   EXPECT_EQ(service.EffectiveEngineBaseUrl(), second_server.GetURL("/"));
+  const auto& scoped = prefs.GetDict(prefs::kMagicanEdgeIrohSelection);
+  const auto* own = scoped.FindDict(own_key);
+  ASSERT_TRUE(own);
+  EXPECT_TRUE(OpenEdgePipeTarget(*own, {origin, kWorkspace, kDevice, kCredential}));
+  EXPECT_FALSE(OpenEdgePipeTarget(*own, {origin, "other", "other-device", "other-token"}));
+  EXPECT_TRUE(scoped.contains(other_key));
+  service.SelectHttpsTransport();
+  EXPECT_FALSE(prefs.GetDict(prefs::kMagicanEdgeIrohSelection).contains(own_key));
+  EXPECT_TRUE(prefs.GetDict(prefs::kMagicanEdgeIrohSelection).contains(other_key));
   service.Configure(std::nullopt);
 }
 
