@@ -138,6 +138,7 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
   rows.Append(row(second.Clone(), "22222222-2222-4222-8222-222222222222", false));
   auto plan = base::DictValue().Set("primary_offer", first.Clone())
                                .Set("requires_verified_code", false)
+                               .Set("bookmark_choices", base::DictValue())
                                .Set("set_modes", base::DictValue().Set("work", false))
                                .Set("attempts", std::move(rows));
   ASSERT_TRUE(ValidatePairedRecoveryRows(plan, selected));
@@ -146,7 +147,17 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
   auto replacement = second.Clone();
   replacement.Set("pipe_stamp", std::string(64, 'c'));
   EXPECT_FALSE(IsSelectedPairedOffer(plan, replacement));
+  auto verified_choice = plan.Clone();
+  verified_choice.Set("requires_verified_code", true);
+  verified_choice.FindDict("set_modes")->Set("work", true);
+  verified_choice.FindDict("bookmark_choices")->Set("work", "replace");
+  EXPECT_TRUE(ValidatePairedRecoveryRows(verified_choice, selected));
+  verified_choice.FindDict("bookmark_choices")->Set("work", "unknown");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(verified_choice, selected));
   auto malformed = plan.Clone();
+  malformed.FindDict("bookmark_choices")->Set("work", "replace");
+  EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
+  malformed = plan.Clone();
   malformed.FindDict("set_modes")->Set("work", true);
   EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
   malformed = plan.Clone();

@@ -1039,6 +1039,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_id_.clear();
     verified_paired_key_.reset();
     verified_join_keys_.clear();
+    pending_bookmark_choices_.clear();
     permission_document_->data.store(false);
     permission_document_ =
         base::MakeRefCounted<startup::CustodyLiveness>(std::in_place, true);
@@ -2234,29 +2235,26 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                 Profile& profile,
                                 content::RenderFrameHost& frame,
                                 content::WebContents& contents) {
-    const auto& set = *args.FindString("set");
-    if (!IsPairedSyncDocument(&frame, &contents) || !paired_offer_ ||
-        paired_offer_id_.empty() ||
-        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
-      ReplyError(callback_id, "sync_unavailable",
-                 "Check the sync profile and code again.");
+    const auto* set = args.FindString("set");
+    const auto* choice = args.FindString("choice");
+    if (!set || !choice || (*choice != "keep" && *choice != "replace") ||
+        !IsPairedSyncDocument(&frame, &contents) || !paired_offer_ ||
+        paired_offer_id_.empty() || !IsCurrentPairedOffer(profile, paired_offer_id_) ||
+        !JoinVerifiedKeyForOffer(*paired_offer_)) {
+      ReplyError(callback_id, "sync_unavailable", "Check the sync profile and code again.");
       return;
     }
     const auto* binding = paired_offer_->FindDict("binding");
-    const auto* binding_set =
-        binding ? binding->FindString("sign_in_set") : nullptr;
-    if (!binding_set || *binding_set != set) {
-      ReplyError(callback_id, "binding_changed",
-                 "The sync profile changed. Check it and try again.");
+    const auto* offered_set = binding ? binding->FindString("sign_in_set") : nullptr;
+    if (!offered_set || *offered_set != *set) {
+      ReplyError(callback_id, "binding_changed", "The sync profile changed. Check it and try again.");
       return;
     }
-    base::DictValue action;
-    action.Set("offerId", paired_offer_id_);
-    action.Set("choice", *args.FindString("choice"));
-    // One confirmed join operation: the Join button's transient activation
-    // is reserved for finishJoin, which settles the enrollment.
-    HandlePairedBookmarkAction(callback_id, action, profile, frame, contents,
-                               /*consume_activation=*/false);
+    // The click records intent only. No bookmark or sync preference changes
+    // occur before the complete stamped membership plan is durable.
+    pending_bookmark_choices_.Set(*set, *choice);
+    ResolveJavascriptCallback(callback_id,
+        base::DictValue().Set("ok", true).Set("value", true));
   }
 
   // Whether the offer's non-Personal sign-in set can be created fresh on
@@ -2395,7 +2393,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       const auto required_code = journal->FindBool("requires_verified_code");
       const auto* modes = journal->FindDict("set_modes");
-      if (!required_code || !modes || !recorded_primary || !recorded_primary_access) {
+      const auto* choices = journal->FindDict("bookmark_choices");
+      if (!required_code || !modes || !choices || *choices != pending_bookmark_choices_ ||
+          !recorded_primary || !recorded_primary_access) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
         return;
@@ -2596,6 +2596,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     remember_mode(*paired_offer_);
     const auto* primary_set = paired_offer_->FindDict("binding")->FindString("sign_in_set");
     pending_join_requires_code_ = pending_join_modes_.FindBool(*primary_set).value_or(false);
+    for (const auto& entry : pending_bookmark_choices_) {
+      if (entry.first != *primary_set ||
+          !pending_join_modes_.FindBool(entry.first).value_or(false)) {
+        paired_offer_pending_ = false;
+        ReplyError(callback_id, "sync_unavailable", "The selected bookmark choices could not be prepared.");
+        return;
+      }
+    }
     PrepareMultiPipeTargets(document, std::move(callback_id),
                             std::move(*offers), 0);
   }
@@ -2750,18 +2758,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         [](std::vector<PairedWorkspaceEnrollment> entries,
            base::ListValue selected, edge::EdgeSyncPipeAccess primary_access,
            base::DictValue primary_offer, bool requires_code,
-           base::DictValue set_modes,
+           base::DictValue set_modes, base::DictValue choices,
            scoped_refptr<PairedJoinAttempt> retirement) {
           std::string journal;
           const auto outcome = JoinPairedMemberships(
               entries, selected, primary_access, primary_offer, requires_code,
-              set_modes, std::move(retirement), &journal);
+              set_modes, choices, std::move(retirement), &journal);
           return std::make_pair(std::move(entries),
                                 std::make_pair(outcome, std::move(journal)));
         },
         std::move(offers), pending_join_selection_.Clone(),
         *paired_offer_access_, paired_offer_->Clone(), pending_join_requires_code_,
-        pending_join_modes_.Clone(), multi_pipe_retirement_);
+        pending_join_modes_.Clone(), pending_bookmark_choices_.Clone(),
+        multi_pipe_retirement_);
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
@@ -3745,10 +3754,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "This Mac's bookmarks could not be checked.");
       return;
     }
-    if (*has_bookmarks) {
+    const auto* binding = paired_offer_ ? paired_offer_->FindDict("binding") : nullptr;
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* choice = set ? pending_bookmark_choices_.FindString(*set) : nullptr;
+    if (*has_bookmarks && !choice) {
       paired_offer_pending_ = false;
-      // Local bookmarks are still present, so the bookmark choice machinery
-      // owns the settlement and the finish cannot claim applied here.
       ReplyError(callback_id, "bookmark_choice_required",
                  "This Mac already has bookmarks in this sign-in set. Choose "
                  "keep or replace before finishing the join.");
@@ -3790,9 +3800,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                        weak_factory_.GetWeakPtr(), document,
                        callback_id.Clone(),
                        sync::BookmarkJoinOutcome::kUnavailable));
+    const auto* binding = paired_offer_ ? paired_offer_->FindDict("binding") : nullptr;
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* saved_choice = set ? pending_bookmark_choices_.FindString(*set) : nullptr;
+    const auto decision = saved_choice && *saved_choice == "replace"
+                              ? sync::BookmarkJoinChoice::kReplace
+                              : sync::BookmarkJoinChoice::kKeep;
     sync::StageBookmarkJoin(
-        *target, std::move(sync_id), sync::BookmarkJoinChoice::kKeep,
-        std::move(guard),
+        *target, std::move(sync_id), decision, std::move(guard),
         base::BindOnce(
             [](base::WeakPtr<WelcomeMessageHandler> handler,
                base::WeakPtr<Profile> target) {
@@ -4228,6 +4243,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         break;
     }
     DiscardVerifiedJoinKey();
+    pending_bookmark_choices_.clear();
     ResolveJavascriptCallback(
         callback_id, base::DictValue().Set("ok", true).Set("value", "applied"));
   }
@@ -4944,6 +4960,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::string multi_pipe_journal_;
   bool multi_pipe_requires_restart_ = false;
   base::DictValue pending_join_modes_;
+  base::DictValue pending_bookmark_choices_;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_staged_;
   std::vector<edge::EdgeSyncPipeAccess> multi_pipe_receipt_accesses_;
   scoped_refptr<PairedJoinAttempt> multi_pipe_retirement_ =

@@ -606,6 +606,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const base::DictValue& primary_offer,
     bool requires_verified_code,
     const base::DictValue& set_modes,
+    const base::DictValue& bookmark_choices,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record) {
   if (!attempt || !journal_record)
@@ -652,7 +653,8 @@ PairedJoinOutcome JoinPairedMemberships(
           .Set("selected_workspaces", selected_workspaces.Clone())
           .Set("primary_offer", primary_offer.Clone())
           .Set("requires_verified_code", requires_verified_code)
-          .Set("set_modes", set_modes.Clone());
+          .Set("set_modes", set_modes.Clone())
+          .Set("bookmark_choices", bookmark_choices.Clone());
   if (!ValidatePairedRecoveryRows(plan, selected_workspaces))
     return PairedJoinOutcome::kNotSent;
   auto journal = base::WriteJson(plan);

@@ -88,7 +88,8 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
   const auto* rows = plan.FindList("attempts");
   const auto* primary = plan.FindDict("primary_offer");
   const auto* modes = plan.FindDict("set_modes");
-  if (!rows || !primary || !modes || selection.empty() || selection.size() > 64 ||
+  const auto* choices = plan.FindDict("bookmark_choices");
+  if (!rows || !primary || !modes || !choices || selection.empty() || selection.size() > 64 ||
       rows->size() != selection.size())
     return false;
   std::set<std::string> selected, workspaces, ids, sets;
@@ -137,6 +138,12 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
       return false;
     sets.insert(*set);
     offers.push_back(offer->Clone());
+  }
+  for (const auto& entry : *choices) {
+    const auto* choice = entry.second.GetIfString();
+    if (!sets.contains(entry.first) || !modes->FindBool(entry.first).value_or(false) ||
+        !choice || (*choice != "keep" && *choice != "replace"))
+      return false;
   }
   const auto* primary_binding = primary->FindDict("binding");
   const auto* primary_set = primary_binding ? primary_binding->FindString("sign_in_set") : nullptr;

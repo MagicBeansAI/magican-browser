@@ -129,6 +129,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const base::DictValue& primary_offer,
     bool requires_verified_code,
     const base::DictValue& set_modes,
+    const base::DictValue& bookmark_choices,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record);
 
