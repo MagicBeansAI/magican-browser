@@ -182,6 +182,10 @@ void EdgeService::CancelEnrollment() {
     pending_enrollment_.reset();
     status_message_ = "Enrollment cancelled.";
   }
+  if (secondary_setup_profile_) {
+    ClearSecondaryPipeSetup();
+    credential_operation_pending_ = false;
+  }
   workspace_enrollment_intent_.reset();
 }
 
@@ -247,9 +251,7 @@ void EdgeService::OnEnrollmentStored(uint64_t revision,
     return;
   }
   if (workspace_enrollment_intent_) {
-    std::fill(encoded.begin(), encoded.end(), '\0');
-    workspace_enrollment_intent_.reset();
-    status_message_ = "Workspace pairing saved.";
+    StartSecondaryPipeSetup(std::move(encoded));
     return;
   }
   OnProfile(revision, std::move(encoded));

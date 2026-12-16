@@ -269,6 +269,15 @@ class EdgeService final
                      iroh::PipeTarget target,
                      std::optional<std::string> response);
   void FailIrohSetup();
+  void StartSecondaryPipeSetup(std::string encoded);
+  void OnSecondaryIdentity(uint64_t revision, std::string peer_key,
+                           std::string error);
+  void OnSecondaryDiscovery(uint64_t revision, std::string peer_key,
+                            std::optional<std::string> response);
+  void OnSecondaryBinding(uint64_t revision, iroh::PipeTarget target,
+                          std::optional<std::string> response);
+  void ClearSecondaryPipeSetup();
+  void OnSecondarySelectionSaved(uint64_t revision);
 
   void AcquireOwnership();
   void OnOwnership(uint64_t revision, EdgeOwnershipAttempt attempt);
@@ -325,6 +334,9 @@ class EdgeService final
     base::TimeTicks expires;
   };
   std::optional<WorkspaceEnrollmentIntent> workspace_enrollment_intent_;
+  std::optional<Profile> secondary_setup_profile_;
+  std::unique_ptr<iroh::PipeSupervisor> secondary_setup_supervisor_;
+  std::unique_ptr<network::SimpleURLLoader> secondary_setup_request_;
   std::unique_ptr<network::SimpleURLLoader> enrollment_exchange_;
   std::unique_ptr<network::SimpleURLLoader> revocation_request_;
   std::unique_ptr<network::SimpleURLLoader> iroh_setup_request_;
@@ -361,6 +373,7 @@ class EdgeService final
   base::RepeatingTimer heartbeat_;
   base::TimeDelta backoff_ = base::Seconds(2);
   base::TimeDelta pipe_backoff_ = base::Seconds(2);
+  base::WeakPtrFactory<EdgeService> secondary_setup_weak_factory_{this};
   base::WeakPtrFactory<EdgeService> weak_factory_{this};
 };
 
