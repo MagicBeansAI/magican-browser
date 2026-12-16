@@ -198,7 +198,7 @@ bool VerifyPairedJoinMapping(const base::FilePath& user_data,
 bool VerifyPairedJoinResume(const base::FilePath& owner_profile) {
   base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
   const auto data = ReadSyncedJson(owner_profile, chrome::kPreferencesFilename);
-  return data && data->FindBoolByDottedPath(sync::kResumePairedBookmarkJoinPref) == true;
+  return data && data->FindBoolByDottedPath(sync::kResumePairedJoinPlanPref) == true;
 }
 
 bool ClearPairedJoinJournal(const base::FilePath& profile,

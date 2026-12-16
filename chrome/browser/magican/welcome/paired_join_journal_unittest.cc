@@ -60,7 +60,7 @@ TEST(PairedJoinJournalTest, RestartRetainsPlanUntilAllProfilesAreDurable) {
   ASSERT_TRUE(base::WriteFile(user_data.GetPath().AppendASCII("Local State"),
       R"({"magican":{"workspaces":{"sign_in_profiles":{"ada/work":"Profile 1"}}}})"));
   ASSERT_TRUE(base::WriteFile(owner.GetPath().AppendASCII("Preferences"),
-      R"({"magican":{"sync":{"resume_paired_bookmark_join":true}}})"));
+      R"({"magican":{"sync":{"resume_paired_join_plan":true}}})"));
   EXPECT_TRUE(VerifyPairedJoinMapping(user_data.GetPath(), "ada/work", "Profile 1"));
   EXPECT_FALSE(VerifyPairedJoinMapping(user_data.GetPath(), "ada/work", "Profile 2"));
   EXPECT_TRUE(VerifyPairedJoinResume(owner.GetPath()));

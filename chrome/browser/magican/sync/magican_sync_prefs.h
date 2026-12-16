@@ -54,6 +54,10 @@ inline constexpr char kPairedBookmarkJoinPref[] =
     "magican.sync.paired_bookmark_join";
 inline constexpr char kResumePairedBookmarkJoinPref[] =
     "magican.sync.resume_paired_bookmark_join";
+// Durable until the multi-Workspace join journal is settled. Unlike the
+// one-shot bookmark marker, showing Welcome does not consume this marker.
+inline constexpr char kResumePairedJoinPlanPref[] =
+    "magican.sync.resume_paired_join_plan";
 
 // A fresh sign-in set the workspace switcher created from synced data
 // (design profile.html §AU1.profile.PR48): the sync profile the set was

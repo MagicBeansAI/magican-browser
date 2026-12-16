@@ -1026,12 +1026,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (multi_pipe_retirement_) {
       multi_pipe_retirement_->Retire();
     }
-    // Retirement fences new sends but cannot erase an already admitted send.
-    // Keep that enrollment pending when this handler survives navigation.
-    paired_offer_pending_ =
-        multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
-    if (!paired_offer_pending_)
-      multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
+    // Retirement fences the old document's future sends. An admitted send
+    // remains protected by its journal; the next document can explicitly
+    // reconcile that exact attempt instead of remaining permanently busy.
+    paired_offer_pending_ = false;
+    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
     paired_offer_access_.reset();
@@ -2358,6 +2357,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     paired_offer_pending_ = false;
+    // No journal exists, so a pre-send crash or definite non-send cannot
+    // leave the persistent startup entry behind indefinitely.
+    profile->GetPrefs()->ClearPref(sync::kResumePairedJoinPlanPref);
+    profile->GetPrefs()->CommitPendingWrite();
     HandleFinishJoinReady(callback_id, workspace_ids, *profile, *frame, *contents);
   }
 
@@ -2498,7 +2501,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     // A durable resume entry exists before the first remote admission, so a
     // crash before local staging can still reopen normal Welcome recovery.
-    owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+    owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
     owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::StartMultiPipeOffers,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
@@ -3359,8 +3362,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local confirmation.");
       return;
     }
-    if (!restart)
+    if (!restart) {
       multi_pipe_journal_.clear();
+      auto* owner = Profile::FromBrowserContext(web_ui()->GetWebContents()->GetBrowserContext());
+      owner->GetPrefs()->ClearPref(sync::kResumePairedJoinPlanPref);
+      owner->GetPrefs()->CommitPendingWrite();
+    }
     paired_offer_pending_ = false;
     if (had_key) {
       FinishJoinFinishKey(std::move(callback_id), document, std::move(target),

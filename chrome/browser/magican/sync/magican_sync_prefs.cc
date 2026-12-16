@@ -32,6 +32,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(kSyncPreferencesPref, true);
   registry->RegisterDictionaryPref(kPairedBookmarkJoinPref);
   registry->RegisterBooleanPref(kResumePairedBookmarkJoinPref, false);
+  registry->RegisterBooleanPref(kResumePairedJoinPlanPref, false);
   registry->RegisterBooleanPref(kFreshSetApplyPendingPref, false);
 }
 
