@@ -4,7 +4,10 @@
 
 #include "chrome/browser/magican/edge/edge_pipe.h"
 
+#include <Security/Security.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -14,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/apple/scoped_cftyperef.h"
 #include "base/base_paths.h"
 #include "base/command_line.h"
 #include "base/files/file_path.h"
@@ -38,8 +42,11 @@
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
+#include "chrome/browser/bookmarks/bookmark_model_factory.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/favicon/favicon_service_factory.h"
 #include "chrome/browser/magican/common/private_run_dir.h"
+#include "chrome/browser/magican/credential/credential_mac_test_support.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
@@ -57,6 +64,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/sync/local_or_syncable_bookmark_sync_service_factory.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/common/pref_names.h"
@@ -66,8 +74,14 @@
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/sync/base/server_defined_unique_tags.h"
+#include "components/sync/base/unique_position.h"
+#include "components/sync/engine/commit_queue.h"
+#include "components/sync/engine/data_type_activation_response.h"
+#include "components/sync/model/data_type_activation_request.h"
 #include "components/sync/protocol/sync.pb.h"
 #include "components/sync/test/nigori_test_utils.h"
+#include "components/sync_bookmarks/bookmark_sync_service.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
@@ -651,6 +665,108 @@ class JoinLoopbackHub {
   net::EmbeddedTestServer server_;
 };
 
+// Use the named credential backend with a disposable file Keychain, without
+// changing the default Keychain or reading or writing any real sync keys.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+class JoinTestKeychain {
+ public:
+  ~JoinTestKeychain() {
+    if (keychain_) {
+      credential::SetKeychainForTesting(nullptr);
+      EXPECT_EQ(errSecSuccess, SecKeychainDelete(keychain_.get()));
+    }
+  }
+
+  bool Create(const base::FilePath& path) {
+    constexpr char kPassword[] = "pr44-test";
+    if (SecKeychainCreate(path.value().c_str(), sizeof(kPassword) - 1,
+                          kPassword, /*promptUser=*/false,
+                          /*initialAccess=*/nullptr,
+                          keychain_.InitializeInto()) != errSecSuccess ||
+        SecKeychainUnlock(keychain_.get(), sizeof(kPassword) - 1, kPassword,
+                          /*usePassword=*/true) != errSecSuccess) {
+      return false;
+    }
+    credential::SetKeychainForTesting(keychain_.get());
+    return true;
+  }
+
+ private:
+  base::apple::ScopedCFTypeRef<SecKeychainRef> keychain_;
+};
+#pragma clang diagnostic pop
+
+// This fixture publishes a remote initial snapshot to the real bookmark
+// processor. Welcome still owns model flush, completion prefs and the
+// pending-to-completed journal transition.
+class FixtureBookmarkCommitQueue : public syncer::CommitQueue {
+ public:
+  void NudgeForCommit() override {}
+};
+
+void SeedBookmarkJoinWitness(Profile& owner, const std::string& attempt) {
+  ASSERT_TRUE(BookmarkModelFactory::GetForBrowserContext(&owner));
+  auto* bookmarks =
+      LocalOrSyncableBookmarkSyncServiceFactory::GetForProfile(&owner);
+  ASSERT_TRUE(bookmarks);
+  ASSERT_TRUE(base::test::RunUntil([&] {
+    return bookmarks->bookmark_model_view() &&
+           bookmarks->bookmark_model_view()->loaded();
+  }));
+  auto* favicon = FaviconServiceFactory::GetForProfile(
+      &owner, ServiceAccessType::EXPLICIT_ACCESS);
+  ASSERT_TRUE(favicon);
+  auto delegate = bookmarks->GetBookmarkSyncControllerDelegate(favicon);
+  ASSERT_TRUE(delegate);
+  auto* processor =
+      static_cast<sync_bookmarks::BookmarkDataTypeProcessor*>(delegate.get());
+  base::test::TestFuture<sync_bookmarks::BookmarkSyncService::JoinResult>
+      finish;
+  ASSERT_TRUE(bookmarks->PrepareInitialBookmarkJoin(
+      sync_bookmarks::BookmarkSyncService::JoinDisposition::kKeep,
+      base::BindRepeating([] { return true; }), finish.GetCallback(), attempt));
+
+  constexpr char kCacheGuid[] = "pr44-bookmark-fixture";
+  syncer::DataTypeActivationRequest request;
+  request.cache_guid = kCacheGuid;
+  request.error_handler = base::BindRepeating([](const syncer::ModelError&) {
+    ADD_FAILURE() << "The fixture bookmark snapshot failed.";
+  });
+  base::test::TestFuture<std::unique_ptr<syncer::DataTypeActivationResponse>>
+      activation;
+  processor->OnSyncStarting(request, activation.GetCallback());
+  ASSERT_TRUE(activation.Get());
+  processor->ConnectSync(std::make_unique<FixtureBookmarkCommitQueue>());
+  const auto position = syncer::UniquePosition::InitialPosition(
+      syncer::UniquePosition::RandomSuffix());
+  syncer::UpdateResponseDataList updates;
+  for (const char* tag : {syncer::kBookmarkBarTag, syncer::kOtherBookmarksTag,
+                          syncer::kSyncedBookmarksTag}) {
+    syncer::UpdateResponseData node;
+    const auto guid = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    node.entity.id = tag;
+    node.entity.legacy_parent_id = "root";
+    node.entity.server_defined_unique_tag = tag;
+    node.entity.originator_client_item_id = guid;
+    node.response_version = 1;
+    auto* meta = node.entity.specifics.mutable_bookmark();
+    meta->set_guid(guid);
+    meta->set_type(sync_pb::BookmarkSpecifics::FOLDER);
+    *meta->mutable_unique_position() = position.ToProto();
+    updates.push_back(std::move(node));
+  }
+  sync_pb::DataTypeState state;
+  state.set_cache_guid(kCacheGuid);
+  state.set_initial_sync_state(
+      sync_pb::DataTypeState_InitialSyncState_INITIAL_SYNC_DONE);
+  processor->OnUpdateReceived(state, std::move(updates), std::nullopt);
+  EXPECT_EQ(sync_bookmarks::BookmarkSyncService::JoinResult::kApplied,
+            finish.Get());
+  ASSERT_TRUE(bookmarks->HasCompletedJoinAttempt(attempt));
+  processor->DisconnectSync();
+}
+
 bool WriteJoinResumeMarker(const base::FilePath& owner) {
   return base::WriteFile(
       owner.AppendASCII("Preferences"),
@@ -995,7 +1111,17 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
             saved.record);
 
   replace_after_receipt = false;
-  EXPECT_EQ("wrong_code", content::EvalJs(contents, kFinish));
+  // After restart the picker may enumerate the same two rows in a
+  // different order. Bind to Work now, yet recover the recorded primary
+  // and exact receipts instead of promoting Work or issuing a new POST.
+  ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work', 'work')
+      .then(value => value.profileId)
+  )"));
+  EXPECT_EQ("wrong_code", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['work', 'default'], {work: true, personal: false})
+      .catch(error => error.code)
+  )"));
   EXPECT_EQ(primary.receipt_reads(), 2);
   EXPECT_EQ(secondary.receipt_reads(), 2);
   EXPECT_EQ(primary.nigori_reads(), 0);
@@ -1452,6 +1578,112 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_FALSE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
   EXPECT_TRUE(
       work_prefs->GetDict(sync::kCompletedPairedBookmarkJoinPref).empty());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    EdgePipeBrowserTest,
+    WelcomeVerifiedFinalizationRetainsAttemptAfterRouteLoss) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedTempDir credentials;
+  ASSERT_TRUE(credentials.CreateUniqueTempDir());
+  JoinTestKeychain keychain;
+  ASSERT_TRUE(
+      keychain.Create(credentials.GetPath().AppendASCII("test.keychain")));
+
+  Profile* owner = GetProfile();
+  const auto key = FixtureSyncKey(1);
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one", 'a',
+                      key);
+  ASSERT_TRUE(hub.Start());
+  auto access = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto roster =
+      OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting(
+          [&] { return std::vector<EdgeSyncPipeAccess>{access}; }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  const auto bind = [&] {
+    return content::EvalJs(contents, R"(
+      magicanWelcome.join.readSyncBinding('personal', 'default')
+        .then(value => value.profileId)
+    )");
+  };
+  const auto verify = [&] {
+    return content::EvalJs(
+        contents,
+        content::JsReplace("magicanWelcome.join.submitCode('personal', $1, $2)",
+                           kPersonalSyncProfile, sync::SyncKeyToCode(key)));
+  };
+  const char kFinish[] = R"(
+    magicanWelcome.join.finish(['default'], {personal: true})
+      .catch(error => error.code)
+  )";
+  ASSERT_EQ(kPersonalSyncProfile, bind());
+  ASSERT_EQ("ok", verify());
+  hub.DropNextJoinReply();
+  ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  ASSERT_EQ(1u, hub.join_posts().size());
+
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(welcome::PairedJournalState::kPresent, saved.state);
+  const auto plan =
+      base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(plan);
+  const auto* row = FindJournalRow(*plan, "default");
+  ASSERT_TRUE(row);
+  const auto* id = row->FindString("attempt_id");
+  ASSERT_TRUE(id);
+
+  const auto target =
+      welcome::ResolvePairedBookmarkTarget(*owner, hub.offer(), access);
+  ASSERT_TRUE(target);
+  auto* local = g_browser_process->local_state();
+  auto mappings = local->GetDict(prefs::kMagicanWorkspaceProfiles).Clone();
+  mappings.Set(target->mapping_key, target->directory);
+  local->SetDict(prefs::kMagicanWorkspaceProfiles, std::move(mappings));
+  auto* prefs = owner->GetPrefs();
+  prefs->SetDict(sync::kPairedBookmarkJoinPref, target->pending.Clone());
+  prefs->SetDict(sync::kSyncPipeScopePref, target->pending.Clone());
+  prefs->SetString(sync::kSyncProfileIdPref, target->sync_id);
+  prefs->SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+  prefs->SetBoolean("sync.enable_local_sync_backend", true);
+  // Model the startup route that loads an already staged profile. Seed a
+  // real, attempt-bound bookmark witness without an external sync engine.
+  MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
+  ASSERT_TRUE(sync::CreateTransportFactory(*owner, "PR44 test"));
+  ASSERT_NO_FATAL_FAILURE(SeedBookmarkJoinWitness(*owner, *id));
+
+  std::atomic_int before_rename{0};
+  const auto captured = access;
+  auto completion = welcome::OverrideBeforeJoinCompletionForTesting(
+      base::BindLambdaForTesting([this, captured, &before_rename] {
+        before_rename.fetch_add(1);
+        RetireFixtureLease(captured);
+      }));
+  ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(1, before_rename.load());
+  const auto archived = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(welcome::PairedJournalState::kCompleted, archived.state);
+  EXPECT_EQ(saved.record, archived.record);
+  EXPECT_TRUE(prefs->GetBoolean(sync::kResumePairedJoinPlanPref));
+  EXPECT_TRUE(prefs->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  EXPECT_TRUE(welcome::VerifyCompletedPairedJoinPrefs(
+      owner->GetPath(), target->sync_id, target->pending, *id));
+  EXPECT_EQ(1u, hub.join_posts().size());
+  completion.RunAndReset();
+
+  access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/2);
+  sync::RoutesFor(*owner)->Refresh();
+  ASSERT_EQ(kPersonalSyncProfile, bind());
+  ASSERT_EQ("ok", verify());
+  EXPECT_EQ("applied", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(1u, hub.join_posts().size());
+  EXPECT_FALSE(prefs->GetBoolean(sync::kResumePairedJoinPlanPref));
+  const auto confirmed = welcome::ReadPairedJoinJournal(owner->GetPath());
+  EXPECT_EQ(welcome::PairedJournalState::kCompleted, confirmed.state);
+  EXPECT_EQ(saved.record, confirmed.record);
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
