@@ -3073,8 +3073,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
       return;
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_))
+    if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
+    }
     owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::SecondaryOwnerPrefsCommitted,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
@@ -3085,10 +3088,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       content::WeakDocumentPtr document, base::Value callback_id,
       std::vector<PairedWorkspaceEnrollment> enrolled, size_t next,
       PairedBookmarkTarget scoped, base::FilePath target_path) {
-    if (!g_browser_process || !g_browser_process->local_state() ||
-        !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
-                              web_ui()->GetWebContents()))
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), web_ui()->GetWebContents()))
       return;
+    if (!g_browser_process || !g_browser_process->local_state()) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local state. Try again.");
+      return;
+    }
     g_browser_process->local_state()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::VerifySecondaryPrefs,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
@@ -3566,11 +3572,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                    PairedBookmarkTarget scoped,
                                    bool restart, bool had_key) {
     auto* contents = web_ui()->GetWebContents();
-    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) || !target)
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
       return;
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_))
+    if (!target || !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
+    }
     owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::PrimaryOwnerPrefsCommitted,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
@@ -3582,10 +3591,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                   base::WeakPtr<Profile> target,
                                   PairedBookmarkTarget scoped,
                                   bool restart, bool had_key) {
-    if (!target || !g_browser_process || !g_browser_process->local_state() ||
-        !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
-                              web_ui()->GetWebContents()))
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), web_ui()->GetWebContents()))
       return;
+    if (!target || !g_browser_process || !g_browser_process->local_state()) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local state. Try again.");
+      return;
+    }
     g_browser_process->local_state()->CommitPendingWrite(base::BindOnce(
         &WelcomeMessageHandler::VerifyPrimaryPlan,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
@@ -3598,13 +3610,16 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                          PairedBookmarkTarget scoped,
                          bool restart, bool had_key) {
     auto* contents = web_ui()->GetWebContents();
-    if (!target || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
       return;
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
     auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-    if (!owner || !manager || multi_pipe_journal_.empty() ||
-        !IsCurrentPairedOffer(*owner, paired_offer_id_))
+    if (!target || !owner || !manager || multi_pipe_journal_.empty() ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for its pairing. Try again.");
       return;
+    }
     std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> staged;
     for (const auto& [path, value] : multi_pipe_staged_) {
       staged.emplace_back(path, PairedBookmarkTarget{
