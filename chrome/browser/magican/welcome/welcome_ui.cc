@@ -51,6 +51,7 @@
 #include "chrome/browser/magican/sync/magican_sync_service.h"
 #include "chrome/browser/magican/theme/magican_theme_document.h"
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
+#include "chrome/browser/magican/welcome/paired_join_journal.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
 #include "chrome/browser/magican/welcome/welcome_first_drop.h"
 #include "chrome/browser/magican/welcome/welcome_plan_bridge.h"
@@ -2272,7 +2273,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     const auto document = frame.GetWeakDocumentPtr();
     auto work = base::BindOnce(&ReconcilePairedJoinJournal, profile.GetPath(),
-                               edge::GetLiveSyncPipeAccesses(), multi_pipe_retirement_);
+                               edge::GetLiveSyncPipeAccesses(),
+                               workspace_ids.Clone(), paired_offer_->Clone(),
+                               multi_pipe_retirement_);
     auto reply = base::BindOnce(
         &WelcomeMessageHandler::FinishJoinRecovery, weak_factory_.GetWeakPtr(),
         document, callback_id.Clone(), workspace_ids.Clone());
@@ -2288,7 +2291,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   void FinishJoinRecovery(content::WeakDocumentPtr document,
                           base::Value callback_id,
                           base::ListValue workspace_ids,
-                          bool resolved) {
+                          std::optional<std::string> resolved) {
     auto* contents = web_ui()->GetWebContents();
     auto* frame = document.AsRenderFrameHostIfValid();
     if (!IsPairedSyncDocument(frame, contents))
@@ -2298,6 +2301,42 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown",
                  "The earlier join could not be confirmed. Check the paired Mac and try again.");
+      return;
+    }
+    if (!resolved->empty()) {
+      const auto journal = base::JSONReader::ReadDict(*resolved, base::JSON_PARSE_RFC);
+      const auto* rows = journal ? journal->FindList("attempts") : nullptr;
+      const auto pipes = edge::GetLiveSyncPipeAccesses();
+      std::vector<PairedWorkspaceEnrollment> recovered;
+      if (!rows) {
+        ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
+        return;
+      }
+      for (const auto& value : *rows) {
+        const auto* row = value.GetIfDict();
+        const auto* offer = row ? row->FindDict("offer") : nullptr;
+        const auto* workspace = row ? row->FindString("workspace") : nullptr;
+        const auto* server = row ? row->FindString("server") : nullptr;
+        const auto* peer = row ? row->FindString("peer") : nullptr;
+        const auto* device = row ? row->FindString("device") : nullptr;
+        if (!offer || !workspace || !server || !peer || !device) {
+          ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
+          return;
+        }
+        const auto pipe = std::ranges::find_if(pipes, [&](const auto& live) {
+          return live.owner_profile_path == profile->GetPath() &&
+                 live.workspace == *workspace && live.device_id == *device &&
+                 live.lease && live.lease->IsLive() &&
+                 live.lease->server_id() == *server && live.lease->peer_node_id() == *peer;
+        });
+        if (pipe == pipes.end()) {
+          ReplyError(callback_id, "sync_outcome_unknown", "The paired workspace is unavailable.");
+          return;
+        }
+        recovered.emplace_back(*pipe, offer->Clone());
+      }
+      SettleNextSecondaryJoinSet(document, std::move(callback_id),
+                                 std::move(recovered), 0);
       return;
     }
     paired_offer_pending_ = false;
@@ -2529,8 +2568,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     if (next >= enrolled.size()) {
-      paired_offer_pending_ = false;
-      FinishPrimaryJoinSet(document, std::move(callback_id));
+      // The durable plan is retained until the local preference writes have
+      // been independently verified on disk; do not begin a new primary join.
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The join is waiting for local confirmation.");
       return;
     }
     auto& [pipe, offer] = enrolled[next];

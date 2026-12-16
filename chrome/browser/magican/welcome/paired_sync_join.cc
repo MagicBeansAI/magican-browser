@@ -471,19 +471,25 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
   return result;
 }
 
-bool ReconcilePairedJoinJournal(
+std::optional<std::string> ReconcilePairedJoinJournal(
     const base::FilePath& owner_profile,
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
+    const base::ListValue& selected_workspaces,
+    const base::DictValue& primary_offer,
     scoped_refptr<PairedJoinAttempt> attempt) {
   auto journal = ReadPairedJoinJournal(owner_profile);
   if (journal.state == PairedJournalState::kAbsent)
-    return true;
+    return std::string();
   if (journal.state != PairedJournalState::kPresent || !attempt)
-    return false;
+    return std::nullopt;
   auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
   const auto* rows = data ? data->FindList("attempts") : nullptr;
-  if (!rows || rows->empty() || rows->size() > 64)
-    return false;
+  const auto* saved_selection = data ? data->FindList("selected_workspaces") : nullptr;
+  const auto* saved_primary = data ? data->FindDict("primary_offer") : nullptr;
+  if (!saved_selection || *saved_selection != selected_workspaces ||
+      !saved_primary || *saved_primary != primary_offer ||
+      !rows || rows->empty() || rows->size() > 64)
+    return std::nullopt;
   for (const auto& value : *rows) {
     const auto* row = value.GetIfDict();
     const auto* id = row ? row->FindString("attempt_id") : nullptr;
@@ -497,7 +503,7 @@ bool ReconcilePairedJoinJournal(
         *id == "00000000-0000-0000-0000-000000000000" || !profile ||
         !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
         !server || !peer || !device || attempt->retired())
-      return false;
+      return std::nullopt;
     const auto it = std::ranges::find_if(live_pipes, [&](const auto& pipe) {
       return pipe.owner_profile_path == owner_profile &&
              pipe.workspace == *workspace && pipe.device_id == *device &&
@@ -505,19 +511,19 @@ bool ReconcilePairedJoinJournal(
              pipe.lease->peer_node_id() == *peer;
     });
     if (it == live_pipes.end())
-      return false;
+      return std::nullopt;
     auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
     auto reply = transport->Send(PairedSyncRequest(
         *it, "GET", kPairedSyncPath + *profile + "/join-receipt?attempt_id=" + *id));
     if (!reply.has_value() || !HasLivePairedOrigin(*it) ||
         reply->body.size() > kMaxPairedSyncOfferBytes || attempt->retired())
-      return false;
+      return std::nullopt;
     const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
     const auto* state = body ? body->FindString("state") : nullptr;
     // A planned row is not proof it reached the send boundary. A later
     // activation may not authorize this selection, so never replay it here.
     if (reply->status == 404 && state && *state == "not_found")
-      return false;
+      return std::nullopt;
     const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
     const auto* receipt_profile = body ? body->FindString("id") : nullptr;
     const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
@@ -525,11 +531,10 @@ bool ReconcilePairedJoinJournal(
         !receipt_id || *receipt_id != *id || !receipt_profile ||
         *receipt_profile != *profile || !receipt_binding ||
         *receipt_binding != *binding || !body->FindBool("joined").value_or(false))
-      return false;
+      return std::nullopt;
   }
-  // The remote receipts do not establish durable local settlement. Retain
-  // the plan until its exact local targets have been staged and confirmed.
-  return false;
+  // Return the unchanged plan for local staging; do not clear it here.
+  return journal.record;
 }
 
 PairedJoinOutcome JoinPairedMemberships(
@@ -586,9 +591,9 @@ PairedJoinOutcome JoinPairedMemberships(
                                          : outcome;
     }
   }
-  // A committed remote enrollment is not yet a durable local settlement.
-  // Until that recovery path is complete, keep the exact plan fenced.
-  return PairedJoinOutcome::kMayHaveWritten;
+  // Keep the journal through the exact local settlement.
+  return attempt->retired() ? PairedJoinOutcome::kMayHaveWritten
+                            : PairedJoinOutcome::kJoined;
 }
 
 }  // namespace magican::welcome

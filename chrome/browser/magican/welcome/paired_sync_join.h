@@ -109,9 +109,11 @@ enum class PairedJoinOutcome { kNotSent, kMayHaveWritten, kJoined };
 
 // Blocking. Refuses a corrupt journal or a missing/mismatched pipe. A 404 may
 // only be retried with the original id and exact recorded tuple.
-bool ReconcilePairedJoinJournal(
+std::optional<std::string> ReconcilePairedJoinJournal(
     const base::FilePath& owner_profile,
     const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
+    const base::ListValue& selected_workspaces,
+    const base::DictValue& primary_offer,
     scoped_refptr<PairedJoinAttempt> attempt);
 
 // A partial enrollment is never reported as unsent, even when a subsequent
