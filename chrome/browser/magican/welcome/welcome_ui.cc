@@ -1958,8 +1958,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current workspace check.");
       return;
     }
-    auto* service = edge::GetEdgeSettingsService(profile);
-    auto requested = service ? service->GetSyncPipeAccess() : std::nullopt;
+    auto requested = edge::GetSelectedSyncPipeAccess(profile);
     if (!requested || requested->owner_profile_path != profile.GetPath()) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
@@ -2012,8 +2011,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-    auto* service = edge::GetEdgeSettingsService(*profile);
-    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
+    auto current = edge::GetSelectedSyncPipeAccess(*profile);
     const auto live_pipes = edge::GetLiveSyncPipeAccesses();
     const bool all_paired_live = std::ranges::all_of(
         join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {

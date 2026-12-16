@@ -571,6 +571,18 @@ std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() {
   return BrowserState().SyncPipeAccess();
 }
 
+std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile) {
+  if (TestRoster()) {
+    auto accesses = TestRoster().Run();
+    auto it = std::ranges::find_if(accesses, [&](const auto& access) {
+      return access.owner_profile_path == profile.GetPath();
+    });
+    return it == accesses.end() ? std::nullopt : std::make_optional(*it);
+  }
+  auto* service = GetEdgeSettingsService(profile);
+  return service ? service->GetSyncPipeAccess() : std::nullopt;
+}
+
 std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {
   if (TestRoster())
     return TestRoster().Run();

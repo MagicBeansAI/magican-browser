@@ -69,6 +69,8 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 // Magican profile sync: the selected Edge profile's pipe access, whichever
 // local profile is syncing (one device pairing per Mac). UI thread.
 std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess();
+// The selected pairing for this owner; the test roster uses its first match.
+std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile);
 
 // Every currently live paired pipe exposed by Edge, deduplicated by lease,
 // device and workspace. Empty when no live paired route exists. UI thread.
