@@ -1025,8 +1025,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (multi_pipe_retirement_) {
       multi_pipe_retirement_->Retire();
     }
-    multi_pipe_retirement_ =
-        base::MakeRefCounted<PairedJoinAttempt>();
+    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -2392,8 +2391,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         return;
       }
     }
-    multi_pipe_retirement_ =
-        base::MakeRefCounted<PairedJoinAttempt>();
+    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
            scoped_refptr<PairedJoinAttempt> retirement) {
@@ -2445,7 +2443,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                               contents) ||
         !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                                contents)) {
         ReplyError(callback_id, "sync_unavailable",
@@ -2468,12 +2467,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* contents = web_ui()->GetWebContents();
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                               contents)) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       return;
     }
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
     if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       ReplyError(callback_id, "sync_unavailable",
                  "The join could not be confirmed on the engine.");
       return;
@@ -2486,7 +2487,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto& [pipe, offer] = enrolled[next];
     auto scoped = ResolvePairedBookmarkTarget(*owner, offer, pipe);
     if (!scoped || pipe.workspace == paired_offer_access_->workspace) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       ReplyError(callback_id, "wrong_sign_in_set",
                  "Open this workspace on this Mac, then check the sync offer again.");
       return;
@@ -2494,7 +2496,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* manager =
         g_browser_process ? g_browser_process->profile_manager() : nullptr;
     if (!manager) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       ReplyError(callback_id, "sync_unavailable",
                  "The sign-in set could not be opened.");
       return;
@@ -2527,7 +2530,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
         (multi_pipe_retirement_ && multi_pipe_retirement_->retired())) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       return;
     }
     const auto& current_entry = enrolled[next];
@@ -2546,7 +2550,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!current_scoped || current_scoped->mapping_key != scoped.mapping_key ||
         current_scoped->sync_id != scoped.sync_id ||
         current_scoped->pending != scoped.pending) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       ReplyError(callback_id, "wrong_sign_in_set",
                  "The local sign-in set changed.");
       return;
@@ -2554,7 +2559,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto restart_required =
         StageJoinFinishPrefs(*owner, *target, scoped);
     if (!restart_required) {
-      paired_offer_pending_ = false;
+      paired_offer_pending_ =
+          multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
       ReplyError(callback_id, "sync_already_configured",
                  "This sign-in set already has a sync configuration. Review it "
                  "in Settings.");
@@ -4087,9 +4093,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::vector<std::string> join_unpaired_workspaces_;
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
   std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
-  scoped_refptr<PairedJoinAttempt>
-      multi_pipe_retirement_ =
-          base::MakeRefCounted<PairedJoinAttempt>();
+  scoped_refptr<PairedJoinAttempt> multi_pipe_retirement_ =
+      base::MakeRefCounted<PairedJoinAttempt>();
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;

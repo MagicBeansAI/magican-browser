@@ -52,7 +52,7 @@ class FetchTransport {
   // The callback is invoked at the transport's send boundary. Implementations
   // that cannot enforce it must decline the request without sending.
   virtual GuardedSendResult SendWithAdmission(
-      const OutboundHttp& request, base::RepeatingCallback<bool()> admit) {
+      const OutboundHttp&, base::RepeatingCallback<bool()>) {
     return {};
   }
 };

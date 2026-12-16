@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/welcome/paired_sync_join_plan.h"
+#include "chrome/browser/magican/welcome/paired_sync_join.h"
 
 #include <optional>
 #include <string>
@@ -26,6 +27,30 @@ base::DictValue Offer(std::string_view workspace,
           std::string(profile_id) + R"(","confirmed":true}})",
       base::JSON_PARSE_RFC);
   return offer ? std::move(*offer) : base::DictValue();
+}
+
+TEST(PairedJoinAttemptTest, RetirementBeforeAdmissionCannotSend) {
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  attempt->Retire();
+  EXPECT_FALSE(attempt->TryAdmit());
+  EXPECT_FALSE(attempt->may_have_written());
+}
+
+TEST(PairedJoinAttemptTest, AdmittedSendRemainsPossiblyWrittenAfterRetirement) {
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  EXPECT_TRUE(attempt->TryAdmit());
+  attempt->Retire();
+  EXPECT_TRUE(attempt->may_have_written());
+  EXPECT_FALSE(attempt->TryAdmit());
+}
+
+TEST(PairedJoinAttemptTest, PriorAdmissionSurvivesLaterRetirement) {
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  EXPECT_TRUE(attempt->TryAdmit());
+  EXPECT_TRUE(attempt->TryAdmit());
+  attempt->Retire();
+  EXPECT_TRUE(attempt->may_have_written());
+  EXPECT_FALSE(attempt->TryAdmit());
 }
 
 TEST(PairedSyncJoinPlanTest, MarksEveryLivePairedWorkspace) {

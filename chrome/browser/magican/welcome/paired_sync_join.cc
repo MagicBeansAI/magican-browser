@@ -446,7 +446,7 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     scoped_refptr<PairedJoinAttempt> attempt) {
-  if (!attempt)
+  if (!attempt || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
   for (const auto& [access, offer] : enrollments) {
     if (attempt->retired() || !access.lease || !access.lease->IsLive() ||
