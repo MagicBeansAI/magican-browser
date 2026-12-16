@@ -2404,8 +2404,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (workspace && *workspace == paired_offer_access_->workspace &&
         workspace_ids.size() == 1 &&
         workspace_ids.front().GetString() == *workspace) {
-      FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(),
-                           callback_id.Clone());
+      // A single selected Workspace still needs a stamped durable plan;
+      // the first membership write must never use the legacy bare POST.
+      paired_offer_pending_ = true;
+      pending_join_selection_ = workspace_ids.Clone();
+      ConfirmMultiPipeOffers(frame.GetWeakDocumentPtr(), callback_id.Clone(),
+                             std::vector<PairedWorkspaceEnrollment>());
       return;
     }
 
@@ -2424,7 +2428,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto* id = value.GetIfString();
       if (!id || id->empty() ||
           std::ranges::find(selected_ids, *id) != selected_ids.end() ||
-          (id != *workspace &&
+          (*id != *workspace &&
            std::ranges::none_of(
                join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {
                  return pipe.owner_profile_path == profile.GetPath() &&
@@ -2462,7 +2466,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
     }
     if (extra_pipes.empty()) {
-      FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(), callback_id.Clone());
+      ReplyError(callback_id, "wrong_workspaces", "The selected paired workspaces are unavailable.");
       return;
     }
 
@@ -2796,7 +2800,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     if (next >= enrolled.size()) {
-      if (multi_pipe_journal_.empty() || enrolled.empty()) {
+      if (multi_pipe_journal_.empty()) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown",
                    "The join is waiting for local confirmation.");

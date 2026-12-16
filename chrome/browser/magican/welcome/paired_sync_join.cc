@@ -604,7 +604,7 @@ PairedJoinOutcome JoinPairedMemberships(
     const base::DictValue& set_modes,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record) {
-  if (!attempt || !journal_record || enrollments.empty())
+  if (!attempt || !journal_record)
     return PairedJoinOutcome::kNotSent;
   std::vector<PairedWorkspaceEnrollment> all;
   for (const auto& [access, offer] : enrollments)
