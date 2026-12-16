@@ -28,6 +28,12 @@ PairedJournalRead ReadPairedJoinJournal(const base::FilePath& profile);
 // (even malformed) state is never overwritten.
 bool CreatePairedJoinJournal(const base::FilePath& profile,
                              std::string_view record);
+// Before any mutating replay, synchronize the exact published record and its
+// directory while holding the same lock used for creation and completion.
+bool VerifyDurablePairedJoinJournal(const base::FilePath& profile,
+                                    std::string_view expected);
+base::ScopedClosureRunner OverrideJoinPublicationSyncForTesting(
+    base::RepeatingCallback<bool()> allow_sync);
 // After CommitPendingWrite, verify and fsync the exact staged profile file.
 // A failed write, changed tuple, symlink or oversized file refuses settlement.
 bool VerifyPairedJoinPrefs(const base::FilePath& profile,

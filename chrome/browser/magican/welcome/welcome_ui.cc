@@ -2433,15 +2433,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
             const auto* saved_modes = plan ? plan->FindDict("set_modes") : nullptr;
             const auto* saved_choices = plan ? plan->FindDict("bookmark_choices") : nullptr;
             const auto* recorded_primary = plan ? plan->FindDict("primary_offer") : nullptr;
-            const bool new_selection = saved.state == PairedJournalState::kCompleted &&
-                plan && recorded_primary &&
-                !CanResumePairedPlan(*plan, selection, *recorded_primary, true);
             if (!saved_modes || !saved_choices || !recorded_primary ||
-                (!new_selection && (*saved_modes != modes ||
+                *saved_modes != modes ||
                 std::ranges::any_of(choices, [&](const auto& entry) {
                   const auto* original = saved_choices->Find(entry.first);
                   return !original || *original != entry.second;
-                }))))
+                }))
               return std::nullopt;
           }
           return ReconcilePairedJoinJournal(owner, accesses, selection, primary,

@@ -531,9 +531,6 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
   if (!data || !recorded_primary || !recorded_selection ||
       !ValidatePairedRecoveryRows(*data, *recorded_selection))
     return std::nullopt;
-  if (journal.state == PairedJournalState::kCompleted && data && recorded_primary &&
-      !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary, true))
-    return RecoveredPairedPlan();
   if (!data || !recorded_primary ||
       !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary,
                            /*verified_code_present=*/true) ||
@@ -597,6 +594,7 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
       return std::nullopt;
     if (reply->status == 404 && state && *state == "not_found") {
       if (!allow_replay || journal.state == PairedJournalState::kCompleted ||
+          !VerifyDurablePairedJoinJournal(owner_profile, journal.record) ||
           AdmitPairedSyncJoin(pipe, offer, attempt, id) != PairedJoinOutcome::kJoined)
         return std::nullopt;
       continue;

@@ -40,6 +40,22 @@ struct CompletionTestHook {
   base::Lock lock;
   base::RepeatingClosure callback GUARDED_BY(lock);
 };
+struct PublicationTestHook {
+  base::Lock lock;
+  base::RepeatingCallback<bool()> allow_sync GUARDED_BY(lock);
+};
+PublicationTestHook& PublicationHook() {
+  static base::NoDestructor<PublicationTestHook> hook;
+  return *hook;
+}
+bool SyncPublicationDirectory(int dir) {
+  base::RepeatingCallback<bool()> allow;
+  {
+    base::AutoLock hold(PublicationHook().lock);
+    allow = PublicationHook().allow_sync;
+  }
+  return (!allow || allow.Run()) && HANDLE_EINTR(fsync(dir)) == 0;
+}
 CompletionTestHook& TestHook() {
   static base::NoDestructor<CompletionTestHook> hook;
   return *hook;
@@ -158,16 +174,62 @@ bool CreatePairedJoinJournal(const base::FilePath& profile,
   // caller may send until the published link and directory have been synced.
   const bool published = ready &&
       HANDLE_EINTR(linkat(dir, temporary.c_str(), dir, kJournal, 0)) == 0;
-  bool durable = published && HANDLE_EINTR(fsync(dir)) == 0;
+  bool durable = published && SyncPublicationDirectory(dir);
   if (durable) {
     // A new durable pending record supersedes the previous completion. Remove
     // the old fallback only after publishing the new attempt, so a later
     // definite non-send cannot expose an unrelated older completion.
     const int removed = HANDLE_EINTR(unlinkat(dir, kCompletedJournal, 0));
-    durable = (removed == 0 || errno == ENOENT) && HANDLE_EINTR(fsync(dir)) == 0;
+    durable = (removed == 0 || errno == ENOENT) && SyncPublicationDirectory(dir);
   }
   HANDLE_EINTR(unlinkat(dir, temporary.c_str(), 0));
   return durable;
+}
+
+bool VerifyDurablePairedJoinJournal(const base::FilePath& profile,
+                                    std::string_view expected) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  auto locked = LockProfile(profile);
+  if (!locked)
+    return false;
+  const int dir = locked->directory.get();
+  const auto current = ReadLocked(dir);
+  if (current.state != PairedJournalState::kPresent || current.record != expected)
+    return false;
+  base::ScopedFD file(HANDLE_EINTR(openat(dir, kJournal,
+      O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  struct stat opened = {}, named = {};
+  if (!file.is_valid() || fstat(file.get(), &opened) != 0 ||
+      !S_ISREG(opened.st_mode) || opened.st_uid != geteuid() ||
+      (opened.st_mode & 077) != 0 || opened.st_size <= 0 ||
+      static_cast<uint64_t>(opened.st_size) != expected.size())
+    return false;
+  std::string bytes(static_cast<size_t>(opened.st_size), '\0');
+  size_t offset = 0;
+  while (offset < bytes.size()) {
+    const ssize_t count = HANDLE_EINTR(read(file.get(), bytes.data() + offset,
+                                            bytes.size() - offset));
+    if (count <= 0)
+      return false;
+    offset += static_cast<size_t>(count);
+  }
+  return bytes == expected && HANDLE_EINTR(fsync(file.get())) == 0 &&
+         fstatat(dir, kJournal, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+         named.st_dev == opened.st_dev && named.st_ino == opened.st_ino &&
+         SyncPublicationDirectory(dir);
+}
+
+base::ScopedClosureRunner OverrideJoinPublicationSyncForTesting(
+    base::RepeatingCallback<bool()> allow_sync) {
+  {
+    base::AutoLock hold(PublicationHook().lock);
+    CHECK(!PublicationHook().allow_sync);
+    PublicationHook().allow_sync = std::move(allow_sync);
+  }
+  return base::ScopedClosureRunner(base::BindOnce([] {
+    base::AutoLock hold(PublicationHook().lock);
+    PublicationHook().allow_sync.Reset();
+  }));
 }
 
 bool VerifyPairedJoinPrefs(const base::FilePath& profile,
