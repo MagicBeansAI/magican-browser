@@ -218,6 +218,14 @@ PairedJoinOutcome AdmitPairedSyncJoin(
     const base::DictValue& offered,
     scoped_refptr<PairedJoinAttempt> attempt = nullptr,
     std::string_view attempt_id = {}) {
+  // Legacy single-set entry points must not bypass an unresolved multi-pipe
+  // attempt after handler destruction or restart. These calls run on a
+  // blocking worker, so checking the profile journal is safe here.
+  if (!attempt &&
+      ReadPairedJoinJournal(access.owner_profile_path).state !=
+          PairedJournalState::kAbsent) {
+    return PairedJoinOutcome::kNotSent;
+  }
   const auto* profile = offered.FindDict("profile");
   const auto* id = profile ? profile->FindString("id") : nullptr;
   const auto* binding = offered.FindDict("binding");
