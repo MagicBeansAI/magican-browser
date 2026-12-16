@@ -33,9 +33,14 @@ void MouseWheelEventManager::Trace(Visitor* visitor) const {
   visitor->Trace(wheel_target_);
   visitor->Trace(scroll_manager_);
   visitor->Trace(fade_out_deferred_scrollables_);
+  visitor->Trace(pending_wheel_scroller_);
 }
 
 void MouseWheelEventManager::Clear() {
+  if (pending_wheel_scroller_) {
+    pending_wheel_scroller_->SetPendingTapeWheelWitness({});
+    pending_wheel_scroller_ = nullptr;
+  }
   UpdateWheelTarget(/*wheel_target=*/nullptr);
 }
 
@@ -54,6 +59,10 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
 
   if ((event.phase & kWheelEventPhaseEndedEventMask) ||
       (event.momentum_phase & kWheelEventPhaseEndedEventMask)) {
+    if (pending_wheel_scroller_) {
+      pending_wheel_scroller_->SetPendingTapeWheelWitness({});
+      pending_wheel_scroller_ = nullptr;
+    }
     UpdateWheelTarget(/*wheel_target=*/nullptr);
     return WebInputEventResult::kNotHandled;
   }
@@ -131,6 +140,11 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
             (event.delta_x < 0 &&
              offset.x() > scrollable.MinimumScrollOffset().x());
         if (can_vertical || can_horizontal) {
+          if (pending_wheel_scroller_ &&
+              pending_wheel_scroller_.Get() != &scrollable) {
+            pending_wheel_scroller_->SetPendingTapeWheelWitness({});
+          }
+          pending_wheel_scroller_ = &scrollable;
           scrollable.SetPendingTapeWheelWitness(event.tape_witness);
           break;
         }

@@ -4207,7 +4207,11 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
       if (command.work_action == "capture") {
         host_->ConfirmTapeDocumentWitness(command);
       } else if (command.work_action == "navigate") {
-        host_->ConfirmTapeNavigation(command);
+        std::optional<base::UnguessableToken> loader_id;
+        if (const auto* loader = result->FindString("loaderId")) {
+          loader_id = base::UnguessableToken::DeserializeFromString(*loader);
+        }
+        host_->ConfirmTapeNavigation(command, loader_id);
       }
       host_->registry().SendWorkActionReceipt(command);
     } else {

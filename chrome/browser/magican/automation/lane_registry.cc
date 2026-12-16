@@ -664,8 +664,10 @@ void LaneRegistry::ConfirmTapeAdmissionWitness(
       TapeWitness{"document", std::nullopt, action->admission_pin};
 }
 
-void LaneRegistry::NoteTapeNavigationStarted(TabKey tab,
-                                             int64_t navigation_id) {
+void LaneRegistry::NoteTapeNavigationStarted(
+    TabKey tab,
+    int64_t navigation_id,
+    const base::UnguessableToken& loader_id) {
   const auto lane = LaneOf(tab);
   if (!lane) {
     return;
@@ -678,7 +680,9 @@ void LaneRegistry::NoteTapeNavigationStarted(TabKey tab,
   }
   auto& pending = *binding->second.tape_action->pending_navigation;
   pending.attempted_navigation_id = navigation_id;
+  pending.attempted_loader_id = loader_id;
   pending.committed_navigation_id.reset();
+  pending.committed_loader_id = {};
   pending.committed_url = GURL();
   pending.commit_succeeded = false;
   pending.committed_document_current.Reset();
@@ -689,6 +693,7 @@ void LaneRegistry::NoteTapeNavigationCommitted(
     int64_t navigation_id,
     const GURL& url,
     bool succeeded,
+    const base::UnguessableToken& loader_id,
     base::RepeatingCallback<bool()> committed_document_current) {
   const auto lane = LaneOf(tab);
   if (!lane) {
@@ -703,6 +708,7 @@ void LaneRegistry::NoteTapeNavigationCommitted(
   auto& pending = *binding->second.tape_action->pending_navigation;
   if (pending.attempted_navigation_id == navigation_id) {
     pending.committed_navigation_id = navigation_id;
+    pending.committed_loader_id = loader_id;
     pending.committed_url = url;
     pending.commit_succeeded = succeeded;
     pending.committed_document_current =
@@ -726,7 +732,9 @@ bool LaneRegistry::HasTapeNavigationCommitted(
          pending.committed_document_current.Run();
 }
 
-bool LaneRegistry::ConfirmTapeNavigation(const LaneCommand& command) {
+bool LaneRegistry::ConfirmTapeNavigation(
+    const LaneCommand& command,
+    const std::optional<base::UnguessableToken>& loader_id) {
   const auto binding = work_action_receipt_sinks_.find(command.lane);
   if (binding == work_action_receipt_sinks_.end() ||
       !binding->second.tape_action ||
@@ -738,8 +746,13 @@ bool LaneRegistry::ConfirmTapeNavigation(const LaneCommand& command) {
   }
   auto& action = *binding->second.tape_action;
   auto& pending = *action.pending_navigation;
+  const bool loader_matches =
+      !loader_id ||
+      (pending.attempted_loader_id == *loader_id &&
+       pending.committed_loader_id == *loader_id);
   const bool matches =
-      pending.commit_succeeded && pending.attempted_navigation_id &&
+      loader_matches && pending.commit_succeeded &&
+      pending.attempted_navigation_id &&
       pending.attempted_navigation_id == pending.committed_navigation_id &&
       !pending.committed_url.is_empty() &&
       pending.committed_document_current &&

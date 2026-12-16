@@ -541,7 +541,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
 
   void DidStartNavigation(content::NavigationHandle* handle) override {
     if (handle->IsInPrimaryMainFrame()) {
-      owner_->OnPrimaryNavigationStarted(tab_, handle->GetNavigationId());
+      owner_->OnPrimaryNavigationStarted(tab_, handle->GetNavigationId(),
+                                         handle->GetDevToolsNavigationToken());
     }
   }
 
@@ -552,7 +553,8 @@ class BrowserAutomationHost::TabWatcher : public content::WebContentsObserver {
     if (handle->IsInPrimaryMainFrame()) {
       owner_->OnPrimaryNavigationCommitted(
           tab_, handle->GetNavigationId(),
-          handle->HasCommitted() && !handle->IsErrorPage());
+          handle->HasCommitted() && !handle->IsErrorPage(),
+          handle->GetDevToolsNavigationToken());
     }
     if (handle->HasCommitted() && !handle->IsErrorPage()) {
       owner_->OnNavigationCommitted(tab_, handle->GetURL());
@@ -1474,14 +1476,18 @@ void BrowserAutomationHost::PrepareTapeNavigation(
                                frame->GetNavigationId());
 }
 
-void BrowserAutomationHost::OnPrimaryNavigationStarted(TabKey tab,
-                                                       int64_t navigation_id) {
-  registry_.NoteTapeNavigationStarted(tab, navigation_id);
+void BrowserAutomationHost::OnPrimaryNavigationStarted(
+    TabKey tab,
+    int64_t navigation_id,
+    const base::UnguessableToken& loader_id) {
+  registry_.NoteTapeNavigationStarted(tab, navigation_id, loader_id);
 }
 
-void BrowserAutomationHost::OnPrimaryNavigationCommitted(TabKey tab,
-                                                         int64_t navigation_id,
-                                                         bool succeeded) {
+void BrowserAutomationHost::OnPrimaryNavigationCommitted(
+    TabKey tab,
+    int64_t navigation_id,
+    bool succeeded,
+    const base::UnguessableToken& loader_id) {
   auto* contents = ContentsFor(tab);
   auto* frame = contents ? contents->GetPrimaryMainFrame() : nullptr;
   const auto lane = registry_.LaneOf(tab);
@@ -1504,12 +1510,13 @@ void BrowserAutomationHost::OnPrimaryNavigationCommitted(TabKey tab,
   }
   registry_.NoteTapeNavigationCommitted(
       tab, navigation_id, frame ? frame->GetLastCommittedURL() : GURL(),
-      succeeded, std::move(current));
+      succeeded, loader_id, std::move(current));
 }
 
 void BrowserAutomationHost::ConfirmTapeNavigation(
-    const LaneCommand& command) {
-  registry_.ConfirmTapeNavigation(command);
+    const LaneCommand& command,
+    const std::optional<base::UnguessableToken>& loader_id) {
+  registry_.ConfirmTapeNavigation(command, loader_id);
 }
 
 void BrowserAutomationHost::CancelTapeNavigation(

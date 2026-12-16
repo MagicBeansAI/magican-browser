@@ -144,7 +144,9 @@ class AutomationHost {
   virtual void NoteTapeNativeScroll(const LaneCommand& command) {}
   virtual void PrepareTapeNavigation(const LaneCommand& command,
                                      const GURL& expected_url) {}
-  virtual void ConfirmTapeNavigation(const LaneCommand& command) {}
+  virtual void ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id) {}
   virtual void CancelTapeNavigation(const LaneCommand& command) {}
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.

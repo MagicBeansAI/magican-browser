@@ -232,15 +232,20 @@ class LaneRegistry {
   void NoteTapeNavigation(const LaneCommand& command,
                           const GURL& expected_url,
                           int64_t prior_navigation_id);
-  void NoteTapeNavigationStarted(TabKey tab, int64_t navigation_id);
+  void NoteTapeNavigationStarted(TabKey tab,
+                                 int64_t navigation_id,
+                                 const base::UnguessableToken& loader_id);
   void NoteTapeNavigationCommitted(
       TabKey tab,
       int64_t navigation_id,
       const GURL& url,
       bool succeeded,
+      const base::UnguessableToken& loader_id,
       base::RepeatingCallback<bool()> committed_document_current);
   bool HasTapeNavigationCommitted(const LaneCommand& command) const;
-  bool ConfirmTapeNavigation(const LaneCommand& command);
+  bool ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id);
   void CancelTapeNavigation(const LaneCommand& command);
 
   // Drops the lane's token and moves the grant generation. Until the lane
@@ -385,6 +390,8 @@ class LaneRegistry {
     int64_t prior_navigation_id;
     std::optional<int64_t> attempted_navigation_id;
     std::optional<int64_t> committed_navigation_id;
+    base::UnguessableToken attempted_loader_id;
+    base::UnguessableToken committed_loader_id;
     GURL committed_url;
     bool commit_succeeded = false;
     base::RepeatingCallback<bool()> committed_document_current;

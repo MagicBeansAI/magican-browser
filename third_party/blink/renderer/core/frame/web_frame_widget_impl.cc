@@ -4506,7 +4506,8 @@ void WebFrameWidgetImpl::CommitText(
 
   if (committed && target_element && target_element->isConnected() &&
       target_frame && target_frame->IsOutermostMainFrame() &&
-      target_element->GetDocument().Token() == target_document) {
+      target_element->GetDocument().Token() == target_document &&
+      target_frame->GetDocument()->FocusedElement() == target_element) {
     if (auto* web_frame = WebLocalFrameImpl::FromFrame(*target_frame)) {
       web_frame->NotifyInputWitness(
           tape_witness, *target_element,

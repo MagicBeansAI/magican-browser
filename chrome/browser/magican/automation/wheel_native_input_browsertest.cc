@@ -589,7 +589,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   command.command_id = 26;
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   host.PrepareTapeNavigation(command, destination);
-  host.ConfirmTapeNavigation(command);
+  host.ConfirmTapeNavigation(command, std::nullopt);
   EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
   const std::string nav_request =
       R"({"id":6,"method":"Page.navigate","params":{"url":")" +
@@ -598,7 +598,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(client.received.Take());
   ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
               destination);
-  host.ConfirmTapeNavigation(command);
+  host.ConfirmTapeNavigation(command, std::nullopt);
   registry.SendWorkActionReceipt(command);
   const auto* nav_doc =
       registry.ReadTapeWitness("lane", "execution", key, target, 26);

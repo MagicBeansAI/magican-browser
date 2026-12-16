@@ -48,6 +48,7 @@ class MouseWheelEventManager final
   // Keeps scrollables that contains a scrollbar deferred fade-out after
   // faded-in at kPhaseMayBegin wheel event.
   HeapHashSet<WeakMember<ScrollableArea>> fade_out_deferred_scrollables_;
+  WeakMember<ScrollableArea> pending_wheel_scroller_;
 };
 
 }  // namespace blink
