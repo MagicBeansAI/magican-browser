@@ -5011,7 +5011,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* service = edge::GetEdgeSettingsService(*profile);
     auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
     if (selection_revision != edge::SelectedInstallationRevision(*profile) ||
-        !current || !SamePaairedAccess(requested, *current) || !offer) {
+        !current || !SamePairedAccess(requested, *current) || !offer) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sync profile could not be checked.");
       return;
