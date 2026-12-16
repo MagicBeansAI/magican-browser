@@ -2499,13 +2499,152 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         return;
       }
     }
-    // A durable resume entry exists before the first remote admission, so a
-    // crash before local staging can still reopen normal Welcome recovery.
-    owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
-    owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
-        &WelcomeMessageHandler::StartMultiPipeOffers,
+    std::vector<base::DictValue> preflight;
+    for (const auto& entry : *offers)
+      preflight.push_back(entry.second.Clone());
+    preflight.push_back(paired_offer_->Clone());
+    if (!ValidatePairedOffersBySignInSet(std::move(preflight))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set", "The selected sign-in sets changed.");
+      return;
+    }
+    PrepareMultiPipeTargets(document, std::move(callback_id),
+                            std::move(*offers), 0);
+  }
+
+  // Pre-create missing local sets and durably publish their mappings before
+  // any membership write. A restart after an admitted write therefore finds
+  // the same target through the ordinary resolver.
+  void PrepareMultiPipeTargets(content::WeakDocumentPtr document,
+                               base::Value callback_id,
+                               std::vector<PairedWorkspaceEnrollment> offers,
+                               size_t next) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) ||
+        !owner || !paired_offer_ || !paired_offer_access_ ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    if (next > offers.size()) {
+      owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
+      owner->GetPrefs()->CommitPendingWrite(base::BindOnce(
+          &WelcomeMessageHandler::StartMultiPipeOffers, weak_factory_.GetWeakPtr(),
+          document, std::move(callback_id), std::move(offers)));
+      return;
+    }
+    const auto& pipe = next == offers.size() ? *paired_offer_access_ : offers[next].first;
+    const auto& offer = next == offers.size() ? *paired_offer_ : offers[next].second;
+    const auto live = edge::GetLiveSyncPipeAccesses();
+    if (pipe.owner_profile_path != owner->GetPath() ||
+        std::ranges::none_of(live, [&](const auto& item) {
+          return item.owner_profile_path == owner->GetPath() && SamePairedAccess(pipe, item);
+        })) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable", "A paired workspace is unavailable.");
+      return;
+    }
+    if (ResolvePairedBookmarkTarget(*owner, offer, pipe)) {
+      PrepareMultiPipeTargets(document, std::move(callback_id), std::move(offers), next + 1);
+      return;
+    }
+    if (!FreshJoinSetCreatable(*owner, offer)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set", "The local sign-in set could not be opened.");
+      return;
+    }
+    const auto* principal = offer.FindString("principal");
+    const auto* set = offer.FindDict("binding")->FindString("sign_in_set");
+    auto* manager = g_browser_process->profile_manager();
+    const std::string key = *principal + "/" + *set;
+    const auto path = manager->GenerateNextProfileDirectoryPath();
+    manager->CreateProfileAsync(path, base::BindOnce(
+        &WelcomeMessageHandler::FinishPrepareMultiPipeTarget,
         weak_factory_.GetWeakPtr(), document, std::move(callback_id),
-        std::move(*offers)));
+        std::move(offers), next, key, path));
+  }
+
+  void FinishPrepareMultiPipeTarget(content::WeakDocumentPtr document,
+                                    base::Value callback_id,
+                                    std::vector<PairedWorkspaceEnrollment> offers,
+                                    size_t next, std::string key,
+                                    base::FilePath path, Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) ||
+        !owner || !manager || !local || !target || !target->IsRegularProfile() ||
+        target->GetPath() != path || next > offers.size() || !paired_offer_ ||
+        !paired_offer_access_ || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    const auto& pipe = next == offers.size() ? *paired_offer_access_ : offers[next].first;
+    const auto& offer = next == offers.size() ? *paired_offer_ : offers[next].second;
+    const auto live = edge::GetLiveSyncPipeAccesses();
+    auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path);
+    const auto directory = path.BaseName().AsUTF8Unsafe();
+    const auto& mappings = local->GetDict(prefs::kMagicanWorkspaceProfiles);
+    if (!entry || entry->IsSigninRequired() || !FreshJoinSetCreatable(*owner, offer) ||
+        std::ranges::none_of(live, [&](const auto& item) {
+          return item.owner_profile_path == owner->GetPath() && SamePairedAccess(pipe, item);
+        }) || mappings.contains(key) || std::ranges::any_of(mappings, [&](const auto& item) {
+          return item.second.is_string() && item.second.GetString() == directory;
+        })) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set", "The local sign-in set changed.");
+      return;
+    }
+    entry->SetIsMagicanSignInSet();
+    {
+      ScopedDictPrefUpdate update(local, prefs::kMagicanWorkspaceProfiles);
+      update->Set(key, directory);
+      const auto personal_key = key.substr(0, key.rfind('/')) + "/personal";
+      if (!update->contains(personal_key))
+        update->Set(personal_key, owner->GetPath().BaseName().AsUTF8Unsafe());
+    }
+    local->CommitPendingWrite(base::BindOnce(
+        &WelcomeMessageHandler::VerifyPreparedMultiPipeTarget,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(offers), next, std::move(key), directory));
+  }
+
+  void VerifyPreparedMultiPipeTarget(content::WeakDocumentPtr document,
+                                    base::Value callback_id,
+                                    std::vector<PairedWorkspaceEnrollment> offers,
+                                    size_t next, std::string key,
+                                    std::string directory) {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
+      paired_offer_pending_ = false;
+      return;
+    }
+    auto work = base::BindOnce(&VerifyPairedJoinMapping,
+                               manager->user_data_dir(), key, directory);
+    auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
+        &WelcomeMessageHandler::FinishPreparedMultiPipeTarget,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(offers), next));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                        base::TaskPriority::USER_VISIBLE},
+            std::move(work), std::move(done)))
+      std::move(refused).Run(false);
+  }
+
+  void FinishPreparedMultiPipeTarget(content::WeakDocumentPtr document,
+                                    base::Value callback_id,
+                                    std::vector<PairedWorkspaceEnrollment> offers,
+                                    size_t next, bool verified) {
+    if (!verified) {
+      paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), web_ui()->GetWebContents()))
+        ReplyError(callback_id, "wrong_sign_in_set", "The local sign-in set could not be saved.");
+      return;
+    }
+    PrepareMultiPipeTargets(document, std::move(callback_id), std::move(offers), next);
   }
 
   void StartMultiPipeOffers(content::WeakDocumentPtr document,
@@ -2514,8 +2653,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* contents = web_ui()->GetWebContents();
     auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
     if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents) ||
-        !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_))
+        !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       return;
+    }
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
