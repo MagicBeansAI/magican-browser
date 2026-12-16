@@ -1724,8 +1724,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto work = base::BindOnce([](base::FilePath path, bool resume_needed) {
       const auto saved = ReadPairedJoinJournal(path);
       base::DictValue result;
-      if (saved.state == PairedJournalState::kAbsent ||
-          (saved.state == PairedJournalState::kCompleted && !resume_needed)) {
+      if (saved.state == PairedJournalState::kAbsent) {
         result.Set("state", "absent");
         return result;
       }
@@ -1743,6 +1742,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       result.Set("state", "present")
           .Set("completed", saved.state == PairedJournalState::kCompleted)
+          .Set("confirmed", saved.state == PairedJournalState::kCompleted && !resume_needed)
           .Set("workspaceIds", selection->Clone())
           .Set("setModes", modes->Clone())
           .Set("bookmarkChoices", choices->Clone());
