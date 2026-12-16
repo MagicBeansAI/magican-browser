@@ -68,24 +68,20 @@ bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
 std::optional<base::ListValue> FetchJoinWorkspaces(
     std::vector<edge::EdgeSyncPipeAccess> accesses);
 
+using PairedWorkspaceEnrollment =
+    std::pair<edge::EdgeSyncPipeAccess, base::DictValue>;
+
 // Blocking. Fetches the current confirmed offer for every live paired pipe
-// (confirming `confirmed_offer` on its matching pipe first), then
-// deduplicates by sign-in set.
-std::optional<std::vector<base::DictValue>> FetchPairedSyncOffers(
+// (confirming `confirmed_offer` on its matching pipe first), keeping each
+// offer bound to its own pipe, then deduplicates by sign-in set.
+std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::vector<edge::EdgeSyncPipeAccess> accesses,
     std::optional<base::DictValue> confirmed_offer);
-
-// Blocking. Fetches each pipe's offer, deduplicates by sign-in set while
-// keeping each offer bound to its own pipe, and admits them all. Returns
-// false on any conflict or failure, so a partial enrollment never settles.
-bool FetchAndJoinPairedWorkspaces(
-    std::vector<edge::EdgeSyncPipeAccess> pipes);
 
 // Blocking. Admits each already-paired Workspace through its own live pipe.
 // Returns false if any admission fails, so a partial enrollment never settles.
 bool JoinPairedMemberships(
-    const std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>>&
-        enrollments);
+    const std::vector<PairedWorkspaceEnrollment>& enrollments);
 
 }  // namespace magican::welcome
 

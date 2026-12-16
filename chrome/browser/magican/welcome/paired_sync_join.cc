@@ -389,9 +389,10 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
   return MarkJoinWorkspacesPaired(std::move(choices), paired_ids);
 }
 
-std::optional<std::vector<base::DictValue>> FetchPairedSyncOffers(
+std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::vector<edge::EdgeSyncPipeAccess> accesses,
     std::optional<base::DictValue> confirmed_offer) {
+  std::vector<PairedWorkspaceEnrollment> enrollments;
   std::vector<base::DictValue> offers;
   for (auto& access : accesses) {
     if (!HasLivePairedOrigin(access)) {
@@ -407,44 +408,32 @@ std::optional<std::vector<base::DictValue>> FetchPairedSyncOffers(
     if (!offer) {
       return std::nullopt;
     }
+    enrollments.emplace_back(std::move(access), offer->Clone());
     offers.push_back(std::move(*offer));
   }
-  return DeduplicatePairedOffersBySignInSet(std::move(offers));
-}
-
-bool FetchAndJoinPairedWorkspaces(
-    std::vector<edge::EdgeSyncPipeAccess> pipes) {
-  std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>> enrollments;
-  std::map<std::string, size_t> index_by_set;
-  for (auto& pipe : pipes) {
-    if (!HasLivePairedOrigin(pipe)) {
-      return false;
-    }
-    auto offer = FetchPairedSyncOffer(pipe, std::nullopt);
-    const auto* binding = offer ? offer->FindDict("binding") : nullptr;
-    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
-    const auto* slot = offer ? offer->FindDict("profile") : nullptr;
-    const auto* id = slot ? slot->FindString("id") : nullptr;
-    if (!offer || !set || set->empty() || !id) {
-      return false;
-    }
-    const auto [it, inserted] = index_by_set.emplace(*set, enrollments.size());
-    if (inserted) {
-      enrollments.emplace_back(std::move(pipe), std::move(*offer));
-      continue;
-    }
-    const auto& existing = enrollments[it->second].second;
-    if (*existing.FindDict("binding") != *binding ||
-        *existing.FindDict("profile")->FindString("id") != *id) {
-      return false;
-    }
+  auto deduplicated =
+      DeduplicatePairedOffersBySignInSet(std::move(offers));
+  if (!deduplicated) {
+    return std::nullopt;
   }
-  return JoinPairedMemberships(enrollments);
+  std::vector<PairedWorkspaceEnrollment> result;
+  for (auto& offer : *deduplicated) {
+    const auto* workspace = offer.FindString("workspace_id");
+    auto it = std::ranges::find_if(
+        enrollments, [&](const PairedWorkspaceEnrollment& entry) {
+          const auto* candidate = entry.second.FindString("workspace_id");
+          return workspace && candidate && *workspace == *candidate;
+        });
+    if (it == enrollments.end()) {
+      return std::nullopt;
+    }
+    result.emplace_back(std::move(it->first), std::move(offer));
+  }
+  return result;
 }
 
 bool JoinPairedMemberships(
-    const std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>>&
-        enrollments) {
+    const std::vector<PairedWorkspaceEnrollment>& enrollments) {
   for (const auto& [access, offer] : enrollments) {
     if (!access.lease || !access.lease->IsLive() ||
         !JoinPairedMembership(access, offer)) {

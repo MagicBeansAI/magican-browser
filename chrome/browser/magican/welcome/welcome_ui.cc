@@ -1896,13 +1896,24 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current workspace check.");
       return;
     }
-    auto accesses = edge::GetLiveSyncPipeAccesses();
+    auto* service = edge::GetEdgeSettingsService(profile);
+    auto requested = service ? service->GetSyncPipeAccess() : std::nullopt;
+    if (!requested || requested->owner_profile_path != profile.GetPath()) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the current pairing and try again.");
+      return;
+    }
+    std::vector<edge::EdgeSyncPipeAccess> accesses;
+    for (auto& pipe : edge::GetLiveSyncPipeAccesses()) {
+      if (pipe.owner_profile_path == profile.GetPath()) {
+        accesses.push_back(std::move(pipe));
+      }
+    }
     if (accesses.empty()) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
       return;
     }
-    auto access = accesses.front();
     join_unpaired_workspaces_.clear();
     join_roster_access_.reset();
     join_paired_accesses_ = accesses;
@@ -1911,7 +1922,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishLoadJoinWorkspaces,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(access));
+                       callback_id.Clone(), std::move(*requested));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1944,12 +1955,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto live_pipes = edge::GetLiveSyncPipeAccesses();
     const bool all_paired_live = std::ranges::all_of(
         join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {
-          return std::ranges::any_of(
-              live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
-                return SamePairedAccess(pipe, live);
-              });
+          return pipe.owner_profile_path == profile->GetPath() &&
+                 std::ranges::any_of(
+                     live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
+                       return live.owner_profile_path == profile->GetPath() &&
+                              SamePairedAccess(pipe, live);
+                     });
         });
-    if (!current || !SamePairedAccess(requested, *current) ||
+    if (!current || current->owner_profile_path != profile->GetPath() ||
+        !SamePairedAccess(requested, *current) ||
         join_paired_accesses_.empty() || !all_paired_live || !rows) {
       join_paired_accesses_.clear();
       ReplyError(callback_id, "workspaces_unavailable",
@@ -2273,7 +2287,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           (id != *workspace &&
            std::ranges::none_of(
                join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {
-                 return pipe.workspace == *id;
+                 return pipe.owner_profile_path == profile.GetPath() &&
+                        pipe.workspace == *id;
                }))) {
         ReplyError(callback_id, "wrong_workspaces",
                    "Choose the workspaces for this Mac and try again.");
@@ -2281,12 +2296,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       selected_ids.push_back(*id);
     }
+    // A secondary-only selection must never enroll and settle the primary.
+    if (std::ranges::find(selected_ids, *workspace) == selected_ids.end()) {
+      ReplyError(callback_id, "wrong_workspaces",
+                 "Keep this Mac's workspace selected to join together.");
+      return;
+    }
     const auto live_pipes = edge::GetLiveSyncPipeAccesses();
     std::vector<edge::EdgeSyncPipeAccess> extra_pipes;
     for (const auto& pipe : join_paired_accesses_) {
-      if (std::ranges::none_of(
+      if (pipe.owner_profile_path != profile.GetPath() ||
+          std::ranges::none_of(
               live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
-                return SamePairedAccess(pipe, live);
+                return live.owner_profile_path == profile.GetPath() &&
+                       SamePairedAccess(pipe, live);
               })) {
         ReplyError(callback_id, "sync_unavailable",
                    "Check the current pairing and try again.");
@@ -2309,12 +2332,68 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
 
     paired_offer_pending_ = true;
-    auto enroll = base::BindOnce(&FetchAndJoinPairedWorkspaces,
-                                 std::move(extra_pipes));
-    auto reply = base::BindOnce(&WelcomeMessageHandler::FinishMultiPipeJoin,
+    auto fetch = base::BindOnce(&FetchPairedSyncOffers, std::move(extra_pipes),
+                                std::optional<base::DictValue>());
+    auto reply = base::BindOnce(&WelcomeMessageHandler::ConfirmMultiPipeOffers,
                                 weak_factory_.GetWeakPtr(),
                                 frame.GetWeakDocumentPtr(),
                                 callback_id.Clone());
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(fetch), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The join could not be confirmed on the engine.");
+    }
+  }
+
+  void ConfirmMultiPipeOffers(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::optional<std::vector<PairedWorkspaceEnrollment>> offers) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents
+                      ? Profile::FromBrowserContext(contents->GetBrowserContext())
+                      : nullptr;
+    // Re-check the initiating document, the confirmed primary offer and every
+    // pipe on the UI thread before any remote membership write is sent.
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              contents) ||
+        !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
+        !offers) {
+      paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                               contents)) {
+        ReplyError(callback_id, "sync_unavailable",
+                   "The join could not be confirmed on the engine.");
+      }
+      return;
+    }
+    const auto live_pipes = edge::GetLiveSyncPipeAccesses();
+    for (const auto& [pipe, offer] : *offers) {
+      if (pipe.owner_profile_path != owner->GetPath() ||
+          pipe.workspace == paired_offer_access_->workspace ||
+          std::ranges::none_of(
+              live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
+                return live.owner_profile_path == owner->GetPath() &&
+                       SamePairedAccess(pipe, live);
+              })) {
+        paired_offer_pending_ = false;
+        ReplyError(callback_id, "sync_unavailable",
+                   "The join could not be confirmed on the engine.");
+        return;
+      }
+    }
+    auto enroll = base::BindOnce(
+        [](std::vector<PairedWorkspaceEnrollment> entries) {
+          return JoinPairedMemberships(entries);
+        },
+        *offers);
+    auto reply = base::BindOnce(&WelcomeMessageHandler::FinishMultiPipeJoin,
+                                weak_factory_.GetWeakPtr(), document,
+                                callback_id.Clone(), std::move(*offers));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -2326,13 +2405,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
   }
 
-  void FinishMultiPipeJoin(content::WeakDocumentPtr document,
-                           base::Value callback_id,
-                           bool joined) {
-    paired_offer_pending_ = false;
+  void FinishMultiPipeJoin(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::vector<PairedWorkspaceEnrollment> enrolled,
+      bool joined) {
     auto* contents = web_ui()->GetWebContents();
-    if (!joined || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
-                                         contents)) {
+    auto* owner = contents
+                      ? Profile::FromBrowserContext(contents->GetBrowserContext())
+                      : nullptr;
+    if (!joined ||
+        !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              contents) ||
+        !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                                contents)) {
         ReplyError(callback_id, "sync_unavailable",
@@ -2340,13 +2426,144 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
       return;
     }
+    SettleNextSecondaryJoinSet(document, std::move(callback_id),
+                               std::move(enrolled), /*next=*/0);
+  }
+
+  // Settles each selected secondary Workspace's local profile before the
+  // primary set finishes, so the UI reports applied only when every selected
+  // Workspace has both remote membership and a staged local profile.
+  void SettleNextSecondaryJoinSet(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::vector<PairedWorkspaceEnrollment> enrolled,
+      size_t next) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              contents)) {
+      paired_offer_pending_ = false;
+      return;
+    }
     auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+    if (!owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_unavailable",
                  "The join could not be confirmed on the engine.");
       return;
     }
-    FinishPrimaryJoinSet(document, std::move(callback_id));
+    if (next >= enrolled.size()) {
+      paired_offer_pending_ = false;
+      FinishPrimaryJoinSet(document, std::move(callback_id));
+      return;
+    }
+    auto& [pipe, offer] = enrolled[next];
+    auto scoped = ResolvePairedBookmarkTarget(*owner, offer, pipe);
+    if (!scoped || pipe.workspace == paired_offer_access_->workspace) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "Open this workspace on this Mac, then check the sync offer again.");
+      return;
+    }
+    auto* manager =
+        g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The sign-in set could not be opened.");
+      return;
+    }
+    const auto path = manager->user_data_dir().Append(
+        base::FilePath::FromUTF8Unsafe(scoped->directory));
+    manager->LoadProfileByPath(
+        path, /*incognito=*/false,
+        base::BindOnce(&WelcomeMessageHandler::FinishSecondaryJoinSet,
+                       weak_factory_.GetWeakPtr(), document,
+                       std::move(callback_id), std::move(enrolled), next,
+                       std::move(*scoped)));
+  }
+
+  void FinishSecondaryJoinSet(
+      content::WeakDocumentPtr document,
+      base::Value callback_id,
+      std::vector<PairedWorkspaceEnrollment> enrolled,
+      size_t next,
+      PairedBookmarkTarget scoped,
+      Profile* target) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents
+                      ? Profile::FromBrowserContext(contents->GetBrowserContext())
+                      : nullptr;
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              contents) ||
+        !owner || !target || !IsRegularProfile(target) ||
+        target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
+        !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "wrong_sign_in_set",
+                 "The local sign-in set changed.");
+      return;
+    }
+    auto restart_required =
+        StageJoinFinishPrefs(*owner, *target, scoped);
+    if (!restart_required) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_already_configured",
+                 "This sign-in set already has a sync configuration. Review it "
+                 "in Settings.");
+      return;
+    }
+    SettleNextSecondaryJoinSet(document, std::move(callback_id),
+                               std::move(enrolled), next + 1);
+  }
+
+  // Stages the exact pipe route and pending join on |target|. Returns
+  // nullopt on a conflicting sync configuration, otherwise whether a
+  // relaunch is needed to activate the route.
+  std::optional<bool> StageJoinFinishPrefs(
+      Profile& owner,
+      Profile& target,
+      const PairedBookmarkTarget& scoped) {
+    auto& prefs = *target.GetPrefs();
+    const auto desired = sync::ReadSyncSettings(prefs);
+    const auto& pending = prefs.GetDict(sync::kPairedBookmarkJoinPref);
+    auto same_pipe = [&](const std::optional<sync::SyncSettings>& settings) {
+      return settings && settings->route == sync::SyncRoute::kPipe &&
+             settings->sync_profile_id == scoped.sync_id;
+    };
+    const auto active = sync::ActiveSyncSettings(target);
+    if (prefs.IsManagedPreference(syncer::prefs::kEnableLocalSyncBackend) ||
+        (!pending.empty() && pending != scoped.pending) ||
+        (pending.empty() &&
+         (desired || active ||
+          prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend))) ||
+        (desired && !same_pipe(desired)) || (active && !same_pipe(active))) {
+      return std::nullopt;
+    }
+    bool restart_required = false;
+    if (pending.empty()) {
+      if (scoped.personal && !g_browser_process->local_state()
+                                  ->GetDict(prefs::kMagicanWorkspaceProfiles)
+                                  .contains(scoped.mapping_key)) {
+        ScopedDictPrefUpdate mappings(g_browser_process->local_state(),
+                                      prefs::kMagicanWorkspaceProfiles);
+        mappings->Set(scoped.mapping_key, scoped.directory);
+      }
+      prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
+    }
+    if (!same_pipe(active)) {
+      if (!same_pipe(desired)) {
+        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
+        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
+      }
+      prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
+      prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+      prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
+      restart_required = true;
+    }
+    if (restart_required) {
+      owner.GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+    }
+    return restart_required;
   }
 
   void FinishPrimaryJoinSet(content::WeakDocumentPtr document,
@@ -2575,50 +2792,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
 
-    auto& prefs = *target->GetPrefs();
-    const auto desired = sync::ReadSyncSettings(prefs);
-    const auto& pending = prefs.GetDict(sync::kPairedBookmarkJoinPref);
-    auto same_pipe = [&](const std::optional<sync::SyncSettings>& settings) {
-      return settings && settings->route == sync::SyncRoute::kPipe &&
-             settings->sync_profile_id == scoped.sync_id;
-    };
-    const auto active = sync::ActiveSyncSettings(*target);
-    if (prefs.IsManagedPreference(syncer::prefs::kEnableLocalSyncBackend) ||
-        (!pending.empty() && pending != scoped.pending) ||
-        (pending.empty() &&
-         (desired || active ||
-          prefs.GetBoolean(syncer::prefs::kEnableLocalSyncBackend))) ||
-        (desired && !same_pipe(desired)) || (active && !same_pipe(active))) {
+    const auto restart_required =
+        StageJoinFinishPrefs(*owner, *target, scoped);
+    if (!restart_required) {
       ReplyError(callback_id, "sync_already_configured",
                  "This sign-in set already has a sync configuration. Review it "
                  "in Settings.");
       return;
     }
-
-    bool restart_required = false;
-    if (pending.empty()) {
-      if (scoped.personal && !g_browser_process->local_state()
-                                  ->GetDict(prefs::kMagicanWorkspaceProfiles)
-                                  .contains(scoped.mapping_key)) {
-        ScopedDictPrefUpdate mappings(g_browser_process->local_state(),
-                                      prefs::kMagicanWorkspaceProfiles);
-        mappings->Set(scoped.mapping_key, scoped.directory);
-      }
-      prefs.SetDict(sync::kPairedBookmarkJoinPref, scoped.pending.Clone());
-    }
-    if (!same_pipe(active)) {
-      if (!same_pipe(desired)) {
-        prefs.ClearPref(syncer::prefs::kMagicanSyncExtensions);
-        prefs.ClearPref(syncer::prefs::kMagicanExtensionCatalogInventory);
-      }
-      prefs.SetString(sync::kSyncProfileIdPref, scoped.sync_id);
-      prefs.SetString(sync::kSyncRoutePref, sync::kRoutePipe);
-      prefs.SetBoolean(syncer::prefs::kEnableLocalSyncBackend, true);
-      restart_required = true;
-    }
-    if (restart_required) {
-      // Resume after the relaunch; the restart applies the enrolled route.
-      owner->GetPrefs()->SetBoolean(sync::kResumePairedBookmarkJoinPref, true);
+    if (*restart_required) {
       if (join_key) {
         // Install the authorized key before the relaunch: the resume pref
         // reopens Welcome but cannot restore a verified result that lived
