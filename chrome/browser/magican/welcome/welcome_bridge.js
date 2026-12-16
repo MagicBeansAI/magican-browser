@@ -214,7 +214,7 @@ const finishWelcome = Object.freeze({
 const joinHost = Object.freeze({
   findEngine: () => invoke('findJoinEngine'),
   checkApproval: () => invoke('checkJoinApproval'),
-  readSyncBinding: set => invoke('readJoinSyncBinding', {set}),
+  readSyncBinding: (set, workspaceId) => invoke('readJoinSyncBinding', {set, workspaceId}),
   confirmSyncBinding: binding => invoke('confirmJoinSyncBinding', {binding}),
   submitCode: async (set, profileId, code) => {
     try {

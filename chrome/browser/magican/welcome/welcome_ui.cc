@@ -501,7 +501,8 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
     return args.empty();
   }
   if (operation == "readJoinSyncBinding") {
-    return args.size() == 1 && IsJoinSignInSet(args.Find("set"));
+    return args.size() == 2 && IsJoinSignInSet(args.Find("set")) &&
+           IsShortString(args.Find("workspaceId"), 64);
   }
   if (operation == "confirmJoinSyncBinding") {
     return args.size() == 1 && IsJoinBinding(args.Find("binding"));
@@ -1674,7 +1675,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     if (operation == "readJoinSyncBinding") {
-      HandleReadJoinSyncBinding(callback_id, *args.FindString("set"), profile,
+      HandleReadJoinSyncBinding(callback_id, *args.FindString("set"),
+                                *args.FindString("workspaceId"), profile,
                                 frame, contents);
       return;
     }
@@ -1712,6 +1714,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   void HandleReadJoinSyncBinding(const base::Value& callback_id,
                                  std::string set,
+                                 const std::string& workspace,
                                  Profile& profile,
                                  content::RenderFrameHost& frame,
                                  content::WebContents& contents) {
@@ -1725,9 +1728,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
       return;
     }
+    const auto roster_owner = join_roster_access_
+                                  ? join_roster_access_
+                                  : edge::GetSelectedSyncPipeAccess(profile);
     std::vector<edge::EdgeSyncPipeAccess> accesses;
     for (auto& access : edge::GetLiveSyncPipeAccesses()) {
-      if (access.owner_profile_path == profile.GetPath())
+      if (access.owner_profile_path == profile.GetPath() &&
+          access.workspace == workspace && roster_owner &&
+          access.principal == roster_owner->principal &&
+          access.engine_origin == roster_owner->engine_origin)
         accesses.push_back(std::move(access));
     }
     if (accesses.empty()) {
@@ -2339,11 +2348,30 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     requested_join_modes_ = set_modes.Clone();
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     const auto document = frame.GetWeakDocumentPtr();
-    auto work = base::BindOnce(&ReconcilePairedJoinJournal, profile.GetPath(),
-                               edge::GetLiveSyncPipeAccesses(),
-                               workspace_ids.Clone(), paired_offer_->Clone(),
-                               JoinVerifiedKeyForOffer(*paired_offer_).has_value(),
-                               multi_pipe_retirement_, /*allow_replay=*/true);
+    auto work = base::BindOnce(
+        [](base::FilePath owner, std::vector<edge::EdgeSyncPipeAccess> accesses,
+           base::ListValue selection, base::DictValue primary,
+           base::DictValue modes, base::DictValue choices,
+           scoped_refptr<PairedJoinAttempt> attempt) -> std::optional<RecoveredPairedPlan> {
+          const auto saved = ReadPairedJoinJournal(owner);
+          if (saved.state == PairedJournalState::kError)
+            return std::nullopt;
+          if (saved.state == PairedJournalState::kPresent) {
+            const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+            const auto* saved_modes = plan ? plan->FindDict("set_modes") : nullptr;
+            const auto* saved_choices = plan ? plan->FindDict("bookmark_choices") : nullptr;
+            if (!saved_modes || *saved_modes != modes || !saved_choices ||
+                std::ranges::any_of(choices, [&](const auto& entry) {
+                  const auto* original = saved_choices->Find(entry.first);
+                  return !original || *original != entry.second;
+                }))
+              return std::nullopt;
+          }
+          return ReconcilePairedJoinJournal(owner, accesses, selection, primary,
+                                            true, attempt, /*allow_replay=*/true);
+        }, profile.GetPath(), edge::GetLiveSyncPipeAccesses(),
+        workspace_ids.Clone(), paired_offer_->Clone(), requested_join_modes_.Clone(),
+        pending_bookmark_choices_.Clone(), multi_pipe_retirement_);
     auto reply = base::BindOnce(
         &WelcomeMessageHandler::FinishJoinRecovery, weak_factory_.GetWeakPtr(),
         document, callback_id.Clone(), workspace_ids.Clone());
@@ -2409,8 +2437,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto required_code = journal->FindBool("requires_verified_code");
       const auto* modes = journal->FindDict("set_modes");
       const auto* choices = journal->FindDict("bookmark_choices");
-      if (!required_code || !modes || *modes != requested_join_modes_ ||
-          !choices || *choices != pending_bookmark_choices_ ||
+      if (!required_code || !modes || *modes != requested_join_modes_ || !choices ||
+          std::ranges::any_of(pending_bookmark_choices_, [&](const auto& entry) {
+            const auto* original = choices->Find(entry.first);
+            return !original || *original != entry.second;
+          }) ||
           !recorded_primary || !recorded_primary_access) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
@@ -2423,6 +2454,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       paired_offer_access_ = std::move(recorded_primary_access);
       pending_join_requires_code_ = *required_code;
       pending_join_modes_ = modes->Clone();
+      pending_bookmark_choices_ = choices->Clone();
       pending_join_selection_ = workspace_ids.Clone();
       multi_pipe_journal_ = std::move(resolved->first);
       auto missing_key = [&](const base::DictValue& offer) {
@@ -2513,6 +2545,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     const auto live_pipes = edge::GetLiveSyncPipeAccesses();
     std::vector<edge::EdgeSyncPipeAccess> extra_pipes;
     for (const auto& pipe : join_paired_accesses_) {
+      if (std::ranges::find(selected_ids, pipe.workspace) == selected_ids.end())
+        continue;
       if (pipe.owner_profile_path != profile.GetPath() ||
           std::ranges::none_of(
               live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {

@@ -967,7 +967,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
   ASSERT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
   ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
-    magicanWelcome.join.readSyncBinding('personal').then(value => value.profileId)
+    magicanWelcome.join.readSyncBinding('personal', 'default').then(value => value.profileId)
   )"));
   const char kFinish[] = R"(
     magicanWelcome.join.finish(['default', 'work'], {personal: false, work: true}).catch(error => error.code)
@@ -1027,9 +1027,9 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   )"));
   const auto binding = [&](std::string_view set) {
     return content::EvalJs(
-        contents, content::JsReplace("magicanWelcome.join.readSyncBinding($1)."
+        contents, content::JsReplace("magicanWelcome.join.readSyncBinding($1, $2)."
                                      "then(value => value.profileId)",
-                                     set));
+                                     set, set == "personal" ? "default" : "work"));
   };
   const auto code = [&](std::string_view set, std::string_view profile,
                         const sync::SyncKey& key) {
@@ -1115,7 +1115,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       rows.filter(row => row.paired).map(row => row.workspaceId).join(','))
   )"));
   ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
-    magicanWelcome.join.readSyncBinding('work').then(value => value.profileId)
+    magicanWelcome.join.readSyncBinding('work', 'work').then(value => value.profileId)
   )"));
   ASSERT_EQ("ok",
             content::EvalJs(
@@ -1183,7 +1183,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
   ASSERT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
   ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
-    magicanWelcome.join.readSyncBinding('work').then(value => value.profileId)
+    magicanWelcome.join.readSyncBinding('work', 'work').then(value => value.profileId)
   )"));
 
   hub.DropNextJoinReply();
@@ -1255,7 +1255,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/2);
   sync::RoutesFor(*work_profile)->Refresh();
   ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
-    magicanWelcome.join.readSyncBinding('work').then(value => value.profileId)
+    magicanWelcome.join.readSyncBinding('work', 'work').then(value => value.profileId)
   )"));
   EXPECT_EQ("applied", content::EvalJs(contents, kFinish));
   EXPECT_EQ(hub.join_posts().size(), 1u);
