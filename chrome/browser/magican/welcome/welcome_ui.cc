@@ -2355,6 +2355,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         return;
       }
       pending_join_requires_code_ = *required_code;
+      if (*required_code && !JoinVerifiedKeyForOffer(*paired_offer_)) {
+        paired_offer_pending_ = false;
+        ReplyError(callback_id, "wrong_code", "Verify the sync code again to continue.");
+        return;
+      }
       multi_pipe_journal_ = *resolved;
       multi_pipe_staged_.clear();
       multi_pipe_requires_restart_ = false;

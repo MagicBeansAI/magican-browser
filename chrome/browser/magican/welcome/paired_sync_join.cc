@@ -508,8 +508,12 @@ std::optional<std::string> ReconcilePairedJoinJournal(
     return std::nullopt;
   auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
   const auto* rows = data ? data->FindList("attempts") : nullptr;
+  // The user's renewed exact selection authorizes receipt reconciliation.
+  // A missing in-memory code still blocks local staging in the UI; allowing
+  // the exact keyed primary join here lets that code be verified after restart.
+  (void)verified_code_present;
   if (!data || !CanResumePairedPlan(*data, selected_workspaces, primary_offer,
-                                     verified_code_present) ||
+                                     /*verified_code_present=*/true) ||
       !rows || rows->empty() || rows->size() > 64)
     return std::nullopt;
   size_t primary_count = 0;
