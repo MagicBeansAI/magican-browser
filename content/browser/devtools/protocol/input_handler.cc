@@ -1282,7 +1282,7 @@ void InputHandler::DispatchKeyEvent(
   if (session() && widget_host == host_->GetRenderWidgetHost() &&
       (web_event_type == blink::WebInputEvent::Type::kKeyDown ||
        web_event_type == blink::WebInputEvent::Type::kRawKeyDown)) {
-    event.tape_witness = session()->TakeTapeInputWitnessToken();
+    event.SetTapeWitness(session()->TakeTapeInputWitnessToken());
   }
 
   // We do not pass events to browser if there is no native key event
@@ -1685,7 +1685,7 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
   if (!host_ || widget_host != host_->GetRenderWidgetHost()) {
     event->pointer_release_witness = {};
   } else if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
-    event->tape_witness = std::move(tape_witness);
+    event->SetTapeWitness(tape_witness);
   }
   if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
     EnsureInjector(widget_host)
@@ -1796,7 +1796,7 @@ void InputHandler::OnWidgetForDispatchWebTouchEvent(
   if (host_ && widget_host == host_->GetRenderWidgetHost()) {
     for (auto& event : events) {
       if (event.GetType() == blink::WebInputEvent::Type::kTouchEnd) {
-        event.tape_witness = tape_witness;
+        event.SetTapeWitness(tape_witness);
       }
     }
   }

@@ -360,14 +360,14 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
         node->UpdateHadKeyboardEvent(*event);
       }
 
-      if (send_key_event && !initial_key_event.tape_witness.is_empty() &&
+      if (send_key_event && !initial_key_event.GetTapeWitness().is_empty() &&
           frame_->IsOutermostMainFrame()) {
         if (auto* element = DynamicTo<Element>(node);
             element && element->isConnected() && !element->IsInShadowTree() &&
             element == frame_->GetDocument()->FocusedElement()) {
           if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
             web_frame->NotifyInputWitness(
-                initial_key_event.tape_witness, *element,
+                initial_key_event.GetTapeWitness(), *element,
                 WebLocalFrame::TapeInputWitnessType::kKey);
           }
         }

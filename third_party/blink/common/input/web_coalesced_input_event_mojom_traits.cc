@@ -398,7 +398,7 @@ bool StructTraits<blink::mojom::EventDataView,
     if (!event.ReadTapeWitness(&witness)) {
       return false;
     }
-    input_event->tape_witness = std::move(witness).value_or(base::UnguessableToken());
+    input_event->SetTapeWitness(witness.value_or(base::UnguessableToken()));
   }
   if (!event.ReadEventLatencyMetadata(&event_latency_metadata)) {
     return false;
