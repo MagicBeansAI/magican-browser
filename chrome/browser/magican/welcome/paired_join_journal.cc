@@ -158,7 +158,14 @@ bool CreatePairedJoinJournal(const base::FilePath& profile,
   // caller may send until the published link and directory have been synced.
   const bool published = ready &&
       HANDLE_EINTR(linkat(dir, temporary.c_str(), dir, kJournal, 0)) == 0;
-  const bool durable = published && HANDLE_EINTR(fsync(dir)) == 0;
+  bool durable = published && HANDLE_EINTR(fsync(dir)) == 0;
+  if (durable) {
+    // A new durable pending record supersedes the previous completion. Remove
+    // the old fallback only after publishing the new attempt, so a later
+    // definite non-send cannot expose an unrelated older completion.
+    const int removed = HANDLE_EINTR(unlinkat(dir, kCompletedJournal, 0));
+    durable = (removed == 0 || errno == ENOENT) && HANDLE_EINTR(fsync(dir)) == 0;
+  }
   HANDLE_EINTR(unlinkat(dir, temporary.c_str(), 0));
   return durable;
 }
