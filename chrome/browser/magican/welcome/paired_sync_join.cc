@@ -301,44 +301,41 @@ VerifiedPairedSyncCode VerifyPairedSyncCode(edge::EdgeSyncPipeAccess access,
   const auto journal = ReadPairedJoinJournal(access.owner_profile_path);
   if (journal.state == PairedJournalState::kError)
     return {};
+  const auto* stamp = offered.FindString("pipe_stamp");
+  const auto* profile = offered.FindDict("profile");
+  const auto* profile_id = profile ? profile->FindString("id") : nullptr;
+  const auto fresh = FetchPairedSyncOffer(access, std::nullopt);
+  const auto* current_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
+  if (!stamp || !IsValidPairedPipeStamp(*stamp) || !profile_id ||
+      !sync::IsValidSyncProfileId(*profile_id) || !fresh || !current_stamp ||
+      !SamePairedPipeStamp(*stamp, *current_stamp) ||
+      !SameConfirmedPairedOffer(offered, *fresh) || !HasLivePairedOrigin(access) ||
+      !IsOfferForPipe(offered, access))
+    return {};
   if (journal.state == PairedJournalState::kPresent) {
-    // A resumed verified-code flow must not issue a legacy membership write
-    // behind the pending keyed plan. A read of the existing member's Nigori
-    // may verify the code after checking the exact saved primary authority.
     const auto plan = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
     const auto* primary = plan ? plan->FindDict("primary_offer") : nullptr;
     const auto* saved_stamp = primary ? primary->FindString("pipe_stamp") : nullptr;
-    const auto fresh = FetchPairedSyncOffer(access, std::nullopt);
-    const auto* current_stamp = fresh ? fresh->FindString("pipe_stamp") : nullptr;
-    if (!primary || !fresh || !SameConfirmedPairedOffer(*primary, offered) ||
-        !SameConfirmedPairedOffer(*primary, *fresh) ||
-        !saved_stamp || !IsValidPairedPipeStamp(*saved_stamp) ||
-        !current_stamp || *saved_stamp != *current_stamp ||
-        !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access))
+    if (!primary || !saved_stamp || !SamePairedPipeStamp(*saved_stamp, *stamp) ||
+        !SameConfirmedPairedOffer(*primary, offered))
       return {};
-  } else if (AdmitPairedSyncJoin(access, offered) != PairedJoinOutcome::kJoined) {
-    return {};
   }
 
-  // A fresh NIGORI-only read obtains exactly the encrypted keybag Chromium
-  // checks on sync startup. No bookmark or other user data is requested.
-  sync_pb::ClientToServerMessage message;
-  message.set_share("");
-  message.set_message_contents(sync_pb::ClientToServerMessage::GET_UPDATES);
-  auto* updates = message.mutable_get_updates();
-  updates->set_need_encryption_key(false);
-  auto* marker = updates->add_from_progress_marker();
-  marker->set_data_type_id(
-      syncer::GetSpecificsFieldNumberFromDataType(syncer::NIGORI));
-  marker->set_token("");
-  const auto& profile_id = *offered.FindDict("profile")->FindString("id");
-  auto request = PairedSyncRequest(access, "POST",
-                                   kPairedSyncPath + profile_id + "/command/");
-  request.has_body = true;
-  request.headers.emplace_back("Content-Type", "application/octet-stream");
-  if (!message.SerializeToString(&request.body)) {
+  // This read-only endpoint compares the exact confirmed binding and stamp;
+  // it has no membership or sync-command side effects.
+  const auto* binding = offered.FindDict("binding");
+  if (!binding)
     return {};
-  }
+  auto body = base::WriteJson(base::DictValue()
+                                  .Set("pipe_stamp", *stamp)
+                                  .Set("sign_in_binding", binding->Clone()));
+  if (!body)
+    return {};
+  auto request = PairedSyncRequest(
+      access, "POST", kPairedSyncPath + *profile_id + "/nigori-proof");
+  request.has_body = true;
+  request.headers.emplace_back("Content-Type", "application/json");
+  request.body = std::move(*body);
 
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
