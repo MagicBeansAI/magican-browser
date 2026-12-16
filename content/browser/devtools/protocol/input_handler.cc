@@ -1133,7 +1133,8 @@ void InputHandler::DragController::EndDraggingWithRenderWidgetHostAtPoint(
     // Dragging ended, perhaps due to a previous mouse up or a drag
     // cancellation.
     handler_->OnWidgetForDispatchMouseEvent(
-        callback->release(), std::move(event), view, maybe_point);
+        callback->release(), std::move(event), /*tape_witness=*/{}, view,
+        maybe_point);
     return;
   }
   auto* host = RenderWidgetHostImpl::From(view->GetRenderWidgetHost());
