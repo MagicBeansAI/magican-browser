@@ -1741,6 +1741,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         return result;
       }
       result.Set("state", "present")
+          .Set("completed", saved.state == PairedJournalState::kCompleted)
           .Set("workspaceIds", selection->Clone())
           .Set("setModes", modes->Clone())
           .Set("bookmarkChoices", choices->Clone());

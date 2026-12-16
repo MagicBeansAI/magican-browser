@@ -73,9 +73,20 @@ bool CanResumePairedPlan(const base::DictValue& plan,
   const auto* saved_primary = plan.FindDict("primary_offer");
   const auto* saved_stamp = saved_primary ? saved_primary->FindString("pipe_stamp") : nullptr;
   const auto* current_stamp = current_primary.FindString("pipe_stamp");
+  auto unique_ids = [](const base::ListValue& items) -> std::optional<std::set<std::string>> {
+    std::set<std::string> ids;
+    for (const auto& item : items) {
+      const auto* value = item.GetIfString();
+      if (!value || value->empty() || !ids.insert(*value).second)
+        return std::nullopt;
+    }
+    return ids;
+  };
+  const auto saved_ids = saved_selection ? unique_ids(*saved_selection) : std::nullopt;
+  const auto current_ids = unique_ids(selection);
   return saved_stamp && current_stamp &&
          SamePairedPipeStamp(*saved_stamp, *current_stamp) && requires_code && (!*requires_code || verified_code_present) &&
-         saved_selection && *saved_selection == selection && saved_primary &&
+         saved_ids && current_ids && !saved_ids->empty() && *saved_ids == *current_ids && saved_primary &&
          SameConfirmedPairedOffer(*saved_primary, current_primary);
 }
 
