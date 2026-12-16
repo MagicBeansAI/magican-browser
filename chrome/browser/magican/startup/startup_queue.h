@@ -47,6 +47,9 @@ class WorkspaceQueueChildPin
   std::optional<WorkspaceQueueChild> Read() const;
   void Store(std::optional<WorkspaceQueueChild> child);
   WorkspaceQueueChild SetIfEmpty(WorkspaceQueueChild child);
+  std::optional<WorkspaceQueueChild> ReplaceIf(
+      const WorkspaceQueueChild& expected,
+      WorkspaceQueueChild child);
 
  private:
   friend class base::RefCountedThreadSafe<WorkspaceQueueChildPin>;
@@ -82,6 +85,8 @@ struct StartupQueueRow {
   std::string approval_proof;
   // An unconfirmed cancel stays visibly pending and can only retry cancel.
   bool workspace_cancel_pending = false;
+  // A Connect proof may authorize provider work once the renderer receives it.
+  bool workspace_connect_handed_off = false;
   scoped_refptr<WorkspaceQueueChildPin> workspace_child;
 };
 
@@ -116,6 +121,13 @@ struct WorkspaceQueueResult {
   std::string stage = "checking";
   std::string receipt_id = {};
   bool release_child = false;
+};
+
+struct WorkspaceQueueCancel {
+  WorkspaceQueueTransport transport;
+  // A note-only Connect reservation is safe to discard locally. Its engine
+  // note can still be retired on the issuing child when it is reachable.
+  bool note_only_connect = false;
 };
 
 class CustodySession;

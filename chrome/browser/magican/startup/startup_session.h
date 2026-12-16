@@ -325,8 +325,7 @@ class StartupSession {
   bool RefreshWorkspaceStartupSource(const StartupDocument& document,
                                      std::string_view id,
                                      const Scope& scope);
-  // An engaged null transport means the row never sent a Workspace note.
-  std::optional<WorkspaceQueueTransport> BeginWorkspaceQueueCancel(
+  std::optional<WorkspaceQueueCancel> BeginWorkspaceQueueCancel(
       const StartupDocument& document,
       std::string_view id);
   void FinishWorkspaceQueueCancel(const base::UnguessableToken& workspace_key,

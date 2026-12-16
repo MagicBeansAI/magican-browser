@@ -919,7 +919,18 @@ class FeedFirstDocument final
         std::move(reply).Run(false);
         return;
       }
-      if (!*cancel) {
+      if (!cancel->transport || cancel->note_only_connect) {
+        if (cancel->transport) {
+          // No Connect proof was handed out. Retire the old note without
+          // making the next user attempt wait for an obsolete child.
+          base::ThreadPool::PostTask(
+              FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+              base::BindOnce(
+                  [](WorkspaceQueueTransport transport, std::string id) {
+                    CancelWorkspaceQueueRequest(transport, std::move(id));
+                  },
+                  std::move(cancel->transport), id));
+        }
         GetStartupSession().FinishWorkspaceQueueCancel(*workspace_key_, id);
         ScheduleWorkspaceQueue(base::TimeDelta());
         std::move(reply).Run(true);
@@ -929,8 +940,8 @@ class FeedFirstDocument final
           mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(reply), false));
       if (!base::ThreadPool::PostTaskAndReplyWithResult(
               FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
-              base::BindOnce(&CancelWorkspaceQueueRequest, std::move(*cancel),
-                             id),
+              base::BindOnce(&CancelWorkspaceQueueRequest,
+                             std::move(cancel->transport), id),
               base::BindOnce(
                   [](base::WeakPtr<FeedFirstDocument> document,
                      base::UnguessableToken window, std::string id,

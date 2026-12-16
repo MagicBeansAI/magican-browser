@@ -179,6 +179,18 @@ WorkspaceQueueChild WorkspaceQueueChildPin::SetIfEmpty(
   return *child_;
 }
 
+std::optional<WorkspaceQueueChild> WorkspaceQueueChildPin::ReplaceIf(
+    const WorkspaceQueueChild& expected,
+    WorkspaceQueueChild child) {
+  const base::AutoLock guard(lock_);
+  if (!child_ || child_->boot != expected.boot ||
+      child_->transport != expected.transport) {
+    return std::nullopt;
+  }
+  child_ = std::move(child);
+  return child_;
+}
+
 std::optional<credential::InboundHttp> SendWorkspaceQueueHttp(
     const CustodySession& child,
     const Scope& scope,
@@ -246,8 +258,9 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
     WorkspaceQueueAccess access,
     base::RepeatingCallback<bool()> document_current,
     WorkspaceQueueClaim claim) {
+  const bool connect = claim.kind == "connect";
   if (!document_current.Run()) {
-    return {.stage = claim.kind == "connect" ? "queued" : "checking"};
+    return {.stage = connect ? "queued" : "checking"};
   }
   if (!claim.child || !claim.latest_child ||
       (!claim.checking && claim.document_json.empty())) {
@@ -261,7 +274,11 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
   if (!boot) {
     return {.stage = claim.checking ? "checking" : "queued"};
   }
-  if (!pinned) {
+  // Connect runs only from an explicit page claim, and the queue refuses a
+  // second claim once it has handed its proof to the page. A lost note reply
+  // cannot have started provider work. Refresh only that unissued note.
+  const bool refresh_connect_note = connect && pinned && pinned->boot != *boot;
+  if (!pinned || refresh_connect_note) {
     if (claim.checking) {
       return {.stage = claim.source_navigation == claim.current_navigation
                            ? "queued"
@@ -280,11 +297,18 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
     if (!document_current.Run()) {
       return {.stage = "queued"};
     }
-    pinned = claim.child->SetIfEmpty(*latest);
+    if (refresh_connect_note) {
+      pinned = claim.child->ReplaceIf(*pinned, *latest);
+    } else {
+      pinned = claim.child->SetIfEmpty(*latest);
+    }
+    if (!pinned) {
+      return {.stage = "queued"};
+    }
   }
   const bool boot_changed = pinned->boot != *boot;
-  if (claim.kind == "connect" && boot_changed) {
-    return {.stage = "needs-source"};
+  if (connect && boot_changed) {
+    return {.stage = "queued"};
   }
   const bool checking = claim.checking || boot_changed;
   const auto request = [&](std::string_view method, std::string_view path,
@@ -323,7 +347,7 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
           const auto current_boot =
               ReadWorkspaceQueueBoot(pinned->transport, document_current);
           if (current_boot != boot) {
-            return {.stage = claim.kind == "connect" ? "queued" : "checking"};
+            return {.stage = connect ? "queued" : "checking"};
           }
           return {.stage = "needs-source"};
         }
@@ -333,7 +357,7 @@ WorkspaceQueueResult RunWorkspaceQueueClaim(
       }
       return {.stage = "queued"};
     }
-    if (claim.kind == "connect") {
+    if (connect) {
       return {.stage = "noted"};
     }
     const auto accept = base::WriteJson(
@@ -776,9 +800,9 @@ bool StartupSession::CancelStartupRequest(const StartupDocument& document,
   return true;
 }
 
-std::optional<WorkspaceQueueTransport>
-StartupSession::BeginWorkspaceQueueCancel(const StartupDocument& document,
-                                          std::string_view id) {
+std::optional<WorkspaceQueueCancel> StartupSession::BeginWorkspaceQueueCancel(
+    const StartupDocument& document,
+    std::string_view id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!WorkspaceQueueDocumentOk(document) || !document.visible) {
     return std::nullopt;
@@ -799,7 +823,11 @@ StartupSession::BeginWorkspaceQueueCancel(const StartupDocument& document,
   row->workspace_cancel_pending = true;
   auto pinned =
       row->workspace_child ? row->workspace_child->Read() : std::nullopt;
-  return pinned ? std::move(pinned->transport) : WorkspaceQueueTransport();
+  return WorkspaceQueueCancel{
+      .transport =
+          pinned ? std::move(pinned->transport) : WorkspaceQueueTransport(),
+      .note_only_connect =
+          row->kind == "connect" && !row->workspace_connect_handed_off};
 }
 
 void StartupSession::FinishWorkspaceQueueCancel(
@@ -1174,6 +1202,7 @@ QueueClaimDecision StartupSession::BeginWorkspaceQueueClaim(
   auto row_it = std::ranges::find(queue.rows, id, &StartupQueueRow::id);
   if (row_it == queue.rows.end() || !row_it->scope ||
       row_it->workspace_cancel_pending ||
+      row_it->workspace_connect_handed_off ||
       !SameBytes(row_it->authority, queue.authority) ||
       !SameScope(row_it->scope, queue.scope) || row_it->stage == "canceled" ||
       row_it->stage == "accepted") {
@@ -1393,6 +1422,7 @@ std::string StartupSession::FinishWorkspaceQueueClaim(
     return {};
   }
   if (result.stage == "noted" && row->kind == "connect") {
+    row->workspace_connect_handed_off = true;
     return row->page_json;
   }
   if (result.release_child && row->workspace_child) {
