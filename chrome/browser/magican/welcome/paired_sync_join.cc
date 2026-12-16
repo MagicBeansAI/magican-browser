@@ -534,6 +534,8 @@ bool ReconcilePairedJoinJournal(
 
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
+    const base::ListValue& selected_workspaces,
+    const base::DictValue& primary_offer,
     scoped_refptr<PairedJoinAttempt> attempt) {
   if (!attempt || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
@@ -553,6 +555,7 @@ PairedJoinOutcome JoinPairedMemberships(
     ids.push_back(base::Uuid::GenerateRandomV4().AsLowercaseString());
     rows.Append(base::DictValue()
                     .Set("attempt_id", ids.back())
+                    .Set("offer", offer.Clone())
                     .Set("sync_profile", *sync_id)
                     .Set("binding", binding->Clone())
                     .Set("workspace", access.workspace)
@@ -560,7 +563,10 @@ PairedJoinOutcome JoinPairedMemberships(
                     .Set("peer", access.lease->peer_node_id())
                     .Set("device", access.device_id));
   }
-  auto journal = base::WriteJson(base::DictValue().Set("attempts", std::move(rows)));
+  auto journal = base::WriteJson(
+      base::DictValue().Set("attempts", std::move(rows))
+          .Set("selected_workspaces", selected_workspaces.Clone())
+          .Set("primary_offer", primary_offer.Clone()));
   if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
     return PairedJoinOutcome::kNotSent;
 

@@ -118,6 +118,8 @@ bool ReconcilePairedJoinJournal(
 // pipe was retired before its send boundary.
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
+    const base::ListValue& selected_workspaces,
+    const base::DictValue& primary_offer,
     scoped_refptr<PairedJoinAttempt> attempt);
 
 }  // namespace magican::welcome
