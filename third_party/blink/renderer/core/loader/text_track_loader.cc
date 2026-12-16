@@ -107,8 +107,9 @@ void TextTrackLoader::NotifyFinished(Resource* resource) {
   anonymous_public_track_ =
       state_ == kFinished && response.IsAnonymousPublicCaptionResponse() &&
       !response.WasFetchedViaServiceWorker() && url.ProtocolIs("https") &&
-      url.User().empty() && url.Pass().empty() && !url.HasQuery() &&
-      !url.HasFragmentIdentifier() && GetDocument().GetExecutionContext() &&
+      url.User().empty() && url.Pass().empty() &&
+      !url.GetParsed().query.is_valid() && !url.HasFragmentIdentifier() &&
+      GetDocument().GetExecutionContext() &&
       GetDocument()
           .GetExecutionContext()
           ->GetSecurityOrigin()
