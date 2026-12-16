@@ -30,6 +30,13 @@ class EdgeCredentialProvider {
   virtual ~EdgeCredentialProvider() = default;
   virtual void ReadAuthorizedEdgeProfile(GURL origin, Callback reply) = 0;
   virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  // Quiet exact Workspace read. Unsupported providers fail closed.
+  virtual void ReadAuthorizedEdgeWorkspaceProfile(GURL,
+                                                   std::string,
+                                                   std::string,
+                                                   Callback reply) {
+    std::move(reply).Run(std::nullopt);
+  }
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
@@ -49,6 +56,8 @@ std::optional<std::string> AcceptedEdgeProfile(const GURL& origin,
 // accepted for `origin`.
 std::optional<std::string> EdgeProfileDeviceId(const GURL& origin,
                                                std::string_view encoded);
+std::optional<std::pair<std::string, std::string>> EdgeProfileScope(
+    const GURL& origin, std::string_view encoded);
 
 // Outer gateway headers are bound to the authenticated HTTPS pairing.
 // Legacy on-disk provider credentials are translated at this boundary.

@@ -214,6 +214,18 @@ class NativeEdgePlatform final : public EdgeBrowserPlatform {
     }
   }
 
+  void ReadAuthorizedEdgeWorkspaceProfile(GURL origin, std::string principal,
+                                           std::string workspace,
+                                           Callback reply) override {
+    if (Allows(origin)) {
+      credentials_->ReadAuthorizedEdgeWorkspaceProfile(
+          origin, std::move(principal), std::move(workspace),
+          CurrentReply(std::move(reply)));
+    } else {
+      std::move(reply).Run(std::nullopt);
+    }
+  }
+
   void RetryEdgeProfileAuthorization(GURL origin, Callback reply) override {
     if (Allows(origin)) {
       credentials_->RetryEdgeProfileAuthorization(

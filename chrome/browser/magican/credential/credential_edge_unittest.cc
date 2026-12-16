@@ -31,6 +31,15 @@ TEST(MagicanCredentialEdge, AcceptsASchemaOneProfileForTheOrigin) {
   EXPECT_EQ(EdgeProfileDeviceId(Notes(), kProfile), "device-1");
 }
 
+TEST(MagicanCredentialEdge, WorkspaceScopeRequiresTheAuthenticatedOrigin) {
+  const auto scope = EdgeProfileScope(Notes(), kProfile);
+  ASSERT_TRUE(scope);
+  EXPECT_EQ(scope->first, "user@example.com");
+  EXPECT_EQ(scope->second, "notes");
+  EXPECT_FALSE(EdgeProfileScope(GURL("https://other.example/"), kProfile));
+  EXPECT_FALSE(EdgeProfileScope(Notes(), "{bad json}"));
+}
+
 TEST(MagicanCredentialEdge, OuterHeadersIsBoundToTheExactHttpsOrigin) {
   auto headers = DecodeEdgeOuterHeaders(Notes(), kProfile);
   ASSERT_TRUE(headers);

@@ -54,6 +54,12 @@ class EdgeCredentialReader {
   // Explicit trusted Settings action. Only this operation (or a confirmed
   // mutation) may request Keychain authorization.
   virtual void RetryEdgeProfileAuthorization(GURL origin, Callback reply) = 0;
+  virtual void ReadAuthorizedEdgeWorkspaceProfile(GURL,
+                                                   std::string,
+                                                   std::string,
+                                                   Callback reply) {
+    std::move(reply).Run(std::nullopt);
+  }
   virtual void StoreEdgeProfile(GURL origin,
                                 std::string profile_json,
                                 MutationCallback reply) = 0;
