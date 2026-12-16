@@ -1871,7 +1871,7 @@ class HostedWorkspaceDocument
   }
 
   bool Current(content::RenderFrameHost& frame) const {
-    if (!IsHostedWorkspaceProductFrame(frame) ||
+    if (registration_retired_ || !IsHostedWorkspaceProductFrame(frame) ||
         frame.GetLastCommittedURL().GetWithoutRef() != url) {
       return false;
     }
@@ -1898,6 +1898,14 @@ class HostedWorkspaceDocument
         owner(window.GetWeakPtr()),
         url(frame->GetLastCommittedURL().GetWithoutRef()),
         key_(ProductWindowKey(&window)),
+        hosted_view_retirement_(startup::ObserveWorkspaceHostedViewRetirement(
+            *web_contents(),
+            base::BindRepeating(
+                [](HostedWorkspaceDocument* document) {
+                  document->registration_retired_ = true;
+                  document->RetireRequests();
+                },
+                base::Unretained(this)))),
         close_(window.RegisterBrowserDidClose(base::BindRepeating(
             [](HostedWorkspaceDocument* document, BrowserWindowInterface*) {
               document->RetireRequests();
@@ -1942,9 +1950,11 @@ class HostedWorkspaceDocument
   void WebContentsDestroyed() override { RetireRequests(); }
 
   const std::optional<base::UnguessableToken> key_;
+  base::CallbackListSubscription hosted_view_retirement_;
   base::CallbackListSubscription close_;
   base::CallbackListSubscription no_ai_;
   scoped_refptr<startup::CustodyLiveness> requests_;
+  bool registration_retired_ = false;
 
   DOCUMENT_USER_DATA_KEY_DECL();
 };

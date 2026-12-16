@@ -23,9 +23,12 @@
 #include "base/memory/ref_counted.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/scoped_environment_variable_override.h"
+#include "base/synchronization/waitable_event.h"
+#include "base/task/thread_pool.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
 #include "base/test/scoped_run_loop_timeout.h"
+#include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_mac_test_support.h"
@@ -601,7 +604,35 @@ IN_PROC_BROWSER_TEST_F(PackagedHostedWorkspaceBrowserTest,
       method: 'GET', path: '/api/magician/v2/auth/session'
     }).then(reply => reply.ok)
   )JS"));
+  // A read accepted before detach must see retirement before its worker
+  // can dispatch. Hold that dispatch point until the native detach is done.
+  auto live = base::MakeRefCounted<CustodyLiveness>(std::in_place, true);
+  auto retirement = ObserveWorkspaceHostedViewRetirement(
+      *contents,
+      base::BindRepeating(
+          [](scoped_refptr<CustodyLiveness> live) { live->data.store(false); },
+          live));
+  base::WaitableEvent dispatch;
+  base::test::TestFuture<bool> can_dispatch;
+  ASSERT_TRUE(base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives()},
+      base::BindOnce(
+          [](scoped_refptr<CustodyLiveness> live,
+             base::WaitableEvent* dispatch) {
+            dispatch->Wait();
+            return live->data.load();
+          },
+          live, base::Unretained(&dispatch)),
+      can_dispatch.GetCallback()));
   UnregisterWorkspaceHostedView(*contents);
+  dispatch.Signal();
+  EXPECT_FALSE(can_dispatch.Get());
+  EXPECT_EQ(false, content::EvalJs(contents.get(), R"JS(
+    window.magicanHost.workspaceIdentity().then(reply => reply.ok)
+  )JS"));
+
+  // A new registration, including one for the same owner, needs a new commit.
+  RegisterWorkspaceHostedView(*contents, *browser());
   EXPECT_EQ(false, content::EvalJs(contents.get(), R"JS(
     window.magicanHost.workspaceIdentity().then(reply => reply.ok)
   )JS"));

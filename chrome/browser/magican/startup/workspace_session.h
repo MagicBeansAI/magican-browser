@@ -500,6 +500,11 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
 void RegisterWorkspaceHostedView(content::WebContents& contents,
                                  BrowserWindowInterface& browser);
 void UnregisterWorkspaceHostedView(content::WebContents& contents);
+// Observe the current registration only. Detach and replacement notify
+// synchronously, before a new owner is registered.
+base::CallbackListSubscription ObserveWorkspaceHostedViewRetirement(
+    content::WebContents& contents,
+    base::RepeatingClosure on_retired);
 BrowserWindowInterface* WorkspaceHostedViewOwner(
     content::RenderFrameHost& frame);
 
