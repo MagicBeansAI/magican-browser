@@ -45,6 +45,9 @@ TEST(PairedJoinJournalTest, CompletionRetainsExactAttemptAcrossFinalRemoval) {
   EXPECT_EQ(after_removal.record, "attempt-a");
   EXPECT_TRUE(CompletePairedJoinJournal(profile.GetPath(), "attempt-a"));
   EXPECT_FALSE(CompletePairedJoinJournal(profile.GetPath(), "attempt-b"));
+  EXPECT_FALSE(DiscardCompletedPairedJoinJournal(profile.GetPath(), "attempt-b"));
+  ASSERT_TRUE(DiscardCompletedPairedJoinJournal(profile.GetPath(), "attempt-a"));
+  EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).state, PairedJournalState::kAbsent);
   ASSERT_TRUE(CreatePairedJoinJournal(profile.GetPath(), "attempt-b"));
   EXPECT_EQ(ReadPairedJoinJournal(profile.GetPath()).record, "attempt-b");
   ASSERT_TRUE(CompletePairedJoinJournal(profile.GetPath(), "attempt-b"));

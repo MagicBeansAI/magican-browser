@@ -312,6 +312,24 @@ bool CompletePairedJoinJournal(const base::FilePath& profile,
          HANDLE_EINTR(fsync(dir)) == 0;
 }
 
+bool DiscardCompletedPairedJoinJournal(const base::FilePath& profile,
+                                       std::string_view expected) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  auto locked = LockProfile(profile);
+  if (!locked)
+    return false;
+  const int dir = locked->directory.get();
+  const auto pending = ReadLocked(dir);
+  const auto completed = ReadLocked(dir, kCompletedJournal,
+                                    PairedJournalState::kCompleted);
+  if (pending.state != PairedJournalState::kAbsent ||
+      completed.state != PairedJournalState::kCompleted ||
+      completed.record != expected)
+    return false;
+  return HANDLE_EINTR(unlinkat(dir, kCompletedJournal, 0)) == 0 &&
+         HANDLE_EINTR(fsync(dir)) == 0;
+}
+
 base::ScopedClosureRunner OverrideBeforeJoinCompletionForTesting(
     base::RepeatingClosure callback) {
   {

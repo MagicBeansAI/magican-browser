@@ -2419,8 +2419,14 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           const auto saved = ReadPairedJoinJournal(owner);
           if (saved.state == PairedJournalState::kError)
             return std::nullopt;
-          if (saved.state == PairedJournalState::kCompleted && !resume_needed)
-            return RecoveredPairedPlan();
+          if (saved.state == PairedJournalState::kCompleted && !resume_needed) {
+            // The user explicitly chose a new join after the earlier one was
+            // confirmed. Retire its fallback before a new resume marker is
+            // written, so an interrupted new publication cannot resurrect it.
+            return DiscardCompletedPairedJoinJournal(owner, saved.record)
+                       ? std::optional<RecoveredPairedPlan>(RecoveredPairedPlan())
+                       : std::nullopt;
+          }
           if (saved.state == PairedJournalState::kPresent ||
               saved.state == PairedJournalState::kCompleted) {
             const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
