@@ -4047,6 +4047,53 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for confirmation.");
       return;
     }
+    // A durable model write is not authority to publish the local completion:
+    // recheck every original stamped receipt before changing preferences.
+    auto work = base::BindOnce(
+        [](base::FilePath path, std::string journal,
+           std::vector<edge::EdgeSyncPipeAccess> captured,
+           base::ListValue selection, base::DictValue primary,
+           scoped_refptr<PairedJoinAttempt> attempt) {
+          auto verified = ReconcilePairedJoinJournal(
+              path, captured, selection, primary, true, attempt,
+              /*allow_replay=*/false);
+          return verified && verified->first == journal && !attempt->retired();
+        }, owner->GetPath(), multi_pipe_journal_, multi_pipe_receipt_accesses_,
+        pending_join_selection_.Clone(), paired_offer_->Clone(), multi_pipe_retirement_);
+    auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
+        &WelcomeMessageHandler::PublishJoinCompletionPref,
+        weak_factory_.GetWeakPtr(), document, std::move(callback_id),
+        std::move(target), std::move(expected)));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                        base::TaskPriority::USER_VISIBLE},
+            std::move(work), std::move(done)))
+      std::move(refused).Run(false);
+  }
+
+  void PublishJoinCompletionPref(content::WeakDocumentPtr document,
+                                 base::Value callback_id,
+                                 base::WeakPtr<Profile> target,
+                                 base::DictValue expected, bool confirmed) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* owner = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+    const auto live = edge::GetLiveSyncPipeAccesses();
+    const bool all_leases_current = owner && !multi_pipe_receipt_accesses_.empty() &&
+        std::ranges::all_of(multi_pipe_receipt_accesses_, [&](const auto& captured) {
+          return captured.owner_profile_path == owner->GetPath() &&
+              std::ranges::any_of(live, [&](const auto& current) {
+                return current.owner_profile_path == owner->GetPath() &&
+                       SamePairedAccess(captured, current);
+              });
+        });
+    if (!confirmed || !target || !owner || !paired_offer_ || !all_leases_current ||
+        !PairedBookmarkScopeCurrent(document, paired_offer_id_, *target, expected,
+                                    /*allow_completed=*/true)) {
+      paired_offer_pending_ = false;
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
+        ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for confirmation.");
+      return;
+    }
     const auto* sync_id = expected.FindString("sync_profile");
     const auto attempt = sync_id ? BookmarkAttemptForTarget(expected, *sync_id)
                                  : std::nullopt;
