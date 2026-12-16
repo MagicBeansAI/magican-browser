@@ -204,8 +204,9 @@ class BLINK_EXPORT WebElement : public WebNode {
   std::vector<gfx::Rect> ClientRectsInWidget();
 
   // Conservatively verifies the complete layout range of a single direct text
-  // node in the outermost frame. Refuses clipped or occluded text, uncertain
-  // paint, and any non-opaque resolved color or text fill.
+  // node in the outermost frame. Requires an opaque foreground with sufficient
+  // contrast against the element's own solid background. Refuses clipping,
+  // occlusion, and paint combinations whose contrast cannot be established.
   bool HasFullyVisiblePlainText() const;
 
   // Returns the image contents of this element or a null SkBitmap

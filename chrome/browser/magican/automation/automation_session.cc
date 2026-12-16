@@ -1520,24 +1520,29 @@ void AutomationSession::HandleSessionMessage(int id,
               &session_id);
     return;
   }
+  const bool payment_blocked = lane_ && host_->IsPagePaymentBlocked(tab);
   const auto* current_pin = lane_ && guarded_method && client_ == kClientAgentBrowser
                                 ? host_->registry().GetLiveGuard(*lane_)
                                 : nullptr;
-  const bool stale = current_pin
-      ? current_pin->id != pin_id || !LiveGuardAllows(tab, method.starts_with("Input."))
-      : !pin_id.empty();
+  const bool stale =
+      !payment_blocked &&
+      (current_pin ? current_pin->id != pin_id ||
+                         !LiveGuardAllows(tab, method.starts_with("Input."))
+                   : !pin_id.empty());
   const int refusal =
-      stale ? kErrorNativeDocumentChanged :
-      !read_only && host_->registry().GetControl(tab) == Control::kUser
+      payment_blocked ? kErrorMethodNotAllowed
+      : stale         ? kErrorNativeDocumentChanged
+      : !read_only && host_->registry().GetControl(tab) == Control::kUser
           ? kErrorUnderUserControl
       : wheel_revision && host_->WheelMutationRevision(tab) != wheel_revision
           ? kErrorWheelHeld
           : 0;
   if (refusal) {
-    const char* reason = stale ? "browser reference expired" :
-                         refusal == kErrorUnderUserControl
-                             ? "tab is under user control"
-                             : "wheel held by user";
+    const char* reason =
+        payment_blocked ? "agent access paused for owner-confirmed page payment"
+        : stale         ? "browser reference expired"
+        : refusal == kErrorUnderUserControl ? "tab is under user control"
+                                            : "wheel held by user";
     attachment->pending_evaluates.erase({session_id, id});
     attachment->pending_replies.erase(wire_id);
     attachment->dropped_sites.erase(wire_id);

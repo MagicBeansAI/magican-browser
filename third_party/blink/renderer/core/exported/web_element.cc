@@ -67,6 +67,7 @@
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_metrics_aggregator.h"
 #include "third_party/blink/renderer/core/frame/root_frame_viewport.h"
+#include "third_party/blink/renderer/core/frame/settings.h"
 #include "third_party/blink/renderer/core/frame/visual_viewport.h"
 #include "third_party/blink/renderer/core/geometry/dom_rect_list.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
@@ -104,6 +105,7 @@
 #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
 #include "third_party/skia/include/core/SkRegion.h"
 #include "ui/events/types/scroll_types.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/geometry/quad_f.h"
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/gfx/geometry/rect_f.h"
@@ -581,6 +583,9 @@ bool WebElement::HasFullyVisiblePlainText() const {
   auto* frame = element->GetDocument().GetFrame();
   auto* view = frame ? frame->View() : nullptr;
   if (!view || !frame->IsOutermostMainFrame() ||
+      !element->GetDocument().GetSettings() ||
+      element->GetDocument().GetSettings()->GetForceDarkModeEnabled() ||
+      element->GetDocument().InForcedColorsMode() ||
       !view->UpdateAllLifecyclePhasesExceptPaint(
           DocumentUpdateReason::kJavaScript) ||
       !element->isConnected() || element->GetDocument().View() != view) {
@@ -588,14 +593,38 @@ bool WebElement::HasFullyVisiblePlainText() const {
   }
 
   const auto* text = DynamicTo<Text>(element->firstChild());
-  const auto* layout = element->GetLayoutObject();
+  const auto* box = DynamicTo<LayoutBox>(element->GetLayoutObject());
   const auto* text_layout = text ? text->GetLayoutObject() : nullptr;
   if (!text_layout || text->nextSibling() || text->length() == 0 ||
-      text->length() > 256 || text_layout->IsTextFragment() || !layout ||
+      text->length() > 256 || text_layout->IsTextFragment() || !box ||
+      box->PhysicalFragmentCount() != 1 ||
       !text_layout->IsInLayoutNGInlineFormattingContext() ||
       text_layout->GetSelectionState() != SelectionState::kNone ||
       DisplayLockUtilities::LockedAncestorPreventingPaint(*text_layout) ||
       text_layout->HasDistortingVisualEffects()) {
+    return false;
+  }
+
+  // Require the text's own solid box to paint behind the entire text range.
+  // A transparent box does not prove what paints beneath it. Refuse complex
+  // fills and decorations whose effective background this check cannot know.
+  // A stacking context keeps other elements from painting between this box's
+  // background and its text. The occlusion test below excludes paint above it.
+  const auto& box_style = box->Style();
+  const auto background =
+      box_style.VisitedDependentColor(GetCSSPropertyBackgroundColor());
+  if (!box->IsStackingContext() || !background.IsOpaque() ||
+      box_style.HasBackgroundImage() || box_style.HasBorderDecoration() ||
+      box_style.HasBorderRadius() || box_style.HasEffectiveAppearance() ||
+      box_style.BoxShadow() || element->GetPseudoElement(kPseudoIdBefore) ||
+      element->GetPseudoElement(kPseudoIdAfter) ||
+      element->GetPseudoElement(kPseudoIdMarker)) {
+    return false;
+  }
+  const auto background_quad = box->LocalRectToAbsoluteQuad(
+      box->PhysicalBackgroundRect(kBackgroundKnownOpaqueRect));
+  const gfx::RectF background_rect = background_quad.BoundingBox();
+  if (!background_quad.IsRectilinear() || background_rect.IsEmpty()) {
     return false;
   }
 
@@ -610,14 +639,24 @@ bool WebElement::HasFullyVisiblePlainText() const {
   for (; cursor; cursor.MoveToNextForSameLayoutObject()) {
     const auto& fragment = *cursor.Current();
     const auto& style = fragment.Style();
+    const auto color = style.VisitedDependentColor(GetCSSPropertyColor());
+    const auto fill =
+        style.VisitedDependentColor(GetCSSPropertyWebkitTextFillColor());
+    constexpr float kMinimumContrastRatio = 4.5f;
+    const bool readable_color =
+        color.IsOpaque() && fill.IsOpaque() &&
+        color_utils::GetContrastRatio(color.toSkColor4f(),
+                                      background.toSkColor4f()) >=
+            kMinimumContrastRatio &&
+        color_utils::GetContrastRatio(fill.toSkColor4f(),
+                                      background.toSkColor4f()) >=
+            kMinimumContrastRatio;
     if (fragment.IsGeneratedText() || fragment.IsHiddenDueToLayout() ||
         !fragment.TextShapeResult() || style.GetFont()->ShouldSkipDrawing() ||
         style.Visibility() != EVisibility::kVisible ||
         style.TextTransform() != ETextTransform::kNone ||
-        style.TextSecurity() != ETextSecurity::kNone ||
-        !style.VisitedDependentColor(GetCSSPropertyColor()).IsOpaque() ||
-        !style.VisitedDependentColor(GetCSSPropertyWebkitTextFillColor())
-             .IsOpaque()) {
+        style.TextSecurity() != ETextSecurity::kNone || style.TextShadow() ||
+        style.TextStrokeWidth() != 0 || !readable_color) {
       return false;
     }
   }
@@ -631,13 +670,14 @@ bool WebElement::HasFullyVisiblePlainText() const {
   for (const gfx::QuadF& quad : text_quads) {
     const gfx::RectF rect = quad.BoundingBox();
     if (!quad.IsRectilinear() || rect.IsEmpty() ||
+        !background_rect.Contains(rect) ||
         !visible.Contains(view->FrameToViewport(gfx::ToEnclosingRect(rect)))) {
       return false;
     }
     // This rect-based test rejects content overlapping any part of a text
     // fragment, including overlays styled with pointer-events: none.
     const Node* hit =
-        layout->HitTestForOcclusion(PhysicalRect::EnclosingRect(rect))
+        box->HitTestForOcclusion(PhysicalRect::EnclosingRect(rect))
             .InnerPossiblyPseudoNode();
     if (hit != text && hit != element) {
       return false;

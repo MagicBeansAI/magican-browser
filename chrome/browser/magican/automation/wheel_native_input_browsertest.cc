@@ -789,6 +789,14 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       contents, embedded_test_server()->GetURL("/title1.html")));
   ASSERT_TRUE(content::ExecJs(contents, R"(
     document.body.innerHTML = `
+      <style>
+        [itemprop] {
+          color: black;
+          background-color: white;
+          position: relative;
+          z-index: 0;
+        }
+      </style>
       <div itemscope itemtype="https://schema.org/Order">
         <div id="price" itemprop="price">12.34</div>
         <div itemprop="priceCurrency">USD</div>
@@ -828,12 +836,28 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
     EXPECT_EQ("Studio Supply", terms->payee);
   }
 
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.querySelector('#price').style.cssText =
+      'color: white; background-color: black';
+  )"));
+  {
+    auto [target, terms] = prepare();
+    ASSERT_TRUE(target && terms);
+    EXPECT_EQ("1234", terms->amount_minor);
+  }
+
   for (const char* style : {
            "color: rgba(0, 0, 0, 0)",
            "color: oklch(0.5 0 0 / 0)",
            "-webkit-text-fill-color: color(srgb 0 0 0 / 0)",
            "content-visibility: hidden",
            "filter: opacity(0)",
+           "color: white",
+           "-webkit-text-fill-color: white",
+           "color: #aaa",
+           "background-color: transparent",
+           "background-image: linear-gradient(white, white)",
+           "z-index: auto",
            "text-indent: -99999px",
            "position: fixed; top: 8px; left: calc(100vw - 45px); "
            "width: 40px; text-indent: 29px",
@@ -880,6 +904,30 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   )"));
   EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
             commit(std::move(new_target), std::move(new_terms)));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').removeAttribute('style');"));
+  auto [contrast_target, contrast_terms] = prepare();
+  ASSERT_TRUE(contrast_target && contrast_terms);
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').style.color = 'white';"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            commit(std::move(contrast_target), std::move(contrast_terms)));
+  EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
+
+  ASSERT_TRUE(content::ExecJs(
+      contents, "document.querySelector('#price').removeAttribute('style');"));
+  auto [replaced_target, replaced_terms] = prepare();
+  ASSERT_TRUE(replaced_target && replaced_terms);
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    const pay = document.querySelector('#pay');
+    const replacement = pay.cloneNode(true);
+    replacement.onclick = () => ++window.paymentClicks;
+    pay.replaceWith(replacement);
+  )"));
+  EXPECT_EQ(mojom::NativeControlDispatch::kRejected,
+            commit(std::move(replaced_target), std::move(replaced_terms)));
   EXPECT_EQ(0, content::EvalJs(contents, "window.paymentClicks"));
 }
 

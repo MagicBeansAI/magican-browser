@@ -208,6 +208,10 @@ void DispatchNativeControl(base::WeakPtr<BrowserAutomationHost> host,
     std::move(reply).Run(base::unexpected(Error::kTargetChanged));
     return;
   }
+  if (host->IsPagePaymentBlocked(tab)) {
+    std::move(reply).Run(base::unexpected(Error::kUnavailable));
+    return;
+  }
   if (auto error = host->NativeInputTargetError(lane, tab, frame)) {
     std::move(reply).Run(base::unexpected(*error));
     return;
@@ -1039,7 +1043,7 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
       !frame->GetLastCommittedURL().SchemeIs("https") ||
       IsMagicianUiUrl(frame->GetLastCommittedURL(), ui_origin) ||
       IsMagicianUiUrl(contents->GetVisibleURL(), ui_origin) ||
-      magican::NoAiTab(contents) ||
+      magican::HasNoAiSiteRule(contents) ||
       NativeInputTargetError(lane, *bound, frame).has_value() ||
       !PinNativeWheelInput(lane, *bound, *frame)) {
     std::move(reply).Run(base::unexpected(Error::kUnavailable));
@@ -1083,10 +1087,11 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                   return;
                 }
                 const auto block = host->page_payment_blocked_tabs_.find(tab);
-                if (block == host->page_payment_blocked_tabs_.end() ||
+                if (!host->HasNativeControls() ||
+                    block == host->page_payment_blocked_tabs_.end() ||
                     block->second.payment_ref != payment_ref || !frame ||
-                    !contents || !target || !terms ||
-                    !status || status->status != LaneRunStatus::kRunning ||
+                    !contents || !target || !terms || !status ||
+                    status->status != LaneRunStatus::kRunning ||
                     status->execution_id != execution_id ||
                     host->registry_.BoundTab(lane) != tab ||
                     !host->registry_.IsOwned(lane, tab) ||
@@ -1094,13 +1099,14 @@ void BrowserAutomationHost::PreparePagePayment(const std::string& lane,
                     contents->GetBrowserContext() != host->profile_.get() ||
                     !host->IsTabVisible(tab) || host->IsTabPrivate(tab) ||
                     contents->GetPrimaryMainFrame() != frame ||
-                    !frame->IsActive() || magican::NoAiTab(contents) ||
+                    !frame->IsActive() || magican::HasNoAiSiteRule(contents) ||
                     !frame->GetLastCommittedURL().SchemeIs("https") ||
                     IsMagicianUiUrl(frame->GetLastCommittedURL(), ui_origin) ||
                     host->NativeInputTargetError(lane, tab, frame)
                         .has_value() ||
-                    target->node_id <= 0 || terms->payee.empty() ||
-                    terms->payee.size() > 160 || terms->currency.size() != 3 ||
+                    target->node_id <= 0 || target->observed ||
+                    terms->payee.empty() || terms->payee.size() > 160 ||
+                    terms->currency.size() != 3 ||
                     terms->amount_minor.empty() ||
                     terms->amount_minor.size() > 20 || terms->scale < 0 ||
                     terms->scale > 4 || terms->payable_id.empty() ||
@@ -1186,7 +1192,8 @@ void BrowserAutomationHost::CommitPagePayment(
     int64_t permit_expires_at_ms,
     PagePaymentCommitReply reply) {
   auto prepared = prepared_page_payments_.find(payment_ref);
-  if (!BUILDFLAG(IS_MAC) || prepared == prepared_page_payments_.end()) {
+  if (!BUILDFLAG(IS_MAC) || !HasNativeControls() ||
+      prepared == prepared_page_payments_.end()) {
     std::move(reply).Run(std::string("changed"));
     return;
   }
@@ -1220,7 +1227,7 @@ void BrowserAutomationHost::CommitPagePayment(
           payment.origin ||
       !frame->GetLastCommittedURL().SchemeIs("https") ||
       IsMagicianUiUrl(frame->GetLastCommittedURL(), ui_origin) ||
-      magican::NoAiTab(contents) ||
+      magican::HasNoAiSiteRule(contents) ||
       NativeInputTargetError(lane, payment.tab, frame).has_value() ||
       !PinNativeWheelInput(lane, payment.tab, *frame)) {
     ClearPagePaymentBlockIfOwned(payment.tab, payment_ref);

@@ -734,7 +734,8 @@ class NativeControlAgent final : public content::RenderFrameObserver,
                          CommitPagePaymentCallback callback) override {
     auto* frame = render_frame()->GetWebFrame();
     auto document = frame ? frame->GetDocument() : blink::WebDocument();
-    if (!target || !expected_terms || document.IsNull() ||
+    if (!target || target->observed || target->node_id <= 0 ||
+        !expected_terms || document.IsNull() ||
         document.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
       std::move(callback).Run(NativeControlDispatch::kRejected);
@@ -742,16 +743,25 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
+    if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate)) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
     auto current_terms = ReadRenderedPaymentTerms(element);
+    if (!current_terms ||
+        !IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
+        !document.Equals(frame->GetDocument())) {
+      std::move(callback).Run(NativeControlDispatch::kRejected);
+      return;
+    }
     const auto action_name = TapeButtonName(element);
-    if (!IsAllowedControl(*frame, element, NativeControlAction::kActivate) ||
-        !current_terms || !action_name ||
-        (*current_terms)->payee != expected_terms->payee ||
+    if (!action_name || (*current_terms)->payee != expected_terms->payee ||
         (*current_terms)->currency != expected_terms->currency ||
         (*current_terms)->amount_minor != expected_terms->amount_minor ||
         (*current_terms)->scale != expected_terms->scale ||
         (*current_terms)->payable_id != expected_terms->payable_id ||
-        *action_name != expected_terms->action_name ||
+        *action_name != expected_terms->action_name || !element.IsConnected() ||
+        !element.GetDocument().Equals(frame->GetDocument()) ||
         !document.Equals(frame->GetDocument()) ||
         base::TimeTicks::Now() >= deadline) {
       std::move(callback).Run(NativeControlDispatch::kRejected);
