@@ -545,6 +545,7 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
   const auto touch_token = host.PrepareTapeInputWitness(command);
   ASSERT_FALSE(touch_token.is_empty());
+  ++next_id;  // The un-witnessed touchStart also consumes protocol id 3.
   channel->Send(R"({"id":3,"method":"Input.dispatchTouchEvent","params":{
     "type":"touchStart","touchPoints":[{"x":20,"y":20,"id":1}]
   }})");
