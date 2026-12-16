@@ -98,7 +98,11 @@ constexpr size_t kMaxRegisteredOrigins = 128;
 constexpr char kScriptedQuery[] = "surface=scripted";
 constexpr std::string_view kUnavailableScriptedHtml =
     "<!doctype html><meta charset=utf-8><title>Installed app</title>"
+#if BUILDFLAG(IS_LINUX)
+    "<main><p id=status>This app is available on Mac.</p></main>";
+#else
     "<main><p id=status>This installed app is unavailable.</p></main>";
+#endif
 
 struct InstallationLaunch {
   GURL url;
