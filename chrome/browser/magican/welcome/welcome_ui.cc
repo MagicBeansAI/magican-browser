@@ -1025,8 +1025,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (multi_pipe_retirement_) {
       multi_pipe_retirement_->Retire();
     }
-    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
-    paired_offer_pending_ = false;
+    // Retirement fences new sends but cannot erase an already admitted send.
+    // Keep that enrollment pending when this handler survives navigation.
+    paired_offer_pending_ =
+        multi_pipe_retirement_ && multi_pipe_retirement_->may_have_written();
+    if (!paired_offer_pending_)
+      multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
     paired_offer_access_.reset();
