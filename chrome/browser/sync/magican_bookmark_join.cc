@@ -82,6 +82,7 @@ void StartStagedJoin(
     base::RepeatingCallback<bool()> current_sign_in_set,
     base::OnceClosure start_bookmark_sync,
     base::OnceCallback<void(BookmarkJoinOutcome)> reply,
+    std::string attempt_id,
     std::optional<std::string> backup,
     bool backup_written) {
   if (!backup_written) {
@@ -124,7 +125,8 @@ void StartStagedJoin(
              Service::JoinResult result) {
             std::move(reply).Run(MapResult(result));
           },
-          std::move(on_join)));
+          std::move(on_join)),
+      std::move(attempt_id));
   if (armed) {
     std::move(start_bookmark_sync).Run();
   } else {
@@ -140,7 +142,8 @@ void StageBookmarkJoin(
     BookmarkJoinChoice choice,
     base::RepeatingCallback<bool()> current_sign_in_set,
     base::OnceClosure start_bookmark_sync,
-    base::OnceCallback<void(BookmarkJoinOutcome)> reply) {
+    base::OnceCallback<void(BookmarkJoinOutcome)> reply,
+    std::string attempt_id) {
   if (!current_sign_in_set || !current_sign_in_set.Run() ||
       !start_bookmark_sync) {
     std::move(reply).Run(BookmarkJoinOutcome::kWrongSet);
@@ -150,6 +153,7 @@ void StageBookmarkJoin(
     StartStagedJoin(profile.GetWeakPtr(), std::move(expected_sync_profile_id),
                     choice, std::move(current_sign_in_set),
                     std::move(start_bookmark_sync), std::move(reply),
+                    std::move(attempt_id),
                     std::nullopt, /*backup_written=*/true);
     return;
   }
@@ -172,7 +176,7 @@ void StageBookmarkJoin(
       &StartStagedJoin, profile.GetWeakPtr(),
       std::move(expected_sync_profile_id), choice,
       std::move(current_sign_in_set), std::move(start_bookmark_sync),
-      std::move(on_write), std::move(backup));
+      std::move(on_write), std::move(attempt_id), std::move(backup));
   if (!base::ThreadPool::PostTaskAndReplyWithResult(
           FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
           std::move(write), std::move(complete))) {
