@@ -735,6 +735,7 @@ class EdgePipeBrowserTest : public InProcessBrowserTest {
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinVerifyNeverAdmitsUnjoinedMembership) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   base::ScopedTempDir owner;
   ASSERT_TRUE(owner.CreateUniqueTempDir());
   const auto key = FixtureSyncKey(1);
@@ -766,6 +767,7 @@ IN_PROC_BROWSER_TEST_F(
     EdgePipeBrowserTest,
     PairedJoinRecoveryKeepsExactReceiptsAndReplaysOnlyMissing) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   base::ScopedTempDir owner;
   ASSERT_TRUE(owner.CreateUniqueTempDir());
   ASSERT_TRUE(WriteJoinResumeMarker(owner.GetPath()));
@@ -883,6 +885,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   saved.Run();
 
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   EXPECT_FALSE(
       owner->GetPrefs()->GetBoolean(sync::kResumePairedBookmarkJoinPref));
   EXPECT_TRUE(
@@ -1334,6 +1337,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinRejectsMalformedEntireJournalBeforeFirstSend) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   base::ScopedTempDir owner;
   ASSERT_TRUE(owner.CreateUniqueTempDir());
   ASSERT_TRUE(WriteJoinResumeMarker(owner.GetPath()));
@@ -1411,6 +1415,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinKeepsVerifiedAndSkippedSetsSeparate) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   const auto personal_key = FixtureSyncKey(1);
   const auto work_key = FixtureSyncKey(2);
   JoinLoopbackHub primary("default", "personal", kPersonalSyncProfile, "one",
@@ -1484,6 +1489,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        ScopedSyncRoutesRestoreEachProfileWithoutFallback) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   const auto owner = GetProfile()->GetPath();
   JoinLoopbackHub primary("default", "personal", kPersonalSyncProfile, "one",
                           'a', FixtureSyncKey(1));
@@ -1586,6 +1592,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        PairedJoinKeepsThreeWorkspaceRowsInOneSignInSet) {
   base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_transport_wait;
   base::ScopedTempDir owner;
   ASSERT_TRUE(owner.CreateUniqueTempDir());
   ASSERT_TRUE(WriteJoinResumeMarker(owner.GetPath()));
