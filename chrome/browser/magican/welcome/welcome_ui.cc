@@ -1486,16 +1486,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   static bool SamePairedAccess(const edge::EdgeSyncPipeAccess& a,
                                const edge::EdgeSyncPipeAccess& b) {
     return a.lease && a.lease == b.lease && a.lease->IsLive() &&
+           a.owner_profile_path == b.owner_profile_path &&
            a.workspace == b.workspace && a.device_id == b.device_id &&
            a.bearer == b.bearer;
   }
 
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
-    auto* service = edge::GetEdgeSettingsService(profile);
-    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
-    return current && paired_offer_ && paired_offer_access_ &&
-           paired_offer_id_ == id &&
-           SamePairedAccess(*current, *paired_offer_access_);
+    if (!paired_offer_ || !paired_offer_access_ || paired_offer_id_ != id ||
+        paired_offer_access_->owner_profile_path != profile.GetPath())
+      return false;
+    const auto live = edge::GetLiveSyncPipeAccesses();
+    return std::ranges::any_of(live, [&](const auto& current) {
+      return current.owner_profile_path == profile.GetPath() &&
+             SamePairedAccess(current, *paired_offer_access_);
+    });
   }
 
   bool IsPairedSyncDocument(content::RenderFrameHost* frame,
@@ -1722,22 +1726,53 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_busy", "Wait for the current sync check.");
       return;
     }
-    auto* service = edge::GetEdgeSettingsService(profile);
-    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!access) {
-      ReplyError(callback_id, "sync_unavailable",
-                 "Check the current pairing and try again.");
+    std::vector<edge::EdgeSyncPipeAccess> accesses;
+    for (auto& access : edge::GetLiveSyncPipeAccesses()) {
+      if (access.owner_profile_path == profile.GetPath())
+        accesses.push_back(std::move(access));
+    }
+    if (accesses.empty()) {
+      ReplyError(callback_id, "sync_unavailable", "Check the current pairing and try again.");
       return;
     }
-    // The stash is superseded only when the fetched offer actually binds the
-    // requested set (see FinishReadJoinSyncBinding): a read for one selected
-    // set must not discard another set's stashed offer or verified result.
     paired_offer_pending_ = true;
-    auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access, std::nullopt);
-    auto reply =
-        base::BindOnce(&WelcomeMessageHandler::FinishReadJoinSyncBinding,
-                       weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(*access), std::move(set));
+    auto fetch = base::BindOnce(
+        [](std::vector<edge::EdgeSyncPipeAccess> pipes, std::string target_set)
+            -> std::optional<std::pair<edge::EdgeSyncPipeAccess,
+                                       std::optional<base::DictValue>>> {
+          auto fallback = pipes.front();
+          bool unavailable = false;
+          for (auto& pipe : pipes) {
+            auto offer = FetchPairedSyncOffer(pipe, std::nullopt);
+            if (!offer) {
+              unavailable = true;
+              continue;
+            }
+            if (JoinBindingForSet(*offer, target_set))
+              return std::make_pair(std::move(pipe), std::move(offer));
+          }
+          if (unavailable)
+            return std::nullopt;
+          return std::make_pair(std::move(fallback), std::optional<base::DictValue>());
+        }, std::move(accesses), set);
+    auto reply = base::BindOnce(
+        [](base::WeakPtr<WelcomeMessageHandler> self,
+           content::WeakDocumentPtr document, base::Value callback_id,
+           std::string set,
+           std::optional<std::pair<edge::EdgeSyncPipeAccess,
+                                   std::optional<base::DictValue>>> result) {
+          if (!self)
+            return;
+          if (!result) {
+            self->paired_offer_pending_ = false;
+            self->ReplyError(callback_id, "sync_unavailable", "The sync profile could not be checked.");
+            return;
+          }
+          self->FinishReadJoinSyncBinding(document, std::move(callback_id),
+                                           std::move(result->first), std::move(set),
+                                           std::move(result->second));
+        }, weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
+        callback_id.Clone(), std::move(set));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1766,9 +1801,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-    auto* service = edge::GetEdgeSettingsService(*profile);
-    auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!current || !SamePairedAccess(requested, *current)) {
+    const auto live = edge::GetLiveSyncPipeAccesses();
+    const bool current = requested.owner_profile_path == profile->GetPath() &&
+        std::ranges::any_of(live, [&](const auto& pipe) {
+          return pipe.owner_profile_path == profile->GetPath() &&
+                 SamePairedAccess(requested, pipe);
+        });
+    if (!current) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sync profile could not be checked.");
       return;
@@ -1795,7 +1834,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
     paired_offer_ = std::move(*offer);
-    paired_offer_access_ = std::move(current);
+    paired_offer_access_ = std::move(requested);
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(*binding)));
