@@ -135,6 +135,13 @@ class CORE_EXPORT WebLocalFrameImpl final
   WebContentCaptureClient* ContentCaptureClient() const override;
   BrowserInterfaceBrokerProxy& GetBrowserInterfaceBroker() override;
   WebDocument GetDocument() const override;
+  void SetPointerReleaseObserver(PointerReleaseObserver observer) override;
+  void NotifyPointerRelease(const base::UnguessableToken& token,
+                            Element& target);
+  void SetInputWitnessObserver(InputWitnessObserver observer) override;
+  void NotifyInputWitness(const base::UnguessableToken& token,
+                          Element& target,
+                          TapeInputWitnessType type);
   InitiatorStateToken GetInitiatorStateToken() const override;
   WebString AssignedName() const override;
   ui::AXTreeID GetAXTreeID() const override;
@@ -586,6 +593,9 @@ class CORE_EXPORT WebLocalFrameImpl final
 
   // Center the selection in the viewport.
   void CenterSelection() override;
+  void RequestVisibleReadingExcerpt(
+      base::RepeatingCallback<bool()> still_authorized,
+      base::OnceCallback<void(const WebString&)> callback) override;
 
   // Shows a context menu with commands relevant to a specific element on
   // the given frame. Additional context data and location are supplied.
@@ -618,6 +628,9 @@ class CORE_EXPORT WebLocalFrameImpl final
                            const WebString& violating_node_attribute) override;
 
  private:
+  PointerReleaseObserver pointer_release_observer_;
+  InputWitnessObserver input_witness_observer_;
+
   friend LocalFrameClientImpl;
 
   // Sets the local core frame and registers destruction observers.

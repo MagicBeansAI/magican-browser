@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/helpers/surfaces_mac.h"
 
 #include "chrome/browser/magican/helpers/coach_card_hit.h"
+#include "chrome/browser/magican/helpers/tutor_coach_action.h"
 #include "chrome/browser/magican/helpers/helper_appearance.h"
 
 #import <AppKit/AppKit.h>
@@ -916,6 +917,7 @@ void NoteAssistMenuOpen(bool open);
   BOOL _dockedCaptionVisible;
   uint64_t _dockedCaptionGeneration;
   BOOL _coachCardActive;
+  base::DictValue _visibleCoachStep;
   // Keyboard focus lent to a text field on the Draw card.
   BOOL _drawTextInput;
   magican::helpers::CoachPageRect _coachPageRect;
@@ -2776,6 +2778,7 @@ void NoteAssistMenuOpen(bool open);
   }
   _lastCoachSequence = static_cast<int64_t>(*sequence);
   if (step.FindBool("dismiss").value_or(false)) {
+    _visibleCoachStep.clear();
     [_latest removeObjectForKey:@"overlay-coach-step"];
     [self sendEvent:@"overlay-coach-step" payload:NSNull.null];
     return YES;
@@ -2842,6 +2845,7 @@ void NoteAssistMenuOpen(bool open);
     }
     clean.Set("stageId", *stage);
   }
+  _visibleCoachStep = clean.Clone();
   return [self acceptBrowserEvent:@"overlay-coach-step"
                           payload:JSONValue(base::Value(std::move(clean)))];
 }
@@ -3532,18 +3536,30 @@ void NoteAssistMenuOpen(bool open);
                 .Set("lesson_id", base::SysNSStringToUTF8(lesson_id))
                 .Set("tab_revision", base::SysNSStringToUTF8(tab_revision))
                 .Set("presentation_generation", generation.doubleValue);
-        // Skip and Stop are acknowledged only as transport. The page performs
-        // the scoped engine write with its own credential after this returns.
+        // Native admission requires the visible card's exact current step;
+        // the page performs the scoped engine write with its own credential.
         if (!stop) {
           NSString* step_id = base::apple::ObjCCast<NSString>(request[@"stepId"]);
           if (!step_id.length || step_id.length > 128) {
             return @{@"ok" : @NO, @"error" : @"Coach step is required."};
           }
           fields.Set("step_id", base::SysNSStringToUTF8(step_id));
+        } else {
+          NSString* stage_id = base::apple::ObjCCast<NSString>(request[@"stageId"]);
+          if (!stage_id.length || stage_id.length > 128) {
+            return @{@"ok" : @NO, @"error" : @"Coach stage is required."};
+          }
+          fields.Set("stage_id", base::SysNSStringToUTF8(stage_id));
+        }
+        if (!_coachCardActive || _visibleCoachStep.empty() ||
+            !magican::helpers::CoachActionAdmitsCurrentStep(_visibleCoachStep,
+                                                            fields)) {
+          return @{@"ok" : @NO,
+                   @"error" : @"Coach action is not for the visible current step."};
         }
         _emitEvent.Run({magican::helpers::Message::Kind::kEvent, 0,
                         "tutor.coach.action", std::move(fields)});
-        return @{@"ok" : @YES};
+        return @{@"ok" : @YES, @"nativeAdmitted" : @YES};
       }
       if ([command isEqualToString:@"set_tutor_audio_focus"]) {
         NSNumber* active = ReadBoolean(args[@"active"]);
@@ -4454,6 +4470,16 @@ void NoteAssistMenuOpen(bool open);
   }
   if (_spec->kind == Kind::kAssist &&
       [command isEqualToString:@"insert_contextual_text"]) {
+    // The field may still match even though a different Assist panel opened
+    // while the previous document was dispatching its insert.
+    NSString* requested =
+        base::apple::ObjCCast<NSString>(args[@"presentationId"]);
+    if ((_assistPresentation.length || requested.length) &&
+        ![_assistPresentation isEqualToString:requested]) {
+      reply(@{@"ok" : @NO, @"reason" : @"This Assist presentation ended."},
+            nil);
+      return;
+    }
     NSString* text = base::apple::ObjCCast<NSString>(args[@"text"]);
     [self insertContextualText:text reply:reply];
     return;

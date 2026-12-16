@@ -7,6 +7,8 @@
 
 #include <string>
 
+#include "base/functional/callback_forward.h"
+#include "build/build_config.h"
 #include "chrome/common/magican/composer.mojom-forward.h"
 #include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -29,6 +31,17 @@ void OpenIsolatedInstalledApp(BrowserWindowInterface& owner,
                               std::string installation_id,
                               std::string app_route,
                               bool scripted);
+
+#if BUILDFLAG(IS_MAC)
+// Capture the exact source roster before the destination can open. The
+// caller supplies the independent live authorization for the source window.
+using CapturedWorkspaceRelaunch =
+    base::OnceCallback<void(BrowserWindowInterface&,
+                            base::OnceCallback<void(bool)>)>;
+CapturedWorkspaceRelaunch CaptureWorkspaceWindowRelaunch(
+    BrowserWindowInterface& source,
+    base::RepeatingCallback<bool()> source_current);
+#endif
 
 void MaybeAddInstalledAppNavigationThrottle(
     content::NavigationThrottleRegistry& registry);

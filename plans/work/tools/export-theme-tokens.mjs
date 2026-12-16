@@ -51,6 +51,8 @@ const THEME_FAMILIES = [
   'sorbet',
   'sky',
   'candy',
+  // Aurora Night (AU3.em.35): one night palette, no light sibling.
+  'aurora',
   'longhand',
   'arcane-terminal',
   'retro-16bit',
@@ -78,8 +80,9 @@ function getThemeMetadata(themeName) {
     mode = 'dark';
   } else if (themeName.endsWith('-light')) {
     mode = 'light';
-  } else if (['arcane-terminal', 'retro-16bit', 'jarvis'].includes(themeName)) {
-    // These themes are dark by default, with an explicit -light counterpart
+  } else if (['arcane-terminal', 'retro-16bit', 'jarvis', 'aurora'].includes(themeName)) {
+    // These themes are dark by default, with an explicit -light counterpart.
+    // Aurora has none: it is the night palette on both sides.
     mode = 'dark';
   } else {
     // Default variants (sorbet, sky, candy, longhand, mario-8bit, risograph, mixtape, mono, cartoon) are light

@@ -328,6 +328,10 @@ class UrlSessionTransport : public FetchTransport,
                                                             delegate:delegate
                                                        delegateQueue:queue];
       NSURLSessionDataTask* task = [session dataTaskWithRequest:request];
+      if (outbound.admit && !outbound.admit.Run()) {
+        [session invalidateAndCancel];
+        return base::unexpected(std::string(kUnreachable));
+      }
       [task resume];
       const bool signaled = state->done.TimedWait(budget_ + base::Seconds(5));
       InboundHttp inbound;

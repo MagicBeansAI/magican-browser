@@ -56,7 +56,8 @@ class CORE_EXPORT PointerEventManager final
       const WebMouseEvent&,
       const Vector<WebMouseEvent>& coalesced_events,
       const Vector<WebMouseEvent>& predicted_events,
-      bool skip_click_dispatch);
+      bool skip_click_dispatch,
+      bool witness_hit_test = false);
 
   // Sends boundary events pointerout/leave/over/enter and
   // mouseout/leave/over/enter to the corresponding targets.
@@ -190,9 +191,12 @@ class CORE_EXPORT PointerEventManager final
       const event_handling_util::PointerEventTarget&);
 
   // Returns whether the event is consumed or not.
-  WebInputEventResult SendTouchPointerEvent(Element*,
-                                            PointerEvent*,
-                                            bool hovering);
+  WebInputEventResult SendTouchPointerEvent(
+      Element*,
+      PointerEvent*,
+      bool hovering,
+      const base::UnguessableToken& tape_witness = {},
+      bool is_touch = false);
 
   void SendBoundaryEvents(EventTarget* exited_target,
                           bool original_exited_target_removed,

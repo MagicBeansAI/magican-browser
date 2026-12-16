@@ -77,6 +77,7 @@ constexpr int kPresentationDotSize = 20;
 constexpr int kPresentationDotCorner = 40;
 constexpr size_t kMaxRegions = 12;
 constexpr int kCoordinateLimit = 32768;
+constexpr size_t kMaxEarUnread = 99;
 constexpr size_t kMaxAppPathBytes = 4096;
 #if BUILDFLAG(IS_MAC)
 // A snapshot may last through the next five-second renderer poll and its
@@ -1303,6 +1304,21 @@ void MagicanNotifiersView::SetEarAvailable(bool available) {
   }
 }
 
+void MagicanNotifiersView::SetEarUnread(size_t unread) {
+  const size_t bounded = std::min(unread, kMaxEarUnread);
+  if (ear_unread_ != bounded) {
+    ear_unread_ = bounded;
+    geometry_observers_.Notify();
+  }
+}
+
+void MagicanNotifiersView::SetEarArrivalRevision(uint32_t revision) {
+  if (ear_arrival_revision_ != revision) {
+    ear_arrival_revision_ = revision;
+    geometry_observers_.Notify();
+  }
+}
+
 mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
   std::optional<std::string> current_run_id;
   if (profile_publishers_allowed() && !presentation_ &&
@@ -1313,7 +1329,8 @@ mojom::NotifiersGeometryPtr MagicanNotifiersView::GetGeometry() const {
       revision_, width(), height(), max_dropdown_height_, presentation_,
       ear_listening_, ear_loudness_, profile_publishers_allowed(),
       capture_state_, startup_peer_expected_, /*workspace_ear_available=*/false,
-      std::move(current_run_id), ear_available_);
+      std::move(current_run_id), ear_available_,
+      static_cast<int32_t>(ear_unread_), ear_arrival_revision_);
 }
 
 base::CallbackListSubscription MagicanNotifiersView::ObserveGeometry(

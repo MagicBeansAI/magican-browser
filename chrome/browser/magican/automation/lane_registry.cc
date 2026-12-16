@@ -5,6 +5,7 @@
 #include "chrome/browser/magican/automation/lane_registry.h"
 
 #include <algorithm>
+#include <ranges>
 #include <utility>
 
 #include "base/check_op.h"
@@ -439,8 +440,12 @@ bool LaneRegistry::BeginTapeWorkAction(const LaneCommand& command,
       binding->second.tape_enabled &&
       binding->second.epoch == command.work_receipt_epoch &&
       !target_id.empty() && target_id.size() <= 128) {
-    binding->second.tape_action = TapeWorkAction{
-        command.command_id, command.tab, target_id, false, std::nullopt};
+    binding->second.tape_action =
+        TapeWorkAction{command.command_id,      command.tab,
+                       target_id,               std::string(command.work_action),
+                       false,                   std::nullopt,
+                       std::nullopt,            std::nullopt,
+                       std::nullopt,            {}};
     return true;
   }
   return false;
@@ -461,6 +466,13 @@ void LaneRegistry::InvalidateTapeWorkActionForTab(TabKey tab) {
   auto binding = work_action_receipt_sinks_.find(*lane);
   if (binding != work_action_receipt_sinks_.end() &&
       binding->second.tape_action && binding->second.tape_action->tab == tab) {
+    const auto& action = *binding->second.tape_action;
+    if (action.pending_navigation &&
+        action.pending_navigation->commit_succeeded &&
+        action.pending_navigation->attempted_navigation_id ==
+            action.pending_navigation->committed_navigation_id) {
+      return;
+    }
     binding->second.tape_action.reset();
   }
 }
@@ -511,6 +523,262 @@ const LaneRegistry::TapeButton* LaneRegistry::ReadTapeButton(
   }
   const auto& button = work_action_receipt_sinks_.at(lane).tape_action->button;
   return button && button->document_current.Run() ? &*button : nullptr;
+}
+
+bool LaneRegistry::NoteTapePointerRelease(
+    const LaneCommand& command,
+    base::UnguessableToken token,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return false;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed || action->pointer_release ||
+      action->receipt_id != command.command_id || action->tab != command.tab ||
+      !IsOwned(command.lane, command.tab) ||
+      GetControl(command.tab) != Control::kAgent || !document_current.Run()) {
+    return false;
+  }
+  action->pointer_release =
+      TapePointerRelease{token, std::move(document_current)};
+  return true;
+}
+
+base::UnguessableToken LaneRegistry::ReadTapePointerRelease(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return {};
+  }
+  const auto& witness =
+      work_action_receipt_sinks_.at(lane).tape_action->pointer_release;
+  return witness && witness->document_current.Run() ? witness->token
+                                                    : base::UnguessableToken();
+}
+
+void LaneRegistry::NoteTapeWitness(
+    const std::string& lane,
+    TabKey tab,
+    int64_t receipt_id,
+    std::string role,
+    std::optional<std::string> name,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(lane);
+  if (binding == work_action_receipt_sinks_.end()) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->receipt_id != receipt_id || action->tab != tab ||
+      !IsOwned(lane, tab) || GetControl(tab) != Control::kAgent ||
+      !document_current.Run()) {
+    return;
+  }
+  action->witness =
+      TapeWitness{std::move(role), std::move(name), std::move(document_current)};
+}
+
+const LaneRegistry::TapeWitness* LaneRegistry::ReadTapeWitness(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return nullptr;
+  }
+  const auto& witness = work_action_receipt_sinks_.at(lane).tape_action->witness;
+  return witness && witness->document_current.Run() ? &*witness : nullptr;
+}
+
+std::string_view LaneRegistry::ReadTapeWorkActionKind(
+    const std::string& lane,
+    std::string_view execution_id,
+    TabKey tab,
+    std::string_view target_id,
+    int64_t receipt_id) const {
+  if (!IsTapeWorkActionCurrent(lane, execution_id, tab, target_id,
+                               receipt_id)) {
+    return {};
+  }
+  return work_action_receipt_sinks_.at(lane).tape_action->work_action;
+}
+
+void LaneRegistry::NoteTapeNavigation(const LaneCommand& command,
+                                      const GURL& expected_url,
+                                      int64_t prior_navigation_id) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed ||
+      action->receipt_id != command.command_id ||
+      action->tab != command.tab ||
+      action->work_action != "navigate") {
+    return;
+  }
+  action->pending_navigation =
+      TapePendingNavigation{expected_url, prior_navigation_id};
+}
+
+void LaneRegistry::NoteTapeAdmissionPin(
+    const LaneCommand& command,
+    base::RepeatingCallback<bool()> document_current) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      binding->second.epoch != command.work_receipt_epoch) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->completed ||
+      action->receipt_id != command.command_id ||
+      action->tab != command.tab || !IsOwned(command.lane, command.tab) ||
+      GetControl(command.tab) != Control::kAgent ||
+      !document_current.Run()) {
+    return;
+  }
+  action->admission_pin = std::move(document_current);
+}
+
+void LaneRegistry::ConfirmTapeAdmissionWitness(
+    const LaneCommand& command) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end()) {
+    return;
+  }
+  auto& action = binding->second.tape_action;
+  if (!action || action->receipt_id != command.command_id ||
+      action->tab != command.tab || !action->admission_pin ||
+      !action->admission_pin.Run()) {
+    return;
+  }
+  action->witness =
+      TapeWitness{"document", std::nullopt, action->admission_pin};
+}
+
+void LaneRegistry::NoteTapeNavigationStarted(
+    TabKey tab,
+    int64_t navigation_id,
+    const base::UnguessableToken& loader_id) {
+  const auto lane = LaneOf(tab);
+  if (!lane) {
+    return;
+  }
+  const auto binding = work_action_receipt_sinks_.find(*lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      !binding->second.tape_action->pending_navigation) {
+    return;
+  }
+  auto& pending = *binding->second.tape_action->pending_navigation;
+  pending.attempted_navigation_id = navigation_id;
+  pending.attempted_loader_id = loader_id;
+  pending.committed_navigation_id.reset();
+  pending.committed_loader_id = {};
+  pending.committed_url = GURL();
+  pending.commit_succeeded = false;
+  pending.committed_document_current.Reset();
+}
+
+void LaneRegistry::NoteTapeNavigationCommitted(
+    TabKey tab,
+    int64_t navigation_id,
+    const GURL& url,
+    bool succeeded,
+    const base::UnguessableToken& loader_id,
+    base::RepeatingCallback<bool()> committed_document_current) {
+  const auto lane = LaneOf(tab);
+  if (!lane) {
+    return;
+  }
+  const auto binding = work_action_receipt_sinks_.find(*lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      !binding->second.tape_action->pending_navigation) {
+    return;
+  }
+  auto& pending = *binding->second.tape_action->pending_navigation;
+  if (pending.attempted_navigation_id == navigation_id) {
+    pending.committed_navigation_id = navigation_id;
+    pending.committed_loader_id = loader_id;
+    pending.committed_url = url;
+    pending.commit_succeeded = succeeded;
+    pending.committed_document_current =
+        std::move(committed_document_current);
+  }
+}
+
+bool LaneRegistry::HasTapeNavigationCommitted(
+    const LaneCommand& command) const {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      binding->second.tape_action->receipt_id != command.command_id ||
+      !binding->second.tape_action->pending_navigation) {
+    return false;
+  }
+  const auto& pending = *binding->second.tape_action->pending_navigation;
+  return pending.commit_succeeded &&
+         pending.attempted_navigation_id == pending.committed_navigation_id &&
+         pending.committed_document_current &&
+         pending.committed_document_current.Run();
+}
+
+bool LaneRegistry::ConfirmTapeNavigation(
+    const LaneCommand& command,
+    const std::optional<base::UnguessableToken>& loader_id,
+    bool require_loader_id) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      binding->second.tape_action->receipt_id != command.command_id ||
+      !binding->second.tape_action->pending_navigation ||
+      !IsOwned(command.lane, command.tab) ||
+      GetControl(command.tab) != Control::kAgent) {
+    return false;
+  }
+  auto& action = *binding->second.tape_action;
+  auto& pending = *action.pending_navigation;
+  const bool loader_matches =
+      (!require_loader_id && !loader_id) ||
+      (loader_id && !loader_id->is_empty() &&
+       pending.attempted_loader_id == *loader_id &&
+       pending.committed_loader_id == *loader_id);
+  const bool matches =
+      loader_matches && pending.commit_succeeded &&
+      pending.attempted_navigation_id &&
+      pending.attempted_navigation_id == pending.committed_navigation_id &&
+      !pending.committed_url.is_empty() &&
+      pending.committed_document_current &&
+      pending.committed_document_current.Run() &&
+      (pending.expected_url.is_valid()
+           ? pending.committed_url == pending.expected_url
+           : *pending.committed_navigation_id != pending.prior_navigation_id);
+  if (matches) {
+    action.witness = TapeWitness{
+        "document", std::nullopt,
+        std::move(pending.committed_document_current)};
+  }
+  action.pending_navigation.reset();
+  return matches;
+}
+
+void LaneRegistry::CancelTapeNavigation(const LaneCommand& command) {
+  const auto binding = work_action_receipt_sinks_.find(command.lane);
+  if (binding == work_action_receipt_sinks_.end() ||
+      !binding->second.tape_action ||
+      binding->second.tape_action->receipt_id != command.command_id) {
+    return;
+  }
+  binding->second.tape_action.reset();
 }
 
 bool LaneRegistry::RevokeLane(const std::string& lane) {

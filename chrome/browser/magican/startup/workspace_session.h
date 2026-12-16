@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,6 +25,7 @@
 #include "base/values.h"
 #include "chrome/browser/magican/credential/credential_policy.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_queue.h"
 
 class BrowserWindowInterface;
 
@@ -332,9 +334,18 @@ class WorkspaceWindowSession
   base::Time expiry() const { return session_.expiry(); }
 
   // Blocking. The native owns the target and replaces all caller credentials.
-  std::optional<credential::InboundHttp> Request(std::string_view method,
-                                                 std::string_view path,
-                                                 std::string body) const;
+  std::optional<credential::InboundHttp> Request(
+      std::string_view method,
+      std::string_view path,
+      std::string body,
+      const CustodyLiveness* source = nullptr) const;
+  std::optional<credential::InboundHttp> RequestStartupQueue(
+      std::string_view method,
+      std::string_view path,
+      std::string body,
+      base::RepeatingCallback<bool()> document_current) const;
+  void RetireStartupQueueTransport();
+  WorkspaceQueueAccess StartupQueueAccess() const;
 
   std::unique_ptr<WorkspaceShellSocket> OpenShellSocket(
       std::string_view cursor) const;
@@ -369,6 +380,7 @@ class WorkspaceWindowSession
   const WorkspaceRoster roster_;
   const WorkspaceRow workspace_;
   CustodySession session_;
+  std::atomic<bool> startup_queue_live_{true};
 };
 
 struct PrincipalThemePreference {
@@ -498,6 +510,11 @@ bool RequiresWorkspaceWindowSession(const BrowserWindowInterface& browser);
 void RegisterWorkspaceHostedView(content::WebContents& contents,
                                  BrowserWindowInterface& browser);
 void UnregisterWorkspaceHostedView(content::WebContents& contents);
+// Observe the current registration only. Detach and replacement notify
+// synchronously, before a new owner is registered.
+base::CallbackListSubscription ObserveWorkspaceHostedViewRetirement(
+    content::WebContents& contents,
+    base::RepeatingClosure on_retired);
 BrowserWindowInterface* WorkspaceHostedViewOwner(
     content::RenderFrameHost& frame);
 

@@ -182,7 +182,11 @@ source_set("automation") {
     sources += [ "peer_verifier_linux.cc" ]
   }
   if (is_mac) {
-    sources += [ "peer_verifier_mac.cc" ]
+    sources += [
+      "app_tape_playback.cc",
+      "app_tape_playback.h",
+      "peer_verifier_mac.cc",
+    ]
     frameworks = [
       "CoreFoundation.framework",
       "Security.framework",
@@ -222,6 +226,7 @@ source_set("automation") {
     "//chrome/browser/magican/sync:endpoint",
     "//chrome/browser/magican/wheel",
     "//chrome/browser/magican/wheel:controller",
+    "//chrome/browser/magican/common:first_drop_note_source",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/ui:browser_init_state",
@@ -260,6 +265,14 @@ source_set("automation") {
     "//ui/views",
     "//url",
   ]
+  if (is_mac) {
+    deps += [
+      "//chrome/browser/magican/startup",
+      "//chrome/browser/renderer_host",
+      "//chrome/browser/ui/dialogs:browser_dialogs",
+      "//net",
+    ]
+  }
   if (is_mac || is_linux) {
     deps += [ "//chrome/browser/magican/common:private_run_dir" ]
   }
@@ -314,10 +327,12 @@ source_set("wheel_native_browser_tests") {
     "//base/test:test_support",
     "//chrome/browser/magican/wheel:controller",
     "//chrome/browser/tab_list",
+    "//chrome/common:mojo_bindings",
     "//chrome/test:test_support",
     "//components/tabs:public",
     "//content/public/browser",
     "//content/test:test_support",
+    "//mojo/public/cpp/bindings",
     "//net:test_support",
     "//third_party/blink/public/common:headers",
     "//url",

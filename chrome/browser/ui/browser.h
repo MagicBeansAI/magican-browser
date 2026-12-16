@@ -165,6 +165,11 @@ class Browser : public TabStripModelObserver,
   bool CreatedBySessionRestore() const override;
   ui::BaseWindow* GetWindow() override;
   const ui::BaseWindow* GetWindow() const override;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+  void RequestVisiblePageCoverageCheck(
+      content::WebContents& contents,
+      base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) override;
+#endif
   DesktopBrowserWindowCapabilities* capabilities() override;
   const DesktopBrowserWindowCapabilities* capabilities() const override;
 

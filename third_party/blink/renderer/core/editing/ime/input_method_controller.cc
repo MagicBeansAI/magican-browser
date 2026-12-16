@@ -625,6 +625,10 @@ bool InputMethodController::CommitText(
     const String& text,
     const Vector<ImeTextSpan>& ime_text_spans,
     int relative_caret_position) {
+  last_unambiguous_commit_recipient_ = nullptr;
+  // CommitText success includes no-ops and cancelled/retargeted TextEvents.
+  // Until the editor attests an applied recipient, publish none.
+  commit_recipient_ambiguous_ = true;
   bool result;
   if (HasComposition()) {
     result = ReplaceCompositionAndMoveCaret(text, relative_caret_position,
@@ -860,11 +864,19 @@ bool InputMethodController::ReplaceCompositionAndMoveCaret(
 }
 
 bool InputMethodController::InsertText(const String& text) {
-  if (DispatchBeforeInputInsertText(GetDocument().FocusedElement(), text) !=
+  Element* const before = GetDocument().FocusedElement();
+  Element* const root_before =
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement();
+  if (DispatchBeforeInputInsertText(before, text) !=
       DispatchEventResult::kNotCanceled)
     return false;
   if (!IsAvailable())
     return false;
+  if (GetDocument().FocusedElement() != before ||
+      Selection().ComputeVisibleSelectionInDomTree().RootEditableElement() !=
+          root_before) {
+    commit_recipient_ambiguous_ = true;
+  }
   GetEditor().InsertText(text, nullptr);
   return true;
 }
@@ -2004,6 +2016,7 @@ void InputMethodController::Trace(Visitor* visitor) const {
   visitor->Trace(frame_);
   visitor->Trace(composition_range_);
   visitor->Trace(active_edit_context_);
+  visitor->Trace(last_unambiguous_commit_recipient_);
   ExecutionContextLifecycleObserver::Trace(visitor);
 }
 

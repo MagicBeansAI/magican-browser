@@ -69,6 +69,10 @@ class SyntheticTouchDriver final : public SyntheticPointerDriver {
 
   base::WeakPtr<SyntheticPointerDriver> AsWeakPtr() override;
 
+  void set_tape_witness(const base::UnguessableToken& token) {
+    tape_witness_ = token;
+  }
+
  private:
   using PointerIdIndexMap = std::map<int, int>;
 
@@ -76,6 +80,7 @@ class SyntheticTouchDriver final : public SyntheticPointerDriver {
   int GetIndexFromMap(int value) const;
 
   blink::SyntheticWebTouchEvent touch_event_;
+  base::UnguessableToken tape_witness_;
   PointerIdIndexMap pointer_id_map_;
   base::WeakPtrFactory<SyntheticTouchDriver> weak_ptr_factory_{this};
 };

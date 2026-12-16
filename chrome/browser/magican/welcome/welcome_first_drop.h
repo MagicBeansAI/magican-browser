@@ -10,8 +10,12 @@
 #include <string_view>
 #include <vector>
 
+#include "base/types/expected.h"
 #include "base/values.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/gurl.h"
+
+class Profile;
 
 // The packaged Welcome `firstDrop` port. The renderer names an assistant
 // scope, a request and opaque tab offers. The browser binds the offers to the
@@ -54,6 +58,13 @@ bool IsFinishOperation(std::string_view operation);
 bool IsValidRequest(std::string_view operation, const base::DictValue& args);
 bool IsOfferId(std::string_view id);
 
+base::expected<base::DictValue, std::string> BuildNoteQuizInput(
+    Profile& profile,
+    const base::DictValue& args,
+    content::WeakDocumentPtr document,
+    std::string text);
+bool CheckNoteQuizSource(Profile& profile, const base::DictValue& params);
+
 // The tab offers named by a valid submit request, in the order chosen. Empty
 // when the request shares no page.
 std::vector<std::string> RequestedOfferIds(const base::DictValue& submit);
@@ -66,6 +77,8 @@ std::string SubmitPath(const base::DictValue& args);
 std::string ConnectedAppsPath(const base::DictValue& args);
 // `pages` holds the `{url, title}` entries bound by the browser.
 base::DictValue SubmitBody(const base::DictValue& args, base::ListValue pages);
+base::DictValue NoteQuizSubmitBody(const base::DictValue& args,
+                                   base::DictValue note_quiz);
 // `POST …/{setup_id}/finish` for complete. Reconcile is a `GET` on the same
 // path with `scope_id`, `request_id` and, when given, `task_id`. The complete
 // body is the validated request itself: `scope`, `request_id`, `task_id?`.

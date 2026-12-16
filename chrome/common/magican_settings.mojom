@@ -10,7 +10,9 @@ interface MagicanSettings {
   // A wake inventory or workspace-identity-only surface cannot authorize
   // general Settings commands. A panel search admits conversation selection
   // only. A normal packaged Search tab uses its window's workspace admission.
+  // A hosted product document can read using its native Workspace owner.
   Probe() => (bool settings_admitted, bool wake_inventory_admitted,
-              bool workspace_identity_only, bool panel_search);
+              bool workspace_identity_only, bool panel_search,
+              bool hosted_workspace_product);
   Invoke(string command, string arguments_json) => (string reply_json);
 };

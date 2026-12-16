@@ -225,7 +225,9 @@ selection or a focused field. Generate rechecks the pinned document and uses
 the selected engine's catalog to decide whether to capture a screenshot
 through Gap 7. The browser submits the writing request with the current
 engine session and returns its result to the same presentation. Closing the
-menu or disconnecting the helper invalidates the presentation.
+menu or disconnecting the helper invalidates the presentation. Insert and
+Replace pass the same presentation ID back to the helper. A different or
+missing ID on a tagged panel stops the insert before the focus check.
 
 At the signed checkpoint, rewrite a selection in a child frame, shorten text
 in a field, and summarize a page with nothing selected. Confirm that

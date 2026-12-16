@@ -144,6 +144,12 @@ BrowserWindowInterface* HostedConversationWindow(
     content::RenderFrameHost& source);
 BrowserWindowInterface* HostedComposerWindow(content::RenderFrameHost& source);
 bool IsProfileComposerPanel(content::RenderFrameHost& source);
+#if BUILDFLAG(IS_MAC)
+// Capture the native Workspace at summon. A change requires a new document.
+bool CapturePanelWorkspaceOwner(content::WebContents& contents);
+BrowserWindowInterface* PanelWorkspaceOwner(content::RenderFrameHost& source);
+bool PanelRequiresWorkspace(content::RenderFrameHost& source);
+#endif
 void SelectHostedConversation(content::RenderFrameHost& source,
                               const std::string& kind,
                               const std::string& id,

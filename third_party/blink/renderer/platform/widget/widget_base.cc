@@ -1740,7 +1740,8 @@ void WidgetBase::ImeCommitText(const String& text,
                                const Vector<ui::ImeTextSpan>& ime_text_spans,
                                const gfx::Range& replacement_range,
                                int relative_cursor_pos,
-                               DOMNodeIdType target_dom_node_id) {
+                               DOMNodeIdType target_dom_node_id,
+                               const base::UnguessableToken& tape_witness) {
   // If the browser is setting a targeted composition, ignore normal IME focus
   // requirements.
   if (target_dom_node_id.is_null() && !ShouldHandleImeEvents()) {
@@ -1759,7 +1760,8 @@ void WidgetBase::ImeCommitText(const String& text,
   ImeEventGuard guard(weak_ptr_factory_.GetWeakPtr());
   input_handler_.set_handling_input_event(true);
   frame_widget->CommitText(text, ime_text_spans, replacement_range,
-                           relative_cursor_pos, target_dom_node_id);
+                           relative_cursor_pos, target_dom_node_id,
+                           tape_witness);
   if (!guard.IsValid()) {
     return;
   }

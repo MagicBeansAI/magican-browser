@@ -471,6 +471,7 @@ class CONTENT_EXPORT NavigationRequest
   const GURL& GetPreviousPrimaryMainFrameURL() override;
   net::IPEndPoint GetSocketAddress() override;
   net::ProxyChain GetProxyChain() override;
+  bool HasAnonymousDirectNetworkResponse() const override;
   const net::HttpRequestHeaders& GetRequestHeaders() override;
   void RemoveRequestHeader(std::string_view header_name) override;
   void SetRequestHeader(std::string_view header_name,
@@ -723,6 +724,10 @@ class CONTENT_EXPORT NavigationRequest
   // TODO(crbug.com/40549185): Replace devtools navigation token with the
   // generic navigation token that can be passed from renderer to the browser.
   const base::UnguessableToken& devtools_navigation_token() const {
+    return devtools_navigation_token_;
+  }
+
+  base::UnguessableToken GetDevToolsNavigationToken() const override {
     return devtools_navigation_token_;
   }
 

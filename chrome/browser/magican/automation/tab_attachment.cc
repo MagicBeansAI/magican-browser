@@ -80,6 +80,36 @@ void TabAttachment::Send(std::string message) {
   }
 }
 
+void TabAttachment::SendWithPointerReleaseWitness(
+    std::string message,
+    int wire_id,
+    base::UnguessableToken token) {
+  pointer_release_witness_.emplace(wire_id, token);
+  Send(std::move(message));
+}
+
+base::UnguessableToken TabAttachment::TakePointerReleaseWitnessToken(
+    int call_id) {
+  if (!pointer_release_witness_ || pointer_release_witness_->first != call_id) {
+    return {};
+  }
+  return std::exchange(pointer_release_witness_, std::nullopt)->second;
+}
+
+void TabAttachment::SendWithTapeInputWitness(std::string message,
+                                             int wire_id,
+                                             base::UnguessableToken token) {
+  tape_input_witness_.emplace(wire_id, token);
+  Send(std::move(message));
+}
+
+base::UnguessableToken TabAttachment::TakeTapeInputWitnessToken(int call_id) {
+  if (!tape_input_witness_ || tape_input_witness_->first != call_id) {
+    return {};
+  }
+  return std::exchange(tape_input_witness_, std::nullopt)->second;
+}
+
 void TabAttachment::DispatchProtocolMessage(
     content::DevToolsAgentHost* agent_host,
     base::span<const uint8_t> message) {

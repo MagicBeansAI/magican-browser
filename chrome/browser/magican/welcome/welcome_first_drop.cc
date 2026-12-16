@@ -264,6 +264,15 @@ base::DictValue SubmitBody(const base::DictValue& args, base::ListValue pages) {
   return body;
 }
 
+base::DictValue NoteQuizSubmitBody(const base::DictValue& args,
+                                   base::DictValue note_quiz) {
+  return base::DictValue()
+      .Set("scope", args.FindDict("scope")->Clone())
+      .Set("request_id", *args.FindString("request_id"))
+      .Set("text", *args.FindString("text"))
+      .Set("note_quiz", std::move(note_quiz));
+}
+
 std::optional<base::DictValue> AdmitReceipt(const base::Value* value,
                                             const base::DictValue& scope,
                                             const std::string* request_id,

@@ -12,7 +12,7 @@ import shutil
 
 # Byte-for-byte handoff from Magician's magician-bin/src/everyday_magic.
 MADE_FRAME_TEMPLATE_SHA256 = (
-    "d818a74955e013949544860e7191259dc742f6bc25d77c1278238b5b5fe43384")
+    "08621aa833d27e79eb406422d5c73d774491645bd87818b5bf3ebdbe10430afe")
 VIDEO_FRAME_TEMPLATE_SHA256 = (
     "6f34b7261be2fff35ccdc6ab0bcc1a80bcaf4ac5253ed52f54b06106f844999b")
 

@@ -378,7 +378,8 @@ class CORE_EXPORT EventHandler final : public GarbageCollected<EventHandler> {
       const WebMouseEvent&,
       const Vector<WebMouseEvent>& coalesced_events,
       const Vector<WebMouseEvent>& predicted_events,
-      bool skip_click_dispatch = false);
+      bool skip_click_dispatch = false,
+      bool witness_hit_test = false);
 
   WebInputEventResult PassMousePressEventToSubframe(
       MouseEventWithHitTestResults&,
@@ -412,7 +413,8 @@ class CORE_EXPORT EventHandler final : public GarbageCollected<EventHandler> {
 
   MouseEventWithHitTestResults GetMouseEventTarget(
       const HitTestRequest& request,
-      const WebMouseEvent& mev);
+      const WebMouseEvent& event,
+      bool* used_hit_test = nullptr);
 
   // Returned rect is in local root frame coordinates.
   gfx::Rect GetFocusedElementRectForNonLocatedContextMenu(

@@ -29,10 +29,15 @@ interface EmPageHost {
 // Browser -> renderer, main frame only. Created on every desktop platform so
 // the renderer builds; the browser arms it only on macOS and Linux.
 interface EmPageAgent {
-  Arm(pending_associated_remote<EmPageHost> host);
+  Arm(pending_associated_remote<EmPageHost> host, bool reading_enabled);
   Disarm();
   // True when the current selection sits in an editable, password, or
   // other control, or when that cannot be ruled out. The browser wipes
   // the selection text in that case and does not send it.
   SelectionIsPrivate() => (bool is_private, array<gfx.mojom.Rect> line_rects);
+
+  // Browser-only one-shot request after public-document and ambient admission.
+  // Empty means no trustworthy captured text.
+  ReadVisibleExcerpt() => (string excerpt);
+  CancelVisibleExcerpt();
 };

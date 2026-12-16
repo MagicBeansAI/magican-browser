@@ -155,6 +155,12 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
   // Get a unique ID for this navigation.
   virtual int64_t GetNavigationId() const = 0;
 
+  // The DevTools loader token returned for this navigation (empty when the
+  // handle does not carry one).
+  virtual base::UnguessableToken GetDevToolsNavigationToken() const {
+    return {};
+  }
+
   // Get the page UKM ID that will be in use once this navigation fully commits
   // (typically the eventual value of
   // GetRenderFrameHost()->GetPageUkmSourceId()).
@@ -555,6 +561,10 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
   // the proxy, so a caller that needs the origin itself has to require
   // IsValid() and is_direct() as well.
   virtual net::ProxyChain GetProxyChain();
+
+  // Transport evidence set by the Network Service for a live anonymous
+  // main-resource response. This does not classify the document as public.
+  virtual bool HasAnonymousDirectNetworkResponse() const { return false; }
 
   // Returns the headers used for this request.
   virtual const net::HttpRequestHeaders& GetRequestHeaders() = 0;

@@ -290,6 +290,7 @@ class InputHandler : public DevToolsDomainHandler, public Input::Backend {
   void OnWidgetForDispatchMouseEvent(
       std::unique_ptr<DispatchMouseEventCallback> callback,
       std::unique_ptr<blink::WebMouseEvent> mouse_event,
+      base::UnguessableToken tape_witness,
       base::WeakPtr<RenderWidgetHostViewBase> target,
       std::optional<gfx::PointF> point);
 
@@ -306,6 +307,7 @@ class InputHandler : public DevToolsDomainHandler, public Input::Backend {
   void OnWidgetForDispatchWebTouchEvent(
       std::unique_ptr<DispatchTouchEventCallback> callback,
       std::vector<blink::WebTouchEvent> events,
+      base::UnguessableToken tape_witness,
       base::WeakPtr<RenderWidgetHostViewBase> target,
       std::optional<gfx::PointF> point);
 
@@ -338,6 +340,7 @@ class InputHandler : public DevToolsDomainHandler, public Input::Backend {
       SyntheticGesture::Result result);
 
   void HandleMouseEvent(std::unique_ptr<blink::WebMouseEvent> event,
+                        base::UnguessableToken tape_witness,
                         std::unique_ptr<DispatchMouseEventCallback> callback);
 
   void ClearInputState();

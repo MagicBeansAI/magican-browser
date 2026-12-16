@@ -433,6 +433,10 @@ void AutomationHost::HandleTabManagementRequest(AutomationSession* session,
   std::move(reply).Run(base::unexpected("tab management unavailable"));
 }
 
+bool AutomationHost::CheckFirstDropNoteSource(const base::DictValue&) {
+  return false;
+}
+
 void AutomationHost::OnControlSessionClosed(AutomationSession* session) {}
 void AutomationHost::OnSelectionSaveReceipt(const std::string& capture_id) {}
 
@@ -969,6 +973,7 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kReadWheelDriver:
       case BrowserLevelAction::kBindTab:
       case BrowserLevelAction::kCheckTapeBranch:
+      case BrowserLevelAction::kCheckFirstDropNote:
       case BrowserLevelAction::kBindTapeBranch:
       case BrowserLevelAction::kObserveLane:
       case BrowserLevelAction::kPreparePagePayment:
@@ -977,6 +982,9 @@ void AutomationSession::HandleBrowserLevel(int id,
       case BrowserLevelAction::kCaptureTapeFrame:
       case BrowserLevelAction::kCaptureContextualAssistTab:
       case BrowserLevelAction::kReadOriginalLessonExecution:
+      case BrowserLevelAction::kPrepareAppTapePlayback:
+      case BrowserLevelAction::kCommitAppTapePlayback:
+      case BrowserLevelAction::kPermitAppTapePlaybackRequest:
       case BrowserLevelAction::kRunOriginalLessonStep:
       case BrowserLevelAction::kListTabs:
       case BrowserLevelAction::kFindDuplicateTabs:
@@ -1082,6 +1090,21 @@ void AutomationSession::HandleBrowserLevel(int id,
     case BrowserLevelAction::kCheckTapeBranch:
       CheckOrBindTapeBranch(id, params, /*bind=*/false);
       return;
+    case BrowserLevelAction::kCheckFirstDropNote:
+      if (!control_only_ || client_ != kClientMagician || !peer_.verified ||
+          edge_control_ || observe_only_ || peer_.supervisor_channel ||
+          peer_.internal_role != InternalRole::kNone) {
+        SendError(id, kErrorMethodNotAllowed,
+                  "method not allowed: Magican.checkFirstDropNote");
+        return;
+      }
+      if (!host_->CheckFirstDropNoteSource(params)) {
+        SendError(id, kErrorInvalidParams,
+                  "First Drop note source is not current");
+        return;
+      }
+      SendResult(id, base::DictValue().Set("admitted", true));
+      return;
     case BrowserLevelAction::kBindTapeBranch:
       CheckOrBindTapeBranch(id, params, /*bind=*/true);
       return;
@@ -1124,6 +1147,30 @@ void AutomationSession::HandleBrowserLevel(int id,
       return;
     case BrowserLevelAction::kReadOriginalLessonExecution:
       ReadOriginalLessonExecution(id, params);
+      return;
+    case BrowserLevelAction::kPrepareAppTapePlayback:
+    case BrowserLevelAction::kCommitAppTapePlayback:
+    case BrowserLevelAction::kPermitAppTapePlaybackRequest:
+      if (!IsVerifiedMainControl()) {
+        SendError(id, kErrorMethodNotAllowed,
+                  "App playback requires verified Main");
+        return;
+      }
+      host_->HandleAppTapePlayback(
+          this, action, params,
+          base::BindOnce(
+              [](base::WeakPtr<AutomationSession> session, int id,
+                 base::expected<base::DictValue, std::string> result) {
+                if (!session) {
+                  return;
+                }
+                if (result) {
+                  session->SendResult(id, std::move(*result));
+                } else {
+                  session->SendError(id, kErrorInvalidParams, result.error());
+                }
+              },
+              weak_factory_.GetWeakPtr(), id));
       return;
     case BrowserLevelAction::kRunOriginalLessonStep:
       RunOriginalLessonStep(id, params);
@@ -1170,6 +1217,13 @@ void AutomationSession::HandleBrowserLevel(int id,
                 base::StrCat({"method not allowed: ", method}));
       return;
   }
+}
+
+void AutomationHost::HandleAppTapePlayback(AutomationSession*,
+                                           BrowserLevelAction,
+                                           const base::DictValue&,
+                                           ControlReply reply) {
+  std::move(reply).Run(base::unexpected("App playback is unavailable"));
 }
 
 bool AutomationHost::KeepWheelHeldTab(TabKey tab) const {
@@ -1472,9 +1526,35 @@ void AutomationSession::HandleSessionMessage(int id,
     message.Set("sessionId", session_id);
   }
   std::optional<std::string> json = ToJson(message);
-  if (json) {
-    attachment->channel->Send(std::move(*json));
+  if (!json) {
+    return;
   }
+  if (session_id == attachment->main_session_id) {
+    const auto observed =
+        attachment->observed_commands.find({session_id, wire_id});
+    if (observed != attachment->observed_commands.end()) {
+      if (method == "Input.dispatchMouseEvent" &&
+          observed->second.work_action == "pointer_release") {
+        const auto token = host_->PrepareTapePointerRelease(observed->second);
+        if (!token.is_empty()) {
+          attachment->channel->SendWithPointerReleaseWitness(std::move(*json),
+                                                             wire_id, token);
+          return;
+        }
+      } else if (method == "Input.insertText" ||
+                 method == "Input.dispatchKeyEvent" ||
+                 method == "Input.dispatchTouchEvent" ||
+                 method == "Input.dispatchMouseEvent") {
+        const auto token = host_->PrepareTapeInputWitness(observed->second);
+        if (!token.is_empty()) {
+          attachment->channel->SendWithTapeInputWitness(std::move(*json),
+                                                        wire_id, token);
+          return;
+        }
+      }
+    }
+  }
+  attachment->channel->Send(std::move(*json));
 }
 
 bool AutomationSession::ClosedTabLaneAllowed(int id,
@@ -2899,6 +2979,9 @@ void AutomationSession::ScrollNative(int id, const base::DictValue& params) {
     return;
   }
   auto tape_action = BeginNativeTapeAction(prepared.tab, "scroll");
+  if (tape_action) {
+    host_->NoteTapeNativeScroll(*tape_action);
+  }
   const uint64_t generation = ++native_scroll_generation_;
   native_scroll_timeout_.Start(
       FROM_HERE, base::Seconds(2),
@@ -3700,10 +3783,19 @@ void AutomationSession::CheckOrBindTapeBranch(int id,
   SendResult(id, base::DictValue().Set("targetId", target->target_id));
 }
 
-bool AutomationSession::CanRunOriginalLessonStep() const {
+bool AutomationSession::IsVerifiedMainControl() const {
   return control_registered_ && client_ == kClientMagician && peer_.verified &&
          !edge_control_ && !observe_only_ && !observed_lane_ && !client_gone_ &&
          !closing_ && !destroying_ && !transport_refused_;
+}
+
+bool AutomationSession::CanRunOriginalLessonStep() const {
+  return IsVerifiedMainControl();
+}
+
+bool AutomationSession::RequestAppTapePermit(base::DictValue params) {
+  return IsVerifiedMainControl() &&
+         SendEvent("Magican.appTapePlaybackPermitRequested", std::move(params));
 }
 
 std::string AutomationSession::MintOriginalLessonGrant(
@@ -4256,6 +4348,14 @@ void AutomationSession::ReportCommand(Attachment& attachment,
   if (!command.work_receipt_epoch.empty() && !command.child_session) {
     registry.BeginTapeWorkAction(command, attachment.target.target_id);
   }
+  if (!command.work_receipt_epoch.empty() && !command.child_session) {
+    if (work_action == "navigate") {
+      const auto* url = params.FindString("url");
+      host_->PrepareTapeNavigation(command, url ? GURL(*url) : GURL());
+    } else if (work_action == "capture") {
+      host_->PrepareTapeDocumentWitness(command);
+    }
+  }
   command.trace_epoch = observers.CurrentTraceEpoch(*lane_);
   command.method = method;
   if (observe) {
@@ -4305,12 +4405,28 @@ void AutomationSession::ReportCompletion(Attachment& attachment,
       trace_error = "exception";
     }
   }
-  if (!command.work_receipt_epoch.empty() && !error) {
+  if (!command.work_receipt_epoch.empty()) {
     const base::DictValue* result = reply.FindDict("result");
     const std::string* navigation_error =
         result ? result->FindString("errorText") : nullptr;
-    if (result && (!navigation_error || navigation_error->empty())) {
+    if (!error && result &&
+        (!navigation_error || navigation_error->empty())) {
+      if (command.work_action == "capture") {
+        host_->ConfirmTapeDocumentWitness(command);
+      } else if (command.work_action == "navigate" &&
+                 command.method == "Page.navigate") {
+        std::optional<base::UnguessableToken> loader_id;
+        if (const auto* loader = result->FindString("loaderId")) {
+          loader_id = base::UnguessableToken::DeserializeFromString(*loader);
+        }
+        host_->ConfirmTapeNavigation(command, loader_id, true);
+      } else if (command.work_action == "navigate") {
+        // Reload/history replies do not identify the committed loader.
+        host_->CancelTapeNavigation(command);
+      }
       host_->registry().SendWorkActionReceipt(command);
+    } else {
+      host_->CancelTapeNavigation(command);
     }
   }
 

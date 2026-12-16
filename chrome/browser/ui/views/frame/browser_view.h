@@ -213,6 +213,11 @@ class BrowserView : public BrowserWindow,
   static void SetDisableRevealerDelayForTesting(bool disable);
 
   bool IsLoadingAnimationRunning() const;
+#if BUILDFLAG(IS_MAC)
+  void RequestVisiblePageCoverageCheck(
+      content::WebContents& contents,
+      base::OnceCallback<void(base::RepeatingCallback<bool()>)> reply) override;
+#endif
 
   // Returns a BrowserWindowInterface instance of this view.
   BrowserWindowInterface* browser() { return browser_; }
@@ -928,6 +933,11 @@ class BrowserView : public BrowserWindow,
  private:
   // Do not friend BrowserViewLayout. Use the BrowserViewLayoutDelegate
   // interface to keep these two classes decoupled and testable.
+#if BUILDFLAG(IS_MAC)
+  bool HasClearVisiblePageArea(content::WebContents& contents);
+  bool HasClearNativePageArea(const gfx::Rect& page_bounds) const;
+#endif
+
   friend class BrowserViewLayoutDelegateImpl;
   friend class BrowserViewLayoutDelegateImplOld;
   friend class BrowserViewLayoutDelegateImplBrowsertest;
@@ -1387,6 +1397,7 @@ class BrowserView : public BrowserWindow,
   raw_ptr<magican::MagicanNotifiersView> notifiers_ = nullptr;
   std::vector<base::CallbackListSubscription>
       notifiers_capture_subscriptions_;
+  base::CallbackListSubscription notifiers_ear_unread_subscription_;
   base::WeakPtr<magican::em::EmTabHelper> watched_background_ear_;
   // Origins disclosed for per-tab audio capture in this window session, and
   // the origin currently awaiting first-use strip confirmation.
@@ -1430,6 +1441,8 @@ class BrowserView : public BrowserWindow,
   // names Lite, Work, or Power.
   enum class LeftLoomRailPolicy { kPending, kLite, kWork, kPower };
   LeftLoomRailPolicy left_loom_rail_policy_ = LeftLoomRailPolicy::kPending;
+  // A manual expansion lasts for this visit to Lite, including rail reloads.
+  bool lite_loom_expanded_ = false;
   // This view owns the horizontal strip layer only when it created it.
   bool magican_tab_strip_arrival_layer_ = false;
 #if BUILDFLAG(IS_MAC)

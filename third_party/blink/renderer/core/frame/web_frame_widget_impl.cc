@@ -4177,6 +4177,16 @@ void WebFrameWidgetImpl::NotifySwapAndPresentationTimeForTesting(
   NotifySwapAndPresentationTime(std::move(callbacks));
 }
 
+void WebFrameWidgetImpl::RequestVisibleExcerptPresentation(
+    base::OnceCallback<void(const viz::FrameTimingDetails&)> callback) {
+  if (auto* host = LayerTreeHost()) {
+    NotifyPresentationTime(std::move(callback));
+    host->SetNeedsCommitWithForcedRedraw();
+    return;
+  }
+  std::move(callback).Run(viz::FrameTimingDetails());
+}
+
 void WebFrameWidgetImpl::NotifyPresentationTime(
     base::OnceCallback<void(const viz::FrameTimingDetails&)>
         presentation_callback) {
@@ -4458,7 +4468,8 @@ void WebFrameWidgetImpl::CommitText(
     const Vector<ui::ImeTextSpan>& ime_text_spans,
     const gfx::Range& replacement_range,
     int relative_cursor_pos,
-    DOMNodeIdType target_dom_node_id) {
+    DOMNodeIdType target_dom_node_id,
+    const base::UnguessableToken& tape_witness) {
   TargetImeNodeFocusChangeScope focus_scope(target_dom_node_id);
 
   std::optional<RevealSelectionScope> reveal_selection_scope;
@@ -4474,13 +4485,29 @@ void WebFrameWidgetImpl::CommitText(
     return;
   }
 
-  controller->CommitText(
+  LocalFrame* target_frame = tape_witness.is_empty()
+                                 ? nullptr
+                                 : FocusedLocalFrameInWidget();
+  const bool committed = controller->CommitText(
       text, base::ToVector(ime_text_spans),
       replacement_range.IsValid()
           ? WebRange(base::checked_cast<int>(replacement_range.start()),
                      base::checked_cast<int>(replacement_range.length()))
           : WebRange(),
       relative_cursor_pos);
+
+  WebElement committed_recipient = committed
+                                       ? controller->LastUnambiguousCommitRecipient()
+                                       : WebElement();
+  Element* target_element = committed_recipient.Unwrap<Element>();
+  if (target_element && target_frame &&
+      target_frame->IsOutermostMainFrame()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*target_frame)) {
+      web_frame->NotifyInputWitness(
+          tape_witness, *target_element,
+          WebLocalFrame::TapeInputWitnessType::kInsertText);
+    }
+  }
 }
 
 void WebFrameWidgetImpl::PasteIntoNode(const String& text,

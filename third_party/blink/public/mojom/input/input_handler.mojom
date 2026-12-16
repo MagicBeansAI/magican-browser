@@ -11,6 +11,7 @@ import "cc/mojom/touch_action.mojom";
 import "mojo/public/mojom/base/big_buffer.mojom";
 import "mojo/public/mojom/base/string16.mojom";
 import "mojo/public/mojom/base/time.mojom";
+import "mojo/public/mojom/base/unguessable_token.mojom";
 import "third_party/blink/public/mojom/dom/dom_node_id.mojom";
 import "third_party/blink/public/mojom/input/gesture_event.mojom";
 import "third_party/blink/public/mojom/input/handwriting_gesture_result.mojom";
@@ -90,6 +91,7 @@ struct WheelData {
 struct MouseData {
   int32 click_count;
   WheelData? wheel_data;
+  mojo_base.mojom.UnguessableToken? pointer_release_witness;
 };
 
 struct ScrollData {
@@ -192,6 +194,7 @@ struct Event {
   PointerData? pointer_data;
   GestureData? gesture_data;
   TouchData? touch_data;
+  mojo_base.mojom.UnguessableToken? tape_witness;
 };
 
 // Represents the current state of overscroll.
@@ -532,7 +535,8 @@ interface WidgetInputHandler {
                 array<ui.mojom.ImeTextSpan> ime_text_spans,
                 gfx.mojom.Range range,
                 int32 relative_cursor_position,
-                blink.mojom.DOMNodeId target_dom_node_id) => ();
+                blink.mojom.DOMNodeId target_dom_node_id,
+                mojo_base.mojom.UnguessableToken? tape_witness) => ();
 
   // This message inserts the ongoing composition.
   ImeFinishComposingText(bool keep_selection);

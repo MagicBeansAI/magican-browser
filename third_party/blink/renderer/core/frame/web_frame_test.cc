@@ -542,6 +542,44 @@ class WebFrameTest : public PageTestBase {
   base::test::ScopedFeatureList feature_list_;
 };
 
+TEST_F(WebFrameTest, PointerReleaseObserverSkipsDirtyStyleWithoutFlushing) {
+  int observations = 0;
+  frame_test_helpers::WebViewHelper web_view_helper;
+  web_view_helper.Initialize();
+  web_view_helper.Resize(gfx::Size(640, 480));
+  auto* web_frame = web_view_helper.LocalMainFrame();
+  InitializeWithHTML(*web_frame->GetFrame(),
+                     "<div id='outer'><div id='target'>Target</div></div>");
+  auto* document = web_frame->GetFrame()->GetDocument();
+  auto* target = document->getElementById(AtomicString("target"));
+  auto* outer = document->getElementById(AtomicString("outer"));
+  ASSERT_TRUE(target);
+  ASSERT_TRUE(outer);
+  web_frame->SetPointerReleaseObserver(
+      base::BindLambdaForTesting([&](const base::UnguessableToken&,
+                                     const WebElement&) { ++observations; }));
+
+  const auto token = base::UnguessableToken::Create();
+  ASSERT_FALSE(document->NeedsLayoutTreeUpdate());
+  web_frame->NotifyPointerRelease(token, *target);
+  ASSERT_EQ(1, observations);
+
+  outer->setAttribute(html_names::kStyleAttr, AtomicString("width: 200px"));
+  ASSERT_TRUE(document->NeedsLayoutTreeUpdate());
+  web_frame->NotifyPointerRelease(token, *target);
+  EXPECT_EQ(1, observations);
+  EXPECT_TRUE(document->NeedsLayoutTreeUpdate());
+
+  document->View()->UpdateAllLifecyclePhasesForTest();
+  web_frame->NotifyPointerRelease(token, *target);
+  ASSERT_EQ(2, observations);
+
+  outer->setAttribute(html_names::kContenteditableAttr, AtomicString("true"));
+  document->View()->UpdateAllLifecyclePhasesForTest();
+  web_frame->NotifyPointerRelease(token, *target);
+  EXPECT_EQ(2, observations);
+}
+
 TEST_F(WebFrameTest, ContentText) {
   RegisterMockedHttpURLLoad("iframes_test.html");
   RegisterMockedHttpURLLoad("visible_iframe.html");

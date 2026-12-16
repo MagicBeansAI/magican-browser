@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <optional>
+#include <utility>
 
 #include "base/gtest_prod_util.h"
 #include "base/sequence_checker.h"
@@ -198,6 +199,11 @@ class MODULES_EXPORT AudioContext final
   void SetAudioSinkId(const String&) override {}
   void SuspendForFrameClosed() override {}
   void RequestMediaRemoting() override {}
+  void ReadPublicVideoCaptions(
+      base::TimeDelta ended_at,
+      ReadPublicVideoCaptionsCallback callback) override {
+    std::move(callback).Run(g_empty_string);
+  }
   void RequestVisibility(
       RequestVisibilityCallback request_visibility_cb) override {}
   void RecordAutoPictureInPictureInfo(

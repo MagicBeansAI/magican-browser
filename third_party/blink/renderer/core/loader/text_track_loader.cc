@@ -102,6 +102,18 @@ void TextTrackLoader::NotifyFinished(Resource* resource) {
       state_ = kFinished;
   }
 
+  const auto& response = resource->GetResponse();
+  const KURL& url = response.CurrentRequestUrl();
+  anonymous_public_track_ =
+      state_ == kFinished && response.IsAnonymousPublicCaptionResponse() &&
+      !response.WasFetchedViaServiceWorker() && url.ProtocolIs("https") &&
+      url.User().empty() && url.Pass().empty() && !url.HasQuery() &&
+      !url.HasFragmentIdentifier() && GetDocument().GetExecutionContext() &&
+      GetDocument()
+          .GetExecutionContext()
+          ->GetSecurityOrigin()
+          ->IsSameOriginWith(SecurityOrigin::Create(url).get());
+
   if (!cue_load_timer_.IsActive())
     cue_load_timer_.StartOneShot(base::TimeDelta(), FROM_HERE);
 

@@ -52,6 +52,7 @@ class CORE_EXPORT WebInputMethodControllerImpl
                   const std::vector<ui::ImeTextSpan>& ime_text_spans,
                   const WebRange& replacement_range,
                   int relative_caret_position) override;
+  WebElement LastUnambiguousCommitRecipient() const override;
   bool FinishComposingText(
       ConfirmCompositionBehavior selection_behavior) override;
   WebTextInputInfo TextInputInfo() override;

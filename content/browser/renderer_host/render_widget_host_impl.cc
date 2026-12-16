@@ -38,6 +38,7 @@
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/time/default_tick_clock.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "base/trace_event/optional_trace_event.h"
 #include "base/trace_event/trace_event.h"
 #include "build/build_config.h"
@@ -2531,7 +2532,8 @@ void RenderWidgetHostImpl::ImeCommitText(
   // Passing null callback since it is only needed for Devtools
   GetWidgetInputHandler()->ImeCommitText(
       text, ime_text_spans, replacement_range, relative_cursor_pos,
-      /*target_dom_node_id=*/blink::DOMNodeIdType(), base::OnceClosure());
+      /*target_dom_node_id=*/blink::DOMNodeIdType(), std::nullopt,
+      base::OnceClosure());
 #if BUILDFLAG(IS_ANDROID)
   for (auto& observer : ime_input_event_observers_) {
     observer.OnImeTextCommittedEvent(text);
@@ -2574,7 +2576,8 @@ void RenderWidgetHostImpl::CommitExternallySourcedComposition(
     base::OnceClosure on_complete) {
   GetWidgetInputHandler()->ImeCommitText(
       text, std::vector<ui::ImeTextSpan>(), gfx::Range::InvalidRange(), 0,
-      target_dom_node_id.target_element_dom_id, std::move(on_complete));
+      target_dom_node_id.target_element_dom_id, std::nullopt,
+      std::move(on_complete));
 }
 
 void RenderWidgetHostImpl::PasteIntoNode(

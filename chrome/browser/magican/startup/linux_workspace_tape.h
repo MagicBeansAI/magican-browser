@@ -36,6 +36,16 @@ class LinuxWorkspaceTape {
                         std::string_view frame_execution) const;
   static std::string Frame(const credential::InboundHttp& response);
 
+  struct KeepRequest {
+    std::string path;
+    std::string body;
+    bool exact;
+  };
+  std::optional<KeepRequest> PrepareKeep(std::string_view json) const;
+  static std::string KeepReply(const credential::InboundHttp& response,
+                               std::string_view execution,
+                               bool exact);
+
  private:
   using FrameKey = std::pair<std::string, std::string>;
   base::ListValue ProjectObservations(const base::ListValue& observations);
@@ -45,6 +55,8 @@ class LinuxWorkspaceTape {
   // A redaction is sticky for the life of this Tape, including across pages.
   std::map<FrameKey, bool> previews_;
   std::optional<FrameKey> next_before_;
+  bool finished_ = false;
+  bool exact_available_ = false;
 };
 
 }  // namespace magican::startup

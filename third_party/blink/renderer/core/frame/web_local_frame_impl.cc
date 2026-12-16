@@ -170,6 +170,7 @@
 #include "third_party/blink/renderer/core/core_initializer.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/events/add_event_listener_options_resolved.h"
+#include "third_party/blink/renderer/core/dom/flat_tree_traversal.h"
 #include "third_party/blink/renderer/core/dom/icon_url.h"
 #include "third_party/blink/renderer/core/dom/node.h"
 #include "third_party/blink/renderer/core/dom/node_traversal.h"
@@ -258,6 +259,7 @@
 #include "third_party/blink/renderer/core/script/classic_script.h"
 #include "third_party/blink/renderer/core/scroll/scroll_types.h"
 #include "third_party/blink/renderer/core/scroll/scrollbar_theme.h"
+#include "third_party/blink/renderer/core/style/computed_style.h"
 #include "third_party/blink/renderer/core/svg/svg_a_element.h"
 #include "third_party/blink/renderer/core/timing/dom_window_performance.h"
 #include "third_party/blink/renderer/core/timing/window_performance.h"
@@ -1011,6 +1013,70 @@ WebView* WebLocalFrameImpl::View() const {
 
 BrowserInterfaceBrokerProxy& WebLocalFrameImpl::GetBrowserInterfaceBroker() {
   return GetFrame()->GetBrowserInterfaceBroker();
+}
+
+void WebLocalFrameImpl::SetPointerReleaseObserver(
+    PointerReleaseObserver observer) {
+  pointer_release_observer_ = std::move(observer);
+}
+
+void WebLocalFrameImpl::NotifyPointerRelease(
+    const base::UnguessableToken& token,
+    Element& target) {
+  if (!pointer_release_observer_) {
+    return;
+  }
+  const Document& document = target.GetDocument();
+  if (!document.IsActive() || document.InDesignMode() ||
+      document.Lifecycle().GetState() < DocumentLifecycle::kLayoutClean ||
+      document.NeedsLayoutTreeUpdate() || !document.View() ||
+      document.View()->NeedsLayout()) {
+    return;
+  }
+
+  // The release has selected its target. Consult only existing computed
+  // styles, including those of the flat-tree ancestors.
+  int depth = 0;
+  for (const Element* element = &target; element;
+       element = FlatTreeTraversal::ParentElement(*element)) {
+    const ComputedStyle* style = element->GetComputedStyle();
+    if (++depth > 128 || !style ||
+        style->UsedUserModify() != EUserModify::kReadOnly) {
+      return;
+    }
+  }
+  pointer_release_observer_.Run(token, WebElement(&target));
+}
+
+void WebLocalFrameImpl::SetInputWitnessObserver(
+    InputWitnessObserver observer) {
+  input_witness_observer_ = std::move(observer);
+}
+
+void WebLocalFrameImpl::NotifyInputWitness(
+    const base::UnguessableToken& token,
+    Element& target,
+    TapeInputWitnessType type) {
+  if (!input_witness_observer_ || !target.isConnected())
+    return;
+  const Document& document = target.GetDocument();
+  if (&document != GetDocument() || !document.IsActive() ||
+      document.InDesignMode() ||
+      document.Lifecycle().GetState() < DocumentLifecycle::kLayoutClean ||
+      document.NeedsLayoutTreeUpdate() || !document.View() ||
+      document.View()->NeedsLayout()) {
+    return;
+  }
+  int depth = 0;
+  for (const Element* element = &target; element;
+       element = FlatTreeTraversal::ParentElement(*element)) {
+    const ComputedStyle* style = element->GetComputedStyle();
+    if (++depth > 128 || !style ||
+        style->UsedUserModify() != EUserModify::kReadOnly) {
+      return;
+    }
+  }
+  input_witness_observer_.Run(token, WebElement(&target), type);
 }
 
 WebDocument WebLocalFrameImpl::GetDocument() const {

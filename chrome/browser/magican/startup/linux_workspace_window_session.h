@@ -15,6 +15,7 @@
 #include "base/unguessable_token.h"
 #include "chrome/browser/magican/credential/credential_request.h"
 #include "chrome/browser/magican/startup/startup_custody.h"
+#include "chrome/browser/magican/startup/startup_queue.h"
 
 class BrowserWindowInterface;
 
@@ -66,6 +67,9 @@ class LinuxWorkspaceWindowSession {
   // native key is a reply fence and is never returned to the renderer.
   static std::optional<base::UnguessableToken> CurrentKey(
       const BrowserWindowInterface& window);
+  static WorkspaceQueueAccess BindStartupQueueAccess(
+      const BrowserWindowInterface& window,
+      const base::UnguessableToken& expected_key);
   static bool StartRead(
       const BrowserWindowInterface& window,
       std::string path,
@@ -78,12 +82,13 @@ class LinuxWorkspaceWindowSession {
       std::string_view execution,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 
-  // Only fixed Tape page/frame reads emitted by the native Tape broker.
-  // The expected key names the Workspace child that saw the run.
+  // Only fixed Tape page/frame reads and Keep writes emitted by the native
+  // Tape broker. The expected key names the Workspace child that saw the run.
   static bool StartTapeBrokerRequest(
       const BrowserWindowInterface& window,
       base::UnguessableToken expected_key,
       std::string path,
+      std::string body,
       scoped_refptr<CustodyLiveness> source,
       base::OnceCallback<void(std::optional<credential::InboundHttp>)> reply);
 

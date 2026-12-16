@@ -10,6 +10,10 @@
 
 class GURL;
 
+namespace net {
+class HttpResponseHeaders;
+}
+
 namespace magican::em {
 
 // Facts the browser knows before it asks the renderer for any text.
@@ -49,7 +53,19 @@ enum class Exclusion {
 
 // Browser exclusions, in the order the ingress contract lists them.
 // Visibility is not an exclusion: a hidden tab pauses, it does not revoke.
-Exclusion ExcludePage(const PageFacts& facts, const Denylist& denylist);
+Exclusion ExcludePage(const PageFacts& facts,
+                      const Denylist& denylist,
+                      bool allow_correspondence_selection = false);
+
+// Response-level corroboration for the small set of supported public article
+// routes. The caller must also prove an anonymous direct committed navigation.
+bool IsPublicStaticArticleResponse(const GURL& url,
+                                   const net::HttpResponseHeaders& headers);
+
+// An independent browser commit proof is required even for a public track.
+bool IsPublicCaptionDocumentResponse(const GURL& url,
+                                     const net::HttpResponseHeaders& headers,
+                                     bool anonymous_direct_commit);
 
 }  // namespace magican::em
 

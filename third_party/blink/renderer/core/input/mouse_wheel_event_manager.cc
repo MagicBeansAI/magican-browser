@@ -12,6 +12,7 @@
 #include "third_party/blink/renderer/core/events/wheel_event.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
 #include "third_party/blink/renderer/core/input/event_handling_util.h"
 #include "third_party/blink/renderer/core/layout/hit_test_request.h"
@@ -32,9 +33,18 @@ void MouseWheelEventManager::Trace(Visitor* visitor) const {
   visitor->Trace(wheel_target_);
   visitor->Trace(scroll_manager_);
   visitor->Trace(fade_out_deferred_scrollables_);
+  visitor->Trace(pending_wheel_scroller_);
+}
+
+void MouseWheelEventManager::ClearPendingWheelWitness() {
+  if (pending_wheel_scroller_) {
+    pending_wheel_scroller_->SetPendingTapeWheelWitness({}, {});
+    pending_wheel_scroller_ = nullptr;
+  }
 }
 
 void MouseWheelEventManager::Clear() {
+  ClearPendingWheelWitness();
   UpdateWheelTarget(/*wheel_target=*/nullptr);
 }
 
@@ -53,6 +63,7 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
 
   if ((event.phase & kWheelEventPhaseEndedEventMask) ||
       (event.momentum_phase & kWheelEventPhaseEndedEventMask)) {
+    ClearPendingWheelWitness();
     UpdateWheelTarget(/*wheel_target=*/nullptr);
     return WebInputEventResult::kNotHandled;
   }
@@ -110,6 +121,9 @@ WebInputEventResult MouseWheelEventManager::HandleWheelEvent(
         wheel_target_->GetDocument().IsVerticalScrollEnforced();
     DispatchEventResult dom_event_result =
         wheel_target_->DispatchEvent(*dom_event);
+    // A direction and time window do not establish that this event caused a
+    // later offset change. Leave wheel witnesses unset until the compositor
+    // provides an exact scroll-sequence identity.
     if (dom_event_result != DispatchEventResult::kNotCanceled) {
       // Reset the target if the dom event is cancelled to make sure that new
       // targeting happens for the next wheel event.

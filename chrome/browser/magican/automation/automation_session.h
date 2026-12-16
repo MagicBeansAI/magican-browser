@@ -57,6 +57,11 @@ class TabChannel {
   virtual ~TabChannel() = default;
   // Sends one CDP message (JSON) to the tab's agent host.
   virtual void Send(std::string message) = 0;
+  virtual void SendWithPointerReleaseWitness(std::string message,
+                                             int wire_id,
+                                             base::UnguessableToken token) {
+    Send(std::move(message));
+  }
 };
 
 // Receives what a TabChannel's agent host sends.
@@ -126,6 +131,24 @@ class AutomationHost {
   virtual ~AutomationHost() = default;
 
   virtual LaneRegistry& registry() = 0;
+  virtual base::UnguessableToken PrepareTapePointerRelease(
+      const LaneCommand& command) {
+    return {};
+  }
+  virtual base::UnguessableToken PrepareTapeInputWitness(
+      const LaneCommand& command) {
+    return {};
+  }
+  virtual void PrepareTapeDocumentWitness(const LaneCommand& command) {}
+  virtual void ConfirmTapeDocumentWitness(const LaneCommand& command) {}
+  virtual void NoteTapeNativeScroll(const LaneCommand& command) {}
+  virtual void PrepareTapeNavigation(const LaneCommand& command,
+                                     const GURL& expected_url) {}
+  virtual void ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) {}
+  virtual void CancelTapeNavigation(const LaneCommand& command) {}
   // nullopt refuses a scoped mutation; zero preserves the legacy path when
   // Wheel is disabled. A changed revision invalidates a reservation.
   virtual std::optional<uint64_t> WheelMutationRevision(TabKey tab) const;
@@ -258,7 +281,12 @@ class AutomationHost {
   // A browser-owned control method replies with an object or a fixed error.
   using ControlReply = base::OnceCallback<void(
       base::expected<base::DictValue, std::string>)>;
+  virtual void HandleAppTapePlayback(AutomationSession* session,
+                                     BrowserLevelAction action,
+                                     const base::DictValue& params,
+                                     ControlReply reply);
   virtual bool TabManagementAvailable();
+  virtual bool CheckFirstDropNoteSource(const base::DictValue& params);
   virtual void HandleTabManagementRequest(AutomationSession* session,
                                           BrowserLevelAction action,
                                           const base::DictValue& params,
@@ -453,6 +481,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
       base::DictValue source,
       base::RepeatingCallback<bool()> still_current);
   bool CanRunOriginalLessonStep() const;
+  bool RequestAppTapePermit(base::DictValue params);
   std::string MintOriginalLessonGrant(base::DictValue expected,
                                       OriginalLessonDispatch dispatch);
 
@@ -728,6 +757,7 @@ class AutomationSession : public TabChannelClient, public LaneTraceSink {
                              bool attachable = true,
                              const std::string* opener_id = nullptr) const;
 
+  bool IsVerifiedMainControl() const;
   void SendResult(int id,
                   base::DictValue result,
                   const std::string* session_id = nullptr);

@@ -48,6 +48,7 @@ enum class BrowserLevelAction {
   kPeerGrantReleaseAcknowledged,  // Exact peer-authority release result.
   kReadWheelDriver,  // Magican.readWheelDriver (read-only, Magician only).
   kCheckTapeBranch,
+  kCheckFirstDropNote,
   kBindTapeBranch,
   kBindTab,            // Magican.bindTab (contract v1 §4.6).
   kObserveLane,        // Magican.observeLane (contract v1 §4.8).
@@ -64,7 +65,10 @@ enum class BrowserLevelAction {
   kCaptureTapeFrame,             // Magican.captureTapeFrame.
   kCaptureContextualAssistTab,   // Magican.captureContextualAssistTab.
   kReadOriginalLessonExecution,  // Read-only original document proof.
-  kRunOriginalLessonStep,        // Magican.runOriginalLessonStep.
+  kRunOriginalLessonStep,  // Magican.runOriginalLessonStep.
+  kPrepareAppTapePlayback,
+  kCommitAppTapePlayback,
+  kPermitAppTapePlaybackRequest,
   // Contract v1.1 §14 (P1-signals): Magician only.
   kSetWhatsAppRing,  // Magican.setWhatsAppRing.
   // Profile sync's local hub endpoint: signed Magician control connection

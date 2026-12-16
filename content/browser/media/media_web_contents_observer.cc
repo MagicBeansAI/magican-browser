@@ -90,10 +90,14 @@ class MediaWebContentsObserver::PlayerInfo {
     NotifyPlayerStarted();
   }
 
-  void SetIsStopped(bool reached_end_of_stream) {
+  void SetIsStopped(bool reached_end_of_stream, base::TimeDelta ended_at) {
     CHECK(is_playing_, base::NotFatalUntil::M160);
     is_playing_ = false;
 
+    if (reached_end_of_stream && has_video_ && ended_at.is_positive() &&
+        !ended_at.is_max()) {
+      observer_->web_contents_impl()->VideoPlaybackEnded(id_, ended_at);
+    }
     NotifyPlayerStopped(
         reached_end_of_stream
             ? WebContentsObserver::MediaStoppedReason::kReachedEndOfStream
@@ -549,12 +553,13 @@ void MediaWebContentsObserver::MediaPlayerObserverHostImpl::OnMediaPlaying() {
 }
 
 void MediaWebContentsObserver::MediaPlayerObserverHostImpl::OnMediaPaused(
-    bool stream_ended) {
+    bool stream_ended,
+    base::TimeDelta ended_at) {
   PlayerInfo* player_info = GetPlayerInfo();
   if (!player_info || !player_info->is_playing())
     return;
 
-  player_info->SetIsStopped(stream_ended);
+  player_info->SetIsStopped(stream_ended, ended_at);
 
   media_web_contents_observer_->session_controllers_manager()->OnPause(
       media_player_id_, stream_ended);

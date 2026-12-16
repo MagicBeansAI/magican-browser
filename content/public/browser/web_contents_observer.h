@@ -14,6 +14,7 @@
 #include "base/process/kill.h"
 #include "base/process/process_handle.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/time/time.h"
 #include "components/viz/common/vertical_scroll_direction.h"
 #include "content/common/content_export.h"
 #include "content/public/browser/allow_service_worker_result.h"
@@ -936,6 +937,11 @@ class CONTENT_EXPORT WebContentsObserver : public base::CheckedObserver {
       const MediaPlayerInfo& video_type,
       const MediaPlayerId& id,
       WebContentsObserver::MediaStoppedReason reason) {}
+
+  // A playing video naturally ended and reported its positive terminal
+  // playback position. This precedes the MediaStoppedPlaying notification.
+  virtual void VideoPlaybackEnded(const MediaPlayerId& id,
+                                  base::TimeDelta ended_at) {}
 
   // Invoked when the set of tracks in the media has changed. Possible reasons
   // include adding/removing a track via MediaStream.addTrack()/removeTrack().

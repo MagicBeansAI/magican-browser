@@ -1530,6 +1530,7 @@ class CORE_EXPORT Document : public ContainerNode,
     dom_tree_version_ = ++global_tree_version_;
   }
   uint64_t DomTreeVersion() const { return dom_tree_version_; }
+  bool HasScriptInsertedMarkup() const { return has_script_inserted_markup_; }
 
   uint64_t StyleVersion() const { return style_version_; }
 
@@ -2870,6 +2871,7 @@ class CORE_EXPORT Document : public ContainerNode,
   double overscroll_accumulated_delta_y_ = 0;
 
   uint64_t dom_tree_version_;
+  bool has_script_inserted_markup_ = false;
   static uint64_t global_tree_version_;
 
   uint64_t style_version_ = 0;

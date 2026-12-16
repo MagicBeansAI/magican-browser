@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
 #define CHROME_BROWSER_MAGICAN_EVERYDAY_MAGIC_EM_MOMENT_H_
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include <deque>
@@ -17,13 +18,25 @@ namespace magican::em {
 
 // The body of POST /api/magician/v2/magic/browser/moments. `source` is not
 // a field: the engine sets source to "browser" and ignores a body value.
-// No offer id, no consent, no other kind. Dwell and article_done carry the
-// URL and the title. This rollout does not send an excerpt.
+// No offer id or consent. Ambient moments carry the URL and title, plus
+// the applicable dwell duration or terminal video position.
 enum class MomentKind {
   kSelect,
+  kEmailSelected,
+  kChatSelected,
+  kEmailOpened,
+  kChatOpened,
   kDwell,
   kArticleDone,
+  kVideoEnded,
 };
+
+bool IsSelectionMoment(MomentKind kind);
+bool IsCorrespondenceOpenMoment(MomentKind kind);
+inline constexpr size_t kMaxVisibleExcerptBytes = 4000;
+bool IsValidVisibleExcerpt(std::string_view text);
+
+inline constexpr int kMaxVideoPositionMs = 24 * 60 * 60 * 1000;
 
 enum class Loudness { kQuiet, kGraded, kBold };
 std::string_view LoudnessName(Loudness loudness);
@@ -37,13 +50,16 @@ struct MomentDraft {
   std::string url;
   std::string title;
   std::string selection;
+  std::string excerpt;
   int dwell_ms = 0;
+  int video_position_ms = 0;
   Loudness loudness = Loudness::kGraded;
 };
 
 // nullopt when a field breaks the contract. The caller wipes `draft`'s
 // text either way. Over-cap text is refused here, not clipped again.
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft);
+
 
 enum class IngressDisposition {
   kAccept,
@@ -78,9 +94,11 @@ struct QueuedMoment {
   std::string moment_id;
   std::string body;
   bool retried = false;
-  // Dwell and article_done. The profile quiet period starts when this
+  // For ambient moments, the profile quiet period starts when this
   // body's upload starts. Select leaves it false.
   bool ambient = false;
+  // Nonzero only for a notice authorised by this opt-in epoch.
+  uint64_t correspondence_epoch = 0;
   // The reservation this body took. Dispatch and discard use this id.
   // Select leaves it 0. A later body on the same tab has its own id.
   uint64_t flight = 0;

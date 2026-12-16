@@ -882,6 +882,15 @@ void NavigationURLLoaderImpl::MaybeStartLoader(
       return;
     }
 
+    if (resource_request().trusted_params &&
+        resource_request().trusted_params->requires_exact_navigation_dispatch) {
+      // An alternate loader cannot prove that it has reached the approved
+      // peer. Refuse it while retaining policy checks from the embedder.
+      OnComplete(
+          network::URLLoaderCompletionStatus(net::ERR_BLOCKED_BY_CLIENT));
+      return;
+    }
+
     // Intercept the request with `interceptor_result->single_request_factory`.
     StartInterceptedRequest(
         std::move(interceptor_result->single_request_factory));
@@ -1435,6 +1444,11 @@ NavigationURLLoaderImpl::GetResourceRequestForTesting() const {
 
 void NavigationURLLoaderImpl::OnReceiveEarlyHints(
     network::mojom::EarlyHintsPtr early_hints) {
+  if (resource_request().trusted_params &&
+      resource_request().trusted_params->requires_exact_navigation_dispatch) {
+    return;
+  }
+
   // Early Hints is an HTTP protocol feature. Ignore Early Hints for
   // non-HTTP/HTTPS URLs before inspecting renderer-influenced fields.
   if (!url_.SchemeIsHTTPOrHTTPS()) {
@@ -2016,7 +2030,9 @@ bool NavigationURLLoaderImpl::MaybeCreateLoaderForResponse(
   TRACE_EVENT("navigation",
               "NavigationURLLoaderImpl::MaybeCreateLoaderForResponse",
               perfetto::Flow::FromPointer(this));
-  if (!default_loader_used_) {
+  if (!default_loader_used_ ||
+      (resource_request().trusted_params &&
+       resource_request().trusted_params->requires_exact_navigation_dispatch)) {
     return false;
   }
   for (auto& interceptor : interceptors_) {
@@ -2242,6 +2258,17 @@ NavigationURLLoaderImpl::NavigationURLLoaderImpl(
       std::move(shared_dictionary_observer),
       std::move(url_loader_network_observer), std::move(devtools_observer),
       std::move(device_bound_session_observer));
+
+  if (navigation_ui_data_ &&
+      navigation_ui_data_->RequiresExactNavigationDispatch()) {
+    auto& trusted = *resource_request_->trusted_params;
+    trusted.requires_exact_navigation_dispatch = true;
+    trusted.exact_navigation_dispatch =
+        navigation_ui_data_->TakeExactNavigationDispatch();
+    resource_request_->skip_service_worker = true;
+    resource_request_->load_flags |=
+        net::LOAD_DISABLE_CACHE | net::LOAD_BYPASS_CACHE;
+  }
 
   allow_same_site_none_cookies_override_ =
       ShouldAllowSameSiteNoneCookiesInSandbox(*frame_tree_node);

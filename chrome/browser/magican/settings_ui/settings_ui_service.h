@@ -37,6 +37,7 @@ enum class SettingsSurface {
   kPanelSearchConversation,
   kWorkspace,
   kWorkspaceIdentityOnly,
+  kHostedWorkspaceProduct,
   kWorkspaceMenu,
   kTapeKeepSheet,
   kVibeDevTerminal,
@@ -69,6 +70,13 @@ bool IsLocalSettingsUrl(const GURL& url);
 bool IsActiveRegularPrimaryFrame(content::RenderFrameHost& frame);
 
 using SettingsReply = base::OnceCallback<void(base::DictValue)>;
+
+bool IsHostedWorkspaceProductFrame(content::RenderFrameHost& frame);
+void AdmitHostedWorkspaceProductDocument(content::RenderFrameHost& frame);
+void RunHostedWorkspaceProductCommand(content::RenderFrameHost& frame,
+                                      std::string_view command,
+                                      const base::DictValue& args,
+                                      SettingsReply reply);
 
 bool IsPairedProductFrame(content::RenderFrameHost& frame);
 

@@ -113,6 +113,21 @@ const FramePalette kPalettes[] = {
         .border = SkColorSetRGB(0x4d, 0x31, 0x58),
     },
     {
+        .id = "aurora",
+        .mode = FrameMode::kDark,
+        .frame = SkColorSetRGB(0x0f, 0x10, 0x22),
+        .surface = SkColorSetRGB(0x17, 0x19, 0x35),
+        .text = SkColorSetRGB(0xf3, 0xf1, 0xff),
+        .secondary_text = SkColorSetRGB(0xa9, 0xa6, 0xcf),
+        .raised = SkColorSetRGB(0x1c, 0x1f, 0x3d),
+        .control = SkColorSetRGB(0x19, 0x1c, 0x36),
+        .tab = SkColorSetRGB(0x1c, 0x1f, 0x3d),
+        .accent = SkColorSetRGB(0xff, 0x5f, 0xd2),
+        .secondary = SkColorSetRGB(0x4c, 0xc9, 0xf0),
+        .accent_ink = SkColorSetRGB(0xc9, 0x2a, 0x9e),
+        .border = SkColorSetRGB(0x2b, 0x2f, 0x57),
+    },
+    {
         .id = "longhand",
         .mode = FrameMode::kLight,
         .frame = SkColorSetRGB(0xf3, 0xea, 0xd6),
@@ -449,16 +464,26 @@ const FramePalette* FindFramePalette(std::string_view id) {
 
 const FramePalette* ResolveFramePalette(std::string_view family, bool dark) {
   const auto* light = FindFramePalette(family);
-  if (!light || light->mode != FrameMode::kLight) {
+  if (!light) {
     return nullptr;
+  }
+  if (light->mode != FrameMode::kLight) {
+    // A dark-only palette with no light sibling (Aurora) is unchanged by the
+    // system appearance. Existing dark families with a `-light` sibling keep
+    // using that explicit light id as their Auto family.
+    if (family.ends_with("-dark") ||
+        FindFramePalette(std::string(family) + "-light")) {
+      return nullptr;
+    }
+    return light;
   }
   if (!dark) {
     return light;
   }
-  const auto* variant =
-      family.ends_with("-light")
-          ? FindFramePalette(family.substr(0, family.size() - 6))
-          : FindFramePalette(std::string(family) + "-dark");
+  const auto* variant = family.ends_with("-light")
+                            ? FindFramePalette(
+                                  family.substr(0, family.size() - 6))
+                            : FindFramePalette(std::string(family) + "-dark");
   return variant && variant->mode == FrameMode::kDark ? variant : nullptr;
 }
 

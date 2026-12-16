@@ -123,16 +123,18 @@ base::DictValue Snapshot(
     }
     trash_rows.Append(std::move(entry));
   }
-  auto snapshot = Success()
-                      .Set("current",
-                           owner.session ? owner.session->workspace().id : "default")
-                      .Set("canGuest",
-                           profiles::IsGuestModeEnabled(*owner.window->GetProfile()))
-                      // Only published after a successful CanUseRoster check.
-                      .Set("canCircle", true)
-                      .Set("rows", std::move(rows))
-                      .Set("trashAvailable", trash_available)
-                      .Set("trash", std::move(trash_rows));
+  auto snapshot =
+      Success()
+          .Set("current",
+               owner.session ? owner.session->workspace().id : "default")
+          .Set("canGuest",
+               profiles::IsGuestModeEnabled(*owner.window->GetProfile()))
+          // Only published after a successful CanUseRoster check.
+          .Set("canCircle", true)
+          .Set("canReassign", !!owner.session)
+          .Set("rows", std::move(rows))
+          .Set("trashAvailable", trash_available)
+          .Set("trash", std::move(trash_rows));
   if (!trash_available) {
     snapshot.Set("trashError",
                  "Trash could not be loaded. Workspace switching is still "
@@ -1260,6 +1262,41 @@ void InvokeMenu(MenuOwner owner,
     } else {
       ReadWorkspaceMenu(*window, std::move(start));
     }
+    return;
+  }
+  if (*action == "reassign") {
+    const auto* id = args.FindString("workspace");
+    const auto* generation = args.FindString("expected_generation");
+    if (!owner.session || !id || !generation || args.size() != 3 ||
+        id->empty() || id->size() > 32 || generation->empty() ||
+        generation->size() > 64) {
+      std::move(reply).Run(Failed("Choose a destination workspace."));
+      return;
+    }
+    auto window = owner.window;
+    ReadWorkspaceMenu(
+        *window,
+        base::BindOnce(
+            [](MenuOwner owner, content::WeakDocumentPtr document,
+               std::string id, std::string generation, WorkspaceMenuReply reply,
+               std::optional<WorkspaceRoster> roster) {
+              if (!owner.IsCurrent(document.AsRenderFrameHostIfValid()) ||
+                  !roster || !CanUseRoster(owner, *roster)) {
+                std::move(reply).Run(Failed("That workspace is unavailable."));
+                return;
+              }
+              ReassignWorkspaceWindow(
+                  *owner.window, std::move(*roster), id, generation,
+                  base::BindOnce(
+                      [](WorkspaceMenuReply reply, bool moved) {
+                        std::move(reply).Run(
+                            moved ? Success()
+                                  : Failed("Couldn’t move this window. Its "
+                                           "original tabs are still open."));
+                      },
+                      std::move(reply)));
+            },
+            std::move(owner), document, *id, *generation, std::move(reply)));
     return;
   }
   if (*action == "activate") {

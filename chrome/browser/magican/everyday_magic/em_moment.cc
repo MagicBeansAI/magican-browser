@@ -34,6 +34,15 @@ bool TextOk(std::string_view text, size_t max_scalars, bool allow_empty) {
 
 }  // namespace
 
+bool IsSelectionMoment(MomentKind kind) {
+  return kind == MomentKind::kSelect || kind == MomentKind::kEmailSelected ||
+         kind == MomentKind::kChatSelected;
+}
+
+bool IsCorrespondenceOpenMoment(MomentKind kind) {
+  return kind == MomentKind::kEmailOpened || kind == MomentKind::kChatOpened;
+}
+
 std::string_view LoudnessName(Loudness loudness) {
   switch (loudness) {
     case Loudness::kQuiet:
@@ -59,9 +68,15 @@ std::optional<Loudness> ParseLoudness(std::string_view name) {
   return std::nullopt;
 }
 
+bool IsValidVisibleExcerpt(std::string_view text) {
+  return text.size() <= kMaxVisibleExcerptBytes &&
+         TextOk(text, kMaxVisibleExcerptBytes, /*allow_empty=*/false);
+}
+
 std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!IsOpaqueId(draft.moment_id) || !IsOpaqueId(draft.tab_id) ||
-      draft.generation < 0) {
+      draft.generation < 0 ||
+      (draft.kind != MomentKind::kVideoEnded && draft.video_position_ms != 0)) {
     return std::nullopt;
   }
   const GURL url(draft.url);
@@ -71,7 +86,19 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   if (!TextOk(draft.title, kMaxTitleScalars, /*allow_empty=*/true)) {
     return std::nullopt;
   }
+  const bool allows_excerpt = draft.kind == MomentKind::kDwell ||
+                              draft.kind == MomentKind::kArticleDone ||
+                              draft.kind == MomentKind::kVideoEnded;
+  if (!draft.excerpt.empty() &&
+      (!allows_excerpt || !url.SchemeIs("https") || url.has_query() ||
+       url.has_username() || url.has_password() ||
+       !IsValidVisibleExcerpt(draft.excerpt))) {
+    return std::nullopt;
+  }
   base::DictValue body;
+  if (!draft.excerpt.empty()) {
+    body.Set("excerpt", draft.excerpt);
+  }
   body.Set("moment_id", draft.moment_id);
   body.Set("tab_id", draft.tab_id);
   body.Set("generation", draft.generation);
@@ -79,6 +106,8 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
   body.Set("title", draft.title);
   switch (draft.kind) {
     case MomentKind::kSelect:
+    case MomentKind::kEmailSelected:
+    case MomentKind::kChatSelected: {
       if (draft.dwell_ms != 0 ||
           !TextOk(draft.selection, kMaxSelectionScalars, false)) {
         return std::nullopt;
@@ -86,12 +115,33 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
       if (ScalarCount(draft.selection).value_or(0) < kMinSelectionScalars) {
         return std::nullopt;
       }
-      body.Set("kind", "select");
+      const bool mail = draft.kind == MomentKind::kEmailSelected;
+      const bool chat = draft.kind == MomentKind::kChatSelected;
+      if ((mail && draft.url != "https://mail.google.com/") ||
+          (chat && draft.url != "https://web.whatsapp.com/") ||
+          ((mail || chat) && !draft.title.empty())) {
+        return std::nullopt;
+      }
+      body.Set("kind", mail ? "email_selected" : chat ? "chat_selected" : "select");
       body.Set("selection", draft.selection);
       if (draft.loudness != Loudness::kGraded) {
         body.Set("loudness", LoudnessName(draft.loudness));
       }
       break;
+    }
+    case MomentKind::kEmailOpened:
+    case MomentKind::kChatOpened: {
+      const bool mail = draft.kind == MomentKind::kEmailOpened;
+      const std::string_view origin =
+          mail ? "https://mail.google.com/" : "https://web.whatsapp.com/";
+      if (draft.url != origin || !draft.title.empty() ||
+          !draft.selection.empty() || draft.dwell_ms != 0 ||
+          draft.loudness != Loudness::kGraded) {
+        return std::nullopt;
+      }
+      body.Set("kind", mail ? "email_opened" : "chat_opened");
+      break;
+    }
     case MomentKind::kDwell:
       if (!draft.selection.empty() || draft.dwell_ms < 40000 ||
           draft.dwell_ms > kMaxDwellMs) {
@@ -105,6 +155,15 @@ std::optional<std::string> BuildMomentJson(const MomentDraft& draft) {
         return std::nullopt;
       }
       body.Set("kind", "article_done");
+      break;
+    case MomentKind::kVideoEnded:
+      if (!draft.selection.empty() || draft.dwell_ms != 0 ||
+          draft.video_position_ms <= 0 ||
+          draft.video_position_ms > kMaxVideoPositionMs) {
+        return std::nullopt;
+      }
+      body.Set("kind", "video_ended");
+      body.Set("video_position_ms", draft.video_position_ms);
       break;
   }
   return base::WriteJson(body);

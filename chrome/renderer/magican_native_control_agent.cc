@@ -8,14 +8,17 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
+#include "base/unguessable_token.h"
 #include "chrome/common/magican/native_control.mojom.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -357,6 +360,165 @@ std::optional<mojom::NativePagePaymentTermsPtr> ReadRenderedPaymentTerms(
                                             scale, std::string(), payable_id);
 }
 
+std::string_view TapePointerRole(const blink::WebElement& element) {
+  const auto role = element.GetAttribute("role");
+  if (!role.IsEmpty()) {
+    if (role.length() > 16) {
+      return {};
+    }
+    const std::string raw_role = role.Utf8();
+    // Multiple roles, unknown roles and presentation are ambiguous here.
+    constexpr std::string_view kRoles[] = {"button",  "link",     "checkbox",
+                                           "radio",   "menuitem", "tab",
+                                           "textbox", "combobox"};
+    for (std::string_view supported : kRoles) {
+      if (raw_role == supported) {
+        return supported;
+      }
+    }
+    return {};
+  }
+  if (element.HasHTMLTagName(blink::WebString::FromAscii("a")) &&
+      element.HasAttribute("href")) {
+    return "link";
+  }
+  const auto field = element.DynamicTo<blink::WebFormControlElement>();
+  if (field.IsNull()) {
+    return {};
+  }
+  switch (field.FormControlType()) {
+    case FormControlType::kButtonButton:
+    case FormControlType::kButtonSubmit:
+    case FormControlType::kButtonReset:
+    case FormControlType::kButtonPopover:
+    case FormControlType::kInputButton:
+    case FormControlType::kInputSubmit:
+    case FormControlType::kInputReset:
+      return "button";
+    case FormControlType::kInputCheckbox:
+      return "checkbox";
+    case FormControlType::kInputRadio:
+      return "radio";
+    case FormControlType::kTextArea:
+    case FormControlType::kInputText:
+    case FormControlType::kInputEmail:
+    case FormControlType::kInputTelephone:
+    case FormControlType::kInputUrl:
+      return element.HasAttribute("list") ? "combobox" : "textbox";
+    case FormControlType::kSelectOne:
+      return "combobox";
+    default:
+      return {};
+  }
+}
+
+bool IsPrivateTapeTarget(const blink::WebElement& hit) {
+  int depth = 0;
+  for (blink::WebNode node = hit; !node.IsNull();
+       node = node.ParentOrShadowHostNode()) {
+    if (++depth > 128) {
+      return true;
+    }
+    const auto element = node.DynamicTo<blink::WebElement>();
+    if (!element.IsNull() &&
+        (HasSensitiveDescriptor(element) ||
+         element.HasAttribute("data-private") ||
+         element.HasAttribute("data-sensitive") ||
+         element.HasAttribute("data-secret") ||
+         element.HasAttribute("data-contextual-assist-private") ||
+         element.HasAttribute("data-contextual-assist-exclude") ||
+         element.HasAttribute("hidden") || element.HasAttribute("inert") ||
+         base::EqualsCaseInsensitiveASCII(
+             element.GetAttribute("aria-hidden").Utf8(), "true"))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+mojom::TapePointerReleaseDescriptionPtr DescribeTapePointerRelease(
+    const blink::WebElement& hit) {
+  if (!hit.IsConnected() || IsPrivateTapeTarget(hit)) {
+    return nullptr;
+  }
+
+  // Walk only through neutral inline wrappers. Stop at another semantic
+  // target rather than describing an unrelated outer control.
+  for (blink::WebElement element = hit; !element.IsNull();
+       element = element.ParentNode().DynamicTo<blink::WebElement>()) {
+    const auto role = TapePointerRole(element);
+    if (role.empty()) {
+      if (!element.HasAttribute("role") &&
+          (element.HasHTMLTagName(blink::WebString::FromAscii("span")) ||
+           element.HasHTMLTagName(blink::WebString::FromAscii("b")) ||
+           element.HasHTMLTagName(blink::WebString::FromAscii("em")) ||
+           element.HasHTMLTagName(blink::WebString::FromAscii("strong")))) {
+        continue;
+      }
+      return nullptr;
+    }
+
+    std::optional<std::string> name;
+    const bool value_control =
+        element.HasHTMLTagName(blink::WebString::FromAscii("input")) ||
+        element.HasHTMLTagName(blink::WebString::FromAscii("textarea")) ||
+        element.HasHTMLTagName(blink::WebString::FromAscii("select"));
+    if (!value_control && role != "textbox" && role != "combobox" &&
+        !element.HasAttribute("aria-labelledby")) {
+      // These are the accessible-name sources we can verify without a layout
+      // update, referenced content, generated text or form-value reads.
+      auto source = element.GetAttribute("aria-label");
+      if (source.IsEmpty() && (role == "button" || role == "link" ||
+                               role == "menuitem" || role == "tab")) {
+        const auto child = element.FirstChild();
+        if (!child.IsNull() && child.IsTextNode() &&
+            child.NextSibling().IsNull()) {
+          source = child.NodeValue();
+        }
+      }
+      if (!source.IsEmpty() && source.length() <= 160) {
+        auto label = base::CollapseWhitespaceASCII(source.Utf8(), false);
+        // Drop suspicious labels before leaving the renderer. The engine
+        // still applies its canonical redactor and display bound.
+        static const base::NoDestructor<RE2> private_name(
+            R"((?i)(https?://|[^ \t]+@[^ \t]+|[0-9]{4,}|\b(password|token|secret|bearer|credential|passcode|api[-_ ]?key)\b))");
+        if (!label.empty() && !RE2::PartialMatch(label, *private_name)) {
+          name = std::move(label);
+        }
+      }
+    }
+    return mojom::TapePointerReleaseDescription::New(std::string(role),
+                                                     std::move(name));
+  }
+  return nullptr;
+}
+
+mojom::TapePointerReleaseDescriptionPtr DescribeTapeInputWitness(
+    const blink::WebElement& hit,
+    blink::WebLocalFrame::TapeInputWitnessType type) {
+  using blink::WebLocalFrame::TapeInputWitnessType;
+  if (type == TapeInputWitnessType::kTouch) {
+    return DescribeTapePointerRelease(hit);
+  }
+  if (!hit.IsConnected() || IsPrivateTapeTarget(hit)) {
+    return nullptr;
+  }
+  if (type == TapeInputWitnessType::kWheelDocument) {
+    return mojom::TapePointerReleaseDescription::New("document", std::nullopt);
+  }
+  if (type == TapeInputWitnessType::kWheelRegion) {
+    return mojom::TapePointerReleaseDescription::New("region", std::nullopt);
+  }
+  const auto role = TapePointerRole(hit);
+  if (role.empty() ||
+      (type == TapeInputWitnessType::kInsertText && role != "textbox" &&
+       role != "combobox")) {
+    return nullptr;
+  }
+  return mojom::TapePointerReleaseDescription::New(std::string(role),
+                                                   std::nullopt);
+}
+
 class NativeControlAgent final : public content::RenderFrameObserver,
                                  public mojom::NativeControlAgent {
  public:
@@ -365,10 +527,58 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     frame->GetAssociatedInterfaceRegistry()
         ->AddInterface<mojom::NativeControlAgent>(base::BindRepeating(
             &NativeControlAgent::Bind, base::Unretained(this)));
+    if (auto* web_frame = frame->GetWebFrame()) {
+      web_frame->SetPointerReleaseObserver(
+          base::BindRepeating(&NativeControlAgent::RecordTapePointerRelease,
+                              weak_factory_.GetWeakPtr()));
+      web_frame->SetInputWitnessObserver(
+          base::BindRepeating(&NativeControlAgent::RecordTapeInputWitness,
+                              weak_factory_.GetWeakPtr()));
+    }
   }
 
  private:
   void OnDestruct() override { delete this; }
+
+  void RecordTapePointerRelease(const base::UnguessableToken& token,
+                                const blink::WebElement& hit) {
+    const auto document = hit.GetDocument().Token();
+    if (pointer_release_ && pointer_release_->token == token) {
+      pointer_release_->description.reset();
+      return;
+    }
+    pointer_release_.emplace(
+        PointerRelease{token, document, DescribeTapePointerRelease(hit)});
+  }
+
+  void RecordTapeInputWitness(
+      const base::UnguessableToken& token,
+      const blink::WebElement& hit,
+      blink::WebLocalFrame::TapeInputWitnessType type) {
+    const auto document = hit.GetDocument().Token();
+    if (pointer_release_ && pointer_release_->token == token) {
+      pointer_release_->description.reset();
+      return;
+    }
+    pointer_release_.emplace(PointerRelease{
+        token, document, DescribeTapeInputWitness(hit, type)});
+  }
+
+  void TakeTapePointerRelease(
+      const base::UnguessableToken& token,
+      TakeTapePointerReleaseCallback callback) override {
+    auto* frame = render_frame()->GetWebFrame();
+    const auto document = frame ? frame->GetDocument() : blink::WebDocument();
+    if (document.IsNull() || !pointer_release_ ||
+        pointer_release_->token != token ||
+        document.Token() != pointer_release_->document) {
+      std::move(callback).Run(nullptr);
+      return;
+    }
+    auto description = std::move(pointer_release_->description);
+    // Keep the spent token so duplicate delivery cannot refill this slot.
+    std::move(callback).Run(std::move(description));
+  }
 
   void Bind(
       mojo::PendingAssociatedReceiver<mojom::NativeControlAgent> receiver) {
@@ -405,14 +615,16 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     auto doc = frame ? frame->GetDocument() : blink::WebDocument();
     if (doc.IsNull() || doc.Token() != target->document ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt,
+                              std::nullopt);
       return;
     }
     auto element = blink::WebNode::FromDomNodeId(target->node_id)
                        .DynamicTo<blink::WebElement>();
     if (!IsAllowedControl(*frame, element, action) ||
         base::TimeTicks::Now() >= deadline) {
-      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt,
+                              std::nullopt);
       return;
     }
 
@@ -430,7 +642,7 @@ class NativeControlAgent final : public content::RenderFrameObserver,
             !IsAllowedControl(*frame, element, action) ||
             base::TimeTicks::Now() >= deadline) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
       }
@@ -442,27 +654,36 @@ class NativeControlAgent final : public content::RenderFrameObserver,
         if (describe_for_tape && (!IsAllowedControl(*frame, element, action) ||
                                   base::TimeTicks::Now() >= deadline)) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
         if (!element.SimulateAccessibilityClick()) {
           std::move(callback).Run(NativeControlDispatch::kRejected,
-                                  std::nullopt);
+                                  std::nullopt, std::nullopt);
           return;
         }
         std::move(callback).Run(NativeControlDispatch::kDispatched,
-                                std::move(name));
+                                std::move(name), std::nullopt);
         return;
       }
       case NativeControlAction::kFocus:
         element.Focus();
         break;
-      case NativeControlAction::kEdit:
+      case NativeControlAction::kEdit: {
+        // Read the role before input/change handlers can mutate the control.
+        auto tape_role = describe_for_tape
+                             ? std::optional<std::string>(
+                                   TapePointerRole(element))
+                             : std::nullopt;
         element.To<blink::WebFormControlElement>().SetValue(
             blink::WebString::FromUtf8(text), /*send_events=*/true);
-        break;
+        std::move(callback).Run(NativeControlDispatch::kDispatched,
+                                std::nullopt, std::move(tape_role));
+        return;
+      }
     }
-    std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt);
+    std::move(callback).Run(NativeControlDispatch::kDispatched, std::nullopt,
+                            std::nullopt);
   }
 
   void PreparePagePayment(const std::string& selector,
@@ -529,7 +750,14 @@ class NativeControlAgent final : public content::RenderFrameObserver,
     std::move(callback).Run(NativeControlDispatch::kDispatched);
   }
 
+  struct PointerRelease {
+    base::UnguessableToken token;
+    blink::DocumentToken document;
+    mojom::TapePointerReleaseDescriptionPtr description;
+  };
+  std::optional<PointerRelease> pointer_release_;
   mojo::AssociatedReceiverSet<mojom::NativeControlAgent> receivers_;
+  base::WeakPtrFactory<NativeControlAgent> weak_factory_{this};
 };
 
 }  // namespace

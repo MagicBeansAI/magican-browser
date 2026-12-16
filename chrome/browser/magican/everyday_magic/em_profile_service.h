@@ -92,6 +92,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   // admitted endpoint, the scope's em_state stream is on, and no settings
   // read is in flight.
   bool CaptureEnabled() const;
+  bool CorrespondenceNoticesEnabled() const;
   std::string_view CaptureStatus() const;
 
   // Verified loopback caller for a consented per-tab audio session. Empty
@@ -129,6 +130,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   void NoteSelectionOfferOpened(std::string_view moment_id,
                                 std::string_view offer_id);
   size_t EarUnread() const;
+  uint32_t EarArrivalRevision() const;
   void NoteEarOpened();
   Loudness selection_loudness() const { return selection_loudness_; }
   void SetSelectionLoudness(Loudness loudness);
@@ -144,7 +146,8 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                bool ambient,
                uint64_t flight,
                std::string body,
-               std::string selection_sha256);
+               std::string selection_sha256,
+               bool correspondence_open);
 
   // Claims the profile quiet period for one dwell or article_done. Select
   // does not call this. Zero leaves the caller's detector uncommitted.
@@ -262,8 +265,9 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   std::unique_ptr<network::ResourceRequest> Request(const GURL& url,
                                                     const char* method) const;
 
-  void StopStream();
-  bool StartStream();
+  void StopStream(bool keep_selection = false);
+  void SetCorrespondenceNotices(bool enabled);
+  bool StartStream(bool keep_selection = false);
   bool StreamScopeCurrent() const;
   void ClearStreamParse();
   // False when the frame turned capture off and the loader is gone.
@@ -304,6 +308,8 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
   bool settings_in_flight_ = false;
   bool stream_live_ = false;
   bool stream_connecting_ = false;
+  bool notice_correspondence_ = false;
+  uint64_t correspondence_epoch_ = 0;
   std::map<std::string, LivePage, std::less<>> pages_;
   std::map<std::string, content::WeakDocumentPtr, std::less<>>
       moment_documents_;
@@ -326,6 +332,7 @@ class EmProfileService : public base::RefCounted<EmProfileService>,
                                    const SelectionResult&)>
       selection_listeners_;
   std::deque<std::string> ear_unread_;
+  uint32_t ear_arrival_revision_ = 0;
   std::string_view last_capture_status_;
   Loudness selection_loudness_ = Loudness::kGraded;
 

@@ -55,6 +55,7 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
+#include "chrome/browser/ui/views/frame/installed_app_origin.h"
 #include "chrome/common/magican_features.h"
 #include "chrome/common/magican_ui_origin.h"
 #include "chrome/common/pref_names.h"
@@ -307,10 +308,9 @@ bool IsVerifiedPersonalWindow(BrowserWindowInterface& browser,
          startup_session.VerifiedScope(profile_key) == roster.login_scope;
 }
 
-bool FocusOpenWorkspace(const WorkspaceRoster& roster,
-                        const WorkspaceRow& target,
-                        bool allow_profile_window = false,
-                        bool activate = true) {
+BrowserWindowInterface* FindOpenWorkspace(const WorkspaceRoster& roster,
+                                          const WorkspaceRow& target,
+                                          bool allow_profile_window = false) {
   // A normal window can already own Personal through the verified profile
   // grant. Other workspaces and pending restores require a window credential.
   const bool allow_personal = allow_profile_window &&
@@ -343,6 +343,14 @@ bool FocusOpenWorkspace(const WorkspaceRoster& roster,
         return true;
       },
       BrowserCollection::Order::kActivation);
+  return candidate;
+}
+
+bool FocusOpenWorkspace(const WorkspaceRoster& roster,
+                        const WorkspaceRow& target,
+                        bool allow_profile_window = false,
+                        bool activate = true) {
+  auto* candidate = FindOpenWorkspace(roster, target, allow_profile_window);
   if (!candidate) {
     return false;
   }
@@ -2054,20 +2062,45 @@ namespace {
 // settles the request and the menu hears the outcome first; the stale window
 // closes only when a window on the new set is open, and otherwise keeps its
 // confirmed request for a retry.
-void FinishReopenAfterDetach(base::WeakPtr<BrowserWindowInterface> stale,
+void FinishWorkspaceRelaunch(base::WeakPtr<BrowserWindowInterface> stale,
                              const WorkspaceRoster& roster,
                              const WorkspaceRow& target,
+                             CapturedWorkspaceRelaunch relaunch,
                              base::OnceCallback<void(bool)> done) {
-  const bool reopened = FocusOpenWorkspace(roster, target);
-  std::move(done).Run(reopened);
-  if (reopened && stale && !stale->IsDeleteScheduled() && stale->GetWindow()) {
-    stale->GetWindow()->Close();
+  auto* destination = FindOpenWorkspace(roster, target);
+  if (!stale || stale->IsDeleteScheduled() || !destination ||
+      destination == stale.get()) {
+    std::move(done).Run(false);
+    return;
   }
+  std::move(relaunch).Run(
+      *destination,
+      base::BindOnce(
+          [](base::WeakPtr<BrowserWindowInterface> stale,
+             base::WeakPtr<BrowserWindowInterface> destination,
+             base::OnceCallback<void(bool)> done, bool reopened) {
+            reopened = reopened && stale && destination &&
+                       !stale->IsDeleteScheduled() &&
+                       !destination->IsDeleteScheduled() &&
+                       destination->GetWindow();
+            std::move(done).Run(reopened);
+            if (!reopened || !stale || stale->IsDeleteScheduled() ||
+                !stale->GetWindow()) {
+              return;
+            }
+            if (destination && destination->GetWindow()) {
+              destination->GetWindow()->Show();
+              destination->GetWindow()->Activate();
+              stale->GetWindow()->Close();
+            }
+          },
+          stale, destination->GetWeakPtr(), std::move(done)));
 }
 
 void ReopenOnDetachedRow(base::WeakPtr<BrowserWindowInterface> window,
                          scoped_refptr<startup::WorkspaceWindowSession> session,
                          startup::DetachedSignInSet receipt,
+                         CapturedWorkspaceRelaunch relaunch,
                          base::OnceCallback<void(bool)> done,
                          std::optional<WorkspaceRoster> roster) {
   if (!window || window->IsDeleteScheduled() || !roster ||
@@ -2085,8 +2118,9 @@ void ReopenOnDetachedRow(base::WeakPtr<BrowserWindowInterface> window,
     return;
   }
   WorkspaceRow target = *row;
-  if (FocusOpenWorkspace(*roster, target)) {
-    FinishReopenAfterDetach(window, *roster, target, std::move(done));
+  if (FindOpenWorkspace(*roster, target)) {
+    FinishWorkspaceRelaunch(window, *roster, target, std::move(relaunch),
+                            std::move(done));
     return;
   }
   const auto key = FocusTargetFor(*roster, target);
@@ -2100,16 +2134,73 @@ void ReopenOnDetachedRow(base::WeakPtr<BrowserWindowInterface> window,
   auto finish = base::ScopedClosureRunner(base::BindOnce(
       [](const WorkspaceFocusTarget& key,
          base::WeakPtr<BrowserWindowInterface> stale, WorkspaceRoster roster,
-         WorkspaceRow target, base::OnceCallback<void(bool)> done) {
+         WorkspaceRow target, CapturedWorkspaceRelaunch relaunch,
+         base::OnceCallback<void(bool)> done) {
         PendingTargets().erase(key);
-        FinishReopenAfterDetach(stale, roster, target, std::move(done));
+        FinishWorkspaceRelaunch(stale, roster, target, std::move(relaunch),
+                                std::move(done));
       },
-      key, window, *roster, target, std::move(done)));
+      key, window, *roster, target, std::move(relaunch), std::move(done)));
   ResolveSignInProfile(TrackLaunchSource(*window), std::move(*roster),
                        std::move(target), std::move(finish));
 }
 
 }  // namespace
+
+void ReassignWorkspaceWindow(BrowserWindowInterface& source,
+                             WorkspaceRoster roster,
+                             std::string_view workspace_id,
+                             std::string_view generation,
+                             base::OnceCallback<void(bool)> done) {
+  const auto session = startup::WorkspaceSessionForWindow(source);
+  const auto row =
+      std::ranges::find(roster.rows, workspace_id, &WorkspaceRow::id);
+  if (!session || !CanUseWorkspaceRoster(source, roster, session.get()) ||
+      row == roster.rows.end() || row->generation != generation ||
+      row->id == session->workspace().id) {
+    std::move(done).Run(false);
+    return;
+  }
+  auto relaunch = CaptureWorkspaceWindowRelaunch(
+      source,
+      base::BindRepeating(
+          [](base::WeakPtr<BrowserWindowInterface> source,
+             scoped_refptr<startup::WorkspaceWindowSession> child) {
+            return source && !source->IsDeleteScheduled() &&
+                   WorkspaceSwitcherEnabled(*source) && child->current() &&
+                   startup::WorkspaceSessionForWindow(*source) == child &&
+                   !AuthorizedDetachForWindow(*source);
+          },
+          source.GetWeakPtr(), session));
+  if (!relaunch) {
+    std::move(done).Run(false);
+    return;
+  }
+  const WorkspaceRow target = *row;
+  const auto key = FocusTargetFor(roster, target);
+  if (FindOpenWorkspace(roster, target)) {
+    FinishWorkspaceRelaunch(source.GetWeakPtr(), roster, target,
+                            std::move(relaunch), std::move(done));
+    return;
+  }
+  if (!PendingTargets().try_emplace(key, std::nullopt).second) {
+    std::move(done).Run(false);
+    return;
+  }
+  auto finish = base::ScopedClosureRunner(base::BindOnce(
+      [](WorkspaceFocusTarget key, base::WeakPtr<BrowserWindowInterface> stale,
+         WorkspaceRoster roster, WorkspaceRow target,
+         CapturedWorkspaceRelaunch relaunch,
+         base::OnceCallback<void(bool)> done) {
+        PendingTargets().erase(key);
+        FinishWorkspaceRelaunch(stale, roster, target, std::move(relaunch),
+                                std::move(done));
+      },
+      key, source.GetWeakPtr(), roster, target, std::move(relaunch),
+      std::move(done)));
+  ResolveSignInProfile(TrackLaunchSource(source), std::move(roster), target,
+                       std::move(finish));
+}
 
 void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
                                 std::string request_id,
@@ -2119,6 +2210,7 @@ void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
   // of exactly this request id: kReopened forgets it, kReopenFailed keeps it
   // (no longer running) for an exact retry. A window closed meanwhile already
   // dropped its entry, so settling by key and id is a no-op then.
+  const auto authorized = AuthorizedDetachForWindow(source);
   done = base::BindOnce(
       [](base::UnguessableToken key, std::string request_id,
          base::OnceCallback<void(bool)> done, bool reopened) {
@@ -2128,11 +2220,29 @@ void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
                      : startup::WorkspaceDetachOutcome::kReopenFailed);
         std::move(done).Run(reopened);
       },
-      WindowSessionKey(source), std::move(request_id), std::move(done));
+      WindowSessionKey(source), request_id, std::move(done));
   auto session = startup::WorkspaceSessionForWindow(source);
-  if (!session || !WorkspaceSwitcherEnabled(source) ||
-      source.IsDeleteScheduled() ||
-      !startup::IsReceiptForDetach(session->workspace(), receipt)) {
+  if (!session || !authorized || authorized->request_id != request_id ||
+      !WorkspaceSwitcherEnabled(source) || source.IsDeleteScheduled() ||
+      !startup::IsReceiptForDetach(authorized->binding, receipt)) {
+    std::move(done).Run(false);
+    return;
+  }
+  auto relaunch = CaptureWorkspaceWindowRelaunch(
+      source,
+      base::BindRepeating(
+          [](base::WeakPtr<BrowserWindowInterface> source,
+             scoped_refptr<startup::WorkspaceWindowSession> child,
+             startup::AuthorizedWorkspaceDetach authorized,
+             startup::DetachedSignInSet receipt) {
+            return source && !source->IsDeleteScheduled() &&
+                   WorkspaceSwitcherEnabled(*source) &&
+                   startup::WorkspaceSessionForWindow(*source) == child &&
+                   AuthorizedDetachForWindow(*source) == authorized &&
+                   startup::IsReceiptForDetach(authorized.binding, receipt);
+          },
+          source.GetWeakPtr(), session, *authorized, receipt));
+  if (!relaunch) {
     std::move(done).Run(false);
     return;
   }
@@ -2149,7 +2259,7 @@ void ReopenWorkspaceAfterDetach(BrowserWindowInterface& source,
                          std::move(ticket)),
           base::BindOnce(&ReopenOnDetachedRow, source.GetWeakPtr(),
                          std::move(session), std::move(receipt),
-                         std::move(task_done)))) {
+                         std::move(relaunch), std::move(task_done)))) {
     std::move(refused_done).Run(false);
   }
 }

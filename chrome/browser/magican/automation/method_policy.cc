@@ -28,6 +28,8 @@ constexpr auto kBrowserLevel =
         // Contract v1 §4.6: "use this tab".
         {"Magican.bindTab", BrowserLevelAction::kBindTab},
         {"Magican.checkTapeBranch", BrowserLevelAction::kCheckTapeBranch},
+        {"Magican.checkFirstDropNote",
+         BrowserLevelAction::kCheckFirstDropNote},
         {"Magican.bindTapeBranch", BrowserLevelAction::kBindTapeBranch},
         // Contract v1 §4.8: the trace observer (P1-trace).
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
@@ -52,6 +54,12 @@ constexpr auto kBrowserLevel =
          BrowserLevelAction::kCaptureContextualAssistTab},
         {"Magican.readOriginalLessonExecution",
          BrowserLevelAction::kReadOriginalLessonExecution},
+        {"Magican.prepareAppTapePlayback",
+         BrowserLevelAction::kPrepareAppTapePlayback},
+        {"Magican.commitAppTapePlayback",
+         BrowserLevelAction::kCommitAppTapePlayback},
+        {"Magican.permitAppTapePlaybackRequest",
+         BrowserLevelAction::kPermitAppTapePlaybackRequest},
         {"Magican.runOriginalLessonStep",
          BrowserLevelAction::kRunOriginalLessonStep},
         // Magician's WhatsApp ring view, Magician only (contract v1.1 §14,

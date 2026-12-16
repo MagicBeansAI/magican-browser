@@ -97,6 +97,7 @@ class WebAutofillClient;
 class WebRecordReplayClient;
 class WebContentCaptureClient;
 class WebContentSettingsClient;
+class WebElement;
 class WebLocalFrameClient;
 class WebFrameWidget;
 class WebHistoryItem;
@@ -237,6 +238,26 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
   }
 
   virtual WebDocument GetDocument() const = 0;
+
+  using PointerReleaseObserver =
+      base::RepeatingCallback<void(const base::UnguessableToken&,
+                                   const WebElement&)>;
+  // Runs synchronously before a tagged release is dispatched to its target.
+  virtual void SetPointerReleaseObserver(PointerReleaseObserver observer) = 0;
+  enum class TapeInputWitnessType {
+    kKey,
+    kTouch,
+    kInsertText,
+    kWheelRegion,
+    kWheelDocument,
+  };
+  // Runs synchronously before a tagged wheel, key, touch-end or text commit
+  // is dispatched.
+  using InputWitnessObserver = base::RepeatingCallback<void(
+      const base::UnguessableToken&,
+      const WebElement&,
+      TapeInputWitnessType type)>;
+  virtual void SetInputWitnessObserver(InputWitnessObserver observer) = 0;
   virtual InitiatorStateToken GetInitiatorStateToken() const = 0;
 
   // The name of this frame. If no name is given, empty string is returned.
@@ -569,6 +590,12 @@ class BLINK_EXPORT WebLocalFrame : public WebFrame {
 
   // Selection -----------------------------------------------------------
   virtual void CenterSelection() = 0;
+
+  // Internal browser sampler. Empty means the current frame did not provide
+  // a positive proof of unchanged, unobscured, presented text.
+  virtual void RequestVisibleReadingExcerpt(
+      base::RepeatingCallback<bool()> still_authorized,
+      base::OnceCallback<void(const WebString&)> callback) = 0;
 
   virtual bool HasSelection() const = 0;
 

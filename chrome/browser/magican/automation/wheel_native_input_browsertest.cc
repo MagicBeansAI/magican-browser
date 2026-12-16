@@ -9,11 +9,14 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/json/json_reader.h"
 #include "base/test/test_future.h"
 #include "base/time/time.h"
 #include "chrome/browser/magican/automation/browser_automation_host.h"
+#include "chrome/browser/magican/automation/tab_attachment.h"
 #include "chrome/browser/magican/wheel/wheel_controller.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
+#include "chrome/common/magican/native_control.mojom.h"
 #include "chrome/test/base/in_process_browser_test.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/devtools_agent_host.h"
@@ -22,7 +25,9 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
 #include "url/gurl.h"
@@ -260,6 +265,376 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(content::NavigateToURL(
       contents, embedded_test_server()->GetURL("/title2.html")));
   EXPECT_FALSE(registry.ReadTapeButton("lane", "execution", key, target, 8));
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       PointerReleaseWitnessPrecedesPageHandlers) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  const TabKey key = tab->GetHandle().raw_value();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML =
+      '<div role="button" style="position:fixed;left:0;top:0;width:100px;height:100px">' +
+      'Original control</div>';
+    document.querySelector('[role=button]').onpointerup = event => {
+      if (event.isTrusted)
+        event.currentTarget.textContent = 'Changed during release';
+    };
+  )"));
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(devtools);
+  const std::string target = devtools->GetId();
+  ASSERT_TRUE(host.FindTarget(target));
+  auto& registry = host.registry();
+  registry.GrantLane("lane");
+  ASSERT_TRUE(registry.Own("lane", key));
+  LaneCommand command;
+  command.lane = "lane";
+  command.tab = key;
+  command.work_receipt_epoch = registry.BindWorkActionReceipts(
+      "lane", "execution", /*fresh_grant=*/true, /*tape_enabled=*/true,
+      base::BindRepeating([](const base::DictValue&) {}));
+  command.work_action = "pointer_release";
+  command.command_id = 17;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto token = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(token.is_empty());
+
+  class InputReplies final : public TabChannelClient {
+   public:
+    void OnTabMessage(TabChannel*, std::string_view message) override {
+      auto reply = base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+      if (reply && reply->FindInt("id")) {
+        received.SetValue(reply->contains("result"));
+      }
+    }
+    void OnTabClosed(TabChannel*) override {}
+
+    base::test::TestFuture<bool> received;
+  } client;
+  auto channel = TabAttachment::Create(devtools, &client);
+  ASSERT_TRUE(channel);
+  channel->Send(R"({"id":1,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mousePressed","x":20,"y":20,"button":"left","buttons":1,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":2,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      2, token);
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_EQ(
+      "Changed during release",
+      content::EvalJs(contents,
+                      "document.querySelector('[role=button]').textContent"));
+
+  EXPECT_TRUE(registry
+                  .ReadTapePointerRelease("lane", "execution", key, target,
+                                          command.command_id)
+                  .is_empty());
+  registry.SendWorkActionReceipt(command);
+  EXPECT_EQ(token, registry.ReadTapePointerRelease("lane", "execution", key,
+                                                   target, command.command_id));
+  EXPECT_TRUE(registry
+                  .ReadTapePointerRelease("lane", "other", key, target,
+                                          command.command_id)
+                  .is_empty());
+
+  mojo::AssociatedRemote<mojom::NativeControlAgent> agent;
+  contents->GetPrimaryMainFrame()
+      ->GetRemoteAssociatedInterfaces()
+      ->GetInterface(&agent);
+  auto take = [&](const base::UnguessableToken& query) {
+    base::test::TestFuture<mojom::TapePointerReleaseDescriptionPtr> result;
+    agent->TakeTapePointerRelease(query, result.GetCallback());
+    return result.Take();
+  };
+  EXPECT_FALSE(take(base::UnguessableToken::Create()));
+  const auto description = take(token);
+  ASSERT_TRUE(description);
+  EXPECT_EQ("button", description->role);
+  EXPECT_EQ("Original control", description->name);
+  EXPECT_FALSE(take(token));
+
+  ++command.command_id;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto untagged = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(untagged.is_empty());
+  channel->Send(R"({"id":3,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_FALSE(take(untagged));
+  EXPECT_TRUE(
+      registry.ReadTapePointerRelease("lane", "execution", key, target, 17)
+          .is_empty());
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML =
+      '<input role="button" aria-label="Private owner entry" ' +
+      'value="Typed value" style="position:fixed;left:0;top:0;width:100px;height:100px">';
+  )"));
+  ++command.command_id;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto editable = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(editable.is_empty());
+  channel->Send(R"({"id":4,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mousePressed","x":20,"y":20,"button":"left","buttons":1,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":5,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      5, editable);
+  ASSERT_TRUE(client.received.Take());
+  const auto editable_description = take(editable);
+  EXPECT_FALSE(editable_description && editable_description->name);
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <div id="capture" role="button"
+           style="position:fixed;left:0;top:0;width:100px;height:100px">Drag</div>
+      <div id="under-release" role="button"
+           style="position:fixed;left:150px;top:0;width:100px;height:100px">Other</div>
+    `;
+    const capturer = document.querySelector('#capture');
+    capturer.onpointerdown = e => capturer.setPointerCapture(e.pointerId);
+    capturer.onpointerup = e => { window.releaseRecipient = e.target.id; };
+  )"));
+  EXPECT_EQ("under-release",
+            content::EvalJs(contents, "document.elementFromPoint(180,20).id"));
+  ++command.command_id;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto captured = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(captured.is_empty());
+  channel->Send(R"({"id":6,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mousePressed","x":20,"y":20,"button":"left","buttons":1,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->Send(R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseMoved","x":180,"y":20,"button":"none","buttons":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":8,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":180,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      8, captured);
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_EQ("capture", content::EvalJs(contents, "window.releaseRecipient"));
+  EXPECT_FALSE(take(captured));
+
+  // Dirty style before dispatch withholds the name instead of flushing.
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML =
+      '<button id="dirty" style="position:fixed;left:0;top:0;width:100px;height:100px">Dirty style</button>';
+    document.querySelector('#dirty').style.fontWeight = 'bold';
+  )"));
+  ++command.command_id;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto dirty = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(dirty.is_empty());
+  channel->Send(R"({"id":9,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseReleased","x":20,"y":20,"button":"left","buttons":0,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_FALSE(take(dirty));
+}
+
+IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
+                       ActionWitnessesCoverRemainingFamilies) {
+  embedded_test_server()->ServeFilesFromSourceDirectory("content/test/data");
+  ASSERT_TRUE(embedded_test_server()->Start());
+  auto* tab = GetTabListInterface()->GetActiveTab();
+  ASSERT_TRUE(tab);
+  const TabKey key = tab->GetHandle().raw_value();
+  auto* contents = tab->GetContents();
+  ASSERT_TRUE(content::NavigateToURL(
+      contents, embedded_test_server()->GetURL("/title1.html")));
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML =
+      '<div style="height:2000px"></div>' +
+      '<button id="focused" style="position:fixed;left:0;top:0;width:100px;height:100px">Save draft</button>' +
+      '<input id="entry" type="text" style="position:fixed;left:0;top:150px;width:150px">';
+  )"));
+
+  BrowserAutomationHost host;
+  host.StartWheel();
+  auto devtools = content::DevToolsAgentHost::GetOrCreateFor(contents);
+  ASSERT_TRUE(devtools);
+  const std::string target = devtools->GetId();
+  ASSERT_TRUE(host.FindTarget(target));
+  auto& registry = host.registry();
+  registry.GrantLane("lane");
+  ASSERT_TRUE(registry.Own("lane", key));
+  LaneCommand command;
+  command.lane = "lane";
+  command.tab = key;
+  command.work_receipt_epoch = registry.BindWorkActionReceipts(
+      "lane", "execution", /*fresh_grant=*/true, /*tape_enabled=*/true,
+      base::BindRepeating([](const base::DictValue&) {}));
+
+  class InputReplies final : public TabChannelClient {
+   public:
+    void OnTabMessage(TabChannel*, std::string_view message) override {
+      auto reply = base::JSONReader::ReadDict(message, base::JSON_PARSE_RFC);
+      if (reply && reply->FindInt("id")) {
+        received.SetValue(reply->contains("result"));
+      }
+    }
+    void OnTabClosed(TabChannel*) override {}
+    base::test::TestFuture<bool> received;
+  } client;
+  auto channel = TabAttachment::Create(devtools, &client);
+  ASSERT_TRUE(channel);
+  mojo::AssociatedRemote<mojom::NativeControlAgent> agent;
+  contents->GetPrimaryMainFrame()
+      ->GetRemoteAssociatedInterfaces()
+      ->GetInterface(&agent);
+  auto take = [&](const base::UnguessableToken& query) {
+    base::test::TestFuture<mojom::TapePointerReleaseDescriptionPtr> result;
+    agent->TakeTapePointerRelease(query, result.GetCallback());
+    return result.Take();
+  };
+  int next_id = 1;
+  auto send_input = [&](const std::string& json,
+                        const base::UnguessableToken& token) {
+    const int id = next_id++;
+    channel->SendWithTapeInputWitness(json, id, token);
+    EXPECT_TRUE(client.received.Take());
+  };
+
+  ASSERT_TRUE(content::ExecJs(contents, "document.querySelector('#focused').focus(); true;"));
+  command.work_action = "key";
+  command.command_id = 21;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto key_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(key_token.is_empty());
+  send_input(R"({"id":1,"method":"Input.dispatchKeyEvent","params":{
+    "type":"keyDown","key":"Enter","code":"Enter","windowsVirtualKeyCode":13
+  }})", key_token);
+  const auto key_description = take(key_token);
+  ASSERT_TRUE(key_description);
+  EXPECT_EQ("button", key_description->role);
+  EXPECT_FALSE(key_description->name.has_value());
+
+  command.work_action = "scroll";
+  command.command_id = 22;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto wheel_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(wheel_token.is_empty());
+  send_input(R"({"id":2,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseWheel","x":50,"y":50,"deltaX":0,"deltaY":120
+  }})", wheel_token);
+  const auto wheel_description = take(wheel_token);
+  // An offset change is not yet tied to this exact wheel sequence.
+  EXPECT_FALSE(wheel_description);
+
+  command.work_action = "touch";
+  command.command_id = 23;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto touch_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(touch_token.is_empty());
+  ++next_id;  // The un-witnessed touchStart also consumes protocol id 3.
+  channel->Send(R"({"id":3,"method":"Input.dispatchTouchEvent","params":{
+    "type":"touchStart","touchPoints":[{"x":20,"y":20,"id":1}]
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  send_input(R"({"id":4,"method":"Input.dispatchTouchEvent","params":{
+    "type":"touchEnd","touchPoints":[]
+  }})", touch_token);
+  const auto touch_description = take(touch_token);
+  ASSERT_TRUE(touch_description);
+  EXPECT_EQ("button", touch_description->role);
+
+  ASSERT_TRUE(content::ExecJs(contents, "document.querySelector('#entry').focus(); true;"));
+  command.work_action = "type";
+  command.command_id = 24;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto type_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(type_token.is_empty());
+  send_input(R"({"id":5,"method":"Input.insertText","params":{
+    "text":"hello"
+  }})", type_token);
+  EXPECT_FALSE(take(type_token));
+  EXPECT_EQ("hello", content::EvalJs(contents, "document.querySelector('#entry').value"));
+
+  // A successful no-op and a page-cancelled insertion cannot attest an edit.
+  command.command_id = 124;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto empty_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(empty_token.is_empty());
+  send_input(R"({"id":6,"method":"Input.insertText","params":{"text":""}})", empty_token);
+  EXPECT_FALSE(take(empty_token));
+  ASSERT_TRUE(content::ExecJs(contents,
+      "document.querySelector('#entry').addEventListener('beforeinput', e => e.preventDefault());"));
+  command.command_id = 125;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto cancelled_token = host.PrepareTapeInputWitness(command);
+  ASSERT_FALSE(cancelled_token.is_empty());
+  send_input(R"({"id":7,"method":"Input.insertText","params":{"text":"blocked"}})", cancelled_token);
+  EXPECT_FALSE(take(cancelled_token));
+  EXPECT_EQ("hello", content::EvalJs(contents, "document.querySelector('#entry').value"));
+
+  command.work_action = "capture";
+  command.command_id = 25;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  host.PrepareTapeDocumentWitness(command);
+  host.ConfirmTapeDocumentWitness(command);
+  registry.SendWorkActionReceipt(command);
+  const auto* captured_doc =
+      registry.ReadTapeWitness("lane", "execution", key, target, 25);
+  ASSERT_TRUE(captured_doc);
+  EXPECT_EQ("document", captured_doc->role);
+  EXPECT_FALSE(captured_doc->name.has_value());
+
+  const GURL destination = embedded_test_server()->GetURL("/title2.html");
+  command.work_action = "navigate";
+  command.method = "Page.navigate";
+  command.command_id = 26;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  host.PrepareTapeNavigation(command, destination);
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/true);
+  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
+  const std::string nav_request =
+      R"({"id":6,"method":"Page.navigate","params":{"url":")" +
+      destination.spec() + R"("}})";
+  channel->Send(nav_request);
+  ASSERT_TRUE(client.received.Take());
+  ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
+              destination);
+  // Page.navigate without its loaderId fails closed.
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/true);
+  EXPECT_FALSE(registry.ReadTapeWitness("lane", "execution", key, target, 26));
+
+  const GURL reloaded = embedded_test_server()->GetURL("/title1.html");
+  command.method = "Page.reload";
+  command.command_id = 27;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  host.PrepareTapeNavigation(command, GURL());
+  channel->Send(R"({"id":7,"method":"Page.reload","params":{}})");
+  ASSERT_TRUE(client.received.Take());
+  ASSERT_TRUE(contents->GetPrimaryMainFrame()->GetLastCommittedURL() ==
+              reloaded);
+  host.ConfirmTapeNavigation(command, std::nullopt,
+                             /*require_loader_id=*/false);
+  registry.SendWorkActionReceipt(command);
+  const auto* nav_doc =
+      registry.ReadTapeWitness("lane", "execution", key, target, 27);
+  ASSERT_TRUE(nav_doc);
+  EXPECT_EQ("document", nav_doc->role);
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,

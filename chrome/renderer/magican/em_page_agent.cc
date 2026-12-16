@@ -129,6 +129,7 @@ void EmPageAgent::Bind(
 }
 
 void EmPageAgent::Stop() {
+  CancelVisibleExcerpt();
   armed_ = false;
   user_scroll_unreported_ = false;
   poll_timer_.Stop();
@@ -149,7 +150,7 @@ void EmPageAgent::DidCreateNewDocument() {
 }
 
 void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
-  if (!armed_ || !host_.is_bound()) {
+  if (!armed_ || !host_.is_bound() || !poll_timer_.IsRunning()) {
     return;
   }
   // kUser is the keyboard and scrollbar user-scroll path. kCompositor is also
@@ -160,15 +161,19 @@ void EmPageAgent::DidChangeScrollOffset(blink::mojom::ScrollType type) {
 }
 
 void EmPageAgent::Arm(
-    mojo::PendingAssociatedRemote<mojom::EmPageHost> host) {
+    mojo::PendingAssociatedRemote<mojom::EmPageHost> host,
+    bool reading_enabled) {
   host_.reset();
   host_.Bind(std::move(host));
   host_.set_disconnect_handler(
       base::BindOnce(&EmPageAgent::Stop, weak_factory_.GetWeakPtr()));
   armed_ = true;
-  poll_timer_.Start(FROM_HERE, base::Milliseconds(450), this,
-                    &EmPageAgent::Poll);
-  Poll();
+  poll_timer_.Stop();
+  if (reading_enabled) {
+    poll_timer_.Start(FROM_HERE, base::Milliseconds(450), this,
+                      &EmPageAgent::Poll);
+    Poll();
+  }
 }
 
 void EmPageAgent::Disarm() {
@@ -189,8 +194,32 @@ void EmPageAgent::SelectionIsPrivate(SelectionIsPrivateCallback callback) {
   std::move(callback).Run(is_private, std::move(line_rects));
 }
 
+void EmPageAgent::ReadVisibleExcerpt(ReadVisibleExcerptCallback callback) {
+  auto* frame = render_frame()->GetWebFrame();
+  if (!armed_ || !host_.is_bound() || !frame) {
+    std::move(callback).Run(std::string());
+    return;
+  }
+  CancelVisibleExcerpt();
+  auto authority = excerpt_authority_.GetWeakPtr();
+  frame->RequestVisibleReadingExcerpt(
+      base::BindRepeating([](base::WeakPtr<EmPageAgent> guard) {
+        return !!guard;
+      }, authority),
+      base::BindOnce(
+          [](base::WeakPtr<EmPageAgent> guard, ReadVisibleExcerptCallback reply,
+             const blink::WebString& text) {
+            std::move(reply).Run(guard ? text.Utf8() : std::string());
+          },
+          authority, std::move(callback)));
+}
+
+void EmPageAgent::CancelVisibleExcerpt() {
+  excerpt_authority_.InvalidateWeakPtrs();
+}
+
 void EmPageAgent::Poll() {
-  if (!armed_ || !host_.is_bound()) {
+  if (!armed_ || !host_.is_bound() || !poll_timer_.IsRunning()) {
     return;
   }
   const bool user_operation = user_scroll_unreported_;

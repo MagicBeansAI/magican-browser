@@ -16,6 +16,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/observer_list.h"
+#include "base/unguessable_token.h"
 #include "content/browser/devtools/protocol/protocol.h"
 #include "content/common/content_export.h"
 #include "content/public/browser/devtools_agent_host_client_channel.h"
@@ -100,6 +101,8 @@ class DevToolsSession : public protocol::FrontendChannel,
   content::DevToolsAgentHostClient* GetClient() override;
 
   DevToolsSession* GetRootSession();
+  base::UnguessableToken TakePointerReleaseWitnessToken();
+  base::UnguessableToken TakeTapeInputWitnessToken();
 
   // Browser-only sessions do not talk to mojom::DevToolsAgent, but instead
   // handle all protocol messages locally in the browser process.

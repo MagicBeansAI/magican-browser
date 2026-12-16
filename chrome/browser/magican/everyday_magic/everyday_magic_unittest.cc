@@ -20,6 +20,7 @@
 #include "base/time/time.h"
 #include "net/base/ip_address.h"
 #include "net/base/net_errors.h"
+#include "net/http/http_response_headers.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "url/gurl.h"
 
@@ -153,6 +154,29 @@ TEST(EmDenylistTest, SeedAndBoundary) {
   EXPECT_TRUE(list.Matches(GURL("https://docs.google.com/document/d/1")));
 }
 
+TEST(EmDenylistTest, CorrespondenceIsSelectionOnly) {
+  const Denylist list({}, {});
+  PageFacts page;
+  page.primary = true;
+  page.network_public = true;
+  page.url = GURL("https://mail.google.com/mail/u/0/#inbox");
+  EXPECT_EQ(ExcludePage(page, list), Exclusion::kSensitive);
+  EXPECT_EQ(ExcludePage(page, list, /*allow_correspondence_selection=*/true),
+            Exclusion::kNone);
+  EXPECT_EQ(list.CorrespondenceFor(page.url), CorrespondenceKind::kMail);
+  EXPECT_EQ(list.CorrespondenceFor(GURL("https://web.whatsapp.com/")),
+            CorrespondenceKind::kChat);
+  EXPECT_FALSE(list.CorrespondenceFor(GURL("https://mail.google.com:8443/")));
+  EXPECT_FALSE(list.CorrespondenceFor(GURL("https://login.mail.google.com/")));
+
+  const Denylist denied({}, {"google.com"});
+  EXPECT_EQ(ExcludePage(page, denied, /*allow_correspondence_selection=*/true),
+            Exclusion::kSensitive);
+  page.no_ai = true;
+  EXPECT_EQ(ExcludePage(page, list, /*allow_correspondence_selection=*/true),
+            Exclusion::kNoAi);
+}
+
 TEST(EmDenylistTest, UserAndAdminSuffixes) {
   const Denylist list({"https://bad.com", "has space.com", "nodot",
                        "example.test.", "Example.Test"},
@@ -182,6 +206,41 @@ TEST(EmSwitchTest, PositiveReadIsDefaultOrOwner) {
   EXPECT_FALSE(IsPositiveSettings(ParseSettingsBody(200, "{")));
   EXPECT_FALSE(IsPositiveSettings(
       ParseSettingsBody(200, R"({"enabled":true})")));
+}
+
+TEST(EmSwitchTest, CorrespondenceRequiresPositiveOwnerOptIn) {
+  EXPECT_TRUE(
+      ParseSettingsBody(
+          200,
+          R"({"enabled":true,"set_by":"owner","notice_correspondence":true})")
+          .notice_correspondence);
+  for (
+      const auto* body : {
+          R"({"enabled":true,"set_by":"owner"})",
+          R"({"enabled":true,"set_by":"owner","notice_correspondence":"true"})",
+          R"({"enabled":false,"set_by":"owner","notice_correspondence":true})",
+          R"({"enabled":true,"set_by":"default","notice_correspondence":true})",
+      }) {
+    EXPECT_FALSE(ParseSettingsBody(200, body).notice_correspondence);
+  }
+}
+
+TEST(EmSwitchTest, OffRefreshRetiresStreamWithDelayedCorrespondenceOn) {
+  const auto delayed_on = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"owner","notice_correspondence":true})");
+  ASSERT_TRUE(delayed_on.notice_correspondence);
+  EXPECT_TRUE(CanKeepSettingsStream(delayed_on, /*binding_current=*/true));
+
+  const auto refresh_off = ParseSettingsBody(
+      200, R"({"enabled":true,"set_by":"owner","notice_correspondence":false})");
+  ASSERT_TRUE(IsPositiveSettings(refresh_off));
+  // Even in the same scope, a successful global refresh cannot resume from
+  // this subscription. Its delayed On belongs to the retired stream epoch.
+  EXPECT_FALSE(CanKeepSettingsStream(refresh_off, /*binding_current=*/true));
+  EXPECT_FALSE(CanKeepSettingsStream(delayed_on, /*binding_current=*/false));
+  EXPECT_FALSE(CanKeepSettingsStream(
+      ParseSettingsBody(200, R"({"enabled":true,"set_by":"owner"})"),
+      /*binding_current=*/true));
 }
 
 TEST(EmSelectTest, FloorClipDedupAndUtf8) {
@@ -505,6 +564,99 @@ TEST(EmMomentTest, JsonKeepsTheContractFields) {
   EXPECT_FALSE(BuildMomentJson(over));
 }
 
+TEST(EmMomentTest, VisibleExcerptIsBoundedAndAmbientOnly) {
+  MomentDraft draft = SelectDraft();
+  draft.excerpt = "visible words";
+  EXPECT_FALSE(BuildMomentJson(draft));
+
+  draft.kind = MomentKind::kArticleDone;
+  draft.selection.clear();
+  const auto sample = BuildMomentJson(draft);
+  ASSERT_TRUE(sample);
+  const auto body = Parse(*sample);
+  ASSERT_TRUE(body.FindString("excerpt"));
+  EXPECT_EQ(*body.FindString("excerpt"), "visible words");
+
+  draft.excerpt = std::string(4001, 'a');
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "line\nmarker";
+  EXPECT_FALSE(BuildMomentJson(draft));
+  draft.excerpt = "visible words";
+  draft.url = "https://example.com/article?session=private";
+  EXPECT_FALSE(BuildMomentJson(draft));
+}
+
+TEST(EmMomentTest, TerminalVideoPositionIsRequiredAndKindSpecific) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("kind"), "video_ended");
+  EXPECT_EQ(body.FindInt("video_position_ms"), 107400);
+  EXPECT_FALSE(body.Find("selection"));
+  EXPECT_FALSE(body.Find("excerpt"));
+
+  video.video_position_ms = kMaxVideoPositionMs + 1;
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.video_position_ms = 107400;
+  video.kind = MomentKind::kArticleDone;
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
+TEST(EmMomentTest, VideoCaptionIsOptionalGenericContent) {
+  MomentDraft video = SelectDraft();
+  video.kind = MomentKind::kVideoEnded;
+  video.selection.clear();
+  video.video_position_ms = 12000;
+  video.url = "https://example.org/watch";
+  video.excerpt = "Welcome to the planetarium.";
+  const auto json = BuildMomentJson(video);
+  ASSERT_TRUE(json);
+  const auto body = Parse(*json);
+  EXPECT_EQ(*body.FindString("excerpt"), video.excerpt);
+  EXPECT_EQ(body.FindInt("video_position_ms"), 12000);
+  EXPECT_FALSE(body.Find("video_captions"));
+
+  video.excerpt = Repeat('x', kMaxVisibleExcerptBytes + 1);
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "bad\ncaption";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.excerpt = "Public captions";
+  video.url = "https://example.org/watch?private=42";
+  EXPECT_FALSE(BuildMomentJson(video));
+  video.url = "http://example.org/watch";
+  EXPECT_FALSE(BuildMomentJson(video));
+}
+
+TEST(EmMomentTest, CorrespondenceOpenCarriesOnlyTheExactOrigin) {
+  MomentDraft notice = SelectDraft();
+  notice.title.clear();
+  notice.selection.clear();
+  notice.url = "https://mail.google.com/";
+  notice.kind = MomentKind::kEmailOpened;
+  const auto email = BuildMomentJson(notice);
+  ASSERT_TRUE(email);
+  const auto body = Parse(*email);
+  EXPECT_EQ(*body.FindString("kind"), "email_opened");
+  EXPECT_EQ(*body.FindString("url"), notice.url);
+  EXPECT_FALSE(body.Find("selection"));
+  EXPECT_FALSE(body.Find("excerpt"));
+  notice.url = "https://mail.google.com/mail/u/0/";
+  EXPECT_FALSE(BuildMomentJson(notice));
+  notice.kind = MomentKind::kChatOpened;
+  notice.url = "https://web.whatsapp.com/";
+  ASSERT_TRUE(BuildMomentJson(notice));
+  notice.title = "A private conversation";
+  EXPECT_FALSE(BuildMomentJson(notice));
+  notice.title.clear();
+  notice.selection = "A private message";
+  EXPECT_FALSE(BuildMomentJson(notice));
+}
+
 TEST(EmMomentTest, ClassifyAndQueue) {
   EXPECT_EQ(ClassifyIngress(net::OK, 202), IngressDisposition::kAccept);
   EXPECT_EQ(ClassifyIngress(net::ERR_FAILED, 0), IngressDisposition::kRetry);
@@ -604,6 +756,64 @@ TEST(EmPageTest, BrowserExclusionsWin) {
   PageFacts devtools = PublicPage("https://example.com/");
   devtools.devtools = true;
   EXPECT_EQ(ExcludePage(devtools, list), Exclusion::kDevTools);
+}
+
+TEST(EmPageTest, ExcerptRequiresAnExplicitStaticPublicArticleResponse) {
+  const GURL article("https://www.rfc-editor.org/rfc/rfc9110.html");
+  auto headers = [](std::string_view cache_policy, std::string_view csp,
+                    std::string_view vary) {
+    return net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+        .AddHeader("Content-Type", "text/html; charset=utf-8")
+        .AddHeader("Cache-Control", cache_policy)
+        .AddHeader("Content-Security-Policy", csp)
+        .AddHeader("Vary", vary)
+        .Build();
+  };
+  constexpr std::string_view kPublic = "public, s-maxage=3600";
+  constexpr std::string_view kStatic = "default-src 'none'";
+  EXPECT_TRUE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, kStatic, "Accept-Encoding")));
+  for (const auto* policy : {"private, public, s-maxage=3600", "public",
+                             "public, s-maxage=0", "public, s-maxage=5, s-maxage=10"}) {
+    EXPECT_FALSE(IsPublicStaticArticleResponse(
+        article, *headers(policy, kStatic, "Accept-Encoding")));
+  }
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, kStatic, "Cookie")));
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      article, *headers(kPublic, "default-src 'none'; script-src-elem 'self'",
+                        "Accept-Encoding")));
+  EXPECT_FALSE(IsPublicStaticArticleResponse(
+      GURL("https://www.rfc-editor.org/rfc/rfc9110.html?view=preview"),
+      *headers(kPublic, kStatic, "Accept-Encoding")));
+}
+
+TEST(EmPageTest, CaptionCannotAuthorizeASignedInEmbeddingDocument) {
+  const GURL player("https://example.org/public-video.html");
+  const auto public_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_TRUE(
+      IsPublicCaptionDocumentResponse(player, *public_document, true));
+  // Identical URL, public response directives and a separately eligible VTT
+  // track cannot override a credentialed top-level navigation.
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *public_document, false));
+
+  const auto personalized_document =
+      net::HttpResponseHeaders::Builder(net::HttpVersion(1, 1), "200 OK")
+          .AddHeader("Content-Type", "text/html")
+          .AddHeader("Cache-Control", "public, s-maxage=3600")
+          .AddHeader("Vary", "Cookie")
+          .AddHeader("Content-Security-Policy",
+                     "default-src 'none'; media-src 'self'")
+          .Build();
+  EXPECT_FALSE(
+      IsPublicCaptionDocumentResponse(player, *personalized_document, true));
 }
 
 TEST(EmTextTest, RefusesInvalidUtf8) {

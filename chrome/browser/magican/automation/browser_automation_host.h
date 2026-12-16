@@ -22,6 +22,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/magican/automation/automation_session.h"
 #include "chrome/browser/magican/automation/lane_registry.h"
 #include "chrome/browser/magican/automation/rendering_probe.h"
@@ -76,6 +77,10 @@ class TablessLaneStore;
 // AutomationHost backed by the real browser: tabs come from the DevTools
 // agent hosts of regular-profile tabs, new tabs open through Navigate(), and
 // owned tabs are watched for popups (O3) and destruction (O7). UI thread.
+#if BUILDFLAG(IS_MAC)
+class AppTapePlaybackController;
+#endif
+
 class BrowserAutomationHost : public AutomationHost,
                               public ProfileObserver,
                               public LaneStatusObserver,
@@ -134,6 +139,20 @@ class BrowserAutomationHost : public AutomationHost,
 
   // AutomationHost:
   LaneRegistry& registry() override;
+  base::UnguessableToken PrepareTapePointerRelease(
+      const LaneCommand& command) override;
+  base::UnguessableToken PrepareTapeInputWitness(
+      const LaneCommand& command) override;
+  void PrepareTapeDocumentWitness(const LaneCommand& command) override;
+  void ConfirmTapeDocumentWitness(const LaneCommand& command) override;
+  void NoteTapeNativeScroll(const LaneCommand& command);
+  void PrepareTapeNavigation(const LaneCommand& command,
+                             const GURL& expected_url) override;
+  void ConfirmTapeNavigation(
+      const LaneCommand& command,
+      const std::optional<base::UnguessableToken>& loader_id,
+      bool require_loader_id = false) override;
+  void CancelTapeNavigation(const LaneCommand& command) override;
   // The strip calls TakeWheelOnUserInput and RequestResume. It does not
   // release a hold.
   wheel::WheelController* wheel_controller() {
@@ -199,6 +218,7 @@ class BrowserAutomationHost : public AutomationHost,
   void ReadSnapshotStructure(TabKey tab, SnapshotReply reply) override;
   bool ContextualAssistAvailable() override;
   bool TabManagementAvailable() override;
+  bool CheckFirstDropNoteSource(const base::DictValue& params) override;
   void HandleTabManagementRequest(AutomationSession* session,
                                   BrowserLevelAction action,
                                   const base::DictValue& params,
@@ -217,6 +237,12 @@ class BrowserAutomationHost : public AutomationHost,
                        std::string_view reason) override;
   bool SetSyncEndpoint(std::string_view origin,
                        std::string_view token) override;
+#if BUILDFLAG(IS_MAC)
+  void HandleAppTapePlayback(AutomationSession* session,
+                             BrowserLevelAction action,
+                             const base::DictValue& params,
+                             ControlReply reply) override;
+#endif
   void OnControlSessionOpened(AutomationSession* session) override;
   void OnControlSessionClosed(AutomationSession* session) override;
   void OnSelectionSaveReceipt(const std::string& capture_id) override;
@@ -533,6 +559,14 @@ class BrowserAutomationHost : public AutomationHost,
   // Cookie scope B2: a frame of `tab` committed `url`; an owned tab adds its
   // site to the lane.
   void OnNavigationCommitted(TabKey tab, const GURL& url);
+  void OnPrimaryNavigationStarted(TabKey tab,
+                                  int64_t navigation_id,
+                                  const base::UnguessableToken& loader_id);
+  void OnPrimaryNavigationCommitted(
+      TabKey tab,
+      int64_t navigation_id,
+      bool succeeded,
+      const base::UnguessableToken& loader_id);
   // Adds the sites every frame of `contents`' primary page shows now, for a
   // tab that joins a lane after its first commits (a claimed popup, a bound
   // tab).
@@ -575,6 +609,9 @@ class BrowserAutomationHost : public AutomationHost,
   std::vector<raw_ptr<AutomationSession>> lane_sessions_;
   base::RepeatingCallbackList<void(bool)> control_connection_observers_;
   std::unique_ptr<tabs_ui::TabManagement> tab_management_;
+#if BUILDFLAG(IS_MAC)
+  std::unique_ptr<AppTapePlaybackController> app_tape_playback_;
+#endif
   // Contract v1.3. Null unless kMagicanTablessLanes is on (by default on
   // macOS). Destroyed first in the destructor, while its contents' watchers
   // can still run.

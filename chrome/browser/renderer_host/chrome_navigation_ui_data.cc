@@ -94,6 +94,7 @@ ChromeNavigationUIData::CreateForMainFrameNavigation(
 
 std::unique_ptr<content::NavigationUIData> ChromeNavigationUIData::Clone() {
   auto copy = std::make_unique<ChromeNavigationUIData>();
+  CopyExactNavigationDispatchTo(*copy);
 
   copy->is_using_https_as_default_scheme_ = is_using_https_as_default_scheme_;
   copy->force_no_https_upgrade_ = force_no_https_upgrade_;

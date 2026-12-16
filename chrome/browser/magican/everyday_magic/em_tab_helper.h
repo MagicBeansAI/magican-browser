@@ -49,8 +49,9 @@ class TabAudioCaptureSession;
 // window, and the page passes the browser denylist. A moment needs input
 // the browser can attribute to the primary document, not a process tag.
 // The renderer reports geometry and whether the selection is private.
-// A selection's text stays in memory until it is sent or wiped. Dwell and
-// article_done send the URL and the title and do not copy page text.
+// Selection and excerpt bytes stay in memory until they are sent or wiped.
+// Dwell and article completion can request a bounded visible-text excerpt
+// from a positively verified public document.
 // UI thread.
 class EmTabHelper : public content::WebContentsObserver,
                     public content::RenderWidgetHost::InputEventObserver,
@@ -134,7 +135,7 @@ class EmTabHelper : public content::WebContentsObserver,
   bool NetworkEvidenceCurrent() const;
   void RetireFinishSample();
   bool InActivePane() const;
-  bool AcceptingReports() const;
+  bool AcceptingReports(bool allow_correspondence_selection = false) const;
   bool PageStillEligible(int generation, std::string_view document_key) const;
   // WeakPtr cannot bind a method that returns a value. This thunk returns
   // false when the helper is gone.
@@ -155,7 +156,30 @@ class EmTabHelper : public content::WebContentsObserver,
                    base::TimeDelta elapsed,
                    std::string_view url);
   void CommitFinish(base::TimeTicks now);
-  void SendAmbient(MomentKind kind, int dwell_ms, uint64_t flight);
+  void MaybeSendCorrespondenceOpen();
+  void SendAmbient(MomentKind kind,
+                   int dwell_ms,
+                   uint64_t flight,
+                   const content::MediaPlayerId* ended_player = nullptr,
+                   base::TimeDelta ended_at = {});
+  void FinishVideoCaption(uint64_t epoch, std::string text);
+  void CancelVideoCaption();
+  void RequestVideoCaption(MomentDraft draft,
+                           uint64_t flight,
+                           const content::MediaPlayerId& player,
+                           base::TimeDelta ended_at);
+  void FinishAmbient(MomentDraft draft, uint64_t flight);
+  void OnVisibleExcerpt(uint64_t epoch, std::string excerpt);
+  void OnNativeExcerptCoverage(uint64_t epoch,
+                               base::RepeatingCallback<bool()> coverage);
+  void CancelVisibleExcerpt();
+
+  struct ExcerptFlight {
+    uint64_t flight;
+    content::WeakDocumentPtr document;
+    MomentDraft draft;
+    base::RepeatingCallback<bool()> native_coverage;
+  };
 
   // content::WebContentsObserver:
   void DidFinishNavigation(
@@ -170,6 +194,8 @@ class EmTabHelper : public content::WebContentsObserver,
   void OnTextSelectionChanged(content::RenderFrameHost* render_frame_host,
                               std::u16string_view selected_text) override;
   void OnVisibilityChanged(content::Visibility visibility) override;
+  void VideoPlaybackEnded(const content::MediaPlayerId& id,
+                          base::TimeDelta ended_at) override;
 
   // content::RenderWidgetHost::InputEventObserver:
   void OnInputEvent(const content::RenderWidgetHost& host,
@@ -186,6 +212,15 @@ class EmTabHelper : public content::WebContentsObserver,
                int32_t view_h,
                bool article,
                bool user_operation) override;
+
+  struct PendingVideoCaption {
+    uint64_t flight;
+    content::WeakDocumentPtr document;
+    MomentDraft draft;
+  };
+  std::optional<PendingVideoCaption> pending_video_caption_;
+  base::OneShotTimer video_caption_deadline_;
+  uint64_t video_caption_epoch_ = 0;
 
   raw_ptr<tabs::TabInterface> tab_ = nullptr;
   raw_ptr<Profile> profile_ = nullptr;
@@ -210,10 +245,17 @@ class EmTabHelper : public content::WebContentsObserver,
   base::RepeatingClosureList listening_observers_;
   bool gesture_since_nav_ = false;
   bool have_sample_ = false;
+  bool video_ended_sent_ = false;
   bool committed_public_network_ = false;
+  bool excerpt_document_verified_ = false;
+  std::optional<ExcerptFlight> excerpt_flight_;
+  uint64_t excerpt_epoch_ = 0;
+  base::OneShotTimer excerpt_deadline_;
+  bool caption_document_verified_ = false;
   bool select_credit_open_ = false;
   bool selecting_with_mouse_ = false;
   bool select_change_credited_ = false;
+  bool private_selection_sent_ = false;
   bool scroll_credit_open_ = false;
   bool scroll_credit_has_baseline_ = false;
   int scroll_credit_baseline_y_ = 0;

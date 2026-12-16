@@ -16,6 +16,7 @@
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
 #include "third_party/blink/renderer/core/frame/local_frame.h"
 #include "third_party/blink/renderer/core/frame/local_frame_view.h"
+#include "third_party/blink/renderer/core/frame/web_local_frame_impl.h"
 #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
 #include "third_party/blink/renderer/core/html/html_dialog_element.h"
 #include "third_party/blink/renderer/core/input/event_handler.h"
@@ -628,8 +629,11 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
             : nullptr);
 
     if (pointer_event) {
-      result = SendTouchPointerEvent(pointer_event_target.target_element,
-                                     pointer_event, web_pointer_event.hovering);
+      result = SendTouchPointerEvent(
+          pointer_event_target.target_element, pointer_event,
+          web_pointer_event.hovering, web_pointer_event.tape_witness,
+          web_pointer_event.pointer_type ==
+              WebPointerProperties::PointerType::kTouch);
     } else {
       result = WebInputEventResult::kNotHandled;
     }
@@ -654,7 +658,9 @@ WebInputEventResult PointerEventManager::DispatchTouchPointerEvent(
 WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     Element* target,
     PointerEvent* pointer_event,
-    bool hovering) {
+    bool hovering,
+    const base::UnguessableToken& tape_witness,
+    bool is_touch) {
   if (non_hovering_pointers_canceled_)
     return WebInputEventResult::kNotHandled;
 
@@ -671,6 +677,20 @@ WebInputEventResult PointerEventManager::SendTouchPointerEvent(
     // `ProcessCaptureAndPositionOfPointerEvent` below to immediately settle the
     // capture release.
     SetPointerCapture(pointer_event->pointerId(), target);
+  }
+
+  if (is_touch &&
+      pointer_event->type() == event_type_names::kPointerup &&
+      !tape_witness.is_empty() &&
+      pointer_event_factory_->GetPointerIdsOfNonHoveringPointers().size() ==
+          1 &&
+      frame_->IsOutermostMainFrame() && target && target->isConnected() &&
+      !target->IsInShadowTree() &&
+      &target->GetDocument() == frame_->GetDocument()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+      web_frame->NotifyInputWitness(
+          tape_witness, *target, WebLocalFrame::TapeInputWitnessType::kTouch);
+    }
   }
 
   WebInputEventResult result = DispatchPointerEvent(target, pointer_event);
@@ -1110,7 +1130,8 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
     const WebMouseEvent& mouse_event,
     const Vector<WebMouseEvent>& coalesced_events,
     const Vector<WebMouseEvent>& predicted_events,
-    bool skip_click_dispatch) {
+    bool skip_click_dispatch,
+    bool witness_hit_test) {
   DCHECK(event_type == WebInputEvent::Type::kPointerDown ||
          event_type == WebInputEvent::Type::kPointerMove ||
          event_type == WebInputEvent::Type::kPointerUp);
@@ -1159,6 +1180,11 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
   // MouseEvents before dispatching the PointerEvent.  Otherwise, a DOM
   // modification through the PointerEvent handler gives a wrong sequence of
   // boundary MouseEvent.
+  const PointerId pointer_id = pointer_event->pointerId();
+  const bool witness_uncaptured_hit =
+      witness_hit_test && !mouse_event.pointer_release_witness.is_empty() &&
+      !pointer_capture_target_.Contains(pointer_id) &&
+      !pending_pointer_capture_target_.Contains(pointer_id);
   Element* effective_target = ProcessCaptureAndPositionOfPointerEvent(
       pointer_event, target, &mouse_event);
 
@@ -1191,6 +1217,19 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
     }
   }
 
+  // The regular release path supplies the hit-test result. Do not substitute
+  // a different pointer-capture target or a recipient in a child document.
+  if (witness_uncaptured_hit && !pointer_capture_target_.Contains(pointer_id) &&
+      !pending_pointer_capture_target_.Contains(pointer_id) &&
+      pointer_event->type() == event_type_names::kPointerup &&
+      frame_->IsOutermostMainFrame() && target && effective_target == target &&
+      target->isConnected() && !target->IsInShadowTree() &&
+      &target->GetDocument() == frame_->GetDocument()) {
+    if (auto* web_frame = WebLocalFrameImpl::FromFrame(*frame_)) {
+      web_frame->NotifyPointerRelease(mouse_event.pointer_release_witness,
+                                      *target);
+    }
+  }
   WebInputEventResult result =
       DispatchPointerEvent(effective_target, pointer_event);
 
