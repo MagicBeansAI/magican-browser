@@ -113,6 +113,7 @@
 #include "third_party/blink/renderer/platform/audio/audio_source_provider_client.h"
 #include "third_party/blink/renderer/platform/bindings/exception_messages.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+#include "third_party/blink/renderer/platform/bindings/script_wrappable.h"
 #include "third_party/blink/renderer/platform/heap/disallow_new_wrapper.h"
 #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
 #include "third_party/blink/renderer/platform/heap/member.h"
@@ -5202,7 +5203,8 @@ void HTMLMediaElement::DidPlayerStartPlaying() {
   public_caption_track_.Clear();
   public_caption_ended_at_ = {};
   if (IsHTMLVideoElement() && !IsEncrypted() &&
-      currentSrc().ProtocolIs("https") && !currentSrc().HasQuery() &&
+      currentSrc().ProtocolIs("https") &&
+      !currentSrc().GetParsed().query.is_valid() &&
       currentSrc().User().empty() && currentSrc().Pass().empty()) {
     for (auto& track : Traversal<HTMLTrackElement>::ChildrenOf(*this)) {
       const auto* text_track = track.track();
@@ -5255,7 +5257,12 @@ void HTMLMediaElement::ReadPublicVideoCaptions(
   size_t bytes = 0;
   StringBuilder result;
   for (const auto& weak_cue : track->PublicCaptionCues()) {
-    const auto* cue = DynamicTo<VTTCue>(weak_cue.Get());
+    auto* tracked_cue = weak_cue.Get();
+    if (!tracked_cue) {
+      continue;
+    }
+    const auto* cue =
+        ScriptWrappable::TypeDispatcher(tracked_cue).ToMostDerived<VTTCue>();
     if (!cue || cue->track() != track->track() ||
         !cue->IsUnmodifiedTrackFileCue() || cue->text().length() > 4000 ||
         !std::isfinite(cue->startTime()) || cue->startTime() < 0 ||
@@ -5263,7 +5270,7 @@ void HTMLMediaElement::ReadPublicVideoCaptions(
       continue;
     }
     const String line = cue->text().SimplifyWhiteSpace();
-    if (line.empty() || line.Contains('<') || line.Contains('>')) {
+    if (line.empty() || line.contains('<') || line.contains('>')) {
       continue;
     }
     const size_t size = line.Utf8().size() + (bytes == 0 ? 0 : 1);
