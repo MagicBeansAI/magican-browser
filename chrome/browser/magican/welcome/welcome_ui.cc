@@ -3982,7 +3982,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_bookmark_deadline_.Start(
         FROM_HERE, base::Minutes(2),
         base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishSettle,
-                       weak_factory_.GetWeakPtr(), document,
+                       paired_bookmark_weak_factory_.GetWeakPtr(), document,
                        callback_id.Clone(),
                        sync::BookmarkJoinOutcome::kUnavailable));
     const auto* binding = expected.FindDict("binding");
@@ -4011,7 +4011,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
             },
             paired_bookmark_weak_factory_.GetWeakPtr(), target),
         base::BindOnce(&WelcomeMessageHandler::FinishJoinFinishSettle,
-                       weak_factory_.GetWeakPtr(), document,
+                       paired_bookmark_weak_factory_.GetWeakPtr(), document,
                        std::move(callback_id)),
         attempt_id.value_or(std::string()));
   }
@@ -4020,6 +4020,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               base::Value callback_id,
                               sync::BookmarkJoinOutcome outcome) {
     paired_bookmark_deadline_.Stop();
+    // A timed-out processor may report late. Only one result may advance the
+    // plan, and no old guard may start a subsequent profile's sync.
+    paired_bookmark_weak_factory_.InvalidateWeakPtrs();
     // The processor callback may be on its initial-merge stack.
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE,
