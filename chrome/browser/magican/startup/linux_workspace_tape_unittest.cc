@@ -93,6 +93,50 @@ TEST(LinuxWorkspaceTapeTest, ARedactedDuplicateWithdrawsPreviousFrameProof) {
   EXPECT_TRUE(tape.FramePath("shot_one", "").empty());
 }
 
+TEST(LinuxWorkspaceTapeTest, ProjectsOnlyRedactedTeachClicksAndReplaySteps) {
+  LinuxWorkspaceTape tape("task_one", "run_one");
+  InboundHttp page{.status = 200, .body = R"({
+    "execution_id":"run_one",
+    "observations":[
+      {"execution_id":"run_one","observation_id":"teach_one","captured_at":1,
+       "driver":"you","redacted":true,"tape_human_handoff":true,
+       "tape_teach_click":true,"tape_lesson_id":"secret_lesson",
+       "tape_tab_revision":"secret_revision","has_tape_preview":true},
+      {"execution_id":"run_one","observation_id":"handoff_one","captured_at":2,
+       "driver":"you","redacted":true,"tape_human_handoff":true,
+       "tape_teach_click":false},
+      {"execution_id":"run_one","observation_id":"spoofed_teach","captured_at":3,
+       "driver":"agent","redacted":true,"tape_human_handoff":true,
+       "tape_teach_click":true},
+      {"execution_id":"run_one","observation_id":"api_one","captured_at":4,
+       "driver":"agent","has_tape_preview":false,"tape_replay_step":"api"},
+      {"execution_id":"run_one","observation_id":"browser_one","captured_at":5,
+       "driver":"agent","has_tape_preview":true,"tape_replay_step":"browser"},
+      {"execution_id":"run_one","observation_id":"unknown_one","captured_at":6,
+       "driver":"agent","has_tape_preview":false,"tape_replay_step":"shell"}
+    ],
+    "next_before":null
+  })"};
+  auto reply =
+      base::JSONReader::ReadDict(tape.Page(page), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(reply);
+  const auto* rows = reply->FindList("observations");
+  ASSERT_TRUE(rows);
+  ASSERT_EQ(rows->size(), 6u);
+  const auto& teach = (*rows)[0].GetDict();
+  EXPECT_TRUE(teach.FindBool("redacted").value_or(false));
+  EXPECT_EQ(teach.FindBool("tape_teach_click"), true);
+  EXPECT_FALSE(teach.contains("tape_lesson_id"));
+  EXPECT_FALSE(teach.contains("tape_tab_revision"));
+  EXPECT_FALSE(teach.contains("has_tape_preview") &&
+               teach.FindBool("has_tape_preview").value_or(false));
+  EXPECT_FALSE((*rows)[1].GetDict().FindBool("tape_teach_click").value_or(false));
+  EXPECT_FALSE((*rows)[2].GetDict().FindBool("tape_teach_click").value_or(false));
+  EXPECT_EQ((*rows)[3].GetDict().FindString("tape_replay_step"), "api");
+  EXPECT_EQ((*rows)[4].GetDict().FindString("tape_replay_step"), "browser");
+  EXPECT_FALSE((*rows)[5].GetDict().contains("tape_replay_step"));
+}
+
 TEST(LinuxWorkspaceTapeTest, FrameRequiresPngContentTypeAndSignature) {
   InboundHttp frame{.status = 200,
                     .headers = {{"Content-Type", "image/png"}},

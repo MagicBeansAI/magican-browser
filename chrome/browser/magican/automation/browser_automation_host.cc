@@ -1220,7 +1220,15 @@ base::ScopedClosureRunner BrowserAutomationHost::BindOriginalLessonExecution(
   const auto tab = contents ? KeyFor(contents) : std::nullopt;
   if (!wheel_controller_ || !tab || ContentsFor(*tab) != contents ||
       contents->GetPrimaryMainFrame() != &original || !original.IsActive() ||
-      IsTabPrivate(*tab)) {
+      IsTabPrivate(*tab) || IsEdgeLane(execution.lane) ||
+      execution.lane.starts_with("stage-") ||
+      !registry_.IsOwned(execution.lane, *tab)) {
+    return {};
+  }
+  const auto current_execution =
+      wheel_controller_->ReadOriginalLessonExecution(*tab, execution.lane);
+  if (!current_execution ||
+      *current_execution != execution.execution_id) {
     return {};
   }
   return wheel_controller_->BindOriginalLessonExecution(
