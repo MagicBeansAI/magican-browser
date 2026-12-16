@@ -497,6 +497,7 @@ bool IsValidRequest(std::string_view operation, const base::DictValue& args) {
            family && family->size() <= 64;
   }
   if (operation == "getSnapshot" || operation == "openStorageSettings" ||
+      operation == "readJoinRecovery" ||
       operation == "checkJoinApproval") {
     return args.empty();
   }
@@ -1299,7 +1300,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                          *contents);
       return;
     }
-    if (operation == "readJoinSyncBinding" ||
+    if (operation == "readJoinRecovery" || operation == "readJoinSyncBinding" ||
         operation == "confirmJoinSyncBinding" ||
         operation == "submitJoinCode" || operation == "loadJoinWorkspaces" ||
         operation == "pairJoinWorkspace" || operation == "bookmarkJoinSets" ||
@@ -1674,6 +1675,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           callback_id, base::DictValue().Set("ok", true).Set("value", true));
       return;
     }
+    if (operation == "readJoinRecovery") {
+      HandleReadJoinRecovery(callback_id, profile, frame);
+      return;
+    }
     if (operation == "readJoinSyncBinding") {
       HandleReadJoinSyncBinding(callback_id, *args.FindString("set"),
                                 *args.FindString("workspaceId"), profile,
@@ -1710,6 +1715,61 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     HandleFinishJoin(callback_id, *args.FindList("workspaceIds"),
                      *args.FindDict("setModes"), profile,
                      frame, contents);
+  }
+
+  void HandleReadJoinRecovery(const base::Value& callback_id,
+                              Profile& profile,
+                              content::RenderFrameHost& frame) {
+    const auto document = frame.GetWeakDocumentPtr();
+    auto work = base::BindOnce([](base::FilePath path) {
+      const auto saved = ReadPairedJoinJournal(path);
+      base::DictValue result;
+      if (saved.state == PairedJournalState::kAbsent) {
+        result.Set("state", "absent");
+        return result;
+      }
+      const auto plan = saved.state == PairedJournalState::kPresent
+          ? base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC)
+          : std::nullopt;
+      const auto* selection = plan ? plan->FindList("selected_workspaces") : nullptr;
+      const auto* modes = plan ? plan->FindDict("set_modes") : nullptr;
+      const auto* choices = plan ? plan->FindDict("bookmark_choices") : nullptr;
+      if (!selection || !modes || !choices ||
+          !ValidatePairedRecoveryRows(*plan, *selection)) {
+        result.Set("state", "invalid");
+        return result;
+      }
+      result.Set("state", "present")
+          .Set("workspaceIds", selection->Clone())
+          .Set("setModes", modes->Clone())
+          .Set("bookmarkChoices", choices->Clone());
+      return result;
+    }, profile.GetPath());
+    auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
+        [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
+           base::Value callback, base::DictValue result) {
+          if (!self || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                                              self->web_ui()->GetWebContents()))
+            return;
+          const auto* state = result.FindString("state");
+          if (!state || *state == "invalid") {
+            self->ReplyError(callback, "sync_outcome_unknown", "The earlier join could not be restored.");
+            return;
+          }
+          if (*state == "absent") {
+            self->ResolveJavascriptCallback(callback, base::DictValue().Set("ok", true).Set("value", base::Value()));
+            return;
+          }
+          result.Remove("state");
+          self->ResolveJavascriptCallback(callback, base::DictValue().Set("ok", true).Set("value", std::move(result)));
+        }, weak_factory_.GetWeakPtr(), document, callback_id.Clone()));
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                        base::TaskPriority::USER_VISIBLE}, std::move(work), std::move(reply))) {
+      base::DictValue invalid;
+      invalid.Set("state", "invalid");
+      std::move(refused).Run(std::move(invalid));
+    }
   }
 
   void HandleReadJoinSyncBinding(const base::Value& callback_id,
