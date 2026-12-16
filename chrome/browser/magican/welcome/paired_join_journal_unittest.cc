@@ -149,20 +149,19 @@ TEST(PairedJoinJournalTest, CompletedStageRequiresExactAttemptAndScope) {
   other_prefs.SetByDottedPath("magican.sync.pipe_scope", other_scope.Clone());
   other_prefs.RemoveByDottedPath("magican.sync.completed_paired_bookmark_join");
   other_prefs.SetByDottedPath("magican.sync.paired_bookmark_join",
-                             other_scope.Clone());
+                              other_scope.Clone());
   ASSERT_TRUE(write(other_file, other_prefs));
   EXPECT_TRUE(verify_completed());
-  EXPECT_TRUE(
-      VerifyPairedJoinPrefs(other_profile.GetPath(), kOtherSyncId, other_scope));
+  EXPECT_TRUE(VerifyPairedJoinPrefs(other_profile.GetPath(), kOtherSyncId,
+                                    other_scope));
   EXPECT_FALSE(VerifyCompletedPairedJoinPrefs(
       other_profile.GetPath(), kOtherSyncId, other_scope, kOtherAttempt));
 
   other_prefs.RemoveByDottedPath("magican.sync.paired_bookmark_join");
-  other_prefs.SetByDottedPath(
-      "magican.sync.completed_paired_bookmark_join",
-      base::DictValue()
-          .Set("pending", other_scope.Clone())
-          .Set("attempt", kOtherAttempt));
+  other_prefs.SetByDottedPath("magican.sync.completed_paired_bookmark_join",
+                              base::DictValue()
+                                  .Set("pending", other_scope.Clone())
+                                  .Set("attempt", kOtherAttempt));
   ASSERT_TRUE(write(other_file, other_prefs));
   EXPECT_TRUE(verify_completed());
   EXPECT_TRUE(VerifyCompletedPairedJoinPrefs(
