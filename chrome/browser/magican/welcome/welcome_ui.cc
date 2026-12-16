@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -2091,14 +2092,23 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* principal = paired_offer_->FindString("principal");
-    const auto* binding = paired_offer_->FindDict("binding");
-    const auto* admitted_set =
-        binding ? binding->FindString("sign_in_set") : nullptr;
-    if (!admitted_set || sets.size() > 1 ||
-        (!sets.empty() && sets.front().GetString() != *admitted_set)) {
+    if (!principal || sets.size() > 64) {
       ReplyError(callback_id, "binding_changed",
                  "The sync profile changed. Check it and try again.");
       return;
+    }
+    std::set<std::string> requested;
+    for (const auto& value : sets) {
+      const auto* set = value.GetIfString();
+      const auto it = set ? verified_join_keys_.find(*set) : verified_join_keys_.end();
+      const auto* verified_principal = it != verified_join_keys_.end()
+          ? it->second.offer.FindString("principal") : nullptr;
+      if (!set || !requested.insert(*set).second || it == verified_join_keys_.end() ||
+          !verified_principal || *verified_principal != *principal ||
+          !JoinVerifiedKeyForOffer(it->second.offer)) {
+        ReplyError(callback_id, "binding_changed", "The sync profile changed. Check it and try again.");
+        return;
+      }
     }
     auto* local_state =
         g_browser_process ? g_browser_process->local_state() : nullptr;
@@ -2237,17 +2247,24 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                 content::WebContents& contents) {
     const auto* set = args.FindString("set");
     const auto* choice = args.FindString("choice");
+    const auto it = set ? verified_join_keys_.find(*set) : verified_join_keys_.end();
+    const auto* principal = paired_offer_ ? paired_offer_->FindString("principal") : nullptr;
+    const auto* verified_principal = it != verified_join_keys_.end()
+        ? it->second.offer.FindString("principal") : nullptr;
+    const auto* workspace = it != verified_join_keys_.end()
+        ? it->second.offer.FindString("workspace_id") : nullptr;
+    const auto live = edge::GetLiveSyncPipeAccesses();
     if (!set || !choice || (*choice != "keep" && *choice != "replace") ||
         !IsPairedSyncDocument(&frame, &contents) || !paired_offer_ ||
         paired_offer_id_.empty() || !IsCurrentPairedOffer(profile, paired_offer_id_) ||
-        !JoinVerifiedKeyForOffer(*paired_offer_)) {
+        it == verified_join_keys_.end() || !principal || !verified_principal ||
+        *principal != *verified_principal || !workspace ||
+        !JoinVerifiedKeyForOffer(it->second.offer) ||
+        std::ranges::none_of(live, [&](const auto& pipe) {
+          return pipe.owner_profile_path == profile.GetPath() && pipe.workspace == *workspace &&
+                 pipe.lease && pipe.lease->IsLive();
+        })) {
       ReplyError(callback_id, "sync_unavailable", "Check the sync profile and code again.");
-      return;
-    }
-    const auto* binding = paired_offer_->FindDict("binding");
-    const auto* offered_set = binding ? binding->FindString("sign_in_set") : nullptr;
-    if (!offered_set || *offered_set != *set) {
-      ReplyError(callback_id, "binding_changed", "The sync profile changed. Check it and try again.");
       return;
     }
     // The click records intent only. No bookmark or sync preference changes
