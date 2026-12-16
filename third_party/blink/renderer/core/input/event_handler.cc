@@ -1317,7 +1317,9 @@ WebInputEventResult EventHandler::HandleMouseReleaseEvent(
   DCHECK(!mouse_event.FromTouch());
   HitTestRequest::HitTestRequestType hit_type = HitTestRequest::kRelease;
   HitTestRequest request(hit_type);
-  MouseEventWithHitTestResults mev = GetMouseEventTarget(request, mouse_event);
+  bool used_hit_test = false;
+  MouseEventWithHitTestResults mev =
+      GetMouseEventTarget(request, mouse_event, &used_hit_test);
   LocalFrame* subframe = event_handling_util::GetTargetSubframe(mev);
   capturing_mouse_events_element_ = nullptr;
   if (subframe)
@@ -1334,7 +1336,8 @@ WebInputEventResult EventHandler::HandleMouseReleaseEvent(
         mev.Event(), Vector<WebMouseEvent>(), Vector<WebMouseEvent>(),
         (GetSelectionController().HasExtendedSelection() &&
          IsSelectionOverLink(mev)),
-        /*witness_hit_test=*/mev.InnerPossiblyPseudoElement() &&
+        /*witness_hit_test=*/used_hit_test &&
+            mev.InnerPossiblyPseudoElement() &&
             !mev.InnerPossiblyPseudoElement()->IsPseudoElement());
   }
   scroll_manager_->ClearResizeScrollableArea(false);
@@ -1662,11 +1665,11 @@ WebInputEventResult EventHandler::DispatchMousePointerEvent(
     const Vector<WebMouseEvent>& predicted_events,
     bool skip_click_dispatch,
     bool witness_hit_test) {
-  const auto& event_result = pointer_event_manager_->SendMousePointerEvent(
-      EffectiveMouseEventTargetElement(target_element), event_type, mouse_event,
+  Element* capture_target = pointer_event_manager_->GetMouseCaptureTarget();
+  return pointer_event_manager_->SendMousePointerEvent(
+      capture_target ? capture_target : target_element, event_type, mouse_event,
       coalesced_events, predicted_events, skip_click_dispatch,
-      witness_hit_test);
-  return event_result;
+      witness_hit_test && !capture_target);
 }
 
 WebInputEventResult EventHandler::HandleWheelEvent(
@@ -2639,7 +2642,11 @@ void EventHandler::CaptureMouseEventsToWidget(bool capture) {
 
 MouseEventWithHitTestResults EventHandler::GetMouseEventTarget(
     const HitTestRequest& request,
-    const WebMouseEvent& event) {
+    const WebMouseEvent& event,
+    bool* used_hit_test) {
+  if (used_hit_test) {
+    *used_hit_test = false;
+  }
   PhysicalOffset document_point =
       event_handling_util::ContentPointFromRootFrame(
           frame_, event.PositionInRootFrame());
@@ -2676,6 +2683,9 @@ MouseEventWithHitTestResults EventHandler::GetMouseEventTarget(
       return MouseEventWithHitTestResults(
           event, HitTestLocation(document_point), result);
     }
+  }
+  if (used_hit_test) {
+    *used_hit_test = true;
   }
   return frame_->GetDocument()->PerformMouseEventHitTest(request,
                                                          document_point, event);
