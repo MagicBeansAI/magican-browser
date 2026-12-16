@@ -184,6 +184,7 @@ source_set("unit_tests") {
     ":paired_sync_join_plan",
     ":plan_bridge",
     ":policy",
+    ":welcome",
     "//base",
     "//base/test:test_support",
     "//chrome/browser/magican/import:constants",

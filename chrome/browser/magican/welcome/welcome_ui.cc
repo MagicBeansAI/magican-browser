@@ -2264,15 +2264,62 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Check the sync profile and try again.");
       return;
     }
+    if (!frame.ConsumeTransientUserActivation()) {
+      ReplyError(callback_id, "interaction_required", "Select Join in Welcome.");
+      return;
+    }
+    paired_offer_pending_ = true;
+    multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
+    const auto document = frame.GetWeakDocumentPtr();
+    auto work = base::BindOnce(&ReconcilePairedJoinJournal, profile.GetPath(),
+                               edge::GetLiveSyncPipeAccesses(), multi_pipe_retirement_);
+    auto reply = base::BindOnce(
+        &WelcomeMessageHandler::FinishJoinRecovery, weak_factory_.GetWeakPtr(),
+        document, callback_id.Clone(), workspace_ids.Clone());
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
+                        base::TaskPriority::USER_VISIBLE},
+            std::move(work), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable", "The join could not be checked.");
+    }
+  }
+
+  void FinishJoinRecovery(content::WeakDocumentPtr document,
+                          base::Value callback_id,
+                          base::ListValue workspace_ids,
+                          bool resolved) {
+    auto* contents = web_ui()->GetWebContents();
+    auto* frame = document.AsRenderFrameHostIfValid();
+    if (!IsPairedSyncDocument(frame, contents))
+      return;
+    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!resolved || !profile) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The earlier join could not be confirmed. Check the paired Mac and try again.");
+      return;
+    }
+    paired_offer_pending_ = false;
+    HandleFinishJoinReady(callback_id, workspace_ids, *profile, *frame, *contents);
+  }
+
+  void HandleFinishJoinReady(const base::Value& callback_id,
+                             const base::ListValue& workspace_ids,
+                             Profile& profile,
+                             content::RenderFrameHost& frame,
+                             content::WebContents& contents) {
+    if (paired_offer_pending_ || !IsPairedSyncDocument(&frame, &contents) ||
+        !paired_offer_ || paired_offer_id_.empty() ||
+        !IsCurrentPairedOffer(profile, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "Check the sync profile and try again.");
+      return;
+    }
     const auto* workspace = paired_offer_->FindString("workspace_id");
     if (workspace && *workspace == paired_offer_access_->workspace &&
         workspace_ids.size() == 1 &&
         workspace_ids.front().GetString() == *workspace) {
-      if (!frame.ConsumeTransientUserActivation()) {
-        ReplyError(callback_id, "interaction_required",
-                   "Select Join in Welcome.");
-        return;
-      }
       FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(),
                            callback_id.Clone());
       return;
@@ -2329,11 +2376,6 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           pipe.workspace != *workspace) {
         extra_pipes.push_back(pipe);
       }
-    }
-    if (!frame.ConsumeTransientUserActivation()) {
-      ReplyError(callback_id, "interaction_required",
-                 "Select Join in Welcome.");
-      return;
     }
     if (extra_pipes.empty()) {
       FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(), callback_id.Clone());

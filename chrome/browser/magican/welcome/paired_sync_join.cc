@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
+#include "chrome/browser/magican/welcome/paired_join_journal.h"
 
 #include <algorithm>
 #include <map>
@@ -16,6 +17,7 @@
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/magican/credential/credential_mac.h"
 #include "chrome/browser/magican/edge/edge_service.h"
@@ -214,7 +216,8 @@ namespace {
 PairedJoinOutcome AdmitPairedSyncJoin(
     const edge::EdgeSyncPipeAccess& access,
     const base::DictValue& offered,
-    scoped_refptr<PairedJoinAttempt> attempt = nullptr) {
+    scoped_refptr<PairedJoinAttempt> attempt = nullptr,
+    std::string_view attempt_id = {}) {
   const auto* profile = offered.FindDict("profile");
   const auto* id = profile ? profile->FindString("id") : nullptr;
   const auto* binding = offered.FindDict("binding");
@@ -223,7 +226,11 @@ PairedJoinOutcome AdmitPairedSyncJoin(
       !HasLivePairedOrigin(access) || !IsOfferForPipe(offered, access)) {
     return PairedJoinOutcome::kNotSent;
   }
-  auto body = base::WriteJson(*binding);
+  auto body = attempt_id.empty()
+                  ? base::WriteJson(*binding)
+                  : base::WriteJson(base::DictValue()
+                                        .Set("attempt_id", attempt_id)
+                                        .Set("sign_in_binding", binding->Clone()));
   if (!body) {
     return PairedJoinOutcome::kNotSent;
   }
@@ -258,8 +265,13 @@ PairedJoinOutcome AdmitPairedSyncJoin(
   const auto* joined_id = joined ? joined->FindString("id") : nullptr;
   const auto* joined_binding =
       joined ? joined->FindDict("sign_in_binding") : nullptr;
+  const auto* received_attempt = joined ? joined->FindString("attempt_id") : nullptr;
+  const auto* state = joined ? joined->FindString("state") : nullptr;
+  const bool exact_attempt = attempt_id.empty() ||
+      (received_attempt && *received_attempt == attempt_id &&
+       state && *state == "committed");
   if (joined_id && *joined_id == *id && joined_binding &&
-      *joined_binding == *binding &&
+      *joined_binding == *binding && exact_attempt &&
       joined->FindBool("joined").value_or(false)) {
     return PairedJoinOutcome::kJoined;
   }
@@ -451,25 +463,123 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
   return result;
 }
 
+bool ReconcilePairedJoinJournal(
+    const base::FilePath& owner_profile,
+    const std::vector<edge::EdgeSyncPipeAccess>& live_pipes,
+    scoped_refptr<PairedJoinAttempt> attempt) {
+  auto journal = ReadPairedJoinJournal(owner_profile);
+  if (journal.state == PairedJournalState::kAbsent)
+    return true;
+  if (journal.state != PairedJournalState::kPresent || !attempt)
+    return false;
+  auto data = base::JSONReader::ReadDict(journal.record, base::JSON_PARSE_RFC);
+  const auto* rows = data ? data->FindList("attempts") : nullptr;
+  if (!rows || rows->empty() || rows->size() > 64)
+    return false;
+  for (const auto& value : *rows) {
+    const auto* row = value.GetIfDict();
+    const auto* id = row ? row->FindString("attempt_id") : nullptr;
+    const auto* profile = row ? row->FindString("sync_profile") : nullptr;
+    const auto* binding = row ? row->FindDict("binding") : nullptr;
+    const auto* workspace = row ? row->FindString("workspace") : nullptr;
+    const auto* server = row ? row->FindString("server") : nullptr;
+    const auto* peer = row ? row->FindString("peer") : nullptr;
+    const auto* device = row ? row->FindString("device") : nullptr;
+    if (!id || !base::Uuid::ParseCaseInsensitive(*id).is_valid() ||
+        *id == "00000000-0000-0000-0000-000000000000" || !profile ||
+        !sync::IsValidSyncProfileId(*profile) || !binding || !workspace ||
+        !server || !peer || !device || attempt->retired())
+      return false;
+    const auto it = std::ranges::find_if(live_pipes, [&](const auto& pipe) {
+      return pipe.owner_profile_path == owner_profile &&
+             pipe.workspace == *workspace && pipe.device_id == *device &&
+             HasLivePairedOrigin(pipe) && pipe.lease->server_id() == *server &&
+             pipe.lease->peer_node_id() == *peer;
+    });
+    if (it == live_pipes.end())
+      return false;
+    auto transport = credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
+    auto reply = transport->Send(PairedSyncRequest(
+        *it, "GET", kPairedSyncPath + *profile + "/join-receipt?attempt_id=" + *id));
+    if (!reply.has_value() || !HasLivePairedOrigin(*it) ||
+        reply->body.size() > kMaxPairedSyncOfferBytes || attempt->retired())
+      return false;
+    const auto body = base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+    const auto* state = body ? body->FindString("state") : nullptr;
+    if (reply->status == 404 && state && *state == "not_found") {
+      auto offer = base::DictValue()
+                       .Set("workspace_id", *workspace)
+                       .Set("binding", binding->Clone())
+                       .Set("profile", base::DictValue()
+                                           .Set("id", *profile)
+                                           .Set("confirmed", true));
+      if (AdmitPairedSyncJoin(*it, offer, attempt, *id) !=
+          PairedJoinOutcome::kJoined)
+        return false;
+      continue;
+    }
+    const auto* receipt_id = body ? body->FindString("attempt_id") : nullptr;
+    const auto* receipt_profile = body ? body->FindString("id") : nullptr;
+    const auto* receipt_binding = body ? body->FindDict("sign_in_binding") : nullptr;
+    if (reply->status != 200 || !state || *state != "committed" ||
+        !receipt_id || *receipt_id != *id || !receipt_profile ||
+        *receipt_profile != *profile || !receipt_binding ||
+        *receipt_binding != *binding || !body->FindBool("joined").value_or(false))
+      return false;
+  }
+  return !attempt->retired() && ClearPairedJoinJournal(owner_profile, journal.record);
+}
+
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     scoped_refptr<PairedJoinAttempt> attempt) {
   if (!attempt || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
+  const base::FilePath profile_path = enrollments.front().first.owner_profile_path;
+  if (profile_path.empty())
+    return PairedJoinOutcome::kNotSent;
+  base::ListValue rows;
+  std::vector<std::string> ids;
   for (const auto& [access, offer] : enrollments) {
+    const auto* profile = offer.FindDict("profile");
+    const auto* sync_id = profile ? profile->FindString("id") : nullptr;
+    const auto* binding = offer.FindDict("binding");
+    if (!access.lease || !access.lease->IsLive() ||
+        access.owner_profile_path != profile_path || !sync_id || !binding ||
+        !IsOfferForPipe(offer, access))
+      return PairedJoinOutcome::kNotSent;
+    ids.push_back(base::Uuid::GenerateRandomV4().AsLowercaseString());
+    rows.Append(base::DictValue()
+                    .Set("attempt_id", ids.back())
+                    .Set("sync_profile", *sync_id)
+                    .Set("binding", binding->Clone())
+                    .Set("workspace", access.workspace)
+                    .Set("server", access.lease->server_id())
+                    .Set("peer", access.lease->peer_node_id())
+                    .Set("device", access.device_id));
+  }
+  auto journal = base::WriteJson(base::DictValue().Set("attempts", std::move(rows)));
+  if (!journal || !CreatePairedJoinJournal(profile_path, *journal))
+    return PairedJoinOutcome::kNotSent;
+
+  for (size_t i = 0; i < enrollments.size(); ++i) {
+    const auto& [access, offer] = enrollments[i];
     if (attempt->retired() || !access.lease || !access.lease->IsLive()) {
+      if (!attempt->may_have_written())
+        ClearPairedJoinJournal(profile_path, *journal);
       return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
                                          : PairedJoinOutcome::kNotSent;
     }
-    const auto outcome = AdmitPairedSyncJoin(access, offer, attempt);
+    const auto outcome = AdmitPairedSyncJoin(access, offer, attempt, ids[i]);
     if (outcome != PairedJoinOutcome::kJoined) {
+      if (!attempt->may_have_written())
+        ClearPairedJoinJournal(profile_path, *journal);
       return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
                                          : outcome;
     }
   }
-  if (attempt->retired())
-    return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
-                                       : PairedJoinOutcome::kNotSent;
+  if (attempt->retired() || !ClearPairedJoinJournal(profile_path, *journal))
+    return PairedJoinOutcome::kMayHaveWritten;
   return PairedJoinOutcome::kJoined;
 }
 
